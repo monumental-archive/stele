@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# The suite runs through the belt's `measured` (#1667), so coverage is
+# measured in this one run and coverage:check reads it.
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured go test -race ./...
