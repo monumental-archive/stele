@@ -47,7 +47,9 @@ not have.
 the release produces a plan carrying `refusals` and no instructions —
 no commit, no branch, no tag — so an executor cannot half-run it. The
 process still exits 1: the document is for the reader, the exit code
-for the caller.
+for the caller. The progress stream says every refusal whole, one
+`refused=<cause>: <detail>` line each in the plan's order, so a plan
+refused for two causes is fixed in one round (stele#543).
 
 The two are different questions and get different answers: an input
 that makes a plan impossible to STATE (an unreadable tree, a subject

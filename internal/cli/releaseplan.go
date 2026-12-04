@@ -115,8 +115,12 @@ func runDeriveReleasePlan(da *deriveArgs, na *notesArgs, pa *planArgs, doc io.Wr
 		return err
 	}
 
-	if len(plan.Refusals) > 0 {
-		return fmt.Errorf("derive release-plan: %s", plan.Refusals[0].Detail)
+	// Every refusal's detail is already on the progress stream; the
+	// error counts them and names the first cause, so no one detail
+	// stands for all and an operator fixes them in one round
+	// (stele#543).
+	if n := len(plan.Refusals); n > 0 {
+		return fmt.Errorf("derive release-plan: refused for %d cause(s), the first %s", n, plan.Refusals[0].Cause)
 	}
 
 	return nil
@@ -254,10 +258,12 @@ func preparePlan(
 }
 
 // reportPlan states the decision on the progress stream, in the
-// key=value shape the other derive modes established.
+// key=value shape the other derive modes established. Each refusal is
+// said whole — cause and detail, in the plan's order — so a plan
+// refused for two causes is never fixed one run at a time.
 func reportPlan(plan *release.Plan, out *latch) error {
 	for _, refusal := range plan.Refusals {
-		out.logf("refused=%s", refusal.Cause)
+		out.logf("refused=%s: %s", refusal.Cause, refusal.Detail)
 	}
 
 	out.logf("release=%t", plan.Release)
