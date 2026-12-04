@@ -204,6 +204,15 @@ func TestReleasePlanRefusals(t *testing.T) {
 				t.Fatalf("refusals = %+v, want %s", plan.Refusals, tc.cause)
 			}
 
+			want := "refused=" + tc.cause + ": " + plan.Refusals[0].Detail
+			if !strings.Contains(stderr, want) {
+				t.Errorf("progress stream does not say the refusal whole (%q):\n%s", want, stderr)
+			}
+
+			if !strings.Contains(stderr, "refused for 1 cause(s), the first "+tc.cause) {
+				t.Errorf("the error does not count the refusals and name the first:\n%s", stderr)
+			}
+
 			if plan.Commit != nil {
 				t.Error("a refused plan carries instructions")
 			}
@@ -217,6 +226,47 @@ func TestReleasePlanRefusals(t *testing.T) {
 				t.Errorf("a refused plan prepared the tree anyway:\n%s", cargo)
 			}
 		})
+	}
+}
+
+// A plan refused for two causes says both whole, in the plan's order,
+// so an operator fixes both in one round rather than learning the
+// second only after a release-workflow run spent on the first
+// (stele#543).
+func TestReleasePlanSaysEveryRefusal(t *testing.T) {
+	dir := planTree(t, "0.8.1")
+	h := bumpHistory()
+	h.allTags = []string{"v0.9.0", "v0.10.0"}
+
+	code, plan, stderr := runPlan(t, dir, h, "--changelog", "CHANGELOG.md")
+	if code != exitRefused {
+		t.Fatalf("release-plan = %d, want %d\nstderr: %s", code, exitRefused, stderr)
+	}
+
+	if plan == nil || len(plan.Refusals) != 2 {
+		t.Fatalf("plan = %+v, want two refusals", plan)
+	}
+
+	at := -1
+
+	for _, r := range plan.Refusals {
+		line := "refused=" + r.Cause + ": " + r.Detail
+
+		i := strings.Index(stderr, line)
+		if i < 0 {
+			t.Fatalf("progress stream does not carry %q:\n%s", line, stderr)
+		}
+
+		if i < at {
+			t.Errorf("refusals not said in the plan's order:\n%s", stderr)
+		}
+
+		at = i
+	}
+
+	want := "refused for 2 cause(s), the first " + plan.Refusals[0].Cause
+	if !strings.Contains(stderr, want) {
+		t.Errorf("the error does not say %q:\n%s", want, stderr)
 	}
 }
 
