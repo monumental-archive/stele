@@ -1,12 +1,11 @@
 # Release phase 2. This stub is a versioned repository's entire phase-2
 # obligation: build, prove, sign, attach and publish, all via the shared
-# orchestrator.
+# orchestrator, then start `level.yml` to re-judge the levels.
 #
 # THE FILENAME IS CANON. Both crates.io and npm pin the *caller's* entry
 # workflow filename, taken from the OIDC `workflow_ref` claim rather than
-# `job_workflow_ref`. stele publishes to neither registry today, but the
-# filename stays canonical: a repository that renames it and later adds a
-# registry class breaks trusted publishing with nothing local going red.
+# `job_workflow_ref`. Renaming this file breaks trusted publishing, and
+# nothing local goes red when it happens.
 ---
 name: publish
 
@@ -28,13 +27,14 @@ concurrency:
 
 jobs:
   publish:
-    uses: monumental-archive/.github/.github/workflows/publish.yml@52e5777bf158c5a2668711719cab12dc2db81c7e # v1.79.1
+    uses: monumental-archive/.github/.github/workflows/publish.yml@ba6c174f959ca1413a1dcc55f59f5d55d8a7e324 # v1.80.0
     with:
+      # Comma-separated. A repository may need several: an image plus
+      # binaries, or crates plus a wasm package.
+      #
       # The whole point of this repository's release: a verifier a
-      # stranger can run without a Go toolchain, and the artifact the
-      # canon's three `go run <module>@<sha>` call sites are waiting to
-      # become — pinned, attested, and verified fail-closed before
-      # invocation (stele#7).
+      # stranger can run without a Go toolchain, pinned, attested, and
+      # verified fail-closed before invocation (stele#7).
       classes: go-binary
       go-smoke-test: scripts/go-binary-smoke.sh
       # A verifier strangers are asked to trust should be citable by the
@@ -44,21 +44,38 @@ jobs:
       # ever cites a release that actually published.
       mint-doi: true
     permissions:
-      # The union every nested job needs. A reusable workflow can only
-      # reduce what the caller grants, so a missing scope here kills the
-      # run as startup_failure with no jobs and no log.
-      contents: read # build and publish check out this repository
-      id-token: write # the signer's keyless identity
-      attestations: write # the signer persists the provenance
-      artifact-metadata: write # the signer creates the storage record
-      # Granted though go-binary never pushes an image: GitHub validates
-      # the CALLED workflow's grants at startup, before any `if:` skips a
-      # class, so a caller granting less than the whole orchestrator
-      # demands dies as startup_failure with no jobs and no log (measured
-      # on the canon's own first self-publish). Not optional — do not
-      # "tidy" it away.
-      packages: write # oci-image class jobs declare it; unused here
+      # The union every nested job needs, whatever `classes:` names:
+      # GitHub checks the whole of it at startup, before any class is
+      # skipped. A reusable workflow can only reduce what the caller
+      # grants, so a missing scope here kills the run as startup_failure
+      # with no jobs and no log.
+      contents: read # this repository's contents, read-only
+      id-token: write # an OIDC token for this run
+      attestations: write # this repository's attestations, read and write
+      artifact-metadata: write # this repository's artifact storage records, read and write
+      packages: write # this repository's packages, read and write
     secrets:
       app-private-key: ${{ secrets.TAG_MINT_APP_PRIVATE_KEY }}
       zenodo-token: ${{ secrets.ZENODO_TOKEN }}
+
+  # The last job: the evidence is attached, so the levels are re-judged
+  # now (#2368). `needs:` with no `if:` runs it only when the publish
+  # succeeded; a failed publish attached nothing worth re-judging. A
+  # `workflow_dispatch` is one of the two events `github.token` may
+  # raise, so the level run is its own run, with its own concurrency
+  # group and its own report job.
+  level:
+    name: Re-judge the levels
+    needs: publish
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: write # starts this repository's level workflow
+    steps:
+      - name: Re-judge the levels now the evidence is attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: >-
+          gh workflow run level.yml --repo "${GITHUB_REPOSITORY}"
+          --ref "${DEFAULT_BRANCH}"
 ...
