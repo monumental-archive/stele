@@ -171,6 +171,15 @@ The canon speaks for the org; stele speaks for the mechanism.
   Build-track choice; it is deliberately NOT a Dependency L3 claim
   (the org row stays L2, #121 stays closed).
 
+## Code standard
+
+The org's code standard is `CONTRIBUTING.md` in
+`monumental-archive/.github`, sections "Code standard" and
+"Testing standard":
+<https://github.com/monumental-archive/.github/blob/main/CONTRIBUTING.md>.
+Read both before writing or reviewing code here. They are not
+copied into this repository.
+
 ## Rules
 
 - **Nothing this org happens to claim may be unclaimable by
