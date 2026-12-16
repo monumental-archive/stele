@@ -17,7 +17,7 @@ require (
 	github.com/sigstore/sigstore-go v1.4.1
 	github.com/transparency-dev/merkle v0.0.2
 	go.yaml.in/yaml/v4 v4.0.0
-	golang.org/x/mod v0.43.0
+	golang.org/x/mod v0.44.0
 	google.golang.org/protobuf v1.36.12
 )
 
