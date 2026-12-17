@@ -10,6 +10,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [0.28.3](https://github.com/monumental-archive/stele/compare/v0.28.2...v0.28.3) - 2026-12-16
+
+### Fixed
+
+- update certificate-transparency-go to v1.5.0 ([#564](https://github.com/monumental-archive/stele/pull/564))
+- update sigstore-go to v1.4.1 ([#542](https://github.com/monumental-archive/stele/pull/542))
+- update golang.org/x/mod to v0.44.0 ([#567](https://github.com/monumental-archive/stele/pull/567))
+
+### Dependencies
+
+- update github/codeql-action to v4.39.6 ([#566](https://github.com/monumental-archive/stele/pull/566))
+
 ## [0.28.2](https://github.com/monumental-archive/stele/compare/v0.28.1...v0.28.2) - 2026-12-16
 
 ### Fixed
