@@ -237,35 +237,42 @@ func TestChainNotesOfAMissingRef(t *testing.T) {
 	}
 }
 
+// brokenLedgers are the files that, holding garbage, leave the notes
+// ref there and unreadable.
+var brokenLedgers = map[string]string{
+	"garbage in the ref's file": notesRef,
+	"a corrupt packed-refs":     "packed-refs",
+}
+
+// breakLedger writes garbage over one of a repository's ref files. The
+// refs are packed first, so looking one up has to read packed-refs.
+func breakLedger(t *testing.T, g *gittest.Repo, file string) {
+	t.Helper()
+
+	g.Git("pack-refs", "--all")
+
+	broken := filepath.Join(g.Dir, ".git", file)
+	if err := os.MkdirAll(filepath.Dir(broken), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(broken, []byte("garbage\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestChainNotesOfABrokenRef: a ledger git cannot look up is an error
 // naming the ref, never an absent one.
 func TestChainNotesOfABrokenRef(t *testing.T) {
 	t.Parallel()
 
-	for _, tt := range []struct {
-		name string
-		file string
-	}{
-		{name: "garbage in the ref's file", file: notesRef},
-		{name: "a corrupt packed-refs", file: "packed-refs"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, file := range brokenLedgers {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			w := newTagWorld(t)
 			r := openAt(t, w.repo.Dir)
-
-			// Packed first, so looking the ref up has to read packed-refs.
-			w.repo.Git("pack-refs", "--all")
-
-			broken := filepath.Join(w.repo.Dir, ".git", tt.file)
-			if err := os.MkdirAll(filepath.Dir(broken), 0o750); err != nil {
-				t.Fatal(err)
-			}
-
-			if err := os.WriteFile(broken, []byte("garbage\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			breakLedger(t, w.repo, file)
 
 			got, found, err := r.ChainNotes()
 			if err == nil || !strings.HasPrefix(err.Error(), "gitrepo: looking up "+notesRef+": ") || found || got != nil {
