@@ -126,17 +126,17 @@ func (s *SubjectShape) Compile(class string) (*Compiled, error) {
 		return nil, err
 	}
 
-	required, optional := owns(*s.Kind, s.form())
+	owned := owns(*s.Kind, s.form())
 	declared := s.params()
 
-	for _, name := range required {
+	for _, name := range owned.required {
 		if !declared[name] {
 			return nil, fmt.Errorf("%s.%s is absent or empty — the %s requires it", where, name, reader)
 		}
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(declared)) {
-		if declared[name] && !slices.Contains(required, name) && !slices.Contains(optional, name) {
+		if declared[name] && !slices.Contains(owned.required, name) && !slices.Contains(owned.optional, name) {
 			return nil, fmt.Errorf("%s.%s is declared but the %s does not read it", where, name, reader)
 		}
 	}
@@ -200,20 +200,27 @@ func (s *SubjectShape) params() map[string]bool {
 	}
 }
 
+// ownedParams are the parameters one shape reads: those it requires,
+// and those it reads when declared.
+type ownedParams struct {
+	required []string
+	optional []string
+}
+
 // owns names the parameters one kind (and, for a registry, one form)
-// requires and those it reads when declared, in the order refusals
-// report them. A kind or form absent from this switch is one this
+// reads, in the order refusals report them. A kind or form absent from this switch is one this
 // engine does not implement — reader refuses it first.
-//
-//nolint:gocritic // unnamedResult: required, then optional
-func owns(k ShapeKind, f RegistryForm) ([]string, []string) {
+func owns(k ShapeKind, f RegistryForm) ownedParams {
 	switch {
 	case k == ShapeFiles:
-		return []string{paramEntry, paramUnit, paramExtension, "label", "assets"}, nil
+		return ownedParams{required: []string{paramEntry, paramUnit, paramExtension, "label", "assets"}}
 	case f == FormDocument:
-		return []string{paramEntry, paramUnit, paramForm, paramExtension, "legField"}, nil
+		return ownedParams{required: []string{paramEntry, paramUnit, paramForm, paramExtension, "legField"}}
 	default: // the bare digest: the file's name is the leg
-		return []string{paramEntry, paramUnit, paramForm}, []string{paramExtension}
+		return ownedParams{
+			required: []string{paramEntry, paramUnit, paramForm},
+			optional: []string{paramExtension},
+		}
 	}
 }
 

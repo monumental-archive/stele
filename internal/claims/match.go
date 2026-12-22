@@ -152,14 +152,18 @@ func compileObject(obj map[string]any, path string) (matcher, error) {
 	return matcher{kind: kindObject, obj: out}, nil
 }
 
-// match runs one node against a candidate. It returns the witness —
-// the candidate restricted to the examined paths — and, on a miss,
-// the path and reason, which is the difference between a five-minute
-// and a five-hour investigation when a control lapses.
-// The results are the witness, whether it matched, and why not.
-//
-//nolint:gocritic // unnamedResult: named results are refused by nonamedreturns; the doc line above names them
-func (m matcher) match(c any, path string) (any, bool, string) {
+// matchResult is what one node made of a candidate: a match carries
+// the witness — the candidate restricted to the examined paths — and a
+// miss carries the path and reason, which is the difference between a
+// five-minute and a five-hour investigation when a control lapses.
+type matchResult struct {
+	matched bool
+	witness any
+	why     string
+}
+
+// match runs one node against a candidate.
+func (m matcher) match(c any, path string) matchResult {
 	switch m.kind {
 	case kindObject:
 		return m.matchObject(c, path)
@@ -170,15 +174,14 @@ func (m matcher) match(c any, path string) (any, bool, string) {
 	case kindScalar:
 		return m.matchScalar(c, path)
 	default:
-		return nil, false, path + ": unreachable match kind"
+		return matchResult{why: path + ": unreachable match kind"}
 	}
 }
 
-//nolint:gocritic // unnamedResult: witness, matched, why — see match
-func (m matcher) matchObject(c any, path string) (any, bool, string) {
+func (m matcher) matchObject(c any, path string) matchResult {
 	obj, isObj := c.(map[string]any)
 	if !isObj {
-		return nil, false, path + ": not an object"
+		return matchResult{why: path + ": not an object"}
 	}
 
 	fields := make(map[string]any, len(m.obj))
@@ -186,56 +189,53 @@ func (m matcher) matchObject(c any, path string) (any, bool, string) {
 	for _, k := range sortedMatcherKeys(m.obj) {
 		got, present := obj[k]
 		if !present {
-			return nil, false, path + "." + k + ": absent"
+			return matchResult{why: path + "." + k + ": absent"}
 		}
 
-		w, matched, reason := m.obj[k].match(got, path+"."+k)
-		if !matched {
-			return nil, false, reason
+		field := m.obj[k].match(got, path+"."+k)
+		if !field.matched {
+			return field
 		}
 
-		fields[k] = w
+		fields[k] = field.witness
 	}
 
-	return fields, true, ""
+	return matchResult{matched: true, witness: fields}
 }
 
-//nolint:gocritic // unnamedResult: witness, matched, why — see match
-func (m matcher) matchArray(c any, path string) (any, bool, string) {
+func (m matcher) matchArray(c any, path string) matchResult {
 	arr, isArr := c.([]any)
 	if !isArr {
-		return nil, false, path + ": not an array"
+		return matchResult{why: path + ": not an array"}
 	}
 
 	if len(arr) != len(m.arr) {
-		return nil, false, fmt.Sprintf("%s: has %d element(s), the match declares exactly %d",
-			path, len(arr), len(m.arr))
+		return matchResult{why: fmt.Sprintf("%s: has %d element(s), the match declares exactly %d",
+			path, len(arr), len(m.arr))}
 	}
 
 	elems := make([]any, 0, len(arr))
 
 	for i := range m.arr {
-		w, matched, reason := m.arr[i].match(arr[i], fmt.Sprintf("%s[%d]", path, i))
-		if !matched {
-			return nil, false, reason
+		elem := m.arr[i].match(arr[i], fmt.Sprintf("%s[%d]", path, i))
+		if !elem.matched {
+			return elem
 		}
 
-		elems = append(elems, w)
+		elems = append(elems, elem.witness)
 	}
 
-	return elems, true, ""
+	return matchResult{matched: true, witness: elems}
 }
 
 // matchContains satisfies each sub-matcher from some element. The
 // witness keeps the ELEMENT order of the candidate and merges the
 // witnesses of sub-matchers that landed on the same element, so it
 // stays a restriction of the candidate rather than a bag of hits.
-//
-//nolint:gocritic // unnamedResult: witness, matched, why — see match
-func (m matcher) matchContains(c any, path string) (any, bool, string) {
+func (m matcher) matchContains(c any, path string) matchResult {
 	arr, isArr := c.([]any)
 	if !isArr {
-		return nil, false, path + ": not an array"
+		return matchResult{why: path + ": not an array"}
 	}
 
 	hits := map[int]any{}
@@ -244,12 +244,12 @@ func (m matcher) matchContains(c any, path string) (any, bool, string) {
 		found := false
 
 		for j, elem := range arr {
-			w, matched, _ := m.arr[i].match(elem, fmt.Sprintf("%s[%d]", path, j))
-			if !matched {
+			hit := m.arr[i].match(elem, fmt.Sprintf("%s[%d]", path, j))
+			if !hit.matched {
 				continue
 			}
 
-			hits[j] = mergeWitness(hits[j], w)
+			hits[j] = mergeWitness(hits[j], hit.witness)
 			found = true
 
 			break
@@ -259,9 +259,9 @@ func (m matcher) matchContains(c any, path string) (any, bool, string) {
 			// Reported against the sub-matcher, not against any one
 			// element: "no element satisfied this" is the fact, and
 			// naming the last element examined would be noise.
-			_, _, reason := m.arr[i].match(nil, fmt.Sprintf("%s{%d}", path, i))
+			miss := m.arr[i].match(nil, fmt.Sprintf("%s{%d}", path, i))
 
-			return nil, false, fmt.Sprintf("%s: no element satisfies match[%d] (%s)", path, i, reason)
+			return matchResult{why: fmt.Sprintf("%s: no element satisfies match[%d] (%s)", path, i, miss.why)}
 		}
 	}
 
@@ -272,21 +272,20 @@ func (m matcher) matchContains(c any, path string) (any, bool, string) {
 
 	sort.Ints(indices)
 
-	matched := make([]any, 0, len(indices))
+	elems := make([]any, 0, len(indices))
 	for _, j := range indices {
-		matched = append(matched, hits[j])
+		elems = append(elems, hits[j])
 	}
 
-	return matched, true, ""
+	return matchResult{matched: true, witness: elems}
 }
 
-//nolint:gocritic // unnamedResult: witness, matched, why — see match
-func (m matcher) matchScalar(c any, path string) (any, bool, string) {
+func (m matcher) matchScalar(c any, path string) matchResult {
 	if !scalarEqual(m.scalar, c) {
-		return nil, false, fmt.Sprintf("%s: %s != %s", path, render(c), render(m.scalar))
+		return matchResult{why: fmt.Sprintf("%s: %s != %s", path, render(c), render(m.scalar))}
 	}
 
-	return c, true, ""
+	return matchResult{matched: true, witness: c}
 }
 
 // scalarEqual compares two decoded JSON scalars. Numbers arrive as
