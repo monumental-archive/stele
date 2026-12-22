@@ -414,8 +414,9 @@ func parseJob(key, body *yaml.Node) (Job, error) {
 	return job, nil
 }
 
-// Ref is a parsed job-level `uses:` value — the platform's grammar
-// for naming a reusable workflow, and nothing above it. Which
+// Ref is a parsed reference to a reusable workflow — a job-level
+// `uses:` value, or the workflow a signing certificate names — in the
+// platform's grammar, and nothing above it. Which
 // owner/repo is "ours" is the reader's declaration, never this
 // package's.
 type Ref struct {
