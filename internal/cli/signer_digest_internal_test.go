@@ -200,13 +200,13 @@ func TestDeriveSignerDigest(t *testing.T) {
 			name:   "an unreadable workflow file",
 			args:   []string{"--policy", policy, "--workflow", filepath.Join(dir, "absent.yml")},
 			code:   exitRefused,
-			stderr: "derive signer-digest: open " + filepath.Join(dir, "absent.yml"),
+			stderr: "derive signer-digest: reading the workflow (--workflow): open " + filepath.Join(dir, "absent.yml"),
 		},
 		{
 			name:   "an unreadable workflows directory",
 			args:   []string{"--policy", policy, "--workflows", filepath.Join(dir, "absent")},
 			code:   exitRefused,
-			stderr: "derive signer-digest: reading the workflows: open " + filepath.Join(dir, "absent"),
+			stderr: "derive signer-digest: reading the workflows (--workflows): open " + filepath.Join(dir, "absent"),
 		},
 	}
 
@@ -260,7 +260,7 @@ func TestDeriveSignerDigestUnreadableEntry(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	code := Run([]string{"derive", "signer-digest", "--policy", policy, "--workflows", tree}, &stdout, &stderr)
-	want := "derive signer-digest: reading publish.yml: open " + locked
+	want := "derive signer-digest: reading the workflows (--workflows): reading " + locked + ": openat publish.yml: "
 	if code != exitRefused || !strings.Contains(stderr.String(), want) {
 		t.Fatalf("exit %d, stderr %q: want a refusal naming %s", code, stderr.String(), locked)
 	}

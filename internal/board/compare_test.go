@@ -361,3 +361,47 @@ func TestSeedRefusals(t *testing.T) {
 		})
 	}
 }
+
+// TestBoardReadsStayInside: a published cell symlinked out of the board
+// is not read as the board's, by a seed, a comparison or the replace
+// rule.
+func TestBoardReadsStayInside(t *testing.T) {
+	t.Parallel()
+
+	c := cell()
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	writeDoc(t, outside, shieldOf("L3"))
+
+	linked := t.TempDir()
+	shield := filepath.Join(linked, paths("", c).shield)
+
+	if err := os.MkdirAll(filepath.Dir(shield), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(outside, shield); err != nil {
+		t.Fatal(err)
+	}
+
+	whole := t.TempDir()
+	writeDoc(t, filepath.Join(whole, paths("", c).shield), shieldOf("L3"))
+
+	_, compared := board.Board{Dir: whole}.Compare(board.Board{Dir: linked})
+	_, published := board.Board{Dir: linked}.Publish(c, blind(t, c.Track))
+
+	for name, tt := range map[string]struct {
+		err  error
+		want string
+	}{
+		"Seed": {
+			board.Board{Dir: t.TempDir()}.Seed(board.Board{Dir: linked}), "board: seeding widget source: reading ",
+		},
+		"Compare": {compared, "board: reading published widget source: "},
+		"Publish": {published, "board: reading widget source: "},
+	} {
+		if tt.err == nil || !strings.HasPrefix(tt.err.Error(), tt.want) ||
+			!strings.Contains(tt.err.Error(), "path escapes from parent") {
+			t.Errorf("%s = %v, want %q and the escape refused", name, tt.err, tt.want)
+		}
+	}
+}

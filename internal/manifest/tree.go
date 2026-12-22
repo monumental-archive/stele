@@ -6,17 +6,19 @@
 package manifest
 
 import (
+	"cmp"
 	"fmt"
 	"os"
+
+	"github.com/monumental-archive/stele/internal/rootdir"
 )
+
+// workingDir is the tree when the operator named none.
+const workingDir = "."
 
 // openTree opens the directory at root; "" is the working directory.
 func openTree(root string) (*os.Root, error) {
-	if root == "" {
-		root = "."
-	}
-
-	tree, err := os.OpenRoot(root)
+	tree, err := os.OpenRoot(cmp.Or(root, workingDir))
 	if err != nil {
 		return nil, fmt.Errorf("opening the tree: %w", err)
 	}
@@ -28,16 +30,5 @@ func openTree(root string) (*os.Root, error) {
 // that is not there holds no files, so an absent tree and an absent
 // file are one answer: both satisfy os.ErrNotExist.
 func readIn(root, name string) ([]byte, error) {
-	tree, err := openTree(root)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", name, err)
-	}
-	defer tree.Close() //nolint:errcheck // read-only close
-
-	data, err := tree.ReadFile(name)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", name, err)
-	}
-
-	return data, nil
+	return rootdir.ReadFile(cmp.Or(root, workingDir), name)
 }

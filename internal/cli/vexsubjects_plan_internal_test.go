@@ -189,7 +189,7 @@ func TestDeriveVEXSubjectsUnsignedOnly(t *testing.T) {
 			}
 
 			f := tt.forge
-			f.Snapshot = gh.Snapshot{Dir: snap.dir}
+			f.Snapshot = snapshotAt(t, snap.dir)
 			e.newForge = func() gh.Forge { return f }
 
 			out := filepath.Join(t.TempDir(), "plan.json")

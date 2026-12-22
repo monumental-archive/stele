@@ -3,7 +3,6 @@ package chain_test
 import (
 	"os"
 	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/chain"
@@ -35,7 +34,7 @@ func TestDocExamplesValidate(t *testing.T) {
 
 		switch kind {
 		case "note":
-			n, derr := jsonx.Decode[chain.Note](strings.NewReader(body))
+			n, derr := jsonx.DecodeBytes[chain.Note]([]byte(body))
 			if derr != nil {
 				t.Errorf("doc note example does not decode: %v", derr)
 
@@ -46,7 +45,7 @@ func TestDocExamplesValidate(t *testing.T) {
 				t.Errorf("doc note example is refused by Validate: %v", verr)
 			}
 		case "predicate":
-			p, derr := jsonx.Decode[chain.Predicate](strings.NewReader(body))
+			p, derr := jsonx.DecodeBytes[chain.Predicate]([]byte(body))
 			if derr != nil {
 				t.Errorf("doc predicate example does not decode: %v", derr)
 

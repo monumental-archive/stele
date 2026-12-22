@@ -404,7 +404,7 @@ func TestReleasePlanRefusesTheChangelogWithoutPrepare(t *testing.T) {
 		{
 			name: "a changelog the tree does not have", absent: true,
 			detail: func(path string) string {
-				return "derive notes: reading " + path + ": open " + path + ": no such file or directory"
+				return "derive notes: reading the changelog (--changelog): open " + path + ": no such file or directory"
 			},
 		},
 		{

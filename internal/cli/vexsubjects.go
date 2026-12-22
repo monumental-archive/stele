@@ -16,7 +16,6 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/triage"
 	"github.com/monumental-archive/stele/internal/vexjoin"
@@ -165,7 +164,13 @@ func planVEXSubjects(ctx context.Context, e *env, va *vexSubjectsArgs, out *latc
 
 	forge := e.newForge()
 	if va.snapshotDir != "" {
-		forge = gh.Snapshot{Dir: va.snapshotDir}
+		s, serr := openSnapshot(va.snapshotDir)
+		if serr != nil {
+			return nil, fmt.Errorf("derive vex-subjects: %w", serr)
+		}
+		defer closeSession(s, e.stderr)
+
+		forge = s
 	}
 
 	pop, err := resolvePopulation(ctx, population.Scope{Org: va.org, Repo: va.repo}, forge, pol.Population)
@@ -235,7 +240,11 @@ func readDecisionFiles(paths []string) []vexsubjects.DecisionFile {
 	files := make([]vexsubjects.DecisionFile, 0, len(paths))
 
 	for _, path := range paths {
-		raw, err := os.ReadFile(path) //nolint:gosec // the decision path is operator-supplied by design
+		raw, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
+		if err != nil {
+			err = fmt.Errorf("reading the decision (--decision): %w", err)
+		}
+
 		files = append(files, vexsubjects.DecisionFile{Path: path, Raw: raw, Err: err})
 	}
 

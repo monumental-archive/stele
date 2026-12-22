@@ -744,7 +744,10 @@ func TestEmitVSASourceVerdictRefusals(t *testing.T) {
 			"an envelope under a policy with no evidence section", nil, garbage, nil, exitUsage,
 			"--source-verdict was given, but this release owes no source verdict: the policy declares no evidence section",
 		},
-		{"an unreadable envelope", owed, "/nonexistent/source.json", nil, exitUsage, "--source-verdict:"},
+		{
+			"an unreadable envelope", owed, "/nonexistent/source.json", nil, exitUsage,
+			"reading the source verdict (--source-verdict): ",
+		},
 		{
 			"an envelope that does not verify", owed, garbage, nil, exitRefused,
 			"the published source verdict does not verify",

@@ -17,7 +17,6 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -76,7 +75,7 @@ func (w *derivedWorld) env(t *testing.T, bv verify.BundleVerifier) *env {
 	t.Helper()
 
 	e := scriptedEnv(t, bv, scriptedStore{})
-	e.reads(gh.Snapshot{Dir: w.snap})
+	e.reads(snapshotAt(t, w.snap))
 	e.newPinTags = func(func(string, ...any)) (assert.TagResolver, func() error) {
 		return w.tags, func() error { return w.closeErr }
 	}

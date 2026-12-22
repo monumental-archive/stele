@@ -38,7 +38,7 @@ const valid = `{
 func decode(t *testing.T, doc string) *provenance.Predicate {
 	t.Helper()
 
-	p, err := jsonx.Decode[provenance.Predicate](strings.NewReader(doc))
+	p, err := jsonx.DecodeBytes[provenance.Predicate]([]byte(doc))
 	if err != nil {
 		t.Fatalf("Decode = %v", err)
 	}
@@ -135,7 +135,7 @@ func TestValidateRefusals(t *testing.T) {
 
 			doc := mutate(t, tt.from, tt.to)
 
-			p, err := jsonx.Decode[provenance.Predicate](strings.NewReader(doc))
+			p, err := jsonx.DecodeBytes[provenance.Predicate]([]byte(doc))
 			if err != nil {
 				if !strings.Contains(err.Error(), tt.want) {
 					t.Errorf("Decode error = %q, want it to name %q", err, tt.want)

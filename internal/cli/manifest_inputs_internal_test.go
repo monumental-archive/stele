@@ -43,7 +43,7 @@ func TestEmitManifestReproducesARecordedRelease(t *testing.T) {
 
 	pol := declared.Evidence
 
-	listed, err := digestManifest(filepath.Join(labRelease, "assets.sha256"))
+	listed, err := digestManifest("the assets", filepath.Join(labRelease, "assets.sha256"))
 	if err != nil {
 		t.Fatal(err)
 	}

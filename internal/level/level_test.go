@@ -534,7 +534,7 @@ func TestShieldRoundTripsThroughItsOwnDecoder(t *testing.T) {
 				t.Fatalf("Encode = %v", err)
 			}
 
-			back, err := level.DecodeShield(&buf)
+			back, err := level.DecodeShield(buf.Bytes())
 			if err != nil {
 				t.Fatalf("DecodeShield(own bytes) = %v", err)
 			}
@@ -569,7 +569,7 @@ func TestDecodeShieldRefusesWhatItDidNotWrite(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if _, err := level.DecodeShield(strings.NewReader(tt.doc)); err == nil {
+			if _, err := level.DecodeShield([]byte(tt.doc)); err == nil {
 				t.Errorf("DecodeShield(%s) succeeded, want a refusal", tt.doc)
 			}
 		})

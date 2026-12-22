@@ -26,6 +26,24 @@ import (
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
+// snapshotAt opens the recording at dir for the test's life.
+func snapshotAt(t *testing.T, dir string) gh.Snapshot {
+	t.Helper()
+
+	s, err := gh.OpenSnapshot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if cerr := s.Close(); cerr != nil {
+			t.Error(cerr)
+		}
+	})
+
+	return s
+}
+
 // newTestEnv is an environment that reaches no forge, no store, no TUF
 // instance, no git remote and no signing identity: each constructor of
 // one hands out something that refuses. A test sets the fields its

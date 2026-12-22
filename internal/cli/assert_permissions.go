@@ -136,16 +136,19 @@ func assertPermissions(ctx context.Context, e *env, args []string) error {
 	}
 
 	run := newAssertRun(e, targetPermissions, in.subject(), in.jsonOut)
+	defer run.close()
+
+	// The population of a run that could not gather its inputs.
+	unread := report.PopulationFromEvidence(0, "walk incomplete")
 
 	// The forge is built only for a walk: a checkout-local run reads
 	// nothing over the network, so it needs no credential and no
 	// client.
 	if in.walked() {
-		run.readThrough(&in.recording)
+		if err = run.readThrough(&in.recording); err != nil {
+			return e.emitReport(ctx, refusal(targetPermissions, run.subject, err.Error(), unread), in.jsonOut)
+		}
 	}
-
-	// The population of a run that could not gather its inputs.
-	unread := report.PopulationFromEvidence(0, "walk incomplete")
 
 	callers, err := in.callers(ctx, pol, run.forge)
 	if err != nil {
@@ -187,9 +190,9 @@ func reusableTree(pp *assert.PermissionsPolicy, root string) ([]workflow.File, e
 		return nil, nil
 	}
 
-	files, found, err := workflowDir(root, *pp.Reusable.Dir)
+	files, found, err := checkoutWorkflows(root, *pp.Reusable.Dir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the reusable tree (--tree): %w", err)
 	}
 
 	if !found {
@@ -205,6 +208,23 @@ func reusableTree(pp *assert.PermissionsPolicy, root string) ([]workflow.File, e
 	}
 
 	return files, nil
+}
+
+// checkoutWorkflows reads one directory's workflow files out of the
+// checkout at root. A checkout that is not there holds no directory.
+func checkoutWorkflows(root, dir string) ([]workflow.File, bool, error) {
+	checkout, err := os.OpenRoot(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+
+	if err != nil {
+		return nil, false, fmt.Errorf("opening the checkout: %w", err)
+	}
+
+	files, found, err := workflowDir(checkout, dir)
+
+	return files, found, errors.Join(err, checkout.Close())
 }
 
 // subject is what the run judges: the population, or the checkout.
@@ -247,10 +267,29 @@ func (in *permissionsArgs) callers(
 // a run judged is carried by the population count, which is files,
 // never directories.
 func localCallers(pp *assert.PermissionsPolicy, root string) ([]assert.CallerSet, error) {
-	sets := make([]assert.CallerSet, 0, len(pp.CallerDirs))
+	checkout, err := os.OpenRoot(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 
-	for _, dir := range pp.CallerDirs {
-		files, found, err := workflowDir(root, dir)
+	if err != nil {
+		return nil, fmt.Errorf("the callers (--callers): %w", err)
+	}
+
+	sets, err := callersIn(checkout, pp.CallerDirs)
+	if err = errors.Join(err, checkout.Close()); err != nil {
+		return nil, fmt.Errorf("the callers (--callers): %w", err)
+	}
+
+	return sets, nil
+}
+
+// callersIn is localCallers inside the checkout, opened.
+func callersIn(checkout *os.Root, dirs []string) ([]assert.CallerSet, error) {
+	sets := make([]assert.CallerSet, 0, len(dirs))
+
+	for _, dir := range dirs {
+		files, found, err := workflowDir(checkout, dir)
 		if err != nil {
 			return nil, err
 		}
@@ -290,16 +329,26 @@ func forgeCallers(ctx context.Context, owner string, repos []string, forge gh.Fo
 // found=false is the directory's absence, which callers judge for
 // themselves: absent is an answer for a caller directory and
 // blindness for the reusable tree.
-func workflowDir(root, dir string) ([]workflow.File, bool, error) {
-	full := filepath.Join(root, dir)
-
-	entries, err := os.ReadDir(full)
+func workflowDir(checkout *os.Root, dir string) ([]workflow.File, bool, error) {
+	named, err := checkout.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
 
 	if err != nil {
-		return nil, false, fmt.Errorf("reading %s: %w", full, err)
+		return nil, false, fmt.Errorf("reading %s: %w", filepath.Join(checkout.Name(), dir), err)
+	}
+
+	files, err := workflowsIn(named)
+
+	return files, true, errors.Join(err, named.Close())
+}
+
+// workflowsIn reads the workflow files of a directory, opened.
+func workflowsIn(dir *os.Root) ([]workflow.File, error) {
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", dir.Name(), err)
 	}
 
 	var files []workflow.File
@@ -309,15 +358,15 @@ func workflowDir(root, dir string) ([]workflow.File, bool, error) {
 			continue
 		}
 
-		content, rerr := os.ReadFile(filepath.Join(full, e.Name())) //nolint:gosec // the checkout is operator-supplied
+		content, rerr := dir.ReadFile(e.Name())
 		if rerr != nil {
-			return nil, false, fmt.Errorf("reading %s: %w", filepath.Join(full, e.Name()), rerr)
+			return nil, fmt.Errorf("reading %s: %w", filepath.Join(dir.Name(), e.Name()), rerr)
 		}
 
 		files = append(files, workflow.File{Name: e.Name(), Content: content})
 	}
 
-	return files, true, nil
+	return files, nil
 }
 
 // isWorkflowName reports whether a directory entry is a workflow

@@ -193,7 +193,7 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 			t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 		}
 
-		if !strings.Contains(stderr.String(), "derive inventory-plan: open ") {
+		if !strings.Contains(stderr.String(), "derive inventory-plan: --out: open ") {
 			t.Errorf("stderr = %q, want the write refusal", stderr.String())
 		}
 	})

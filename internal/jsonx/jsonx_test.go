@@ -35,7 +35,7 @@ func TestDecode(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := jsonx.Decode[claim](strings.NewReader(tt.input))
+			got, err := jsonx.DecodeBytes[claim]([]byte(tt.input))
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("Decode(%q) succeeded, want error", tt.input)
@@ -63,7 +63,7 @@ func TestDecode(t *testing.T) {
 }
 
 func TestDecodeTrailingDataError(t *testing.T) {
-	_, err := jsonx.Decode[claim](strings.NewReader(`{"level": 1} true`))
+	_, err := jsonx.DecodeBytes[claim]([]byte(`{"level": 1} true`))
 	if !errors.Is(err, jsonx.ErrTrailingData) {
 		t.Fatalf("Decode with trailing data = %v, want ErrTrailingData", err)
 	}
@@ -308,11 +308,6 @@ type versioned struct {
 	Name   *string `json:"name"`
 }
 
-// failReader errors on every read — the io guard branch.
-type failReader struct{}
-
-func (failReader) Read([]byte) (int, error) { return 0, errors.New("boom") }
-
 func TestDecodeVersioned(t *testing.T) {
 	t.Parallel()
 
@@ -348,7 +343,7 @@ func TestDecodeVersioned(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := jsonx.DecodeVersioned[versioned](strings.NewReader(tt.input), 2)
+			got, err := jsonx.DecodeVersioned[versioned]([]byte(tt.input), 2)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("DecodeVersioned(%q) error = %v, want %q", tt.input, err, tt.wantErr)
@@ -368,17 +363,6 @@ func TestDecodeVersioned(t *testing.T) {
 	}
 }
 
-// TestDecodeVersionedReadFailure is the io guard branch: a reader
-// that cannot be read surfaces as an error, never as an absent
-// schema.
-func TestDecodeVersionedReadFailure(t *testing.T) {
-	t.Parallel()
-
-	if _, err := jsonx.DecodeVersioned[versioned](failReader{}, 2); err == nil || !strings.Contains(err.Error(), "read") {
-		t.Fatalf("DecodeVersioned(failReader) error = %v, want a read error", err)
-	}
-}
-
 // A concatenated stream is not one document, which is the whole
 // difference from DecodeForeign: trailing data there is an error,
 // here it is the next value.
@@ -389,7 +373,7 @@ func TestDecodeForeignStream(t *testing.T) {
 		N *int `json:"n"`
 	}
 
-	got, err := jsonx.DecodeForeignStream[msg](strings.NewReader(`{"n":1}{"n":2}
+	got, err := jsonx.DecodeForeignStream[msg]([]byte(`{"n":1}{"n":2}
 	  {"n":3}`))
 	if err != nil {
 		t.Fatalf("DecodeForeignStream: %v", err)
@@ -417,18 +401,18 @@ func TestDecodeForeignStreamEdges(t *testing.T) {
 		N *int `json:"n"`
 	}
 
-	empty, err := jsonx.DecodeForeignStream[msg](strings.NewReader(""))
+	empty, err := jsonx.DecodeForeignStream[msg]([]byte(""))
 	if err != nil || empty != nil {
 		t.Fatalf("empty stream = (%v, %v), want (nil, nil)", empty, err)
 	}
 
 	// Unknown fields are tolerated — foreign schemas grow.
-	grown, err := jsonx.DecodeForeignStream[msg](strings.NewReader(`{"n":1,"added_later":true}`))
+	grown, err := jsonx.DecodeForeignStream[msg]([]byte(`{"n":1,"added_later":true}`))
 	if err != nil || len(grown) != 1 {
 		t.Fatalf("unknown field = (%v, %v), want one value", grown, err)
 	}
 
-	truncated, err := jsonx.DecodeForeignStream[msg](strings.NewReader(`{"n":1}{"n":`))
+	truncated, err := jsonx.DecodeForeignStream[msg]([]byte(`{"n":1}{"n":`))
 	if err == nil {
 		t.Fatal("a truncated stream decoded clean")
 	}

@@ -439,7 +439,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, "go-binary"), []string{"--first", "go-binary=/no/such", "--rebuild", "go-binary=/no/such"}
 			},
-			exitUsage, "--first go-binary: open /no/such",
+			exitUsage, "--first go-binary: reading the build's subject manifest: open /no/such",
 		},
 		{
 			"a rebuild manifest that is not one",

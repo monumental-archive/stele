@@ -83,7 +83,7 @@ func TestValidate(t *testing.T) {
 	valid := `{"payload": "` + payload + `", "payloadType": "application/vnd.in-toto+json",` +
 		` "signatures": [{"keyid": "", "sig": "` + sig + `"}]}`
 
-	env, err := jsonx.Decode[dsse.Envelope](strings.NewReader(valid))
+	env, err := jsonx.DecodeBytes[dsse.Envelope]([]byte(valid))
 	if err != nil {
 		t.Fatalf("Decode(valid) = %v", err)
 	}

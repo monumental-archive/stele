@@ -31,6 +31,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/rootdir"
 )
 
 // Env is the variable that tells a test binary it was started as a
@@ -138,8 +140,7 @@ func Plant(tb testing.TB, name string, s *Spec) string {
 func Argv(tb testing.TB, dir string) []string {
 	tb.Helper()
 
-	//nolint:gosec // G304: a path the test planted in its own temp dir
-	raw, err := os.ReadFile(filepath.Join(dir, FileArgv))
+	raw, err := rootdir.ReadFile(dir, FileArgv)
 	if err != nil {
 		tb.Fatalf("the stand-in in %s was never run: %v", dir, err)
 	}
@@ -192,11 +193,22 @@ func locate(argv0 string) (string, error) {
 }
 
 func act(dir string, args []string, stdout, stderr io.Writer) (int, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return 0, fmt.Errorf("reading the spec: %w", err)
+	}
+
+	code, err := actIn(root, args, stdout, stderr)
+
+	return code, errors.Join(err, root.Close())
+}
+
+// actIn is act inside the stand-in's directory, opened.
+func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (int, error) {
 	files := map[string]string{}
 
 	for _, name := range []string{fileStdout, fileStderr, fileExit, fileMarker, fileWriteAfter, fileWrite} {
-		//nolint:gosec // G304: the stand-in's own planted data
-		raw, err := os.ReadFile(filepath.Join(dir, name))
+		raw, err := root.ReadFile(name)
 		if err != nil {
 			return 0, fmt.Errorf("reading the spec: %w", err)
 		}
@@ -214,8 +226,7 @@ func act(dir string, args []string, stdout, stderr io.Writer) (int, error) {
 		record.WriteString(a + "\n")
 	}
 
-	//nolint:gosec // G703: the stand-in's own planted directory
-	if err := os.WriteFile(filepath.Join(dir, FileArgv), []byte(record.String()), ownerRW); err != nil {
+	if err := root.WriteFile(FileArgv, []byte(record.String()), ownerRW); err != nil {
 		return 0, fmt.Errorf("recording argv: %w", err)
 	}
 

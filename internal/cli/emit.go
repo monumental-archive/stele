@@ -147,20 +147,33 @@ func (c cosignSigner) Check(ctx context.Context) error {
 }
 
 func (c cosignSigner) Sign(ctx context.Context, payload []byte) ([]byte, error) {
-	payloadPath := filepath.Join(c.dir, "payload.json")
-	bundlePath := filepath.Join(c.dir, "bundle.json")
+	dir, err := os.OpenRoot(c.dir)
+	if err != nil {
+		return nil, fmt.Errorf("staging the payload: %w", err)
+	}
 
-	if err := os.WriteFile(payloadPath, payload, ownerRW); err != nil {
+	bundle, err := signIn(ctx, dir, payload)
+
+	return bundle, errors.Join(err, dir.Close())
+}
+
+// signIn is Sign inside the signing directory, opened: the payload goes
+// in, and the bundle cosign left beside it comes out.
+func signIn(ctx context.Context, dir *os.Root, payload []byte) ([]byte, error) {
+	const payloadFile, bundleFile = "payload.json", "bundle.json"
+
+	if err := dir.WriteFile(payloadFile, payload, ownerRW); err != nil {
 		return nil, fmt.Errorf("staging the payload: %w", err)
 	}
 
 	//nolint:gosec // fixed executable, paths this process just built
-	cmd := exec.CommandContext(ctx, "cosign", "sign-blob", "--yes", "--bundle", bundlePath, payloadPath)
+	cmd := exec.CommandContext(ctx, "cosign", "sign-blob", "--yes",
+		"--bundle", filepath.Join(dir.Name(), bundleFile), filepath.Join(dir.Name(), payloadFile))
 	if err := runCosign(ctx, cmd); err != nil {
 		return nil, fmt.Errorf("cosign sign-blob: %w", err)
 	}
 
-	bundle, err := os.ReadFile(bundlePath) //nolint:gosec // G304: a path this process just built in its own temp dir
+	bundle, err := dir.ReadFile(bundleFile)
 	if err != nil {
 		return nil, fmt.Errorf("reading the signed bundle: %w", err)
 	}
@@ -453,7 +466,7 @@ func (ea *emitArgs) loadChainAppend() error {
 
 	links, err := emit.ReadLinks(ea.linksIn)
 	if err != nil {
-		return err
+		return fmt.Errorf("--links: %w", err)
 	}
 
 	ea.linkFiles = links
@@ -478,9 +491,9 @@ func (ea *emitArgs) loadChain() error {
 		return errors.New("--claims is required")
 	}
 
-	claimsJSON, err := readInput(ea.claims)
+	claimsJSON, err := os.ReadFile(ea.claims)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading the claims payload (--claims): %w", err)
 	}
 
 	ea.claimsDoc, err = jsonx.DecodeBytes[claims.Payload](claimsJSON)
@@ -499,7 +512,7 @@ func (ea *emitArgs) loadVSA() error {
 
 	var err error
 
-	ea.subjectList, err = digestManifest(ea.subjects)
+	ea.subjectList, err = digestManifest("the subject manifest (--subjects)", ea.subjects)
 	if err != nil {
 		return err
 	}
@@ -510,16 +523,16 @@ func (ea *emitArgs) loadVSA() error {
 	case ea.sboms == "" && ea.vsaIn.sbomSuffix == "":
 		return errors.New(sbomsRequired)
 	case ea.sboms != "":
-		ea.sbomList, err = digestManifest(ea.sboms)
+		ea.sbomList, err = digestManifest("the SBOM manifest (--sboms)", ea.sboms)
 		if err != nil {
 			return err
 		}
 	}
 
 	if ea.inventories != "" {
-		plan, rerr := readInput(ea.inventories)
+		plan, rerr := os.ReadFile(ea.inventories)
 		if rerr != nil {
-			return rerr
+			return fmt.Errorf("reading the inventory plan (--inventories): %w", rerr)
 		}
 
 		ea.inventoryList, err = parsePlan(string(plan))
@@ -643,7 +656,7 @@ func signLinks(
 	}
 
 	if err := emit.WriteLinks(ea.linksOut, links); err != nil {
-		return err
+		return fmt.Errorf("--out: %w", err)
 	}
 
 	out.logf("emit: %d signed link(s) written to %s — nothing appended or pushed", len(links), ea.linksOut)
@@ -718,7 +731,7 @@ func runEmitVSA(ctx context.Context, e *env, ea *emitArgs, out *latch) error {
 		return nil
 	}
 
-	if err := os.WriteFile(ea.out, append(pred, '\n'), ownerRW); err != nil {
+	if err := writeDoc("--out", ea.out, ownerRW, verbatim(append(pred, '\n'))); err != nil {
 		return fmt.Errorf("emit: writing the predicate: %w", err)
 	}
 

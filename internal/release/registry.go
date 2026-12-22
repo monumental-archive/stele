@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -133,7 +132,19 @@ func (c *RegistryClass) RegistrySubjects(dir string, planned []string) (*Registr
 // count of files listed, so the subject derivation can judge the plan
 // beside them and report everything at once.
 func (c *RegistryClass) scan(dir string) ([]RegistryDigest, int, []error, error) {
-	names, err := assetNames(dir, c.Extension)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, 0, nil, fmt.Errorf("release: reading the asset directory: %w", err)
+	}
+
+	digests, listed, refusals, err := c.scanIn(root)
+
+	return digests, listed, refusals, errors.Join(err, root.Close())
+}
+
+// scanIn is scan inside the digest directory, opened.
+func (c *RegistryClass) scanIn(root *os.Root) ([]RegistryDigest, int, []error, error) {
+	names, err := assetNames(root, c.Extension)
 	if err != nil {
 		return nil, 0, nil, err
 	}
@@ -145,7 +156,7 @@ func (c *RegistryClass) scan(dir string) ([]RegistryDigest, int, []error, error)
 	)
 
 	for _, name := range names {
-		d, rerr := c.read(dir, name)
+		d, rerr := c.read(root, name)
 		if rerr != nil {
 			refusals = append(refusals, fmt.Errorf("%s: %w", name, rerr))
 
@@ -166,15 +177,13 @@ func (c *RegistryClass) scan(dir string) ([]RegistryDigest, int, []error, error)
 }
 
 // read decodes one digest file in the class's form.
-func (c *RegistryClass) read(dir, name string) (RegistryDigest, error) {
-	path := filepath.Join(dir, name)
+func (c *RegistryClass) read(root *os.Root, name string) (RegistryDigest, error) {
+	raw, err := root.ReadFile(name)
+	if err != nil {
+		return RegistryDigest{}, fmt.Errorf("reading: %w", err)
+	}
 
 	if c.Form == FormBareDigest {
-		raw, err := os.ReadFile(path) //nolint:gosec // G304: the digest directory is the caller's, by design
-		if err != nil {
-			return RegistryDigest{}, fmt.Errorf("reading: %w", err)
-		}
-
 		m := sha256DigestRE.FindStringSubmatch(strings.TrimSuffix(string(raw), "\n"))
 		if m == nil {
 			return RegistryDigest{}, errors.New("is not one sha256:<64 hex> digest")
@@ -183,7 +192,7 @@ func (c *RegistryClass) read(dir, name string) (RegistryDigest, error) {
 		return RegistryDigest{File: name, Label: strings.TrimSuffix(name, c.Extension), SHA256: m[1]}, nil
 	}
 
-	return c.readDocument(path, name)
+	return c.readDocument(name, raw)
 }
 
 // readDocument decodes one digest document. The leg's field is the
@@ -191,14 +200,8 @@ func (c *RegistryClass) read(dir, name string) (RegistryDigest, error) {
 // and held to exactly the four it must carry: the signer is given what
 // these say, so an absent one is refused rather than read as empty,
 // and an extra one rather than ignored.
-func (c *RegistryClass) readDocument(path, name string) (RegistryDigest, error) {
-	f, err := os.Open(path) //nolint:gosec // G304: the digest directory is the caller's, by design
-	if err != nil {
-		return RegistryDigest{}, fmt.Errorf("reading: %w", err)
-	}
-	defer f.Close() //nolint:errcheck // read-only close
-
-	doc, err := jsonx.Decode[map[string]*string](f)
+func (c *RegistryClass) readDocument(name string, raw []byte) (RegistryDigest, error) {
+	doc, err := jsonx.DecodeBytes[map[string]*string](raw)
 	if err != nil {
 		return RegistryDigest{}, err
 	}

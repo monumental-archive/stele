@@ -154,7 +154,7 @@ func (ea *emitArgs) loadSourceVerdict() error {
 
 	env, err := os.ReadFile(ea.sourceVerdictIn)
 	if err != nil {
-		return fmt.Errorf("--source-verdict: %w", err)
+		return fmt.Errorf("reading the source verdict (--source-verdict): %w", err)
 	}
 
 	ea.sourceEnvelope = env
@@ -246,7 +246,7 @@ func runEmitSourceVSA(ctx context.Context, e *env, ea *emitArgs, out *latch) err
 		return err
 	}
 
-	if err := os.WriteFile(ea.out, append(env, '\n'), ownerRW); err != nil {
+	if err := writeDoc("--out", ea.out, ownerRW, verbatim(append(env, '\n'))); err != nil {
 		return fmt.Errorf("emit: writing the source verdict: %w", err)
 	}
 

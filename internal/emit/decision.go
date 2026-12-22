@@ -192,7 +192,19 @@ func validateDecisionInputs(in *DecisionInputs) error {
 // fails refuses: a listing that errored must never read as an empty
 // covered set.
 func coveredLines(in *DecisionInputs) ([]string, error) {
-	files, err := coveredFiles(in.Covered)
+	root, err := os.OpenRoot(in.Covered)
+	if err != nil {
+		return nil, fmt.Errorf("emit: listing the covered set: %w", err)
+	}
+
+	lines, err := coveredLinesIn(root, in)
+
+	return lines, errors.Join(err, root.Close())
+}
+
+// coveredLinesIn is coveredLines inside the covered directory, opened.
+func coveredLinesIn(root *os.Root, in *DecisionInputs) ([]string, error) {
+	files, err := coveredFiles(root)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +223,7 @@ func coveredLines(in *DecisionInputs) ([]string, error) {
 	lines := make([]string, 0, len(files)+len(in.Also))
 
 	for _, f := range files {
-		sum, herr := fileSHA256(f)
+		sum, herr := fileSHA256(root, f)
 		if herr != nil {
 			return nil, herr
 		}
@@ -230,12 +242,12 @@ func coveredLines(in *DecisionInputs) ([]string, error) {
 	return lines, nil
 }
 
-// coveredFiles lists every regular file under dir, sorted by path —
+// coveredFiles lists every regular file under root, sorted by path —
 // the order the record has always listed them in.
-func coveredFiles(dir string) ([]string, error) {
+func coveredFiles(root *os.Root) ([]string, error) {
 	var files []string
 
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, werr error) error {
+	err := fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
 			return werr
 		}
@@ -279,8 +291,8 @@ func selectInventory(files []string, inventory string) ([]string, error) {
 }
 
 // fileSHA256 hashes one covered document.
-func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path) //nolint:gosec // G304: a file the walk of the caller's covered set listed
+func fileSHA256(root *os.Root, path string) (string, error) {
+	f, err := root.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("emit: covered document: %w", err)
 	}

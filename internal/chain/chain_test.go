@@ -26,7 +26,7 @@ const validNote = `{
 func decodeNote(t *testing.T, doc string) *chain.Note {
 	t.Helper()
 
-	n, err := jsonx.Decode[chain.Note](strings.NewReader(doc))
+	n, err := jsonx.DecodeBytes[chain.Note]([]byte(doc))
 	if err != nil {
 		t.Fatalf("Decode = %v", err)
 	}
@@ -119,7 +119,7 @@ func TestNoteValidateRefusals(t *testing.T) {
 func decodePredicate(t *testing.T, doc string) *chain.Predicate {
 	t.Helper()
 
-	p, err := jsonx.Decode[chain.Predicate](strings.NewReader(doc))
+	p, err := jsonx.DecodeBytes[chain.Predicate]([]byte(doc))
 	if err != nil {
 		t.Fatalf("Decode = %v", err)
 	}

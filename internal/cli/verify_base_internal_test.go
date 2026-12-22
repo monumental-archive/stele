@@ -87,7 +87,7 @@ func publicGood(t *testing.T) string {
 func recordedForge(t *testing.T) *env {
 	t.Helper()
 
-	return servedBy(t, gh.Snapshot{Dir: "testdata/base-images"})
+	return servedBy(t, snapshotAt(t, "testdata/base-images"))
 }
 
 // servedBy is an environment whose attestation store is forge's.

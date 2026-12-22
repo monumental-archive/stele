@@ -140,6 +140,12 @@ func subjectShape(policyAt *policyFlag, class string) (*release.Compiled, error)
 	return c.Subjects.Compile(class)
 }
 
+// subjectsOutput is one set of lines and the file a flag named for it.
+type subjectsOutput struct {
+	flag, path string
+	lines      []byte
+}
+
 // runDeriveSubjects computes the lines, then places them. Nothing is
 // written until the whole set has been judged, so a refused set
 // leaves no file a later step could mistake for a manifest.
@@ -151,7 +157,7 @@ func runDeriveSubjects(sa *subjectsArgs, out *latch) error {
 
 	var (
 		primary []byte
-		files   = map[string][]byte{}
+		outputs []subjectsOutput
 	)
 
 	if sa.registryClass != nil {
@@ -161,7 +167,7 @@ func runDeriveSubjects(sa *subjectsArgs, out *latch) error {
 		}
 
 		primary = r.Bytes()
-		files[sa.registryOut] = primary
+		outputs = []subjectsOutput{{"--registry-subjects-out", sa.registryOut, primary}}
 	} else {
 		m, merr := sa.assetClass.Subjects(sa.dir, planned)
 		if merr != nil {
@@ -169,17 +175,19 @@ func runDeriveSubjects(sa *subjectsArgs, out *latch) error {
 		}
 
 		primary = m.SubjectLines()
-		files[sa.subjectsOut] = primary
-		files[sa.legSubjectsOut] = m.LegLines()
+		outputs = []subjectsOutput{
+			{"--subjects-out", sa.subjectsOut, primary},
+			{"--leg-subjects-out", sa.legSubjectsOut, m.LegLines()},
+		}
 	}
 
-	for path, content := range files {
-		if path == "" {
+	for _, o := range outputs {
+		if o.path == "" {
 			continue
 		}
 
-		if err := os.WriteFile(path, content, ownerRW); err != nil {
-			return fmt.Errorf("derive subjects: writing %s: %w", path, err)
+		if err := writeDoc(o.flag, o.path, ownerRW, verbatim(o.lines)); err != nil {
+			return fmt.Errorf("derive subjects: writing the lines: %w", err)
 		}
 	}
 
@@ -196,13 +204,12 @@ func runDeriveSubjects(sa *subjectsArgs, out *latch) error {
 // strings, each present. A null in it is refused rather than read as
 // an empty leg.
 func readPlannedLegs(path string) ([]string, error) {
-	f, err := os.Open(path) //nolint:gosec // the path is the --expected flag; reading where asked is the feature
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 	if err != nil {
-		return nil, fmt.Errorf("derive subjects: reading the planned legs: %w", err)
+		return nil, fmt.Errorf("derive subjects: reading the planned legs (--expected): %w", err)
 	}
-	defer f.Close() //nolint:errcheck // read-only close
 
-	list, err := jsonx.Decode[[]*string](f)
+	list, err := jsonx.DecodeBytes[[]*string](raw)
 	if err != nil {
 		return nil, fmt.Errorf("derive subjects: the planned legs in %s are not a JSON list of strings: %w", path, err)
 	}

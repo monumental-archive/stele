@@ -19,7 +19,6 @@ package cargodeny
 import (
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
@@ -145,8 +144,8 @@ type counts struct {
 // version) because one crate version can arrive by several graphs.
 // The count the summary is checked against is diagnostics, not
 // findings: that is what cargo-deny counts.
-func Read(r io.Reader) (*Scan, error) {
-	msgs, err := jsonx.DecodeForeignStream[message](r)
+func Read(b []byte) (*Scan, error) {
+	msgs, err := jsonx.DecodeForeignStream[message](b)
 	if err != nil {
 		return nil, fmt.Errorf("cargo-deny: %w", err)
 	}

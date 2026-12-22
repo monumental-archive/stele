@@ -14,8 +14,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"maps"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -361,7 +361,10 @@ func verifyBase(ctx context.Context, e *env, args []string) error {
 		return nil
 	}
 
-	if err := writeUpstreamFacts(in.factsOut, &run.upstream); err != nil {
+	// The verified upstream facts: the document an approval of the image
+	// signs.
+	encode := func(w io.Writer) error { return jsonx.Encode(w, &run.upstream) }
+	if err := writeDoc("--facts-out", in.factsOut, ownerRW, encode); err != nil {
 		return asOutput(fmt.Errorf("%s: %w", gateName, err))
 	}
 
@@ -386,25 +389,4 @@ func loadBasePolicy(policyAt *policyFlag) (*assert.Policy, error) {
 	}
 
 	return pol, nil
-}
-
-// writeUpstreamFacts writes the verified upstream facts, the document
-// an approval of the image signs.
-func writeUpstreamFacts(path string, facts *baseimage.UpstreamFacts) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, ownerRW) //nolint:gosec // operator-supplied
-	if err != nil {
-		return fmt.Errorf("--facts-out: %w", err)
-	}
-
-	if err := jsonx.Encode(f, facts); err != nil {
-		_ = f.Close() //nolint:errcheck // the encode failure is the one reported
-
-		return fmt.Errorf("--facts-out: %w", err)
-	}
-
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("--facts-out: %w", err)
-	}
-
-	return nil
 }

@@ -140,6 +140,8 @@ func (ia *releaseInventoriesArgs) check() error {
 
 // inventoriesRun is one run's resolved facts.
 type inventoriesRun struct {
+	// dst is the output directory, opened.
+	dst    *os.Root
 	e      *env
 	ia     *releaseInventoriesArgs
 	pol    *assert.Policy
@@ -163,7 +165,13 @@ func runDeriveInventories(ctx context.Context, e *env, ia *releaseInventoriesArg
 		return fmt.Errorf("derive inventories: %w", err)
 	}
 
-	run := &inventoriesRun{e: e, ia: ia, pol: pol, suffix: *ev.SBOMSuffix, base: baseName(ia), out: out}
+	dst, err := os.OpenRoot(ia.outDir)
+	if err != nil {
+		return fmt.Errorf("derive inventories: --out-dir: %w", err)
+	}
+	defer closeSession(dst, e.stderr)
+
+	run := &inventoriesRun{e: e, ia: ia, dst: dst, pol: pol, suffix: *ev.SBOMSuffix, base: baseName(ia), out: out}
 
 	classes, err := judgeClassCombination(ev, splitList(ia.classes))
 	if err != nil {
@@ -341,9 +349,9 @@ func (r *inventoriesRun) judgePlans() ([]assert.PlanEntry, error) {
 	files := make([]assert.PlanFile, 0, len(r.ia.plans))
 
 	for _, path := range r.ia.plans {
-		content, err := os.ReadFile(path) //nolint:gosec // the plan paths are operator-supplied by design
+		content, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 		if err != nil {
-			return nil, fmt.Errorf("derive inventories: %w", err)
+			return nil, fmt.Errorf("derive inventories: reading a build leg's plan: %w", err)
 		}
 
 		files = append(files, assert.PlanFile{Name: path, Content: content})
@@ -529,14 +537,20 @@ func (r *inventoriesRun) withoutPlans(ctx context.Context) ([]string, error) {
 // viewName is the release view's asset name.
 func (r *inventoriesRun) viewName() string { return r.base + "-" + r.ia.version + r.suffix }
 
-// write admits one document and writes it into the output directory.
+// write admits one document, as writeInventory does, and writes it into
+// the output directory.
 func (r *inventoriesRun) write(name string, document *sbom.Document) error {
-	path := filepath.Join(r.ia.outDir, name)
-
-	discard := &latch{w: io.Discard}
-
-	if err := writeInventory(path, document, io.Discard, discard); err != nil {
+	if err := sbom.Admit(document); err != nil {
 		return err
+	}
+
+	f, err := r.dst.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, sharedRW)
+	if err != nil {
+		return fmt.Errorf("derive inventories: --out-dir: %w", err)
+	}
+
+	if err := encodeInto(f, func(w io.Writer) error { return jsonx.Encode(w, document) }); err != nil {
+		return fmt.Errorf("derive inventories: --out-dir: %s: %w", name, err)
 	}
 
 	return nil

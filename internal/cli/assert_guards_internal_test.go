@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
@@ -74,7 +75,8 @@ func TestADebtFileIsRefusedInTheTargetsName(t *testing.T) {
 				args = append(args, plans.plan)
 			}
 
-			refusedAsUsage(t, e, args, "stele assert "+tt.target+": read "+debt+": is a directory\n")
+			refusedAsUsage(t, e, args, "stele assert "+tt.target+": reading the debt file (--debt, or the policy's debtFile): "+
+				"read "+debt+": is a directory\n")
 		})
 	}
 }
@@ -167,18 +169,17 @@ func TestAnAssertInputIsRefusedBeforeTheWalk(t *testing.T) {
 	}
 }
 
-// TestADocumentThatWillNotRender: the encoder's own failure is the
-// output's, naming the flag like one that could not be placed.
+// TestADocumentThatWillNotRender: the encoder's own failure is
+// reported, naming the flag like one that could not be placed.
 func TestADocumentThatWillNotRender(t *testing.T) {
 	t.Parallel()
 
 	torn := errors.New("torn")
 
-	err := writeDoc("--out", filepath.Join(t.TempDir(), "doc.json"), func(io.Writer) error { return torn })
+	err := writeDoc("--out", filepath.Join(t.TempDir(), "doc.json"), ownerRW, func(io.Writer) error { return torn })
 
-	var output outputError
-	if !errors.As(err, &output) || !errors.Is(err, torn) || err.Error() != "--out: torn" {
-		t.Fatalf("writeDoc = %v, want an output error naming the flag", err)
+	if !errors.Is(err, torn) || err.Error() != "--out: torn" {
+		t.Fatalf("writeDoc = %v, want the encoder's failure under the flag", err)
 	}
 }
 
@@ -187,7 +188,7 @@ func TestADocumentThatWillNotRender(t *testing.T) {
 func TestADocumentTheDiskRefuses(t *testing.T) {
 	t.Parallel()
 
-	err := writeDoc("--out", filepath.Join(t.TempDir(), "doc.json"), func(w io.Writer) error {
+	err := writeDoc("--out", filepath.Join(t.TempDir(), "doc.json"), ownerRW, func(w io.Writer) error {
 		f, ok := w.(*os.File)
 		if !ok {
 			return errors.New("not a file")
@@ -196,9 +197,8 @@ func TestADocumentTheDiskRefuses(t *testing.T) {
 		return f.Close()
 	})
 
-	var output outputError
-	if !errors.As(err, &output) || !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("writeDoc = %v, want the close failure as an output error", err)
+	if !errors.Is(err, os.ErrClosed) || !strings.HasPrefix(err.Error(), "--out: ") {
+		t.Fatalf("writeDoc = %v, want the close failure under the flag", err)
 	}
 }
 

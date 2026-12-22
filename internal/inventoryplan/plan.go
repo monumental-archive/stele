@@ -17,7 +17,6 @@ package inventoryplan
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -26,6 +25,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/rootdir"
 )
 
 // PlanEntry is one planned document, in the field order `assert plans`
@@ -167,13 +167,16 @@ type cargoManifest struct {
 	} `toml:"package"`
 }
 
+// cargoFile is the crate manifest's name.
+const cargoFile = "Cargo.toml"
+
 // cratePackageName reads package.name from the crate's manifest.
 func cratePackageName(dir string) (string, error) {
-	path := filepath.Join(dir, "Cargo.toml")
+	path := filepath.Join(dir, cargoFile)
 
-	raw, err := os.ReadFile(path) //nolint:gosec // the caller names the crate its leg built
+	raw, err := rootdir.ReadFile(dir, cargoFile)
 	if err != nil {
-		return "", fmt.Errorf("reading the crate manifest: %w", err)
+		return "", fmt.Errorf("reading the crate manifest in %s: %w", dir, err)
 	}
 
 	var m cargoManifest

@@ -17,7 +17,6 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/trust"
@@ -61,7 +60,7 @@ func TestAssertCaptureThrough(t *testing.T) {
 	t.Run("evidence", func(t *testing.T) {
 		e := newTestEnv(t)
 		snap := evidenceSnapshot(t)
-		e.reads(gh.Snapshot{Dir: snap.dir})
+		e.reads(snapshotAt(t, snap.dir))
 
 		into := filepath.Join(t.TempDir(), "capture")
 
@@ -78,7 +77,7 @@ func TestAssertCaptureThrough(t *testing.T) {
 	t.Run("blast-radius", func(t *testing.T) {
 		e := newTestEnv(t)
 		blast := blastSnapshot(t)
-		e.reads(gh.Snapshot{Dir: blast.dir})
+		e.reads(snapshotAt(t, blast.dir))
 		// The policy declares a canary, so the scan must report it:
 		// anything else is CANNOT_JUDGE, and the capture would not be
 		// what failed.

@@ -23,8 +23,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -135,7 +135,20 @@ func (c *AssetClass) Subjects(dir string, planned []string) (*Manifest, error) {
 		return nil, err
 	}
 
-	names, err := assetNames(dir, c.Extension)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("release: reading the asset directory: %w", err)
+	}
+
+	m, err := c.subjectsIn(root, legs)
+
+	return m, errors.Join(err, root.Close())
+}
+
+// subjectsIn is Subjects inside the asset directory, opened, against
+// the legs the plan named.
+func (c *AssetClass) subjectsIn(root *os.Root, legs []Leg) (*Manifest, error) {
+	names, err := assetNames(root, c.Extension)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +201,7 @@ func (c *AssetClass) Subjects(dir string, planned []string) (*Manifest, error) {
 		return nil, fmt.Errorf("release: %s subjects: %w", c.Name, errors.Join(refusals...))
 	}
 
-	return digestAll(dir, names, legs, chosen)
+	return digestAll(root, names, legs, chosen)
 }
 
 // legs parses the plan, refusing an empty or repeated one.
@@ -252,13 +265,13 @@ func matching(names []string, suffix string) []string {
 	return out
 }
 
-// assetNames lists the files in dir carrying ext, in byte order —
+// assetNames lists the files in root carrying ext, in byte order —
 // what `./*<ext>` expands to under C.UTF-8. Hidden names are not
 // listed, as the glob does not list them. A name sha256sum would
 // escape, or an entry that is not a regular file, is refused: either
 // would put a line in the manifest that names something else.
-func assetNames(dir, ext string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
+func assetNames(root *os.Root, ext string) ([]string, error) {
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return nil, fmt.Errorf("release: reading the asset directory: %w", err)
 	}
@@ -275,7 +288,7 @@ func assetNames(dir, ext string) ([]string, error) {
 			return nil, fmt.Errorf("release: asset %q carries a character a subject line cannot", name)
 		}
 
-		info, serr := os.Stat(filepath.Join(dir, name))
+		info, serr := root.Stat(name)
 		if serr != nil {
 			return nil, fmt.Errorf("release: reading asset %s: %w", name, serr)
 		}
@@ -292,12 +305,12 @@ func assetNames(dir, ext string) ([]string, error) {
 	return names, nil
 }
 
-func digestAll(dir string, names []string, legs []Leg, chosen [][]string) (*Manifest, error) {
+func digestAll(root *os.Root, names []string, legs []Leg, chosen [][]string) (*Manifest, error) {
 	digests := make(map[string]string, len(names))
 	m := &Manifest{Subjects: make([]Subject, 0, len(names))}
 
 	for _, name := range names {
-		d, err := FileDigest(filepath.Join(dir, name))
+		d, err := FileDigest(root, name)
 		if err != nil {
 			return nil, err
 		}
@@ -315,19 +328,19 @@ func digestAll(dir string, names []string, legs []Leg, chosen [][]string) (*Mani
 	return m, nil
 }
 
-// FileDigest is the sha256 of one file's bytes, hex-encoded: the
+// FileDigest is the sha256 of the bytes of one file in root, hex-encoded: the
 // digest a `sha256sum` line carries, defined once for every leg that
 // hashes an asset.
-func FileDigest(path string) (string, error) {
-	f, err := os.Open(path) //nolint:gosec // G304: the asset directory is the caller's, by design
+func FileDigest(root *os.Root, name string) (string, error) {
+	f, err := root.Open(name)
 	if err != nil {
-		return "", fmt.Errorf("release: hashing %s: %w", filepath.Base(path), err)
+		return "", fmt.Errorf("release: hashing %s: %w", name, err)
 	}
 	defer f.Close() //nolint:errcheck // read-only close
 
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return "", fmt.Errorf("release: hashing %s: %w", filepath.Base(path), err)
+		return "", fmt.Errorf("release: hashing %s: %w", name, err)
 	}
 
 	return hex.EncodeToString(h.Sum(nil)), nil

@@ -301,7 +301,7 @@ func TestPlanRefusals(t *testing.T) {
 			name:  "no crate manifest",
 			class: "pgrx-extension",
 			in:    crate(""),
-			want:  "reading the crate manifest:",
+			want:  "reading the crate manifest in ",
 		},
 		{
 			name:  "a manifest that is not TOML",

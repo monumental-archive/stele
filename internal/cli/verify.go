@@ -491,7 +491,7 @@ func runRepro(ctx context.Context, e *env, ra *reproArgs) error {
 		return usageOf(reproName, fmt.Errorf("released: %w", err))
 	}
 
-	built, err := digestManifest(ra.rebuilt)
+	built, err := digestManifest("the rebuilt manifest (--rebuilt)", ra.rebuilt)
 	if err != nil {
 		return usageOf(reproName, fmt.Errorf("rebuilt: %w", err))
 	}
@@ -817,9 +817,9 @@ func (p *reproPopulation) facts(rebuilt int) []report.Fact {
 // launder that refusal into a text parse that happens to fail
 // differently.
 func reproSubjects(path string, policyAt *policyFlag, scope reproScope) (*reproPopulation, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // the manifest path is operator-supplied by design
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 	if err != nil {
-		return nil, err //nolint:wrapcheck // reported under the flag's own name by the caller
+		return nil, fmt.Errorf("reading the released manifest (--released): %w", err)
 	}
 
 	if bytes.HasPrefix(bytes.TrimLeft(raw, " \t\r\n"), []byte("{")) {
@@ -1132,12 +1132,9 @@ func (va *verifyArgs) loadSubjects() error {
 		return nil
 	}
 
-	manifest, err := os.ReadFile(va.subjects)
-	if err != nil {
-		return fmt.Errorf("reading the subject manifest: %w", err)
-	}
+	var err error
 
-	va.subjectList, err = parseManifest(string(manifest))
+	va.subjectList, err = digestManifest("the subject manifest (--subjects)", va.subjects)
 
 	return err
 }
@@ -1151,12 +1148,8 @@ func (va *verifyArgs) loadSBOMs() error {
 				" where a release states its SBOM assets")
 		}
 	} else {
-		manifest, err := os.ReadFile(va.sboms)
-		if err != nil {
-			return fmt.Errorf("reading the SBOM manifest: %w", err)
-		}
-
-		if va.sbomList, err = parseManifest(string(manifest)); err != nil {
+		var err error
+		if va.sbomList, err = digestManifest("the SBOM manifest (--sboms)", va.sboms); err != nil {
 			return err
 		}
 	}
@@ -1167,7 +1160,7 @@ func (va *verifyArgs) loadSBOMs() error {
 
 	manifest, err := os.ReadFile(va.inventories)
 	if err != nil {
-		return fmt.Errorf("reading the inventory plan: %w", err)
+		return fmt.Errorf("reading the inventory plan (--inventories): %w", err)
 	}
 
 	va.inventoryList, err = parsePlan(string(manifest))

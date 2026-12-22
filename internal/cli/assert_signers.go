@@ -164,7 +164,7 @@ func (a *signerArgs) load() (*assert.Policy, *ctlog.Checkpoint, error) {
 	case errors.Is(err, ctlog.ErrNoCheckpoint):
 		return pol, nil, nil
 	case err != nil:
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("--checkpoint: %w", err)
 	case a.startAt.set:
 		return nil, nil, fmt.Errorf("--start-at founds a new checkpoint and %s already holds one "+
 			"(next %d): resume without --start-at, or remove the file knowingly", a.cpPath, cp.Next)

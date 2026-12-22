@@ -12,7 +12,6 @@
 package policyfile
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"maps"
@@ -58,7 +57,7 @@ type Document struct {
 // from another schema refuses with a version error, never incidentally
 // with an unknown-field error (stele#107).
 func Load(b []byte) (*Document, error) {
-	d, err := jsonx.DecodeVersioned[Document](bytes.NewReader(b), jsonx.Epoch)
+	d, err := jsonx.DecodeVersioned[Document](b, jsonx.Epoch)
 	if err != nil {
 		return nil, fmt.Errorf("policy: %w", err)
 	}

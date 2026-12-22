@@ -23,6 +23,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -66,10 +67,22 @@ type vexArgs struct {
 // subject pairs one artifact identifier with the inventory describing
 // it. The identifier is what a statement's product will be, so the
 // caller decides the unit of description — the release, or one
-// artifact within it.
+// artifact within it. File is the inventory's own name, for a message.
 type subject struct {
 	product   string
-	inventory string
+	file      string
+	inventory []byte
+}
+
+// namedSubject reads the inventory at path, which flagName named, for
+// the product it describes.
+func namedSubject(flagName, product, path string) (subject, error) {
+	inventory, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
+	if err != nil {
+		return subject{}, fmt.Errorf("derive vex: %s: reading its inventory (%s): %w", product, flagName, err)
+	}
+
+	return subject{product: product, file: filepath.Base(path), inventory: inventory}, nil
 }
 
 // parseVEXArgs reads the flag surface.
@@ -162,7 +175,12 @@ func parseSubjects(spec string) ([]subject, error) {
 			return nil, fmt.Errorf("derive vex: %q is not <product-id>=<inventory-path>", pair)
 		}
 
-		out = append(out, subject{product: strings.TrimSpace(product), inventory: strings.TrimSpace(inventory)})
+		s, err := namedSubject("--subjects", strings.TrimSpace(product), strings.TrimSpace(inventory))
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, s)
 	}
 
 	if len(out) == 0 {
@@ -292,7 +310,7 @@ func releaseViewSubject(va *vexArgs, vp *policy.Policy) (subject, error) {
 		return subject{}, fmt.Errorf("derive vex: %w", err)
 	}
 
-	return subject{product: product, inventory: va.releaseView}, nil
+	return namedSubject("--release-view", product, va.releaseView)
 }
 
 // vexSubjects is the subject list: the caller's pairs, or the
@@ -334,41 +352,59 @@ func vexSubjects(va *vexArgs, doc *policyfile.Document) ([]subject, error) {
 
 	suffix := *ev.SBOMSuffix
 
-	entries, err := os.ReadDir(va.inventories)
+	dir, err := os.OpenRoot(va.inventories)
 	if err != nil {
 		return nil, fmt.Errorf("derive vex: --inventories: %w", err)
 	}
 
-	discovered := 0
-
-	for _, e := range entries { // os.ReadDir returns name order
-		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), suffix) {
-			continue
-		}
-
-		path := filepath.Join(va.inventories, e.Name())
-
-		if view != nil {
-			if info, serr := os.Stat(path); serr == nil && os.SameFile(info, view) {
-				continue
-			}
-		}
-
-		name, nerr := inventoryName(path)
-		if nerr != nil {
-			return nil, nerr
-		}
-
-		out = append(out, subject{product: name, inventory: path})
-		discovered++
+	discovered, err := discoverSubjects(dir, suffix, view)
+	if err = errors.Join(err, dir.Close()); err != nil {
+		return nil, fmt.Errorf("derive vex: --inventories: %w", err)
 	}
 
 	// A release whose only inventory is its view (no per-artifact
 	// documents) is a release described whole; with no view, an empty
 	// directory describes nothing.
-	if discovered == 0 && view == nil {
+	if len(discovered) == 0 && view == nil {
 		return nil, fmt.Errorf("derive vex: %s holds no *%s inventory — a document describing nothing covers nothing",
 			va.inventories, suffix)
+	}
+
+	return append(out, discovered...), nil
+}
+
+// discoverSubjects reads every inventory in the directory, opened,
+// except the release view when it is one of them.
+func discoverSubjects(dir *os.Root, suffix string, view os.FileInfo) ([]subject, error) {
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return nil, fmt.Errorf("listing them: %w", err)
+	}
+
+	var out []subject
+
+	for _, e := range entries { // fs.ReadDir returns name order
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), suffix) {
+			continue
+		}
+
+		if view != nil {
+			if info, serr := dir.Stat(e.Name()); serr == nil && os.SameFile(info, view) {
+				continue
+			}
+		}
+
+		inventory, rerr := dir.ReadFile(e.Name())
+		if rerr != nil {
+			return nil, fmt.Errorf("reading %s: %w", e.Name(), rerr)
+		}
+
+		name, nerr := inventoryName(e.Name(), inventory)
+		if nerr != nil {
+			return nil, nerr
+		}
+
+		out = append(out, subject{product: name, file: e.Name(), inventory: inventory})
 	}
 
 	return out, nil
@@ -379,21 +415,15 @@ type spdxName struct {
 	Name *string `json:"name"`
 }
 
-// inventoryName reads an inventory's own document name.
-func inventoryName(path string) (string, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // a file in the directory the caller named
-	if err != nil {
-		return "", fmt.Errorf("derive vex: %w", err)
-	}
-
+// inventoryName reads the document name of the inventory in file.
+func inventoryName(file string, raw []byte) (string, error) {
 	doc, err := jsonx.DecodeForeign[spdxName](raw)
 	if err != nil {
-		return "", fmt.Errorf("derive vex: %s is not an inventory document: %w", filepath.Base(path), err)
+		return "", fmt.Errorf("%s is not an inventory document: %w", file, err)
 	}
 
 	if doc.Name == nil || strings.TrimSpace(*doc.Name) == "" {
-		return "", fmt.Errorf("derive vex: %s carries no name — its statements would name no product",
-			filepath.Base(path))
+		return "", fmt.Errorf("%s carries no name — its statements would name no product", file)
 	}
 
 	return *doc.Name, nil
@@ -403,26 +433,20 @@ func inventoryName(path string) (string, error) {
 func scanSubject(
 	ctx context.Context, pol *triage.Policy, scanner osv.Scanner, decisions *vexjoin.Decisions, s subject,
 ) (triage.Split, error) {
-	inventory, err := os.ReadFile(s.inventory)
-	if err != nil {
-		return triage.Split{}, fmt.Errorf("derive vex: %s: %w", s.product, err)
-	}
-
 	// The inventory is another tool's document as often as this one's
 	// (an image scanner's, the forge's dependency graph): admitted
 	// before it is scanned, because a versionless PURL is a package
 	// the scan cannot see and the coverage below would not cover.
-	if _, aerr := sbom.AdmitBytes(inventory); aerr != nil {
+	if _, aerr := sbom.AdmitBytes(s.inventory); aerr != nil {
 		return triage.Split{}, fmt.Errorf("derive vex: %s: %w", s.product, aerr)
 	}
 
-	report, err := scanner.Scan(ctx, inventory)
+	report, err := scanner.Scan(ctx, s.inventory)
 	if errors.Is(err, osv.ErrZeroPackages) {
 		// A scan that read nothing must not report clean: an inventory
 		// parsing to zero packages would derive a document asserting
 		// coverage of an empty dependency set.
-		return triage.Split{}, fmt.Errorf("derive vex: %s: %s parsed to zero packages", s.product,
-			filepath.Base(s.inventory))
+		return triage.Split{}, fmt.Errorf("derive vex: %s: %s parsed to zero packages", s.product, s.file)
 	}
 
 	if err != nil {

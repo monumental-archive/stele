@@ -47,30 +47,24 @@ type claimsArgs struct {
 // the ref that names it, so a gated claim's evidence says which
 // reviewed code defined the control.
 //
-// Reads are confined to the tree by construction — a declared path
-// that escapes the root is refused rather than followed, because the
-// path comes from a policy file and a policy is data.
+// Reads are confined to the tree by construction — it is opened as a
+// root, so a declared path that leaves it is refused rather than
+// followed, because the path comes from a policy file and a policy is
+// data.
 type treeDir struct {
-	root string
+	root *os.Root
 	ref  string
 }
 
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (t treeDir) File(path string) ([]byte, bool, error) {
-	full := filepath.Join(t.root, filepath.FromSlash(path))
-
-	rel, err := filepath.Rel(t.root, full)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil, false, fmt.Errorf("claims: %q escapes the reviewed tree", path)
-	}
-
-	content, err := os.ReadFile(full) //nolint:gosec // the path is policy-declared and confined above
+	content, err := t.root.ReadFile(filepath.FromSlash(path))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
 
 	if err != nil {
-		return nil, false, fmt.Errorf("claims: %w", err)
+		return nil, false, fmt.Errorf("claims: reading %s from the reviewed tree (--canon-root): %w", path, err)
 	}
 
 	return content, true, nil
@@ -146,18 +140,43 @@ func runDeriveClaims(ctx context.Context, e *env, ca *claimsArgs, doc io.Writer,
 
 	switch {
 	case ca.snapshotDir != "":
-		rules = gh.Snapshot{Dir: ca.snapshotDir}
+		s, serr := openSnapshot(ca.snapshotDir)
+		if serr != nil {
+			return fmt.Errorf("derive claims: %w", serr)
+		}
+		defer closeSession(s, e.stderr)
+
+		rules = s
 	case ca.captureDir != "":
-		rules = gh.Capture{Live: e.newClient(), Dir: ca.captureDir}
+		c, cerr := openCapture(e.newClient(), ca.captureDir)
+		if cerr != nil {
+			return fmt.Errorf("derive claims: %w", cerr)
+		}
+		defer closeSession(c, e.stderr)
+
+		rules = c
 	default:
 		rules = e.newClient()
+	}
+
+	// A table that rests nothing on the tree never asks for it.
+	var tree claims.TreeReader
+
+	if table.NeedsTree() {
+		root, rerr := os.OpenRoot(ca.canonRoot)
+		if rerr != nil {
+			return fmt.Errorf("derive claims: opening the reviewed tree (--canon-root): %w", rerr)
+		}
+		defer closeSession(root, e.stderr)
+
+		tree = treeDir{root: root, ref: ca.canonRef}
 	}
 
 	owner, repo, _ := strings.Cut(ca.repo, "/")
 
 	deriver := &claims.Deriver{
 		Rules: rules,
-		Tree:  treeDir{root: ca.canonRoot, ref: ca.canonRef},
+		Tree:  tree,
 		Now:   func() time.Time { return time.Now().UTC() },
 		Log:   out.logf,
 	}
@@ -201,7 +220,7 @@ func claimsTable(policyAt *policyFlag) (*claims.Table, error) {
 	return doc.Source.Claims, nil
 }
 
-// writeJSONDoc places one document: a named file, or the document
+// writeJSONDoc places one document: the file --out names, or the document
 // stream when unnamed. The latch is passed for its error latch alone,
 // so a failed document write is the same exitIO every other stream
 // failure is.
@@ -214,16 +233,7 @@ func writeJSONDoc(path string, doc any, stream io.Writer, out *latch) error {
 		return nil
 	}
 
-	f, err := os.Create(path) //nolint:gosec // the path is the --out flag; writing where asked is the feature
-	if err != nil {
-		return fmt.Errorf("derive: %w", err)
-	}
-
-	if err := jsonx.Encode(f, doc); err != nil {
-		return errors.Join(err, f.Close())
-	}
-
-	if err := f.Close(); err != nil {
+	if err := writeDoc("--out", path, sharedRW, func(w io.Writer) error { return jsonx.Encode(w, doc) }); err != nil {
 		return fmt.Errorf("derive: %w", err)
 	}
 

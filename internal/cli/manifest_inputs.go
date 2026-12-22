@@ -12,6 +12,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -83,9 +84,9 @@ func splitClassLines(flagName string, files classLines) ([]legSubjectSet, error)
 	)
 
 	for _, f := range files {
-		raw, err := readInput(f.path)
+		raw, err := os.ReadFile(f.path)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("reading the %s lines (%s): %w", f.class, flagName, err)
 		}
 
 		split, err := splitOneClass(flagName, f.class, string(raw))
@@ -180,7 +181,19 @@ func assetsDirectory(dir string) error {
 // manifest does not pin still ships. A subdirectory is refused too:
 // a release's assets are files.
 func hashAssetsDir(dir string) ([]verify.Subject, error) {
-	entries, err := os.ReadDir(dir)
+	assets, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("--assets-dir: %w", err)
+	}
+
+	subjects, err := hashAssets(assets)
+
+	return subjects, errors.Join(err, assets.Close())
+}
+
+// hashAssets is hashAssetsDir inside the directory, opened.
+func hashAssets(assets *os.Root) ([]verify.Subject, error) {
+	entries, err := fs.ReadDir(assets.FS(), ".")
 	if err != nil {
 		return nil, fmt.Errorf("--assets-dir: %w", err)
 	}
@@ -198,7 +211,7 @@ func hashAssetsDir(dir string) ([]verify.Subject, error) {
 			return nil, fmt.Errorf("--assets-dir: %q carries a character a sha256sum record cannot", name)
 		}
 
-		info, serr := os.Stat(filepath.Join(dir, name))
+		info, serr := assets.Stat(name)
 		if serr != nil {
 			return nil, fmt.Errorf("--assets-dir: %w", serr)
 		}
@@ -207,7 +220,7 @@ func hashAssetsDir(dir string) ([]verify.Subject, error) {
 			return nil, fmt.Errorf("--assets-dir: %s is not a regular file — a release's assets are files", name)
 		}
 
-		digest, derr := release.FileDigest(filepath.Join(dir, name))
+		digest, derr := release.FileDigest(assets, name)
 		if derr != nil {
 			return nil, fmt.Errorf("--assets-dir: %w", derr)
 		}
