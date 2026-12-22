@@ -269,7 +269,9 @@ copied into this repository.
   derived, never typed, and one found already wrong is evidence of a
   broken earlier release. Repairing it in passing destroys that
   evidence (the pgrx `--next.sql` refusal, #374's fuzz-lockfile lint,
-  `derive bump`'s drift refusal). Surface, refuse, let a human read the
+  `derive bump`'s drift refusal, which excepts a mirror already at the
+  release being cut: that is the release's own interrupted write, and
+  a re-run finishes it). Surface, refuse, let a human read the
   wreckage.
 
 - **The bash is a reference, not an oracle.** Ported logic runs beside

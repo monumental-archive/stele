@@ -90,22 +90,18 @@ func runDeriveBump(da *deriveArgs, bump *bumpArgs, out *latch) error {
 	files := []string{}
 
 	if len(set.Sites) > 0 || set.DateSite != nil {
-		// The pre-write state must be one of exactly two facts: the
-		// mirrors carry the version last released (a fresh run), or they
-		// already carry the version being released (a re-run of a release
-		// step, which must be safe to repeat). Anything else is drift,
-		// and drift is surfaced, never overwritten.
-		current, verr := set.Version()
-		if verr != nil {
-			return verr
+		// Each mirror must carry one of exactly two versions: the last
+		// release, or the release being cut, which is that release's own
+		// write (a re-run, or a run that finishes an interrupted one).
+		// Anything else is drift, and drift is surfaced, never
+		// overwritten.
+		base := ""
+		if d.base.Version != nil {
+			base = d.base.Version.String()
 		}
 
-		if base := d.base.Version; base != nil && current != base.String() && current != next.String() {
-			return fmt.Errorf(
-				"derive bump: mirrors carry %q but the last release is %s; "+
-					"a mirror that moved on its own is evidence, not something to overwrite",
-				current, base,
-			)
+		if perr := set.Pending(base, next.String()); perr != nil {
+			return perr
 		}
 
 		date := bump.date
@@ -157,7 +153,7 @@ func judgedMirrors(root, manifestDir string, out *latch) (*manifest.Set, error) 
 		return nil, err
 	}
 
-	out.logf("judging %s %s = %q", member.Path, member.Field, member.Value)
+	out.logf("judging %s", member)
 
 	return &manifest.Set{Kind: set.Kind, Sites: []manifest.Site{member}}, nil
 }

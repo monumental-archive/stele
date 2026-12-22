@@ -1,6 +1,7 @@
 package manifest_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -177,6 +178,59 @@ func TestVersionAgreement(t *testing.T) {
 			t.Fatal("Version() reported a version for a tree with no mirrors")
 		}
 	})
+}
+
+// TestPending: which mirrors a rewrite to 0.10.0 may start from, after
+// a release and before the first.
+func TestPending(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name    string
+		base    string
+		values  []string
+		refusal string
+	}{
+		{name: "every site at the last release", base: "0.9.0", values: []string{"0.9.0", "0.9.0"}},
+		{name: "every site at the next", base: "0.9.0", values: []string{"0.10.0", "0.10.0"}},
+		{name: "an interrupted rewrite", base: "0.9.0", values: []string{"0.10.0", "0.9.0"}},
+		{
+			name: "each site outside the two is named", base: "0.9.0", values: []string{"0.8.0", "0.9.0", "0.8.1"},
+			refusal: `manifest: mirrors carry f f0 = "0.8.0", f f2 = "0.8.1" but the last release is 0.9.0; ` +
+				"a mirror that moved on its own is evidence, not something to overwrite",
+		},
+		{
+			name: "sites that agree on a third version", base: "0.9.0", values: []string{"0.8.0", "0.8.0"},
+			refusal: `manifest: mirrors carry f f0 = "0.8.0", f f1 = "0.8.0" but the last release is 0.9.0; ` +
+				"a mirror that moved on its own is evidence, not something to overwrite",
+		},
+		{name: "no release, one common version", values: []string{"0.0.1", "0.0.1"}},
+		{name: "no release, every site at the next", values: []string{"0.10.0", "0.10.0"}},
+		{name: "no release, an interrupted rewrite", values: []string{"0.10.0", "0.0.1", "0.0.1"}},
+		{
+			name: "no release, two versions beside the next", values: []string{"0.10.0", "0.0.1", "0.0.2"},
+			refusal: `manifest: mirrors disagree — f f1 = "0.0.1", but f f2 = "0.0.2"; ` +
+				"a disagreeing mirror is evidence of a broken earlier release, not something to repair here",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			set := &manifest.Set{}
+			for i, value := range tt.values {
+				set.Sites = append(set.Sites, manifest.Site{Path: "f", Field: fmt.Sprintf("f%d", i), Value: value})
+			}
+
+			got := ""
+			if err := set.Pending(tt.base, "0.10.0"); err != nil {
+				got = err.Error()
+			}
+
+			if got != tt.refusal {
+				t.Errorf("Pending = %q, want %q", got, tt.refusal)
+			}
+		})
+	}
 }
 
 func TestCheck(t *testing.T) {

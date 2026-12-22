@@ -8,14 +8,16 @@
 //
 // Mirrors are DERIVED STATE, and this package applies the discipline the
 // org settled for derived state generally (the pgrx upgrade-script
-// precedent): derived, never typed; a mirror found already wrong is
-// evidence of a broken earlier release and is REFUSED, never silently
-// repaired.
+// precedent): derived, never typed; a mirror that carries anything but
+// the last release or the release being cut is evidence and is REFUSED,
+// never silently repaired. A mirror already at the release being cut is
+// that release's own write: a rewrite that was interrupted is finished
+// by running it again.
 //
 // The mechanics follow one rule with two halves — share the definition,
 // never share the derivation. The definition of "where versions live" is
 // the reader (Detect), and it is deliberately shared by every leg:
-// detection, the pre-write agreement check, and the post-write
+// detection, the pre-write check, and the post-write
 // verification all see the tree through the same parser, so the legs
 // cannot disagree about what a mirror is. The derivation — the byte
 // splice that rewrites a value — is verified by RE-READING its output
@@ -33,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -86,6 +89,12 @@ type Site struct {
 	// scalar is not).
 	off, end int
 	quoted   bool
+}
+
+// String spells the site the way every refusal does: where it is, and
+// what it carries.
+func (s Site) String() string {
+	return fmt.Sprintf("%s %s = %q", s.Path, s.Field, s.Value)
 }
 
 // Set is every version mirror one tree carries, plus the citation date
@@ -166,10 +175,24 @@ func detect(files map[string][]byte) (*Set, error) {
 	return set, nil
 }
 
-// Version is the pre-write agreement check: every site carries the same
-// version, or the refusal names each one. Mirrors that disagree are
-// evidence that an earlier release went wrong, and this package's
-// discipline is to surface that, never to pick a winner and heal.
+// Outside is every site that carries none of versions, in site order:
+// the one test of what a mirror may carry, read by every judgement.
+func (s *Set) Outside(versions ...string) []Site {
+	var out []Site
+
+	for _, site := range s.Sites {
+		if !slices.Contains(versions, site.Value) {
+			out = append(out, site)
+		}
+	}
+
+	return out
+}
+
+// Version is the agreement check: every site carries the same version,
+// or the refusal names each one. Mirrors that disagree are evidence
+// that an earlier release went wrong, and this package's discipline is
+// to surface that, never to pick a winner and heal.
 func (s *Set) Version() (string, error) {
 	if len(s.Sites) == 0 {
 		return "", errors.New("manifest: no version mirrors in this tree")
@@ -177,39 +200,49 @@ func (s *Set) Version() (string, error) {
 
 	version := s.Sites[0].Value
 
-	var disagree []string
-
-	for _, site := range s.Sites {
-		if site.Value != version {
-			disagree = append(disagree, fmt.Sprintf("%s %s = %q", site.Path, site.Field, site.Value))
-		}
-	}
-
-	if len(disagree) > 0 {
+	if disagree := s.Outside(version); len(disagree) > 0 {
 		return "", fmt.Errorf(
-			"manifest: mirrors disagree — %s %s = %q, but %s; "+
+			"manifest: mirrors disagree — %s, but %s; "+
 				"a disagreeing mirror is evidence of a broken earlier release, not something to repair here",
-			s.Sites[0].Path, s.Sites[0].Field, version, strings.Join(disagree, ", "),
+			named(s.Sites[:1]), named(disagree),
 		)
 	}
 
 	return version, nil
 }
 
+// Pending is the pre-write check: every site carries base, the version
+// last released, or next, the one being cut, in any mix — a mix is what
+// an interrupted rewrite leaves, and rewriting to next completes it. A
+// site that carries anything else is refused by name.
+//
+// An empty base is a namespace with no release: there is no version for
+// the sites not yet at next to equal, so they are held to one another.
+func (s *Set) Pending(base, next string) error {
+	outside := s.Outside(base, next)
+	if len(outside) == 0 {
+		return nil
+	}
+
+	if base == "" {
+		_, err := (&Set{Sites: outside}).Version()
+
+		return err
+	}
+
+	return fmt.Errorf(
+		"manifest: mirrors carry %s but the last release is %s; "+
+			"a mirror that moved on its own is evidence, not something to overwrite",
+		named(outside), base,
+	)
+}
+
 // Check asserts every version mirror equals expect — the drift gate a
 // CI run holds between releases, so a mirror edited by hand is caught on
 // the pull request that edits it, not discovered at the next release.
 func (s *Set) Check(expect string) error {
-	var wrong []string
-
-	for _, site := range s.Sites {
-		if site.Value != expect {
-			wrong = append(wrong, fmt.Sprintf("%s %s = %q", site.Path, site.Field, site.Value))
-		}
-	}
-
-	if len(wrong) > 0 {
-		return fmt.Errorf("manifest: mirrors do not carry %q: %s", expect, strings.Join(wrong, ", "))
+	if wrong := s.Outside(expect); len(wrong) > 0 {
+		return fmt.Errorf("manifest: mirrors do not carry %q: %s", expect, named(wrong))
 	}
 
 	return nil
@@ -238,4 +271,14 @@ func (s *Set) Files() []string {
 	sort.Strings(out)
 
 	return out
+}
+
+// named spells sites as one list for a refusal.
+func named(sites []Site) string {
+	spelled := make([]string, 0, len(sites))
+	for _, site := range sites {
+		spelled = append(spelled, site.String())
+	}
+
+	return strings.Join(spelled, ", ")
 }
