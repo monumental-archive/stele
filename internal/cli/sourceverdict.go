@@ -129,14 +129,14 @@ func registerEmitSourceVSAFlags(fs *flag.FlagSet, ea *emitArgs) {
 // nothing is read and the flag is refused: an envelope nobody owes is
 // a caller that misread its policy.
 func (ea *emitArgs) loadSourceVerdict() error {
-	owed, why, err := ea.sourceVerdictOwed()
+	duty, err := ea.sourceVerdictOwed()
 	if err != nil {
 		return err
 	}
 
-	if !owed {
+	if !duty.Owed {
 		if ea.sourceVerdictIn != "" {
-			return fmt.Errorf("--source-verdict was given, but this release owes no source verdict: %s", why)
+			return fmt.Errorf("--source-verdict was given, but this release owes no source verdict: %s", duty.Why)
 		}
 
 		return nil
@@ -190,13 +190,13 @@ func (ea *emitArgs) loadSourceVSA() error {
 			"nobody owes a source verdict")
 	}
 
-	owed, why, err := ea.sourceVerdictOwed()
+	duty, err := ea.sourceVerdictOwed()
 	if err != nil {
 		return err
 	}
 
-	if !owed {
-		return fmt.Errorf("%s@%s owes no source verdict: %s", ea.coords.Slug(), ea.tag, why)
+	if !duty.Owed {
+		return fmt.Errorf("%s@%s owes no source verdict: %s", ea.coords.Slug(), ea.tag, duty.Why)
 	}
 
 	ea.tags = ea.declared.Tags
@@ -209,23 +209,19 @@ func (ea *emitArgs) loadSourceVSA() error {
 // declares the epoch cannot be answered without the machinery version
 // it is read against, so its absence is refused by name; one that
 // declares none owes nothing and needs no version.
-//
-//nolint:gocritic // unnamedResult: owed, why, and the refusal
-func (ea *emitArgs) sourceVerdictOwed() (bool, string, error) {
+func (ea *emitArgs) sourceVerdictOwed() (assert.SourceVerdictDuty, error) {
 	ap := ea.declared
 
 	if ap.Evidence == nil {
-		return false, "the policy declares no evidence section", nil
+		return assert.SourceVerdictDuty{Why: "the policy declares no evidence section"}, nil
 	}
 
 	if ap.Evidence.SourceVerdictFromVersion != nil && ea.machineryVersion == "" {
-		return false, "", errors.New("--machinery-version is required: the policy declares " +
+		return assert.SourceVerdictDuty{}, errors.New("--machinery-version is required: the policy declares " +
 			"evidence.sourceVerdictFromVersion, which is read against the release machinery's version")
 	}
 
-	duty := assert.SourceVerdictOwed(ap.Evidence, ap.Tags, ea.coords.Repo, ea.coords.Tag, ea.machineryVersion)
-
-	return duty.Owed, duty.Why, nil
+	return assert.SourceVerdictOwed(ap.Evidence, ap.Tags, ea.coords.Repo, ea.coords.Tag, ea.machineryVersion), nil
 }
 
 // runEmitSourceVSA produces the source verdict for one tag and writes

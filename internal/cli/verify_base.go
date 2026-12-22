@@ -95,17 +95,20 @@ func (c *baseClaim) assertion() string {
 	return c.upstream.Assertion()
 }
 
+// basePlan is the distinct references a build names by whether the
+// policy judges them: the claims it does, and the references outside
+// every declaration.
+type basePlan struct {
+	claims  []baseClaim
+	outside []string
+}
+
 // planBases partitions the references a build names: each distinct
 // one claimed by the one declaration covering it, or by none. A build
 // naming one base in two stages instantiates it once, so it is judged
 // once.
-//
-//nolint:gocritic // unnamedResult: claimed, then outside — the doc names both
-func planBases(b *assert.BaseImagesPolicy, refs []string) ([]baseClaim, []string) {
-	var (
-		claims  []baseClaim
-		outside []string
-	)
+func planBases(b *assert.BaseImagesPolicy, refs []string) basePlan {
+	var plan basePlan
 
 	seen := map[string]bool{}
 
@@ -117,15 +120,15 @@ func planBases(b *assert.BaseImagesPolicy, refs []string) ([]baseClaim, []string
 		seen[ref] = true
 
 		if s := b.Claimant(ref); s != nil {
-			claims = append(claims, baseClaim{ref: ref, scope: s})
+			plan.claims = append(plan.claims, baseClaim{ref: ref, scope: s})
 		} else if u := b.UpstreamFor(ref); u != nil {
-			claims = append(claims, baseClaim{ref: ref, upstream: u})
+			plan.claims = append(plan.claims, baseClaim{ref: ref, upstream: u})
 		} else {
-			outside = append(outside, ref)
+			plan.outside = append(plan.outside, ref)
 		}
 	}
 
-	return claims, outside
+	return plan
 }
 
 // checkUpstreamFlags refuses --bind and --facts-out unless exactly one
@@ -304,15 +307,15 @@ func verifyBase(ctx context.Context, e *env, args []string) error {
 		return usageOf(gateName, err)
 	}
 
-	claims, outside := planBases(pol.Evidence.BaseImages, in.refs)
+	plan := planBases(pol.Evidence.BaseImages, in.refs)
 
-	if err := checkUpstreamFlags(claims, in.binds, in.factsOut); err != nil {
+	if err := checkUpstreamFlags(plan.claims, in.binds, in.factsOut); err != nil {
 		return usageOf(gateName, err)
 	}
 
 	out := e.progress(in.jsonOut)
 
-	for _, ref := range outside {
+	for _, ref := range plan.outside {
 		out.logf("verify base: not judged: %s — no declared scope's prefix or upstream entry claims it", ref)
 	}
 
@@ -320,8 +323,8 @@ func verifyBase(ctx context.Context, e *env, args []string) error {
 	// all, because PASS over no subject is a pass nothing earned, and
 	// CANNOT_JUDGE would contradict the exit a build with no base to
 	// judge is owed. The reason is said instead.
-	if len(claims) == 0 {
-		out.logf("verify base: %s", nothingToJudge(len(outside)))
+	if len(plan.claims) == 0 {
+		out.logf("verify base: %s", nothingToJudge(len(plan.outside)))
 
 		if out.err != nil {
 			return asOutput(out.err)
@@ -331,10 +334,10 @@ func verifyBase(ctx context.Context, e *env, args []string) error {
 	}
 
 	run := &baseRun{
-		claims: claims, binds: in.binds, reader: e.newStatementReader(), out: out, journal: report.NewJournal(),
+		claims: plan.claims, binds: in.binds, reader: e.newStatementReader(), out: out, journal: report.NewJournal(),
 	}
 
-	if slices.ContainsFunc(claims, func(c baseClaim) bool { return c.scope != nil }) {
+	if slices.ContainsFunc(plan.claims, func(c baseClaim) bool { return c.scope != nil }) {
 		if err := run.attestThrough(ctx, e, &in.root, *pol.Issuer); err != nil {
 			return usageOf(gateName, err)
 		}
@@ -346,7 +349,7 @@ func verifyBase(ctx context.Context, e *env, args []string) error {
 		return asOutput(out.err)
 	}
 
-	rep := report.Seal("verify base", "base images", report.PopulationAgainstDeclared(run.judged, len(claims),
+	rep := report.Seal("verify base", "base images", report.PopulationAgainstDeclared(run.judged, len(plan.claims),
 		"base references under a declared scope or upstream entry"), run.journal, report.NoCanary(),
 		report.NoJudgedSet(), run.facts...)
 
