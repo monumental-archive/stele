@@ -33,13 +33,10 @@ func (r *Repo) Snapshot(ref string) (*chain.History, error) {
 		return nil, err
 	}
 
-	ledger, found, err := r.ChainNotes()
+	// An absent ledger is a history with no notes.
+	ledger, _, err := r.ChainNotes()
 	if err != nil {
 		return nil, err
-	}
-
-	if !found {
-		return chain.NewHistory(start, parents, nil)
 	}
 
 	notes := make([]chain.Noted, 0, len(ledger))
