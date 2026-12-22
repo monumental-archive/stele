@@ -35,8 +35,6 @@ type read struct {
 }
 
 // everyRead is the whole Forge surface, once each.
-//
-//nolint:funlen // one row per read is the point: a short list is an incomplete walk
 func everyRead() []read {
 	return []read{
 		{name: "ListRepos", decodes: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
