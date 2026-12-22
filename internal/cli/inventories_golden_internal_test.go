@@ -126,8 +126,8 @@ func goldenSet(t *testing.T, dir string) {
 
 	var stdout, stderr bytes.Buffer
 
-	if code := deriveCmd(append(args, plans...), &stdout, &stderr); code != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", code, stderr.String())
+	if code := runVerb(verbDerive, append(args, plans...), &stdout, &stderr); code != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", code, stderr.String())
 	}
 
 	// Shipped bytes are kept as .golden so no formatter touches them.

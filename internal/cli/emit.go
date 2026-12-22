@@ -30,7 +30,8 @@ import (
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// The two emission modes, the dispatch vocabulary.
+// The modes that share emit's policy-and-pin argument surface
+// (emitArgs); every other mode is named beside its own.
 const (
 	emitChain       = "chain"
 	emitChainAppend = "chain-append"
@@ -136,7 +137,7 @@ func (c cosignSigner) Sign(payload []byte) ([]byte, error) {
 	return bundle, nil
 }
 
-// emitArgs is everything the two modes read, parsed in one place.
+// emitArgs is everything the four modes read, parsed in one place.
 type emitArgs struct {
 	policyPath string
 	root       rootFlags
@@ -192,39 +193,60 @@ type emitArgs struct {
 	claimsDoc     *claims.Payload
 }
 
-// emitCmd dispatches `stele emit <mode>`.
-func emitCmd(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		const modes = "chain, chain-append, vsa, source-vsa, manifest, enrichment or decision"
-		if _, err := fmt.Fprintln(stderr, "stele emit: a mode is required: "+modes); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+// emitCommand declares `stele emit <mode>`. The modes with a function
+// of their own share none of the chain/vsa flag surface: manifest
+// reads the assert vocabulary, enrichment needs no trust root and no
+// signer, and a decision needs no root, repository or pin.
+func emitCommand() *command {
+	shared := func(mode, about string) *command {
+		return &command{name: mode, about: about, run: func(args []string, stdout, stderr io.Writer) int {
+			return emitMode(mode, args, stdout, stderr)
+		}}
 	}
 
-	mode := args[0]
-	switch mode {
-	case emitChain, emitChainAppend, emitVSA, emitSourceVSA:
-	case emitManifest:
-		// Its own path: it shares none of the chain/vsa flag surface.
-		return emitManifestCmd(args[1:], stdout, stderr)
-	case emitEnrichment:
-		// Its own path too: no trust root, no signer, nothing verified.
-		return emitEnrichmentCmd(args[1:], stdout, stderr)
-	case emitDecision:
-		// Its own path too: a decision needs no root, repository or pin.
-		return emitDecisionCmd(args[1:], stdout, stderr)
-	default:
-		const modes = "chain, chain-append, vsa, source-vsa, manifest, enrichment, decision"
-		if _, err := fmt.Fprintf(stderr, "stele emit: unknown mode %q (%s)\n", mode, modes); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	return &command{
+		name: verbEmit, noun: nounMode, about: `produce and place signed evidence; modes:`,
+		subs: []*command{
+			shared(emitChain, `source chain links for the pushed revision and any
+holes earlier lapses left, signed via cosign, appended
+to the notes ledger with a compare-and-swap push; with
+--no-append it signs and writes the links out, and
+never touches the ledger`),
+			shared(emitChainAppend, `append links chain --no-append wrote, holding no
+signing identity: each verified as verify would, its
+predecessor proven the ledger's tip, then pushed; a
+rejected push refuses (re-run the signing job)`),
+			shared(emitVSA, `run release verification in full and render the
+build-track VSA predicate the workflow signs; when the
+assert policy owes a source verdict, the published one
+must bind the commit the release was built from`),
+			shared(emitSourceVSA, `the release tag's source verdict: the tag proven, the
+link at its target, signed and self-proved — reading no
+release, so it runs before one exists`),
+			{name: emitManifest, run: emitManifestCmd, about: `the release evidence manifest — the declared contract a
+stranger reads at the tag; every value a stated fact and
+every published asset pinned and typed, read back
+through the assert reader before it leaves`},
+			{name: emitEnrichment, run: emitEnrichmentCmd, about: `the build-enrichment predicate the workflow signs:
+the names the policy's build.enrichment requires and
+permits, each computed from the source the caller
+declares — a file of the policy tree or of the released
+source, or rows of a TOML table file for the keys the
+build consumed (--policy --policy-tree --policy-repo
+--machinery-digest --repo --tag --source-revision
+[--file --rows --rows-tables --rows-prefix --rows-file
+--rows-keys --out])`},
+			{name: emitDecision, run: emitDecisionCmd, about: `the release decision a commit point signs: every
+required proof judged by name, the covered documents
+hashed into subject lines, read back through the
+verifier's decision reader before it is written`},
+		},
 	}
+}
 
-	ea, code := parseEmitArgs(mode, args[1:], stderr)
+// emitMode runs one of the modes emitArgs serves.
+func emitMode(mode string, args []string, stdout, stderr io.Writer) int {
+	ea, code := parseEmitArgs(mode, args, stderr)
 	if code != exitOK {
 		return code
 	}

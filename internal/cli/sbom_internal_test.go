@@ -61,8 +61,8 @@ func TestDeriveSBOMUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tc.args, &stdout, &stderr); got != exitUsage {
-				t.Errorf("deriveCmd(%v) = %d, want %d (stderr: %s)", tc.args, got, exitUsage, stderr.String())
+			if got := runVerb(verbDerive, tc.args, &stdout, &stderr); got != exitUsage {
+				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, exitUsage, stderr.String())
 			}
 		})
 	}
@@ -76,8 +76,8 @@ func TestDeriveSBOMPrintsTheUnion(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd([]string{"sbom", "dist/a", "dist/b"}, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, []string{"sbom", "dist/a", "dist/b"}, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	// The document owns stdout when it is going there, so a caller can
@@ -114,8 +114,8 @@ func TestDeriveSBOMWritesTheOutFile(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd([]string{"sbom", "--out", out, "bin"}, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, []string{"sbom", "--out", out, "bin"}, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	// The document went to the file; stdout carries only the summary.
@@ -215,8 +215,8 @@ func TestDeriveSBOMRefusals(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tc.args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("deriveCmd(%v) = %d, want %d", tc.args, got, exitRefused)
+			if got := runVerb(verbDerive, tc.args, &stdout, &stderr); got != exitRefused {
+				t.Fatalf("derive(%v) = %d, want %d", tc.args, got, exitRefused)
 			}
 
 			if !strings.Contains(stderr.String(), tc.match) {
@@ -236,8 +236,8 @@ func TestDeriveSBOMExpectVersionForms(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		args := []string{"sbom", "--expect-revision", "aaaabbbbccccddddeeeeffff0000111122223333", "bin"}
-		if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-			t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+		if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+			t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 		}
 	})
 
@@ -247,8 +247,8 @@ func TestDeriveSBOMExpectVersionForms(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd([]string{"sbom", "--expect-version", expect, "bin"}, &stdout, &stderr); got != exitOK {
-				t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+			if got := runVerb(verbDerive, []string{"sbom", "--expect-version", expect, "bin"}, &stdout, &stderr); got != exitOK {
+				t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 			}
 		})
 	}
@@ -263,8 +263,8 @@ func TestDeriveSBOMFailingWriter(t *testing.T) {
 	t.Run("document to stdout", func(t *testing.T) {
 		var stderr bytes.Buffer
 
-		if got := deriveCmd([]string{"sbom", "bin"}, failWriterI{}, &stderr); got != exitIO {
-			t.Fatalf("deriveCmd = %d, want %d", got, exitIO)
+		if got := runVerb(verbDerive, []string{"sbom", "bin"}, failWriterI{}, &stderr); got != exitIO {
+			t.Fatalf("derive = %d, want %d", got, exitIO)
 		}
 	})
 
@@ -273,8 +273,8 @@ func TestDeriveSBOMFailingWriter(t *testing.T) {
 
 		out := filepath.Join(t.TempDir(), "x.json")
 
-		if got := deriveCmd([]string{"sbom", "--out", out, "bin"}, failWriterI{}, &stderr); got != exitIO {
-			t.Fatalf("deriveCmd = %d, want %d", got, exitIO)
+		if got := runVerb(verbDerive, []string{"sbom", "--out", out, "bin"}, failWriterI{}, &stderr); got != exitIO {
+			t.Fatalf("derive = %d, want %d", got, exitIO)
 		}
 	})
 }
@@ -322,8 +322,8 @@ func TestDeriveSBOMFromACargoClosure(t *testing.T) {
 		"sbom", "--cargo-package", "lab-cli", "--tree", "/w",
 		"--target", "x86_64-unknown-linux-gnu", "--created", "2026-08-18T12:00:00Z",
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	out := stdout.String()
@@ -385,8 +385,8 @@ func TestDeriveSBOMUnionAggregates(t *testing.T) {
 		"sbom", "--union", a + "," + b, "--union-name", "widget@1.0.0",
 		"--created", "2026-08-18T12:00:00Z",
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	out := stdout.String()
@@ -451,8 +451,8 @@ func TestDeriveSBOMSourceRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tc.args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runVerb(verbDerive, tc.args, &stdout, &stderr); got != exitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -477,8 +477,8 @@ func TestDeriveSBOMCarriesTheFeatureSelection(t *testing.T) {
 		"sbom", "--cargo-package", "lab-cli", "--tree", "/w", "--created", "2026-08-18T12:00:00Z",
 		"--features", "pg17,serde", "--no-default-features",
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if strings.Join(resolver.sel.Features(), ",") != "pg17,serde" {
@@ -501,8 +501,8 @@ func TestDeriveSBOMRefusesContradictoryFeatures(t *testing.T) {
 		"sbom", "--cargo-package", "lab-cli", "--tree", "/w", "--created", "2026-08-18T12:00:00Z",
 		"--all-features", "--features", "pg17",
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d", got, exitRefused)
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d", got, exitRefused)
 	}
 
 	if !strings.Contains(stderr.String(), "exclusive") {
@@ -545,8 +545,8 @@ func TestDeriveSBOMNpmClosure(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	args := []string{"sbom", "--npm-dir", "/w/pkg", "--created", "2026-08-18T12:00:00Z"}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	out := stdout.String()
@@ -588,8 +588,8 @@ func TestDeriveSBOMNpmRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tc.args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runVerb(verbDerive, tc.args, &stdout, &stderr); got != exitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -613,8 +613,8 @@ func TestDeriveSBOMArtifactDisplayName(t *testing.T) {
 		"sbom", "--cargo-package", "lab-cli", "--tree", "/w",
 		"--artifact", "lab-cli-pg16", "--created", "2026-08-18T12:00:00Z",
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	out := stdout.String()

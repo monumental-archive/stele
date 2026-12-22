@@ -32,8 +32,8 @@ func TestDeriveSBOMCarriesTheResolversRefusal(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		args := []string{"sbom", "--cargo-package", "lab-cli", "--tree", "/w", "--created", created}
-		if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-			t.Fatalf("deriveCmd = %d, want %d", got, exitRefused)
+		if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused {
+			t.Fatalf("derive = %d, want %d", got, exitRefused)
 		}
 
 		if !strings.Contains(stderr.String(), "the lock file needs to be updated") {
@@ -51,8 +51,8 @@ func TestDeriveSBOMCarriesTheResolversRefusal(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		args := []string{"sbom", "--npm-dir", "/w", "--created", created}
-		if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-			t.Fatalf("deriveCmd = %d, want %d", got, exitRefused)
+		if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused {
+			t.Fatalf("derive = %d, want %d", got, exitRefused)
 		}
 
 		if !strings.Contains(stderr.String(), "missing: left-pad@1.3.0") {
@@ -102,8 +102,8 @@ func TestDeriveSBOMRefusesAnUnusableClosure(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tc.args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runVerb(verbDerive, tc.args, &stdout, &stderr); got != exitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -122,8 +122,8 @@ func TestDeriveSBOMNpmRefusesAnUnusableTree(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	args := []string{"sbom", "--npm-dir", "/w", "--created", created}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "no versioned root package") {
@@ -147,7 +147,7 @@ func TestDeriveSBOMPerArtifactWriteFailures(t *testing.T) {
 			"sbom", "--cargo-package", "lab-cli", "--tree", "/w",
 			"--created", created, "--out", unwritable,
 		}
-		if got := deriveCmd(args, &stdout, &stderr); got == exitOK {
+		if got := runVerb(verbDerive, args, &stdout, &stderr); got == exitOK {
 			t.Fatalf("deriveCmd reported success writing to %s", unwritable)
 		}
 	})
@@ -158,7 +158,7 @@ func TestDeriveSBOMPerArtifactWriteFailures(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		args := []string{"sbom", "--npm-dir", "/w", "--created", created, "--out", unwritable}
-		if got := deriveCmd(args, &stdout, &stderr); got == exitOK {
+		if got := runVerb(verbDerive, args, &stdout, &stderr); got == exitOK {
 			t.Fatalf("deriveCmd reported success writing to %s", unwritable)
 		}
 	})
@@ -214,8 +214,8 @@ func TestDeriveUnionRefusals(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
 			args := []string{"sbom", "--union", tc.union, "--union-name", "widget", "--created", created}
-			if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -242,8 +242,8 @@ func TestDeriveUnionSkipsEmptyListEntries(t *testing.T) {
 		"sbom", "--union", "," + one + ", ,",
 		"--union-name", "widget", "--created", created,
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if !strings.Contains(stdout.String(), "widget-cli") {
@@ -265,7 +265,7 @@ func TestDeriveUnionWriteFailure(t *testing.T) {
 		"sbom", "--union", one, "--union-name", "widget", "--created", created,
 		"--out", filepath.Join(dir, "absent-dir", "view.json"),
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got == exitOK {
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got == exitOK {
 		t.Fatal("deriveCmd reported success writing into a directory that is not there")
 	}
 }
@@ -285,7 +285,7 @@ func writeUnionInput(t *testing.T, path, artifact string) {
 		"sbom", "--cargo-package", "lab-cli", "--tree", "/w",
 		"--created", created, "--artifact", artifact, "--out", path,
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
 		t.Fatalf("seeding %s: deriveCmd = %d (stderr: %s)", path, got, stderr.String())
 	}
 }
@@ -323,8 +323,8 @@ func TestDeriveSBOMRefusesItsOwnVersionlessPURL(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	args := []string{"sbom", "--cargo-package", "lab-cli", "--tree", "/w", "--created", created, "--out", out}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 	}
 
 	want := "sbom: lab-cli@0.1.0 has 2 PURLs, 1 versionless (pkg:cargo/ghost@)"

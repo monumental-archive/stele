@@ -470,8 +470,8 @@ func runEmitManifest(ma *manifestArgs, doc io.Writer, out *latch) error {
 	return nil
 }
 
-// emitManifestCmd runs the manifest mode — its own path through
-// emitCmd, because it shares none of the chain/vsa flag surface: it
+// emitManifestCmd runs the manifest mode — a function of its own,
+// because it shares none of the chain/vsa flag surface: it
 // signs nothing and walks nothing, and the policy it does read is the
 // assert vocabulary that types the assets, not the verify policy the
 // other modes carry. Wired through the document-mode seam, so the document

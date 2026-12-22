@@ -85,8 +85,8 @@ func TestDeriveCmdUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tc.args, &stdout, &stderr); got != tc.want {
-				t.Errorf("deriveCmd(%v) = %d, want %d (stderr: %s)", tc.args, got, tc.want, stderr.String())
+			if got := runVerb(verbDerive, tc.args, &stdout, &stderr); got != tc.want {
+				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, tc.want, stderr.String())
 			}
 		})
 	}
@@ -133,8 +133,8 @@ func TestDeriveRefusals(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
 			args := append([]string{"version", "--git-dir", "."}, tc.args...)
-			if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.match) {
@@ -229,8 +229,8 @@ func TestDeriveVersionReports(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
 			args := append([]string{"version", "--git-dir", "."}, tc.args...)
-			if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitOK, stderr.String())
+			if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitOK, stderr.String())
 			}
 
 			for _, want := range tc.want {
@@ -257,8 +257,8 @@ func TestDeriveWriterFailure(t *testing.T) {
 
 	var stderr bytes.Buffer
 
-	if got := deriveCmd([]string{"version", "--git-dir", "."}, failWriterI{}, &stderr); got != exitIO {
-		t.Errorf("deriveCmd = %d, want %d", got, exitIO)
+	if got := runVerb(verbDerive, []string{"version", "--git-dir", "."}, failWriterI{}, &stderr); got != exitIO {
+		t.Errorf("derive = %d, want %d", got, exitIO)
 	}
 }
 
@@ -383,11 +383,11 @@ func TestDeriveVersionReleaseAs(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := deriveCmd(append([]string{"version", "--git-dir", "."}, tc.args...), &stdout, &stderr)
+			code := runVerb(verbDerive, append([]string{"version", "--git-dir", "."}, tc.args...), &stdout, &stderr)
 
 			if tc.refus != "" {
 				if code != exitRefused {
-					t.Fatalf("deriveCmd = %d, want %d (stdout: %s)", code, exitRefused, stdout.String())
+					t.Fatalf("derive = %d, want %d (stdout: %s)", code, exitRefused, stdout.String())
 				}
 
 				if !strings.Contains(stderr.String(), tc.refus) {
@@ -398,7 +398,7 @@ func TestDeriveVersionReleaseAs(t *testing.T) {
 			}
 
 			if code != exitOK {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", code, exitOK, stderr.String())
+				t.Fatalf("derive = %d, want %d (stderr: %s)", code, exitOK, stderr.String())
 			}
 
 			for _, want := range tc.want {

@@ -400,7 +400,7 @@ func parseBoardArgs(args []string, stderr io.Writer) (*boardArgs, int) {
 		// The track-less form measures every track, and there is
 		// nowhere but a directory to put the answer: one document per
 		// cell is the format, and there is no combined one.
-		return fail("a track is required: build, source or dependency\n" +
+		return fail(levelCommand().required() + "\n" +
 			"stele level: or --out-dir <dir> to publish every track as its own document")
 	case opts.published != "" && samePath(opts.published, opts.outDir):
 		return fail("--published and --out-dir are one directory — a board compared with itself never drifts")

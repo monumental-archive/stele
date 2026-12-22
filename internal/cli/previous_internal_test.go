@@ -221,8 +221,8 @@ func TestDeriveVersionPreviousBlock(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
 			args := append([]string{"version", "--git-dir", "."}, tc.args...)
-			if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitOK, stderr.String())
+			if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitOK, stderr.String())
 			}
 
 			for _, want := range append(tc.alsoWant, tc.want) {
@@ -259,8 +259,8 @@ func TestDeriveVersionRefusesAnUnreadableForge(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	args := []string{"version", "--git-dir", ".", "--repo", "acme/widget"}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "the release on v1.2.3") {
@@ -280,8 +280,8 @@ func TestDeriveVersionRepoMustBeOwnerName(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	args := []string{"version", "--git-dir", ".", "--repo", "widget"}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitUsage {
-		t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitUsage, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitUsage {
+		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitUsage, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "--repo must be owner/name") {
@@ -300,7 +300,7 @@ func TestPreviousRepoFlagIsVersionOnly(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
 			args := []string{mode, "--git-dir", ".", "--repo", "acme/widget"}
-			if got := deriveCmd(args, &stdout, &stderr); got != exitUsage {
+			if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitUsage {
 				t.Errorf("deriveCmd %s --repo = %d, want %d (stderr: %s)",
 					mode, got, exitUsage, stderr.String())
 			}

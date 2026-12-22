@@ -2,37 +2,23 @@
 // "breaking" acquires a referent, and it had drifted into promising a
 // `verify level` mode retired at #125 while omitting the whole assert
 // verb, four derive modes and two of the five exit codes (stele#146).
-// The synopsis had drifted the other way: `assert plans` shipped at
-// #142 and `assert permissions` at #165, and neither reached it.
 //
-// So the oracle is the DISPATCH, not the synopsis: every verb refuses
-// a missing mode by enumerating the ones it accepts, right beside the
-// switch that accepts them, and that enumeration is what the synopsis
-// and the document are both held to. Anchoring on the synopsis would
-// have left exactly the gap that let two targets ship unmentioned.
+// The oracle is the command tree: Run dispatches from it, and both
+// refusals and the synopsis are rendered from it, so what it declares
+// is what the binary accepts. The documents, which are typed by hand,
+// are held to it here.
 
 package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
-)
-
-// The two shapes this file reads: a synopsis verb at two spaces with
-// its modes at four, and the enumeration every verb prints when its
-// mode is missing.
-var (
-	verbRE = regexp.MustCompile(`(?m)^ {2}stele ([a-z]+)`)
-	modeRE = regexp.MustCompile(`(?m)^ {4}([a-z][a-z-]*) +\S`)
-	// Multi-line: a verb whose refusal also points at a form that is
-	// not a mode (level's board) carries that on its own line, so the
-	// mode list stays exactly the modes.
-	refusaRE = regexp.MustCompile(`(?m)^stele [a-z]+: an? [a-z]+ is required: (.+)$`)
 )
 
 // The exit codes this binary can answer with, named where they are
@@ -71,132 +57,234 @@ func synopsis(t *testing.T) string {
 	return help.String()
 }
 
-// verbs lists the commands the synopsis names. There is no refusal
-// that enumerates verbs — an unknown one points at `stele help` —
-// so this is the statement, and every verb it names is proven
-// dispatchable by the mode read that follows.
-func verbs(t *testing.T) []string {
-	t.Helper()
+// runVerb enters through Run, the package's one door, with the verb
+// before its arguments.
+func runVerb(verb string, args []string, stdout, stderr io.Writer) int {
+	return Run(append([]string{verb}, args...), stdout, stderr)
+}
 
+// verbs is every name after `stele`.
+func verbs() []string { return tree().names() }
+
+// commands is every invocable command: the bare ones, the verbs, and
+// each verb with each name under it.
+func commands() []string {
 	var out []string
 
-	for _, m := range verbRE.FindAllStringSubmatch(synopsis(t), -1) {
-		if !slices.Contains(out, m[1]) {
-			out = append(out, m[1])
-		}
-	}
+	for _, verb := range tree().subs {
+		out = append(out, "stele "+verb.name)
 
-	if len(out) < 7 {
-		t.Fatalf("parsed %v from the synopsis, want help, version and the five verbs", out)
+		for _, name := range verb.names() {
+			out = append(out, "stele "+verb.name+" "+name)
+		}
 	}
 
 	return out
 }
 
-// dispatchModes asks the binary which modes a verb accepts, by making
-// it refuse. Two verbs take none: their names are the whole command.
-func dispatchModes(t *testing.T, verb string) []string {
+// refusedNames reads the names a verb's missing-sub refusal lists.
+func refusedNames(t *testing.T, verb string) []string {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
-
 	if code := Run([]string{verb}, &stdout, &stderr); code != exitUsage {
-		return nil
+		t.Fatalf("`stele %s` = %d, want %d", verb, code, exitUsage)
 	}
 
-	m := refusaRE.FindStringSubmatch(strings.TrimSpace(stderr.String()))
-	if m == nil {
-		return nil
+	line, _, _ := strings.Cut(stderr.String(), "\n")
+
+	_, list, ok := strings.Cut(line, " is required: ")
+	if !ok {
+		t.Fatalf("`stele %s` refuses with %q, which lists nothing", verb, line)
 	}
 
-	listed := strings.ReplaceAll(m[1], " or ", ", ")
+	return strings.Split(strings.ReplaceAll(list, " or ", ", "), ", ")
+}
+
+// printedNames reads the names the synopsis prints in a verb's block:
+// the lines indented by four spaces and no more, up to the blank line.
+func printedNames(t *testing.T, verb string) []string {
+	t.Helper()
+
+	_, rest, ok := strings.Cut(synopsis(t), "\n  stele "+verb+" <")
+	if !ok {
+		t.Fatalf("the synopsis prints no block for %q", verb)
+	}
+
+	block, _, _ := strings.Cut(rest, "\n\n")
 
 	var out []string
 
-	for mode := range strings.SplitSeq(listed, ", ") {
-		if mode = strings.TrimSpace(mode); mode != "" {
-			out = append(out, mode)
+	for line := range strings.SplitSeq(block, "\n") {
+		text, indented := strings.CutPrefix(line, "    ")
+		if name, _, _ := strings.Cut(text, " "); indented && name != "" {
+			out = append(out, name)
 		}
 	}
 
 	return out
 }
 
-// synopsisModes lists the modes the synopsis prints under one verb.
-func synopsisModes(t *testing.T, verb string) []string {
-	t.Helper()
-
-	var (
-		out     []string
-		current string
-	)
-
-	for line := range strings.SplitSeq(synopsis(t), "\n") {
-		if m := verbRE.FindStringSubmatch(line); m != nil {
-			current = m[1]
-
-			continue
-		}
-
-		if m := modeRE.FindStringSubmatch(line); m != nil && current == verb {
-			out = append(out, m[1])
-		}
-	}
-
-	return out
-}
-
-// commands is every invocable command: the bare ones, the verbs, and
-// each verb with each mode the dispatch accepts.
-func commands(t *testing.T) []string {
-	t.Helper()
-
-	var out []string
-
-	for _, verb := range verbs(t) {
-		out = append(out, "stele "+verb)
-
-		for _, mode := range dispatchModes(t, verb) {
-			out = append(out, "stele "+verb+" "+mode)
-		}
-	}
-
-	if len(out) < 30 {
-		t.Fatalf("parsed %d command(s), want every verb and mode: %v", len(out), out)
-	}
-
-	return out
-}
-
-// TestSynopsisMatchesTheDispatch holds the two halves of the binary's
-// own account of itself together, in both directions: a mode it
-// accepts and does not print is a feature nobody can find, and a mode
-// it prints and does not accept is a promise it breaks on use.
-func TestSynopsisMatchesTheDispatch(t *testing.T) {
+// TestRefusalAndSynopsisShareOneOrder: a verb's two lists of names are
+// one list. `derive` printed its modes in one order and refused with
+// them in another (stele#585).
+func TestRefusalAndSynopsisShareOneOrder(t *testing.T) {
 	t.Parallel()
 
-	for _, verb := range verbs(t) {
-		dispatched := dispatchModes(t, verb)
-		printed := synopsisModes(t, verb)
-
-		if len(dispatched) == 0 {
-			if len(printed) > 0 {
-				t.Errorf("the synopsis prints modes under %q, which takes none: %v", verb, printed)
-			}
-
+	for _, verb := range tree().subs {
+		if verb.run != nil {
 			continue
 		}
 
-		for _, mode := range dispatched {
-			if !slices.Contains(printed, mode) {
-				t.Errorf("`stele %s %s` dispatches and the synopsis never mentions it", verb, mode)
-			}
+		refused, printed := refusedNames(t, verb.name), printedNames(t, verb.name)
+		if !slices.Equal(refused, printed) {
+			t.Errorf("`stele %s` refuses with\n  %v\nand the synopsis prints\n  %v", verb.name, refused, printed)
 		}
+	}
+}
 
-		for _, mode := range printed {
-			if !slices.Contains(dispatched, mode) {
-				t.Errorf("the synopsis prints `stele %s %s`, which the dispatch refuses", verb, mode)
+// TestRunWalk holds every branch of the walk to its exit code and its
+// exact words, and with them the one refusal past the walk that lists
+// a verb's subs: the board form's.
+func TestRunWalk(t *testing.T) {
+	t.Parallel()
+
+	// The board form takes its arguments as they stand, so what Run
+	// answers is what the form itself answers.
+	var board bytes.Buffer
+	if code := levelBoard([]string{"--bogus"}, io.Discard, &board); code != exitUsage {
+		t.Fatalf("levelBoard = %d, want %d", code, exitUsage)
+	}
+
+	for _, tt := range []struct {
+		name   string
+		args   []string
+		want   int
+		stderr string
+	}{
+		{name: "no arguments", want: exitUsage, stderr: synopsis(t)},
+		{
+			name: "an unknown command", args: []string{"nope"}, want: exitUsage,
+			stderr: "stele: unknown command \"nope\" (run `stele help`)\n",
+		},
+		{
+			name: "verify with no mode", args: []string{"verify"}, want: exitUsage,
+			stderr: "stele verify: a mode is required: release, vsa, source-vsa, chain, repro, base or policy\n",
+		},
+		{
+			name: "verify with an unknown mode", args: []string{"verify", "nope"}, want: exitUsage,
+			stderr: "stele verify: unknown mode \"nope\" (release, vsa, source-vsa, chain, repro, base, policy)\n",
+		},
+		{
+			name: "derive with no mode", args: []string{"derive"}, want: exitUsage,
+			stderr: "stele derive: a mode is required: version, notes, bump, release-plan, sbom, facts, vex, claims," +
+				" vex-subjects, signer-digest, subjects, inventories, inventory-plan, population or classes\n",
+		},
+		{
+			name: "derive with an unknown mode", args: []string{"derive", "nope"}, want: exitUsage,
+			stderr: "stele derive: unknown mode \"nope\" (version, notes, bump, release-plan, sbom, facts, vex, claims," +
+				" vex-subjects, signer-digest, subjects, inventories, inventory-plan, population, classes)\n",
+		},
+		{
+			name: "assert with no target", args: []string{"assert"}, want: exitUsage,
+			stderr: "stele assert: a target is required: image-facts, evidence, blast-radius, tags, chains, plans," +
+				" permissions, advisories, inventory, signer-certificates or published\n",
+		},
+		{
+			name: "assert with an unknown target", args: []string{"assert", "nope"}, want: exitUsage,
+			stderr: "stele assert: unknown target \"nope\" (image-facts, evidence, blast-radius, tags, chains, plans," +
+				" permissions, advisories, inventory, signer-certificates, published)\n",
+		},
+		{
+			name: "level with no track", args: []string{"level"}, want: exitUsage,
+			stderr: "stele level: a track is required: build, source or dependency\n" +
+				"stele level: or --org with --out-dir <dir> to publish every track as its own document\n",
+		},
+		{
+			name: "level with an unknown track", args: []string{"level", "nope"}, want: exitUsage,
+			stderr: "stele level: unknown track \"nope\" (build, source, dependency)\n",
+		},
+		{
+			name: "emit with no mode", args: []string{"emit"}, want: exitUsage,
+			stderr: "stele emit: a mode is required: chain, chain-append, vsa, source-vsa, manifest, enrichment" +
+				" or decision\n",
+		},
+		{
+			name: "emit with an unknown mode", args: []string{"emit", "nope"}, want: exitUsage,
+			stderr: "stele emit: unknown mode \"nope\" (chain, chain-append, vsa, source-vsa, manifest, enrichment," +
+				" decision)\n",
+		},
+		{
+			name: "a flag where a sub would be, on a verb with that form",
+			args: []string{"level", "--bogus"}, want: exitUsage, stderr: board.String(),
+		},
+		{
+			name: "the board form with no track and nowhere to put the answer",
+			args: []string{"level", "--org", "acme"}, want: exitUsage,
+			stderr: "stele level: a track is required: build, source or dependency\n" +
+				"stele level: or --out-dir <dir> to publish every track as its own document\n",
+		},
+		{
+			name: "a flag where a sub would be, on a verb without it", args: []string{"verify", "--bogus"}, want: exitUsage,
+			stderr: "stele verify: unknown mode \"--bogus\" (release, vsa, source-vsa, chain, repro, base, policy)\n",
+		},
+		{name: "a leaf under the root", args: []string{"version"}, want: exitOK},
+		{
+			name: "a leaf under a verb, given what is left", args: []string{"level", "source", "--repo", "widget"},
+			want: exitUsage, stderr: "stele level source: --repo must be owner/repo\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var stdout, stderr bytes.Buffer
+
+			if got := Run(tt.args, &stdout, &stderr); got != tt.want {
+				t.Errorf("Run(%v) = %d, want %d", tt.args, got, tt.want)
 			}
+
+			if got := stderr.String(); got != tt.stderr {
+				t.Errorf("Run(%v) stderr:\n%s\nwant:\n%s", tt.args, got, tt.stderr)
+			}
+		})
+	}
+}
+
+// TestSynopsisBlock pins the layout: a verb's text at column 25, its
+// subs' at one column two past the longest name, every further line
+// under the text it continues, and a blank line only after a block.
+func TestSynopsisBlock(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		node *command
+		want string
+	}{
+		{
+			name: "a bare command",
+			node: &command{name: "help", about: "show this\nand that"},
+			want: "" +
+				"  stele help             show this\n" +
+				"                         and that\n",
+		},
+		{
+			name: "a verb",
+			node: &command{name: "weigh", noun: "thing", about: "weigh one\nthing:", subs: []*command{
+				{name: "ox", about: "the heavy\none"},
+				{name: "feather", about: "the light one"},
+			}},
+			want: "" +
+				"  stele weigh <thing>    weigh one\n" +
+				"                         thing:\n" +
+				"    ox       the heavy\n" +
+				"             one\n" +
+				"    feather  the light one\n" +
+				"\n",
+		},
+	} {
+		if got := tt.node.synopsis(); got != tt.want {
+			t.Errorf("%s:\n%s\nwant:\n%s", tt.name, got, tt.want)
 		}
 	}
 }
@@ -228,7 +316,7 @@ func TestMaintenanceStatesTheSurface(t *testing.T) {
 
 	doc := maintenance(t)
 
-	for _, command := range commands(t) {
+	for _, command := range commands() {
 		if !rowNames(doc, "`"+command+"`") {
 			t.Errorf("the binary dispatches %q and MAINTENANCE.md carries no row for it", command)
 		}
@@ -250,7 +338,7 @@ func TestMaintenanceNamesNothingRetired(t *testing.T) {
 	t.Parallel()
 
 	doc := maintenance(t)
-	invocable := commands(t)
+	invocable := commands()
 	named := regexp.MustCompile("`(stele [a-z]+(?: [a-z][a-z-]*)?)`")
 
 	for line := range strings.SplitSeq(doc, "\n") {
@@ -281,7 +369,7 @@ func TestReadmeNamesEveryVerb(t *testing.T) {
 		t.Fatalf("reading the front door: %v", err)
 	}
 
-	for _, verb := range verbs(t) {
+	for _, verb := range verbs() {
 		if verb == "help" || verb == cmdVersion {
 			// Not commands the front door describes: one prints the
 			// synopsis, the other the build's own version.

@@ -83,7 +83,7 @@ type popRun struct {
 func derivePop(args ...string) popRun {
 	var stdout, stderr bytes.Buffer
 
-	code := deriveCmd(append([]string{"population"}, args...), &stdout, &stderr)
+	code := runVerb(verbDerive, append([]string{"population"}, args...), &stdout, &stderr)
 
 	return popRun{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }

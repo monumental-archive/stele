@@ -161,7 +161,7 @@ func emitWants(t *testing.T, args []string, code int) (string, string) { //nolin
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
-	if got := emitCmd(args, &stdout, &stderr); got != code {
+	if got := runVerb(verbEmit, args, &stdout, &stderr); got != code {
 		t.Fatalf("emitCmd = %d, want %d (stderr: %s)", got, code, stderr.String())
 	}
 

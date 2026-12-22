@@ -22,7 +22,7 @@ import (
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
-// The derivation modes, the dispatch vocabulary.
+// deriveVersion is the mode's name in the dispatch vocabulary.
 const deriveVersion = "version"
 
 // notesRefUnused is passed to gitrepo.Open because the ledger is not
@@ -121,125 +121,97 @@ type deriveArgs struct {
 	zeroX     bool
 }
 
-// deriveStandalone runs the modes that read neither a history nor a
-// release's files, and reports true when mode was one of them.
-func deriveStandalone(mode string, args []string, stdout, stderr io.Writer) (int, bool) {
-	switch mode {
-	case derivePopulation:
-		// population prints the set every assert target enumerates
-		// through, with its own exit codes: 1 disagreement, 4 blind.
-		pa, code := parsePopulationArgs(args, stderr)
-		if code != exitOK {
-			return code, true
-		}
-
-		return runDerivePopulation(pa, stdout, stderr), true
-	case deriveClasses:
-		// classes reads the assert policy and the request, nothing
-		// else: which classes a release declares.
-		return deriveClassesCmd(args, stdout, stderr), true
-	case deriveSignerDigest:
-		// signer-digest reads a workflow tree, not a history: the one
-		// commit the tree pins its trusted signer at.
-		sa, code := parseSignerDigestArgs(args, stderr)
-		if code != exitOK {
-			return code, true
-		}
-
-		return runDeriveMode("", stdout, stderr,
-			func(doc io.Writer, log *latch) error { return runDeriveSignerDigest(sa, doc, log) }), true
+// deriveCommand declares `stele derive <mode>`. Four modes read a git
+// history through one argument surface; every other mode reads its own
+// inputs, and shares nothing with them but the verb.
+func deriveCommand() *command {
+	shared := func(mode, about string) *command {
+		return &command{name: mode, about: about, run: func(args []string, stdout, stderr io.Writer) int {
+			return deriveMode(mode, args, stdout, stderr)
+		}}
 	}
 
-	return 0, false
+	return &command{
+		name: verbDerive, noun: nounMode, about: `turn facts into claims; modes:`,
+		subs: []*command{
+			shared(deriveVersion, `the release this history's conventional commits call
+for, measured within one tag namespace; --release-as
+declares a version instead, judged against the derived
+base and the names the namespace has taken`),
+			shared(deriveNotes, `that release's changelog section, in the Keep a
+Changelog shape, printed or spliced into a file`),
+			shared(deriveBump, `that release's version written into the tree's version
+mirrors (Cargo workspace or single-crate version,
+internal path-dependency constraints, CITATION.cff),
+parsed and re-read, never pattern-matched; --check
+instead asserts the mirrors carry the released version`),
+			shared(deriveReleasePlan, `the release decisions as one document a forge
+executor runs: the version, the notes, the commit's
+contents, the branch it lands on and the tag that
+follows — safe to compute twice, and --prepare writes
+the tree it names`),
+			{name: deriveSBOM, run: deriveSBOMCmd, about: `an artifact's inventory (SPDX 2.3), from one of three
+sources: the shipped binaries' embedded module lists
+(stamped with the released commit, --expect-revision),
+a Cargo package's own resolved closure scoped to the
+target it was built for, or an aggregation of
+per-artifact documents into the release view — which is
+folded from them, never derived a second time`},
+			{name: deriveFacts, run: deriveFactsCmd, about: `the OCI image metadata one release asserts on its
+images: provenance from the released commit and the
+forge, editorial with derived defaults, licence
+validated as an SPDX expression and shipped canonical`},
+			{name: deriveVEX, run: deriveVEXCmd, about: `this release's coverage document: every shipped
+inventory scanned, every finding joined to the recorded
+decisions by exact (advisory, package, version), and a
+refusal when a gate-class finding has no decision; the
+base-layer ecosystems and the author are the assert
+policy's, and --inventories finds the documents itself`},
+			{name: deriveClaims, run: deriveClaimsCmd, about: `the control claims for one branch, matched by RULE
+CONTENT against the forge's live enforcement state
+through the policy's declared table; a lapsed control
+is absent, an unreadable one refuses`},
+			{name: deriveVEXSubjects, run: deriveVEXSubjectsCmd, about: `the signing plan for VEX decisions: per decision,
+which published releases it reaches and the subjects
+a claim about it is signed over — the assert engine's
+own inventory walk and join, read from the other
+direction — or why it is refused; with
+--unsigned-only, the decisions the store already holds
+are omitted (exit 4 when the store cannot be read)`},
+			{name: deriveSignerDigest, run: deriveSignerDigestCmd, about: `the one commit a workflow tree pins its trusted
+signer at, read from the job-level uses: lines the
+platform runs; the signer is the policy's, a tree
+pinning none or two refuses`},
+			{name: deriveSubjects, run: deriveSubjectsCmd, about: `the digests a build's provenance names: every asset
+the class's planned legs must produce, present exactly
+once and nothing unplanned, as sha256 lines flat and
+grouped by leg — or a registry class's image digests`},
+			{name: deriveInventories, run: deriveInventoriesCmd, about: `a release's every inventory in one call: the plans
+judged as assert plans judges them, one document per
+judged entry and the release view folded from them, or
+the shipped binaries' own, or the forge's dependency
+graph for a tree tracking no manifest — and the list of
+documents the release decision covers on stdout`},
+			{name: deriveInventoryPlan, run: deriveInventoryPlanCmd, about: `a build leg's inventory plan, the document
+assert plans judges, by the kind the class declares in
+the assert policy: one entry per packaged crate, or one
+per variant cell, named under the class's planned prefix`},
+			{name: derivePopulation, run: derivePopulationCmd, about: `the population every assert target walks, printed:
+each member's resolved tracks and the reconciliation
+by name; exit 1 when roster and listing disagree, 4
+when the listing cannot be read. With --repo and
+--tracks: is it a member, and do the tracks match`},
+			{name: deriveClasses, run: deriveClassesCmd, about: `the evidence classes a release request declares: each
+requested class validated against the assert policy's
+evidence.classes and expanded as its declares say,
+printed as classes=<list> and each declared output`},
+		},
+	}
 }
 
-// deriveCmd dispatches `stele derive <mode>`.
-func deriveCmd(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		if _, err := fmt.Fprintln(stderr,
-			"stele derive: a mode is required: version, notes, bump, release-plan, sbom, claims, facts, vex,"+
-				" vex-subjects, signer-digest, subjects, population, classes, inventory-plan or inventories"); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
-	}
-
-	mode := args[0]
-	switch mode {
-	case deriveVersion, deriveNotes, deriveBump, deriveReleasePlan, deriveSBOM, deriveClaims, deriveFacts,
-		deriveVEX, deriveVEXSubjects, deriveSignerDigest, deriveSubjects, derivePopulation, deriveClasses,
-		deriveInventoryPlan, deriveInventories:
-	default:
-		if _, err := fmt.Fprintf(stderr,
-			"stele derive: unknown mode %q (version, notes, bump, release-plan, sbom, claims, facts, vex,"+
-				" vex-subjects, signer-digest, subjects, population, classes, inventory-plan, inventories)\n",
-			mode); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
-	}
-
-	if code, ok := deriveStandalone(mode, args[1:], stdout, stderr); ok {
-		return code
-	}
-
-	// vex-subjects walks the org's published inventories rather than
-	// local ones: which releases a decision reaches is a fact about
-	// what is published, so it shares the assert engine's walk.
-	if mode == deriveVEXSubjects {
-		va, code := parseVEXSubjectsArgs(args[1:], stderr)
-		if code != exitOK {
-			return code
-		}
-
-		return runVEXSubjectsCmd(va, stdout, stderr)
-	}
-
-	// vex scans inventories and renders a document.
-	if mode == deriveVEX {
-		va, code := parseVEXArgs(args[1:], stderr)
-		if code != exitOK {
-			return code
-		}
-
-		return runDeriveMode(va.out, stdout, stderr,
-			func(doc io.Writer, log *latch) error { return runDeriveVEX(va, doc, log) })
-	}
-
-	// facts reads a named checkout and the forge, and reports
-	// key=value lines rather than a document.
-	if mode == deriveFacts {
-		fa, code := parseFactsArgs(args[1:], stderr)
-		if code != exitOK {
-			return code
-		}
-
-		out := &latch{w: stdout}
-
-		return finishDerive(runDeriveFacts(fa, out), out, stderr)
-	}
-
-	// claims reads the forge, not a git history: no --git-dir, no
-	// range, nothing in common with the version derivation but the
-	// verb.
-	if mode == deriveClaims {
-		ca, code := parseClaimsArgs(args[1:], stderr)
-		if code != exitOK {
-			return code
-		}
-
-		return runDeriveMode(ca.out, stdout, stderr,
-			func(doc io.Writer, log *latch) error { return runDeriveClaims(ca, doc, log) })
-	}
-
-	// The modes that read what a build produced.
-	if code, handled := deriveBuildMode(mode, args, stdout, stderr); handled {
-		return code
-	}
-
-	da, na, bump, plan, code := parseDeriveArgs(mode, args[1:], stderr)
+// deriveMode runs one of the modes deriveArgs serves.
+func deriveMode(mode string, args []string, stdout, stderr io.Writer) int {
+	da, na, bump, plan, code := parseDeriveArgs(mode, args, stderr)
 	if code != exitOK {
 		return code
 	}
@@ -256,60 +228,130 @@ func deriveCmd(args []string, stdout, stderr io.Writer) int {
 	return finishDerive(runDerive(mode, da, na, bump, out), out, stderr)
 }
 
-// deriveBuildMode dispatches the modes that read what a build leg
-// produced — its assets, its inventory plan, its binaries — rather
-// than a history or the forge. handled=false leaves the mode to the
-// caller.
-func deriveBuildMode(mode string, args []string, stdout, stderr io.Writer) (int, bool) {
-	// subjects reads a directory of built assets against the planned
-	// legs; no history, no forge, no document — lines.
-	if mode == deriveSubjects {
-		sa, code := parseSubjectsArgs(args[1:], stderr)
-		if code != exitOK {
-			return code, true
-		}
-
-		out := &latch{w: stdout}
-
-		return finishDerive(runDeriveSubjects(sa, out), out, stderr), true
+// deriveSBOMCmd runs `stele derive sbom`: it reads binaries, not a git
+// history.
+func deriveSBOMCmd(args []string, stdout, stderr io.Writer) int {
+	sa, code := parseSBOMArgs(args, stderr)
+	if code != exitOK {
+		return code
 	}
 
-	// inventory-plan reads a build leg's own outputs and the class's
-	// planned prefix, and writes the plan `assert plans` judges.
-	if mode == deriveInventoryPlan {
-		pa, code := parseInventoryPlanArgs(args[1:], stderr)
-		if code != exitOK {
-			return code, true
-		}
+	return runDeriveMode(sa.out, stdout, stderr,
+		func(doc io.Writer, log *latch) error { return runDeriveSBOM(sa, doc, log) })
+}
 
-		return runDeriveMode(pa.out, stdout, stderr,
-			func(doc io.Writer, log *latch) error { return runDeriveInventoryPlan(pa, doc, log) }), true
+// deriveFactsCmd runs `stele derive facts`: it reads a named checkout
+// and the forge, and reports key=value lines rather than a document.
+func deriveFactsCmd(args []string, stdout, stderr io.Writer) int {
+	fa, code := parseFactsArgs(args, stderr)
+	if code != exitOK {
+		return code
 	}
 
-	// inventories derives a release's every inventory in one call.
-	if mode == deriveInventories {
-		ia, code := parseReleaseInventoriesArgs(args[1:], stderr)
-		if code != exitOK {
-			return code, true
-		}
+	out := &latch{w: stdout}
 
-		return runDeriveMode("", stdout, stderr,
-			func(doc io.Writer, log *latch) error { return runDeriveInventories(ia, doc, log) }), true
+	return finishDerive(runDeriveFacts(fa, out), out, stderr)
+}
+
+// deriveVEXCmd runs `stele derive vex`: it scans inventories and renders
+// a document.
+func deriveVEXCmd(args []string, stdout, stderr io.Writer) int {
+	va, code := parseVEXArgs(args, stderr)
+	if code != exitOK {
+		return code
 	}
 
-	// sbom reads binaries, not a git history; it shares nothing with
-	// the version derivation but the verb.
-	if mode == deriveSBOM {
-		sa, code := parseSBOMArgs(args[1:], stderr)
-		if code != exitOK {
-			return code, true
-		}
+	return runDeriveMode(va.out, stdout, stderr,
+		func(doc io.Writer, log *latch) error { return runDeriveVEX(va, doc, log) })
+}
 
-		return runDeriveMode(sa.out, stdout, stderr,
-			func(doc io.Writer, log *latch) error { return runDeriveSBOM(sa, doc, log) }), true
+// deriveClaimsCmd runs `stele derive claims`: it reads the forge, not a
+// git history — no --git-dir and no range.
+func deriveClaimsCmd(args []string, stdout, stderr io.Writer) int {
+	ca, code := parseClaimsArgs(args, stderr)
+	if code != exitOK {
+		return code
 	}
 
-	return 0, false
+	return runDeriveMode(ca.out, stdout, stderr,
+		func(doc io.Writer, log *latch) error { return runDeriveClaims(ca, doc, log) })
+}
+
+// deriveVEXSubjectsCmd runs `stele derive vex-subjects`. It walks the
+// org's published inventories rather than local ones: which releases a
+// decision reaches is a fact about what is published, so it shares the
+// assert engine's walk.
+func deriveVEXSubjectsCmd(args []string, stdout, stderr io.Writer) int {
+	va, code := parseVEXSubjectsArgs(args, stderr)
+	if code != exitOK {
+		return code
+	}
+
+	return runVEXSubjectsCmd(va, stdout, stderr)
+}
+
+// deriveSignerDigestCmd runs `stele derive signer-digest`: it reads a
+// workflow tree, not a history — the one commit the tree pins its
+// trusted signer at.
+func deriveSignerDigestCmd(args []string, stdout, stderr io.Writer) int {
+	sa, code := parseSignerDigestArgs(args, stderr)
+	if code != exitOK {
+		return code
+	}
+
+	return runDeriveMode("", stdout, stderr,
+		func(doc io.Writer, log *latch) error { return runDeriveSignerDigest(sa, doc, log) })
+}
+
+// deriveSubjectsCmd runs `stele derive subjects`: it reads a directory
+// of built assets against the planned legs — no history, no forge, no
+// document, lines.
+func deriveSubjectsCmd(args []string, stdout, stderr io.Writer) int {
+	sa, code := parseSubjectsArgs(args, stderr)
+	if code != exitOK {
+		return code
+	}
+
+	out := &latch{w: stdout}
+
+	return finishDerive(runDeriveSubjects(sa, out), out, stderr)
+}
+
+// deriveInventoriesCmd runs `stele derive inventories`: a release's
+// every inventory in one call.
+func deriveInventoriesCmd(args []string, stdout, stderr io.Writer) int {
+	ia, code := parseReleaseInventoriesArgs(args, stderr)
+	if code != exitOK {
+		return code
+	}
+
+	return runDeriveMode("", stdout, stderr,
+		func(doc io.Writer, log *latch) error { return runDeriveInventories(ia, doc, log) })
+}
+
+// deriveInventoryPlanCmd runs `stele derive inventory-plan`: it reads a
+// build leg's own outputs and the class's planned prefix, and writes the
+// plan `assert plans` judges.
+func deriveInventoryPlanCmd(args []string, stdout, stderr io.Writer) int {
+	pa, code := parseInventoryPlanArgs(args, stderr)
+	if code != exitOK {
+		return code
+	}
+
+	return runDeriveMode(pa.out, stdout, stderr,
+		func(doc io.Writer, log *latch) error { return runDeriveInventoryPlan(pa, doc, log) })
+}
+
+// derivePopulationCmd runs `stele derive population`: it prints the set
+// every assert target enumerates through, with its own exit codes: 1
+// disagreement, 4 blind.
+func derivePopulationCmd(args []string, stdout, stderr io.Writer) int {
+	pa, code := parsePopulationArgs(args, stderr)
+	if code != exitOK {
+		return code
+	}
+
+	return runDerivePopulation(pa, stdout, stderr)
 }
 
 // finishDerive maps one mode's outcome onto its exit code: a broken

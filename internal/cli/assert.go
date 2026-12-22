@@ -105,51 +105,79 @@ func closeSession(s *gitfetch.Session, stderr io.Writer) {
 	}
 }
 
-// assertCmd dispatches `stele assert <target>`.
-func assertCmd(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		if _, err := fmt.Fprintln(stderr,
-			"stele assert: a target is required: image-facts, evidence, blast-radius, tags, chains, plans, "+
-				"permissions, advisories, inventory, signer-certificates or published"); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
-	}
-
-	switch args[0] {
-	case targetImageFacts:
-		return assertImageFacts(args[1:], stdout, stderr)
-	case targetEvidence:
-		return assertEvidence(args[1:], stdout, stderr)
-	case targetBlastRadius:
-		return assertBlastRadius(args[1:], stdout, stderr)
-	case targetTags:
-		return assertTags(args[1:], stdout, stderr)
-	case targetChains:
-		return assertChains(args[1:], stdout, stderr)
-	case targetPlans:
-		return assertPlans(args[1:], stdout, stderr)
-	case targetPermissions:
-		return assertPermissions(args[1:], stdout, stderr)
-	case targetAdvisories:
-		return assertAdvisories(args[1:], stdout, stderr)
-	case targetInventory:
-		return assertInventory(args[1:], stdout, stderr)
-	case targetSignerCertificates:
-		return assertSignerCertificates(args[1:], stdout, stderr)
-	case targetPublished:
-		return assertPublished(args[1:], stdout, stderr)
-	default:
-		if _, err := fmt.Fprintf(stderr,
-			"stele assert: unknown target %q "+
-				"(image-facts, evidence, blast-radius, tags, chains, plans, permissions, advisories, inventory,"+
-				" signer-certificates, published)\n",
-			args[0]); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+// assertCommand declares `stele assert <target>`.
+func assertCommand() *command {
+	return &command{
+		name: verbAssert, noun: "target", about: `compare published evidence to a declaration;
+exit 0 pass, 1 fail, 4 could-not-judge. Every
+target reads the policy's debtFile — written-
+down defects are reported, not failed — and
+--debt points one run at another file:`,
+		subs: []*command{
+			{name: targetImageFacts, run: assertImageFacts, about: `a published image's index annotations and every
+per-arch config's labels equal the resolved facts
+map (env contract: IMAGE, DIGEST, FACTS)`},
+			{name: targetEvidence, run: assertEvidence, about: `nothing ships unattested: every release's declared
+evidence contract is met and every covered subject
+carries a store-resident verdict (--org|--repo
+--policy [--debt --snapshot|--capture]; the
+snapshot flags replay presence depth only)`},
+			{name: targetBlastRadius, run: assertBlastRadius, about: `every SBOM scanned, every advisory finding joined
+against the committed VEX decisions by exact
+(advisory, package, version) triple (--org|--repo
+--policy --vex [--debt --snapshot|--capture])`},
+			{name: targetTags, run: assertTags, about: `every release tag: minted by the declared role,
+signed from the repository's epoch on (verified
+natively, no gitsign binary), target carries a
+source chain link — over the history it fetches with
+git (--org|--repo --policy [--debt])`},
+			{name: targetChains, run: assertChains, about: `every repository in the population: a founded source
+chain verifies end to end over every protected
+branch, or the repository is a declared exception —
+over the history it fetches with git, no checkout and
+no source (--org|--repo --policy --verify-policy
+[--debt])`},
+			{name: targetPlans, run: assertPlans, about: `pre-publish: the build legs' inventory plans against
+the planned obligations the post-publish walk reads,
+and the judged plan set emitted for the derivation
+leg to iterate (--policy --classes --machinery-version
+[--debt --out] <plan files...>)`},
+			{name: targetPermissions, run: assertPermissions, about: `the caller/callee join: every caller's permissions:
+grant covers what the reusable tree it calls
+requires — one checkout's callers at a pin bump, or
+the whole population on a schedule (--policy [--debt
+--tree --callers | --org|--repo] [--snapshot|--capture])`},
+			{name: targetAdvisories, run: assertAdvisories, about: `one scan joined against the committed VEX
+decisions — a Go module's govulncheck stream, or a
+Cargo lock's cargo-deny advisories check (--scanner
+govulncheck|cargo-deny, default govulncheck): only a
+reachable (called) Go advisory or an error-severity
+cargo-deny diagnostic gates, and only a decision
+DENYING that the advisory applies excuses it — one
+that admits, withholds or claims a fix is reported on
+the finding (--scan --vex --subject [--scanner
+--json])`},
+			{name: targetInventory, run: assertInventory, about: `each handed inventory document (an image
+scanner's SPDX, for one) carries PURLs and every one
+versioned; one that will not read or parse is
+CANNOT_JUDGE ([--json] <document>...)`},
+			{name: targetSignerCertificates, run: assertSignerCertificates, about: `every certificate a transparency log holds
+for a declared signing workflow reconciles against
+a signing the population performed; read in chunks
+from a checkpoint the caller keeps, each done chunk
+written back, the rest reported outstanding
+(--policy --checkpoint --org|--repo [--start-at
+--budget --debt --json])`},
+			{name: targetPublished, run: assertPublished, about: `a release's declared subjects against the stores
+that serve them: every file pulled back and compared
+to its built digest (a 404 waited on for ten
+minutes, any other failure tried three times), every
+image tag resolved to its attested index; the
+policy's published section says which registry
+serves which file (--policy --repo [--subjects
+--images --release-tag --package --mode --rehearsal
+--out --debt --json])`},
+		},
 	}
 }
 
