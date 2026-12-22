@@ -1,7 +1,6 @@
-// The full-depth wiring's own guards: the store adapter's slug shape,
-// the trust-authority loader's refusals, and the engine delegation's
-// fail-closed validation (the engine itself is proven in
-// internal/verify).
+// The full-depth wiring's own guards: the trust-authority loader's
+// refusals, and the engine delegation's fail-closed validation (the
+// engine itself is proven in internal/verify).
 
 package cli
 
@@ -25,33 +24,6 @@ import (
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-func TestForgeStore(t *testing.T) {
-	t.Parallel()
-
-	t.Run("a slug that is not owner/repo refuses", func(t *testing.T) {
-		t.Parallel()
-
-		if _, err := (forgeStore{forge: &storeForge{}}).Bundles("solo", strings.Repeat("a", 64)); err == nil {
-			t.Fatal("Bundles accepted a slug with no owner")
-		}
-	})
-
-	t.Run("bundles arrive addressed", func(t *testing.T) {
-		t.Parallel()
-
-		f := &storeForge{bundles: []jsonx.Raw{jsonx.Raw(`{"a":1}`), jsonx.Raw(`{"b":2}`)}}
-
-		out, err := (forgeStore{forge: f}).Bundles("acme/widget", strings.Repeat("a", 64))
-		if err != nil || len(out) != 2 {
-			t.Fatalf("Bundles = %d, %v", len(out), err)
-		}
-
-		if !strings.HasPrefix(out[0].URI, "store://acme/widget/sha256:") {
-			t.Fatalf("URI = %q — the verdict must be able to name its evidence by address", out[0].URI)
-		}
-	})
-}
-
 // noPins is the tag resolver of a test whose walk resolves no pin:
 // reaching it is a test defect, said as one.
 type noPins struct{}
@@ -66,7 +38,7 @@ func TestLoadFullDepth(t *testing.T) {
 	t.Run("an unreadable verify policy refuses", func(t *testing.T) {
 		t.Parallel()
 
-		if _, _, err := loadFullDepth("/no/such/verify-policy.json", nil, &storeForge{}, noPins{}, false, nil); err == nil {
+		if _, _, err := loadFullDepth("/no/such/verify-policy.json", nil, noPins{}, false, nil); err == nil {
 			t.Fatal("loadFullDepth accepted a missing verify policy")
 		}
 	})
@@ -79,7 +51,7 @@ func TestLoadFullDepth(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if _, _, err := loadFullDepth(p, nil, &storeForge{}, noPins{}, false, nil); err == nil {
+		if _, _, err := loadFullDepth(p, nil, noPins{}, false, nil); err == nil {
 			t.Fatal("loadFullDepth accepted a policy with no trust section")
 		}
 	})
@@ -101,7 +73,7 @@ func TestLoadFullDepthHappyPath(t *testing.T) {
 
 	t.Cleanup(func() { newBundleVerifier = orig })
 
-	full, _, err := loadFullDepth(vp, []byte(`{"any": "bytes"}`), &storeForge{}, noPins{}, false, nil)
+	full, _, err := loadFullDepth(vp, []byte(`{"any": "bytes"}`), noPins{}, false, nil)
 	if err != nil {
 		t.Fatalf("loadFullDepth = %v", err)
 	}
@@ -118,11 +90,15 @@ func TestLoadFullDepthHappyPath(t *testing.T) {
 // passDeep accepts everything — the walk's own branch is under test.
 type passDeep struct{}
 
-func (passDeep) Release(verify.Coords, []verify.Subject, verify.SBOMs, verify.Pins, bool) error {
+func (passDeep) Release(
+	verify.Coords, []verify.Subject, verify.SBOMs, verify.Pins, *verify.StoreView, bool,
+) error {
 	return nil
 }
 
-func (passDeep) VSA(verify.Coords, []verify.Subject, verify.Pins, *verify.EnrichmentDemand) error {
+func (passDeep) VSA(
+	verify.Coords, []verify.Subject, verify.Pins, *verify.StoreView, *verify.EnrichmentDemand,
+) error {
 	return nil
 }
 
@@ -187,7 +163,7 @@ func deepWorld(t *testing.T, rewrite func(files map[string]string)) ([]string, s
 	origBV, origDeep := newBundleVerifier, newDeepVerifier
 	newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return attestorBV{}, nil }
 	newDeepVerifier = func(
-		vp *policy.Policy, _ gh.Forge, tags assert.TagResolver, _ verify.BundleVerifier, _ sourceHistories,
+		vp *policy.Policy, tags assert.TagResolver, _ verify.BundleVerifier, _ sourceHistories,
 	) (*assert.FullDepth, error) {
 		return assert.NewFullDepth(passDeep{}, tags, *vp.Trust.Verdict.VerifierWorkflow,
 			*vp.Trust.Provenance.SignerWorkflow)
@@ -290,23 +266,24 @@ func TestEngineVerifierFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ev := &engineVerifier{vp: vp, store: forgeStore{forge: &storeForge{}}, bv: attestorBV{}}
+	ev := &engineVerifier{vp: vp, bv: attestorBV{}}
+	store := verify.NewStoreView(scriptedStore{})
 	c := verify.Coords{Owner: "acme", Repo: "widget", Tag: "v1.0.0"}
 	pins := verify.Pins{Machinery: strings.Repeat("a", 40), Signer: strings.Repeat("b", 40)}
 
-	if rerr := ev.Release(c, nil, verify.SBOMs{}, pins, true); rerr == nil {
+	if rerr := ev.Release(c, nil, verify.SBOMs{}, pins, store, true); rerr == nil {
 		t.Fatal("Release verified an empty subject list")
 	}
 
-	if verr := ev.VSA(c, nil, pins, &verify.EnrichmentDemand{}); verr == nil {
+	if verr := ev.VSA(c, nil, pins, store, &verify.EnrichmentDemand{}); verr == nil {
 		t.Fatal("VSA verified an empty subject list")
 	}
 
-	if verr := ev.VSA(c, nil, pins, nil); verr == nil {
+	if verr := ev.VSA(c, nil, pins, store, nil); verr == nil {
 		t.Fatal("verdict-only VSA verified an empty subject list")
 	}
 
-	if perr := ev.Release(c, nil, verify.SBOMs{}, pins, false); perr == nil {
+	if perr := ev.Release(c, nil, verify.SBOMs{}, pins, store, false); perr == nil {
 		t.Fatal("provenance-only Release verified an empty subject list")
 	}
 }

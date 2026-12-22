@@ -1232,7 +1232,7 @@ func runVerify(va *verifyArgs, out *latch) (*verifyOutcome, error) {
 		sboms := verify.SBOMs{Assets: va.sbomList, Planned: va.inventoryList}
 
 		verdict, err := verify.Release(
-			va.p, va.coords, va.subjectList, sboms, pins, newStore(va.noRetry), va.bv, out.logf,
+			va.p, va.coords, va.subjectList, sboms, pins, verify.NewStoreView(newStore(va.noRetry)), va.bv, out.logf,
 		)
 		if err != nil {
 			return nil, err
@@ -1246,7 +1246,7 @@ func runVerify(va *verifyArgs, out *latch) (*verifyOutcome, error) {
 		// The empty demand, never nil: a stranger has no evidence
 		// classes, and gets the whole universal obligation.
 		verdict, err := verify.VSA(
-			va.p, va.coords, va.subjectList, pins, newStore(va.noRetry), va.bv, out.logf,
+			va.p, va.coords, va.subjectList, pins, verify.NewStoreView(newStore(va.noRetry)), va.bv, out.logf,
 			&verify.EnrichmentDemand{},
 		)
 		if err != nil {

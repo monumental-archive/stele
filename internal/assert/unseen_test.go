@@ -153,6 +153,9 @@ type storeSite struct {
 	owes []string
 }
 
+// The two full-depth class-bundle rows run on a release that predates
+// store verdicts: the presence leg asks nothing of its bundles, so the
+// deep leg is the first to meet the refusal.
 func storeSites() []storeSite {
 	basePins := pinsFor([]byte("images = [\n  \"docker.io/library/debian:trixie@" + baseDigest + "\",\n]\n"))
 
@@ -267,7 +270,8 @@ func storeSites() []storeSite {
 				t.Helper()
 
 				f := deepForge()
-				f.lateAssetErr = map[string]error{"widget@v1.0.0/" + imageBundle: refusal}
+				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset([]string{"oci-image"}, false)
+				f.assetErr = map[string]error{"widget@v1.0.0/" + imageBundle: refusal}
 
 				return storeWalk{policy: loadTestPolicy(t), forge: f, attestor: &fakeAttestor{}, deep: &fakeDeep{}}
 			},
@@ -280,8 +284,9 @@ func storeSites() []storeSite {
 				t.Helper()
 
 				f := deepForge()
-				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = classlessManifest()
-				f.lateAssetErr = map[string]error{"widget@v1.0.0/" + imageBundle: refusal}
+				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = strings.Replace(classlessManifest(),
+					`"storeVsa": true`, `"storeVsa": false`, 1)
+				f.assetErr = map[string]error{"widget@v1.0.0/" + imageBundle: refusal}
 
 				return storeWalk{policy: enrichedDeepPolicy(t), forge: f, attestor: &fakeAttestor{}, deep: &fakeDeep{}}
 			},

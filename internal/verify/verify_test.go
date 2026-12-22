@@ -261,6 +261,9 @@ func (s fakeStore) Bundles(_, sha256Hex string) ([]verify.StoredBundle, error) {
 	return got, nil
 }
 
+// view is a fresh read-once view of the store, as a run builds one.
+func (s fakeStore) view() *verify.StoreView { return verify.NewStoreView(s) }
+
 func discardLog(string, ...any) {}
 
 func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }

@@ -416,7 +416,7 @@ func assertEvidence(args []string, stdout, stderr io.Writer) int {
 	if depth == depthFull {
 		owesSource := pol.Evidence.SourceVerdictFromVersion != nil
 
-		fd, closeAll, derr := openFullDepth(verifyPolicyPath, rootJSON, forge, owesSource, out.logf)
+		fd, closeAll, derr := openFullDepth(verifyPolicyPath, rootJSON, owesSource, out.logf)
 		if derr != nil {
 			return usageFail(derr.Error())
 		}
