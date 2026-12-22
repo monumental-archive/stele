@@ -329,11 +329,11 @@ func TestSignerDigestAndVerifyExpandOneWay(t *testing.T) {
 
 	var asked []string
 
-	swap(t, identityBV{truthfulBV: w.bv, asked: &asked}, w.store)
+	e := scriptedEnv(t, identityBV{truthfulBV: w.bv, asked: &asked}, w.store)
 
 	// The release was signed by the literal signer, so the run refuses:
 	// what it asked for is the subject.
-	Run([]string{
+	runIn(t, e, []string{
 		"verify", "release", "--policy", policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag, "--subjects", subjects, "--sboms", sboms,
 		"--signer-digest", strings.TrimSpace(stdout.String()), "--machinery-digest", strings.Repeat("b", 40),

@@ -157,7 +157,7 @@ func TestVerifyChainReportsTheIdentityChange(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			swap(t, sanBV{}, scriptedStore{})
+			e := scriptedEnv(t, sanBV{}, scriptedStore{})
 
 			g := &twoRevGit{fakeEmitGit{notes: map[string][]byte{}}}
 
@@ -168,13 +168,13 @@ func TestVerifyChainReportsTheIdentityChange(t *testing.T) {
 			moved := identityPolicy(t, sharedSAN, tt.legacy)
 			emitSigned(t, g, moved, tipRev, sharedSAN, false)
 
-			swapHistory(t, g)
+			e.walks(g)
 
 			px := files(t)
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"verify", "chain", "--json",
 				"--policy", writePolicy(t, moved), "--trusted-root", px.root,
 				"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",

@@ -422,12 +422,12 @@ func TestGitSeamsOpenRealRepositories(t *testing.T) {
 		return &policy.ProtectedBranch{Name: &name, NotesRef: &notesRef}
 	}
 
-	if _, err := openHistory(dir, protected("main")); err != nil {
-		t.Errorf("openHistory over a real clone = %v", err)
+	if _, err := openCloneHistory(t.Context(), dir, protected("main")); err != nil {
+		t.Errorf("openCloneHistory over a real clone = %v", err)
 	}
 
-	if h, err := openHistory(dir, protected("absent")); err == nil || h != nil {
-		t.Errorf("openHistory at a ref the clone does not have = %v, %v", h, err)
+	if h, err := openCloneHistory(t.Context(), dir, protected("absent")); err == nil || h != nil {
+		t.Errorf("openCloneHistory at a ref the clone does not have = %v, %v", h, err)
 	}
 
 	if _, err := openDeriveGit(dir); err != nil {
@@ -436,8 +436,8 @@ func TestGitSeamsOpenRealRepositories(t *testing.T) {
 
 	notARepo := t.TempDir()
 
-	if _, err := openHistory(notARepo, protected("main")); err == nil {
-		t.Error("openHistory accepted a directory that is not a clone")
+	if _, err := openCloneHistory(t.Context(), notARepo, protected("main")); err == nil {
+		t.Error("openCloneHistory accepted a directory that is not a clone")
 	}
 
 	if _, err := openDeriveGit(notARepo); err == nil {

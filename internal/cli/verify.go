@@ -1,9 +1,9 @@
 // The verify verb: argument surface for the four verification modes
 // (release, vsa, chain, level), each a thin assembly of the policy,
-// the trust boundary and the engine. Effectful constructors sit
-// behind package seams so every guard branch here is reachable from
-// a table test; the constructors themselves are proven in their own
-// packages and in shadow mode.
+// the trust boundary and the engine. Effectful constructors come from
+// the run's env, so every guard branch here is reachable from a table
+// test; the constructors themselves are proven in their own packages
+// and in shadow mode.
 
 package cli
 
@@ -23,7 +23,6 @@ import (
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/ghstore"
-	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/published"
@@ -45,56 +44,54 @@ const (
 	modeRepro     = "repro"
 )
 
-// The effect seams, swapped only by tests: building the
-// cryptographic verifier from a trusted root, the attestation store,
-// and the git history. Everything below them is table-tested;
-// everything behind them is tested in its own package and proven in
-// shadow mode. Mutable package state is exactly what the rule
-// guards against; these are written only by test setup, and the
-// alternative (threading constructors through Run) would widen the
-// one deliberately thin public surface.
+// env's constructors for the commands that are not handed an env yet
+// (stele#592), swapped only by tests.
 //
 //nolint:gochecknoglobals // test seams, written only by test setup
 var (
-	newBundleVerifier = func(rootJSON []byte) (verify.BundleVerifier, error) {
-		tr, err := trust.LoadRoot(rootJSON)
-		if err != nil {
-			return nil, fmt.Errorf("trusted root: %w", err)
-		}
+	newBundleVerifier = func(rootJSON []byte) (verify.BundleVerifier, error) { return loadTrustAdapter(rootJSON) }
 
-		v, err := trust.NewVerifier(tr)
-		if err != nil {
-			return nil, fmt.Errorf("verifier: %w", err)
-		}
-
-		return trustAdapter{v: v}, nil
-	}
-
-	newStore = func(noRetry bool) verify.Store {
-		token := os.Getenv("GITHUB_TOKEN")
-		if token == "" {
-			token = os.Getenv("GH_TOKEN")
-		}
-
-		c := ghstore.New(token)
-		if noRetry {
-			// The auditor stance: a wrong digest refuses now instead of
-			// riding the just-published propagation ladder (#19 item 4).
-			c.Attempts = 1
-		}
-
-		return c
-	}
-
-	openHistory = func(dir string, b *policy.ProtectedBranch) (*chain.History, error) {
-		r, err := gitrepo.Open(context.TODO(), dir)
-		if err != nil {
-			return nil, err
-		}
-
-		return walkRepo{Repo: r}.HistoryAt(context.TODO(), b, b.Ref())
-	}
+	newStore = func(noRetry bool) verify.Store { return newStoreClient(noRetry) }
 )
+
+// loadTrustAdapter builds the cryptographic verifier from a trusted
+// root.
+func loadTrustAdapter(rootJSON []byte) (trustAdapter, error) {
+	tr, err := trust.LoadRoot(rootJSON)
+	if err != nil {
+		return trustAdapter{}, fmt.Errorf("trusted root: %w", err)
+	}
+
+	v, err := trust.NewVerifier(tr)
+	if err != nil {
+		return trustAdapter{}, fmt.Errorf("verifier: %w", err)
+	}
+
+	return trustAdapter{v: v}, nil
+}
+
+// newStoreClient builds the client over the forge's attestation store.
+func newStoreClient(noRetry bool) *ghstore.Client {
+	c := ghstore.New(forgeToken())
+	if noRetry {
+		// The auditor stance: a wrong digest refuses now instead of
+		// riding the just-published propagation ladder (#19 item 4).
+		c.Attempts = 1
+	}
+
+	return c
+}
+
+// openCloneHistory reads one protected branch's chain history, from its
+// tip, out of a local clone.
+func openCloneHistory(ctx context.Context, dir string, b *policy.ProtectedBranch) (*chain.History, error) {
+	r, err := openWalkRepo(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+
+	return r.HistoryAt(ctx, b, b.Ref())
+}
 
 // trustAdapter implements the engine's BundleVerifier over the trust
 // package: bundle parsing plus the org verification stance.
@@ -246,8 +243,8 @@ type verifyArgs struct {
 // the other three share none of it.
 func verifyCommand() *command {
 	shared := func(mode, about string) *command {
-		return &command{name: mode, about: about, run: func(args []string, stdout, stderr io.Writer) int {
-			return verifyMode(mode, args, stdout, stderr)
+		return &command{name: mode, about: about, run: func(ctx context.Context, e *env, args []string) error {
+			return verifyMode(ctx, e, mode, args)
 		}}
 	}
 
@@ -282,11 +279,8 @@ to its declared source; a reference nothing claims is
 named, and a build with none to judge exits 0`},
 			// The load-check is offline and answers about the document
 			// itself, so it holds none of the inputs the modes above
-			// judge WITH — and writes nothing on success, which is why
-			// it takes only the stream it refuses on.
-			{name: modePolicy, run: func(args []string, _, stderr io.Writer) int {
-				return loadPolicyDoc(args, stderr)
-			}, about: `one committed policy document against this engine's own
+			// judge WITH — and writes nothing on success.
+			{name: modePolicy, run: loadPolicyDoc, about: `one committed policy document against this engine's own
 loader, offline and reaching nothing: exit 0 if it
 loads, else the loader's refusal verbatim. The drift
 guard for a pinned binary — the engine is asked, never
@@ -296,39 +290,48 @@ an epoch re-derived beside it`},
 }
 
 // verifyMode runs one of the modes verifyArgs serves.
-func verifyMode(mode string, args []string, stdout, stderr io.Writer) int {
-	va, code := parseVerifyArgs(mode, args, stderr)
-	if code != exitOK {
-		return code
+func verifyMode(ctx context.Context, e *env, mode string, args []string) error {
+	va, err := parseVerifyArgs(ctx, e, mode, args)
+	if err != nil {
+		return err
 	}
 
-	// With --json, stdout carries exactly one report document, so
-	// progress moves to stderr — a consumer parses the stream whole.
-	out := &latch{w: stdout}
-	if va.jsonOut {
-		out = &latch{w: stderr}
-	}
+	out := e.progress(va.jsonOut)
 
-	outcome, err := runVerify(va, out)
+	outcome, err := runVerify(ctx, e, va, out)
 	if out.err != nil {
-		return exitIO
+		return asOutput(out.err)
+	}
+
+	// An interrupted run has no verdict to seal.
+	if cut := interrupted(ctx); cut != nil {
+		return cut
 	}
 
 	if va.jsonOut {
-		if encErr := sealVerifyReport(va, outcome, err).Encode(stdout); encErr != nil {
-			return exitIO
+		if encErr := sealVerifyReport(va, outcome, err).Encode(e.stdout); encErr != nil {
+			return asOutput(encErr)
 		}
 	}
 
 	if err != nil {
-		if _, werr := fmt.Fprintf(stderr, "%v\n", err); werr != nil {
-			return exitIO
-		}
-
-		return exitRefused
+		return asRefused(err)
 	}
 
-	return exitOK
+	return nil
+}
+
+// reproName is the comparison's command name, which its refusals say.
+const reproName = "stele verify repro"
+
+// reproArgs is the comparison's surface: the post-release form's own
+// inputs, and the pre-release form's when --classes chose it.
+type reproArgs struct {
+	repo, tag, released, rebuilt, class, targets string
+	policy                                       policyFlag
+	jsonOut                                      bool
+	// pre is nil in the post-release form.
+	pre *preReleaseArgs
 }
 
 // verifyRepro runs the reproducibility comparison (stele#96): the
@@ -368,35 +371,45 @@ func verifyMode(mode string, args []string, stdout, stderr io.Writer) int {
 // CANNOT_JUDGE by name. Measured on release-lab v0.26.0: a healthy
 // one-target rebuild of a four-artifact class returned FAIL over the
 // three artifacts nobody asked it to rebuild.
-func verifyRepro(args []string, stdout, stderr io.Writer) int {
-	var (
-		repo, tag, released, rebuilt, class, targets string
-		policyAt                                     policyFlag
-		jsonOut                                      bool
-	)
+func verifyRepro(ctx context.Context, e *env, args []string) error {
+	ra, err := parseReproArgs(e, args)
+	if err != nil {
+		return err
+	}
 
-	fs := flag.NewFlagSet("stele verify repro", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.StringVar(&repo, "repo", "", "owner/repo whose release is under rebuild (required)")
-	fs.StringVar(&tag, "tag", "", "release tag under rebuild (required)")
-	fs.StringVar(&released, "released", "",
+	if ra.pre != nil {
+		return runPreReleaseRepro(ctx, e, ra.pre)
+	}
+
+	return runRepro(ctx, e, ra)
+}
+
+// parseReproArgs parses the flags of both forms and refuses a run that
+// states neither whole.
+func parseReproArgs(e *env, args []string) (*reproArgs, error) {
+	ra := &reproArgs{}
+
+	fs := flag.NewFlagSet(reproName, flag.ContinueOnError)
+	fs.StringVar(&ra.repo, "repo", "", "owner/repo whose release is under rebuild (required)")
+	fs.StringVar(&ra.tag, "tag", "", "release tag under rebuild (required)")
+	fs.StringVar(&ra.released, "released", "",
 		"the RELEASED manifest, whole (required) — a typed evidence manifest, whose build-subject "+
 			"entries are the population, or a legacy sha256sum manifest classified through --policy")
-	fs.StringVar(&rebuilt, "rebuilt", "", "sha256sum manifest of the REBUILT artifacts (required)")
-	policyAt.register(fs, ", whose evidence vocabulary types an UNTYPED released manifest; unused, and not "+
+	fs.StringVar(&ra.rebuilt, "rebuilt", "", "sha256sum manifest of the REBUILT artifacts (required)")
+	ra.policy.register(fs, ", whose evidence vocabulary types an UNTYPED released manifest; unused, and not "+
 		"read, when the manifest carries its own typing. In the pre-release form (--classes) it is "+
 		"required: each class's subject shape is declared in its evidence.classes")
-	fs.StringVar(&class, "class", "",
+	fs.StringVar(&ra.class, "class", "",
 		"the evidence class this rebuild covers — the population narrows to the artifacts the released "+
 			"manifest says that class built. Omit when the rebuild covers the whole release. A manifest "+
 			"carrying no class answer keeps the whole-release population and reports that it did")
-	fs.StringVar(&targets, "targets", "",
+	fs.StringVar(&ra.targets, "targets", "",
 		"the build targets this rebuild covered, comma-separated — the declaration the judged population "+
 			"IS. The artifacts the released manifest says those targets produced are judged; a target "+
 			"nobody declared produces no finding and no count; a declared target this release cannot "+
 			"place is CANNOT_JUDGE, named. Omit when the rebuild covered every target of its scope. An "+
 			"empty element is refused rather than dropped — a declaration with a hole in it is not one")
-	fs.BoolVar(&jsonOut, "json", false,
+	fs.BoolVar(&ra.jsonOut, "json", false,
 		"emit the verdict as one JSON report document on stdout (progress moves to stderr)")
 
 	pa := &preReleaseArgs{}
@@ -411,94 +424,104 @@ func verifyRepro(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&pa.rehearsal, "rehearsal", false,
 		"pre-release: the run pushed no image, so registry classes are reported as not compared")
 
-	if err := fs.Parse(args); err != nil {
-		return exitUsage
+	if err := e.parse(fs, args); err != nil {
+		return nil, err
 	}
 
-	fail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele verify repro: %s\n", msg); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
-	}
-
-	if code, chosen := reproForm(fs, fail); chosen {
-		return code
+	if err := reproForm(fs); err != nil {
+		return nil, usageOf(reproName, err)
 	}
 
 	if named(fs, "classes") {
-		switch {
-		case repo == "" || !strings.Contains(repo, "/"):
-			return fail("--repo must be owner/repo")
-		case tag == "":
-			return fail("--tag is required")
+		ra.pre = pa
+		pa.repo, pa.tag, pa.jsonOut, pa.policy = ra.repo, ra.tag, ra.jsonOut, ra.policy
+
+		if err := pa.check(); err != nil {
+			return nil, usageOf(reproName, err)
 		}
 
-		if policyAt.path == "" {
-			return fail("--policy is required with --classes: each class's subject shape is declared" +
-				" there, never assumed")
-		}
-
-		pa.repo, pa.tag, pa.jsonOut, pa.policy = repo, tag, jsonOut, policyAt
-
-		return runPreReleaseRepro(pa, stdout, stderr)
+		return ra, nil
 	}
 
+	if err := ra.check(named(fs, "targets")); err != nil {
+		return nil, usageOf(reproName, err)
+	}
+
+	return ra, nil
+}
+
+// check refuses a post-release run that does not state its inputs.
+func (ra *reproArgs) check(targetsGiven bool) error {
 	// A --targets that was GIVEN and is empty is refused, never read as
 	// "every target" (.github#637, stele#223): omitting the flag is the
 	// claim that the rebuild covered the whole scope, and a matrix that
 	// rendered nothing into it would make that claim by accident.
-	if named(fs, "targets") && strings.TrimSpace(targets) == "" {
-		who := class
+	if targetsGiven && strings.TrimSpace(ra.targets) == "" {
+		who := ra.class
 		if who == "" {
 			who = "the rebuild"
 		}
 
-		return fail(who + " declares no rebuild target — an undeclared population judges every target the class" +
-			" published")
+		return fmt.Errorf("%s declares no rebuild target — an undeclared population judges every target the class"+
+			" published", who)
+	}
+
+	if err := checkReleaseNamed(ra.repo, ra.tag); err != nil {
+		return err
 	}
 
 	switch {
-	case repo == "" || !strings.Contains(repo, "/"):
-		return fail("--repo must be owner/repo")
+	case ra.released == "":
+		return errors.New("--released is required")
+	case ra.rebuilt == "":
+		return errors.New("--rebuilt is required")
+	}
+
+	return nil
+}
+
+// checkReleaseNamed refuses a run of either form that does not say
+// which release is under rebuild.
+func checkReleaseNamed(repo, tag string) error {
+	switch {
+	case !strings.Contains(repo, "/"):
+		return errors.New("--repo must be owner/repo")
 	case tag == "":
-		return fail("--tag is required")
-	case released == "":
-		return fail("--released is required")
-	case rebuilt == "":
-		return fail("--rebuilt is required")
+		return errors.New("--tag is required")
 	}
 
-	pop, err := reproSubjects(released, &policyAt, reproScope{class: class, targets: declaredTargets(targets)})
+	return nil
+}
+
+// runRepro runs the post-release form.
+func runRepro(ctx context.Context, e *env, ra *reproArgs) error {
+	pop, err := reproSubjects(ra.released, &ra.policy,
+		reproScope{class: ra.class, targets: declaredTargets(ra.targets)})
 	if err != nil {
-		return fail("released: " + err.Error())
+		return usageOf(reproName, fmt.Errorf("released: %w", err))
 	}
 
-	built, err := digestManifest(rebuilt)
+	built, err := digestManifest(ra.rebuilt)
 	if err != nil {
-		return fail("rebuilt: " + err.Error())
+		return usageOf(reproName, fmt.Errorf("rebuilt: %w", err))
 	}
 
 	subjects := pop.comparison()
 
-	out := &latch{w: stdout}
-	if jsonOut {
-		out = &latch{w: stderr}
-	}
+	out := e.progress(ra.jsonOut)
 
 	// Loud, never inferred: a caller that asked for one class and did
 	// not get it must read what the population became, not deduce it
 	// from a count.
 	if pop.unmet != "" {
-		out.logf("repro: %s", pop.unmetSaid(class))
+		out.logf("repro: %s", pop.unmetSaid(ra.class))
 	}
 
 	divergences := verify.Repro(
 		verify.ReproSets{Judged: subjects, Rebuilt: built, Published: pop.published()}, out.logf,
 	)
 	if out.err != nil {
-		return exitIO
+		return asOutput(out.err)
 	}
 
 	// The comparison is one recorded check per released artifact:
@@ -523,18 +546,17 @@ func verifyRepro(args []string, stdout, stderr io.Writer) int {
 		j.Check(t, "repro/"+verify.ReproUntypedTarget).Diverged(pop.untypedCause())
 	}
 
-	rep := report.Seal("verify repro", repo+"@"+tag, pop.population(),
+	rep := report.Seal("verify repro", ra.repo+"@"+ra.tag, pop.population(),
 		j, report.NoCanary(), report.NoJudgedSet(), pop.facts(len(built))...)
 
-	return emitReport(rep, jsonOut, stdout, stderr)
+	return e.emitReport(ctx, rep, ra.jsonOut)
 }
 
-// reproForm refuses a run that mixes the two forms' flags; chosen is
-// true when it refused. A run is one form: the post-release form's
-// flags under --classes, or the pre-release form's without it, would
-// be read by nobody, which is a silent answer to a question the
-// caller thought it asked.
-func reproForm(fs *flag.FlagSet, fail func(string) int) (int, bool) {
+// reproForm refuses a run that mixes the two forms' flags. A run is one
+// form: the post-release form's flags under --classes, or the
+// pre-release form's without it, would be read by nobody, which is a
+// silent answer to a question the caller thought it asked.
+func reproForm(fs *flag.FlagSet) error {
 	pre := named(fs, "classes")
 
 	postReleaseOnly := []string{"released", "rebuilt", "class", "targets"}
@@ -542,17 +564,17 @@ func reproForm(fs *flag.FlagSet, fail func(string) int) (int, bool) {
 
 	for _, name := range postReleaseOnly {
 		if pre && named(fs, name) {
-			return fail("--" + name + " belongs to the post-release form; --classes is the pre-release form"), true
+			return fmt.Errorf("--%s belongs to the post-release form; --classes is the pre-release form", name)
 		}
 	}
 
 	for _, name := range preReleaseOnly {
 		if !pre && named(fs, name) {
-			return fail("--" + name + " belongs to the pre-release form, which --classes names"), true
+			return fmt.Errorf("--%s belongs to the pre-release form, which --classes names", name)
 		}
 	}
 
-	return 0, false
+	return nil
 }
 
 // named reports whether a flag was given on the command line at all —
@@ -1003,15 +1025,11 @@ func declaredPop(va *verifyArgs) report.Population {
 
 // parseVerifyArgs parses flags, loads and validates every file input
 // and builds the trust boundary — all refusals land here, before any
-// verification starts. The int is a process exit code, the same
-// vocabulary Run speaks.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseVerifyArgs(mode string, args []string, stderr io.Writer) (*verifyArgs, int) {
+// verification starts.
+func parseVerifyArgs(ctx context.Context, e *env, mode string, args []string) (*verifyArgs, error) {
 	va := &verifyArgs{mode: mode}
 
 	fs := flag.NewFlagSet("stele verify "+mode, flag.ContinueOnError)
-	fs.SetOutput(stderr)
 	va.policy.register(fs, " (required)")
 	va.root.register(fs)
 	fs.StringVar(&va.repo, "repo", "", "owner/repo under verification (required)")
@@ -1042,83 +1060,74 @@ func parseVerifyArgs(mode string, args []string, stderr io.Writer) (*verifyArgs,
 		fs.StringVar(&va.ref, "ref", "refs/heads/main", "fully qualified ref of the protected branch to walk")
 	}
 
-	if err := fs.Parse(args); err != nil {
-		return nil, exitUsage
+	if err := e.parse(fs, args); err != nil {
+		return nil, err
 	}
 
-	if code := va.load(stderr); code != exitOK {
-		return nil, code
+	if err := va.load(ctx, e); err != nil {
+		return nil, usageOf(fs.Name(), err)
 	}
 
-	return va, exitOK
+	return va, nil
 }
 
 // load reads and validates the file-backed inputs.
-func (va *verifyArgs) load(stderr io.Writer) int {
-	fail := func(err error) int {
-		if _, werr := fmt.Fprintf(stderr, "stele verify %s: %v\n", va.mode, err); werr != nil {
-			return exitIO
-		}
-
-		return exitUsage
-	}
-
+func (va *verifyArgs) load(ctx context.Context, e *env) error {
 	owner, repo, ok := strings.Cut(va.repo, "/")
 	if !ok || owner == "" || repo == "" {
-		return fail(errors.New("--repo must be owner/repo"))
+		return errors.New("--repo must be owner/repo")
 	}
 
 	va.coords = verify.Coords{Owner: owner, Repo: repo, Tag: va.tag}
 
 	if va.policy.path == "" {
-		return fail(errors.New("--policy is required"))
+		return errors.New("--policy is required")
 	}
 
 	doc, err := va.policy.load()
 	if err != nil {
-		return fail(err)
+		return err
 	}
 
 	va.p, va.evidence = doc.Verify(), doc.Evidence
 
-	rootJSON, err := va.root.resolve()
+	rootJSON, err := va.root.resolve(ctx, e.resolveTrustedRoot)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 
-	va.bv, err = newBundleVerifier(rootJSON)
+	va.bv, err = e.newBundleVerifier(rootJSON)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 
-	if va.mode == modeRelease || va.mode == modeVSA {
-		if serr := va.loadSubjects(); serr != nil {
-			return fail(serr)
+	switch va.mode {
+	case modeRelease:
+		if err := va.loadSubjects(); err != nil {
+			return err
 		}
+
+		return va.loadSBOMs()
+	case modeVSA:
+		return va.loadSubjects()
+	case modeSourceVSA:
+		return va.loadSourceVSA()
+	default: // chain — the mode switch upstream admits no other value
+		return va.checkWalk()
+	}
+}
+
+// checkWalk refuses a chain walk with no clone, or no declared source,
+// to walk.
+func (va *verifyArgs) checkWalk() error {
+	switch {
+	case va.gitDir == "":
+		return errors.New("--git-dir is required")
+	case va.p.Source == nil:
+		return errors.New("the policy declares no source section — the chain walk needs one")
 	}
 
-	if va.mode == modeRelease {
-		if berr := va.loadSBOMs(); berr != nil {
-			return fail(berr)
-		}
-	}
-
-	if va.mode == modeSourceVSA {
-		if serr := va.loadSourceVSA(); serr != nil {
-			return fail(serr)
-		}
-	}
-
-	if va.mode == modeChain {
-		switch {
-		case va.gitDir == "":
-			return fail(errors.New("--git-dir is required"))
-		case va.p.Source == nil:
-			return fail(errors.New("the policy declares no source section — the chain walk needs one"))
-		}
-	}
-
-	return exitOK
+	return nil
 }
 
 // loadSubjects reads the release's subject manifest — the bytes the
@@ -1225,9 +1234,9 @@ func parseManifest(text string) ([]verify.Subject, error) {
 
 // runVerify runs the selected mode against real dependencies and
 // reports what it proved.
-func runVerify(va *verifyArgs, out *latch) (*verifyOutcome, error) {
+func runVerify(ctx context.Context, e *env, va *verifyArgs, out *latch) (*verifyOutcome, error) {
 	if va.mode == modeRelease || va.mode == modeVSA {
-		if err := va.derive(out); err != nil {
+		if err := va.derive(ctx, e, out); err != nil {
 			return nil, err
 		}
 	}
@@ -1239,8 +1248,8 @@ func runVerify(va *verifyArgs, out *latch) (*verifyOutcome, error) {
 		sboms := verify.SBOMs{Assets: va.sbomList, Planned: va.inventoryList}
 
 		verdict, err := verify.Release(
-			context.TODO(),
-			va.p, va.coords, va.subjectList, sboms, pins, verify.NewStoreView(newStore(va.noRetry)), va.bv, out.logf,
+			ctx, va.p, va.coords, va.subjectList, sboms, pins,
+			verify.NewStoreView(e.newStore(va.noRetry)), va.bv, out.logf,
 		)
 		if err != nil {
 			return nil, err
@@ -1254,7 +1263,7 @@ func runVerify(va *verifyArgs, out *latch) (*verifyOutcome, error) {
 		// The empty demand, never nil: a stranger has no evidence
 		// classes, and gets the whole universal obligation.
 		verdict, err := verify.VSA(
-			context.TODO(), va.p, va.coords, va.subjectList, pins, verify.NewStoreView(newStore(va.noRetry)), va.bv, out.logf,
+			ctx, va.p, va.coords, va.subjectList, pins, verify.NewStoreView(e.newStore(va.noRetry)), va.bv, out.logf,
 			&verify.EnrichmentDemand{},
 		)
 		if err != nil {
@@ -1276,22 +1285,22 @@ func runVerify(va *verifyArgs, out *latch) (*verifyOutcome, error) {
 			facts: facts,
 		}, nil
 	case modeSourceVSA:
-		return runSourceVSA(va, out)
+		return runSourceVSA(ctx, e, va, out)
 	default: // chain — the mode switch upstream admits no other value
-		return runWalk(va, out)
+		return runWalk(ctx, e, va, out)
 	}
 }
 
 // runWalk runs the chain walk. The honest computed level moved to
 // `stele level source` — one level computation, in the package that
 // owns the ladder.
-func runWalk(va *verifyArgs, out *latch) (*verifyOutcome, error) {
+func runWalk(ctx context.Context, e *env, va *verifyArgs, out *latch) (*verifyOutcome, error) {
 	branch, err := va.p.Source.Branch(va.ref)
 	if err != nil {
 		return nil, fmt.Errorf("verify: %w", err)
 	}
 
-	h, err := openHistory(va.gitDir, branch)
+	h, err := e.openHistory(ctx, va.gitDir, branch)
 	if err != nil {
 		return nil, err
 	}

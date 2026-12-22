@@ -1,0 +1,163 @@
+// What a command is handed: its output streams, and a constructor for
+// each thing it depends on (stele#592). Run builds the real one; a test
+// builds its own and calls run.
+
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/gitfetch"
+	"github.com/monumental-archive/stele/internal/oci"
+	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/report"
+	"github.com/monumental-archive/stele/internal/trust"
+	"github.com/monumental-archive/stele/internal/verify"
+)
+
+// env is one run's environment.
+type env struct {
+	stdout, stderr io.Writer
+
+	// resolveTrustedRoot obtains the planned root's bytes; one of its
+	// two origins reaches the network.
+	resolveTrustedRoot func(context.Context, trust.RootPlan) ([]byte, error)
+	// newBundleVerifier builds the cryptographic verifier from a
+	// trusted root.
+	newBundleVerifier func(rootJSON []byte) (verify.BundleVerifier, error)
+	// newStore builds the attestation store; noRetry fails fast.
+	newStore func(noRetry bool) verify.Store
+	// openHistory reads a protected branch's chain history from a local
+	// clone.
+	openHistory func(ctx context.Context, dir string, b *policy.ProtectedBranch) (*chain.History, error)
+	// openSourceGit opens the clone a source verdict is held against.
+	openSourceGit func(ctx context.Context, dir string) (sourceGit, error)
+	// newForge builds the forge client.
+	newForge func() gh.Forge
+	// newAttestor builds the store attestor a first-party base is
+	// proved through.
+	newAttestor func(forge gh.Forge, bv verify.BundleVerifier, issuer string) assert.Attestor
+	// newPinTags builds the tag resolver the signing pins resolve
+	// through; the func it returns removes what the resolver fetched.
+	newPinTags func(log func(string, ...any)) (assert.TagResolver, func() error)
+	// newStatementReader builds the registry read of an index's
+	// per-platform provenance.
+	newStatementReader func() oci.StatementReader
+}
+
+// newEnv is the environment the binary runs in.
+func newEnv(stdout, stderr io.Writer) *env {
+	return &env{
+		stdout: stdout,
+		stderr: stderr,
+
+		resolveTrustedRoot: trust.ResolveRoot,
+		newBundleVerifier:  func(rootJSON []byte) (verify.BundleVerifier, error) { return loadTrustAdapter(rootJSON) },
+		newStore:           func(noRetry bool) verify.Store { return newStoreClient(noRetry) },
+		openHistory:        openCloneHistory,
+		openSourceGit: func(ctx context.Context, dir string) (sourceGit, error) {
+			return openWalkRepo(ctx, dir)
+		},
+		newForge: func() gh.Forge { return gh.New(forgeToken()) },
+		newAttestor: func(forge gh.Forge, bv verify.BundleVerifier, issuer string) assert.Attestor {
+			return storeAttestor{forge: forge, bv: bv, issuer: issuer}
+		},
+		newPinTags: func(log func(string, ...any)) (assert.TagResolver, func() error) {
+			s := openGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
+
+			return &checkedTags{s: s}, s.Close
+		},
+		newStatementReader: func() oci.StatementReader { return oci.Client{} },
+	}
+}
+
+// parse parses one command's flags. A refusal is a usage error, so it is
+// written once, where every failure is. Asked for the flags (-h), it
+// prints them to stdout and returns flag.ErrHelp, which ends the
+// command as answered.
+func (e *env) parse(fs *flag.FlagSet, args []string) error {
+	fs.SetOutput(io.Discard)
+
+	err := fs.Parse(args)
+	if err == nil {
+		return nil
+	}
+
+	if !errors.Is(err, flag.ErrHelp) {
+		return usageOf(fs.Name(), err)
+	}
+
+	var text strings.Builder
+
+	fs.SetOutput(&text)
+	fs.Usage()
+
+	if _, werr := io.WriteString(e.stdout, text.String()); werr != nil {
+		return asOutput(fmt.Errorf("write the flags: %w", werr))
+	}
+
+	return flag.ErrHelp
+}
+
+// progress is where a run says what it is doing. With --json, stdout
+// carries exactly one report document, so progress moves to stderr — a
+// consumer parses the stream whole.
+func (e *env) progress(jsonOut bool) *latch {
+	if jsonOut {
+		return &latch{w: e.stderr}
+	}
+
+	return &latch{w: e.stdout}
+}
+
+// emitReport writes the sealed report (JSON or the human lines) and
+// returns its verdict: nil for a PASS, else the failure of its class.
+// An interrupted run has no verdict, so it writes none.
+func (e *env) emitReport(ctx context.Context, rep *report.Report, jsonOut bool) error {
+	if err := interrupted(ctx); err != nil {
+		return err
+	}
+
+	// The report names the verb that sealed it, so a line in a log
+	// says which run it came from. Taking it from the document
+	// rather than from a literal is what keeps a second caller from
+	// printing another verb's name over its own output.
+	verb, _, _ := strings.Cut(rep.Target(), " ")
+
+	if jsonOut {
+		if err := rep.Encode(e.stdout); err != nil {
+			return asOutput(err)
+		}
+	} else {
+		out := &latch{w: e.stdout}
+		findings := rep.Findings()
+		for i := range findings {
+			out.logf("%s: %s: %s: %s", verb, findings[i].Subject, findings[i].Assertion, findingLine(&findings[i]))
+		}
+
+		out.logf("%s: %s", verb, rep.Verdict())
+
+		if out.err != nil {
+			return asOutput(out.err)
+		}
+	}
+
+	if rep.Passed() {
+		return nil
+	}
+
+	if rep.Verdict() == report.VerdictFail {
+		return asRefused(errReported)
+	}
+
+	// CANNOT_JUDGE — Seal admits no fourth verdict.
+	return asBlind(fmt.Errorf("stele %s: the run could not see enough to judge", verb))
+}

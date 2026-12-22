@@ -239,14 +239,14 @@ func (w *releaseWorld) manifests(t *testing.T) (string, string) {
 // fact the orchestration layer reads back.
 func TestVerifyReleasePasses(t *testing.T) {
 	w := newReleaseWorld(t)
-	swap(t, w.bv, w.store)
+	e := scriptedEnv(t, w.bv, w.store)
 
 	px := files(t)
 	subjects, sboms := w.manifests(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "release", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,
@@ -382,7 +382,7 @@ func writeManifest(t *testing.T, name, content string) string {
 // demanding one decision for the whole release.
 func TestVerifyReleaseWithAPlan(t *testing.T) {
 	w := newReleaseWorld(t)
-	swap(t, w.bv, w.store)
+	e := scriptedEnv(t, w.bv, w.store)
 
 	px := files(t)
 	subjects, _ := w.manifests(t)
@@ -394,7 +394,7 @@ func TestVerifyReleaseWithAPlan(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "release", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,
@@ -454,11 +454,11 @@ func TestVerifyReleasePlanRefusals(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			swap(t, w.bv, w.store)
+			e := scriptedEnv(t, w.bv, w.store)
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"verify", "release",
 				"--policy", px.policy, "--trusted-root", px.root,
 				"--repo", "acme/widget", "--tag", relTag,

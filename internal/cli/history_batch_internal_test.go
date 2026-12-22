@@ -69,17 +69,14 @@ func (w *splitWorld) linked(t *testing.T, n int) string {
 // TestChainReadsHistoryInBatches: `verify chain` starts as many git
 // processes over a chain of six links as over a chain of three.
 func TestChainReadsHistoryInBatches(t *testing.T) {
-	realHistory := openHistory
-
 	starts := func(links int) [][]byte {
 		w := newSplitWorld(t)
-		openHistory = realHistory // newSplitWorld scripts it; this walk is over real git
 		dir := clone(t, w.linked(t, links))
 
 		return gitStarts(t, func() {
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, newTestEnv(t), []string{
 				"verify", "chain", "--json",
 				"--policy", w.px.policy, "--trusted-root", w.px.root,
 				"--repo", "acme/widget", "--git-dir", dir,

@@ -52,6 +52,16 @@ func (r walkRepo) HistoryAt(ctx context.Context, b *policy.ProtectedBranch, star
 	return r.Snapshot(ctx, start, *b.NotesRef)
 }
 
+// openWalkRepo opens a local clone for those walks.
+func openWalkRepo(ctx context.Context, dir string) (walkRepo, error) {
+	r, err := gitrepo.Open(ctx, dir)
+	if err != nil {
+		return walkRepo{}, err
+	}
+
+	return walkRepo{Repo: r}, nil
+}
+
 // sourceTags is the tag half of that read.
 type sourceTags interface {
 	TagRefs(ctx context.Context) ([]gitrepo.TagRef, error)
@@ -63,12 +73,7 @@ type sourceTags interface {
 //nolint:gochecknoglobals // test seams, written only by test setup
 var (
 	openSourceGit = func(dir string) (sourceGit, error) {
-		r, err := gitrepo.Open(context.TODO(), dir)
-		if err != nil {
-			return nil, err
-		}
-
-		return walkRepo{Repo: r}, nil
+		return openWalkRepo(context.TODO(), dir)
 	}
 
 	// verifyTagSignature proves one tag signature under the trusted

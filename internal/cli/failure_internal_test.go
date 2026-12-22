@@ -1,0 +1,321 @@
+// How a command's failure becomes its exit code and its one line
+// (stele#592).
+
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/report"
+	"github.com/monumental-archive/stele/internal/verify"
+)
+
+// sealedFail is a report whose verdict is FAIL.
+func sealedFail() *report.Report {
+	j := report.NewJournal()
+	j.Check("acme/widget", "shipped").Diverged("it did not")
+
+	return report.Seal("verify release", "acme/widget", report.PopulationFromEvidence(1, "releases"), j,
+		report.NoCanary(), report.NoJudgedSet())
+}
+
+func TestExitCodeOfEachErrorClass(t *testing.T) {
+	t.Parallel()
+
+	said := errors.New("the words")
+	fails := func(err error) func(context.Context, *env) error {
+		return func(context.Context, *env) error { return err }
+	}
+
+	for _, tt := range []struct {
+		name        string
+		interrupted bool
+		fail        func(ctx context.Context, e *env) error
+		want        int
+		stderr      string
+		reports     bool
+	}{
+		{name: "nil", fail: fails(nil), want: exitOK},
+		{name: "usage", fail: fails(asUsage(said)), want: exitUsage, stderr: "the words\n"},
+		{
+			name: "usage, naming its command", fail: fails(usageOf("stele weigh", said)), want: exitUsage,
+			stderr: "stele weigh: the words\n",
+		},
+		{name: "refused", fail: fails(asRefused(said)), want: exitRefused, stderr: "the words\n"},
+		{name: "blind", fail: fails(asBlind(said)), want: exitBlind, stderr: "the words\n"},
+		{name: "output", fail: fails(asOutput(said)), want: exitIO, stderr: "the words\n"},
+		{name: "no class", fail: fails(said), want: exitRefused, stderr: "the words\n"},
+		{
+			name: "a class under more words", fail: fails(fmt.Errorf("in all: %w", asBlind(said))), want: exitBlind,
+			stderr: "in all: the words\n",
+		},
+		{name: "the flags were asked for", fail: fails(flag.ErrHelp), want: exitOK},
+		{
+			name: "a report that failed says so itself", want: exitRefused, reports: true,
+			fail: func(ctx context.Context, e *env) error { return e.emitReport(ctx, sealedFail(), true) },
+		},
+		{
+			name: "a cancelled context", interrupted: true, want: exitBlind,
+			fail:   func(ctx context.Context, e *env) error { return e.emitReport(ctx, sealedFail(), true) },
+			stderr: "stele: interrupted before the run could finish\n",
+		},
+		{
+			name: "a cancelled context, whatever the error's class", interrupted: true, want: exitBlind,
+			fail: fails(asRefused(said)), stderr: "stele: interrupted before the run could finish\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			if tt.interrupted {
+				cancel()
+			}
+
+			var stdout, stderr bytes.Buffer
+
+			e := newEnv(&stdout, &stderr)
+
+			if got := conclude(ctx, &stderr, tt.fail(ctx, e)); got != tt.want {
+				t.Errorf("exit = %d, want %d", got, tt.want)
+			}
+
+			if stderr.String() != tt.stderr {
+				t.Errorf("stderr = %q, want %q", stderr.String(), tt.stderr)
+			}
+
+			if (stdout.Len() > 0) != tt.reports {
+				t.Errorf("stdout = %q, want a report: %v", stdout.String(), tt.reports)
+			}
+		})
+	}
+}
+
+// TestAFailureThatCannotBeWritten: whatever failed, not being able to
+// say so is the answer.
+func TestAFailureThatCannotBeWritten(t *testing.T) {
+	t.Parallel()
+
+	if got := conclude(t.Context(), failWriterI{}, asUsage(errors.New("the words"))); got != exitIO {
+		t.Errorf("exit = %d, want %d", got, exitIO)
+	}
+}
+
+// TestAVerifyThatCannotWriteItsOutputSaysWhy: the exit code says the
+// output failed, and the one line says how.
+func TestAVerifyThatCannotWriteItsOutputSaysWhy(t *testing.T) {
+	t.Parallel()
+
+	px := files(t)
+	e := newTestEnv(t)
+	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
+		return scriptedBV{payload: []byte(vsaStatement)}, nil
+	}
+	e.newStore = func(bool) verify.Store { return scriptedStore{} }
+
+	var stderr bytes.Buffer
+
+	code := runIn(t, e, []string{
+		"verify", "vsa", "--policy", px.policy, "--trusted-root", px.root,
+		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
+		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
+	}, failWriterI{}, &stderr)
+	if code != exitIO || stderr.String() != "sink closed\n" {
+		t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), exitIO, "sink closed\n")
+	}
+}
+
+// interruptingStore is a store the run is interrupted while reading.
+type interruptingStore struct{ interrupt context.CancelFunc }
+
+func (s interruptingStore) Bundles(ctx context.Context, _, _ string) ([]verify.StoredBundle, error) {
+	s.interrupt()
+
+	return nil, fmt.Errorf("reading the store: %w", ctx.Err())
+}
+
+// TestAnInterruptedVerifySealsNoVerdict: the store it could not finish
+// reading is not evidence that failed.
+func TestAnInterruptedVerifySealsNoVerdict(t *testing.T) {
+	t.Parallel()
+
+	px := files(t)
+	ctx, cancel := context.WithCancel(t.Context())
+
+	var stdout, stderr bytes.Buffer
+
+	e := newEnv(&stdout, &stderr)
+	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return scriptedBV{}, nil }
+	e.newStore = func(bool) verify.Store { return interruptingStore{interrupt: cancel} }
+
+	code := run(ctx, e, []string{
+		"verify", "vsa", "--json", "--policy", px.policy, "--trusted-root", px.root,
+		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
+		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
+	})
+	if code != exitBlind || stdout.Len() != 0 {
+		t.Fatalf("run = %d, stdout %q, want %d and no report", code, stdout.String(), exitBlind)
+	}
+
+	if !strings.HasSuffix(stderr.String(), "stele: interrupted before the run could finish\n") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+// TestACommandOfTheOldForm: it answers with its own exit code, and an
+// interrupt ends the wait for one that does not.
+func TestACommandOfTheOldForm(t *testing.T) {
+	t.Parallel()
+
+	t.Run("it finishes", func(t *testing.T) {
+		t.Parallel()
+
+		c := &call{args: []string{"a"}, oldRun: func(args []string, stdout, _ io.Writer) int {
+			if _, err := io.WriteString(stdout, args[0]); err != nil {
+				return exitIO
+			}
+
+			return exitRefused
+		}}
+
+		var stdout, stderr bytes.Buffer
+
+		if code := c.runOld(t.Context(), newEnv(&stdout, &stderr)); code != exitRefused || stdout.String() != "a" {
+			t.Fatalf("runOld = %d, stdout %q", code, stdout.String())
+		}
+	})
+
+	t.Run("it finishes, told its name", func(t *testing.T) {
+		t.Parallel()
+
+		c := &call{name: "ox", args: []string{"a"}, oldNamed: func(name string, args []string, stdout, _ io.Writer) int {
+			if _, err := io.WriteString(stdout, name+" "+args[0]); err != nil {
+				return exitIO
+			}
+
+			return exitRefused
+		}}
+
+		var stdout, stderr bytes.Buffer
+
+		if code := c.runOld(t.Context(), newEnv(&stdout, &stderr)); code != exitRefused || stdout.String() != "ox a" {
+			t.Fatalf("runOld = %d, stdout %q", code, stdout.String())
+		}
+	})
+
+	t.Run("it is interrupted", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		release := make(chan struct{})
+
+		defer close(release)
+
+		c := &call{oldRun: func([]string, io.Writer, io.Writer) int {
+			cancel()
+			<-release
+
+			return exitOK
+		}}
+
+		var stderr bytes.Buffer
+
+		if code := c.runOld(ctx, newEnv(io.Discard, &stderr)); code != exitBlind ||
+			stderr.String() != "stele: interrupted before the run could finish\n" {
+			t.Fatalf("runOld = %d, stderr %q", code, stderr.String())
+		}
+	})
+}
+
+// verifyModes is every mode of the verb, each parsing its own flags.
+func verifyModes() []string { return verifyCommand().names() }
+
+// TestAskingForTheFlags: -h is a question, answered on stdout.
+func TestAskingForTheFlags(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range verifyModes() {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+
+			var stdout, stderr bytes.Buffer
+
+			code := runIn(t, newTestEnv(t), []string{"verify", mode, "-h"}, &stdout, &stderr)
+			if code != exitOK || stderr.Len() != 0 {
+				t.Fatalf("exit = %d, stderr %q, want %d and nothing", code, stderr.String(), exitOK)
+			}
+
+			if !strings.HasPrefix(stdout.String(), "Usage of stele verify "+mode+":\n  -") {
+				t.Fatalf("stdout = %q, want the mode's flags", stdout.String())
+			}
+
+			if code := runIn(t, newTestEnv(t), []string{"verify", mode, "-h"}, failWriterI{}, io.Discard); code != exitIO {
+				t.Fatalf("exit = %d with nowhere to print, want %d", code, exitIO)
+			}
+		})
+	}
+}
+
+// TestAWrongFlagIsOneLine: the refusal, once, naming the command.
+func TestAWrongFlagIsOneLine(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range verifyModes() {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+
+			var stdout, stderr bytes.Buffer
+
+			code := runIn(t, newTestEnv(t), []string{"verify", mode, "--conjure"}, &stdout, &stderr)
+			want := "stele verify " + mode + ": flag provided but not defined: -conjure\n"
+
+			if code != exitUsage || stderr.String() != want || stdout.Len() != 0 {
+				t.Fatalf("exit = %d, stdout %q, stderr %q, want %d and %q",
+					code, stdout.String(), stderr.String(), exitUsage, want)
+			}
+		})
+	}
+}
+
+// TestCommandsDoNotShareState: two runs at once, each handed its own
+// forge, each see only their own.
+func TestCommandsDoNotShareState(t *testing.T) {
+	t.Parallel()
+
+	root := publicGood(t)
+	args := append(refArgs(latestRef), "--trusted-root", root)
+
+	t.Run("a forge that holds the approval", func(t *testing.T) {
+		t.Parallel()
+
+		e := servedBy(t, gh.Snapshot{Dir: "testdata/base-images"})
+
+		for range 20 {
+			if code, _, stderr := runBase(t, e, basePolicy(), args...); code != exitOK {
+				t.Fatalf("exit = %d, want %d: %s", code, exitOK, stderr)
+			}
+		}
+	})
+
+	t.Run("a forge that cannot be read", func(t *testing.T) {
+		t.Parallel()
+
+		e := servedBy(t, &storeForge{err: gh.ErrForbidden})
+
+		for range 20 {
+			if code, stdout, _ := runBase(t, e, basePolicy(), args...); code != exitBlind {
+				t.Fatalf("exit = %d, want %d: %s", code, exitBlind, stdout)
+			}
+		}
+	})
+}

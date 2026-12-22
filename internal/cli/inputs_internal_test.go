@@ -16,7 +16,6 @@ import (
 
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/policy"
-	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // TestVerifyInputRefusals walks every file input of the release modes.
@@ -83,13 +82,14 @@ func TestVerifyInputRefusals(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			if !tc.theReal {
-				swap(t, scriptedBV{}, scriptedStore{})
+				e = scriptedEnv(t, scriptedBV{}, scriptedStore{})
 			}
 
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(tc.args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, e, tc.args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
 			}
 
@@ -102,11 +102,11 @@ func TestVerifyInputRefusals(t *testing.T) {
 	// Blank lines are the manifest format's own noise — sha256sum
 	// output ends in one — so they are skipped, not refused.
 	t.Run("blank lines in a manifest are skipped", func(t *testing.T) {
-		swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+		e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
 
 		var stdout, stderr bytes.Buffer
 
-		code := Run(append([]string{"verify", "vsa", "--subjects", blank}, base...), &stdout, &stderr)
+		code := runIn(t, e, append([]string{"verify", "vsa", "--subjects", blank}, base...), &stdout, &stderr)
 		if code != exitOK {
 			t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 		}
@@ -117,13 +117,13 @@ func TestVerifyInputRefusals(t *testing.T) {
 // reports what it HAD under test — one branch ref — because a
 // population of zero would seal CANNOT_JUDGE and hide the refusal.
 func TestVerifyWalkRefusalSealsTheBranchPopulation(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "chain", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--git-dir", t.TempDir(),
@@ -337,19 +337,6 @@ func TestNotesRenderRefusals(t *testing.T) {
 	})
 }
 
-// swapHistory points the chain walk at a scripted repository for one
-// test, leaving the other seams as swap() installed them.
-func swapHistory(t *testing.T, src verify.HistorySource) {
-	t.Helper()
-
-	orig := openHistory
-	openHistory = func(_ string, b *policy.ProtectedBranch) (*chain.History, error) {
-		return src.HistoryAt(t.Context(), b, b.Ref())
-	}
-
-	t.Cleanup(func() { openHistory = orig })
-}
-
 // TestChainWalkAcceptsWhatTheEmitterWrote is the cross-leg law in one
 // test: the note this binary's emit verb appends is the note its
 // verify verb walks. The world is the emitter's own — no
@@ -369,14 +356,14 @@ func TestChainWalkAcceptsWhatTheEmitterWrote(t *testing.T) {
 		t.Fatalf("emitting the genesis link = %d, stderr: %s", code, emitErr.String())
 	}
 
-	// The emitter's own history is the walker's: both legs take it
-	// through the one seam.
-	swapHistory(t, g)
+	// The emitter's own history is the walker's.
+	e := newTestEnv(t)
+	e.walks(g)
 
 	t.Run("chain reports the link count", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		code := Run([]string{
+		code := runIn(t, e, []string{
 			"verify", "chain", "--json",
 			"--policy", px.policy, "--trusted-root", px.root,
 			"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",
@@ -398,7 +385,7 @@ func TestChainWalkAcceptsWhatTheEmitterWrote(t *testing.T) {
 	t.Run("chain mode reports no level", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		code := Run([]string{
+		code := runIn(t, e, []string{
 			"verify", "chain", "--json",
 			"--policy", px.policy, "--trusted-root", px.root,
 			"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",
@@ -439,14 +426,14 @@ var errNoSuchRef = errors.New("no such ref in this clone")
 // clone that opens and then refuses. Both must exit as refusals, and
 // the second is the one a swapped-open seam hides.
 func TestVerifyWalkRefusesAfterOpening(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
-	swapHistory(t, refless{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e.walks(refless{})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "chain",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",
@@ -461,13 +448,13 @@ func TestVerifyWalkRefusesAfterOpening(t *testing.T) {
 // policy protects refs, so a bare name finds no entry, and the refusal
 // comes before the repository is opened.
 func TestVerifyChainRefusesAnUnqualifiedRef(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "chain", "--ref", "main",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--git-dir", "never-opened",

@@ -244,9 +244,7 @@ type emitArgs struct {
 // signer, and a decision needs no root, repository or pin.
 func emitCommand() *command {
 	shared := func(mode, about string) *command {
-		return &command{name: mode, about: about, run: func(args []string, stdout, stderr io.Writer) int {
-			return emitMode(mode, args, stdout, stderr)
-		}}
+		return &command{name: mode, about: about, oldNamed: emitMode}
 	}
 
 	return &command{
@@ -267,11 +265,11 @@ policy owes a source verdict, the published one must bind the commit the release
 			shared(emitSourceVSA, `the release tag's source verdict: the tag proven, the
 link at its target, signed and self-proved — reading no
 release, so it runs before one exists`),
-			{name: emitManifest, run: emitManifestCmd, about: `the release evidence manifest — the declared contract a
+			{name: emitManifest, oldRun: emitManifestCmd, about: `the release evidence manifest — the declared contract a
 stranger reads at the tag; every value a stated fact and
 every published asset pinned and typed, read back
 through the assert reader before it leaves`},
-			{name: emitEnrichment, run: emitEnrichmentCmd, about: `the build-enrichment predicate the workflow signs:
+			{name: emitEnrichment, oldRun: emitEnrichmentCmd, about: `the build-enrichment predicate the workflow signs:
 the names the policy's build.enrichment requires and
 permits, each computed from the source the caller
 declares — a file of the policy tree or of the released
@@ -280,7 +278,7 @@ build consumed (--policy --policy-tree --policy-repo
 --machinery-digest --repo --tag --source-revision
 [--file --rows --rows-tables --rows-prefix --rows-file
 --rows-keys --out])`},
-			{name: emitDecision, run: emitDecisionCmd, about: `the release decision a commit point signs: every
+			{name: emitDecision, oldRun: emitDecisionCmd, about: `the release decision a commit point signs: every
 required proof judged by name, the covered documents
 hashed into subject lines, read back through the
 verifier's decision reader before it is written`},
@@ -407,7 +405,7 @@ func (ea *emitArgs) load(stderr io.Writer) int {
 
 	ea.p, ea.declared, ea.issuer = doc.Verify(), doc.Assert(), *doc.Issuer
 
-	rootJSON, err := ea.root.resolve()
+	rootJSON, err := ea.root.resolve(context.TODO(), resolveTrustedRoot)
 	if err != nil {
 		return fail(err)
 	}

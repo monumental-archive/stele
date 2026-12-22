@@ -372,10 +372,7 @@ func TestEmitChainForASecondBranch(t *testing.T) {
 		stableRef = "refs/notes/chain/stable"
 	)
 
-	realHistory := openHistory
-
 	w := newSplitWorld(t)
-	openHistory = realHistory // newSplitWorld scripts it; the walks below are over real git
 
 	doc := strings.Replace(testPolicy, `"protectedBranches": [`, `"protectedBranches": [
       {"name": "stable", "notesRef": "`+stableRef+`", "targetLevel": "SLSA_SOURCE_LEVEL_3",
@@ -431,7 +428,7 @@ func TestEmitChainForASecondBranch(t *testing.T) {
 	for ref, want := range map[string]string{"refs/heads/main": "2", stable: "4"} {
 		var stdout, stderr bytes.Buffer
 
-		code := Run([]string{
+		code := runIn(t, newTestEnv(t), []string{
 			"verify", "chain", "--json",
 			"--policy", w.px.policy, "--trusted-root", w.px.root,
 			"--repo", "acme/widget", "--git-dir", remote, "--ref", ref,
