@@ -136,7 +136,6 @@
       },
       "before": "certificate-transparency"
     },
-    "notesRef": "refs/notes/commits",
     "epochs": {
       ".github": "v1.23.1",
       "iiif-server": "v0.2.0",

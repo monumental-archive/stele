@@ -110,7 +110,7 @@ func levelBoard(ctx context.Context, e *env, args []string) error {
 	// repository fetched once, and the whole of it removed at the end
 	// (stele#384). A run with a source cell and no usable git refuses
 	// before it measures anything.
-	git := e.newGitSession(gitfetch.Want{Branches: []string{opts.ref}, NotesRef: opts.notesRef}, out.logf)
+	git := e.newGitSession(gitfetch.Want{Branches: []string{opts.ref}, NotesRefs: []string{opts.notesRef}}, out.logf)
 	if p.hasSource() {
 		if err = git.Check(ctx); err != nil {
 			return usageOf(boardName, err)

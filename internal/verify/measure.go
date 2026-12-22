@@ -111,9 +111,11 @@ func MeasureChain(r Repository, h *chain.History, m Measurer, log Logf) (*Measur
 	seen := map[string]bool{}
 
 	for rev := h.Start(); rev != ""; {
-		link, isLink := decodeLink(h.Note(rev))
+		link, isLink, err := h.Link(rev)
 
 		switch {
+		case err != nil:
+			return nil, fmt.Errorf("verify: %w", err)
 		case isLink:
 			facts, genesis, lerr := measureLink(rev, link, m, out, seen)
 			if lerr != nil {
@@ -173,7 +175,7 @@ func measureLink(
 
 	recordSigner(out, seen, signer)
 
-	if serr := subjectNamesRevision(provStmt, rev); serr != nil {
+	if serr := chain.AttestsRevision(provStmt, rev); serr != nil {
 		return nil, false, fmt.Errorf("verify: link at %s: %w", rev, serr)
 	}
 

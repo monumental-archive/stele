@@ -45,7 +45,7 @@ func manifestPathspecs() []string {
 // readTrackedManifests reads which dependency manifests the tree's
 // index tracks.
 func readTrackedManifests(ctx context.Context, tree string) ([]string, error) {
-	r, err := gitrepo.OpenObjects(ctx, tree)
+	r, err := gitrepo.Open(ctx, tree)
 	if err != nil {
 		return nil, err
 	}

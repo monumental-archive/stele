@@ -337,7 +337,7 @@ func TestDerivePopulationWritesWhereAsked(t *testing.T) {
 const popTagsSection = `"issuer": "https://token.example.com",
   "tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
     "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
-    "notesRef": "refs/notes/commits", "epochs": {"canon": "v0.1.0"}},`
+    "epochs": {"canon": "v0.1.0"}},`
 
 // popTagWorld serves the three members as real repositories: canon
 // tagged v1.0.0, lab tagged only "nightly" (no release tag), signer

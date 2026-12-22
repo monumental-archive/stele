@@ -86,7 +86,6 @@ const serverURL = "https://github.com"
 
 var (
 	revRE  = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	refRE  = regexp.MustCompile(`^refs/.+$`)
 	nameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 

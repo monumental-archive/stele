@@ -24,7 +24,7 @@ const sourceAsset = "source-verdict.json"
 func sourcePolicyJSON(from, epochs string) string {
 	doc := strings.Replace(testPolicyJSON, `"evidence": {`, `"tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
     "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
-    "notesRef": "refs/notes/commits", "epochs": `+epochs+`},
+    "epochs": `+epochs+`},
   "evidence": {`, 1)
 
 	return strings.Replace(doc, `"storeVsaFromVersion": "1.13.0",`,

@@ -56,7 +56,7 @@ func TestHasCommit(t *testing.T) {
 
 	dir := commitsOnly(t, src)
 
-	r, err := gitrepo.OpenObjects(t.Context(), dir)
+	r, err := gitrepo.Open(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestHasCommitOnAStoreGitCannotRead(t *testing.T) {
 	held := src.Commit("feat: on main")
 	dir := commitsOnly(t, src)
 
-	r, err := gitrepo.OpenObjects(t.Context(), dir)
+	r, err := gitrepo.Open(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}

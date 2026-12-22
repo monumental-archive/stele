@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/monumental-archive/stele/internal/policy"
 )
@@ -45,15 +46,36 @@ func NewProtectedChains(
 	return &ProtectedChains{p: p, repo: r, src: src, bv: bv, log: log}
 }
 
-// Link finds the verified chain link on one commit. A link is one note
-// per commit, so any protected branch whose walk holds it gives the
-// same facts, and the first in the policy's order answers. A branch
-// whose walk refused is named only when no branch holds the link.
+// Link finds the verified chain link a new claim about one commit rests
+// on. A commit on two protected branches may carry a link in each one's
+// ledger, attesting that branch's controls, and the first in the
+// policy's order answers. A branch whose walk refused is named only when
+// no branch holds one.
 func (c *ProtectedChains) Link(ctx context.Context, commit string) (*TipFacts, error) {
 	if c.p.Source == nil {
 		return nil, errors.New("the policy declares no source section — it protects no branch to find a link on")
 	}
 
+	return c.find(ctx, commit, func(*TipFacts) bool { return true },
+		fmt.Errorf("commit %s carries no verified chain link on a declared protected branch", commit))
+}
+
+// named finds the verified link on one commit that an existing claim
+// names by its two halves: the ledger each lives in and the digest of
+// the bundle that signed it. Whatever another branch's ledger holds on
+// the commit, now or later, is not that link.
+func (c *ProtectedChains) named(ctx context.Context, commit string, halves []Ref) (*TipFacts, error) {
+	return c.find(ctx, commit, func(link *TipFacts) bool { return slices.Equal(link.halves, halves) },
+		fmt.Errorf("it names no link a declared branch's ledger holds on %s", commit))
+}
+
+// find returns the first link on one commit, in the policy's order of
+// branches, that is the one wanted, or none with every walk that
+// refused beside it: the link may be on a branch that could not be
+// walked.
+func (c *ProtectedChains) find(
+	ctx context.Context, commit string, wanted func(*TipFacts) bool, none error,
+) (*TipFacts, error) {
 	var refused []error
 
 	for i := range c.p.Source.ProtectedBranches {
@@ -64,12 +86,11 @@ func (c *ProtectedChains) Link(ctx context.Context, commit string) (*TipFacts, e
 			continue
 		}
 
-		if link, ok := walk.verdict.Link(commit); ok {
+		if link, ok := walk.verdict.Link(commit); ok && wanted(link) {
 			return link, nil
 		}
 	}
 
-	none := fmt.Errorf("commit %s carries no verified chain link on a declared protected branch", commit)
 	if len(refused) > 0 {
 		return nil, fmt.Errorf("%w (walks refused: %w)", none, errors.Join(refused...))
 	}
@@ -78,15 +99,15 @@ func (c *ProtectedChains) Link(ctx context.Context, commit string) (*TipFacts, e
 }
 
 // walk returns the i-th protected branch's walk, running it on the
-// first call for that branch. Link asks in the policy's order, so
+// first call for that branch. find asks in the policy's order, so
 // every earlier branch has been walked.
 func (c *ProtectedChains) walk(ctx context.Context, i int) branchWalk {
 	if i == len(c.walks) {
-		ref := "refs/heads/" + *c.p.Source.ProtectedBranches[i].Name
+		b := &c.p.Source.ProtectedBranches[i]
 
-		verdict, err := c.verify(ctx, ref)
+		verdict, err := c.verify(ctx, b)
 		if err != nil {
-			err = fmt.Errorf("%s: %w", ref, err)
+			err = fmt.Errorf("%s: %w", b.Ref(), err)
 		}
 
 		c.walks = append(c.walks, branchWalk{verdict: verdict, refusal: err})
@@ -96,11 +117,11 @@ func (c *ProtectedChains) walk(ctx context.Context, i int) branchWalk {
 }
 
 // verify takes one branch's history and walks it.
-func (c *ProtectedChains) verify(ctx context.Context, ref string) (*ChainVerdict, error) {
-	h, err := c.src.HistoryAt(ctx, ref)
+func (c *ProtectedChains) verify(ctx context.Context, b *policy.ProtectedBranch) (*ChainVerdict, error) {
+	h, err := c.src.HistoryAt(ctx, b, b.Ref())
 	if err != nil {
 		return nil, err
 	}
 
-	return Chain(c.p, c.repo, h, c.bv, c.log)
+	return Chain(c.p, c.repo, b, h, c.bv, c.log)
 }

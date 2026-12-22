@@ -14,12 +14,11 @@ import (
 )
 
 // The git objects a tag or chain walk judges: tag refs, tag objects
-// with their signature material, the chain notes, and the commit
-// facts genesis derivation needs (stele#384). Read here, from a
-// repository the caller prepared, because git is the one way stele
-// reads git objects: a second reader of the same fact — the forge's
-// per-object REST API, which this replaced — is a second answer that
-// can disagree with the first.
+// with their signature material, and the chain notes (stele#384). Read
+// here, from a repository the caller prepared, because git is the one
+// way stele reads git objects: a second reader of the same fact — the
+// forge's per-object REST API, which this replaced — is a second answer
+// that can disagree with the first.
 //
 // Every read is plumbing over the object store. None of them needs a
 // tree or a source blob, which is what lets them run over a
@@ -55,15 +54,6 @@ type TagObject struct {
 type ChainNote struct {
 	Rev  string
 	Note []byte
-}
-
-// CommitMeta is what genesis derivation needs of one commit: its
-// parents and its committer time, with the first line of its message.
-type CommitMeta struct {
-	Parents     []string
-	CommitEpoch int64
-	// Subject is the first line of the commit message.
-	Subject string
 }
 
 // signatureRE opens a signature block inside a tag object: the
@@ -221,25 +211,26 @@ func (r *Repo) TagCommit(ctx context.Context, name string) (string, error) {
 	return "", fmt.Errorf("gitrepo: no tag %s", name)
 }
 
-// ChainNotes reads every note on the notes ref with the revision it
+// ChainNotes reads every note on one notes ref with the revision it
 // annotates, in the order git keeps them. found is false when the notes
 // ref does not exist: an empty ledger — an answer, not an error. A ref
 // that is there and cannot be read is an error, never an empty ledger.
 //
 // The blobs come out of one cat-file batch rather than one process per
 // note: a ledger is hundreds of notes, and the bytes are the same
-// bytes Note reads one at a time.
-func (r *Repo) ChainNotes(ctx context.Context) ([]ChainNote, bool, error) {
-	if r.notesRef == "" {
-		return nil, false, errNoLedger
+// bytes Ledger.Note reads one at a time.
+func (r *Repo) ChainNotes(ctx context.Context, notesRef string) ([]ChainNote, bool, error) {
+	ledger, err := r.Ledger(notesRef)
+	if err != nil {
+		return nil, false, err
 	}
 
-	found, err := r.refExists(ctx, r.notesRef)
+	found, err := r.refExists(ctx, ledger.ref)
 	if err != nil || !found {
 		return nil, false, err
 	}
 
-	out, err := r.git(ctx, "notes", "--ref", r.notesRef, "list")
+	out, err := r.git(ctx, "notes", "--ref", ledger.ref, "list")
 	if err != nil {
 		return nil, false, fmt.Errorf("gitrepo: notes list: %w", err)
 	}
@@ -363,73 +354,4 @@ func batchEntry(rd *bufio.Reader, oid string) ([]byte, error) {
 	}
 
 	return content[:size], nil
-}
-
-// CommitMeta reads one commit's parents, committer time and subject
-// from the commit object itself — never a porcelain command, which
-// would reach for the commit's tree, and a repository fetched
-// commits-only has none.
-func (r *Repo) CommitMeta(ctx context.Context, rev string) (*CommitMeta, error) {
-	raw, err := r.git(ctx, "cat-file", "commit", rev)
-	if err != nil {
-		return nil, fmt.Errorf("gitrepo: commit %s: %w", rev, err)
-	}
-
-	return parseCommit(rev, raw)
-}
-
-// parseCommit reads one raw commit object: the headers up to the first
-// blank line — continuation lines of a multi-line header such as a
-// signature carry no key and are passed over — then the message.
-func parseCommit(rev string, raw []byte) (*CommitMeta, error) {
-	head, message, _ := bytes.Cut(raw, []byte("\n\n"))
-
-	meta := &CommitMeta{}
-	committed := false
-
-	for line := range strings.Lines(string(head)) {
-		key, value, _ := strings.Cut(strings.TrimRight(line, "\n"), " ")
-
-		switch key {
-		case "parent":
-			meta.Parents = append(meta.Parents, value)
-		case "committer":
-			epoch, perr := identEpoch(value)
-			if perr != nil {
-				return nil, fmt.Errorf("gitrepo: commit %s: committer %w", rev, perr)
-			}
-
-			meta.CommitEpoch, committed = epoch, true
-		}
-	}
-
-	if !committed {
-		return nil, fmt.Errorf("gitrepo: commit %s: %w", rev, errNoCommitter)
-	}
-
-	meta.Subject, _, _ = strings.Cut(string(message), "\n")
-
-	return meta, nil
-}
-
-// errNoCommitter is a commit object with no committer line — not a
-// commit git would have written.
-var errNoCommitter = errors.New("the object carries no committer")
-
-// identEpoch reads the timestamp out of an identity line's value,
-// "Name <email> epoch tz".
-func identEpoch(ident string) (int64, error) {
-	_, after, found := strings.Cut(ident, "> ")
-	if !found {
-		return 0, fmt.Errorf("%q names no time", ident)
-	}
-
-	stamp, _, _ := strings.Cut(after, " ")
-
-	epoch, err := strconv.ParseInt(stamp, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("time %q: %w", stamp, err)
-	}
-
-	return epoch, nil
 }

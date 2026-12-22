@@ -63,13 +63,13 @@ const policyJSON = `{
   },
   "source": {
     "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
-    "notesRef": "refs/notes/commits",
     "provenancePredicateType": "` + sourceType + `",
     "propertyPrefix": "ORG_SOURCE_",
     "resourceUri": "git+https://github.com/{owner}/{repo}",
     "protectedBranches": [
       {
         "name": "main",
+        "notesRef": "refs/notes/commits",
         "targetLevel": "SLSA_SOURCE_LEVEL_3",
         "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
           {"name": "ORG_SOURCE_GATED", "since": "2020-01-01T00:00:00Z"},
@@ -78,8 +78,7 @@ const policyJSON = `{
       }
     ],
     "healedContinuity": true,
-    "underclaimLevel": "SLSA_SOURCE_LEVEL_2",
-    "legacyLeaves": []
+    "underclaimLevel": "SLSA_SOURCE_LEVEL_2"
   }
 }`
 
@@ -158,7 +157,7 @@ func cloneNotes(m map[string][]byte) map[string][]byte {
 
 // HistoryAt takes the history from the branch's ref or a revision on
 // it, as the fake stands now.
-func (g *fakeGit) HistoryAt(_ context.Context, ref string) (*chain.History, error) {
+func (g *fakeGit) HistoryAt(_ context.Context, _ *policy.ProtectedBranch, ref string) (*chain.History, error) {
 	if err := g.readErr["HistoryAt"]; err != nil {
 		return nil, err
 	}
@@ -259,11 +258,23 @@ func (g *fakeGit) PushNotes(context.Context) error {
 	return nil
 }
 
+// mainBranch is a policy's entry for main.
+func mainBranch(t *testing.T, p *policy.Policy) *policy.ProtectedBranch {
+	t.Helper()
+
+	b, err := p.Source.Branch("refs/heads/main")
+	if err != nil {
+		t.Fatalf("Branch = %v", err)
+	}
+
+	return b
+}
+
 // history takes a history a test then walks.
 func (g *fakeGit) history(t *testing.T, ref string) *chain.History {
 	t.Helper()
 
-	h, err := g.HistoryAt(t.Context(), ref)
+	h, err := g.HistoryAt(t.Context(), nil, ref)
 	if err != nil {
 		t.Fatalf("HistoryAt(%s) = %v", ref, err)
 	}
@@ -419,7 +430,7 @@ func (w *world) walk(t *testing.T) *verify.ChainVerdict {
 
 	repo := verify.Repository{Owner: "acme", Name: "widget"}
 
-	verdict, err := verify.Chain(w.p, repo, w.g.history(t, "refs/heads/main"), fakeBV{}, discardLog)
+	verdict, err := verify.Chain(w.p, repo, mainBranch(t, w.p), w.g.history(t, "refs/heads/main"), fakeBV{}, discardLog)
 	if err != nil {
 		t.Fatalf("verify.Chain over the emitted chain = %v", err)
 	}
@@ -437,10 +448,7 @@ func TestChainGenesis(t *testing.T) {
 		t.Fatalf("genesis wrote notes on %d revision(s), want exactly rev1", len(w.g.notes))
 	}
 
-	link, ok := decodeLink(t, w.g.notes[rev1])
-	if !ok {
-		t.Fatal("the genesis note does not decode as a chain link")
-	}
+	link := readLink(t, w.g.notes[rev1])
 
 	if *link.Version != chain.NoteV3 {
 		t.Errorf("genesis link version = %d, want 2", *link.Version)
@@ -827,6 +835,23 @@ func TestChainRefusals(t *testing.T) {
 			"refusing to extend a chain that fails the published root of trust",
 		},
 		{
+			"the tail attests another branch",
+			func(w *world) {
+				w.found(t)
+				w.in.Rev = rev2
+
+				link := readLink(t, w.g.notes[rev1])
+				stmt := bytes.ReplaceAll(mustDecodeB64(t, *link.Provenance.Statement),
+					[]byte(`"refs/heads/main"`), []byte(`"refs/heads/stable"`))
+				encoded := base64.StdEncoding.EncodeToString(stmt)
+				link.Provenance.Statement = &encoded
+				w.g.notes[rev1] = append(mustJSON(t, link), '\n')
+
+				tamperTailIdentity(t, w.g, rev1, identity)
+			},
+			"emit: refusing to extend the chain: link at " + rev1 + " attests refs/heads/stable, not refs/heads/main",
+		},
+		{
 			"signer that cannot satisfy the published identity",
 			func(w *world) {
 				w.found(t)
@@ -838,7 +863,12 @@ func TestChainRefusals(t *testing.T) {
 		{
 			"branch outside the policy",
 			func(w *world) { w.g.ref = "refs/heads/next"; w.in.Ref = "refs/heads/next" },
-			"not a protected branch",
+			`emit: policy: "refs/heads/next" is not a protected branch — source.protectedBranches declares refs/heads/main`,
+		},
+		{
+			"branch that only ends like a protected one",
+			func(w *world) { w.in.Ref = "refs/heads/next/main" },
+			`emit: policy: "refs/heads/next/main" is not a protected branch`,
 		},
 		{
 			"malformed canon pin",
@@ -868,7 +898,7 @@ func TestChainRefusals(t *testing.T) {
 		{
 			"unqualified ref",
 			func(w *world) { w.in.Ref = "main" },
-			"not fully qualified",
+			`emit: policy: "main" is not a protected branch — source.protectedBranches declares refs/heads/main`,
 		},
 	}
 
@@ -995,10 +1025,7 @@ func TestClaimsValidate(t *testing.T) {
 func tamperTailIdentity(t *testing.T, g *fakeGit, rev, san string) {
 	t.Helper()
 
-	link, ok := decodeLink(t, g.notes[rev])
-	if !ok {
-		t.Fatal("tamper target does not decode as a chain link")
-	}
+	link := readLink(t, g.notes[rev])
 
 	stmtBytes := mustDecodeB64(t, *link.Provenance.Statement)
 	link.Provenance.Bundle = mustJSON(t, fakeBundle{
@@ -1011,31 +1038,23 @@ func tamperTailIdentity(t *testing.T, g *fakeGit, rev, san string) {
 	g.remote[rev] = bytes.Clone(note)
 }
 
-// decodeLink reads note bytes as a chain link the way a consumer
-// does.
-func decodeLink(t *testing.T, note []byte) (*chain.Note, bool) {
+// readLink reads note bytes as a chain link, through the one reader.
+func readLink(t *testing.T, note []byte) *chain.Note {
 	t.Helper()
 
-	link, err := jsonx.DecodeBytes[chain.Note](note)
-	if err != nil {
-		return nil, false
+	link, ok, err := chain.Read(note)
+	if err != nil || !ok {
+		t.Fatalf("Read = %v, %v, want a chain link", ok, err)
 	}
 
-	if err := link.Validate(); err != nil {
-		return nil, false
-	}
-
-	return link, true
+	return link
 }
 
 // provenancePredicate opens a link's provenance half.
 func provenancePredicate(t *testing.T, note []byte) *chain.Predicate {
 	t.Helper()
 
-	link, ok := decodeLink(t, note)
-	if !ok {
-		t.Fatal("note does not decode as a chain link")
-	}
+	link := readLink(t, note)
 
 	stmt := statementOf(t, *link.Provenance.Statement)
 
@@ -1051,10 +1070,7 @@ func provenancePredicate(t *testing.T, note []byte) *chain.Predicate {
 func claimedSourceLevel(t *testing.T, note []byte) string {
 	t.Helper()
 
-	link, ok := decodeLink(t, note)
-	if !ok {
-		t.Fatal("note does not decode as a chain link")
-	}
+	link := readLink(t, note)
 
 	stmt := statementOf(t, *link.VSA.Statement)
 
@@ -1132,7 +1148,7 @@ func (g *failGit) Note(ctx context.Context, rev string) ([]byte, error) {
 	return g.fakeGit.Note(ctx, rev)
 }
 
-func (g *failGit) HistoryAt(ctx context.Context, ref string) (*chain.History, error) {
+func (g *failGit) HistoryAt(ctx context.Context, b *policy.ProtectedBranch, ref string) (*chain.History, error) {
 	if g.fail("history") {
 		return nil, fakeError("object store torn")
 	}
@@ -1142,7 +1158,7 @@ func (g *failGit) HistoryAt(ctx context.Context, ref string) (*chain.History, er
 		return chain.NewHistory(ref, map[string]string{ref: rev1}, nil)
 	}
 
-	return g.fakeGit.HistoryAt(ctx, ref)
+	return g.fakeGit.HistoryAt(ctx, b, ref)
 }
 
 func (g *failGit) Parents(ctx context.Context, rev string) ([]string, error) {
@@ -1320,10 +1336,7 @@ func TestChainTailTampers(t *testing.T) {
 func tailStatement(t *testing.T, g *fakeGit, rev string) []byte {
 	t.Helper()
 
-	link, ok := decodeLink(t, g.notes[rev])
-	if !ok {
-		t.Fatal("target does not decode as a chain link")
-	}
+	link := readLink(t, g.notes[rev])
 
 	return mustDecodeB64(t, *link.Provenance.Statement)
 }
@@ -1334,10 +1347,7 @@ func tailStatement(t *testing.T, g *fakeGit, rev string) []byte {
 func tamperTailStatement(t *testing.T, g *fakeGit, rev string, stmt []byte) {
 	t.Helper()
 
-	link, ok := decodeLink(t, g.notes[rev])
-	if !ok {
-		t.Fatal("tamper target does not decode as a chain link")
-	}
+	link := readLink(t, g.notes[rev])
 
 	b64 := base64.StdEncoding.EncodeToString(stmt)
 	link.Provenance.Statement = &b64

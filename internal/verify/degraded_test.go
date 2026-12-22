@@ -255,8 +255,9 @@ func TestChainRepositoryRefusal(t *testing.T) {
 	t.Parallel()
 
 	h := defaultChain(t)
+	p := loadPolicy(t)
 
-	_, err := verify.Chain(loadPolicy(t), verify.Repository{Name: "widget"}, h, fakeBV{}, discardLog)
+	_, err := verify.Chain(p, verify.Repository{Name: "widget"}, branch(t, p, mainRef), h, fakeBV{}, discardLog)
 	if err == nil {
 		t.Fatal("Chain accepted a repository with no owner")
 	}
@@ -323,29 +324,6 @@ func TestVSAInputRefusals(t *testing.T) {
 			t.Fatal("VSA verified an empty subject list")
 		}
 	})
-}
-
-// TestChainRetiredNoteFormat: version 2 was retired whole with its
-// ledger, so a v2 note is not a link at all — scaffolding. What it must
-// never be is a ledger member, because a v2 leaf would fork the ledger.
-func TestChainRetiredNoteFormat(t *testing.T) {
-	t.Parallel()
-
-	h := defaultChain(t)
-	w := chainWorld{t: t}
-
-	h = h.WithNote(revC9, w.note(2,
-		w.linkStmt(revC9, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false),
-		w.vsaStmt(revC9, []any{"SLSA_SOURCE_LEVEL_3"})))
-
-	verdict, err := runChain(t, h)
-	if err != nil {
-		t.Fatalf("Chain = %v — a retired-format note is scaffolding, not a fault", err)
-	}
-
-	if verdict.Links() != 2 {
-		t.Errorf("Links = %d, want 2 — a v2 note is not a link", verdict.Links())
-	}
 }
 
 // vsaBundle builds one stored verdict bundle from its parts, so a row

@@ -267,12 +267,7 @@ func TestAssertTagsPendingOnly(t *testing.T) {
 	t.Parallel()
 
 	e := newTestEnv(t)
-	signing := mustRead(t, tagsWorld(t, e))
-
-	pending := strings.Replace(signing, `"epochs": {"widget": "v0.1.0"}`, `"epochs": {"widget": "pending"}`, 1)
-	if pending == signing {
-		t.Fatal("the fixture policy changed shape — the epoch rewrite matched nothing")
-	}
+	tagsWorld(t, e)
 
 	e.resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) {
 		t.Error("a trusted root was resolved for a walk with nothing to verify")
@@ -288,7 +283,7 @@ func TestAssertTagsPendingOnly(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, e, []string{
-		"assert", "tags", "--repo", "acme/widget", "--policy", writePolicy(t, pending),
+		"assert", "tags", "--repo", "acme/widget", "--policy", tagsPolicyFrom(t, `{"widget": "pending"}`),
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitOK, stdout.String(), stderr.String())

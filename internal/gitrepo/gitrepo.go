@@ -102,36 +102,18 @@ func Env(extra ...string) []string {
 	return append(out, extra...)
 }
 
-// Repo is one local git directory and the notes ref chain links
-// live under.
+// Repo is one local git directory. It holds no notes ref: a repository
+// has one ledger per protected branch, so every read of one names it.
 type Repo struct {
-	dir      string
-	notesRef string
+	dir string
 }
 
 var revRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// Open validates that dir is a git repository and returns a Repo
-// reading notes from notesRef. It refuses a directory git does not
-// recognise — a walk over nothing must not report an empty chain.
-func Open(ctx context.Context, dir, notesRef string) (*Repo, error) {
-	if !strings.HasPrefix(notesRef, "refs/") {
-		return nil, fmt.Errorf("gitrepo: notes ref %q is not fully qualified", notesRef)
-	}
-
-	r := &Repo{dir: dir, notesRef: notesRef}
-	if _, err := r.git(ctx, "rev-parse", "--git-dir"); err != nil {
-		return nil, fmt.Errorf("gitrepo: %s is not a git repository: %w", dir, err)
-	}
-
-	return r, nil
-}
-
-// OpenObjects validates that dir is a git repository and returns a
-// Repo read for its objects alone — tag refs, tag objects, commits —
-// with no ledger bound. A ledger read on it refuses by name: reading
-// an unbound notes ref would silently mean git's default one.
-func OpenObjects(ctx context.Context, dir string) (*Repo, error) {
+// Open validates that dir is a git repository. It refuses a directory
+// git does not recognise — a walk over nothing must not report an empty
+// chain.
+func Open(ctx context.Context, dir string) (*Repo, error) {
 	r := &Repo{dir: dir}
 	if _, err := r.git(ctx, "rev-parse", "--git-dir"); err != nil {
 		return nil, fmt.Errorf("gitrepo: %s is not a git repository: %w", dir, err)
@@ -139,10 +121,6 @@ func OpenObjects(ctx context.Context, dir string) (*Repo, error) {
 
 	return r, nil
 }
-
-// errNoLedger refuses a ledger read on a repository opened for its
-// objects alone.
-var errNoLedger = errors.New("gitrepo: this repository was opened with no notes ref, so it has no ledger to read")
 
 // Tip resolves a fully qualified ref to its commit.
 func (r *Repo) Tip(ctx context.Context, ref string) (string, error) {
@@ -157,41 +135,6 @@ func (r *Repo) Tip(ctx context.Context, ref string) (string, error) {
 	}
 
 	return rev, nil
-}
-
-// Note returns the raw note blob bytes for rev, or nil when no note
-// exists there. The blob is read with cat-file so the bytes hashed
-// are the bytes stored — `notes show` output is close but not
-// contractually identical. It is the read of what git stores now, for
-// reading back a note just written; a walk reads its notes from the
-// history Snapshot took.
-func (r *Repo) Note(ctx context.Context, rev string) ([]byte, error) {
-	if r.notesRef == "" {
-		return nil, errNoLedger
-	}
-
-	out, err := r.git(ctx, "notes", "--ref", r.notesRef, "list", rev)
-	if err != nil {
-		// `notes list <obj>` exits 1 with "no note found" — absence,
-		// not failure. Anything else is a real error.
-		if strings.Contains(err.Error(), "no note found") {
-			return nil, nil
-		}
-
-		return nil, fmt.Errorf("gitrepo: notes list %s: %w", rev, err)
-	}
-
-	blob := strings.TrimSpace(string(out))
-	if !revRE.MatchString(blob) {
-		return nil, fmt.Errorf("gitrepo: notes list %s returned %q, not a blob id", rev, blob)
-	}
-
-	note, err := r.git(ctx, "cat-file", "blob", blob)
-	if err != nil {
-		return nil, fmt.Errorf("gitrepo: cat-file %s: %w", blob, err)
-	}
-
-	return note, nil
 }
 
 // IsAncestor reports whether rev is an ancestor of (or equal to) the
@@ -239,83 +182,12 @@ func (r *Repo) CommitTime(ctx context.Context, rev string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// AddNote writes note bytes as rev's note, replacing any existing
-// one. The bytes STORED are whatever git keeps (`notes add` applies
-// stripspace: a trailing newline is normalised on) — which is exactly
-// why callers must never hash what they passed in here, only what
-// Note reads back out of the object store (.github#434 rule 2). The
-// committer identity comes from the repository's local config: who
-// signs the ledger commit is the caller's storage contract, not this
-// package's.
-func (r *Repo) AddNote(ctx context.Context, rev string, note []byte) error {
-	if _, err := r.gitIn(ctx, note, "notes", "--ref", r.notesRef, "add", "-f", "-F", "-", rev); err != nil {
-		return fmt.Errorf("gitrepo: notes add %s: %w", rev, err)
-	}
-
-	return nil
-}
-
 // CommitterIdent proves a usable committer identity exists in the
 // repository's local config — the storage contract chain links are
 // committed under. Named refusal, not a bare exit 128 downstream.
 func (r *Repo) CommitterIdent(ctx context.Context) error {
 	if _, err := r.git(ctx, "var", "GIT_COMMITTER_IDENT"); err != nil {
 		return fmt.Errorf("gitrepo: no usable committer identity in the repository config: %w", err)
-	}
-
-	return nil
-}
-
-// DryRunPushNotes proves the notes push CAN land before anything
-// irreversible happens (the #236 contract): a dry-run of an unchanged
-// ref is "Everything up-to-date" and proves nothing, so a throwaway
-// note is added first (exercising the committer identity on the exact
-// code path AddNote uses), the advanced ref is dry-run pushed
-// (exercising auth and fast-forward server-side), and the ref is
-// restored. --dry-run never updates the remote.
-func (r *Repo) DryRunPushNotes(ctx context.Context, remote, token, rev string) error {
-	orig, err := r.git(ctx, "rev-parse", r.notesRef)
-	if err != nil {
-		return fmt.Errorf("gitrepo: %s is absent — nothing to prove a push against: %w", r.notesRef, err)
-	}
-
-	if _, err := r.gitIn(ctx, []byte("stele preflight — never pushed"),
-		"notes", "--ref", r.notesRef, "add", "-f", "-F", "-", rev); err != nil {
-		return fmt.Errorf("gitrepo: could not annotate %s for the push proof: %w", rev, err)
-	}
-
-	_, pushErr := r.gitAuth(ctx, remote, token, "push", "-q", "--dry-run", remote, r.notesRef+":"+r.notesRef)
-
-	// The ledger ref is put back even when the run was interrupted.
-	_, rerr := r.git(context.WithoutCancel(ctx), "update-ref", r.notesRef, strings.TrimSpace(string(orig)))
-	if rerr != nil {
-		return fmt.Errorf("gitrepo: restoring %s after the push proof: %w", r.notesRef, rerr)
-	}
-
-	if pushErr != nil {
-		return fmt.Errorf("gitrepo: notes push dry-run rejected — the token cannot write %s or the ref moved: %w",
-			r.notesRef, pushErr)
-	}
-
-	return nil
-}
-
-// FetchNotes force-updates the local notes ref from the remote — the
-// refetch half of the append's compare-and-swap loop.
-func (r *Repo) FetchNotes(ctx context.Context, remote, token string) error {
-	if _, err := r.gitAuth(ctx, remote, token, "fetch", "-q", remote, "+"+r.notesRef+":"+r.notesRef); err != nil {
-		return fmt.Errorf("gitrepo: fetch %s: %w", r.notesRef, err)
-	}
-
-	return nil
-}
-
-// PushNotes pushes the local notes ref to the remote WITHOUT force —
-// the fast-forward requirement is the compare-and-swap: a push that
-// lands proves the predecessor this run hashed was still the tail.
-func (r *Repo) PushNotes(ctx context.Context, remote, token string) error {
-	if _, err := r.gitAuth(ctx, remote, token, "push", "-q", remote, r.notesRef+":"+r.notesRef); err != nil {
-		return fmt.Errorf("gitrepo: push %s: %w", r.notesRef, err)
 	}
 
 	return nil
@@ -413,20 +285,6 @@ func Clone(ctx context.Context, dir, remote, token, name, email, branch, notesRe
 	}
 
 	return r, nil
-}
-
-// SetNotesRef binds a prepared repository to the ledger it will read
-// and write. Separate from Clone because the fetch is orchestration
-// and the ledger is policy; a caller that fetched by hand still names
-// the ref once.
-func (r *Repo) SetNotesRef(notesRef string) error {
-	if !strings.HasPrefix(notesRef, "refs/") {
-		return fmt.Errorf("gitrepo: notes ref %q is not fully qualified", notesRef)
-	}
-
-	r.notesRef = notesRef
-
-	return nil
 }
 
 // remoteHasRef reports whether the remote currently has the exact

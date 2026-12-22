@@ -142,9 +142,8 @@ var (
 	nameRE  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 	hex40RE = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	hex64RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	// Any fully qualified ref: the caller may fetch the branch into a
-	// local mapping (the audit's refs/sa/main); the BRANCH the policy
-	// judges is named separately.
+	// Any fully qualified ref: what a walk that reads no policy may
+	// start from.
 	refRE = regexp.MustCompile(`^refs/.+$`)
 )
 
@@ -152,9 +151,9 @@ var (
 // every leg that puts a caller's tag into an address holds it to.
 func PlausibleTag(tag string) bool { return tagRE.MatchString(tag) }
 
-// QualifiedRef refuses a branch ref that is not fully qualified. A walk
-// takes a history and never sees a ref, so the leg that is handed one
-// holds it to this before it takes the history.
+// QualifiedRef refuses a branch ref that is not fully qualified. It is
+// for the measurement, which takes no policy: a leg that has one finds
+// the branch in it (policy.Source.Branch), which holds the ref to more.
 func QualifiedRef(ref string) error {
 	if !refRE.MatchString(ref) {
 		return fmt.Errorf("verify: ref %q is not a fully qualified branch ref", ref)

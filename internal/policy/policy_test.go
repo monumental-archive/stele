@@ -42,28 +42,35 @@ const valid = `{
   },
   "source": {
     "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
-    "notesRef": "refs/notes/commits",
     "provenancePredicateType": "https://acme.example/attestations/source-provenance/v1",
     "propertyPrefix": "ACME_SOURCE_",
     "resourceUri": "git+https://github.com/{owner}/{repo}",
     "protectedBranches": [
       {
         "name": "main",
+        "notesRef": "refs/notes/commits",
         "targetLevel": "SLSA_SOURCE_LEVEL_3",
         "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
           {"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}
-        ]}]
+        ]}],
+        "legacyLeaves": [
+          {"repository": "acme/canon",
+           "revision": "e1ad2dde9fd24fc521b4b37453dac052e655212b",
+           "reason": "pre-v2 healed fork"}
+        ]
       }
     ],
     "healedContinuity": true,
-    "underclaimLevel": "SLSA_SOURCE_LEVEL_2",
-    "legacyLeaves": [
-      {"repository": "acme/canon",
-       "revision": "e1ad2dde9fd24fc521b4b37453dac052e655212b",
-       "reason": "pre-v2 healed fork"}
-    ]
+    "underclaimLevel": "SLSA_SOURCE_LEVEL_2"
   }
 }`
+
+// branchEntry is one more protected branch, its ledger in its own ref.
+func branchEntry(name, notesRef string) string {
+	return `{"name": "` + name + `", "notesRef": "` + notesRef + `", "targetLevel": "SLSA_SOURCE_LEVEL_3",
+      "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
+        {"name": "ACME_SOURCE_DCO", "since": "2026-08-09T16:29:06+01:00"}]}]}`
+}
 
 // mutate applies one JSON-text substitution to the valid document.
 // Every old string below occurs exactly once there, asserted by the
@@ -160,8 +167,8 @@ func TestLoadTemplatedIdentities(t *testing.T) {
 	// placeholders and refuse the release's.
 	const legacy = "https://github.com/acme/widget/old.yml@refs/heads/main"
 
-	withLegacy := strings.Replace(valid, `"notesRef":`,
-		`"legacyIdentity": {"identity": "`+legacy+`"}, "notesRef":`, 1)
+	withLegacy := strings.Replace(valid, `"propertyPrefix":`,
+		`"legacyIdentity": {"identity": "`+legacy+`"}, "propertyPrefix":`, 1)
 
 	for _, f := range []struct{ field, value string }{
 		{"source.identity", "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main"},
@@ -373,7 +380,6 @@ func TestLoadRefusals(t *testing.T) {
 			`source-attest.yml@{ref}"`,
 			"unknown placeholder {ref}",
 		},
-		{"notesRef unqualified", `"notesRef": "refs/notes/commits"`, `"notesRef": "commits"`, "source.notesRef"},
 		{
 			"source predicate not https",
 			`"provenancePredicateType": "https://acme.example/attestations/source-provenance/v1"`,
@@ -390,13 +396,48 @@ func TestLoadRefusals(t *testing.T) {
 		{"branches empty", `"protectedBranches": [
       {
         "name": "main",
+        "notesRef": "refs/notes/commits",
         "targetLevel": "SLSA_SOURCE_LEVEL_3",
         "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
           {"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}
-        ]}]
+        ]}],
+        "legacyLeaves": [
+          {"repository": "acme/canon",
+           "revision": "e1ad2dde9fd24fc521b4b37453dac052e655212b",
+           "reason": "pre-v2 healed fork"}
+        ]
       }
     ]`, `"protectedBranches": []`, "source.protectedBranches is absent or empty"},
 		{"branch name empty", `"name": "main"`, `"name": ""`, "protectedBranches[0].name"},
+		{
+			"branch with no notesRef", `"notesRef": "refs/notes/commits",`, ``,
+			"source.protectedBranches[0].notesRef must be present and fully qualified (refs/...), with no wildcard",
+		},
+		{
+			"branch notesRef unqualified", `"notesRef": "refs/notes/commits"`, `"notesRef": "commits"`,
+			"source.protectedBranches[0].notesRef must be present and fully qualified (refs/...), with no wildcard",
+		},
+		{
+			"branch notesRef with a wildcard", `"notesRef": "refs/notes/commits"`, `"notesRef": "refs/notes/*"`,
+			"source.protectedBranches[0].notesRef must be present and fully qualified (refs/...), with no wildcard",
+		},
+		{
+			// The one key of the shape before each branch had its own.
+			"one notesRef for the whole section", `"propertyPrefix": "ACME_SOURCE_"`,
+			`"propertyPrefix": "ACME_SOURCE_", "notesRef": "refs/notes/commits"`,
+			`unknown field "notesRef"`,
+		},
+		{
+			"two branches in one notes ref", `"protectedBranches": [`,
+			`"protectedBranches": [` + branchEntry("stable", "refs/notes/commits") + `,`,
+			`source.protectedBranches[1] names notesRef "refs/notes/commits" twice — each branch keeps its ledger in` +
+				` its own notes ref`,
+		},
+		{
+			"one branch declared twice", `"protectedBranches": [`,
+			`"protectedBranches": [` + branchEntry("main", "refs/notes/chain/main") + `,`,
+			`source.protectedBranches[1] names "main" twice — one branch, one entry`,
+		},
 		{
 			// A branch declaring a target with no level claims under it
 			// establishes that target from nothing, which is the same as
@@ -475,7 +516,15 @@ func TestLoadRefusals(t *testing.T) {
 			"leaf repo malformed",
 			`{"repository": "acme/canon",`,
 			`{"repository": "canon",`,
-			"legacyLeaves[0].repository",
+			"source.protectedBranches[0].legacyLeaves[0].repository must be owner/repo",
+		},
+		{
+			// Where a leaf named no branch: it is a member of one branch's
+			// ledger, so it is stated inside that branch's entry.
+			"legacy leaves for the whole section",
+			`"healedContinuity": true,`,
+			`"healedContinuity": true, "legacyLeaves": [],`,
+			`unknown field "legacyLeaves"`,
 		},
 		{
 			"leaf revision abbreviated",
@@ -486,43 +535,43 @@ func TestLoadRefusals(t *testing.T) {
 		{"leaf reason empty", `"reason": "pre-v2 healed fork"`, `"reason": ""`, "legacyLeaves[0].reason"},
 		{
 			"legacy identity absent inside its block",
-			`"notesRef": "refs/notes/commits"`,
-			`"legacyIdentity": {}, "notesRef": "refs/notes/commits"`,
+			`"propertyPrefix": "ACME_SOURCE_"`,
+			`"legacyIdentity": {}, "propertyPrefix": "ACME_SOURCE_"`,
 			"source.legacyIdentity.identity is absent or empty",
 		},
 		{
 			"legacy identity empty",
-			`"notesRef": "refs/notes/commits"`,
-			`"legacyIdentity": {"identity": ""}, "notesRef": "refs/notes/commits"`,
+			`"propertyPrefix": "ACME_SOURCE_"`,
+			`"legacyIdentity": {"identity": ""}, "propertyPrefix": "ACME_SOURCE_"`,
 			"source.legacyIdentity.identity is absent or empty",
 		},
 		{
 			"legacy identity unknown placeholder",
-			`"notesRef": "refs/notes/commits"`,
+			`"propertyPrefix": "ACME_SOURCE_"`,
 			`"legacyIdentity": {"identity": "https://github.com/{owner}/{repo}/old.yml@{ref}"},` +
-				` "notesRef": "refs/notes/commits"`,
+				` "propertyPrefix": "ACME_SOURCE_"`,
 			"source.legacyIdentity.identity carries unknown placeholder {ref}",
 		},
 		{
 			"legacy identity is the current identity",
-			`"notesRef": "refs/notes/commits"`,
+			`"propertyPrefix": "ACME_SOURCE_"`,
 			`"legacyIdentity": {"identity": "https://github.com/{owner}/{repo}` +
 				`/.github/workflows/source-attest.yml@refs/heads/main"},` +
-				` "notesRef": "refs/notes/commits"`,
+				` "propertyPrefix": "ACME_SOURCE_"`,
 			"source.legacyIdentity.identity is source.identity — a change to the same signer changes nothing",
 		},
 		{
 			"legacy until not RFC 3339",
-			`"notesRef": "refs/notes/commits"`,
+			`"propertyPrefix": "ACME_SOURCE_"`,
 			`"legacyIdentity": {"identity": "https://github.com/{owner}/{repo}/old.yml@refs/heads/main",` +
-				` "until": "2026-11-17"}, "notesRef": "refs/notes/commits"`,
+				` "until": "2026-11-17"}, "propertyPrefix": "ACME_SOURCE_"`,
 			`source.legacyIdentity.until "2026-11-17" is not an RFC 3339 instant`,
 		},
 		{
 			"legacy identity unknown field",
-			`"notesRef": "refs/notes/commits"`,
+			`"propertyPrefix": "ACME_SOURCE_"`,
 			`"legacyIdentity": {"identity": "https://github.com/{owner}/{repo}/old.yml@refs/heads/main",` +
-				` "from": "2026-11-17T00:00:00Z"}, "notesRef": "refs/notes/commits"`,
+				` "from": "2026-11-17T00:00:00Z"}, "propertyPrefix": "ACME_SOURCE_"`,
 			wantUnknownField,
 		},
 	}
@@ -809,7 +858,7 @@ func TestLoadLegacyIdentity(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			doc := mutate(t, `"notesRef": "refs/notes/commits"`, tt.block+`"notesRef": "refs/notes/commits"`)
+			doc := mutate(t, `"propertyPrefix": "ACME_SOURCE_"`, tt.block+`"propertyPrefix": "ACME_SOURCE_"`)
 
 			p, err := policyfile.Load([]byte(doc))
 			if err != nil {
@@ -845,5 +894,49 @@ func TestLegacyUntilTimeUnvalidated(t *testing.T) {
 	declared := "2026-11-17T12:00:00Z"
 	if at, ok := (&policy.LegacyIdentity{Until: &declared}).UntilTime(); !ok || !at.IsZero() {
 		t.Errorf("UntilTime = %v, %v; want the zero instant, true", at, ok)
+	}
+}
+
+// TestBranchIsItsFullRef: a protected branch is found by its whole ref,
+// so two branches that end alike are two branches, and a ref no entry
+// names is refused with the ones the policy declares.
+func TestBranchIsItsFullRef(t *testing.T) {
+	t.Parallel()
+
+	d, err := policyfile.Load([]byte(mutate(t, `"protectedBranches": [`, `"protectedBranches": [`+
+		branchEntry("release/1.x", "refs/notes/chain/release-1.x")+`,`+
+		branchEntry("hotfix/1.x", "refs/notes/chain/hotfix-1.x")+`,`)))
+	if err != nil {
+		t.Fatalf("Load = %v", err)
+	}
+
+	const declared = " is not a protected branch — source.protectedBranches declares " +
+		"refs/heads/release/1.x, refs/heads/hotfix/1.x, refs/heads/main"
+
+	for _, tt := range []struct{ ref, notesRef, refused string }{
+		{ref: "refs/heads/release/1.x", notesRef: "refs/notes/chain/release-1.x"},
+		{ref: "refs/heads/hotfix/1.x", notesRef: "refs/notes/chain/hotfix-1.x"},
+		{ref: "refs/heads/main", notesRef: "refs/notes/commits"},
+		{ref: "refs/heads/1.x", refused: `policy: "refs/heads/1.x"` + declared},
+		{ref: "refs/sa/main", refused: `policy: "refs/sa/main"` + declared},
+		{ref: "main", refused: `policy: "main"` + declared},
+		{ref: "", refused: `policy: ""` + declared},
+	} {
+		t.Run(tt.ref, func(t *testing.T) {
+			t.Parallel()
+
+			b, err := d.Source.Branch(tt.ref)
+			if tt.refused != "" {
+				if err == nil || b != nil || err.Error() != tt.refused {
+					t.Fatalf("Branch = %v, %v, want %q", b, err, tt.refused)
+				}
+
+				return
+			}
+
+			if err != nil || b.Ref() != tt.ref || *b.NotesRef != tt.notesRef {
+				t.Fatalf("Branch = %+v, %v, want the entry for %s with the ledger %s", b, err, tt.ref, tt.notesRef)
+			}
+		})
 	}
 }

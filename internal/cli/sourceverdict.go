@@ -48,13 +48,13 @@ type walkRepo struct {
 }
 
 // HistoryAt implements verify.HistorySource.
-func (r walkRepo) HistoryAt(ctx context.Context, ref string) (*chain.History, error) {
-	return r.Snapshot(ctx, ref)
+func (r walkRepo) HistoryAt(ctx context.Context, b *policy.ProtectedBranch, start string) (*chain.History, error) {
+	return r.Snapshot(ctx, start, *b.NotesRef)
 }
 
 // openWalkRepo opens a local clone for those walks.
-func openWalkRepo(ctx context.Context, dir, notesRef string) (walkRepo, error) {
-	r, err := gitrepo.Open(ctx, dir, notesRef)
+func openWalkRepo(ctx context.Context, dir string) (walkRepo, error) {
+	r, err := gitrepo.Open(ctx, dir)
 	if err != nil {
 		return walkRepo{}, err
 	}
@@ -97,7 +97,7 @@ func tagIdentity(sanPattern, issuer string) (trust.TagIdentity, error) {
 // inputs to `emit vsa`.
 func registerSourceVerdictFlags(fs *flag.FlagSet, ea *emitArgs) {
 	fs.StringVar(&ea.gitDir, "git-dir", "",
-		"local clone with the protected branches, the notes ref and the tag fetched (required when a source "+
+		"local clone with the protected branches, their notes refs and the tag fetched (required when a source "+
 			"verdict is owed)")
 	fs.StringVar(&ea.sourceVerdictIn, "source-verdict", "",
 		"the source verdict envelope the release published, from `emit source-vsa`, read and held against the "+
@@ -118,7 +118,7 @@ func registerMachineryVersion(fs *flag.FlagSet, ea *emitArgs) {
 func registerEmitSourceVSAFlags(fs *flag.FlagSet, ea *emitArgs) {
 	fs.StringVar(&ea.tag, "tag", "", "release tag (required)")
 	fs.StringVar(&ea.gitDir, "git-dir", "",
-		"local clone with the protected branches, the notes ref and the tag fetched (required)")
+		"local clone with the protected branches, their notes refs and the tag fetched (required)")
 	fs.StringVar(&ea.out, "out", "", "write the signed source verdict envelope here (required)")
 	registerMachineryVersion(fs, ea)
 }
@@ -265,7 +265,7 @@ func runEmitSourceVSA(ctx context.Context, e *env, ea *emitArgs, out *latch) err
 func (ea *emitArgs) sourceVerdict(
 	ctx context.Context, e *env, when, workDir string, out *latch,
 ) ([]byte, error) {
-	g, err := e.openSourceGit(ctx, ea.gitDir, *ea.p.Source.NotesRef)
+	g, err := e.openSourceGit(ctx, ea.gitDir)
 	if err != nil {
 		return nil, fmt.Errorf("emit: source verdict: %w", err)
 	}
@@ -278,7 +278,9 @@ func (ea *emitArgs) sourceVerdict(
 	// No release exists yet, so the only commit is the tag's own: the
 	// comparison with the release's commit is `emit vsa`'s, made on the
 	// published envelope (checkPublishedSourceVerdict).
-	link, err := verify.NewProtectedChains(ea.p, ea.coords.Repository(), g, ea.bv, out.logf).Link(ctx, target)
+	chains := verify.NewProtectedChains(ea.p, ea.coords.Repository(), g, ea.bv, out.logf)
+
+	link, err := chains.Link(ctx, target)
 	if err != nil {
 		return nil, fmt.Errorf("emit: source verdict for %s: %w", ea.coords.Tag, err)
 	}
@@ -312,7 +314,7 @@ func (ea *emitArgs) sourceVerdict(
 	// written: an envelope `verify source-vsa` would refuse is never
 	// emitted.
 	pins := verify.Pins{Signer: ea.signerPin, Machinery: ea.machineryPin}
-	if _, perr := verify.SourceVSA(ea.p, ea.coords, pins, target, link, env, ea.bv); perr != nil {
+	if _, perr := verify.SourceVSA(ctx, ea.p, ea.coords, pins, target, chains, env, ea.bv); perr != nil {
 		return nil, fmt.Errorf("emit: the source verdict just signed does not verify as published: %w", perr)
 	}
 
@@ -402,9 +404,9 @@ func newSourceHistory(
 
 // readSourceVerdict is the one read of a published source verdict —
 // `verify source-vsa`, `emit vsa` and the corpus walk's full depth all
-// run it: the tag resolved to its commit in the clone, that commit's
-// link found on a protected branch as it stands now, and the envelope
-// held against both.
+// run it: the tag resolved to its commit in the clone, and the envelope
+// held against that commit and the link it was minted from, as the
+// ledgers of the protected branches stand now.
 func readSourceVerdict(
 	ctx context.Context,
 	vp *policy.Policy, c verify.Coords, pins verify.Pins, h *sourceHistory, envelope []byte, bv verify.BundleVerifier,
@@ -414,12 +416,7 @@ func readSourceVerdict(
 		return nil, fmt.Errorf("verify: %w", err)
 	}
 
-	link, err := h.chains.Link(ctx, commit)
-	if err != nil {
-		return nil, fmt.Errorf("verify: source verdict for %s: %w", c.Tag, err)
-	}
-
-	return verify.SourceVSA(vp, c, pins, commit, link, envelope, bv)
+	return verify.SourceVSA(ctx, vp, c, pins, commit, h.chains, envelope, bv)
 }
 
 // checkPublishedSourceVerdict reads the source verdict the release
@@ -432,7 +429,7 @@ func (ea *emitArgs) checkPublishedSourceVerdict(
 		return nil
 	}
 
-	g, err := e.openSourceGit(ctx, ea.gitDir, *ea.p.Source.NotesRef)
+	g, err := e.openSourceGit(ctx, ea.gitDir)
 	if err != nil {
 		return fmt.Errorf("emit: published source verdict: %w", err)
 	}

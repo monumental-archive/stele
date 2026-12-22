@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
@@ -243,8 +242,9 @@ func (v *holdingTagVerifier) Verify(ctx context.Context, payload, sig []byte, fl
 func TestAFetchDirectoryThatStaysIsSaid(t *testing.T) {
 	tmp := t.TempDir()
 	e := newTestEnv(t)
-	policy := writePolicy(t, strings.Replace(mustRead(t, tagsWorld(t, e)),
-		`"epochs": {"widget": "v0.1.0"}`, `"epochs": {"widget": "v0.1.0", "zone": "v0.1.0"}`, 1))
+	tagsWorld(t, e)
+
+	policy := tagsPolicyFrom(t, `{"widget": "v0.1.0", "zone": "v0.1.0"}`)
 	root := stageFile(t, filepath.Join(t.TempDir(), "root.json"), `{}`)
 
 	// widget is fetched and judged; zone is not there to fetch.

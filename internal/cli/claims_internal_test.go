@@ -33,7 +33,6 @@ const claimsPolicy = `{
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "source": {
     "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
-    "notesRef": "refs/notes/commits",
     "provenancePredicateType": "https://acme.example/attestations/source-provenance/v1",
     "propertyPrefix": "ACME_SOURCE_",
     "resourceUri": "git+https://github.com/{owner}/{repo}",
@@ -44,7 +43,7 @@ const claimsPolicy = `{
        "file": "mise/config.toml", "tablePath": ["tasks", "lint:dco"]}
     ]},
     "protectedBranches": [
-      {"name": "main", "targetLevel": "SLSA_SOURCE_LEVEL_3",
+      {"name": "main", "notesRef": "refs/notes/commits", "targetLevel": "SLSA_SOURCE_LEVEL_3",
        "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
          {"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}
        ]}]}

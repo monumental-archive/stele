@@ -41,24 +41,13 @@ func TestInterruptStopsAStartedGit(t *testing.T) {
 	tip := g.Commit("one")
 	g.Note(notesRef, tip, []byte("founding"))
 
-	open := func(t *testing.T) *gitrepo.Repo {
-		t.Helper()
-
-		r, err := gitrepo.Open(t.Context(), g.Dir, notesRef)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		return r
-	}
-
 	t.Run("while git runs", func(t *testing.T) {
 		t.Parallel()
 
 		ctx, cancel := context.WithCancel(t.Context())
 		remote := silentRemote(t, cancel)
 
-		if err := open(t).FetchNotes(ctx, remote, ""); !errors.Is(err, context.Canceled) {
+		if err := ledgerAt(t, g.Dir).FetchNotes(ctx, remote, ""); !errors.Is(err, context.Canceled) {
 			t.Fatalf("FetchNotes = %v, want the context's error", err)
 		}
 	})
@@ -69,7 +58,7 @@ func TestInterruptStopsAStartedGit(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		if held, err := open(t).HasCommit(ctx, tip); held || !errors.Is(err, context.Canceled) {
+		if held, err := openAt(t, g.Dir).HasCommit(ctx, tip); held || !errors.Is(err, context.Canceled) {
 			t.Fatalf("HasCommit = %v, %v, want the context's error", held, err)
 		}
 	})
@@ -80,28 +69,23 @@ func TestInterruptStopsAStartedGit(t *testing.T) {
 func TestInterruptRestoresTheLedger(t *testing.T) {
 	t.Parallel()
 
-	world := func(t *testing.T) (*gittest.Repo, *gitrepo.Repo, string) {
+	world := func(t *testing.T) (*gittest.Repo, *gitrepo.Ledger, string) {
 		t.Helper()
 
 		g := gittest.New(t)
 		g.Note(notesRef, g.Commit("one"), []byte("founding"))
 
-		r, err := gitrepo.Open(t.Context(), g.Dir, notesRef)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		return g, r, notesRefs(g)
+		return g, ledgerAt(t, g.Dir), notesRefs(g)
 	}
 
 	t.Run("after the push proof", func(t *testing.T) {
 		t.Parallel()
 
-		g, r, before := world(t)
+		g, ledger, before := world(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		remote := silentRemote(t, cancel)
 
-		if err := r.DryRunPushNotes(ctx, remote, "", "HEAD"); !errors.Is(err, context.Canceled) {
+		if err := ledger.DryRunPushNotes(ctx, remote, "", "HEAD"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("DryRunPushNotes = %v, want the context's error", err)
 		}
 
@@ -113,22 +97,22 @@ func TestInterruptRestoresTheLedger(t *testing.T) {
 	t.Run("after staging", func(t *testing.T) {
 		t.Parallel()
 
-		g, r, before := world(t)
+		g, ledger, before := world(t)
 		ctx, cancel := context.WithCancel(t.Context())
 
-		release, err := r.StageNotes(ctx)
+		staged, err := ledger.Stage(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if staged := notesRefs(g); !strings.Contains(staged, "stele-staging-") {
-			t.Fatalf("no scratch ref while staged: %q", staged)
+		if refs := notesRefs(g); !strings.Contains(refs, "stele-staging-") {
+			t.Fatalf("no scratch ref while staged: %q", refs)
 		}
 
 		cancel()
 
-		if err := release(ctx); err != nil {
-			t.Fatalf("release = %v", err)
+		if err := staged.Discard(ctx); err != nil {
+			t.Fatalf("Discard = %v", err)
 		}
 
 		if after := notesRefs(g); after != before {

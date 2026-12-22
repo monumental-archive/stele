@@ -1181,10 +1181,17 @@ func assertTags(ctx context.Context, e *env, args []string) error {
 
 	run := newAssertRun(e, targetTags, in.scope.Subject(), in.jsonOut)
 
-	// Every branch, every tag and the ledger, commits-only but for the
-	// notes: the ledger annotates branch commits a tag may not reach,
-	// and the policy names no branch to narrow it to (stele#384).
-	git := e.newGitSession(gitfetch.Want{Heads: true, NotesRef: *pol.Tags.NotesRef, Tags: true}, run.out.logf)
+	// A policy with no source section protects no branch, so there is no
+	// ledger to read and no link any tag could be witnessed by.
+	var source policy.Source
+	if doc.Source != nil {
+		source = *doc.Source
+	}
+
+	// Every branch, every tag and each ledger, commits-only but for the
+	// notes: whether a linked commit is reachable at all is answered only
+	// from every ref (stele#384, stele#408).
+	git := e.newGitSession(gitfetch.Want{Heads: true, NotesRefs: ledgerRefs(&source), Tags: true}, run.out.logf)
 	if err = git.Check(ctx); err != nil {
 		return usageOf(name, err)
 	}
@@ -1200,7 +1207,7 @@ func assertTags(ctx context.Context, e *env, args []string) error {
 		return err
 	}
 
-	rep, err := assert.Tags(ctx, pol, pop, git, tv, j, run.out.logf, in.root.facts()...)
+	rep, err := assert.Tags(ctx, pol, pop, git, tv, source.ProtectedBranches, j, run.out.logf, in.root.facts()...)
 
 	return run.finish(ctx, rep, err, walkIncomplete())
 }
@@ -1208,9 +1215,9 @@ func assertTags(ctx context.Context, e *env, args []string) error {
 // assertChains runs the chain-coverage audit (stele#94): the last
 // evidence-audit bash's walk, over the history it fetches itself
 // (stele#384). The policy's chains section carries the declared
-// exceptions; its source section carries where the ledger lives and
-// which branches it covers — one declaration, read here rather than
-// restated.
+// exceptions; its source section carries the protected branches and
+// where each one's ledger lives — one declaration, read here rather
+// than restated.
 func assertChains(ctx context.Context, e *env, args []string) error {
 	in, err := parseHistoryArgs(e, targetChains, "whose chains are audited", "whose chain is audited", args)
 	if err != nil {
@@ -1233,8 +1240,6 @@ func assertChains(ctx context.Context, e *env, args []string) error {
 		return usageOf(name, errors.New("the policy declares no source section — the chain audit needs one"))
 	}
 
-	notesRef, refs := *vpol.Source.NotesRef, protectedRefs(vpol.Source)
-
 	rootJSON, err := in.root.resolve(ctx, e.resolveTrustedRoot)
 	if err != nil {
 		return usageOf(name, err)
@@ -1247,9 +1252,11 @@ func assertChains(ctx context.Context, e *env, args []string) error {
 
 	run := newAssertRun(e, targetChains, in.scope.Subject(), in.jsonOut)
 
-	// Each protected branch commits-only and the ledger whole, one
+	// Each protected branch commits-only and its ledger whole, one
 	// fetch per repository (stele#384).
-	git := e.newGitSession(gitfetch.Want{Branches: refs, NotesRef: notesRef}, run.out.logf)
+	git := e.newGitSession(
+		gitfetch.Want{Branches: protectedRefs(vpol.Source), NotesRefs: ledgerRefs(vpol.Source)}, run.out.logf,
+	)
 	if err = git.Check(ctx); err != nil {
 		return usageOf(name, err)
 	}
@@ -1267,7 +1274,9 @@ func assertChains(ctx context.Context, e *env, args []string) error {
 		return err
 	}
 
-	rep, err := assert.Chains(ctx, pol, pop, git, cv, notesRef, refs, j, run.out.logf, in.root.facts()...)
+	rep, err := assert.Chains(
+		ctx, pol, pop, git, cv, vpol.Source.ProtectedBranches, j, run.out.logf, in.root.facts()...,
+	)
 
 	return run.finish(ctx, rep, err, walkIncomplete())
 }
@@ -1276,8 +1285,19 @@ func assertChains(ctx context.Context, e *env, args []string) error {
 // histories every reader of the source section fetches.
 func protectedRefs(src *policy.Source) []string {
 	refs := make([]string, 0, len(src.ProtectedBranches))
+	for i := range src.ProtectedBranches {
+		refs = append(refs, src.ProtectedBranches[i].Ref())
+	}
+
+	return refs
+}
+
+// ledgerRefs is the notes ref each protected branch keeps its ledger
+// in: what every reader of those histories fetches beside them.
+func ledgerRefs(src *policy.Source) []string {
+	refs := make([]string, 0, len(src.ProtectedBranches))
 	for _, b := range src.ProtectedBranches {
-		refs = append(refs, "refs/heads/"+*b.Name)
+		refs = append(refs, *b.NotesRef)
 	}
 
 	return refs
@@ -1295,18 +1315,13 @@ type chainWalker struct {
 }
 
 // Verify implements assert.ChainVerifier.
-func (c chainWalker) Verify(ctx context.Context, owner, repo, ref string) (int, error) {
-	r, err := c.git.Repo(ctx, owner, repo)
+func (c chainWalker) Verify(ctx context.Context, owner, repo string, b *policy.ProtectedBranch) (int, error) {
+	h, err := c.git.Snapshot(ctx, owner, repo, b.Ref(), *b.NotesRef)
 	if err != nil {
 		return 0, err
 	}
 
-	h, err := r.Snapshot(ctx, ref)
-	if err != nil {
-		return 0, err
-	}
-
-	verdict, err := verify.Chain(c.vpol, verify.Repository{Owner: owner, Name: repo}, h, c.bv, c.log)
+	verdict, err := verify.Chain(c.vpol, verify.Repository{Owner: owner, Name: repo}, b, h, c.bv, c.log)
 	if err != nil {
 		return 0, err
 	}

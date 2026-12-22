@@ -100,12 +100,9 @@ func TestNoteDigestKnownAnswer(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
-	if err != nil {
-		t.Fatalf("Open = %v", err)
-	}
+	l := ledgerAt(t, fx.dir)
 
-	note, err := r.Note(t.Context(), fx.tip)
+	note, err := l.Note(t.Context(), fx.tip)
 	if err != nil {
 		t.Fatalf("Note = %v", err)
 	}
@@ -127,22 +124,24 @@ func TestRepo(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
+
+	l := ledgerAt(t, fx.dir)
 
 	got, err := r.Tip(t.Context(), "refs/heads/main")
 	if err != nil || got != fx.tip {
 		t.Errorf("Tip = %q, %v — want %q", got, err, fx.tip)
 	}
 
-	note, err := r.Note(t.Context(), fx.tip)
+	note, err := l.Note(t.Context(), fx.tip)
 	if err != nil || string(note) != `{"the":"note"}`+"\n" {
 		t.Errorf("Note(tip) = %q, %v — want the raw blob bytes", note, err)
 	}
 
-	absent, err := r.Note(t.Context(), fx.root)
+	absent, err := l.Note(t.Context(), fx.root)
 	if err != nil || absent != nil {
 		t.Errorf("Note(root) = %q, %v — want nil for an unannotated commit", absent, err)
 	}
@@ -153,7 +152,7 @@ func TestRepoRefusals(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
@@ -161,16 +160,25 @@ func TestRepoRefusals(t *testing.T) {
 	t.Run("open on a non-repository", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := gitrepo.Open(t.Context(), t.TempDir(), notesRef); err == nil {
+		if _, err := gitrepo.Open(t.Context(), t.TempDir()); err == nil {
 			t.Error("Open accepted a directory git does not recognise")
 		}
 	})
 
-	t.Run("open with an unqualified notes ref", func(t *testing.T) {
+	t.Run("a ledger on an unqualified notes ref", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := gitrepo.Open(t.Context(), fx.dir, "notes"); err == nil {
-			t.Error("Open accepted an unqualified notes ref")
+		want := `gitrepo: notes ref "commits" is not fully qualified`
+
+		if l, err := r.Ledger("commits"); err == nil || l != nil || err.Error() != want {
+			t.Errorf("Ledger = %v, %v, want %q", l, err, want)
+		}
+
+		// Read as given it would be a ref that does not exist: an empty
+		// ledger, where the caller named a real one badly.
+		notes, found, err := r.ChainNotes(t.Context(), "commits")
+		if err == nil || found || notes != nil || err.Error() != want {
+			t.Errorf("ChainNotes = %v, %v, %v, want %q", notes, found, err, want)
 		}
 	})
 
@@ -185,7 +193,7 @@ func TestRepoRefusals(t *testing.T) {
 	t.Run("note for a garbage revision", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := r.Note(t.Context(), "not-a-revision"); err == nil {
+		if _, err := ledgerAt(t, fx.dir).Note(t.Context(), "not-a-revision"); err == nil {
 			t.Error("Note accepted an implausible revision")
 		}
 	})
@@ -202,7 +210,7 @@ func TestEmitSurface(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
@@ -245,7 +253,7 @@ func TestIsAncestorFalseAndError(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
@@ -282,16 +290,13 @@ func TestAddNoteStoresStripspaced(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
-	if err != nil {
-		t.Fatalf("Open = %v", err)
-	}
+	l := ledgerAt(t, fx.dir)
 
-	if aerr := r.AddNote(t.Context(), fx.root, []byte(`{"the":"note"}`)); aerr != nil { // no trailing newline on purpose
+	if aerr := l.AddNote(t.Context(), fx.root, []byte(`{"the":"note"}`)); aerr != nil { // no trailing newline on purpose
 		t.Fatalf("AddNote = %v", aerr)
 	}
 
-	stored, err := r.Note(t.Context(), fx.root)
+	stored, err := l.Note(t.Context(), fx.root)
 	if err != nil {
 		t.Fatalf("Note = %v", err)
 	}
@@ -304,7 +309,7 @@ func TestAddNoteStoresStripspaced(t *testing.T) {
 		t.Errorf("stored digest = %s, want the raw known answer %s", got, noteRawSHA256)
 	}
 
-	if aerr := r.AddNote(t.Context(), "not-a-revision", []byte("x")); aerr == nil {
+	if aerr := l.AddNote(t.Context(), "not-a-revision", []byte("x")); aerr == nil {
 		t.Error("AddNote accepted an implausible revision")
 	}
 }
@@ -332,10 +337,9 @@ func TestCloneMaterializesTheScratchTree(t *testing.T) {
 	// The scratch path does not exist — not even its parent.
 	scratch := filepath.Join(t.TempDir(), "work", "repo")
 
-	r, err := gitrepo.Clone(t.Context(), scratch, remoteDir, "",
+	if _, err := gitrepo.Clone(t.Context(), scratch, remoteDir, "",
 		"source-attest", "source-attest@example.invalid",
-		"refs/heads/main", notesRef)
-	if err != nil {
+		"refs/heads/main", notesRef); err != nil {
 		t.Fatalf("Clone into a nonexistent path = %v", err)
 	}
 
@@ -344,10 +348,6 @@ func TestCloneMaterializesTheScratchTree(t *testing.T) {
 		if got := git("rev-parse", "--verify", ref); got == "" {
 			t.Errorf("Clone did not fetch %s", ref)
 		}
-	}
-
-	if err := r.SetNotesRef(notesRef); err != nil {
-		t.Fatalf("SetNotesRef = %v", err)
 	}
 }
 
@@ -378,11 +378,7 @@ func TestCloneOfAnUnfoundedChain(t *testing.T) {
 		t.Fatalf("Clone of an unfounded chain = %v, want the empty-ledger success", err)
 	}
 
-	if serr := r.SetNotesRef(notesRef); serr != nil {
-		t.Fatalf("SetNotesRef = %v", serr)
-	}
-
-	notes, found, nerr := r.ChainNotes(t.Context())
+	notes, found, nerr := r.ChainNotes(t.Context(), notesRef)
 	if nerr != nil || found || notes != nil {
 		t.Fatalf("ChainNotes = %v, %v, %v — want the empty ledger", notes, found, nerr)
 	}
@@ -475,28 +471,6 @@ func TestCloneRefusalsThatNeedARemote(t *testing.T) {
 	})
 }
 
-// TestSetNotesRefRefusesAnUnqualifiedRef: a bare "commits" is not a
-// ref, and binding one would write the ledger to a name git resolves
-// somewhere else entirely.
-func TestSetNotesRefRefusesAnUnqualifiedRef(t *testing.T) {
-	t.Parallel()
-
-	fx := repo(t)
-
-	r, err := gitrepo.Open(t.Context(), fx.dir, "refs/notes/commits")
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-
-	if err := r.SetNotesRef("commits"); err == nil {
-		t.Fatal("SetNotesRef accepted an unqualified ref")
-	}
-
-	if err := r.SetNotesRef("refs/notes/commits"); err != nil {
-		t.Fatalf("SetNotesRef(qualified) = %v", err)
-	}
-}
-
 func TestNotesPushAndFetch(t *testing.T) {
 	t.Parallel()
 
@@ -509,12 +483,9 @@ func TestNotesPushAndFetch(t *testing.T) {
 	local("remote", "add", "origin", remoteDir)
 	local("push", "-q", "origin", "main")
 
-	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
-	if err != nil {
-		t.Fatalf("Open = %v", err)
-	}
+	l := ledgerAt(t, fx.dir)
 
-	if err := r.PushNotes(t.Context(), "origin", ""); err != nil {
+	if err := l.PushNotes(t.Context(), "origin", ""); err != nil {
 		t.Fatalf("PushNotes = %v", err)
 	}
 
@@ -528,25 +499,37 @@ func TestNotesPushAndFetch(t *testing.T) {
 	other("notes", "add", "-f", "-m", `{"other":"note"}`, "HEAD~1")
 	other("push", "-q", "origin", notesRef+":"+notesRef)
 
-	if err := r.AddNote(t.Context(), fx.tip, []byte(`{"mine":"note"}`)); err != nil {
+	if err := l.AddNote(t.Context(), fx.tip, []byte(`{"mine":"note"}`)); err != nil {
 		t.Fatalf("AddNote = %v", err)
 	}
 
-	if err := r.PushNotes(t.Context(), "origin", ""); err == nil {
+	if err := l.PushNotes(t.Context(), "origin", ""); err == nil {
 		t.Fatal("PushNotes fast-forwarded over a moved remote — the compare-and-swap is gone")
 	}
 
-	if err := r.FetchNotes(t.Context(), "origin", ""); err != nil {
+	if err := l.FetchNotes(t.Context(), "origin", ""); err != nil {
 		t.Fatalf("FetchNotes = %v", err)
 	}
 
-	if err := r.AddNote(t.Context(), fx.tip, []byte(`{"mine":"note"}`)); err != nil {
+	if err := l.AddNote(t.Context(), fx.tip, []byte(`{"mine":"note"}`)); err != nil {
 		t.Fatalf("AddNote after fetch = %v", err)
 	}
 
-	if err := r.PushNotes(t.Context(), "origin", ""); err != nil {
+	if err := l.PushNotes(t.Context(), "origin", ""); err != nil {
 		t.Fatalf("PushNotes after fetch = %v", err)
 	}
+}
+
+// ledgerAt is one repository's ledger on the test notes ref.
+func ledgerAt(t *testing.T, dir string) *gitrepo.Ledger {
+	t.Helper()
+
+	l, err := openAt(t, dir).Ledger(notesRef)
+	if err != nil {
+		t.Fatalf("Ledger = %v", err)
+	}
+
+	return l
 }
 
 // gitCmd is the fixture runner rebound to any directory.
@@ -593,26 +576,28 @@ func TestPreflightProofs(t *testing.T) {
 	local("remote", "add", "origin", remoteDir)
 	local("push", "-q", "origin", "main")
 
-	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
+
+	l := ledgerAt(t, fx.dir)
 
 	if cerr := r.CommitterIdent(t.Context()); cerr != nil {
 		t.Fatalf("CommitterIdent = %v", cerr)
 	}
 
-	if aerr := r.AddNote(t.Context(), fx.root, []byte(`{"seed":"note"}`)); aerr != nil {
+	if aerr := l.AddNote(t.Context(), fx.root, []byte(`{"seed":"note"}`)); aerr != nil {
 		t.Fatalf("AddNote = %v", aerr)
 	}
 
-	if perr := r.PushNotes(t.Context(), "origin", ""); perr != nil {
+	if perr := l.PushNotes(t.Context(), "origin", ""); perr != nil {
 		t.Fatalf("PushNotes = %v", perr)
 	}
 
 	before := local("rev-parse", notesRef)
 
-	if derr := r.DryRunPushNotes(t.Context(), "origin", "", fx.tip); derr != nil {
+	if derr := l.DryRunPushNotes(t.Context(), "origin", "", fx.tip); derr != nil {
 		t.Fatalf("DryRunPushNotes = %v", derr)
 	}
 
@@ -634,15 +619,8 @@ func TestPreflightProofs(t *testing.T) {
 	other("notes", "add", "-f", "-m", `{"other":"note"}`, "HEAD~1")
 	other("push", "-q", "origin", notesRef+":"+notesRef)
 
-	if derr := r.DryRunPushNotes(t.Context(), "origin", "", fx.tip); derr == nil {
+	if derr := l.DryRunPushNotes(t.Context(), "origin", "", fx.tip); derr == nil {
 		t.Fatal("the push proof fast-forwarded over a moved remote")
-	}
-
-	// With no notes ref at all there is nothing to prove against.
-	if bare, oerr := gitrepo.Open(t.Context(), t.TempDir(), notesRef); oerr == nil {
-		if perr := bare.DryRunPushNotes(t.Context(), "origin", "", fx.tip); perr == nil {
-			t.Fatal("a repository with no notes ref proved a push")
-		}
 	}
 }
 

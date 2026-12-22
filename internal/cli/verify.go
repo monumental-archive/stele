@@ -23,7 +23,6 @@ import (
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/ghstore"
-	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/published"
@@ -73,14 +72,15 @@ func newStoreClient(noRetry bool) *ghstore.Client {
 	return c
 }
 
-// openCloneHistory reads the chain history at ref from a local clone.
-func openCloneHistory(ctx context.Context, dir, notesRef, ref string) (*chain.History, error) {
-	r, err := gitrepo.Open(ctx, dir, notesRef)
+// openCloneHistory reads one protected branch's chain history, from its
+// tip, out of a local clone.
+func openCloneHistory(ctx context.Context, dir string, b *policy.ProtectedBranch) (*chain.History, error) {
+	r, err := openWalkRepo(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
 
-	return r.Snapshot(ctx, ref)
+	return r.HistoryAt(ctx, b, b.Ref())
 }
 
 // trustAdapter implements the engine's BundleVerifier over the trust
@@ -1046,8 +1046,8 @@ func parseVerifyArgs(ctx context.Context, e *env, mode string, args []string) (*
 	case modeSourceVSA:
 		registerSourceVSAFlags(fs, va)
 	case modeChain:
-		fs.StringVar(&va.gitDir, "git-dir", "", "local clone with the branch and notes ref fetched (required)")
-		fs.StringVar(&va.ref, "ref", "refs/heads/main", "fully qualified branch ref to walk")
+		fs.StringVar(&va.gitDir, "git-dir", "", "local clone with the branch and its notes ref fetched (required)")
+		fs.StringVar(&va.ref, "ref", "refs/heads/main", "fully qualified ref of the protected branch to walk")
 	}
 
 	if err := e.parse(fs, args); err != nil {
@@ -1285,16 +1285,17 @@ func runVerify(ctx context.Context, e *env, va *verifyArgs, out *latch) (*verify
 // `stele level source` — one level computation, in the package that
 // owns the ladder.
 func runWalk(ctx context.Context, e *env, va *verifyArgs, out *latch) (*verifyOutcome, error) {
-	if err := verify.QualifiedRef(va.ref); err != nil {
-		return nil, err
+	branch, err := va.p.Source.Branch(va.ref)
+	if err != nil {
+		return nil, fmt.Errorf("verify: %w", err)
 	}
 
-	h, err := e.openHistory(ctx, va.gitDir, *va.p.Source.NotesRef, va.ref)
+	h, err := e.openHistory(ctx, va.gitDir, branch)
 	if err != nil {
 		return nil, err
 	}
 
-	verdict, err := verify.Chain(va.p, va.coords.Repository(), h, va.bv, out.logf)
+	verdict, err := verify.Chain(va.p, va.coords.Repository(), branch, h, va.bv, out.logf)
 	if err != nil {
 		return nil, err
 	}

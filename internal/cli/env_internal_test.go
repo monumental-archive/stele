@@ -125,7 +125,7 @@ func scriptedEnv(t *testing.T, bv verify.BundleVerifier, store verify.Store) *en
 
 	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return bv, nil }
 	e.newStore = func(bool) verify.Store { return store }
-	e.openHistory = func(context.Context, string, string, string) (*chain.History, error) {
+	e.openHistory = func(context.Context, string, *policy.ProtectedBranch) (*chain.History, error) {
 		return nil, errors.New("no history in this test")
 	}
 
@@ -134,7 +134,9 @@ func scriptedEnv(t *testing.T, bv verify.BundleVerifier, store verify.Store) *en
 
 // walks hands the environment's chain walk a scripted repository.
 func (e *env) walks(src verify.HistorySource) {
-	e.openHistory = func(ctx context.Context, _, _, ref string) (*chain.History, error) { return src.HistoryAt(ctx, ref) }
+	e.openHistory = func(ctx context.Context, _ string, b *policy.ProtectedBranch) (*chain.History, error) {
+		return src.HistoryAt(ctx, b, b.Ref())
+	}
 }
 
 // reads hands the environment's commands a scripted forge.

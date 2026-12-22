@@ -24,7 +24,7 @@ import (
 func registerSourceVSAFlags(fs *flag.FlagSet, va *verifyArgs) {
 	fs.StringVar(&va.tag, "tag", "", "release tag (required)")
 	fs.StringVar(&va.gitDir, "git-dir", "",
-		"local clone with the protected branches, the notes ref and the tag fetched (required)")
+		"local clone with the protected branches, their notes refs and the tag fetched (required)")
 	fs.StringVar(&va.machineryPin, "machinery-digest", "",
 		"commit digest the verdict identity is pinned at (required)")
 }
@@ -59,7 +59,7 @@ func runSourceVSA(ctx context.Context, e *env, va *verifyArgs, out *latch) (*ver
 			va.sourceAsset, va.coords.Slug(), va.tag, err)
 	}
 
-	g, err := e.openSourceGit(ctx, va.gitDir, *va.p.Source.NotesRef)
+	g, err := e.openSourceGit(ctx, va.gitDir)
 	if err != nil {
 		return nil, fmt.Errorf("verify: %w", err)
 	}
