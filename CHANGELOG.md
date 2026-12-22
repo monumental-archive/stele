@@ -10,6 +10,64 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [0.29.0](https://github.com/monumental-archive/stele/compare/v0.28.4...v0.29.0) - 2026-12-22
+
+### Breaking
+
+- the verify policy and the assert policy are one
+document at schema 10, read with `--policy` by every mode.
+`--assert-policy` and `--verify-policy` are removed, and so is
+`evidence.continuous.signerWorkflow`: the signer is
+`trust.provenance.signerWorkflow`.
+--------- ([#608](https://github.com/monumental-archive/stele/pull/608))
+- each `source.protectedBranches` entry requires its
+own `notesRef`, and `source.notesRef` and `tags.notesRef` are removed.
+`source.legacyLeaves` moves into the branch's entry, as
+`source.protectedBranches[].legacyLeaves`, and an entry that excuses
+nothing is refused. `verify chain --ref` takes only the full ref of a
+protected branch.
+--------- ([#616](https://github.com/monumental-archive/stele/pull/616))
+
+### Changed
+
+- declare the command surface once as a tree ([#589](https://github.com/monumental-archive/stele/pull/589))
+- return one named value from engine functions ([#601](https://github.com/monumental-archive/stele/pull/601))
+- return one output from the git fetch runner ([#604](https://github.com/monumental-archive/stele/pull/604))
+- make a chain history a value in internal/chain ([#605](https://github.com/monumental-archive/stele/pull/605))
+- return one named value from each function ([#610](https://github.com/monumental-archive/stele/pull/610))
+- give each policy placeholder vocabulary one type ([#611](https://github.com/monumental-archive/stele/pull/611))
+- pass the run's context to every read and process ([#613](https://github.com/monumental-archive/stele/pull/613))
+- hand verify its context, environment and errors ([#615](https://github.com/monumental-archive/stele/pull/615))
+- hand derive its context, environment and errors ([#618](https://github.com/monumental-archive/stele/pull/618))
+- hand level its context, environment and errors ([#619](https://github.com/monumental-archive/stele/pull/619))
+- hand emit its context, environment and errors ([#625](https://github.com/monumental-archive/stele/pull/625))
+- return one named value from each function ([#628](https://github.com/monumental-archive/stele/pull/628))
+
+### Fixed
+
+- read and rewrite manifests through an opened tree ([#588](https://github.com/monumental-archive/stele/pull/588))
+- report the levels every subject's verdict claims ([#598](https://github.com/monumental-archive/stele/pull/598))
+- finish an interrupted rewrite and refuse up front ([#603](https://github.com/monumental-archive/stele/pull/603))
+- read each thing once per release through one view ([#602](https://github.com/monumental-archive/stele/pull/602))
+- return absence one way and refuse a broken notes ref ([#612](https://github.com/monumental-archive/stele/pull/612))
+- say why an output document was not written ([#620](https://github.com/monumental-archive/stele/pull/620))
+- update sigstore-go to v1.4.2 ([#623](https://github.com/monumental-archive/stele/pull/623))
+- open each file and directory one way ([#632](https://github.com/monumental-archive/stele/pull/632))
+
+### Documentation
+
+- give the setup lines that work in an unlinked clone ([#599](https://github.com/monumental-archive/stele/pull/599))
+
+### Testing
+
+- return one named value from each test helper ([#630](https://github.com/monumental-archive/stele/pull/630))
+- return one named value from each test helper ([#631](https://github.com/monumental-archive/stele/pull/631))
+
+### CI
+
+- name gofumpt's three extra rules ([#587](https://github.com/monumental-archive/stele/pull/587))
+- run gosec where its authors run it, not on tests ([#634](https://github.com/monumental-archive/stele/pull/634))
+
 ## [0.28.4](https://github.com/monumental-archive/stele/compare/v0.28.3...v0.28.4) - 2026-12-22
 
 ### Fixed

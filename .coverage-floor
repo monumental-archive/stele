@@ -1,7 +1,7 @@
 # Coverage floor -- DERIVED STATE, not a number to edit (#652).
 #
 # The release machinery re-derives this file at every release. Each leg
-# has a floor of its own (#2143), floor = min(90, measured - band),
+# has a floor of its own (#2143), floor = min(90, measured - 2),
 # and no floor ever falls. A release whose measurement of a leg falls
 # below that leg's floor FAILS, loudly; the resolution is tests, or a
 # conscious reset recorded in place of the leg's derivation (replace
@@ -11,11 +11,10 @@
 # (#1666): a leg it names that a run measures nothing of is red, and a
 # leg leaves it only through a line `dropped: <leg> <why>`.
 #
-# band: 2
-# derived: v0.28.4
+# derived: v0.29.0
 # legs: go
 #
-# go measured: 96.8
+# go measured: 97.3
 go 90
 #
 # go-branches: measured off the gate and held by the Monday audit
