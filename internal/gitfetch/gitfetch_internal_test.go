@@ -437,14 +437,26 @@ func TestWantRefusals(t *testing.T) {
 	}
 }
 
-// fakeGit writes an executable standing in for git.
+// fakeGit stands in for git with a shell script. The script is data: what
+// runs is one tracked executable, reached through a symlink beside it. A
+// test that wrote the executable itself would race on Linux, where a
+// process forked meanwhile holds it open for writing and running it
+// fails with "text file busy" (stele#320).
 func fakeGit(t *testing.T, body string) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "git")
+	runner, err := filepath.Abs(filepath.Join("testdata", "fakegit.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	//nolint:gosec // G306: an executable by design, in the test's own directory
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "script"), []byte(body+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(dir, "git")
+	if err := os.Symlink(runner, path); err != nil {
 		t.Fatal(err)
 	}
 
