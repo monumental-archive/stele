@@ -149,9 +149,16 @@ type fakeForge struct {
 	// only one of them being unreadable is a different verdict.
 	assetErr map[string]error
 	// Every read made, in order.
+	listReads  []string // repo@tag
 	assetReads []string // repo@tag/name
 	storeReads []string // digest
 	fileReads  []string // repo:ref:path
+}
+
+// viewOf is the view of a repository's v1.0.0 over a forge, as a run
+// that audits nothing else would build it.
+func viewOf(f *fakeForge, repo string) *assert.ReleaseView {
+	return assert.NewReleaseView(f, assert.NewCommitFiles(f), testOrg, repo, "v1.0.0")
 }
 
 // reads counts how often a recorded list of reads names one thing.
@@ -211,6 +218,8 @@ func (f *fakeForge) ReleaseDate(_, _, _ string) (time.Time, error) {
 }
 
 func (f *fakeForge) ReleaseAssets(_, repo, tag string) ([]string, error) {
+	f.listReads = append(f.listReads, repo+"@"+tag)
+
 	return f.assets[repo+"@"+tag], f.tear("ReleaseAssets")
 }
 
@@ -358,8 +367,8 @@ func runEvidenceWith(t *testing.T, f *fakeForge, debt []report.Exception, policy
 		t.Fatalf("policy: %v", err)
 	}
 	src := assert.Sources{
-		assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"},
-		assert.WorkflowSource{Forge: f, Policy: pol.Evidence},
+		assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"},
+		assert.WorkflowSource{Policy: pol.Evidence},
 	}
 
 	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
@@ -528,7 +537,7 @@ func TestEvidenceBurnedIsNarrow(t *testing.T) {
 
 	pol := loadTestPolicy(t)
 	pol.Evidence.PublishWorkflows = []string{"publish", "self-publish"}
-	src4 := assert.Sources{assert.ManifestSource{Forge: f4, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src4 := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
 	rep4, err := assert.Evidence(pol, orgPop(t, f4, nil), f4, src4, &fakeAttestor{},
 		report.NewJournal(), nil, nil,
@@ -545,7 +554,7 @@ func TestEvidenceBurnedIsNarrow(t *testing.T) {
 	f5 := completeRelease()
 	f5.store = nil
 	f5.failedRuns = map[string][]string{"widget@v1.0.0": {"scorecard", "publish"}}
-	src5 := assert.Sources{assert.ManifestSource{Forge: f5, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src5 := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
 	rep5, err := assert.Evidence(pol, orgPop(t, f5, nil), f5, src5, &fakeAttestor{},
 		report.NewJournal(), nil, nil,
@@ -635,8 +644,8 @@ func TestEvidenceSingleRepoPopulation(t *testing.T) {
 
 	pol := loadTestPolicy(t)
 	src := assert.Sources{
-		assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"},
-		assert.WorkflowSource{Forge: f, Policy: pol.Evidence},
+		assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"},
+		assert.WorkflowSource{Policy: pol.Evidence},
 	}
 
 	rep, err := assert.Evidence(pol, repoPop(t, "acme/widget"), f, src,
@@ -660,7 +669,7 @@ func TestEvidenceOutsideItsTrack(t *testing.T) {
 
 	pol := loadTestPolicy(t)
 	f := completeRelease()
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 	silent := func(string, ...any) {}
 
 	sourceOnly := &population.Declaration{Repositories: []population.Entry{

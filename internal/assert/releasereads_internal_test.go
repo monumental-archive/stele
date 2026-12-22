@@ -1,10 +1,12 @@
-// The adapter between the walk's forge and the engine's Store, and the
-// one download a class bundle costs.
+// The release view and the commit-file view: each thing is asked of the
+// forge once, and a refusal is remembered as one. Beside them, the
+// adapter between a forge and the engine's Store.
 
 package assert
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -69,26 +71,61 @@ func TestForgeStore(t *testing.T) {
 	})
 }
 
-// tallyAssets serves one asset, refuses the rest, and lists its reads.
-type tallyAssets struct{ asked []string }
+// tallyForge serves what is named "held", refuses the rest numbering
+// its refusals, and lists its reads.
+type tallyForge struct {
+	gh.Forge
 
-func (a *tallyAssets) Asset(_, _, _, name string) ([]byte, error) {
-	a.asked = append(a.asked, name)
+	asked []string
+}
+
+func (f *tallyForge) ReleaseAssets(string, string, string) ([]string, error) {
+	_, err := f.answer("listing")
+
+	return nil, err
+}
+
+func (f *tallyForge) Asset(_, _, _, name string) ([]byte, error) { return f.answer(name) }
+
+// FileAt answers a 404 for "absent": an answer, and remembered as one.
+//
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (f *tallyForge) FileAt(_, _, path, ref string) ([]byte, bool, error) {
+	if path == "absent" {
+		f.asked = append(f.asked, path)
+
+		return nil, false, nil
+	}
+
+	content, err := f.answer(path)
+
+	return append(content, "@"+ref...), err == nil, err
+}
+
+func (f *tallyForge) TagCommit(string, string, string) (string, error) {
+	_, err := f.answer("tag")
+
+	return "", err
+}
+
+func (f *tallyForge) answer(name string) ([]byte, error) {
+	f.asked = append(f.asked, name)
 
 	if name != "held" {
-		return nil, errors.New(name + " torn")
+		return nil, fmt.Errorf("%s torn, refusal %d", name, len(f.asked))
 	}
 
 	return []byte("bytes"), nil
 }
 
-// TestReadClassBundles: two classes may name one asset. Each naming is
+// TestClassBundles: two classes may name one asset. Each naming is
 // answered, with the bytes or the refusal, and the asset is read once.
-func TestReadClassBundles(t *testing.T) {
+func TestClassBundles(t *testing.T) {
 	t.Parallel()
 
-	f := &tallyAssets{}
-	got := readClassBundles(f, "acme", "widget", "v1.0.0", []string{"held", "lost", "held", "lost"})
+	f := &tallyForge{}
+	got := NewReleaseView(f, NewCommitFiles(f), "acme", "widget", "v1.0.0").
+		classBundles([]string{"held", "lost", "held", "lost"})
 
 	if !slices.Equal(f.asked, []string{"held", "lost"}) {
 		t.Errorf("read %v, want each asset once", f.asked)
@@ -105,11 +142,161 @@ func TestReadClassBundles(t *testing.T) {
 				t.Errorf("answer %d = %q, %v, want the bytes", i, b.raw, b.err)
 			}
 		case "lost":
-			if b.err == nil || b.err.Error() != "lost torn" {
-				t.Errorf("answer %d = %v, want the refusal", i, b.err)
+			if b.err == nil || b.err.Error() != "lost torn, refusal 2" {
+				t.Errorf("answer %d = %v, want the first refusal", i, b.err)
 			}
 		default:
 			t.Errorf("answer %d names %q", i, b.name)
 		}
 	}
+}
+
+// TestReleaseViewRemembersRefusals: a read that failed is asked once,
+// and every later reader is given that same refusal.
+func TestReleaseViewRemembersRefusals(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		read func(rel *ReleaseView, roots *PinRoots) error
+		want string
+	}{
+		{
+			name: "the asset listing",
+			read: func(rel *ReleaseView, _ *PinRoots) error {
+				_, err := rel.Assets()
+
+				return err
+			},
+			want: "listing torn, refusal 1",
+		},
+		{
+			name: "an asset",
+			read: func(rel *ReleaseView, _ *PinRoots) error {
+				_, err := rel.Asset("lost")
+
+				return err
+			},
+			want: "lost torn, refusal 1",
+		},
+		{
+			name: "a file at the tag",
+			read: func(rel *ReleaseView, _ *PinRoots) error {
+				_, _, err := rel.FileAtTag("lost")
+
+				return err
+			},
+			want: "lost torn, refusal 1",
+		},
+		{
+			name: "the signing pins",
+			read: func(rel *ReleaseView, roots *PinRoots) error {
+				_, err := rel.signingPins(roots)
+
+				return err
+			},
+			want: "the tag's commit is unreadable: tag torn, refusal 1",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := &tallyForge{}
+			rel := NewReleaseView(f, NewCommitFiles(f), "acme", "widget", "v1.0.0")
+			roots := &PinRoots{Tags: f, SelfSigned: true}
+
+			for range 2 {
+				if err := tc.read(rel, roots); err == nil || err.Error() != tc.want {
+					t.Errorf("read = %v, want %q both times", err, tc.want)
+				}
+			}
+
+			if len(f.asked) != 1 {
+				t.Errorf("the forge was asked %v, want once", f.asked)
+			}
+		})
+	}
+}
+
+// TestCommitFiles: a full commit id is read once, whatever the answer,
+// and any other ref is refused unread.
+func TestCommitFiles(t *testing.T) {
+	t.Parallel()
+
+	sha1, sha256 := strings.Repeat("a", 40), strings.Repeat("b", 64)
+
+	for _, tc := range []struct {
+		name, path, sha string
+		content         string
+		found           bool
+		refusal         string
+		asked           int
+	}{
+		{name: "a file at a commit", path: "held", sha: sha1, content: "bytes@" + sha1, found: true, asked: 1},
+		{
+			name: "a commit in the longer object format", path: "held", sha: sha256,
+			content: "bytes@" + sha256, found: true, asked: 1,
+		},
+		{name: "a file absent at the commit", path: "absent", sha: sha1, asked: 1},
+		{name: "a refused read", path: "lost", sha: sha1, refusal: "lost torn, refusal 1", asked: 1},
+		{
+			name: "a tag", path: "held", sha: "v1.0.0",
+			refusal: `acme/canon/held at "v1.0.0": the ref is not a full commit id`,
+		},
+		{
+			name: "an abbreviated commit", path: "held", sha: sha1[:12],
+			refusal: `acme/canon/held at "aaaaaaaaaaaa": the ref is not a full commit id`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := &tallyForge{}
+			files := NewCommitFiles(f)
+
+			for range 2 {
+				content, found, err := files.FileAt("acme", "canon", tc.path, tc.sha)
+
+				var refusal string
+				if err != nil {
+					refusal = err.Error()
+				}
+
+				if refusal != tc.refusal {
+					t.Errorf("refusal = %q, want %q both times", refusal, tc.refusal)
+				}
+
+				if err == nil && (string(content) != tc.content || found != tc.found) {
+					t.Errorf("FileAt = %q, %v, want %q, %v", content, found, tc.content, tc.found)
+				}
+			}
+
+			if len(f.asked) != tc.asked {
+				t.Errorf("the forge was asked %d times, want %d", len(f.asked), tc.asked)
+			}
+		})
+	}
+
+	t.Run("each file at each commit is its own question", func(t *testing.T) {
+		t.Parallel()
+
+		f := &tallyForge{}
+		files := NewCommitFiles(f)
+
+		for _, q := range [][4]string{
+			{"acme", "canon", "held", sha1},
+			{"other", "canon", "held", sha1},
+			{"acme", "other", "held", sha1},
+			{"acme", "canon", "absent", sha1},
+			{"acme", "canon", "held", sha256},
+		} {
+			if _, _, err := files.FileAt(q[0], q[1], q[2], q[3]); err != nil {
+				t.Fatalf("FileAt(%v) = %v", q, err)
+			}
+		}
+
+		if len(f.asked) != 5 {
+			t.Errorf("the forge was asked %d times for 5 different files", len(f.asked))
+		}
+	})
 }

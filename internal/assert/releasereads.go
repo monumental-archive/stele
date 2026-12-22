@@ -1,7 +1,8 @@
-// What one release's legs read from the forge in common (stele#574).
-// Presence and full depth ask some of the same questions of one
-// release; each is asked of the forge once, on first need, and every
-// leg takes that answer.
+// What one release's readers are handed (stele#574, stele#579). The
+// contract sources, the walk's legs, subject derivation and pin
+// resolution ask some of the same questions of one release. None of
+// them holds a forge: each is handed the release, and the release asks
+// the forge once for each thing, on first need.
 
 package assert
 
@@ -14,28 +15,149 @@ import (
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// releaseReads is one release's shared reads, built when the walk
-// reaches the release and dropped when it leaves, so the run holds one
-// release's evidence at a time.
-type releaseReads struct {
+// answers remembers the first answer to each question, a value or a
+// refusal, so that every reader is given the same one. It takes no
+// lock, and every reader is handed the same value, which none may
+// change.
+type answers[Q comparable, A any] map[Q]answer[A]
+
+type answer[A any] struct {
+	value A
+	err   error
+}
+
+// ask gives the remembered answer, reading it on first asking.
+func (m answers[Q, A]) ask(q Q, read func() (A, error)) answer[A] {
+	a, asked := m[q]
+	if !asked {
+		a.value, a.err = read()
+		m[q] = a
+	}
+
+	return a
+}
+
+// ReleaseView is one release as its readers see it, built before the
+// release's contract is resolved and dropped when the release is done,
+// so a run holds one release's evidence at a time.
+type ReleaseView struct {
+	at      verify.Coords
+	forge   gh.Forge
+	commits *CommitFiles
+
 	// store is the attestation store, for the presence check and both
 	// halves of the engine.
 	store *verify.StoreView
-	// bundles are the present class bundles, for the presence check and
-	// the subject derivation.
-	bundles func() []classBundle
-	// pins are the release's signing pins, for the release check and the
-	// source verdict.
-	pins func() (verify.Pins, error)
+
+	assets  func() ([]string, error)
+	content answers[string, []byte]
+	files   answers[string, fileRead]
+	pins    answers[*PinRoots, verify.Pins]
 }
 
-// reads prepares one release's shared reads, making none of them.
-func (w *evidenceWalk) reads(repo, tag string, bundles []string) *releaseReads {
-	return &releaseReads{
-		store:   verify.NewStoreView(forgeStore{forge: w.forge}),
-		bundles: sync.OnceValue(func() []classBundle { return readClassBundles(w.forge, w.org, repo, tag, bundles) }),
-		pins:    sync.OnceValues(func() (verify.Pins, error) { return w.resolvePins(repo, tag) }),
+// NewReleaseView prepares the view of one release, reading nothing.
+// commits is the run's: what it remembers outlives this release.
+func NewReleaseView(forge gh.Forge, commits *CommitFiles, owner, repo, tag string) *ReleaseView {
+	return &ReleaseView{
+		at:      verify.Coords{Owner: owner, Repo: repo, Tag: tag},
+		forge:   forge,
+		commits: commits,
+		store:   verify.NewStoreView(forgeStore{forge: forge}),
+		assets:  sync.OnceValues(func() ([]string, error) { return forge.ReleaseAssets(owner, repo, tag) }),
+		content: answers[string, []byte]{},
+		files:   answers[string, fileRead]{},
+		pins:    answers[*PinRoots, verify.Pins]{},
 	}
+}
+
+// Assets lists the names of the release's assets.
+func (r *ReleaseView) Assets() ([]string, error) { return r.assets() }
+
+// Asset is one release asset's bytes.
+func (r *ReleaseView) Asset(name string) ([]byte, error) {
+	a := r.content.ask(name, func() ([]byte, error) {
+		return r.forge.Asset(r.at.Owner, r.at.Repo, r.at.Tag, name)
+	})
+
+	return a.value, a.err
+}
+
+// FileAtTag is a file of the release's repository at its tag;
+// found=false is the forge's 404 — an answer.
+//
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (r *ReleaseView) FileAtTag(path string) ([]byte, bool, error) {
+	a := r.files.ask(path, func() (fileRead, error) {
+		return asRead(r.forge.FileAt(r.at.Owner, r.at.Repo, path, r.at.Tag))
+	})
+
+	return a.value.content, a.value.found, a.err
+}
+
+// FileAtCommit is a file of any repository at a full commit id, through
+// the run's view of them.
+//
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (r *ReleaseView) FileAtCommit(owner, repo, path, sha string) ([]byte, bool, error) {
+	return r.commits.FileAt(owner, repo, path, sha)
+}
+
+// String names the release in full.
+func (r *ReleaseView) String() string { return r.at.Slug() + "@" + r.at.Tag }
+
+// signingPins are the pins the roots resolve this release to, for the
+// release check and the source verdict.
+func (r *ReleaseView) signingPins(roots *PinRoots) (verify.Pins, error) {
+	a := r.pins.ask(roots, func() (verify.Pins, error) { return roots.Resolve(r) })
+
+	return a.value, a.err
+}
+
+// subject names the release as the walk's findings do.
+func (r *ReleaseView) subject() string { return r.at.Repo + "@" + r.at.Tag }
+
+// FileReader is the one forge read the commit-file view makes: a file
+// at a ref. found=false is the forge's 404 — an answer.
+type FileReader interface {
+	FileAt(owner, repo, path, ref string) (content []byte, found bool, err error)
+}
+
+// asRead is a file read's answer as one value.
+func asRead(content []byte, found bool, err error) (fileRead, error) {
+	return fileRead{content: content, found: found}, err
+}
+
+// CommitFiles reads each file at a commit once per run: a file at a
+// commit id cannot change, so its first answer is every later one.
+type CommitFiles struct {
+	forge FileReader
+	files answers[commitFile, fileRead]
+}
+
+type commitFile struct {
+	owner, repo, path, sha string
+}
+
+// NewCommitFiles builds the run's view of files at commits.
+func NewCommitFiles(forge FileReader) *CommitFiles {
+	return &CommitFiles{forge: forge, files: answers[commitFile, fileRead]{}}
+}
+
+// FileAt is a file at a full commit id. Any other ref is refused
+// unread: a branch or a tag can move, and an answer remembered for one
+// would outlive its truth.
+//
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (c *CommitFiles) FileAt(owner, repo, path, sha string) ([]byte, bool, error) {
+	if !commitRE.MatchString(sha) {
+		return nil, false, fmt.Errorf("%s/%s/%s at %q: the ref is not a full commit id", owner, repo, path, sha)
+	}
+
+	a := c.files.ask(commitFile{owner: owner, repo: repo, path: path, sha: sha}, func() (fileRead, error) {
+		return asRead(c.forge.FileAt(owner, repo, path, sha))
+	})
+
+	return a.value.content, a.value.found, a.err
 }
 
 // classBundle is one class bundle asset as the forge answered for it:
@@ -46,28 +168,20 @@ type classBundle struct {
 	err  error
 }
 
-// readClassBundles downloads each named bundle asset once and answers
-// in the order named. Two classes may name one asset; it is still one
-// download, and each naming is answered.
-func readClassBundles(f AssetReader, owner, repo, tag string, names []string) []classBundle {
-	read := make(map[string]classBundle, len(names))
+// classBundles reads each named bundle asset and answers in the order
+// named. Two classes may name one asset; each naming is answered.
+func (r *ReleaseView) classBundles(names []string) []classBundle {
 	out := make([]classBundle, 0, len(names))
 
 	for _, name := range names {
-		b, ok := read[name]
-		if !ok {
-			b.name = name
-			b.raw, b.err = f.Asset(owner, repo, tag, name)
-			read[name] = b
-		}
-
-		out = append(out, b)
+		raw, err := r.Asset(name)
+		out = append(out, classBundle{name: name, raw: raw, err: err})
 	}
 
 	return out
 }
 
-// forgeStore adapts the walk's forge to the verify engine's Store:
+// forgeStore adapts a forge to the verify engine's Store:
 // the same attestation read serves both, which is what lets a
 // captured snapshot replay the deep walk byte-identically.
 type forgeStore struct {

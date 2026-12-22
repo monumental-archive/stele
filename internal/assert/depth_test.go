@@ -117,7 +117,7 @@ func runDeepWalkPolicy(t *testing.T, f *fakeForge, deep *fakeDeep, pol *assert.P
 		t.Fatal(err)
 	}
 
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
 	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 		report.NewJournal(), nil, full, func(string, ...any) {})
@@ -346,7 +346,7 @@ func TestDepthFullBounds(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		src := assert.Sources{assert.WorkflowSource{Forge: f, Policy: pol.Evidence}}
+		src := assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}}
 
 		rep, rerr := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 			report.NewJournal(), nil, full,
@@ -430,7 +430,7 @@ func TestDepthClassDemand(t *testing.T) {
 		t.Fatal(ferr)
 	}
 
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
 	rep, rerr := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 		report.NewJournal(), nil, full,
@@ -491,7 +491,7 @@ func runDeepDemand(t *testing.T, f *fakeForge, deep *fakeDeep, pol *assert.Polic
 	t.Helper()
 
 	return runDeepDemandSource(t, f, deep, pol,
-		assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}, declared...)
+		assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}, declared...)
 }
 
 // runDeepSource walks one release at full depth through the given
@@ -680,7 +680,7 @@ func TestDepthSelfAttesting(t *testing.T) {
 		}
 
 		pol := loadTestPolicy(t)
-		src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+		src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
 		rep, rerr := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 			report.NewJournal(), nil, full,
@@ -722,7 +722,7 @@ func TestDepthSelfAttesting(t *testing.T) {
 
 		pol := loadTestPolicy(t)
 		pol.Evidence.Publish = nil
-		src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+		src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
 		rep, rerr := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 			report.NewJournal(), nil, full,

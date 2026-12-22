@@ -23,13 +23,13 @@ type scriptedContract struct {
 	err error
 }
 
-func (s scriptedContract) Contract(string, string, string) (*assert.Contract, bool, error) {
+func (s scriptedContract) Contract(*assert.ReleaseView) (*assert.Contract, bool, error) {
 	return s.c, s.c != nil, s.err
 }
 
-// manifestContract is the walk's own contract source over a forge.
-func manifestContract(f *fakeForge, pol *assert.Policy) assert.Sources {
-	return assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+// manifestContract is the walk's own contract source.
+func manifestContract(pol *assert.Policy) assert.Sources {
+	return assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 }
 
 // deriveOne runs the derivation over deepForge's release, collecting
@@ -41,7 +41,7 @@ func deriveOne(
 
 	var logs []string
 
-	in, err := loadTestPolicy(t).Evidence.DeriveRelease(f, src, testOrg, "widget", "v1.0.0",
+	in, err := loadTestPolicy(t).Evidence.DeriveRelease(viewOf(f, "widget"), src,
 		func(format string, _ ...any) { logs = append(logs, format) })
 
 	return in, logs, err
@@ -71,7 +71,7 @@ func TestDeriveReleaseIsTheWalksReading(t *testing.T) {
 		t.Fatalf("the walk re-verified %d releases, want 1", len(deep.releasePins))
 	}
 
-	in, _, err := deriveOne(t, deepForge(), manifestContract(deepForge(), loadTestPolicy(t)))
+	in, _, err := deriveOne(t, deepForge(), manifestContract(loadTestPolicy(t)))
 	if err != nil {
 		t.Fatalf("DeriveRelease = %v", err)
 	}
@@ -92,9 +92,25 @@ func TestDeriveReleaseIsTheWalksReading(t *testing.T) {
 
 	roots.Publish = loadTestPolicy(t).Evidence.Publish
 
-	pins, err := roots.Resolve(deepForge(), testOrg, "widget", "v1.0.0")
+	pins, err := roots.Resolve(viewOf(deepForge(), "widget"))
 	if err != nil || pins != deep.releasePins[0] {
 		t.Errorf("pins = %+v, %v; the walk verified %+v", pins, err, deep.releasePins[0])
+	}
+}
+
+// TestDeriveReleaseListsAssetsOnce: the contract and the derivation
+// need the same listing, and the forge gives it once.
+func TestDeriveReleaseListsAssetsOnce(t *testing.T) {
+	t.Parallel()
+
+	f := deepForge()
+
+	if _, _, err := deriveOne(t, f, manifestContract(loadTestPolicy(t))); err != nil {
+		t.Fatalf("DeriveRelease = %v", err)
+	}
+
+	if got := reads(f.listReads, "widget@v1.0.0"); got != 1 {
+		t.Errorf("the asset listing: read %d times, want once", got)
 	}
 }
 
@@ -106,7 +122,7 @@ func TestDeriveRelease(t *testing.T) {
 
 		f := deepForge()
 
-		in, logs, err := deriveOne(t, f, manifestContract(f, loadTestPolicy(t)))
+		in, logs, err := deriveOne(t, f, manifestContract(loadTestPolicy(t)))
 		if err != nil {
 			t.Fatalf("DeriveRelease = %v", err)
 		}
@@ -131,7 +147,7 @@ func TestDeriveRelease(t *testing.T) {
 		f.assets["widget@v1.0.0"] = slices.DeleteFunc(slices.Clone(f.assets["widget@v1.0.0"]),
 			func(a string) bool { return a == "attestations-image.intoto.jsonl" })
 
-		in, logs, err := deriveOne(t, f, manifestContract(f, loadTestPolicy(t)))
+		in, logs, err := deriveOne(t, f, manifestContract(loadTestPolicy(t)))
 		if err != nil || len(in.Subjects) != 1 {
 			t.Fatalf("DeriveRelease = %v, %v", in, err)
 		}
@@ -174,7 +190,7 @@ func TestDeriveRelease(t *testing.T) {
 			shape: func(f *fakeForge) assert.ContractSource {
 				f.assets["widget@v1.0.0"] = []string{"checksums.txt"}
 
-				return manifestContract(f, loadTestPolicy(t))
+				return manifestContract(loadTestPolicy(t))
 			},
 			want: "no evidence contract speaks for acme/widget@v1.0.0",
 		},
@@ -192,7 +208,7 @@ func TestDeriveRelease(t *testing.T) {
 			shape: func(f *fakeForge) assert.ContractSource {
 				f.assetErr = map[string]error{"widget@v1.0.0/checksums.txt": errors.New("checksums torn")}
 
-				return manifestContract(f, loadTestPolicy(t))
+				return manifestContract(loadTestPolicy(t))
 			},
 			want: "the checksum manifest is unreadable",
 		},
@@ -201,7 +217,7 @@ func TestDeriveRelease(t *testing.T) {
 			shape: func(f *fakeForge) assert.ContractSource {
 				f.assetBytes["widget@v1.0.0"]["checksums.txt"] = strings.Repeat("9", 64) + "  widget-v1.0.0.tar.gz\n"
 
-				return manifestContract(f, loadTestPolicy(t))
+				return manifestContract(loadTestPolicy(t))
 			},
 			want: "the evidence manifest pins " + subjectDigest,
 		},
@@ -212,7 +228,7 @@ func TestDeriveRelease(t *testing.T) {
 					"widget@v1.0.0/attestations-image.intoto.jsonl": errors.New("bundle torn"),
 				}
 
-				return manifestContract(f, loadTestPolicy(t))
+				return manifestContract(loadTestPolicy(t))
 			},
 			want: "attestations-image.intoto.jsonl is unreadable: bundle torn",
 		},
@@ -221,7 +237,7 @@ func TestDeriveRelease(t *testing.T) {
 			shape: func(f *fakeForge) assert.ContractSource {
 				f.assetBytes["widget@v1.0.0"]["attestations-image.intoto.jsonl"] = bundleJSONL(provenance.PredicateType)
 
-				return manifestContract(f, loadTestPolicy(t))
+				return manifestContract(loadTestPolicy(t))
 			},
 			want: "provenance attests subject(s) neither checksums.txt nor the evidence manifest names: app",
 		},
@@ -230,7 +246,7 @@ func TestDeriveRelease(t *testing.T) {
 			shape: func(f *fakeForge) assert.ContractSource {
 				f.assetBytes["widget@v1.0.0"]["checksums.txt"] = strings.Repeat("d", 64) + "  app.spdx.json\n"
 
-				return manifestContract(f, loadTestPolicy(t))
+				return manifestContract(loadTestPolicy(t))
 			},
 			want: "the release names no artifact subjects",
 		},
@@ -284,7 +300,7 @@ func TestNewPinRoots(t *testing.T) {
 
 		roots.Publish = loadTestPolicy(t).Evidence.Publish
 
-		pins, rerr := roots.Resolve(deepForge(), testOrg, "widget", "v1.0.0")
+		pins, rerr := roots.Resolve(viewOf(deepForge(), "widget"))
 		if rerr != nil || pins != (verify.Pins{Machinery: machineryPin40, Signer: signerPin40}) {
 			t.Fatalf("Resolve = %+v, %v; want the pins the declared stub names", pins, rerr)
 		}
@@ -301,7 +317,7 @@ func TestNewPinRoots(t *testing.T) {
 			t.Fatalf("roots = %+v, %v", roots, err)
 		}
 
-		pins, err := roots.Resolve(f, testOrg, "widget", "v1.0.0")
+		pins, err := roots.Resolve(viewOf(f, "widget"))
 		if err != nil || pins != (verify.Pins{Signer: tagSHA40, Machinery: tagSHA40}) {
 			t.Fatalf("Resolve = %+v, %v; want both pins at the tag's commit", pins, err)
 		}

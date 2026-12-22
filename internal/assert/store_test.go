@@ -235,7 +235,7 @@ func runStoreWalk(
 		t.Fatal(err)
 	}
 
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
 	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, att,
 		report.NewJournal(), pinFiles, nil, func(string, ...any) {})
@@ -657,7 +657,7 @@ func TestAPassingPinIsStillRecorded(t *testing.T) {
 	}
 
 	f := completeRelease()
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 	j := report.NewJournal(report.Declared(ref, "base-image-approval:pgrx-bases", "debt.toml"))
 
 	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{}, j,
@@ -697,7 +697,7 @@ func TestProvenanceScopeRefusesAnUnparsablePattern(t *testing.T) {
 	pol.Evidence.BaseImages.Scopes[0].PinPattern = &bad
 
 	f := provenanceForge()
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
 	_, err = assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 		report.NewJournal(), nil, nil, func(string, ...any) {})
@@ -830,7 +830,7 @@ func TestSharedSignerScopeRefusesAnUnparsableRule(t *testing.T) {
 	pol.Evidence.BaseImages.Scopes[0].Refs[0].Tag = &bad
 
 	f := provenanceForge()
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
 	_, err = assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 		report.NewJournal(), nil, nil, func(string, ...any) {})
