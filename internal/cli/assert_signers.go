@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -80,7 +79,8 @@ func (s *startAtFlag) Set(v string) error {
 // signerArgs is everything the target reads, parsed in one place.
 type signerArgs struct {
 	jsonOut             bool
-	policyPath, cpPath  string
+	policy              policyFlag
+	cpPath              string
 	org, repo, debtPath string
 	budget              time.Duration
 	startAt             startAtFlag
@@ -93,7 +93,7 @@ func assertSignerCertificates(args []string, stdout, stderr io.Writer) int {
 
 	flags := flag.NewFlagSet("stele assert signer-certificates", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&a.policyPath, "policy", "", "path to the committed assert policy (required)")
+	a.policy.register(flags, " (required)")
 	flags.StringVar(&a.cpPath, "checkpoint", "",
 		"the checkpoint file this run resumes from and rewrites after every done chunk (required)")
 	flags.Var(&a.startAt, "start-at",
@@ -141,7 +141,7 @@ func assertSignerCertificates(args []string, stdout, stderr io.Writer) int {
 // when nothing is.
 func (a *signerArgs) refusal(extra int) string {
 	switch {
-	case a.policyPath == "":
+	case a.policy.path == "":
 		return "--policy is required"
 	case a.cpPath == "":
 		return "--checkpoint is required: where the judged prefix is kept is the caller's to say"
@@ -163,16 +163,12 @@ func (a *signerArgs) refusal(extra int) string {
 // load reads the policy and the checkpoint, and refuses every way the
 // two disagree with what this run was asked to do.
 func (a *signerArgs) load() (*assert.Policy, *ctlog.Checkpoint, string) {
-	pf, err := os.Open(a.policyPath)
+	doc, err := a.policy.load()
 	if err != nil {
 		return nil, nil, err.Error()
 	}
-	defer pf.Close() //nolint:errcheck // read-only close
 
-	pol, err := assert.LoadPolicy(pf)
-	if err != nil {
-		return nil, nil, err.Error()
-	}
+	pol := doc.Assert()
 
 	if pol.SignerCertificates == nil {
 		return nil, nil, "the policy declares no signerCertificates section"

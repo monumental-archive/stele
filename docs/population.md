@@ -1,17 +1,17 @@
 # The population document
 
-`stele derive population` prints the population every `assert`
-target enumerates (stele#388). The population is the assert policy's
-`population` section, or the default predicate where none is declared
-([assert-policy-schema.md](assert-policy-schema.md#population)). The
-reconciliation against the forge's listing happens once, in
-`internal/population`, and this document is read off the set that
-reconciliation returns. A caller that needs the population takes it
-from here and keeps no second reading of the roster's rules.
+`stele derive population` prints the population every `assert` target
+enumerates (stele#388). The population is the policy's `population`
+section, or the default predicate where none is declared
+([policy-schema.md](policy-schema.md#population)). The reconciliation
+against the forge's listing happens once, in `internal/population`, and
+this document is read off the set that reconciliation returns. A caller
+that needs the population takes it from here and keeps no second reading
+of the roster's rules.
 
 ```sh
-stele derive population --policy assert-policy.json --org example-org
-stele derive population --policy assert-policy.json \
+stele derive population --policy policy.json --org example-org
+stele derive population --policy policy.json \
   --repo example-org/widget --tracks "build source"
 ```
 
@@ -19,7 +19,7 @@ stele derive population --policy assert-policy.json \
 
 ```json
 {
-  "schema": 9,
+  "schema": 10,
   "owner": "example-org",
   "declared": true,
   "members": [

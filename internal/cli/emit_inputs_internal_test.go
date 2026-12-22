@@ -44,7 +44,7 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 		`"{owner}/{repo}/.github/workflows/sign.yml"`, 1)
 
 	writeTree(t, dir, map[string]string{
-		"canon/slsa/verify-policy.json":                         testPolicy,
+		"canon/slsa/policy.json":                                testPolicy,
 		"canon/slsa/role-policy.json":                           role,
 		"outside.json":                                          testPolicy,
 		"workflows/publish.yml":                                 signerCall(relSignerWF + "@" + signerCommit),
@@ -62,7 +62,7 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 	return &vsaInputsWorld{
 		root: px.root, subjects: subjects,
 		tree:      filepath.Join(dir, "canon"),
-		policy:    filepath.Join(dir, "canon", "slsa", "verify-policy.json"),
+		policy:    filepath.Join(dir, "canon", "slsa", "policy.json"),
 		workflows: filepath.Join(dir, "workflows"),
 		twoPins:   filepath.Join(dir, "two"),
 		roleTree:  filepath.Join(dir, "canon", "slsa", "role-policy.json"),
@@ -115,7 +115,7 @@ func TestEmitVSAResolvedInputs(t *testing.T) {
 
 	for _, want := range []string{
 		`"verificationResult":"PASSED"`,
-		"https://github.com/acme/canon/blob/" + policyCommit + "/slsa/verify-policy.json",
+		"https://github.com/acme/canon/blob/" + policyCommit + "/slsa/policy.json",
 		"emit: policy ref " + policyCommit + " is commit " + policyCommit,
 		"emit: 1 SBOM asset(s) read from the release",
 		"emit: planned inventories: 1",

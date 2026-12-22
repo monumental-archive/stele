@@ -1,6 +1,6 @@
 // `emit decision`: the release decision a commit point signs
 // (stele#399). Its own flag surface, like `emit manifest`: it reads
-// the verify policy only for trust.decision and needs no trusted
+// the policy only for trust.decision and needs no trusted
 // root, repository or pins — it judges proof results the
 // orchestration hands it and hashes the documents they covered.
 
@@ -23,7 +23,7 @@ const emitDecision = "decision"
 
 // decisionArgs is everything `emit decision` reads.
 type decisionArgs struct {
-	policyPath   string
+	policy       policyFlag
 	in           emit.DecisionInputs
 	predicateOut string
 	subjectsOut  string
@@ -85,8 +85,7 @@ func parseDecisionArgs(args []string, stderr io.Writer) (*decisionArgs, int) {
 
 	fs := flag.NewFlagSet("stele emit decision", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&da.policyPath, "policy", "",
-		"the verify policy (required); its trust.decision names the predicate type and the conclusion")
+	da.policy.register(fs, " (required); its trust.decision names the predicate type and the conclusion")
 	fs.StringVar(&da.in.Tag, "tag", "", "the release tag the decision opens (this, or --stream)")
 	fs.BoolVar(&da.in.Stream, "stream", false, "the decision is for a stream: a publish with no tag")
 	fs.StringVar(&da.in.Classes, "classes", "", "the evidence classes being published, as recorded (required)")
@@ -122,7 +121,7 @@ func parseDecisionArgs(args []string, stderr io.Writer) (*decisionArgs, int) {
 // load requires the flags and reads the policy.
 func (da *decisionArgs) load() error {
 	switch {
-	case da.policyPath == "":
+	case da.policy.path == "":
 		return errors.New("--policy is required")
 	case da.in.Covered == "":
 		return errors.New("--covered is required")
@@ -130,15 +129,14 @@ func (da *decisionArgs) load() error {
 		return errors.New("--predicate-out and --subjects-out are both required — the signer reads the two together")
 	}
 
-	pf, err := os.Open(da.policyPath)
+	doc, err := da.policy.load()
 	if err != nil {
-		return fmt.Errorf("policy: %w", err)
+		return err
 	}
-	defer pf.Close() //nolint:errcheck // read-only close
 
-	da.p, err = policy.Load(pf)
+	da.p = doc.Verify()
 
-	return err
+	return nil
 }
 
 // runEmitDecision assembles the decision and writes both files, or

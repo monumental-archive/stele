@@ -135,8 +135,7 @@ git (--org|--repo --policy [--debt])`},
 chain verifies end to end over every protected
 branch, or the repository is a declared exception —
 over the history it fetches with git, no checkout and
-no source (--org|--repo --policy --verify-policy
-[--debt])`},
+no source (--org|--repo --policy [--debt])`},
 			{name: targetPlans, run: assertPlans, about: `pre-publish: the build legs' inventory plans against
 the planned obligations the post-publish walk reads,
 and the judged plan set emitted for the derivation
@@ -301,18 +300,14 @@ func predicateMatches(payload []byte, predicateType string) error {
 }
 
 // depthRefusal is the usage refusal a depth request earns, "" when it
-// earns none. Asking for full depth without the trust authority is
-// refused, never a shallower walk that looks like the deep one. And
-// full depth resolves each release's pins through git (stele#384),
-// while a forge snapshot holds no git objects: a replay would fetch
-// them live, and a capture would claim a run it did not record — so
-// both refuse, naming what to run instead.
-func depthRefusal(depth, verifyPolicyPath, snapshotDir, captureDir string) string {
+// earns none. Full depth resolves each release's pins through git
+// (stele#384), while a forge snapshot holds no git objects: a replay
+// would fetch them live, and a capture would claim a run it did not
+// record — so both refuse, naming what to run instead.
+func depthRefusal(depth, snapshotDir, captureDir string) string {
 	switch {
 	case depth != depthPresence && depth != depthFull:
 		return fmt.Sprintf("--depth %q is not a depth (presence, full)", depth)
-	case depth == depthFull && verifyPolicyPath == "":
-		return "--verify-policy is required with --depth full: it names the trust identities"
 	case depth == depthFull && snapshotDir != "":
 		return "--snapshot cannot replay --depth full: the release pins are read through git, and a" +
 			" snapshot holds no git objects — run --depth full against the live forge, or replay at presence depth"
@@ -330,13 +325,13 @@ func depthRefusal(depth, verifyPolicyPath, snapshotDir, captureDir string) strin
 // declared exceptions.
 func assertEvidence(args []string, stdout, stderr io.Writer) int {
 	var (
-		jsonOut                   bool
-		org, policyPath, debtPath string
-		repo                      string
-		root                      rootFlags
-		pins                      basePins
-		depth, verifyPolicyPath   string
-		snapshotDir, captureDir   string
+		jsonOut                 bool
+		org, repo, debtPath     string
+		policyAt                policyFlag
+		root                    rootFlags
+		pins                    basePins
+		depth                   string
+		snapshotDir, captureDir string
 	)
 
 	flags := flag.NewFlagSet("stele assert evidence", flag.ContinueOnError)
@@ -344,7 +339,7 @@ func assertEvidence(args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&org, "org", "", "organisation whose releases are walked (this or --repo)")
 	flags.StringVar(&repo, "repo", "",
 		"owner/name whose releases are walked — the single-repository population (this or --org)")
-	flags.StringVar(&policyPath, "policy", "", "path to the committed assert policy (required)")
+	policyAt.register(flags, " (required)")
 	debtFlag(flags, &debtPath)
 	root.register(flags)
 	flags.Var(&pins, "base-pins",
@@ -352,8 +347,6 @@ func assertEvidence(args []string, stdout, stderr io.Writer) int {
 			" (each scope defaults to its own baseImages.scopes[].pinFile)")
 	flags.StringVar(&depth, "depth", depthPresence,
 		"presence (default) or full — full re-verifies every covered release through the verify engine (#4)")
-	flags.StringVar(&verifyPolicyPath, "verify-policy", "",
-		"path to the committed verify policy (required with --depth full: it names the trust identities)")
 	flags.StringVar(&snapshotDir, "snapshot", "", "replay a captured snapshot directory instead of the live API")
 	flags.StringVar(&captureDir, "capture", "", "record every live answer into this directory while walking")
 	flags.BoolVar(&jsonOut, "json", false,
@@ -378,24 +371,25 @@ func assertEvidence(args []string, stdout, stderr io.Writer) int {
 		return usageFail("--org and --repo are exclusive: one population, named once")
 	case repo != "" && !strings.Contains(repo, "/"):
 		return usageFail("--repo must be owner/name")
-	case policyPath == "":
+	case policyAt.path == "":
 		return usageFail("--policy is required")
 	case snapshotDir != "" && captureDir != "":
 		return usageFail("--snapshot and --capture are exclusive: replay reads, capture writes")
 	}
 
 	// Depth is validated before anything is opened.
-	if refusal := depthRefusal(depth, verifyPolicyPath, snapshotDir, captureDir); refusal != "" {
+	if refusal := depthRefusal(depth, snapshotDir, captureDir); refusal != "" {
 		return usageFail(refusal)
 	}
 
-	pf, err := os.Open(policyPath) //nolint:gosec // the policy path is operator-supplied by design
+	doc, err := policyAt.load()
 	if err != nil {
 		return usageFail(err.Error())
 	}
-	defer pf.Close() //nolint:errcheck // read-only close
 
-	pol, err := assert.LoadPolicy(pf)
+	pol := doc.Assert()
+
+	ev, err := pol.EvidenceSection()
 	if err != nil {
 		return usageFail(err.Error())
 	}
@@ -412,7 +406,7 @@ func assertEvidence(args []string, stdout, stderr io.Writer) int {
 		forge = gh.Capture{Live: forge, Dir: captureDir}
 	}
 
-	src := contractSources(pol.Evidence)
+	src := contractSources(ev)
 
 	// One run, one root of trust: both halves that verify are handed
 	// the same document, resolved once. Re-resolving per half could
@@ -432,8 +426,8 @@ func assertEvidence(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// The full-depth leg (#4): the walk hands every covered release to
-	// the verify engine, so it needs the trust authority (the verify
-	// policy) and the cryptographic boundary.
+	// the verify engine, so it needs the trust identities and the
+	// cryptographic boundary.
 	var full *assert.FullDepth
 
 	out := &latch{w: stdout}
@@ -442,9 +436,9 @@ func assertEvidence(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if depth == depthFull {
-		owesSource := pol.Evidence.SourceVerdictFromVersion != nil
+		owesSource := ev.SourceVerdictFromVersion != nil
 
-		fd, closeAll, derr := openFullDepth(verifyPolicyPath, rootJSON, owesSource, out.logf)
+		fd, closeAll, derr := openFullDepth(doc.Verify(), rootJSON, owesSource, out.logf)
 		if derr != nil {
 			return usageFail(derr.Error())
 		}
@@ -485,13 +479,14 @@ func assertEvidence(args []string, stdout, stderr io.Writer) int {
 // about what a release owes.
 func assertPlans(args []string, stdout, stderr io.Writer) int {
 	var (
-		jsonOut                                        bool
-		policyPath, classes, machin, debtPath, setPath string
+		jsonOut                            bool
+		policyAt                           policyFlag
+		classes, machin, debtPath, setPath string
 	)
 
 	flags := flag.NewFlagSet("stele assert plans", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&policyPath, "policy", "", "path to the committed assert policy (required)")
+	policyAt.register(flags, " (required)")
 	flags.StringVar(&classes, "classes", "",
 		"comma-separated evidence classes this release declares (required)")
 	debtFlag(flags, &debtPath)
@@ -515,7 +510,7 @@ func assertPlans(args []string, stdout, stderr io.Writer) int {
 	}
 
 	switch {
-	case policyPath == "":
+	case policyAt.path == "":
 		return usageFail("--policy is required")
 	case strings.Trim(classes, ",") == "":
 		return usageFail("--classes is required — a judgment over no classes judges nothing")
@@ -523,15 +518,15 @@ func assertPlans(args []string, stdout, stderr io.Writer) int {
 		return usageFail("--machinery-version is required — the owedFrom epochs need it")
 	}
 
-	pf, err := os.Open(policyPath) //nolint:gosec // the policy path is operator-supplied by design
+	doc, err := policyAt.load()
 	if err != nil {
 		return usageFail(err.Error())
 	}
-	defer pf.Close() //nolint:errcheck // read-only close
 
-	pol, err := assert.LoadPolicy(pf)
-	if err != nil {
-		return usageFail(err.Error())
+	pol := doc.Assert()
+
+	if _, serr := pol.EvidenceSection(); serr != nil {
+		return usageFail(serr.Error())
 	}
 
 	// The plan paths are operator-supplied; a path that will not read
@@ -1007,8 +1002,9 @@ func findingLine(f *report.Finding) string {
 func assertBlastRadius(args []string, stdout, stderr io.Writer) int {
 	var (
 		jsonOut                 bool
-		org, policyPath, vexDir string
-		repo, debtPath          string
+		policyAt                policyFlag
+		org, repo               string
+		vexDir, debtPath        string
 		snapshotDir, captureDir string
 	)
 
@@ -1017,7 +1013,7 @@ func assertBlastRadius(args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&org, "org", "", "organisation whose SBOMs are scanned (this or --repo)")
 	flags.StringVar(&repo, "repo", "",
 		"owner/name whose SBOMs are scanned — the single-repository population (this or --org)")
-	flags.StringVar(&policyPath, "policy", "", "path to the committed assert policy (required)")
+	policyAt.register(flags, " (required)")
 	flags.StringVar(&vexDir, "vex", "", "directory of committed *.openvex.json decisions (required)")
 	debtFlag(flags, &debtPath)
 	flags.StringVar(&snapshotDir, "snapshot", "", "replay a captured snapshot directory instead of the live API")
@@ -1044,7 +1040,7 @@ func assertBlastRadius(args []string, stdout, stderr io.Writer) int {
 		return usageFail("--org and --repo are exclusive: one population, named once")
 	case repo != "" && !strings.Contains(repo, "/"):
 		return usageFail("--repo must be owner/name")
-	case policyPath == "":
+	case policyAt.path == "":
 		return usageFail("--policy is required")
 	case vexDir == "":
 		return usageFail("--vex is required")
@@ -1052,16 +1048,12 @@ func assertBlastRadius(args []string, stdout, stderr io.Writer) int {
 		return usageFail("--snapshot and --capture are exclusive: replay reads, capture writes")
 	}
 
-	pf, err := os.Open(policyPath) //nolint:gosec // the policy path is operator-supplied by design
+	doc, err := policyAt.load()
 	if err != nil {
 		return usageFail(err.Error())
 	}
-	defer pf.Close() //nolint:errcheck // read-only close
 
-	pol, err := assert.LoadPolicy(pf)
-	if err != nil {
-		return usageFail(err.Error())
-	}
+	pol := doc.Assert()
 
 	decisions, code := loadVEX(vexDir, stderr)
 	if code != exitOK {
@@ -1166,10 +1158,10 @@ func readVEXDir(dir string) (*vexjoin.Decisions, error) {
 // verifier bound to the trust boundary, the walk sealed out.
 func assertTags(args []string, stdout, stderr io.Writer) int {
 	var (
-		jsonOut               bool
-		org, repo, policyPath string
-		debtPath              string
-		root                  rootFlags
+		jsonOut             bool
+		policyAt            policyFlag
+		org, repo, debtPath string
+		root                rootFlags
 	)
 
 	flags := flag.NewFlagSet("stele assert tags", flag.ContinueOnError)
@@ -1177,7 +1169,7 @@ func assertTags(args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&org, "org", "", "organisation whose tags are audited (this or --repo)")
 	flags.StringVar(&repo, "repo", "",
 		"owner/name whose tags are audited — the single-repository population (this or --org)")
-	flags.StringVar(&policyPath, "policy", "", "path to the committed assert policy (required)")
+	policyAt.register(flags, " (required)")
 	debtFlag(flags, &debtPath)
 	root.register(flags)
 	flags.BoolVar(&jsonOut, "json", false,
@@ -1202,20 +1194,16 @@ func assertTags(args []string, stdout, stderr io.Writer) int {
 		return usageFail("--org and --repo are exclusive: one population, named once")
 	case repo != "" && !strings.Contains(repo, "/"):
 		return usageFail("--repo must be owner/name")
-	case policyPath == "":
+	case policyAt.path == "":
 		return usageFail("--policy is required")
 	}
 
-	pf, err := os.Open(policyPath) //nolint:gosec // the policy path is operator-supplied by design
+	doc, err := policyAt.load()
 	if err != nil {
 		return usageFail(err.Error())
 	}
-	defer pf.Close() //nolint:errcheck // read-only close
 
-	pol, err := assert.LoadPolicy(pf)
-	if err != nil {
-		return usageFail(err.Error())
-	}
+	pol := doc.Assert()
 
 	if pol.Tags == nil {
 		return usageFail("the policy declares no tags section")
@@ -1272,17 +1260,16 @@ func assertTags(args []string, stdout, stderr io.Writer) int {
 
 // assertChains runs the chain-coverage audit (stele#94): the last
 // evidence-audit bash's walk, over the history it fetches itself
-// (stele#384). The assert policy carries
-// the declared exceptions; the verify policy carries where the
-// ledger lives and which branches it covers — one declaration, read
-// here rather than restated.
+// (stele#384). The policy's chains section carries the declared
+// exceptions; its source section carries where the ledger lives and
+// which branches it covers — one declaration, read here rather than
+// restated.
 func assertChains(args []string, stdout, stderr io.Writer) int {
 	var (
-		jsonOut               bool
-		org, repo, policyPath string
-		verifyPolicyPath      string
-		debtPath              string
-		root                  rootFlags
+		jsonOut             bool
+		policyAt            policyFlag
+		org, repo, debtPath string
+		root                rootFlags
 	)
 
 	flags := flag.NewFlagSet("stele assert chains", flag.ContinueOnError)
@@ -1290,9 +1277,7 @@ func assertChains(args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&org, "org", "", "organisation whose chains are audited (this or --repo)")
 	flags.StringVar(&repo, "repo", "",
 		"owner/name whose chain is audited — the single-repository population (this or --org)")
-	flags.StringVar(&policyPath, "policy", "", "path to the committed assert policy (required)")
-	flags.StringVar(&verifyPolicyPath, "verify-policy", "",
-		"path to the committed verify policy (required: it names the ledger, the branches and the identities)")
+	policyAt.register(flags, " (required)")
 	debtFlag(flags, &debtPath)
 	root.register(flags)
 	flags.BoolVar(&jsonOut, "json", false,
@@ -1317,31 +1302,25 @@ func assertChains(args []string, stdout, stderr io.Writer) int {
 		return usageFail("--org and --repo are exclusive: one population, named once")
 	case repo != "" && !strings.Contains(repo, "/"):
 		return usageFail("--repo must be owner/name")
-	case policyPath == "":
+	case policyAt.path == "":
 		return usageFail("--policy is required")
-	case verifyPolicyPath == "":
-		return usageFail("--verify-policy is required")
 	}
 
-	pf, err := os.Open(policyPath) //nolint:gosec // the policy path is operator-supplied by design
-	if err != nil {
-		return usageFail(err.Error())
-	}
-	defer pf.Close() //nolint:errcheck // read-only close
-
-	pol, err := assert.LoadPolicy(pf)
+	doc, err := policyAt.load()
 	if err != nil {
 		return usageFail(err.Error())
 	}
 
-	if pol.Chains == nil {
+	pol, vpol := doc.Assert(), doc.Verify()
+
+	switch {
+	case pol.Chains == nil:
 		return usageFail("the policy declares no chains section")
+	case vpol.Source == nil:
+		return usageFail("the policy declares no source section — the chain audit needs one")
 	}
 
-	vpol, notesRef, refs, verr := loadChainAuthority(verifyPolicyPath)
-	if verr != nil {
-		return usageFail(verr.Error())
-	}
+	notesRef, refs := *vpol.Source.NotesRef, protectedRefs(vpol.Source)
 
 	rootJSON, err := root.resolve()
 	if err != nil {
@@ -1397,33 +1376,15 @@ func assertChains(args []string, stdout, stderr io.Writer) int {
 	return emitReport(rep, jsonOut, stdout, stderr)
 }
 
-// loadChainAuthority loads the verify policy and derives what the
-// chain audit walks from its source section: the notes ref and one
-// fully qualified ref per protected branch.
-//
-//nolint:gocritic // unnamedResult: the policy, the notes ref, then the branch refs
-func loadChainAuthority(path string) (*policy.Policy, string, []string, error) {
-	vf, err := os.Open(path) //nolint:gosec // the policy path is operator-supplied by design
-	if err != nil {
-		return nil, "", nil, fmt.Errorf("verify policy: %w", err)
-	}
-	defer vf.Close() //nolint:errcheck // read-only close
-
-	vpol, err := policy.Load(vf)
-	if err != nil {
-		return nil, "", nil, err
-	}
-
-	if vpol.Source == nil {
-		return nil, "", nil, errors.New("the verify policy declares no source section — the chain audit needs one")
-	}
-
-	refs := make([]string, 0, len(vpol.Source.ProtectedBranches))
-	for _, b := range vpol.Source.ProtectedBranches {
+// protectedRefs is one fully qualified ref per protected branch: the
+// histories every reader of the source section fetches.
+func protectedRefs(src *policy.Source) []string {
+	refs := make([]string, 0, len(src.ProtectedBranches))
+	for _, b := range src.ProtectedBranches {
 		refs = append(refs, "refs/heads/"+*b.Name)
 	}
 
-	return vpol, *vpol.Source.NotesRef, refs, nil
+	return refs
 }
 
 // chainWalker binds the audit's verification seam to the real chain

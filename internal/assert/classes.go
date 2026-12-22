@@ -156,7 +156,12 @@ func (p *Policy) DeclareClasses(requested []string, given map[string]string) (*C
 		return nil, ErrNoClasses
 	}
 
-	classes := p.Evidence.Classes
+	ev, err := p.EvidenceSection()
+	if err != nil {
+		return nil, fmt.Errorf("assert: %w", err)
+	}
+
+	classes := ev.Classes
 
 	for _, name := range requested {
 		cp, declared := classes[name]

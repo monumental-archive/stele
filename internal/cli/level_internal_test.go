@@ -264,9 +264,11 @@ func TestLevelOrgDeclaredPopulation(t *testing.T) {
 	swapLevelSeams(t, &levelForge{repos: []string{"widget", "signer"}}, nil)
 
 	dir := t.TempDir()
-	path := filepath.Join(dir, "assert-policy.json")
+	path := filepath.Join(dir, "policy.json")
 	policy := `{
-	  "schema": 9,
+	  "schema": 10,
+	  "issuer": "https://token.example.com",
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "population": {"repositories": [
 	    {"repo": "widget"},
 	    {"repo": "signer", "tracks": ["source"], "reason": "publishes no releases"}
@@ -336,7 +338,7 @@ func TestLevelPolicyRefusals(t *testing.T) {
 			// Attributed to the verb that ran — the loader is shared with
 			// `derive vex-subjects`, and it once lent that verb's name to
 			// this report (stele#260).
-			doc: "level: open absent.json",
+			doc: "level: reading the policy (--policy): open absent.json",
 		},
 		{
 			name: "a policy this schema cannot read is not a population",
@@ -344,7 +346,7 @@ func TestLevelPolicyRefusals(t *testing.T) {
 			want: exitBlind,
 			// The decode leg of the same guard: the loader owns the path,
 			// the caller owns the verb.
-			doc: "level: " + stale + ": assert: policy:",
+			doc: "level: " + stale + ": policy:",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -893,9 +895,11 @@ func TestLevelOrgNamesWhatItCouldNotLookAt(t *testing.T) {
 	swapLevelSeams(t, &levelForge{repos: []string{"widget"}}, nil)
 
 	dir := t.TempDir()
-	path := filepath.Join(dir, "assert-policy.json")
+	path := filepath.Join(dir, "policy.json")
 	policy := `{
-	  "schema": 9,
+	  "schema": 10,
+	  "issuer": "https://token.example.com",
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "population": {
 	    "coverage": {"visibility": ["public"]},
 	    "repositories": [

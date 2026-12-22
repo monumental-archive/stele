@@ -14,6 +14,7 @@ import (
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
 )
 
@@ -265,13 +266,13 @@ func TestAppendOverScaffolding(t *testing.T) {
 func leafPolicy(t *testing.T, rev string) *policy.Policy {
 	t.Helper()
 
-	p, err := policy.Load(strings.NewReader(strings.Replace(policyJSON, `"legacyLeaves": []`,
+	d, err := policyfile.Load([]byte(strings.Replace(policyJSON, `"legacyLeaves": []`,
 		`"legacyLeaves": [{"repository": "acme/widget", "revision": "`+rev+`", "reason": "a known fork"}]`, 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	return p
+	return d.Verify()
 }
 
 // TestAppendRefusals: every guard branch, each asserting three things:

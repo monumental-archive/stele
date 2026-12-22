@@ -65,7 +65,7 @@ func reproManifests(t *testing.T, released, rebuilt string) (string, string) { /
 func reproPolicy(t *testing.T) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "assert-policy.json")
+	path := filepath.Join(t.TempDir(), "policy.json")
 	if err := os.WriteFile(path, []byte(manifestPolicyJSON), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestVerifyReproPass(t *testing.T) {
 
 	code := Run([]string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
-		"--released", sub, "--rebuilt", reb, "--assert-policy", reproPolicy(t), "--json",
+		"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t), "--json",
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -156,7 +156,7 @@ func TestVerifyReproTakesTheReleasedManifestWhole(t *testing.T) {
 
 	code := Run([]string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.44.1",
-		"--released", sub, "--rebuilt", reb, "--assert-policy", reproPolicy(t), "--json",
+		"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t), "--json",
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d — the evidence documents were judged as artifacts\nstdout: %s\nstderr: %s",
@@ -206,14 +206,14 @@ func TestVerifyReproReadsTheManifestTyping(t *testing.T) {
 // skew into a differently-worded failure.
 func TestVerifyReproRefusesAManifestItCannotRead(t *testing.T) {
 	sub, reb := reproManifests(t,
-		`{"schema": 99, "classes": ["go-binary"], "storeVsa": true, "machineryVersion": "1.0.0"}`,
+		`{"schema": 109, "classes": ["go-binary"], "storeVsa": true, "machineryVersion": "1.0.0"}`,
 		digestA+"  a.tar.gz\n")
 
 	var stdout, stderr bytes.Buffer
 
 	code := Run([]string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
-		"--released", sub, "--rebuilt", reb, "--assert-policy", reproPolicy(t),
+		"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t),
 	}, &stdout, &stderr)
 	if code != exitUsage {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
@@ -232,7 +232,7 @@ func TestVerifyReproDivergenceFails(t *testing.T) {
 
 	code := Run([]string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
-		"--released", sub, "--rebuilt", reb, "--assert-policy", reproPolicy(t),
+		"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t),
 	}, &stdout, &stderr)
 	if code != exitRefused {
 		t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitRefused, stdout.String())
@@ -267,7 +267,7 @@ func TestVerifyReproEmptySubjectPopulationCannotJudge(t *testing.T) {
 
 			code := Run([]string{
 				"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
-				"--released", sub, "--rebuilt", reb, "--assert-policy", reproPolicy(t),
+				"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t),
 			}, &stdout, &stderr)
 			if code != exitBlind {
 				t.Fatalf("Run = %d, want %d — comparing nothing proves nothing\nstdout: %s",
@@ -287,37 +287,37 @@ func TestVerifyReproUsageRefusals(t *testing.T) {
 	}
 
 	rows := [][]string{
-		{"verify", "repro", "--tag", "v1", "--released", sub, "--rebuilt", reb, "--assert-policy", pol},
+		{"verify", "repro", "--tag", "v1", "--released", sub, "--rebuilt", reb, "--policy", pol},
 		{
 			"verify", "repro", "--repo", "solo", "--tag", "v1",
-			"--released", sub, "--rebuilt", reb, "--assert-policy", pol,
+			"--released", sub, "--rebuilt", reb, "--policy", pol,
 		},
-		{"verify", "repro", "--repo", "a/b", "--released", sub, "--rebuilt", reb, "--assert-policy", pol},
-		{"verify", "repro", "--repo", "a/b", "--tag", "v1", "--rebuilt", reb, "--assert-policy", pol},
-		{"verify", "repro", "--repo", "a/b", "--tag", "v1", "--released", sub, "--assert-policy", pol},
+		{"verify", "repro", "--repo", "a/b", "--released", sub, "--rebuilt", reb, "--policy", pol},
+		{"verify", "repro", "--repo", "a/b", "--tag", "v1", "--rebuilt", reb, "--policy", pol},
+		{"verify", "repro", "--repo", "a/b", "--tag", "v1", "--released", sub, "--policy", pol},
 		// An untyped manifest with no vocabulary to classify it: the
 		// population would have to be guessed, and guessing it is the
 		// defect this verb was rebuilt to remove.
 		{"verify", "repro", "--repo", "a/b", "--tag", "v1", "--released", sub, "--rebuilt", reb},
 		{
 			"verify", "repro", "--repo", "a/b", "--tag", "v1",
-			"--released", "/no/such", "--rebuilt", reb, "--assert-policy", pol,
+			"--released", "/no/such", "--rebuilt", reb, "--policy", pol,
 		},
 		{
 			"verify", "repro", "--repo", "a/b", "--tag", "v1",
-			"--released", sub, "--rebuilt", "/no/such", "--assert-policy", pol,
+			"--released", sub, "--rebuilt", "/no/such", "--policy", pol,
 		},
 		{
 			"verify", "repro", "--repo", "a/b", "--tag", "v1",
-			"--released", junk, "--rebuilt", reb, "--assert-policy", pol,
+			"--released", junk, "--rebuilt", reb, "--policy", pol,
 		},
 		{
 			"verify", "repro", "--repo", "a/b", "--tag", "v1",
-			"--released", sub, "--rebuilt", reb, "--assert-policy", "/no/such",
+			"--released", sub, "--rebuilt", reb, "--policy", "/no/such",
 		},
 		{
 			"verify", "repro", "--repo", "a/b", "--tag", "v1",
-			"--released", sub, "--rebuilt", reb, "--assert-policy", junk,
+			"--released", sub, "--rebuilt", reb, "--policy", junk,
 		},
 		{"verify", "repro", "--conjure"},
 	}
@@ -490,7 +490,7 @@ func TestVerifyReproStatesWhatItCovered(t *testing.T) {
 
 			args := []string{
 				"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
-				"--released", sub, "--rebuilt", reb, "--assert-policy", reproPolicy(t), "--json",
+				"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t), "--json",
 			}
 			if tt.class != "" {
 				args = append(args, "--class", tt.class)
@@ -766,7 +766,7 @@ func TestVerifyReproDeclaredTargetTheReleaseCannotPlace(t *testing.T) {
 
 			code := Run([]string{
 				"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
-				"--released", sub, "--rebuilt", reb, "--assert-policy", reproPolicy(t),
+				"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t),
 				"--targets", tt.targets, "--json",
 			}, &stdout, &stderr)
 			if code != exitBlind {

@@ -23,12 +23,12 @@ const (
 	signerPinB = "0123456789abcdef0123456789abcdef01234567"
 )
 
-// signerPolicy writes a verify policy naming signer as the provenance
+// signerPolicy writes a policy naming signer as the provenance
 // identity.
 func signerPolicy(t *testing.T, dir, signer string) string {
 	t.Helper()
 
-	path := filepath.Join(dir, "verify-policy.json")
+	path := filepath.Join(dir, "policy.json")
 	content := `{"schema": ` + strconv.Itoa(jsonx.Epoch) + `, "issuer": "https://token.example.com", ` +
 		`"trust": {"provenance": {"signerWorkflow": "` + signer + `"}}}`
 
@@ -187,13 +187,13 @@ func TestDeriveSignerDigest(t *testing.T) {
 			name:   "an unreadable policy",
 			args:   []string{"--policy", filepath.Join(dir, "absent.json"), "--workflows", one},
 			code:   exitRefused,
-			stderr: "derive signer-digest: open " + filepath.Join(dir, "absent.json"),
+			stderr: "derive signer-digest: reading the policy (--policy): open " + filepath.Join(dir, "absent.json"),
 		},
 		{
 			name:   "a policy the loader refuses",
 			args:   []string{"--policy", broken, "--workflows", one},
 			code:   exitRefused,
-			stderr: "derive signer-digest: policy: ",
+			stderr: ": policy: ",
 		},
 		{
 			name:   "an unreadable workflow file",

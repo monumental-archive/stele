@@ -35,7 +35,8 @@ import (
 func assertPermissions(args []string, stdout, stderr io.Writer) int {
 	var (
 		jsonOut                 bool
-		policyPath, treeDir     string
+		policyAt                policyFlag
+		treeDir                 string
 		callersDir, org, repo   string
 		debtPath                string
 		snapshotDir, captureDir string
@@ -43,7 +44,7 @@ func assertPermissions(args []string, stdout, stderr io.Writer) int {
 
 	flags := flag.NewFlagSet("stele assert permissions", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&policyPath, "policy", "", "path to the committed assert policy (required)")
+	policyAt.register(flags, " (required)")
 	debtFlag(flags, &debtPath)
 	flags.StringVar(&treeDir, "tree", ".",
 		"checkout root holding the policy's declared reusable workflow tree")
@@ -73,7 +74,7 @@ func assertPermissions(args []string, stdout, stderr io.Writer) int {
 	walked := org != "" || repo != ""
 
 	switch {
-	case policyPath == "":
+	case policyAt.path == "":
 		return usageFail("--policy is required")
 	case org != "" && repo != "":
 		return usageFail("--org and --repo are exclusive: one population, named once")
@@ -91,7 +92,7 @@ func assertPermissions(args []string, stdout, stderr io.Writer) int {
 		return usageFail("the callers come from --callers, --org or --repo; extra arguments name nothing")
 	}
 
-	pol, code := loadPermissionsPolicy(policyPath, stderr)
+	pol, code := loadPermissionsPolicy(&policyAt, stderr)
 	if code != exitOK {
 		return code
 	}
@@ -157,13 +158,13 @@ func blindPermissions(subject string, err error) *report.Report {
 		report.PopulationFromEvidence(0, "walk incomplete"))
 }
 
-// loadPermissionsPolicy loads the assert policy and refuses one that
+// loadPermissionsPolicy loads the policy and refuses one that
 // declares no permissions section — the section's PRESENCE is the
 // declared obligation, so its absence is a run that was asked for
 // nothing, never a run that found nothing.
 //
 //nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func loadPermissionsPolicy(path string, stderr io.Writer) (*assert.Policy, int) {
+func loadPermissionsPolicy(policyAt *policyFlag, stderr io.Writer) (*assert.Policy, int) {
 	fail := func(msg string) int {
 		if _, err := fmt.Fprintf(stderr, "stele assert permissions: %s\n", msg); err != nil {
 			return exitIO
@@ -172,16 +173,12 @@ func loadPermissionsPolicy(path string, stderr io.Writer) (*assert.Policy, int) 
 		return exitUsage
 	}
 
-	pf, err := os.Open(path) //nolint:gosec // the policy path is operator-supplied by design
+	doc, err := policyAt.load()
 	if err != nil {
 		return nil, fail(err.Error())
 	}
-	defer pf.Close() //nolint:errcheck // read-only close
 
-	pol, err := assert.LoadPolicy(pf)
-	if err != nil {
-		return nil, fail(err.Error())
-	}
+	pol := doc.Assert()
 
 	if pol.Permissions == nil {
 		return nil, fail("the policy declares no permissions section")

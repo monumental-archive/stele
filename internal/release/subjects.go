@@ -6,7 +6,7 @@
 // It was three copies of one shell block in the canon's build
 // workflows plus a fourth for registry images, each deciding what gets
 // signed and none tested. What a planned leg PRODUCES is a release
-// contract fact, declared on the class's assert-policy entry
+// contract fact, declared on the class's evidence.classes entry
 // (stele#442, shape.go) and nowhere else: no caller passes a name
 // pattern, and no code spells one.
 //

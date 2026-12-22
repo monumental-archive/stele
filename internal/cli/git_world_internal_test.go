@@ -58,8 +58,8 @@ func TestTheSnapshotFlagsAreGoneFromTheGitWalks(t *testing.T) {
 	for _, args := range [][]string{
 		{"assert", "tags", "--repo", "acme/widget", "--policy", "p.json", "--snapshot", "s"},
 		{"assert", "tags", "--repo", "acme/widget", "--policy", "p.json", "--capture", "s"},
-		{"assert", "chains", "--repo", "acme/lab", "--policy", "p.json", "--verify-policy", "v.json", "--snapshot", "s"},
-		{"assert", "chains", "--repo", "acme/lab", "--policy", "p.json", "--verify-policy", "v.json", "--capture", "s"},
+		{"assert", "chains", "--repo", "acme/lab", "--policy", "p.json", "--snapshot", "s"},
+		{"assert", "chains", "--repo", "acme/lab", "--policy", "p.json", "--capture", "s"},
 	} {
 		t.Run(strings.Join(args[1:2], "")+" "+args[len(args)-2], func(t *testing.T) {
 			var stdout, stderr bytes.Buffer

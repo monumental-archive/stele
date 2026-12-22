@@ -125,7 +125,7 @@ type ArtifactDemand struct {
 // or no manifest at all — the fallback is to owe nothing
 // class-specific, never to owe everything: the never-overclaim rule the
 // manifest epoch itself applies. Those artifacts stay held to the
-// verify policy's universal required set in full; only the per-class
+// policy's universal required set in full; only the per-class
 // half is excused, and every excused name is named.
 //
 // Where the manifest could attribute and did not, the artifact is a

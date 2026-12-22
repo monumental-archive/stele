@@ -1,8 +1,10 @@
-// Package policy decodes and validates the committed verify policy —
-// the universality boundary docs/policy-schema.md defines: everything
-// org-shaped lives in the policy file, zero org names in this code.
-// Every must-be-present field is a pointer so absent and zero never
-// conflate (the jsonx contract), and validation refuses nil
+// Package policy holds the policy document's sections that `verify` and
+// `emit` judge by — trust, build, source and slsaRootsOfTrust — and
+// each section's own rules. The document they are sections of, and its
+// one loader, are internal/policyfile's; docs/policy-schema.md defines
+// it. Everything org-shaped lives in that file, zero org names in this
+// code. Every must-be-present field is a pointer so absent and zero
+// never conflate (the jsonx contract), and validation refuses nil
 // explicitly: a policy field taken on faith would be a verdict input
 // taken on faith.
 package policy
@@ -10,7 +12,6 @@ package policy
 import (
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,34 +19,25 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/claims"
-	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
-// Schema is the document epoch this implementation reads — any other
-// is refused, never best-efforted. It is ONE number across every
-// live-read stele document (both policies and the report), because
-// there are no dual readers: per-document numbers would buy no
-// tolerance a reader can use, and would drift the moment a human
-// bumped one and forgot another, which is what stele#107 found.
-// The number is defined once, at the version gate (jsonx.Epoch).
-// Identifiers written into history keep their own numbers — see
-// docs/versioning.md.
-const Schema = jsonx.Epoch
-
-// Policy is the decoded document. Field semantics live in
-// docs/policy-schema.md; this type carries exactly that shape.
+// Policy is what the verify and emit engines are held to: the
+// document's sections they read, and the issuer every signing identity
+// they expect carries. internal/policyfile builds it from the one
+// document; it is not itself a document, so it has no schema and no
+// loader.
 type Policy struct {
-	Schema *int    `json:"schema"`
-	Issuer *string `json:"issuer"`
-	Trust  *Trust  `json:"trust"`
-	Build  *Build  `json:"build"`
-	Source *Source `json:"source"`
+	// Issuer is the document's top-level issuer.
+	Issuer *string
+	Trust  *Trust
+	Build  *Build
+	Source *Source
 	// SLSARootsOfTrust is the spec's own root-of-trust map: which
 	// attesters this verifier vouches for, and up to which level per
 	// track. It bounds what `verify` will ACCEPT; it is deliberately
 	// not read by `stele level`, which measures rather than gates and
 	// must not be handed the answer it is computing.
-	SLSARootsOfTrust []RootOfTrust `json:"slsaRootsOfTrust,omitempty"`
+	SLSARootsOfTrust []RootOfTrust
 }
 
 // RootOfTrust is one attester and the maximum level per track this
@@ -181,12 +173,12 @@ type LegacyIdentity struct {
 	Identity *string `json:"identity"`
 	Until    *string `json:"until,omitempty"`
 
-	// until is Until as Load parsed it — one parse, at load.
+	// until is Until as Validate parsed it — one parse, at load.
 	until time.Time
 }
 
-// UntilTime is the until instant Load parsed; ok=false when none is
-// declared. A value that never passed Load carries the zero instant
+// UntilTime is the until instant Validate parsed; ok=false when none is
+// declared. A value that never passed Validate carries the zero instant
 // for a declared until, so every legacy signing is after it: a rule
 // that skipped validation refuses, it never widens.
 func (l *LegacyIdentity) UntilTime() (time.Time, bool) {
@@ -274,7 +266,7 @@ func knownPlaceholder(ph string) bool {
 func (p *Policy) MaxLevel(attesterID, track string) (int, bool) {
 	for _, r := range p.SLSARootsOfTrust {
 		if r.AttesterID != nil && *r.AttesterID == attesterID {
-			return r.trustedTo(track)
+			return r.TrustedTo(track)
 		}
 	}
 
@@ -300,38 +292,15 @@ func ParseLevel(s string) (track string, n int, ok bool) {
 	return m[1], num, true
 }
 
-// Load decodes and validates one policy document. Everything it
-// refuses is refused here, before any verification consumes a field.
-// The schema gate fires inside DecodeVersioned, BEFORE strict
-// decoding — so a policy from another schema refuses with a version
-// error, never incidentally with an unknown-field error (stele#107).
-func Load(r io.Reader) (*Policy, error) {
-	p, err := jsonx.DecodeVersioned[Policy](r, Schema)
-	if err != nil {
-		return nil, fmt.Errorf("policy: %w", err)
-	}
-
-	if err := p.validate(); err != nil {
-		return nil, fmt.Errorf("policy: %w", err)
-	}
-
-	return p, nil
-}
-
-// validate holds the universality principle (#79/#82): obligations
-// are declared; identities are roles; only provenance is intrinsic.
-// The minimal valid policy is schema + issuer + a provenance
-// identity (possibly templated to the repo itself). Every other
-// section — verdicts, decisions, the build and source tracks — is an
-// obligation an org declares when it builds the mechanism: absent
-// means the obligation does not exist; declared means every field of
-// it, validated strictly. The verbs refuse at USE when the section
-// they need is undeclared.
-func (p *Policy) validate() error {
-	if p.Issuer == nil || !strings.HasPrefix(*p.Issuer, "https://") {
-		return errors.New("issuer must be present and https")
-	}
-
+// Validate holds every declared section to its own rules. It follows
+// the universality principle (#79/#82): obligations are declared;
+// identities are roles; only provenance is intrinsic. Every section but
+// trust is an obligation an org declares when it builds the mechanism:
+// absent means the obligation does not exist; declared means every
+// field of it, validated strictly. The verbs refuse at USE when the
+// section they need is undeclared. A rule that spans two sections is
+// the document's (internal/policyfile), never this method's.
+func (p *Policy) Validate() error {
 	if err := p.validateTrust(); err != nil {
 		return err
 	}
@@ -347,12 +316,10 @@ func (p *Policy) validate() error {
 	}
 
 	if p.Source != nil {
-		if err := p.validateSource(); err != nil {
-			return err
-		}
+		return p.validateSource()
 	}
 
-	return p.validateReachable()
+	return nil
 }
 
 // validateRoots validates the OPTIONAL root-of-trust map. Declared
@@ -404,58 +371,9 @@ func (p *Policy) validateRoots() error {
 	return nil
 }
 
-// validateReachable refuses a policy that demands more than it
-// vouches for. A target level no declared attester reaches is
-// unsatisfiable by construction: the judgment would cap below the
-// demand on every run, so the disagreement is in the file, not in the
-// evidence. Refused at load rather than reported every night.
-func (p *Policy) validateReachable() error {
-	if len(p.SLSARootsOfTrust) == 0 {
-		return nil // no map declared: the spec default applies, nothing to contradict
-	}
-
-	if p.Build != nil {
-		if err := p.reachable("build.targetLevel", *p.Build.TargetLevel); err != nil {
-			return err
-		}
-	}
-
-	if p.Source == nil {
-		return nil
-	}
-
-	for i, b := range p.Source.ProtectedBranches {
-		field := fmt.Sprintf("source.protectedBranches[%d].targetLevel", i)
-		if err := p.reachable(field, *b.TargetLevel); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// reachable reports whether some declared attester is trusted to at
-// least the demanded level on that level's track.
-func (p *Policy) reachable(field, want string) error {
-	track, n, ok := ParseLevel(want)
-	if !ok {
-		return fmt.Errorf("%s must be SLSA_<TRACK>_LEVEL_<N>", field)
-	}
-
-	for _, r := range p.SLSARootsOfTrust {
-		if trusted, found := r.trustedTo(track); found && trusted >= n {
-			return nil
-		}
-	}
-
-	return fmt.Errorf(
-		"%s demands %s but no slsaRootsOfTrust entry is trusted that far on the %s track",
-		field, want, track,
-	)
-}
-
-// max reports this attester's maximum level on one track.
-func (r RootOfTrust) trustedTo(track string) (int, bool) {
+// TrustedTo reports this attester's maximum level on one track, and
+// whether it declares the track at all.
+func (r RootOfTrust) TrustedTo(track string) (int, bool) {
 	for _, l := range r.MaxLevels {
 		if t, n, ok := ParseLevel(l); ok && t == track {
 			return n, true
@@ -597,25 +515,12 @@ func runnerEnvironments(envs []string) error {
 	return nil
 }
 
-// validateEnrichment validates the OPTIONAL enrichment section.
-//
-// Its one cross-section rule is the exception that proves #82's:
-// absent sections refuse at USE, but a DECLARED obligation whose
-// proof needs an identity nobody declared is unprovable by
-// construction — a malformed policy, not a missing one — so it
-// refuses at LOAD. The enrichment is signed by the verdict identity;
-// without trust.verdict there is nothing to verify it against.
+// validateEnrichment validates the OPTIONAL enrichment section. That
+// it needs trust.verdict beside it is the document's rule.
 func (p *Policy) validateEnrichment() error {
 	e := p.Build.Enrichment
 	if e == nil {
 		return nil
-	}
-
-	if p.Trust.Verdict == nil {
-		return errors.New(
-			"build.enrichment is declared but trust.verdict is not — " +
-				"the enrichment verifies under the verdict identity, so the obligation could never be proven",
-		)
 	}
 
 	if e.PredicateType == nil || !strings.HasPrefix(*e.PredicateType, "https://") {

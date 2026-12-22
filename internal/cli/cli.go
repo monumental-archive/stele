@@ -94,8 +94,7 @@ takes --policy --repo --branch [--canon-root --canon-digest --out
 --snapshot|--capture]; derive facts takes --archetype --repo --git-dir --server-url
 [--version --rev --tree --title --description]; derive vex
 takes --policy --subjects|--inventories --vex --released [--out --id
---repo --version|--run --release-view --verify-policy];
-derive vex-subjects takes --policy --decision... --org|--repo
+--repo --version|--run --release-view]; derive vex-subjects takes --policy --decision... --org|--repo
 [--snapshot --out --unsigned-only --store]; derive signer-digest takes --policy
 --workflows|--workflow [--repo]; derive subjects takes --policy
 --class --expected --dir [--subjects-out --leg-subjects-out
@@ -125,25 +124,26 @@ offline document, or [--tuf-root --tuf-mirror] for a private Sigstore
 instance; naming none resolves one through TUF from the anchor pinned
 in this binary.
 
+--policy names the one policy document, on every mode that reads one.
+
 verify flags: --policy --repo; release/vsa add --tag [--subjects
---signer-digest --machinery-digest --assert-policy], and release adds
+--signer-digest --machinery-digest], and release adds
 [--sboms --inventories]. An absent digest is derived from the trees
 at the tag, the walk's own resolution, through the release workflow
-the publisher's --assert-policy declares (evidence.publish; none is
+the policy declares (evidence.publish; none is
 needed where the signer identity is templated); absent --subjects,
 --sboms and their plan are read from the release's own evidence,
-which the same policy locates — one of --subjects or --assert-policy
-is required. Every derived value is printed; a flag
+which the policy's evidence section locates — a policy declaring none
+needs both flags given. Every derived value is printed; a flag
 that is given is used as given. chain adds
---git-dir [--ref]; source-vsa adds --tag --git-dir --assert-policy
+--git-dir [--ref]; source-vsa adds --tag --git-dir
 --machinery-digest; repro takes --repo --tag --released --rebuilt
-[--class --targets --assert-policy --json] and no trust material — a
-digest comparison signs nothing; --assert-policy types an UNTYPED
+[--class --targets --policy --json] and no trust material — a
+digest comparison signs nothing; --policy types an UNTYPED
 released manifest, --class and --targets scope the judged population
 to what the rebuild covered. Its pre-release form takes --repo --tag
---classes --first --rebuild [--rehearsal --json].
-verify policy takes exactly one of --assert-policy or --verify-policy,
-naming the document to load, and nothing else.
+--classes --policy --first --rebuild [--rehearsal --json].
+verify policy takes --policy, the document to load, and nothing else.
 level takes --repo|--org [--ref --notes-ref --tag --json
 --shield <path>], where --shield writes a shields.io endpoint document
 from the same seal as the report; --org adds [--policy] for the
@@ -159,12 +159,12 @@ chain-append takes --policy --repo --git-dir|--clone --links [--ref
 --remote --committer] and no --machinery-digest or --policy-uri, and
 verifies, appends and pushes those links holding no signing identity;
 emit vsa adds --tag --subjects --sboms --signer-digest
-[--out --assert-policy --git-dir --source-verdict --machinery-version];
-emit source-vsa takes --tag --assert-policy --git-dir --out
+[--out --git-dir --source-verdict --machinery-version];
+emit source-vsa takes --tag --git-dir --out
 --machinery-version; both vsa modes take --policy-ref --policy-repo
 --policy-tree in place of --machinery-digest --policy-uri, the ref
 resolved to its commit through one implementation; emit manifest takes --classes --store-vsa
---machinery-tree --assets-dir --bundles-dir --assert-policy
+--machinery-tree --assets-dir --bundles-dir --policy
 [--leg-lines --registry-lines --rehearsal --out]
 and none of the above; emit decision takes --policy --classes --proof
 --covered --predicate-out --subjects-out and --tag or --stream

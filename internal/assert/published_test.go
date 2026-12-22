@@ -29,12 +29,10 @@ const (
 	  "url": "https://registry.npm.example/{name}/-/{basename}-{version}.tgz"}`
 )
 
-// publishedPolicyJSON renders a minimal assert policy declaring the
-// given published section; "" declares none.
+// publishedPolicyJSON renders a minimal policy declaring the given
+// published section; "" declares none.
 func publishedPolicyJSON(section string) string {
-	doc := fmt.Sprintf(`{"schema": %d, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
-	  "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json", "classes": {"a": {"bundles": ["b"]}}}`,
-		assert.PolicySchema)
+	doc := "{" + minimalMembers
 	if section != "" {
 		doc += `, "published": ` + section
 	}
@@ -45,9 +43,9 @@ func publishedPolicyJSON(section string) string {
 func loadPublished(t *testing.T, section string) *assert.Policy {
 	t.Helper()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(publishedPolicyJSON(section)))
+	pol, err := loadPolicy(publishedPolicyJSON(section))
 	if err != nil {
-		t.Fatalf("LoadPolicy = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
 	return pol
@@ -165,9 +163,9 @@ func TestPublishedPolicyRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := assert.LoadPolicy(strings.NewReader(publishedPolicyJSON(tt.section)))
+			_, err := loadPolicy(publishedPolicyJSON(tt.section))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("LoadPolicy = %v, want it to contain %q", err, tt.want)
+				t.Fatalf("Load = %v, want it to contain %q", err, tt.want)
 			}
 		})
 	}

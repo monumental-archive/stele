@@ -12,31 +12,20 @@ import (
 	"github.com/monumental-archive/stele/internal/policy"
 )
 
-// minimalPolicy is the universality floor: issuer plus a provenance
-// identity templated to the repository itself.
-func minimalPolicy(t *testing.T) *policy.Policy {
-	t.Helper()
+// minimalPolicy is the universality floor's sections: a provenance
+// identity templated to the repository itself, and nothing else.
+// internal/policyfile loads the document; it imports this package's
+// importers, so an in-package test states the sections directly.
+func minimalPolicy() *policy.Policy {
+	signer := "{owner}/{repo}/.github/workflows/release.yml"
 
-	const doc = `{
-	  "schema": 9,
-	  "issuer": "https://token.example.com",
-	  "trust": {
-	    "provenance": {"signerWorkflow": "{owner}/{repo}/.github/workflows/release.yml"}
-	  }
-	}`
-
-	p, err := policy.Load(strings.NewReader(doc))
-	if err != nil {
-		t.Fatalf("policy: %v", err)
-	}
-
-	return p
+	return &policy.Policy{Trust: &policy.Trust{Provenance: &policy.ProvenanceTrust{SignerWorkflow: &signer}}}
 }
 
 func TestEngineRefusesUndeclaredSections(t *testing.T) {
 	t.Parallel()
 
-	p := minimalPolicy(t)
+	p := minimalPolicy()
 	c := Coords{Owner: "acme", Repo: "widget", Tag: "v1.0.0"}
 	subjects := []Subject{{Name: "app", SHA256: strings.Repeat("5", 64)}}
 	pins := Pins{Signer: strings.Repeat("a", 40), Machinery: strings.Repeat("b", 40)}
@@ -76,7 +65,7 @@ func TestEngineRefusesUndeclaredSections(t *testing.T) {
 func TestSelfAttestingIdentity(t *testing.T) {
 	t.Parallel()
 
-	p := minimalPolicy(t)
+	p := minimalPolicy()
 	c := Coords{Owner: "acme", Repo: "widget", Tag: "v1.0.0"}
 
 	workflow := expandWorkflow(*p.Trust.Provenance.SignerWorkflow, c)

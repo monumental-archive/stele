@@ -24,6 +24,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // Candidate is one identity the artifact may have been signed under.
@@ -159,12 +160,16 @@ func (w *evidenceWalk) continuous(repo string) error {
 		return nil
 	}
 
+	// The signer is a role where the policy templates it, and the
+	// repository publishing the image is whose role it is.
+	signer := verify.Repository{Owner: w.org, Name: repo}.Expand(*w.signer)
+
 	// One candidate per declared pin: the signer is reached through a
 	// commit-pinned uses:, so the pin IS the certificate's ref.
 	candidates := make([]Candidate, 0, len(pins))
 	for _, pin := range pins {
 		candidates = append(candidates, Candidate{
-			Identity:  serverURL + "/" + *c.SignerWorkflow + "@" + pin,
+			Identity:  serverURL + "/" + signer + "@" + pin,
 			SignerPin: pin,
 		})
 	}
@@ -176,7 +181,7 @@ func (w *evidenceWalk) continuous(repo string) error {
 
 		continuous.Diverged(
 			fmt.Sprintf("%s@%s carries no attestation verifying under %s at any of the %d declared pin(s): %v",
-				*c.Registry, shortDigest(digest), *c.SignerWorkflow, len(pins), verr),
+				*c.Registry, shortDigest(digest), signer, len(pins), verr),
 		)
 	}
 

@@ -18,7 +18,9 @@ import (
 )
 
 const permissionsCLIPolicy = `{
-  "schema": 9,
+  "schema": 10,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -38,7 +40,9 @@ const permissionsCLIPolicy = `{
 // are two spellings of the same exclusion and the join must read past
 // both.
 const permissionsCLIExcludedPolicy = `{
-  "schema": 9,
+  "schema": 10,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -92,7 +96,7 @@ func permissionsCheckout(t *testing.T, caller string) (string, string) {
 
 	root := t.TempDir()
 
-	policyPath := filepath.Join(root, "assert-policy.json")
+	policyPath := filepath.Join(root, "policy.json")
 	if err := os.WriteFile(policyPath, []byte(permissionsCLIPolicy), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +262,7 @@ func TestAssertPermissionsUsageRefusals(t *testing.T) {
 func TestAssertPermissionsWithoutSection(t *testing.T) {
 	root := t.TempDir()
 
-	policyPath := filepath.Join(root, "assert-policy.json")
+	policyPath := filepath.Join(root, "policy.json")
 
 	stripped := strings.Replace(permissionsCLIPolicy, `,
   "permissions": {
@@ -445,7 +449,7 @@ func TestAssertPermissionsEmptyDeclaredTree(t *testing.T) {
 func TestAssertPermissionsLocalOnlyAdopter(t *testing.T) {
 	root := t.TempDir()
 
-	policyPath := filepath.Join(root, "assert-policy.json")
+	policyPath := filepath.Join(root, "policy.json")
 
 	localOnly := strings.Replace(permissionsCLIPolicy,
 		`"reusable": {"repo": "acme/shared", "dir": ".github/workflows"},
@@ -511,7 +515,7 @@ func TestAssertPermissionsUnreadableInputs(t *testing.T) {
 				root := t.TempDir()
 				path := filepath.Join(root, "policy.json")
 
-				if err := os.WriteFile(path, []byte(`{"schema": 9}`), 0o600); err != nil {
+				if err := os.WriteFile(path, []byte(`{"schema": 10}`), 0o600); err != nil {
 					t.Fatal(err)
 				}
 

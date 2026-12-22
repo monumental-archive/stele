@@ -328,7 +328,7 @@ func TestDepthFullBounds(t *testing.T) {
 			`"storeVsaFromVersion": "1.13.0", "decisionFromVersion": "1.23.1", `+
 				`"enrichmentFromVersion": "1.30.0",`, 1)
 
-		pol, err := assert.LoadPolicy(strings.NewReader(polJSON))
+		pol, err := loadPolicy(polJSON)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -417,7 +417,7 @@ func TestDepthClassDemand(t *testing.T) {
 		`"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}`,
 		`"oci-image": {"bundles": ["attestations-image.intoto.jsonl"], "enrichment": ["base-images"]}`, 1)
 
-	pol, err := assert.LoadPolicy(strings.NewReader(polJSON))
+	pol, err := loadPolicy(polJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +466,7 @@ func enrichedDeepPolicy(t *testing.T) *assert.Policy {
 		`"storeVsaFromVersion": "1.13.0"`,
 		`"storeVsaFromVersion": "1.13.0", "manifestSchemaFromVersion": "10.0.0"`, 1)
 
-	pol, err := assert.LoadPolicy(strings.NewReader(polJSON))
+	pol, err := loadPolicy(polJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -699,7 +699,7 @@ func TestDepthSelfAttesting(t *testing.T) {
 				deep.releasePins, want)
 		}
 
-		// The verify policy declared no verdict: the deep verdict half
+		// The policy declared no verdict: the deep verdict half
 		// skips, so the engine's VSA leg is never reached.
 		if len(deep.vsaPins) != 0 {
 			t.Fatalf("vsa pins = %+v — the deep verdict half must skip when no trust.verdict is declared",
@@ -746,10 +746,10 @@ func TestDepthSelfAttesting(t *testing.T) {
 func TestDepthFullPlan(t *testing.T) {
 	t.Parallel()
 
-	planned, err := assert.LoadPolicy(strings.NewReader(strings.Replace(testPolicyJSON,
+	planned, err := loadPolicy(strings.Replace(testPolicyJSON,
 		`"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]},`,
 		`"oci-image": {"bundles": ["attestations-image.intoto.jsonl"],`+
-			`"assetPrefixes": [{"prefix": "sbom-image-", "planned": true}]},`, 1)))
+			`"assetPrefixes": [{"prefix": "sbom-image-", "planned": true}]},`, 1))
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}

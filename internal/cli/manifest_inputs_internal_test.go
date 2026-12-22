@@ -8,7 +8,7 @@
 // `sha256sum ./*` produced over the same directory; the asset bytes
 // are tens of megabytes, so the golden enters after the hash and
 // hashing has rows of its own), the canon tree it was published with
-// (v1.68.4: its CITATION.cff, and its assert policy with only the
+// (v1.68.4: its CITATION.cff, and its policy with only the
 // epoch moved to today's), and each class's lines in the
 // `<target> <sha256>  <name>` shape its build legs emit, in the order
 // the canon's step passed them.
@@ -36,10 +36,12 @@ const labRelease = "testdata/release-lab-0.28.4"
 func TestEmitManifestReproducesARecordedRelease(t *testing.T) {
 	t.Parallel()
 
-	pol, err := loadEvidencePolicy(filepath.Join(labRelease, "assert-policy.json"))
+	declared, err := (&policyFlag{path: filepath.Join(labRelease, "policy.json")}).load()
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	pol := declared.Evidence
 
 	listed, err := digestManifest(filepath.Join(labRelease, "assets.sha256"))
 	if err != nil {
@@ -578,7 +580,7 @@ func TestEmitManifestBundleRefusals(t *testing.T) {
 
 				bundleDirs(t, r.bundles, map[string]string{"attestation-bundle-go-binaries": "a\n"})
 			},
-			"--bundles-dir: attestation-bundle-go-binaries is not a name the assert policy's evidence vocabulary" +
+			"--bundles-dir: attestation-bundle-go-binaries is not a name the policy's evidence vocabulary" +
 				" declares",
 		},
 		{

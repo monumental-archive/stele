@@ -147,7 +147,7 @@ func (p *policyPin) load(ea *emitArgs) error {
 		return errors.New("--policy-ref needs --policy-repo owner/repo: the repository the ref is resolved in")
 	}
 
-	rel, err := policyPathInTree(p.tree, ea.policyPath)
+	rel, err := policyPathInTree(p.tree, ea.policy.path)
 	if err != nil {
 		return err
 	}

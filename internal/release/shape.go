@@ -1,9 +1,9 @@
-// A class's subject shape, as its assert-policy entry declares it
+// A class's subject shape, as its evidence.classes entry declares it
 // (stele#442). Which classes exist and how their assets are named are
 // one organisation's packaging conventions, so they are policy; what
 // this file owns is the set of shape KINDS (and a registry class's
 // digest FORMS), because each names a judgment the engine computes —
-// the baseImages mechanism rule (docs/assert-policy-schema.md). A kind
+// the baseImages mechanism rule (docs/policy-schema.md). A kind
 // takes exactly its own parameters, its templates name only the entry
 // pattern's own groups, and every one of those facts is refused at
 // load, never at release time.
@@ -113,7 +113,7 @@ type Compiled struct {
 
 // Compile validates the shape declared for class and returns its
 // executable form. Every refusal is prefixed with where the shape
-// sits in the assert policy.
+// sits in the policy.
 func (s *SubjectShape) Compile(class string) (*Compiled, error) {
 	where := "evidence.classes." + class + ".subjects"
 

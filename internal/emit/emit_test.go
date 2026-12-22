@@ -15,6 +15,7 @@ import (
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -30,7 +31,7 @@ const (
 	identity   = "https://github.com/acme/widget/.github/workflows/source-attest.yml@refs/heads/main"
 
 	machineryPin = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	policyURI    = "https://github.com/acme/canon/blob/" + machineryPin + "/slsa/verify-policy.json"
+	policyURI    = "https://github.com/acme/canon/blob/" + machineryPin + "/slsa/policy.json"
 
 	rev1 = "1111111111111111111111111111111111111111"
 	rev2 = "2222222222222222222222222222222222222222"
@@ -39,7 +40,7 @@ const (
 )
 
 const policyJSON = `{
-  "schema": 9,
+  "schema": 10,
   "issuer": "` + issuer + `",
   "trust": {
     "provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
@@ -84,12 +85,12 @@ const policyJSON = `{
 func loadPolicy(t *testing.T) *policy.Policy {
 	t.Helper()
 
-	p, err := policy.Load(strings.NewReader(policyJSON))
+	d, err := policyfile.Load([]byte(policyJSON))
 	if err != nil {
-		t.Fatalf("policy.Load = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
-	return p
+	return d.Verify()
 }
 
 func mustJSON(t *testing.T, v any) []byte {
@@ -784,12 +785,12 @@ func loadPolicyWith(t *testing.T, from, to string) *policy.Policy {
 		t.Fatalf("substitution target %q occurs %d times, want exactly 1", from, n)
 	}
 
-	p, err := policy.Load(strings.NewReader(strings.Replace(policyJSON, from, to, 1)))
+	d, err := policyfile.Load([]byte(strings.Replace(policyJSON, from, to, 1)))
 	if err != nil {
-		t.Fatalf("policy.Load = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
-	return p
+	return d.Verify()
 }
 
 func TestChainRefusals(t *testing.T) {

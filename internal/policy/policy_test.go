@@ -6,14 +6,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 )
 
 // valid is a complete, passing document. Each refusal case below is
 // this document with exactly one fact broken, so a failing row names
 // its guard and nothing else.
 const valid = `{
-  "schema": 9,
+  "schema": 10,
   "issuer": "https://token.example.com",
   "trust": {
     "provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
@@ -81,7 +83,7 @@ const wantUnknownField = "unknown field"
 func TestLoadValid(t *testing.T) {
 	t.Parallel()
 
-	p, err := policy.Load(strings.NewReader(valid))
+	p, err := policyfile.Load([]byte(valid))
 	if err != nil {
 		t.Fatalf("Load(valid) = %v", err)
 	}
@@ -109,38 +111,13 @@ func TestLoadWithoutDecision(t *testing.T) {
       "requiredConclusion": "OPEN"
     }`, `"decision": null`, 1)
 
-	p, err := policy.Load(strings.NewReader(trimmed))
+	p, err := policyfile.Load([]byte(trimmed))
 	if err != nil {
 		t.Fatalf("Load without trust.decision = %v — the section must be optional", err)
 	}
 
 	if p.Trust.Decision != nil {
 		t.Fatal("an absent section decoded as present")
-	}
-}
-
-// TestLoadMinimal proves the universality floor (#82): a valid policy
-// is schema + issuer + a provenance identity, possibly templated to
-// the repository itself. Verdicts, decisions, build and source are
-// obligations an org declares; the verbs refuse at use, not at load.
-func TestLoadMinimal(t *testing.T) {
-	t.Parallel()
-
-	const minimal = `{
-	  "schema": 9,
-	  "issuer": "https://token.example.com",
-	  "trust": {
-	    "provenance": {"signerWorkflow": "{owner}/{repo}/.github/workflows/release.yml"}
-	  }
-	}`
-
-	p, err := policy.Load(strings.NewReader(minimal))
-	if err != nil {
-		t.Fatalf("Load minimal = %v — issuer plus a provenance identity must be a valid policy", err)
-	}
-
-	if p.Trust.Verdict != nil || p.Trust.Decision != nil || p.Build != nil || p.Source != nil {
-		t.Fatal("absent sections decoded as present")
 	}
 }
 
@@ -154,7 +131,7 @@ func TestLoadTemplatedIdentities(t *testing.T) {
 	templated := strings.Replace(valid,
 		`"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}`,
 		`"provenance": {"signerWorkflow": "{owner}/{repo}/.github/workflows/release.yml"}`, 1)
-	if _, err := policy.Load(strings.NewReader(templated)); err != nil {
+	if _, err := policyfile.Load([]byte(templated)); err != nil {
 		t.Fatalf("Load templated signerWorkflow = %v — the self-attesting role must be expressible", err)
 	}
 
@@ -166,7 +143,7 @@ func TestLoadTemplatedIdentities(t *testing.T) {
 		doc := strings.Replace(valid,
 			`"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}`,
 			`"provenance": {"signerWorkflow": "`+bad+`"}`, 1)
-		if _, err := policy.Load(strings.NewReader(doc)); err == nil {
+		if _, err := policyfile.Load([]byte(doc)); err == nil {
 			t.Fatalf("Load accepted signerWorkflow %q", bad)
 		}
 	}
@@ -189,7 +166,7 @@ func TestLoadTemplatedIdentities(t *testing.T) {
 		}
 
 		load := func(value string) error {
-			_, err := policy.Load(strings.NewReader(strings.Replace(withLegacy, `"`+f.value+`"`, `"`+value+`"`, 1)))
+			_, err := policyfile.Load([]byte(strings.Replace(withLegacy, `"`+f.value+`"`, `"`+value+`"`, 1)))
 
 			return err
 		}
@@ -215,7 +192,7 @@ func TestLoadTemplatedIdentities(t *testing.T) {
 // against a perfectly valid document (stele#107's lesson applied to
 // its own tests).
 func schemaPlusOne() string {
-	return fmt.Sprintf(`"schema": %d`, policy.Schema+1)
+	return fmt.Sprintf(`"schema": %d`, jsonx.Epoch+1)
 }
 
 func TestLoadRefusals(t *testing.T) {
@@ -228,16 +205,16 @@ func TestLoadRefusals(t *testing.T) {
 		want string
 	}{
 		{"not json at all", valid, "not json", "decode"},
-		{"unknown field", `"schema": 9`, `"schema": 9, "surprise": true`, wantUnknownField},
-		{"schema absent", `"schema": 9,`, ``, "schema is absent"},
-		{"schema newer", `"schema": 9`, schemaPlusOne(), "not the implemented schema"},
+		{"unknown field", `"schema": 10`, `"schema": 10, "surprise": true`, wantUnknownField},
+		{"schema absent", `"schema": 10,`, ``, "schema is absent"},
+		{"schema newer", `"schema": 10`, schemaPlusOne(), "not the implemented schema"},
 		// The gate fires FIRST (stele#107): a schema-1 document
 		// carrying the pre-#84 vocabulary this decoder no longer knows
 		// must refuse as a VERSION mismatch, never incidentally as an
 		// unknown field — that is the whole reason the gate exists.
 		{
 			"old schema with old vocabulary is a version error",
-			`"schema": 9`,
+			`"schema": 10`,
 			`"schema": 1, "storeVsaFromCanon": true`,
 			"not the implemented schema",
 		},
@@ -552,7 +529,7 @@ func TestLoadRefusals(t *testing.T) {
 				doc = mutate(t, tt.old, tt.new)
 			}
 
-			_, err := policy.Load(strings.NewReader(doc))
+			_, err := policyfile.Load([]byte(doc))
 			if err == nil {
 				t.Fatal("Load accepted a document it must refuse")
 			}
@@ -571,7 +548,7 @@ func TestLoadEmptyExternalParameterKeys(t *testing.T) {
 
 	doc := mutate(t, `{"externalParameterKeys": ["workflow", "inputs"]}`, `{"externalParameterKeys": []}`)
 
-	p, err := policy.Load(strings.NewReader(doc))
+	p, err := policyfile.Load([]byte(doc))
 	if err != nil {
 		t.Fatalf("Load(empty externalParameterKeys) = %v", err)
 	}
@@ -586,15 +563,14 @@ func TestLoadEmptyExternalParameterKeys(t *testing.T) {
 func TestLoadTrailingData(t *testing.T) {
 	t.Parallel()
 
-	if _, err := policy.Load(strings.NewReader(valid + "{}")); err == nil {
+	if _, err := policyfile.Load([]byte(valid + "{}")); err == nil {
 		t.Fatal("Load accepted trailing data")
 	}
 }
 
 // The enrichment obligation: absent means it does not exist, declared
-// means every field of it — plus the one cross-section rule, because
-// an obligation proved under an identity nobody declared could never
-// be proved at all.
+// means every field of it. The identity it is proved under is another
+// section's, so that rule is the document's (internal/policyfile).
 func TestEnrichmentSection(t *testing.T) {
 	t.Parallel()
 
@@ -605,17 +581,6 @@ func TestEnrichmentSection(t *testing.T) {
 			`"runnerEnvironments": ["github-hosted"],
     "enrichment": `+section, 1)
 	}
-
-	// verdictSection is the block a row removes to prove the
-	// cross-section rule: the enrichment verifies under the verdict
-	// identity, so declaring one without the other is unprovable.
-	const verdictSection = `"verdict": {
-      "verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml",
-      "legacyVerdicts": [
-        {"repository": "acme/lab", "tag": "v0.1.0", "signerWorkflow": "acme/signer/.github/workflows/sign.yml"}
-      ]
-    },
-    `
 
 	const good = `{
       "predicateType": "https://acme.example/attestations/build-enrichment/v1",
@@ -638,11 +603,6 @@ func TestEnrichmentSection(t *testing.T) {
       "predicateType": "https://acme.example/attestations/build-enrichment/v1",
       "required": ["toolbelt-lock"]
     }`),
-		},
-		{
-			name: "an obligation with no identity to prove it under",
-			doc:  strings.Replace(declare(good), verdictSection, "", 1),
-			want: "could never be proven",
 		},
 		{
 			name: "a predicate type that is not a URI",
@@ -683,7 +643,7 @@ func TestEnrichmentSection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			p, err := policy.Load(strings.NewReader(tc.doc))
+			p, err := policyfile.Load([]byte(tc.doc))
 
 			if tc.want == "" {
 				if err != nil {
@@ -736,7 +696,7 @@ func TestLoadClaimsTable(t *testing.T) {
 	t.Run("a table deriving every required property loads", func(t *testing.T) {
 		t.Parallel()
 
-		p, err := policy.Load(strings.NewReader(withClaims(t, gatedMatcher)))
+		p, err := policyfile.Load([]byte(withClaims(t, gatedMatcher)))
 		if err != nil {
 			t.Fatalf("Load = %v", err)
 		}
@@ -749,7 +709,7 @@ func TestLoadClaimsTable(t *testing.T) {
 	t.Run("an absent table is an undeclared obligation, not an error", func(t *testing.T) {
 		t.Parallel()
 
-		p, err := policy.Load(strings.NewReader(valid))
+		p, err := policyfile.Load([]byte(valid))
 		if err != nil {
 			t.Fatalf("Load = %v", err)
 		}
@@ -787,7 +747,7 @@ func TestLoadClaimsTable(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := policy.Load(strings.NewReader(withClaims(t, tt.table)))
+			_, err := policyfile.Load([]byte(withClaims(t, tt.table)))
 			if err == nil {
 				t.Fatalf("Load = nil error, want %q", tt.want)
 			}
@@ -804,7 +764,7 @@ func TestLoadClaimsTable(t *testing.T) {
 func TestEnrichmentAbsent(t *testing.T) {
 	t.Parallel()
 
-	p, err := policy.Load(strings.NewReader(valid))
+	p, err := policyfile.Load([]byte(valid))
 	if err != nil {
 		t.Fatalf("Load = %v", err)
 	}
@@ -844,7 +804,7 @@ func TestLoadLegacyIdentity(t *testing.T) {
 
 			doc := mutate(t, `"notesRef": "refs/notes/commits"`, tt.block+`"notesRef": "refs/notes/commits"`)
 
-			p, err := policy.Load(strings.NewReader(doc))
+			p, err := policyfile.Load([]byte(doc))
 			if err != nil {
 				t.Fatalf("Load = %v", err)
 			}

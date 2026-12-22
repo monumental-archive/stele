@@ -10,7 +10,6 @@
 package cli
 
 import (
-	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -26,6 +25,7 @@ import (
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -101,8 +101,9 @@ func (k *keyedFlags) Set(v string) error {
 
 // enrichmentArgs is everything the mode reads.
 type enrichmentArgs struct {
-	policyPath, policyTree, policyRepo, machinery string
-	repo, tag, source, out                        string
+	policy                            policyFlag
+	policyTree, policyRepo, machinery string
+	repo, tag, source, out            string
 
 	sources                       []emit.Source
 	tables, prefixes, files, keys keyedFlags
@@ -119,8 +120,7 @@ func emitEnrichmentCmd(args []string, stdout, stderr io.Writer) int {
 
 	flags := flag.NewFlagSet("stele emit "+emitEnrichment, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&ea.policyPath, "policy", "",
-		"the verify policy: build.enrichment says which names a claim must and may carry (required)")
+	ea.policy.register(flags, ": build.enrichment says which names a claim must and may carry (required)")
 	flags.StringVar(&ea.policyTree, "policy-tree", "", "the checkout the policy is read from (required)")
 	flags.StringVar(&ea.policyRepo, "policy-repo", "", "owner/repo the policy tree is (required)")
 	flags.StringVar(&ea.machinery, "machinery-digest", "",
@@ -174,7 +174,7 @@ func (ea *enrichmentArgs) load() (*emit.EnrichmentInputs, *policy.Policy, error)
 	powner, prepo, pok := strings.Cut(ea.policyRepo, "/")
 
 	switch {
-	case ea.policyPath == "":
+	case ea.policy.path == "":
 		return nil, nil, errors.New("--policy is required")
 	case !ok || owner == "" || repo == "":
 		return nil, nil, errors.New("--repo must be owner/repo")
@@ -190,20 +190,22 @@ func (ea *enrichmentArgs) load() (*emit.EnrichmentInputs, *policy.Policy, error)
 		return nil, nil, errors.New("--policy-repo must be owner/repo")
 	}
 
-	rel, err := policyPathInTree(ea.policyTree, ea.policyPath)
+	rel, err := policyPathInTree(ea.policyTree, ea.policy.path)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	raw, err := os.ReadFile(ea.policyPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("reading the policy: %w", err)
-	}
-
-	p, err := policy.Load(bytes.NewReader(raw))
+	raw, err := ea.policy.read()
 	if err != nil {
 		return nil, nil, err
 	}
+
+	doc, err := policyfile.Load(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	p := doc.Verify()
 
 	if p.Build == nil {
 		return nil, nil, errors.New("the policy declares no build section — an enrichment binds to the " +

@@ -284,12 +284,11 @@ no version surface — was permanently `UNEVALUATED` on this track no
 matter what its publish path enforced. Each answer was correct about
 what it had looked at; what it had looked at was hard-coded.
 
-So a repository's publish surfaces are
-[declared, and plural](assert-policy-schema.md#where-a-repository-publishes):
-a set that may hold the release surface, a continuous-digest surface,
-both, or neither. Absent, the release surface stands alone, which is
-what an adopter cutting releases has and what a stranger gets with no
-configuration.
+So a repository's publish surfaces are [declared, and
+plural](policy-schema.md#where-a-repository-publishes): a set that may
+hold the release surface, a continuous-digest surface, both, or neither.
+Absent, the release surface stands alone, which is what an adopter
+cutting releases has and what a stranger gets with no configuration.
 
 Every declared surface is gathered, and there is **no fallback from
 one to another**. A repository declaring both is judged on both, and a
@@ -355,12 +354,11 @@ the report names the weakest member, because a number nobody can trace
 to a repository is a number nobody can act on.
 
 By default the population is the forge's listing — what the forge says
-exists, archived repositories and forks aside. `--policy` narrows it
-to what an organisation declared about itself
-([the assert policy's `population` section](assert-policy-schema.md#population)),
-per repository AND per track: a repository that will never publish a
-release is measured on `source` and is simply not on the board for
-`build` and `dependency`.
+exists, archived repositories and forks aside. `--policy` narrows it to
+what an organisation declared about itself ([the policy's `population`
+section](policy-schema.md#population)), per repository AND per track: a
+repository that will never publish a release is measured on `source` and
+is simply not on the board for `build` and `dependency`.
 
 That is a statement about who is ASKED, and it can never touch what
 the answer is. A cell outside the population was never measured — no
@@ -393,15 +391,14 @@ directions, and an unseen member refuses: **an unseen repository is
 unchecked, not clean**, and softening that would let a deleted
 repository read as fine.
 
-That rule cannot tell "the listing is complete and something is
-missing from it" from "the listing was never going to show this",
-which leaves every reconciliation one revoked scope away from refusing
-for a reason that is not true. So an organisation may declare what its
-enumeration covers
-([`population.coverage`](assert-policy-schema.md#population)), and a
-declared member outside that coverage is reported **unexercised**:
-named on the run's output, counted against the declared population so
-the report seals `CANNOT_JUDGE` rather than a clean verdict, and never
+That rule cannot tell "the listing is complete and something is missing
+from it" from "the listing was never going to show this", which leaves
+every reconciliation one revoked scope away from refusing for a reason
+that is not true. So an organisation may declare what its enumeration
+covers ([`population.coverage`](policy-schema.md#population)), and a
+declared member outside that coverage is reported **unexercised**: named
+on the run's output, counted against the declared population so the
+report seals `CANNOT_JUDGE` rather than a clean verdict, and never
 measured.
 
 The declaration moves exactly one thing and can never make anything

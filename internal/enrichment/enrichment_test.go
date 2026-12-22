@@ -29,7 +29,7 @@ const valid = `{
     "digest": {"gitCommit": "` + revision + `"}
   },
   "policy": {
-    "uri": "https://github.com/acme/canon/blob/abc/slsa/verify-policy.json",
+    "uri": "https://github.com/acme/canon/blob/abc/slsa/policy.json",
     "digest": {"sha256": "` + treeSHA + `"}
   },
   "resolvedDependencies": [
@@ -112,7 +112,7 @@ func TestValidateRefusals(t *testing.T) {
 		{
 			name: "a policy tree with no address",
 			doc: strings.Replace(valid,
-				`"uri": "https://github.com/acme/canon/blob/abc/slsa/verify-policy.json"`, `"uri": ""`, 1),
+				`"uri": "https://github.com/acme/canon/blob/abc/slsa/policy.json"`, `"uri": ""`, 1),
 			want: "policy.uri is absent",
 		},
 		{

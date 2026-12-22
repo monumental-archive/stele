@@ -118,7 +118,7 @@ func goldenSet(t *testing.T, dir string) {
 	out := t.TempDir()
 
 	args := []string{
-		"inventories", "--policy", filepath.Join(dir, "assert-policy.json"),
+		"inventories", "--policy", filepath.Join(dir, "policy.json"),
 		"--classes", in.Classes, "--repo", in.Repo, "--version", in.Version, "--created", in.Created,
 		"--name", in.Name, "--tree", dir, "--out-dir", out, "--variants", in.Variants,
 		"--evidence-classes", in.EvidenceClasses, "--machinery-version", in.Machinery,

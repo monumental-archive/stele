@@ -287,7 +287,7 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 			"--repo", "acme/widget", "--tag", relTag,
 			"--subjects", subjects, "--sboms", sboms,
 			"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
-			"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/verify-policy.json",
+			"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 		}, extra...)
 	}
 
@@ -495,7 +495,7 @@ func TestEmitVSAWithAPlan(t *testing.T) {
 		"--repo", "acme/widget", "--tag", relTag,
 		"--subjects", subjects, "--sboms", sboms, "--inventories", plan,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
-		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/verify-policy.json",
+		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())

@@ -17,7 +17,9 @@ import (
 )
 
 const blastPolicyJSON = `{
-  "schema": 9,
+  "schema": 10,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -104,7 +106,7 @@ func decidedAs(t *testing.T, status, advisory, pkg, version string) *vexjoin.Dec
 func loadBlastPolicy(t *testing.T) *assert.Policy {
 	t.Helper()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(blastPolicyJSON))
+	pol, err := loadPolicy(blastPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,19 +336,19 @@ func TestBlastRadiusPolicyRefusals(t *testing.T) {
 	t.Parallel()
 
 	empty := strings.Replace(blastPolicyJSON, `"osEcosystems": ["debian", "alpine"]`, `"osEcosystems": []`, 1)
-	if _, err := assert.LoadPolicy(strings.NewReader(empty)); err == nil ||
+	if _, err := loadPolicy(empty); err == nil ||
 		!strings.Contains(err.Error(), "osEcosystems") {
 		t.Fatalf("error = %v, want the empty-ecosystems refusal", err)
 	}
 
 	partial := strings.Replace(blastPolicyJSON, `"repo": "widget", `, "", 1)
-	if _, err := assert.LoadPolicy(strings.NewReader(partial)); err == nil ||
+	if _, err := loadPolicy(partial); err == nil ||
 		!strings.Contains(err.Error(), "canary") {
 		t.Fatalf("error = %v, want the incomplete-canary refusal", err)
 	}
 
 	// A policy with no blastRadius section refuses the walk by name.
-	noSection, err := assert.LoadPolicy(strings.NewReader(testPolicyJSON))
+	noSection, err := loadPolicy(testPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}

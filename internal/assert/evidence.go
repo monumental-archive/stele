@@ -44,7 +44,10 @@ func Evidence(
 	pol *Policy, pop *population.Set, forge gh.Forge, src ContractSource, att Attestor,
 	j *report.Journal, pinFiles map[string][]byte, full *FullDepth, log Logf, runFacts ...report.Fact,
 ) (*report.Report, error) {
-	e := pol.Evidence
+	e, err := pol.EvidenceSection()
+	if err != nil {
+		return nil, fmt.Errorf("assert: %w", err)
+	}
 
 	repos, err := EvidenceSubjects.Enumerate(pop)
 	if err != nil {
@@ -52,7 +55,7 @@ func Evidence(
 	}
 
 	w := &evidenceWalk{
-		pol: e, tags: pol.Tags, org: pop.Owner(), subject: pop.Subject(),
+		pol: e, tags: pol.Tags, signer: pol.ProvenanceSigner, org: pop.Owner(), subject: pop.Subject(),
 		forge: forge, src: src, attestor: att, full: full, j: j, log: log,
 		commits: NewCommitFiles(forge),
 	}
@@ -94,8 +97,10 @@ func Evidence(
 }
 
 type evidenceWalk struct {
-	pol      *EvidencePolicy
-	tags     *TagsPolicy
+	pol  *EvidencePolicy
+	tags *TagsPolicy
+	// signer is the provenance signer a rolling image is held to.
+	signer   *string
 	org      string
 	subject  string
 	forge    gh.Forge

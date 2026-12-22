@@ -13,6 +13,7 @@ import (
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -50,12 +51,12 @@ func movedPolicy(t *testing.T, legacy bool, until string) *policy.Policy {
 		repl += `},`
 	}
 
-	p, err := policy.Load(strings.NewReader(strings.Replace(policyJSON, old, repl, 1)))
+	d, err := policyfile.Load([]byte(strings.Replace(policyJSON, old, repl, 1)))
 	if err != nil {
-		t.Fatalf("policy.Load = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
-	return p
+	return d.Verify()
 }
 
 // signer is one existing link's signer and its logged instant.

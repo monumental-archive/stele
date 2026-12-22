@@ -627,12 +627,14 @@ func TestNoFallbackBetweenSurfaces(t *testing.T) {
 	}
 }
 
-// strangerStreamPolicy is a minimal assert policy from an adopter this tool
+// strangerStreamPolicy is a minimal policy from an adopter this tool
 // has never heard of: one repository, publishing only digests, foreign
 // names throughout. It must LOAD and it must JUDGE with no edit to
 // this engine — the stranger condition, executed rather than asserted.
 const strangerStreamPolicy = `{
-  "schema": 9,
+  "schema": 10,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "population": {"repositories": [
     {"repo": "loom", "surfaces": [
       {"kind": "continuous-digest",
@@ -668,7 +670,7 @@ func TestStrangerDeclaresItsOwnSurface(t *testing.T) {
 		map[string]*trust.Verified{"inventory": invVerified, "decision": vexVerified})
 
 	dir := t.TempDir()
-	path := filepath.Join(dir, "assert-policy.json")
+	path := filepath.Join(dir, "policy.json")
 
 	if err := os.WriteFile(path, []byte(strangerStreamPolicy), 0o600); err != nil {
 		t.Fatalf("writing the policy: %v", err)

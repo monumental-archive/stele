@@ -19,7 +19,8 @@ import (
 )
 
 const tagsPolicyJSON = `{
-  "schema": 9,
+  "schema": 10,
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": "https://token.example.com",
   "evidence": {
     "sbomSuffix": ".spdx.json",
@@ -42,7 +43,7 @@ const tagsPolicyJSON = `{
 func loadTagsPolicy(t *testing.T) *assert.Policy {
 	t.Helper()
 
-	p, err := assert.LoadPolicy(strings.NewReader(tagsPolicyJSON))
+	p, err := loadPolicy(tagsPolicyJSON)
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}
@@ -201,7 +202,8 @@ func conformantTags() *fakeTags {
 // stance and before it certificate transparency. gadget is declared
 // unsigned and never appears in `from`.
 const raisedFloorPolicyJSON = `{
-  "schema": 9,
+  "schema": 10,
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": "https://token.example.com",
   "evidence": {
     "sbomSuffix": ".spdx.json",
@@ -285,7 +287,7 @@ func unfoundedTags() *fakeTags {
 func runTagsPolicy(t *testing.T, policyJSON string, f *fakeTags, tv assert.TagVerifier) *report.Report {
 	t.Helper()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(policyJSON))
+	pol, err := loadPolicy(policyJSON)
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}

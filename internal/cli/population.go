@@ -30,11 +30,11 @@ const derivePopulation = "population"
 
 // populationArgs is everything `derive population` reads.
 type populationArgs struct {
-	policyPath string
-	org        string
-	repo       string
-	tracks     string
-	out        string
+	policy policyFlag
+	org    string
+	repo   string
+	tracks string
+	out    string
 }
 
 // parsePopulationArgs reads the flag surface.
@@ -45,7 +45,7 @@ func parsePopulationArgs(args []string, stderr io.Writer) (*populationArgs, int)
 
 	flags := flag.NewFlagSet("stele derive population", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&pa.policyPath, "policy", "", "path to the committed assert policy (required)")
+	pa.policy.register(flags, " (required)")
 	flags.StringVar(&pa.org, "org", "", "organisation whose population is printed (this or --repo)")
 	flags.StringVar(&pa.repo, "repo", "",
 		"owner/name to ask about: is it a member, and do --tracks equal its declared tracks (this or --org)")
@@ -66,7 +66,7 @@ func parsePopulationArgs(args []string, stderr io.Writer) (*populationArgs, int)
 	}
 
 	switch {
-	case pa.policyPath == "":
+	case pa.policy.path == "":
 		return pa, usageFail("--policy is required")
 	case pa.org == "" && pa.repo == "":
 		return pa, usageFail("--org or --repo is required")
@@ -86,7 +86,7 @@ func parsePopulationArgs(args []string, stderr io.Writer) (*populationArgs, int)
 // a single repository's question is refused; 4 when the population
 // could not be enumerated at all.
 func runDerivePopulation(pa *populationArgs, stdout, stderr io.Writer) int {
-	pol, err := loadAssertPolicy(pa.policyPath)
+	pol, err := pa.policy.load()
 	if err != nil {
 		return say(stderr, exitUsage, "stele derive population: %v", err)
 	}

@@ -27,10 +27,10 @@ const deriveVEXSubjects = "vex-subjects"
 // vexSubjectsArgs is the mode's whole argument surface. The org's
 // conventions — what an inventory asset is called, what pins a
 // release's bytes, which ecosystems are base layers — are read from
-// the assert policy that already declares them, never restated as
+// the policy that already declares them, never restated as
 // flags: a second spelling of an org fact is a second source of it.
 type vexSubjectsArgs struct {
-	policyPath   string
+	policy       policyFlag
 	decisions    pathList
 	org          string
 	repo         string
@@ -59,7 +59,7 @@ func parseVEXSubjectsArgs(args []string, stderr io.Writer) (*vexSubjectsArgs, in
 
 	flags := flag.NewFlagSet("stele derive vex-subjects", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&va.policyPath, "policy", "", "path to the committed assert policy (required)")
+	va.policy.register(flags, " (required)")
 	flags.Var(&va.decisions, "decision",
 		"path to a *.openvex.json decision whose affected releases are derived; repeatable, at least one — "+
 			"each is planned on its own, and one refused never hides the rest")
@@ -88,7 +88,7 @@ func parseVEXSubjectsArgs(args []string, stderr io.Writer) (*vexSubjectsArgs, in
 	}
 
 	switch {
-	case va.policyPath == "":
+	case va.policy.path == "":
 		return va, usageFail("--policy is required")
 	case len(va.decisions) == 0:
 		return va, usageFail("--decision is required")
@@ -157,14 +157,19 @@ func runVEXSubjectsCmd(va *vexSubjectsArgs, stdout, stderr io.Writer) int {
 
 // runDeriveVEXSubjects plans every decision and writes the plan whole.
 func runDeriveVEXSubjects(va *vexSubjectsArgs, doc io.Writer, out *latch) (*vexsubjects.Plan, error) {
-	pol, err := loadAssertPolicy(va.policyPath)
+	pol, err := va.policy.load()
 	if err != nil {
 		return nil, fmt.Errorf("derive vex-subjects: %w", err)
 	}
 
 	if pol.BlastRadius == nil {
 		return nil, fmt.Errorf("derive vex-subjects: %s declares no blastRadius section — the base-layer"+
-			" classification this join reads has no source", va.policyPath)
+			" classification this join reads has no source", va.policy.path)
+	}
+
+	ev, err := pol.Assert().EvidenceSection()
+	if err != nil {
+		return nil, fmt.Errorf("derive vex-subjects: %w", err)
 	}
 
 	forge := newForge()
@@ -188,8 +193,8 @@ func runDeriveVEXSubjects(va *vexSubjectsArgs, doc io.Writer, out *latch) (*vexs
 
 	d := &vexsubjects.Deriver{
 		Org:        pop.Owner(),
-		SBOMSuffix: *pol.Evidence.SBOMSuffix,
-		Checksums:  *pol.Evidence.Checksums,
+		SBOMSuffix: *ev.SBOMSuffix,
+		Checksums:  *ev.Checksums,
 		Triage:     &triage.Policy{BaseEcosystems: pol.BlastRadius.OSEcosystems},
 		Forge:      forge,
 		Scanner:    newScanner(),
@@ -224,33 +229,6 @@ func runDeriveVEXSubjects(va *vexSubjectsArgs, doc io.Writer, out *latch) (*vexs
 		len(plan.Cells), len(plan.Held), len(plan.Refused))
 
 	return plan, writeJSONDoc(va.out, plan, doc, out)
-}
-
-// loadAssertPolicy opens and decodes the committed assert policy.
-//
-// It names NO verb. Three commands load a policy through here, and a
-// helper that stamped its home file's verb on all of them told a
-// `stele level` board consumer that `derive vex-subjects` had failed —
-// a verb they never ran, in a published evidence document (stele#260).
-// The verb belongs to the command that ran, so each caller adds its
-// own at its own call site.
-//
-// What this DOES own is the path, because every caller named the same
-// one: os.Open carries it already, the decoder never sees it, so only
-// the decode leg gains it here.
-func loadAssertPolicy(path string) (*assert.Policy, error) {
-	f, err := os.Open(path) //nolint:gosec // the policy path is operator-supplied by design
-	if err != nil {
-		return nil, err //nolint:wrapcheck // the path is in the message; a prefix would say it twice
-	}
-	defer f.Close() //nolint:errcheck // read-only close
-
-	pol, err := assert.LoadPolicy(f)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-
-	return pol, nil
 }
 
 // readDecisionFiles reads every named decision, in order. A file that

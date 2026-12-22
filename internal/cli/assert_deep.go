@@ -23,8 +23,8 @@ import (
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// newDeepVerifier builds the full-depth options from the verify
-// policy's trust identities. Swappable in tests.
+// newDeepVerifier builds the full-depth options from the policy's
+// trust identities. Swappable in tests.
 //
 //nolint:gochecknoglobals // test seam, written only by test setup
 var newDeepVerifier = func(
@@ -59,14 +59,14 @@ var newDeepVerifier = func(
 // whole (commits-only), the ledger and the tags. Fetched only on a
 // repository's first source-verdict read, and only for that walk.
 func openFullDepth(
-	verifyPolicyPath string, rootJSON []byte, owesSource bool, log func(string, ...any),
+	vp *policy.Policy, rootJSON []byte, owesSource bool, log func(string, ...any),
 ) (*assert.FullDepth, func(io.Writer), error) {
 	pins := newGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
 	if err := pins.Check(); err != nil {
 		return nil, nil, err
 	}
 
-	fd, history, err := loadFullDepth(verifyPolicyPath, rootJSON, pins, owesSource, log)
+	fd, history, err := loadFullDepth(vp, rootJSON, pins, owesSource, log)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -82,44 +82,29 @@ func openFullDepth(
 	return fd, closeAll, nil
 }
 
-// loadFullDepth reads the trust authority and builds the full-depth
-// options — every failure here is a usage refusal at the call site.
+// loadFullDepth builds the full-depth options over the trust identities
+// — every failure here is a usage refusal at the call site.
 // The trusted-root document arrives already resolved: the caller
 // resolves once for the whole run, so the deep half and the store
 // halves cannot end up holding different trust material. When the
 // walk owes source verdicts it also returns the history session they
-// are read against, built from the protected branches the verify
-// policy declares; nil otherwise.
+// are read against, built from the protected branches the policy's
+// source section declares; nil otherwise.
 func loadFullDepth(
-	verifyPolicyPath string, rootJSON []byte, tags assert.TagResolver,
+	vp *policy.Policy, rootJSON []byte, tags assert.TagResolver,
 	owesSource bool, log func(string, ...any),
 ) (*assert.FullDepth, *gitfetch.Session, error) {
-	vf, err := os.Open(verifyPolicyPath) //nolint:gosec // the policy path is operator-supplied by design
-	if err != nil {
-		return nil, nil, err //nolint:wrapcheck // the refusal names the path already
-	}
-
-	vp, perr := policy.Load(vf)
-	vf.Close() //nolint:errcheck,gosec // read-only close
-
-	if perr != nil {
-		return nil, nil, perr
-	}
-
 	var history *gitfetch.Session
 
 	if owesSource {
 		if vp.Source == nil {
-			return nil, nil, errors.New("the assert policy owes source verdicts but the verify policy " +
-				"declares no source section — the history they are read against is undeclared")
+			return nil, nil, errors.New("the policy owes source verdicts but declares no source section — " +
+				"the history they are read against is undeclared")
 		}
 
-		refs := make([]string, 0, len(vp.Source.ProtectedBranches))
-		for _, b := range vp.Source.ProtectedBranches {
-			refs = append(refs, "refs/heads/"+*b.Name)
-		}
-
-		history = newGitSession(gitfetch.Want{Branches: refs, NotesRef: *vp.Source.NotesRef, Tags: true}, log)
+		history = newGitSession(gitfetch.Want{
+			Branches: protectedRefs(vp.Source), NotesRef: *vp.Source.NotesRef, Tags: true,
+		}, log)
 	}
 
 	bv, berr := newBundleVerifier(rootJSON)

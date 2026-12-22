@@ -14,7 +14,9 @@ import (
 )
 
 const plansTestPolicy = `{
-  "schema": 9,
+  "schema": 10,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -35,7 +37,7 @@ func writePlansFixtures(t *testing.T, plan string) (string, string) {
 
 	dir := t.TempDir()
 
-	policyPath := filepath.Join(dir, "assert-policy.json")
+	policyPath := filepath.Join(dir, "policy.json")
 	if err := os.WriteFile(policyPath, []byte(plansTestPolicy), 0o600); err != nil {
 		t.Fatal(err)
 	}

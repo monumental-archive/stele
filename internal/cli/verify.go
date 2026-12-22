@@ -212,7 +212,7 @@ func (l *latch) logf(format string, args ...any) {
 
 // verifyArgs is everything the four modes read, parsed in one place.
 type verifyArgs struct {
-	policyPath    string
+	policy        policyFlag
 	root          rootFlags
 	repo          string
 	tag           string
@@ -232,12 +232,12 @@ type verifyArgs struct {
 	sbomList      []verify.Subject
 	inventoryList []verify.Subject
 	bv            verify.BundleVerifier
-	// source-vsa: the assert policy names the asset the verdict is
-	// published as. release and vsa: its evidence section says where a
-	// release states what it shipped, read when that is derived.
-	assertPolicy string
-	sourceAsset  string
-	evidence     *assert.EvidencePolicy
+	// evidence is the policy's evidence section, nil when it declares
+	// none. source-vsa: it names the asset the verdict is published as.
+	// release and vsa: it says where a release states what it shipped,
+	// read when that is derived.
+	evidence    *assert.EvidencePolicy
+	sourceAsset string
 }
 
 // verifyCommand declares `stele verify <mode>`. Four modes judge
@@ -259,7 +259,7 @@ signer identity, the four verifying-artifacts
 comparisons, subject coverage, the release decision`),
 			shared(modeVSA, `the published verdict, as the spec's consumer procedure`),
 			shared(modeSourceVSA, `a release tag's source verdict, read from the release
-asset the assert policy names and held against the
+asset the policy names and held against the
 tag's commit and that commit's chain link as they stand`),
 			shared(modeChain, `the source chain: coverage tip→genesis and the ledger`),
 			// Repro is a pure comparison: no policy, no trust material, no
@@ -270,11 +270,11 @@ targets the rebuild declares it covered, one typed
 finding per artifact that failed to reproduce; with
 --classes, the pre-release form: the first build
 against the rebuild, class by class`},
-			// The base gate judges against the ASSERT policy's declared
+			// The base gate judges against the policy's declared base
 			// scopes and upstream entries, and resolves trust material
 			// only for a first-party reference.
 			{name: modeBase, run: verifyBase, about: `every base a build is about to instantiate, under the
-one declaration in the assert policy that claims it: a
+one declaration in the policy that claims it: a
 first-party base's provenance at the ref its tag
 implies, an official image's published provenance held
 to its declared source; a reference nothing claims is
@@ -369,8 +369,9 @@ func verifyMode(mode string, args []string, stdout, stderr io.Writer) int {
 // three artifacts nobody asked it to rebuild.
 func verifyRepro(args []string, stdout, stderr io.Writer) int {
 	var (
-		repo, tag, released, rebuilt, policyPath, class, targets string
-		jsonOut                                                  bool
+		repo, tag, released, rebuilt, class, targets string
+		policyAt                                     policyFlag
+		jsonOut                                      bool
 	)
 
 	fs := flag.NewFlagSet("stele verify repro", flag.ContinueOnError)
@@ -379,14 +380,11 @@ func verifyRepro(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&tag, "tag", "", "release tag under rebuild (required)")
 	fs.StringVar(&released, "released", "",
 		"the RELEASED manifest, whole (required) — a typed evidence manifest, whose build-subject "+
-			"entries are the population, or a legacy sha256sum manifest classified through --assert-policy")
+			"entries are the population, or a legacy sha256sum manifest classified through --policy")
 	fs.StringVar(&rebuilt, "rebuilt", "", "sha256sum manifest of the REBUILT artifacts (required)")
-	fs.StringVar(&policyPath, "assert-policy", "",
-		"assert policy whose evidence vocabulary types an UNTYPED released manifest; unused, and not "+
-			"read, when the manifest carries its own typing. In the pre-release form (--classes) it is "+
-			"required: each class's subject shape is declared in its evidence.classes. Named for the "+
-			"document it takes: --policy is the VERIFY policy everywhere else under this verb, and this "+
-			"comparison verifies nothing")
+	policyAt.register(fs, ", whose evidence vocabulary types an UNTYPED released manifest; unused, and not "+
+		"read, when the manifest carries its own typing. In the pre-release form (--classes) it is "+
+		"required: each class's subject shape is declared in its evidence.classes")
 	fs.StringVar(&class, "class", "",
 		"the evidence class this rebuild covers — the population narrows to the artifacts the released "+
 			"manifest says that class built. Omit when the rebuild covers the whole release. A manifest "+
@@ -436,12 +434,12 @@ func verifyRepro(args []string, stdout, stderr io.Writer) int {
 			return fail("--tag is required")
 		}
 
-		if policyPath == "" {
-			return fail("--assert-policy is required with --classes: each class's subject shape is declared" +
+		if policyAt.path == "" {
+			return fail("--policy is required with --classes: each class's subject shape is declared" +
 				" there, never assumed")
 		}
 
-		pa.repo, pa.tag, pa.jsonOut, pa.policy = repo, tag, jsonOut, policyPath
+		pa.repo, pa.tag, pa.jsonOut, pa.policy = repo, tag, jsonOut, policyAt
 
 		return runPreReleaseRepro(pa, stdout, stderr)
 	}
@@ -471,7 +469,7 @@ func verifyRepro(args []string, stdout, stderr io.Writer) int {
 		return fail("--rebuilt is required")
 	}
 
-	pop, err := reproSubjects(released, policyPath, reproScope{class: class, targets: declaredTargets(targets)})
+	pop, err := reproSubjects(released, &policyAt, reproScope{class: class, targets: declaredTargets(targets)})
 	if err != nil {
 		return fail("released: " + err.Error())
 	}
@@ -805,7 +803,7 @@ func (p *reproPopulation) facts(rebuilt int) []report.Fact {
 // shape this build refuses must refuse the walk, and a fallback would
 // launder that refusal into a text parse that happens to fail
 // differently.
-func reproSubjects(path, policyPath string, scope reproScope) (*reproPopulation, error) {
+func reproSubjects(path string, policyAt *policyFlag, scope reproScope) (*reproPopulation, error) {
 	raw, err := os.ReadFile(path) //nolint:gosec // the manifest path is operator-supplied by design
 	if err != nil {
 		return nil, err //nolint:wrapcheck // reported under the flag's own name by the caller
@@ -820,18 +818,17 @@ func reproSubjects(path, policyPath string, scope reproScope) (*reproPopulation,
 		return nil, err
 	}
 
-	if policyPath == "" {
-		return nil, errors.New("this manifest carries no typing, so --assert-policy is required: which" +
+	if policyAt.path == "" {
+		return nil, errors.New("this manifest carries no typing, so --policy is required: which" +
 			" assets are build subjects can only come from the org's declared evidence vocabulary")
 	}
 
-	pf, err := os.Open(policyPath) //nolint:gosec // the policy path is operator-supplied by design
+	doc, err := policyAt.load()
 	if err != nil {
-		return nil, err //nolint:wrapcheck // the path is in the message; a prefix would say it twice
+		return nil, err
 	}
-	defer pf.Close() //nolint:errcheck // read-only close
 
-	pol, err := assert.LoadPolicy(pf)
+	ev, err := doc.Assert().EvidenceSection()
 	if err != nil {
 		return nil, err
 	}
@@ -839,7 +836,7 @@ func reproSubjects(path, policyPath string, scope reproScope) (*reproPopulation,
 	var subjects []population.Artifact
 
 	for _, s := range listed {
-		if pol.Evidence.Classify(s.Name) == evidence.TypeBuildSubject {
+		if ev.Classify(s.Name) == evidence.TypeBuildSubject {
 			subjects = append(subjects, population.Artifact{Name: s.Name, SHA256: s.SHA256})
 		}
 	}
@@ -1014,7 +1011,7 @@ func parseVerifyArgs(mode string, args []string, stderr io.Writer) (*verifyArgs,
 
 	fs := flag.NewFlagSet("stele verify "+mode, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&va.policyPath, "policy", "", "path to the committed verify policy (required)")
+	va.policy.register(fs, " (required)")
 	va.root.register(fs)
 	fs.StringVar(&va.repo, "repo", "", "owner/repo under verification (required)")
 	fs.BoolVar(&va.jsonOut, "json", false,
@@ -1027,15 +1024,12 @@ func parseVerifyArgs(mode string, args []string, stderr io.Writer) (*verifyArgs,
 		fs.StringVar(&va.tag, "tag", "", "release tag (required)")
 		fs.StringVar(&va.subjects, "subjects", "",
 			"sha256sum manifest of release subjects; absent, derived from the release's own evidence"+
-				" (needs --assert-policy)")
+				" (needs the policy's evidence section)")
 		fs.StringVar(&va.sboms, "sboms", "",
 			"sha256sum manifest of the release's SBOM assets — the decision candidates (release mode);"+
-				" absent, derived from the release's own evidence (needs --assert-policy)")
+				" absent, derived from the release's own evidence (needs the policy's evidence section)")
 		fs.StringVar(&va.inventories, "inventories", "", inventoriesUsage+
 			" (release mode; absent with --sboms absent, derived with them)")
-		fs.StringVar(&va.assertPolicy, "assert-policy", "",
-			"the publisher's assert policy: its evidence section names where a release states what it"+
-				" shipped (read only when --subjects or --sboms is derived)")
 		fs.StringVar(&va.signerPin, "signer-digest", "",
 			"commit digest the signer identity is pinned at; absent, derived from the trees at the tag")
 		fs.StringVar(&va.machineryPin, "machinery-digest", "",
@@ -1075,20 +1069,16 @@ func (va *verifyArgs) load(stderr io.Writer) int {
 
 	va.coords = verify.Coords{Owner: owner, Repo: repo, Tag: va.tag}
 
-	if va.policyPath == "" {
+	if va.policy.path == "" {
 		return fail(errors.New("--policy is required"))
 	}
 
-	pf, err := os.Open(va.policyPath)
+	doc, err := va.policy.load()
 	if err != nil {
 		return fail(err)
 	}
-	defer pf.Close() //nolint:errcheck // read-only close
 
-	va.p, err = policy.Load(pf)
-	if err != nil {
-		return fail(err)
-	}
+	va.p, va.evidence = doc.Verify(), doc.Evidence
 
 	rootJSON, err := va.root.resolve()
 	if err != nil {
@@ -1098,12 +1088,6 @@ func (va *verifyArgs) load(stderr io.Writer) int {
 	va.bv, err = newBundleVerifier(rootJSON)
 	if err != nil {
 		return fail(err)
-	}
-
-	if (va.mode == modeRelease || va.mode == modeVSA) && va.assertPolicy != "" {
-		if aerr := va.loadEvidencePolicy(); aerr != nil {
-			return fail(aerr)
-		}
 	}
 
 	if va.mode == modeRelease || va.mode == modeVSA {
@@ -1124,8 +1108,13 @@ func (va *verifyArgs) load(stderr io.Writer) int {
 		}
 	}
 
-	if va.mode == modeChain && va.gitDir == "" {
-		return fail(errors.New("--git-dir is required"))
+	if va.mode == modeChain {
+		switch {
+		case va.gitDir == "":
+			return fail(errors.New("--git-dir is required"))
+		case va.p.Source == nil:
+			return fail(errors.New("the policy declares no source section — the chain walk needs one"))
+		}
 	}
 
 	return exitOK
@@ -1136,8 +1125,8 @@ func (va *verifyArgs) load(stderr io.Writer) int {
 func (va *verifyArgs) loadSubjects() error {
 	if va.subjects == "" {
 		if va.evidence == nil {
-			return errors.New("--subjects is required unless --assert-policy names the publisher's assert" +
-				" policy, which says where the release states its subjects")
+			return errors.New("--subjects is required: the policy declares no evidence section, which is what says" +
+				" where a release states its subjects")
 		}
 
 		return nil
@@ -1158,8 +1147,8 @@ func (va *verifyArgs) loadSubjects() error {
 func (va *verifyArgs) loadSBOMs() error {
 	if va.sboms == "" {
 		if va.evidence == nil {
-			return errors.New("--sboms is required unless --assert-policy names the publisher's assert" +
-				" policy, which says where the release states its SBOM assets")
+			return errors.New("--sboms is required: the policy declares no evidence section, which is what says" +
+				" where a release states its SBOM assets")
 		}
 	} else {
 		manifest, err := os.ReadFile(va.sboms)

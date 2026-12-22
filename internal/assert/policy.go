@@ -1,16 +1,17 @@
-// The assert policy: everything org-shaped the evidence walk needs,
-// as committed data — class names, their bundle assets, the store-VSA
-// epoch, the debt file, the population expectation. Zero org names in
-// code; the schema is docs/assert-policy-schema.md, written first.
-// Decode contract: pointer fields, strict decode, explicit nil
-// rejection (the jsonx law).
+// The policy document's sections the audits and the release judge by:
+// everything org-shaped the walks need, as committed data — class
+// names, their bundle assets, the store-VSA epoch, the debt file, the
+// population expectation. Zero org names in code. Each section's own
+// rules live here beside its type; the document they are sections of,
+// and its one loader, are internal/policyfile's, and the schema is
+// docs/policy-schema.md. Decode contract: pointer fields, strict
+// decode, explicit nil rejection (the jsonx law).
 
 package assert
 
 import (
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/url"
 	"regexp"
@@ -20,28 +21,22 @@ import (
 	"github.com/Masterminds/semver/v3"
 	ociname "github.com/google/go-containerregistry/pkg/name"
 
-	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/release"
 )
 
-// PolicySchema is the document epoch this implementation reads — any
-// other is refused, never best-efforted. It is the SAME number the
-// verify policy and the report carry: one epoch across every
-// live-read stele document (docs/versioning.md), defined once at the
-// version gate (jsonx.Epoch), so a bump can never land on one
-// document and miss another, which is the drift stele#107 found. The
-// pre-#84 vocabulary (`storeVsaFromCanon` and kin) is refused here
-// as a version, not as a field typo.
-const PolicySchema = jsonx.Epoch
-
-// Policy is the committed assert policy. Constructor: LoadPolicy.
+// Policy is what the audits and the release derivations are held to:
+// the document's sections they read, the issuer every signing identity
+// they expect carries, and the provenance signer a rolling image is
+// held to. internal/policyfile builds it from the one document; it is
+// not itself a document, so it has no schema and no loader.
 type Policy struct {
-	Schema *int `json:"schema"`
-	// Issuer is the OIDC issuer every store-resident attestation this
-	// walk verifies must carry — the same value the verify policy
-	// names, repeated here so this file stands alone.
-	Issuer *string `json:"issuer,omitempty"`
+	// Issuer is the document's top-level issuer.
+	Issuer *string
+	// ProvenanceSigner is trust.provenance.signerWorkflow: a rolling
+	// image's provenance is build provenance, so its signer is the one
+	// `verify` holds a release's images to, never restated here.
+	ProvenanceSigner *string
 	// DebtFile is the committed exceptions file (repo-relative in the
 	// policy repo's checkout) holding human-asserted debt. It sits at
 	// the ROOT because every target reads it (#147): excusability is a
@@ -50,7 +45,7 @@ type Policy struct {
 	// the file is. Absent means the org declares no exceptions —
 	// validate by declared obligation, so nothing is excusable and
 	// every finding stands.
-	DebtFile *string `json:"debtFile,omitempty"`
+	DebtFile *string
 	// Population is the organisation's own statement of which
 	// repositories bear evidence, and on which tracks (stele#153). It
 	// sits at the ROOT beside debtFile and for the same reason: every
@@ -58,29 +53,42 @@ type Policy struct {
 	// one walk's section would be a second population for the other
 	// five. Absent means the default predicate — archived repositories
 	// and forks out, everything else in, on every track.
-	Population  *population.Declaration `json:"population,omitempty"`
-	Evidence    *EvidencePolicy         `json:"evidence"`
-	BlastRadius *BlastRadiusPolicy      `json:"blastRadius,omitempty"`
-	Tags        *TagsPolicy             `json:"tags,omitempty"`
-	Chains      *ChainsPolicy           `json:"chains,omitempty"`
-	Permissions *PermissionsPolicy      `json:"permissions,omitempty"`
+	Population *population.Declaration
+	// Evidence declares what a release publishes and how each asset is
+	// named. Absent, whoever needs it asks EvidenceSection, which
+	// refuses by name.
+	Evidence    *EvidencePolicy
+	BlastRadius *BlastRadiusPolicy
+	Tags        *TagsPolicy
+	Chains      *ChainsPolicy
+	Permissions *PermissionsPolicy
 	// SignerCertificates declares the signer-certificate watch
 	// (stele#387): the certificate transparency log to read, and the
 	// signing workflows whose every certificate must reconcile against
 	// a signing the population performed. Its presence is the declared
 	// obligation; the identity's issuer is the top-level Issuer.
-	SignerCertificates *SignerCertificatesPolicy `json:"signerCertificates,omitempty"`
+	SignerCertificates *SignerCertificatesPolicy
 	// Published declares where a release's file subjects are served,
 	// for the published-bytes proof (stele#392): the registries, each
 	// claiming subjects by extension and serving them at a URL
 	// template. Its presence is what `assert published` needs.
-	Published *PublishedPolicy `json:"published,omitempty"`
+	Published *PublishedPolicy
+}
+
+// EvidenceSection is the evidence section for a reader that cannot run
+// without it: the one refusal of a policy that declares none.
+func (p *Policy) EvidenceSection() (*EvidencePolicy, error) {
+	if p.Evidence == nil {
+		return nil, errors.New("the policy declares no evidence section")
+	}
+
+	return p.Evidence, nil
 }
 
 // ChainsPolicy parameterises the chain-coverage audit (stele#94).
 // Where the ledger lives and which branches it covers come from the
-// verify policy's source section — the one declaration — so the only
-// content here is the exception list. The section's PRESENCE is the
+// source section — the one declaration — so the only content here is
+// the exception list. The section's PRESENCE is the
 // declared obligation: an org that declares it audits every
 // population member.
 type ChainsPolicy struct {
@@ -612,7 +620,7 @@ type EvidencePolicy struct {
 	// bundles ride as release assets. The machinery version is the
 	// version of the shared release machinery the release pinned at
 	// its tag; a repository carrying its own machinery uses its own
-	// version (docs/assert-policy-schema.md defines it once).
+	// version (docs/policy-schema.md defines it once).
 	StoreVSAFromVersion *string `json:"storeVsaFromVersion"`
 	// Continuous, when set, adds the continuous-digest half: repos
 	// whose stub calls the declared continuous workflow publish
@@ -641,7 +649,7 @@ type EvidencePolicy struct {
 	// EnrichmentFromVersion is the machinery version (inclusive) from
 	// which a release owes a build-enrichment claim (stele#109) — the
 	// same epoch semantics again, defined once in owedFrom. The epoch
-	// lives HERE, not in the verify policy: verify judges the single
+	// lives HERE, not in build.enrichment: verify judges the single
 	// release it is pointed at and stays epoch-free; whether history
 	// owes the obligation is the corpus walk's question, and the
 	// corpus walk is assert's — which already derives the machinery
@@ -754,8 +762,10 @@ func (p *PublishPolicy) validate() error {
 
 // ContinuousPolicy parameterises the continuous-digest half. Every
 // field is the adopter's declared convention — which stub marks a
-// publishing repo, where its images live, and which workflow's
-// identity signs them — never a shape this engine assumes.
+// publishing repo, where its images live, and how the signer's pin is
+// spelled — never a shape this engine assumes. WHO signs them is not
+// here: it is trust.provenance.signerWorkflow, stated once for every
+// provenance the policy trusts.
 type ContinuousPolicy struct {
 	// StubPath is the caller stub whose presence marks a repo as
 	// publishing continuous digests.
@@ -766,13 +776,12 @@ type ContinuousPolicy struct {
 	// Registry and Tag address the rolling image.
 	Registry *string `json:"registry"`
 	Tag      *string `json:"tag"`
-	// SignerWorkflow is the signer's workflow PATH (owner/repo/path);
-	// the certificate identity is that path at the pin, because the
-	// signer is reached through a commit-pinned uses: and the pin is
-	// the certificate's ref. SignerPinPattern finds the pins the
-	// producing repo's own workflows declare, so the expected
-	// identity is DERIVED from the consuming tree, never a literal.
-	SignerWorkflow   *string `json:"signerWorkflow"`
+	// SignerPinPattern finds the pins the released tree the stub calls
+	// declares for the provenance signer. The certificate identity is
+	// the signer's workflow at the pin, because the signer is reached
+	// through a commit-pinned uses: and the pin is the certificate's
+	// ref — so the expected identity is DERIVED from the consuming
+	// chain, never a literal.
 	SignerPinPattern *string `json:"signerPinPattern"`
 }
 
@@ -921,7 +930,7 @@ type BaseImageScope struct {
 func (c *ContinuousPolicy) validate() error {
 	for name, f := range map[string]*string{
 		"stubPath": c.StubPath, "stubUses": c.StubUses, "registry": c.Registry,
-		"tag": c.Tag, paramSignerWorkflow: c.SignerWorkflow, "signerPinPattern": c.SignerPinPattern,
+		"tag": c.Tag, "signerPinPattern": c.SignerPinPattern,
 	} {
 		if f == nil || *f == "" {
 			return fmt.Errorf("evidence.continuous.%s is absent or empty", name)
@@ -1050,8 +1059,7 @@ func (u *UpstreamBase) Pattern() (*regexp.Regexp, error) {
 // predicate URI is policy data whichever way a base is approved.
 const paramPredicateType = "predicateType"
 
-// paramSignerWorkflow names the signer both the continuous leg and a
-// shared-signer scope declare.
+// paramSignerWorkflow names the signer a shared-signer scope declares.
 const paramSignerWorkflow = "signerWorkflow"
 
 // paramRunnerEnvironment names the runner environment a shared-signer
@@ -1328,11 +1336,10 @@ type ClassPolicy struct {
 	// each obligation carrying its own epoch.
 	AssetPrefixes []AssetObligation `json:"assetPrefixes,omitempty"`
 	// Enrichment names the dependency claims a release declaring this
-	// class owes ON TOP of the verify policy's universal required set
-	// (stele#122). Names must live inside that policy's required ∪
-	// permitted — one vocabulary, no second truth; the verify engine
-	// refuses a demand that steps outside it, because this file
-	// cannot see the other document.
+	// class owes ON TOP of build.enrichment's universal required set
+	// (stele#122). Names must live inside that section's required ∪
+	// permitted — one vocabulary, no second truth, held where the
+	// document loads.
 	Enrichment []string `json:"enrichment,omitempty"`
 	// Inventory declares what a release of this class owes as
 	// inventory (stele#396): an engine-owned kind and that kind's
@@ -1358,7 +1365,7 @@ type ClassPolicy struct {
 
 // validateClasses holds the per-class guards: a class must require
 // something, and its enrichment names — what a release declaring it
-// owes its build-enrichment claim, on top of the verify policy's
+// owes its build-enrichment claim, on top of build.enrichment's
 // universal set — form a set, so empty and repeated names refuse.
 func validateClasses(classes map[string]ClassPolicy) error {
 	if len(classes) == 0 {
@@ -1440,65 +1447,15 @@ func validateClassShapes(name string, c *ClassPolicy) error {
 	return nil
 }
 
-// LoadPolicy reads and validates the committed assert policy. The
-// schema gate fires inside DecodeVersioned, BEFORE strict decoding —
-// so a policy from another schema refuses with a version error,
-// never incidentally with an unknown-field error (stele#107).
-func LoadPolicy(r io.Reader) (*Policy, error) {
-	p, err := jsonx.DecodeVersioned[Policy](r, PolicySchema)
-	if err != nil {
-		return nil, fmt.Errorf("assert: policy: %w", err)
-	}
-
-	if err := p.validate(); err != nil {
-		return nil, fmt.Errorf("assert: policy: %w", err)
-	}
-
-	return p, nil
-}
-
-func (p *Policy) validate() error {
-	e := p.Evidence
-	if e == nil {
-		return errors.New("evidence is absent")
-	}
-
-	for name, field := range map[string]*string{
-		"evidence.sbomSuffix":     e.SBOMSuffix,
-		"evidence.checksums":      e.Checksums,
-		"evidence.umbrellaBundle": e.UmbrellaBundle,
-		"evidence.manifestAsset":  e.ManifestAsset,
-	} {
-		if field == nil || *field == "" {
-			return fmt.Errorf("%s is absent or empty", name)
+// Validate holds every declared section to its own rules: absent means
+// the obligation does not exist, declared means every field of it. A
+// rule that spans two sections is the document's (internal/policyfile),
+// never this method's.
+func (p *Policy) Validate() error {
+	if p.Evidence != nil {
+		if err := p.Evidence.validate(); err != nil {
+			return err
 		}
-	}
-
-	if err := validateClasses(e.Classes); err != nil {
-		return err
-	}
-
-	if err := e.validateEpochs(); err != nil {
-		return err
-	}
-
-	// A source verdict binds a SIGNED tag to its commit: owing one
-	// from a version while declaring no tag obligation is an
-	// obligation nothing can ever meet, and the corpus walk would red
-	// every release past it for a reason the policy wrote itself.
-	if err := p.validateSourceVerdict(); err != nil {
-		return err
-	}
-
-	// Only an attestation has an issuer: an upstream entry judges
-	// unsigned provenance, so a section declaring only those owes none.
-	if (e.Continuous != nil || e.BaseImages != nil && len(e.BaseImages.Scopes) > 0) &&
-		(p.Issuer == nil || *p.Issuer == "") {
-		return errors.New("issuer is required when evidence.continuous or an evidence.baseImages scope is declared")
-	}
-
-	if err := e.validateSections(); err != nil {
-		return err
 	}
 
 	if p.BlastRadius != nil {
@@ -1523,52 +1480,55 @@ func (p *Policy) validate() error {
 		}
 	}
 
-	if err := p.validateSignerCertificates(); err != nil {
-		return err
+	if p.SignerCertificates != nil {
+		if err := p.SignerCertificates.validate(); err != nil {
+			return err
+		}
 	}
 
 	if err := p.Published.validate(); err != nil {
 		return err
 	}
 
-	return p.validateTags()
+	if p.Tags != nil {
+		return p.Tags.validate()
+	}
+
+	return nil
 }
 
-// validateSignerCertificates validates the OPTIONAL signer-certificate
-// section; declared means the issuer beside it, because a signer
-// identity is a subject AND the issuer that vouched for it.
-func (p *Policy) validateSignerCertificates() error {
-	if p.SignerCertificates == nil {
-		return nil
+func (e *EvidencePolicy) validate() error {
+	for name, field := range map[string]*string{
+		"evidence.sbomSuffix":     e.SBOMSuffix,
+		"evidence.checksums":      e.Checksums,
+		"evidence.umbrellaBundle": e.UmbrellaBundle,
+		"evidence.manifestAsset":  e.ManifestAsset,
+	} {
+		if field == nil || *field == "" {
+			return fmt.Errorf("%s is absent or empty", name)
+		}
 	}
 
-	if p.Issuer == nil || *p.Issuer == "" {
-		return errors.New("issuer is required when signerCertificates is declared")
+	if err := validateClasses(e.Classes); err != nil {
+		return err
 	}
 
-	return p.SignerCertificates.validate()
-}
-
-// validateTags validates the OPTIONAL tags section; declared means
-// every field, and the issuer beside it.
-func (p *Policy) validateTags() error {
-	if p.Tags == nil {
-		return nil
+	if err := e.validateEpochs(); err != nil {
+		return err
 	}
 
-	if p.Issuer == nil || *p.Issuer == "" {
-		return errors.New("issuer is required when tags is declared")
+	if err := e.validateSourceVerdict(); err != nil {
+		return err
 	}
 
-	return p.Tags.validate()
+	return e.validateSections()
 }
 
 // validateSourceVerdict refuses half a source-verdict declaration:
 // the epoch and the asset name are one obligation (when it is owed,
-// and where it is read), and the tag obligation it binds must exist.
-func (p *Policy) validateSourceVerdict() error {
-	e := p.Evidence
-
+// and where it is read). That the tag obligation it binds must exist is
+// the document's rule.
+func (e *EvidencePolicy) validateSourceVerdict() error {
 	switch {
 	case e.SourceVerdictFromVersion != nil && e.SourceVerdictBundle == nil:
 		return errors.New("evidence.sourceVerdictFromVersion is declared without evidence.sourceVerdictBundle — " +
@@ -1578,9 +1538,6 @@ func (p *Policy) validateSourceVerdict() error {
 			"an asset name owes nothing until an epoch says from when")
 	case e.SourceVerdictBundle != nil && *e.SourceVerdictBundle == "":
 		return errors.New("evidence.sourceVerdictBundle is empty")
-	case e.SourceVerdictFromVersion != nil && p.Tags == nil:
-		return errors.New("evidence.sourceVerdictFromVersion is declared but the policy declares no tags section — " +
-			"a source verdict binds a signed tag, and this policy owes none")
 	}
 
 	return nil
@@ -1678,12 +1635,12 @@ func (e *EvidencePolicy) enrichment(machineryVersion string) bool {
 func SourceVerdictOwed(e *EvidencePolicy, tags *TagsPolicy, repo, tag, machineryVersion string) (bool, string) {
 	switch {
 	case e.SourceVerdictFromVersion == nil:
-		return false, "the assert policy declares no evidence.sourceVerdictFromVersion"
+		return false, "the policy declares no evidence.sourceVerdictFromVersion"
 	case !owedFrom(e.SourceVerdictFromVersion, machineryVersion):
 		return false, "machinery " + machineryVersion + " predates evidence.sourceVerdictFromVersion " +
 			*e.SourceVerdictFromVersion
 	case tags == nil:
-		return false, "the assert policy declares no tags section"
+		return false, "the policy declares no tags section"
 	case !tags.SignsTag(repo, tag):
 		return false, "the tags section owes no signature on " + repo + "@" + tag
 	}

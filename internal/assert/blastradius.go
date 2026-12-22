@@ -210,6 +210,11 @@ func BlastRadius(
 		return nil, errors.New("assert: the policy declares no blastRadius section")
 	}
 
+	ev, err := pol.EvidenceSection()
+	if err != nil {
+		return nil, fmt.Errorf("assert: %w", err)
+	}
+
 	org := pop.Owner()
 
 	repos, err := BlastRadiusSubjects.Enumerate(pop)
@@ -250,7 +255,7 @@ func BlastRadius(
 	}
 
 	walk := &sbomwalk.Walk{
-		Org: org, SBOMSuffix: *pol.Evidence.SBOMSuffix, Forge: forge, Scanner: scanner,
+		Org: org, SBOMSuffix: *ev.SBOMSuffix, Forge: forge, Scanner: scanner,
 	}
 
 	if err := walk.Releases(repos, w.inventory); err != nil {

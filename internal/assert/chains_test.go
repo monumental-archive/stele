@@ -17,7 +17,9 @@ import (
 )
 
 const chainsPolicyJSON = `{
-  "schema": 9,
+  "schema": 10,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -33,7 +35,7 @@ const chainsPolicyJSON = `{
 func loadChainsPolicy(t *testing.T) *assert.Policy {
 	t.Helper()
 
-	p, err := assert.LoadPolicy(strings.NewReader(chainsPolicyJSON))
+	p, err := loadPolicy(chainsPolicyJSON)
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}
@@ -200,10 +202,10 @@ func TestChainsRefusals(t *testing.T) {
 
 	pol := loadChainsPolicy(t)
 
-	noSection, err := assert.LoadPolicy(strings.NewReader(strings.Replace(chainsPolicyJSON,
+	noSection, err := loadPolicy(strings.Replace(chainsPolicyJSON,
 		`"chains": {
     "exceptions": [{"repo": "lab", "reason": "lab-first activation, tracked in acme#1"}]
-  }`, `"chains": {"exceptions": []}`, 1)))
+  }`, `"chains": {"exceptions": []}`, 1))
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}
@@ -278,9 +280,9 @@ func TestChainsPolicyValidation(t *testing.T) {
     "exceptions": [{"repo": "lab", "reason": "lab-first activation, tracked in acme#1"}]
   }`, tc.section, 1)
 
-			_, err := assert.LoadPolicy(strings.NewReader(doc))
+			_, err := loadPolicy(doc)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("LoadPolicy = %v, want a refusal naming %q", err, tc.want)
+				t.Fatalf("Load = %v, want a refusal naming %q", err, tc.want)
 			}
 		})
 	}

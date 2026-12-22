@@ -7,7 +7,7 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
-	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/vsa"
 )
@@ -199,7 +199,7 @@ func TestReleaseRunnerEnvironmentIsDeclared(t *testing.T) {
 
 	const forgeHosted = "forge-hosted"
 
-	declared, err := policy.Load(strings.NewReader(strings.Replace(policyJSON,
+	declared, err := policyfile.Load([]byte(strings.Replace(policyJSON,
 		`"runnerEnvironments": ["github-hosted"]`, `"runnerEnvironments": ["`+forgeHosted+`"]`, 1)))
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +210,7 @@ func TestReleaseRunnerEnvironmentIsDeclared(t *testing.T) {
 	w.build(t)
 
 	if _, err := verify.Release(
-		declared, coords, w.subjects, w.plan(), pins, w.store.view(), fakeBV{}, discardLog,
+		declared.Verify(), coords, w.subjects, w.plan(), pins, w.store.view(), fakeBV{}, discardLog,
 	); err != nil {
 		t.Fatalf("Release = %v — a runner environment the policy lists must verify", err)
 	}
@@ -653,7 +653,7 @@ func TestReleaseVSAPredicate(t *testing.T) {
 		t.Fatalf("Release = %v", err)
 	}
 
-	const policyURI = "https://github.com/acme/canon/blob/" + machineryPin + "/slsa/verify-policy.json"
+	const policyURI = "https://github.com/acme/canon/blob/" + machineryPin + "/slsa/policy.json"
 
 	pred, err := verdict.VSAPredicate(loadPolicy(t), coords, policyURI, machineryPin, "2026-08-15T12:00:00Z")
 	if err != nil {

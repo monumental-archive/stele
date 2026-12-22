@@ -315,7 +315,9 @@ func TestSourcesOrder(t *testing.T) {
 // an unplanned prefix obligation beside its planned one, and one
 // bearing none at all.
 const plannedPolicyJSON = `{
-  "schema": 9,
+  "schema": 10,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -347,7 +349,7 @@ const plannedPolicyJSON = `{
 func TestPlannedInventories(t *testing.T) {
 	t.Parallel()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(plannedPolicyJSON))
+	pol, err := loadPolicy(plannedPolicyJSON)
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}

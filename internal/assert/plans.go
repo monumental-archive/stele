@@ -65,7 +65,7 @@ var (
 // PlanEntry is one planned inventory document: which class's leg
 // emitted it, the document name the release will carry, and the
 // closure that produces it. Strict decode: this format is stele's own
-// (docs/assert-policy-schema.md), so an unknown field is a version
+// (docs/policy-schema.md), so an unknown field is a version
 // skew, never something to skip.
 type PlanEntry struct {
 	// Class names the evidence class whose build leg emitted this

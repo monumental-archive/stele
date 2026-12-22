@@ -1,6 +1,6 @@
 // The derived inputs of `verify release` and `verify vsa` (stele#447):
 // a published release verified from what a consumer knows — the
-// repository, the tag and the policies. The signing pins and the
+// repository, the tag and the policy. The signing pins and the
 // release's own statement of what it shipped are read by the ONE
 // derivation the deep corpus walk uses (assert.PinRoots.Resolve,
 // assert.EvidencePolicy.DeriveRelease), never a copy of it. A flag
@@ -63,21 +63,6 @@ func contractSources(ev *assert.EvidencePolicy) assert.Sources {
 func (va *verifyArgs) subjectsDerived() bool { return va.subjects == "" }
 
 func (va *verifyArgs) sbomsDerived() bool { return va.mode == modeRelease && va.sboms == "" }
-
-// loadEvidencePolicy reads the publisher's assert policy, whose
-// evidence section says where a release states what it shipped. The
-// section is one the loader itself requires, so a policy without it
-// never reaches here.
-func (va *verifyArgs) loadEvidencePolicy() error {
-	ap, err := loadAssertPolicyFile(va.assertPolicy)
-	if err != nil {
-		return err
-	}
-
-	va.evidence = ap.Evidence
-
-	return nil
-}
 
 // derive fills every absent input of a release or vsa run from the
 // release itself, printing each value it derived.
@@ -151,8 +136,9 @@ func (va *verifyArgs) derivePins(rel *assert.ReleaseView, out *latch) error {
 	}
 
 	// The release workflow is the publisher's declaration
-	// (stele#448): read from --assert-policy where one is given, and
-	// refused by name at resolution where it is needed and absent.
+	// (stele#448): read from the evidence section where one is
+	// declared, and refused by name at resolution where it is needed
+	// and absent.
 	if va.evidence != nil {
 		roots.Publish = va.evidence.Publish
 	}

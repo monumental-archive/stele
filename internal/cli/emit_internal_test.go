@@ -127,7 +127,7 @@ func chainArgs(px paths, claims string) []string {
 		"--rev", emitRev, "--claims", claims,
 		"--actor", "octocat", "--actor-id", "583231",
 		"--machinery-digest", strings.Repeat("b", 40),
-		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/verify-policy.json",
+		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 		"--genesis",
 	}
 }
@@ -204,7 +204,7 @@ func TestEmitVSARefusalExitsOne(t *testing.T) {
 		"--repo", "acme/widget", "--tag", "v1.2.3",
 		"--subjects", px.subjects, "--sboms", px.subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
-		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/verify-policy.json",
+		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 	}, &stdout, &stderr)
 
 	if code != exitRefused || !strings.Contains(stderr.String(), "store torn") {
@@ -722,7 +722,7 @@ func TestEmitChainClonesForReal(t *testing.T) {
 		"--rev", tip, "--claims", claims,
 		"--actor", "octocat", "--actor-id", "583231",
 		"--machinery-digest", strings.Repeat("b", 40),
-		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/verify-policy.json",
+		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 		"--genesis",
 	}, &stdout, &stderr)
 	if code != exitOK {

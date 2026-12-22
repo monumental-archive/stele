@@ -1,5 +1,5 @@
 // The release workflow as a declaration (stele#448): pins derive from
-// the stub the assert policy names, read through internal/workflow,
+// the stub the policy names, read through internal/workflow,
 // and no workflow file name is written in this engine's code.
 
 package assert_test
@@ -366,7 +366,7 @@ func TestWorkflowContractReadsTheDeclaredStub(t *testing.T) {
 func TestPublishPolicyValidation(t *testing.T) {
 	t.Parallel()
 
-	base := `{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",` +
+	base := `{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",` +
 		` "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json", "classes": {"c": {"bundles": ["b.jsonl"]}},` +
 		` "publish": %s}}`
 
@@ -384,9 +384,9 @@ func TestPublishPolicyValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := assert.LoadPolicy(strings.NewReader(strings.Replace(base, "%s", tc.publish, 1)))
+			_, err := loadPolicy(strings.Replace(base, "%s", tc.publish, 1))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("LoadPolicy = %v, want %q", err, tc.want)
+				t.Fatalf("Load = %v, want %q", err, tc.want)
 			}
 		})
 	}

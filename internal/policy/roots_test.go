@@ -1,14 +1,12 @@
 // The root-of-trust map: the spec's own answer to "whose word do we
 // take, and how far".
 //
-// Two properties carry this file. First, absence is an ANSWER — the
-// spec defaults an unmapped attester to the track's floor, so a caller
-// must be able to tell "trusted to nothing" from "never declared", and
-// collapsing the two would silently promote every stranger to whatever
-// the floor happens to be. Second, a map that demands more than it
-// vouches for is refused AT LOAD: a target no declared attester reaches
-// caps below the demand on every run, so the disagreement is in the
-// file and reporting it nightly would blame the evidence for it.
+// Absence is an ANSWER here — the spec defaults an unmapped attester to
+// the track's floor, so a caller must be able to tell "trusted to
+// nothing" from "never declared", and collapsing the two would silently
+// promote every stranger to whatever the floor happens to be. That the
+// map must reach the targets the other sections demand is the
+// document's rule (internal/policyfile).
 
 package policy_test
 
@@ -17,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 )
 
 // rootsSection is a declared map: one attester trusted to Build 3 and
@@ -34,7 +33,7 @@ const rootsSection = `"slsaRootsOfTrust": [
 func withRoots(t *testing.T, section string) string {
 	t.Helper()
 
-	return mutate(t, `"schema": 9,`, `"schema": 9,
+	return mutate(t, `"schema": 10,`, `"schema": 10,
   `+section)
 }
 
@@ -46,10 +45,12 @@ func withRoots(t *testing.T, section string) string {
 func TestMaxLevelDistinguishesUnmappedFromTrustedToNothing(t *testing.T) {
 	t.Parallel()
 
-	p, err := policy.Load(strings.NewReader(withRoots(t, rootsSection)))
+	d, err := policyfile.Load([]byte(withRoots(t, rootsSection)))
 	if err != nil {
 		t.Fatalf("Load = %v", err)
 	}
+
+	p := d.Verify()
 
 	for _, tt := range []struct {
 		name     string
@@ -81,59 +82,18 @@ func TestMaxLevelDistinguishesUnmappedFromTrustedToNothing(t *testing.T) {
 	}
 }
 
-// TestNoMapDeclaredContradictsNothing: the map is optional, and a
-// policy without one must not acquire an unsatisfiable demand. This is
-// the adopter with a target level and no vouching map — the spec
-// default applies and there is nothing to reconcile.
-func TestNoMapDeclaredContradictsNothing(t *testing.T) {
+// TestNoMapDeclaredAnswersNothing: the map is optional, and a policy
+// without one vouches for nobody.
+func TestNoMapDeclaredAnswersNothing(t *testing.T) {
 	t.Parallel()
 
-	p, err := policy.Load(strings.NewReader(valid))
+	p, err := policyfile.Load([]byte(valid))
 	if err != nil {
 		t.Fatalf("Load(no map) = %v", err)
 	}
 
-	if _, declared := p.MaxLevel("https://github.com/acme/signer", "BUILD"); declared {
+	if _, declared := p.Verify().MaxLevel("https://github.com/acme/signer", "BUILD"); declared {
 		t.Error("an undeclared map answered as though it declared something")
-	}
-}
-
-// TestReachabilitySkipsSectionsAPolicyDoesNotDeclare: a map is
-// reconciled against the targets that EXIST. A policy declaring a
-// build target, a root of trust, and no source section at all must
-// load — the adopter who publishes binaries and makes no source claim
-// is the ordinary case, and inventing a source demand to check against
-// would refuse a policy that contradicts nothing.
-func TestReachabilitySkipsSectionsAPolicyDoesNotDeclare(t *testing.T) {
-	t.Parallel()
-
-	const buildOnly = `{
-	  "schema": 9,
-	  "issuer": "https://token.example.com",
-	  "slsaRootsOfTrust": [
-	    {"attesterId": "https://github.com/acme/signer", "maxLevels": ["SLSA_BUILD_LEVEL_3"]}
-	  ],
-	  "trust": {
-	    "provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}
-	  },
-	  "build": {
-	    "buildTypes": {
-	      "https://actions.github.io/buildtypes/workflow/v1": {"externalParameterKeys": ["workflow"]}
-	    },
-	    "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
-	    "sourceRepository": "https://github.com/{owner}/{repo}",
-	    "targetLevel": "SLSA_BUILD_LEVEL_3",
-	    "runnerEnvironments": ["github-hosted"]
-	  }
-	}`
-
-	p, err := policy.Load(strings.NewReader(buildOnly))
-	if err != nil {
-		t.Fatalf("Load(build only, with a map) = %v", err)
-	}
-
-	if p.Source != nil {
-		t.Fatal("an absent source section decoded as present")
 	}
 }
 
@@ -233,37 +193,11 @@ func TestRootsOfTrustRefusals(t *testing.T) {
   `,
 			"claims track BUILD more than once",
 		},
-		{
-			"a build target no declared attester reaches",
-			`"slsaRootsOfTrust": [
-    {"attesterId": "https://github.com/acme/signer",
-     "maxLevels": ["SLSA_BUILD_LEVEL_2", "SLSA_SOURCE_LEVEL_3"]}],
-  `,
-			"build.targetLevel demands SLSA_BUILD_LEVEL_3",
-		},
-		{
-			"a branch target no declared attester reaches",
-			`"slsaRootsOfTrust": [
-    {"attesterId": "https://github.com/acme/signer",
-     "maxLevels": ["SLSA_BUILD_LEVEL_3", "SLSA_SOURCE_LEVEL_2"]}],
-  `,
-			"source.protectedBranches[0].targetLevel demands SLSA_SOURCE_LEVEL_3",
-		},
-		{
-			// Nobody is trusted on SOURCE at all, which is a different
-			// shape from being trusted too little, and must refuse the
-			// same way rather than passing for want of an entry.
-			"a track no declared attester is trusted on at all",
-			`"slsaRootsOfTrust": [
-    {"attesterId": "https://github.com/acme/signer", "maxLevels": ["SLSA_BUILD_LEVEL_3"]}],
-  `,
-			"no slsaRootsOfTrust entry is trusted that far on the SOURCE track",
-		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := policy.Load(strings.NewReader(withRoots(t, tt.section)))
+			_, err := policyfile.Load([]byte(withRoots(t, tt.section)))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Load = %v, want it to mention %q", err, tt.want)
 			}

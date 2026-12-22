@@ -21,7 +21,7 @@ import (
 // vexSubjectsSnapshot writes a replayable org: one release shipping an
 // attested inventory that names the decided package, its checksum
 // manifest, and one release that ships neither. Returns the snapshot
-// dir, the assert policy path and the decision document path.
+// dir, the policy path and the decision document path.
 //
 //nolint:gocritic // unnamedResult: three homogeneous paths, named in the comment
 func vexSubjectsSnapshot(t *testing.T) (string, string, string) {
@@ -40,7 +40,7 @@ func vexSubjectsSnapshot(t *testing.T) (string, string, string) {
 		"snap/acme/widget/releases/v1.0.0/assets/app.spdx.json": sbom,
 		"snap/acme/widget/releases/v1.0.0/assets/checksums.txt": sums,
 		"snap/acme/widget/attestations/" + digest + ".json":     `[{"bundle": 1}]`,
-		"policy.json": `{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", ` +
+		"policy.json": `{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", ` +
 			`"checksums": "checksums.txt", "umbrellaBundle": "attestations.intoto.jsonl", ` +
 			`"manifestAsset": "evidence-manifest.json", ` +
 			`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}, ` +
@@ -187,7 +187,7 @@ func TestDeriveVEXSubjectsRefusals(t *testing.T) {
 			want: exitRefused,
 			// The loader is shared with `stele level`; this verb keeps
 			// its own name on its own failures (stele#260).
-			says: "derive vex-subjects: open ",
+			says: "derive vex-subjects: reading the policy (--policy): open ",
 		},
 		{
 			name: "a policy this schema cannot read",
@@ -198,7 +198,7 @@ func TestDeriveVEXSubjectsRefusals(t *testing.T) {
 			want: exitRefused,
 			// The decode leg of the same guard: the loader owns the
 			// path, the caller owns the verb.
-			says: "derive vex-subjects: " + stale + ": assert: policy:",
+			says: "derive vex-subjects: " + stale + ": policy:",
 		},
 	}
 
@@ -227,7 +227,7 @@ func TestDeriveVEXSubjectsWithoutBlastRadius(t *testing.T) {
 	swapScanner(t, cliScanner{out: vexSubjectsScan})
 
 	policy := filepath.Join(t.TempDir(), "policy.json")
-	body := `{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", ` +
+	body := `{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", ` +
 		`"checksums": "checksums.txt", "umbrellaBundle": "attestations.intoto.jsonl", ` +
 		`"manifestAsset": "evidence-manifest.json", ` +
 		`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}}`

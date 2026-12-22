@@ -48,17 +48,17 @@ const popRoster = `"population": {"repositories": [
     {"repo": "signer", "tracks": ["source"], "reason": "the signing workflow repository"}
   ]},`
 
-// popPolicy writes an assert policy carrying the given population
+// popPolicy writes a policy carrying the given population
 // section ("" for none).
 func popPolicy(t *testing.T, section string) string {
 	t.Helper()
 
-	doc := `{"schema": 9, ` + section + `
+	doc := `{` + minimalMembers + `, ` + section + `
   "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
     "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
     "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}}`
 
-	path := filepath.Join(t.TempDir(), "assert-policy.json")
+	path := filepath.Join(t.TempDir(), "policy.json")
 	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestDerivePopulationIsTheAssertPopulation(t *testing.T) {
 
 	policyPath := popPolicy(t, popRoster)
 
-	pol, err := loadAssertPolicy(policyPath)
+	pol, err := (&policyFlag{path: policyPath}).load()
 	if err != nil {
 		t.Fatal(err)
 	}

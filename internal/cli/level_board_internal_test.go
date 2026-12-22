@@ -12,14 +12,16 @@ import (
 	"testing"
 )
 
-// boardPolicy writes an assert policy declaring a population, and
+// boardPolicy writes a policy declaring a population, and
 // returns its path.
 func boardPolicy(t *testing.T, population string) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "assert-policy.json")
+	path := filepath.Join(t.TempDir(), "policy.json")
 	doc := `{
-	  "schema": 9,
+	  "schema": 10,
+	  "issuer": "https://token.example.com",
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  ` + population + `
 	  "evidence": {
 	    "sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
@@ -218,7 +220,7 @@ func TestLevelBoardRefusals(t *testing.T) {
 			// Attributed to the verb that ran: the loader is shared with
 			// `derive vex-subjects` and once lent that verb's name to a
 			// board run nobody had asked it for (stele#260).
-			want: exitBlind, says: "level: open absent.json",
+			want: exitBlind, says: "level: reading the policy (--policy): open absent.json",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

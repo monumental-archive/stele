@@ -5,21 +5,20 @@
 // message rather than against the doc (stele#150). Prose nothing
 // executes drifts; this file makes the doc a test input.
 
-package policy_test
+package policyfile_test
 
 import (
 	"os"
 	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
-	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 )
 
 // TestSchemaDocExamplesLoad splices every `json policy-fragment` fence
 // in docs/policy-schema.md into the `json policy` document at the
-// object it names, and runs the composition through policy.Load.
+// object it names, and runs the composition through policyfile.Load.
 //
 // Composition rather than fence-by-fence loading, for two reasons: a
 // fragment is a member list, not a document, so it has no meaning
@@ -45,7 +44,7 @@ func TestSchemaDocExamplesLoad(t *testing.T) {
 		composed = splice(t, composed, f)
 	}
 
-	p, err := policy.Load(strings.NewReader(composed))
+	p, err := policyfile.Load([]byte(composed))
 	if err != nil {
 		t.Fatalf("the document's own examples do not compose into a policy Load accepts: %v\n%s", err, composed)
 	}

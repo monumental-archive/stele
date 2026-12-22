@@ -39,7 +39,9 @@ type builds struct {
 // major) — the classes are the policy's, never the code's (stele#442).
 // "docs-only" is declared with no subjects at all.
 const preReleasePolicy = `{
-  "schema": 9,
+  "schema": 10,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -68,14 +70,14 @@ func newBuilds(t *testing.T, classes string) *builds {
 
 	dir := t.TempDir()
 
-	policy := filepath.Join(dir, "assert-policy.json")
+	policy := filepath.Join(dir, "policy.json")
 	if err := os.WriteFile(policy, []byte(preReleasePolicy), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	return &builds{dir: dir, args: []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0", "--classes", classes,
-		"--assert-policy", policy,
+		"--policy", policy,
 	}}
 }
 
@@ -476,7 +478,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 			exitUsage, "evidence.classes.docs-only in",
 		},
 		{
-			"no assert policy",
+			"no policy",
 			func(t *testing.T) (*builds, []string) {
 				t.Helper()
 
@@ -484,7 +486,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 					"verify", "repro", "--repo", "a/b", "--tag", "v1", "--classes", "go-binary",
 				}}, nil
 			},
-			exitUsage, "--assert-policy is required with --classes: each class's subject shape is declared there",
+			exitUsage, "--policy is required with --classes: each class's subject shape is declared there",
 		},
 		{
 			"a post-release flag in the pre-release form",

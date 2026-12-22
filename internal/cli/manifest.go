@@ -106,11 +106,12 @@ func (l *legSubjectSet) key() string { return l.class + ":" + l.target }
 
 // manifestFlags is the raw flag surface, before anything is read.
 type manifestFlags struct {
-	classes, storeVSA, policyPath string
-	assetsDir, bundlesDir         string
-	machineryTree                 string
-	rehearsal                     bool
-	legLines, registryLines       classLines
+	policy                  policyFlag
+	classes, storeVSA       string
+	assetsDir, bundlesDir   string
+	machineryTree           string
+	rehearsal               bool
+	legLines, registryLines classLines
 }
 
 // parseManifestArgs reads the flag surface, then prepares the inputs:
@@ -140,10 +141,8 @@ func parseManifestArgs(args []string, stderr io.Writer) (*manifestArgs, int) {
 			" is the name it is placed under, or one flat file is the policy's umbrella bundle")
 	flags.BoolVar(&mf.rehearsal, "rehearsal", false,
 		"the run is a rehearsal: a release with no bundle is reported, not refused")
-	flags.StringVar(&mf.policyPath, "assert-policy", "",
-		"assert policy whose evidence vocabulary types each asset (required) — which names mark a "+
-			"document ABOUT the release is a declared org fact, never this tool's knowledge. Named for "+
-			"the document it takes: --policy is the VERIFY policy in this verb's other modes")
+	mf.policy.register(flags, ", whose evidence vocabulary types each asset (required) — which names mark a "+
+		"document ABOUT the release is a declared org fact, never this tool's knowledge")
 	flags.Var(&mf.legLines, "leg-lines",
 		"one class's build subject lines as its legs emitted them, `<target> <sha256>  <name>`, as"+
 			" `<class>=<file>`, repeatable once per class — the split only the publisher holds, and the"+
@@ -182,8 +181,8 @@ func parseManifestArgs(args []string, stderr io.Writer) (*manifestArgs, int) {
 	case mf.bundlesDir == "":
 		return ma, usageFail("--bundles-dir is required — a release's provenance is placed beside what it" +
 			" describes, or its absence is declared a rehearsal")
-	case mf.policyPath == "":
-		return ma, usageFail("--assert-policy is required: the asset types come from the org's declared" +
+	case mf.policy.path == "":
+		return ma, usageFail("--policy is required: the asset types come from the org's declared" +
 			" evidence vocabulary, and this tool holds no names of its own")
 	}
 
@@ -212,7 +211,12 @@ func prepareManifest(ma *manifestArgs, mf *manifestFlags) error {
 		return err
 	}
 
-	pol, err := loadEvidencePolicy(mf.policyPath)
+	doc, err := mf.policy.load()
+	if err != nil {
+		return err
+	}
+
+	pol, err := doc.Assert().EvidenceSection()
 	if err != nil {
 		return err
 	}
@@ -241,24 +245,6 @@ func prepareManifest(ma *manifestArgs, mf *manifestFlags) error {
 	ma.notes = notes
 
 	return nil
-}
-
-// loadEvidencePolicy reads the assert policy's evidence vocabulary.
-func loadEvidencePolicy(path string) (*assert.EvidencePolicy, error) {
-	pf, err := os.Open(path) //nolint:gosec // the policy path is operator-supplied by design
-	if err != nil {
-		return nil, err //nolint:wrapcheck // the path is in the message; a prefix would say it twice
-	}
-	defer pf.Close() //nolint:errcheck // read-only close
-
-	// The loader refuses a policy with no evidence section, so the
-	// vocabulary is always there to type with.
-	pol, err := assert.LoadPolicy(pf)
-	if err != nil {
-		return nil, err
-	}
-
-	return pol.Evidence, nil
 }
 
 // manifestEntries splits each class's lines into legs and stamps each
@@ -472,11 +458,10 @@ func runEmitManifest(ma *manifestArgs, doc io.Writer, out *latch) error {
 
 // emitManifestCmd runs the manifest mode — a function of its own,
 // because it shares none of the chain/vsa flag surface: it
-// signs nothing and walks nothing, and the policy it does read is the
-// assert vocabulary that types the assets, not the verify policy the
-// other modes carry. Wired through the document-mode seam, so the document
-// owns stdout and progress moves to stderr when no --out is given —
-// a progress line spliced into a JSON document is a corruption that
+// signs nothing and walks nothing, and the one section it reads of the
+// policy is the evidence vocabulary that types the assets. Wired
+// through the document-mode seam, so the document owns stdout and
+// progress moves to stderr when no --out is given — a progress line spliced into a JSON document is a corruption that
 // only surfaces in production.
 func emitManifestCmd(args []string, stdout, stderr io.Writer) int {
 	ma, code := parseManifestArgs(args, stderr)

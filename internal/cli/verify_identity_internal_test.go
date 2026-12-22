@@ -13,7 +13,7 @@ import (
 	"github.com/monumental-archive/stele/internal/claims"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/jsonx"
-	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
 )
 
@@ -115,9 +115,9 @@ func writePolicy(t *testing.T, doc string) string {
 func emitSigned(t *testing.T, g emit.Git, doc, rev, san string, genesis bool) {
 	t.Helper()
 
-	p, err := policy.Load(strings.NewReader(doc))
+	d, err := policyfile.Load([]byte(doc))
 	if err != nil {
-		t.Fatalf("policy.Load = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
 	readAt := "2026-08-15T00:00:00Z"
@@ -130,13 +130,13 @@ func emitSigned(t *testing.T, g emit.Git, doc, rev, san string, genesis bool) {
 		ActorLogin:   "octocat",
 		ActorID:      "583231",
 		MachineryRef: strings.Repeat("b", 40),
-		PolicyURI:    "https://github.com/acme/canon/blob/x/slsa/verify-policy.json",
+		PolicyURI:    "https://github.com/acme/canon/blob/x/slsa/policy.json",
 		Claims:       &claims.Payload{RulesReadAt: &readAt, RulesetsUpdatedAt: &[]int64{1000000}, Controls: &ctl},
 	}
 
 	now := func() time.Time { return time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC) }
 
-	if err := emit.Chain(p, in, g, sanSigner{san: san}, sanBV{}, now, func(string, ...any) {}); err != nil {
+	if err := emit.Chain(d.Verify(), in, g, sanSigner{san: san}, sanBV{}, now, func(string, ...any) {}); err != nil {
 		t.Fatalf("emitting %s signed by %s = %v", rev[:7], san, err)
 	}
 }
@@ -145,7 +145,7 @@ func TestVerifyChainReportsTheIdentityChange(t *testing.T) {
 	tests := []struct {
 		name   string
 		genSAN string // the genesis link's signer; the tip is always the shared signer
-		legacy string // the verify policy's legacyIdentity; "" = none declared
+		legacy string // the policy's legacyIdentity; "" = none declared
 		want   string // the identityChangedAt fact; "" = absent
 	}{
 		{name: "the chain changed signer", genSAN: perRepoSAN, legacy: perRepoSAN, want: tipRev},
