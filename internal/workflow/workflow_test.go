@@ -105,6 +105,21 @@ func TestParseGrantShapes(t *testing.T) {
 	}
 }
 
+// TestParseWithoutAWorkflowBlock: a file with no `permissions:` block
+// carries no grant at the workflow level.
+func TestParseWithoutAWorkflowBlock(t *testing.T) {
+	t.Parallel()
+
+	doc, err := workflow.Parse([]byte("jobs:\n  build:\n    permissions: read-all\n"))
+	if err != nil {
+		t.Fatalf("Parse = %v", err)
+	}
+
+	if doc.Grant != nil {
+		t.Fatalf("Grant = %+v — the file declares no block, so absent must stay absent", doc.Grant)
+	}
+}
+
 // TestParseAbsentIsNotEmpty holds the distinction every fallback in
 // the join reads: a job with no block takes the workflow-level
 // default, and one with an empty block does not.
