@@ -132,14 +132,14 @@ the org.
   "schema": 9,
   "release": false,
   "refusals": [
-    { "cause": "mirror-drift", "detail": "the mirrors carry \"0.14.7\" but the last release is 0.15.0 …" }
+    { "cause": "mirror-drift", "detail": "the mirrors carry Cargo.toml package.version = \"0.14.7\" but the last release is 0.15.0 …" }
   ]
 }
 ```
 
 | cause | the state, and what it would burn |
 | --- | --- |
-| `mirror-drift` | the version mirrors carry neither the last release nor the one being cut. A mirror that moved on its own is evidence of a broken earlier release; surfaced, never overwritten. |
+| `mirror-drift` | a version mirror carries neither the last release nor the one being cut, or, before a first release, anything but the one being cut; the detail names each such mirror. A mirror that moved on its own is evidence of a broken earlier release; surfaced, never overwritten. A tree where some mirrors carry the last release and the rest the one being cut is an interrupted `--prepare`, and is planned: running it again finishes it. |
 | `tag-taken` | the namespace already carries this version. The base is the highest version *reachable* from the ref, so a maintenance branch can derive a name another line already published — and a tag is an immutable name. |
 
 ## Flags

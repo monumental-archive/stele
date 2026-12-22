@@ -73,8 +73,6 @@ func TestAssemble(t *testing.T) {
 			files: []string{"Cargo.toml", "CITATION.cff", "CHANGELOG.md", "Cargo.lock"},
 			mutate: func(in *release.Inputs) {
 				in.MirrorFiles = []string{"Cargo.toml", "CITATION.cff"}
-				in.MirrorsFound = true
-				in.MirrorVersion = "0.15.0"
 				in.Changelog = "CHANGELOG.md"
 				in.Also = []string{"Cargo.lock"}
 			},
@@ -142,40 +140,25 @@ func TestAssemble(t *testing.T) {
 			want: refusedWith(release.CauseTagTaken, "would name one release twice"),
 		},
 		{
-			name: "mirrors that moved on their own are refused",
+			name: "mirrors that moved on their own are refused, each named",
 			mutate: func(in *release.Inputs) {
-				in.MirrorsFound = true
-				in.MirrorVersion = "0.14.7"
+				in.MirrorDrift = []string{
+					`Cargo.toml package.version = "0.14.7"`, `CITATION.cff version = "0.14.8"`,
+				}
 			},
-			want: refusedWith(release.CauseMirrorDrift, "the last release is 0.15.0"),
+			want: refusedWith(release.CauseMirrorDrift,
+				`the mirrors carry Cargo.toml package.version = "0.14.7", CITATION.cff version = "0.14.8" `+
+					"but the last release is 0.15.0; a mirror that moved on its own is evidence"),
 		},
 		{
 			name: "mirrors ahead of any release are refused",
 			mutate: func(in *release.Inputs) {
 				in.Base = nil
-				in.MirrorsFound = true
-				in.MirrorVersion = "9.9.9"
+				in.MirrorDrift = []string{`Cargo.toml package.version = "9.9.9"`}
 			},
-			want: refusedWith(release.CauseMirrorDrift, "nothing released them"),
-		},
-		{
-			// A release step must be safe to repeat: mirrors already
-			// carrying the version being cut are the release being cut,
-			// not drift.
-			name:  "mirrors already carrying this release are a re-run",
-			files: []string{"Cargo.toml"},
-			mutate: func(in *release.Inputs) {
-				in.MirrorsFound = true
-				in.MirrorVersion = "0.16.0"
-				in.MirrorFiles = []string{"Cargo.toml"}
-			},
-			want: func(t *testing.T, p *release.Plan) {
-				t.Helper()
-
-				if !p.Release {
-					t.Errorf("a re-run was refused: %v", p.Refusals)
-				}
-			},
+			want: refusedWith(release.CauseMirrorDrift,
+				`the mirrors carry Cargo.toml package.version = "9.9.9" `+
+					"before any release in this namespace; nothing released them"),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -290,8 +273,6 @@ func TestAssembleWritesNothing(t *testing.T) {
 
 	in := inputs(t, root)
 	in.MirrorFiles = []string{"Cargo.toml"}
-	in.MirrorsFound = true
-	in.MirrorVersion = "0.15.0"
 	in.Changelog = "CHANGELOG.md"
 
 	first, err := release.Assemble(in)

@@ -6,6 +6,7 @@ package manifest_test
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -247,5 +248,156 @@ func TestRewriteThroughASymlink(t *testing.T) {
 				t.Errorf("real.toml = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// openRoot opens the tree at dir for the length of the test.
+func openRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	return root
+}
+
+// contents is what every mirror of the tree at dir holds, a file that
+// cannot be read standing as its refusal.
+func contents(t *testing.T, dir string) map[string]string {
+	t.Helper()
+
+	root := openRoot(t, dir)
+	held := make(map[string]string)
+
+	for _, name := range []string{"CITATION.cff", "Cargo.toml"} {
+		b, err := root.ReadFile(name)
+		if err != nil {
+			held[name] = err.Error()
+
+			continue
+		}
+
+		held[name] = string(b)
+	}
+
+	return held
+}
+
+// TestRefusedRewriteChangesNothing: Cargo.toml is the second file a
+// rewrite reaches, so its refusal arrives after CITATION.cff was
+// accepted; neither may have changed, in the tree or outside it.
+func TestRefusedRewriteChangesNothing(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		// arrange changes the tree at root after it was read; outside is
+		// a second tree beside it holding the same files.
+		arrange func(t *testing.T, root *os.Root, outside string)
+		refusal string
+	}{
+		{
+			name: "the second file removed",
+			arrange: func(t *testing.T, root *os.Root, _ string) {
+				t.Helper()
+
+				if err := root.Remove("Cargo.toml"); err != nil {
+					t.Fatal(err)
+				}
+			},
+			refusal: "manifest: writing Cargo.toml: openat Cargo.toml: no such file or directory",
+		},
+		{
+			name: "the second file made read-only",
+			arrange: func(t *testing.T, root *os.Root, _ string) {
+				t.Helper()
+
+				if err := root.Chmod("Cargo.toml", 0o400); err != nil {
+					t.Fatal(err)
+				}
+			},
+			refusal: "manifest: writing Cargo.toml: openat Cargo.toml: permission denied",
+		},
+		{
+			name: "the second file a symlink out of the tree",
+			arrange: func(t *testing.T, root *os.Root, outside string) {
+				t.Helper()
+
+				if err := root.Remove("Cargo.toml"); err != nil {
+					t.Fatal(err)
+				}
+
+				link(t, filepath.Join(outside, "Cargo.toml"), root.Name(), "Cargo.toml")
+			},
+			refusal: "manifest: writing Cargo.toml: openat Cargo.toml: path escapes from parent",
+		},
+		{
+			name: "the second file edited",
+			arrange: func(t *testing.T, root *os.Root, _ string) {
+				t.Helper()
+
+				if err := root.WriteFile("Cargo.toml", []byte(crate+"# edited\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			refusal: "manifest: Cargo.toml changed since it was read",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			files := map[string]string{"Cargo.toml": crate, "CITATION.cff": citationCff}
+			dir, outside := tree(t, files), tree(t, files)
+
+			set, err := manifest.Detect(dir)
+			if err != nil {
+				t.Fatalf("Detect = %v", err)
+			}
+
+			tt.arrange(t, openRoot(t, dir), outside)
+
+			before, beforeOutside := contents(t, dir), contents(t, outside)
+
+			if _, err := set.Rewrite("9.9.9", "2026-12-22"); err == nil || err.Error() != tt.refusal {
+				t.Errorf("Rewrite = %v, want %q", err, tt.refusal)
+			}
+
+			if after := contents(t, dir); !maps.Equal(after, before) {
+				t.Errorf("the refused rewrite changed the tree:\n%q\nwant\n%q", after, before)
+			}
+
+			if after := contents(t, outside); !maps.Equal(after, beforeOutside) {
+				t.Errorf("the refused rewrite changed the tree beside it:\n%q\nwant\n%q", after, beforeOutside)
+			}
+		})
+	}
+}
+
+// TestRewriteToAShorterVersion: a file is written in place, so the
+// bytes past the new end are cut and not left behind.
+func TestRewriteToAShorterVersion(t *testing.T) {
+	t.Parallel()
+
+	dir := tree(t, map[string]string{"Cargo.toml": strings.Replace(crate, "0.9.0", "0.9.0-alpha.1", 1)})
+
+	set, err := manifest.Detect(dir)
+	if err != nil {
+		t.Fatalf("Detect = %v", err)
+	}
+
+	if _, err := set.Rewrite("0.9.0", "2026-12-22"); err != nil {
+		t.Fatalf("Rewrite = %v", err)
+	}
+
+	if got := read(t, dir, "Cargo.toml"); got != crate {
+		t.Errorf("Cargo.toml = %q, want %q", got, crate)
 	}
 }

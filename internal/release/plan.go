@@ -150,11 +150,11 @@ type Inputs struct {
 	// MirrorFiles are the version mirrors the release commit carries,
 	// from the one detection that also rewrites them.
 	MirrorFiles []string
-	// MirrorVersion is what those mirrors carry now, and MirrorsFound
-	// whether the tree has any — a tree with none is a fact, not a
-	// missing read.
-	MirrorVersion string
-	MirrorsFound  bool
+	// MirrorDrift names each mirror that carries neither the last
+	// release nor the one being cut, as `<path> <field> = "<value>"`;
+	// before a first release, each that does not carry the one being
+	// cut. Empty is no drift.
+	MirrorDrift []string
 	// Changelog is the file the notes are spliced into, when the
 	// caller keeps one.
 	Changelog string
@@ -244,28 +244,20 @@ func (in *Inputs) refusals(version, tag string) []Refusal {
 		}
 	}
 
-	// The mirrors must carry either the version last released (a fresh
-	// run) or the one being released (a re-run of a release step, which
-	// must be safe to repeat). Anything else is a mirror that moved on
-	// its own, which is evidence — surfaced, never overwritten.
-	if in.MirrorsFound && in.MirrorVersion != version {
-		if in.Base == nil {
-			out = append(out, Refusal{
-				Cause: CauseMirrorDrift,
-				Detail: fmt.Sprintf(
-					"the mirrors carry %q before any release in this namespace; nothing released them",
-					in.MirrorVersion,
-				),
-			})
-		} else if in.MirrorVersion != in.Base.String() {
-			out = append(out, Refusal{
-				Cause: CauseMirrorDrift,
-				Detail: fmt.Sprintf(
-					"the mirrors carry %q but the last release is %s; a mirror that moved on its own is evidence",
-					in.MirrorVersion, in.Base,
-				),
-			})
+	// Each mirror must carry the version last released or the one being
+	// released, which is that release's own write (a re-run, or a run
+	// that finishes an interrupted one). Anything else is a mirror that
+	// moved on its own, which is evidence — surfaced, never overwritten.
+	if len(in.MirrorDrift) > 0 {
+		why := "before any release in this namespace; nothing released them"
+		if in.Base != nil {
+			why = fmt.Sprintf("but the last release is %s; a mirror that moved on its own is evidence", in.Base)
 		}
+
+		out = append(out, Refusal{
+			Cause:  CauseMirrorDrift,
+			Detail: fmt.Sprintf("the mirrors carry %s %s", strings.Join(in.MirrorDrift, ", "), why),
+		})
 	}
 
 	return out

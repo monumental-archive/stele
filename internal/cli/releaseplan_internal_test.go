@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -449,5 +450,108 @@ func TestReleasePlanDerivesTheSameDocumentOnBothLegs(t *testing.T) {
 
 	if documents[false] != documents[true] {
 		t.Errorf("the legs emit different plans:\nplain:\n%s\nprepare:\n%s", documents[false], documents[true])
+	}
+}
+
+// TestReleasePlanFinishesAnInterruptedPrepare: some mirrors at the last
+// release and the rest at the one being cut is what an interrupted
+// --prepare leaves, so it is planned, and the leg that writes completes
+// it. Mirrors that disagree in any other way are refused with no file
+// changed. Both legs answer every tree with one document (stele#261).
+func TestReleasePlanFinishesAnInterruptedPrepare(t *testing.T) {
+	unreleased := bumpHistory()
+	unreleased.tags = nil
+
+	quiet := bumpHistory()
+	quiet.messages = map[string]string{"c1": "chore: tidy"}
+
+	for _, tt := range []struct {
+		name            string
+		cargo, citation string
+		hist            *stubHistory
+		code            int
+		// prepared is the tree --prepare leaves, nil when it writes
+		// nothing.
+		prepared  map[string]string
+		additions string
+		drift     string
+		stderr    string
+	}{
+		{
+			name:  "the last release and the next",
+			cargo: "0.9.0", citation: "0.10.0", hist: bumpHistory(), code: exitOK,
+			prepared:  mirrors("0.10.0", "0.10.0", "2026-08-18"),
+			additions: "CITATION.cff Cargo.toml",
+		},
+		{
+			// A release step must be safe to repeat.
+			name:  "every mirror already at the next",
+			cargo: "0.10.0", citation: "0.10.0", hist: bumpHistory(), code: exitOK,
+			prepared:  mirrors("0.10.0", "0.10.0", "2026-08-18"),
+			additions: "CITATION.cff Cargo.toml",
+		},
+		{
+			name:  "a third version",
+			cargo: "0.10.0", citation: "0.4.7", hist: bumpHistory(), code: exitRefused,
+			drift: `the mirrors carry CITATION.cff version = "0.4.7" but the last release is 0.9.0; ` +
+				"a mirror that moved on its own is evidence",
+		},
+		{
+			name:  "before a first release, a version that is not the one being cut",
+			cargo: "0.0.1", citation: "0.1.0", hist: unreleased, code: exitRefused,
+			drift: `the mirrors carry Cargo.toml package.version = "0.0.1" ` +
+				"before any release in this namespace; nothing released them",
+		},
+		{
+			// Nothing is being cut, so no rewrite can be pending.
+			name:  "a range that releases nothing",
+			cargo: "0.9.0", citation: "0.10.0", hist: quiet, code: exitRefused,
+			stderr: `manifest: mirrors disagree — Cargo.toml package.version = "0.9.0", ` +
+				`but CITATION.cff version = "0.10.0"; ` +
+				"a disagreeing mirror is evidence of a broken earlier release, not something to repair here",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			before := mirrors(tt.cargo, tt.citation, "2026-01-01")
+
+			leg := func(after map[string]string, args ...string) *release.Plan {
+				dir := write2(t, before)
+
+				code, plan, stderr := runPlan(t, dir, tt.hist, args...)
+				if code != tt.code || !strings.Contains(stderr, tt.stderr) {
+					t.Errorf("release-plan %v = %d, want %d\nstderr: %s", args, code, tt.code, stderr)
+				}
+
+				wantFiles(t, dir, after)
+
+				return plan
+			}
+
+			after := before
+			if tt.prepared != nil {
+				after = tt.prepared
+			}
+
+			planned, prepared := leg(before), leg(after, "--prepare")
+			if !reflect.DeepEqual(planned, prepared) {
+				t.Errorf("the legs answer one tree differently:\nplain:     %+v\n--prepare: %+v", planned, prepared)
+			}
+
+			switch {
+			case tt.additions != "":
+				if planned == nil || planned.Commit == nil || strings.Join(planned.Commit.Additions, " ") != tt.additions {
+					t.Errorf("plan = %+v, want the additions %q", planned, tt.additions)
+				}
+			case tt.drift != "":
+				want := &release.Plan{Schema: release.Schema, Refusals: []release.Refusal{
+					{Cause: release.CauseMirrorDrift, Detail: tt.drift},
+				}}
+				if !reflect.DeepEqual(planned, want) {
+					t.Errorf("plan = %+v, want %+v", planned, want)
+				}
+			case planned != nil:
+				t.Errorf("plan = %+v, want no document", planned)
+			}
+		})
 	}
 }
