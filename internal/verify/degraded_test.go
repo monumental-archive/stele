@@ -336,17 +336,17 @@ func TestChainLedgerPointerUnreadable(t *testing.T) {
 	}
 }
 
-// TestChainCoordsRefusal: the walk names its subject in the identity it
-// verifies against, so coordinates it cannot expand are refused before
-// any read.
-func TestChainCoordsRefusal(t *testing.T) {
+// TestChainRepositoryRefusal: the walk names its subject in the identity
+// it verifies against, so a repository it cannot expand is refused
+// before any read.
+func TestChainRepositoryRefusal(t *testing.T) {
 	t.Parallel()
 
 	h := defaultChain(t)
 
-	_, err := verify.Chain(loadPolicy(t), verify.Coords{Repo: "widget"}, "refs/heads/main", h, fakeBV{}, discardLog)
+	_, err := verify.Chain(loadPolicy(t), verify.Repository{Name: "widget"}, "refs/heads/main", h, fakeBV{}, discardLog)
 	if err == nil {
-		t.Fatal("Chain accepted coordinates with no owner")
+		t.Fatal("Chain accepted a repository with no owner")
 	}
 }
 

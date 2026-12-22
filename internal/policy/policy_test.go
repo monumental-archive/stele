@@ -146,7 +146,8 @@ func TestLoadMinimal(t *testing.T) {
 
 // TestLoadTemplatedIdentities: workflow identities are roles — the
 // self-attesting template is accepted, and only {owner}/{repo} are
-// vocabulary (a per-tag identity is a wildcard, not a role).
+// vocabulary (a per-tag identity is a wildcard, not a role). The three
+// source templates hold to the same two (stele#570).
 func TestLoadTemplatedIdentities(t *testing.T) {
 	t.Parallel()
 
@@ -167,6 +168,42 @@ func TestLoadTemplatedIdentities(t *testing.T) {
 			`"provenance": {"signerWorkflow": "`+bad+`"}`, 1)
 		if _, err := policy.Load(strings.NewReader(doc)); err == nil {
 			t.Fatalf("Load accepted signerWorkflow %q", bad)
+		}
+	}
+
+	// A chain belongs to a branch and its links are signed before any
+	// tag exists: the source templates take the repository's two
+	// placeholders and refuse the release's.
+	const legacy = "https://github.com/acme/widget/old.yml@refs/heads/main"
+
+	withLegacy := strings.Replace(valid, `"notesRef":`,
+		`"legacyIdentity": {"identity": "`+legacy+`"}, "notesRef":`, 1)
+
+	for _, f := range []struct{ field, value string }{
+		{"source.identity", "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main"},
+		{"source.legacyIdentity.identity", legacy},
+		{"source.resourceUri", "git+https://github.com/{owner}/{repo}"},
+	} {
+		if strings.Count(withLegacy, `"`+f.value+`"`) != 1 {
+			t.Fatalf("the fixture does not state %s exactly once", f.field)
+		}
+
+		load := func(value string) error {
+			_, err := policy.Load(strings.NewReader(strings.Replace(withLegacy, `"`+f.value+`"`, `"`+value+`"`, 1)))
+
+			return err
+		}
+
+		if err := load("https://forge.example/{owner}/{repo}"); err != nil {
+			t.Errorf("Load %s templated on the repository = %v", f.field, err)
+		}
+
+		for _, ph := range []string{"{tag}", "{version}"} {
+			want := f.field + " carries placeholder " + ph + " — it admits only {owner} and {repo}"
+			if err := load("https://forge.example/{owner}/{repo}@" + ph); err == nil ||
+				!strings.Contains(err.Error(), want) {
+				t.Errorf("Load %s carrying %s = %v, want %q", f.field, ph, err, want)
+			}
 		}
 	}
 }

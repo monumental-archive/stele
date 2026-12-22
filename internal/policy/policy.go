@@ -655,7 +655,7 @@ func (p *Policy) validateEnrichment() error {
 func (p *Policy) validateSource() error {
 	s := p.Source
 
-	if err := templateField("source.identity", s.Identity); err != nil {
+	if err := sourceTemplateField("source.identity", s.Identity); err != nil {
 		return err
 	}
 
@@ -675,7 +675,7 @@ func (p *Policy) validateSource() error {
 		return errors.New("source.propertyPrefix is absent or empty")
 	}
 
-	if err := templateField("source.resourceUri", s.ResourceURI); err != nil {
+	if err := sourceTemplateField("source.resourceUri", s.ResourceURI); err != nil {
 		return err
 	}
 
@@ -729,7 +729,7 @@ func validateLegacyIdentity(s *Source) error {
 		return nil
 	}
 
-	if err := templateField("source.legacyIdentity.identity", l.Identity); err != nil {
+	if err := sourceTemplateField("source.legacyIdentity.identity", l.Identity); err != nil {
 		return err
 	}
 
@@ -874,10 +874,8 @@ func workflowField(name string, v *string) error {
 
 	shape := *v
 
-	for _, ph := range placeholderRE.FindAllString(shape, -1) {
-		if ph != "{owner}" && ph != "{repo}" {
-			return fmt.Errorf("%s carries placeholder %s — workflow identities admit only {owner} and {repo}", name, ph)
-		}
+	if err := repositoryPlaceholders(name, shape); err != nil {
+		return err
 	}
 
 	// Substitute a well-formed dummy so the shape check judges the
@@ -911,6 +909,30 @@ func templateField(name string, v *string) error {
 	for _, ph := range placeholderRE.FindAllString(*v, -1) {
 		if !knownPlaceholder(ph) {
 			return fmt.Errorf("%s carries unknown placeholder %s", name, ph)
+		}
+	}
+
+	return nil
+}
+
+// sourceTemplateField is templateField for the source section's
+// templates, which take {owner} and {repo} only: a chain belongs to a
+// branch and its links are signed per commit, before any tag exists,
+// so nothing that reads one has a tag or a version to fill in.
+func sourceTemplateField(name string, v *string) error {
+	if err := templateField(name, v); err != nil {
+		return err
+	}
+
+	return repositoryPlaceholders(name, *v)
+}
+
+// repositoryPlaceholders refuses a template carrying any placeholder
+// but the two a repository alone can fill.
+func repositoryPlaceholders(name, tmpl string) error {
+	for _, ph := range placeholderRE.FindAllString(tmpl, -1) {
+		if ph != "{owner}" && ph != "{repo}" {
+			return fmt.Errorf("%s carries placeholder %s — it admits only {owner} and {repo}", name, ph)
 		}
 	}
 

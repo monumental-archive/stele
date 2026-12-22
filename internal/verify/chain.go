@@ -158,12 +158,12 @@ func (v *ChainVerdict) Tip() (*TipFacts, bool) {
 // exact statement bytes the note carries, the identities in the order
 // SourceSigning permits; every revision since genesis must carry a
 // link; the ledger must reach every member.
-func Chain(p *policy.Policy, c Coords, ref string, h History, bv BundleVerifier, log Logf) (*ChainVerdict, error) {
+func Chain(p *policy.Policy, r Repository, ref string, h History, bv BundleVerifier, log Logf) (*ChainVerdict, error) {
 	if p.Source == nil {
 		return nil, errors.New("verify: the policy declares no source section — the chain walk needs one")
 	}
 
-	if err := validateCoords(c, false); err != nil {
+	if err := r.validate(); err != nil {
 		return nil, err
 	}
 
@@ -173,9 +173,9 @@ func Chain(p *policy.Policy, c Coords, ref string, h History, bv BundleVerifier,
 
 	w := &walker{
 		p:    p,
-		c:    c,
+		repo: r,
 		bv:   bv,
-		sign: NewSourceSigning(p, c, bv),
+		sign: NewSourceSigning(p, r, bv),
 	}
 
 	verdict, err := w.coverage(ref, h, log)
@@ -188,18 +188,18 @@ func Chain(p *policy.Policy, c Coords, ref string, h History, bv BundleVerifier,
 	}
 
 	if verdict.changedAt != "" {
-		log("verify: chain %s: source signing identity changed at %s", c.Slug(), verdict.changedAt)
+		log("verify: chain %s: source signing identity changed at %s", r.Slug(), verdict.changedAt)
 	}
 
 	log("verify: chain %s: %d link(s) verified, ledger walk %d/%d",
-		c.Slug(), verdict.links, verdict.ledgerSteps, verdict.ledgerTotal)
+		r.Slug(), verdict.links, verdict.ledgerSteps, verdict.ledgerTotal)
 
 	return verdict, nil
 }
 
 type walker struct {
 	p      *policy.Policy
-	c      Coords
+	repo   Repository
 	bv     BundleVerifier
 	sign   *SourceSigning
 	lstart string
@@ -405,7 +405,7 @@ func (w *walker) judgeLink(
 // source resource rather than a host written here:
 // <source.resourceUri>@<notesRef>#<revision>/<half>.
 func (w *walker) halfRef(rev, name string, env *chain.Envelope) Ref {
-	uri := expand(*w.p.Source.ResourceURI, w.c) + "@" + *w.p.Source.NotesRef + "#" + rev + "/" + name
+	uri := w.repo.Expand(*w.p.Source.ResourceURI) + "@" + *w.p.Source.NotesRef + "#" + rev + "/" + name
 
 	return Ref{URI: uri, SHA256: sha256Hex(env.Bundle)}
 }
@@ -482,7 +482,7 @@ func (w *walker) judgeLinkVSA(rev string, stmt *intoto.Statement, id trust.Ident
 			rev, *pred.Verifier.ID, id.SAN)
 	}
 
-	if want := expand(*w.p.Source.ResourceURI, w.c); *pred.ResourceURI != want {
+	if want := w.repo.Expand(*w.p.Source.ResourceURI); *pred.ResourceURI != want {
 		return nil, fmt.Errorf("verify: link at %s: vsa names resource %q, expected %q", rev, *pred.ResourceURI, want)
 	}
 
@@ -653,7 +653,7 @@ func (w *walker) leaves(members map[string]int, visited map[string]bool, log Log
 
 func (w *walker) enumeratedLeaf(rev string) bool {
 	for _, leaf := range w.p.Source.LegacyLeaves {
-		if *leaf.Repository == w.c.Slug() && *leaf.Revision == rev {
+		if *leaf.Repository == w.repo.Slug() && *leaf.Revision == rev {
 			return true
 		}
 	}

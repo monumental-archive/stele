@@ -164,10 +164,12 @@ func newChainRun(
 		return nil, fmt.Errorf("emit: %s is not on %s — the emitter attests protected-ref revisions only", in.Rev, in.Ref)
 	}
 
+	repo := verify.Repository{Owner: in.Owner, Name: in.Repo}
+	sign := verify.NewSourceSigning(p, repo, bv)
+
 	return &chainRun{
 		p: p, pb: pb, in: in, g: g, s: s, bv: bv, now: now, log: log,
-		id:   trust.Identity{SAN: expand(*p.Source.Identity, in.Owner, in.Repo), Issuer: *p.Issuer},
-		sign: verify.NewSourceSigning(p, verify.Coords{Owner: in.Owner, Repo: in.Repo}, bv),
+		repo: repo, id: sign.Current(), sign: sign,
 	}, nil
 }
 
@@ -225,7 +227,10 @@ type chainRun struct {
 	bv  BlobVerifier
 	now func() time.Time
 	log Logf
-	id  trust.Identity
+	// repo is the repository the run emits for; id is the identity
+	// every new link is signed under.
+	repo verify.Repository
+	id   trust.Identity
 	// sign is the chain verifier's source-signing rule: the link this
 	// run extends is judged by it, never by a copy (stele#389).
 	sign *verify.SourceSigning
@@ -702,7 +707,7 @@ func (e *chainRun) provenance(rev, tail string) (*provDoc, error) {
 		return nil, fmt.Errorf("emit: actor id: %w", err)
 	}
 
-	repository := serverURL + "/" + e.in.Owner + "/" + e.in.Repo
+	repository := serverURL + "/" + e.repo.Slug()
 
 	pred := chain.Predicate{
 		Repository:   &repository,
@@ -778,7 +783,7 @@ func (e *chainRun) summary(rev, lvl string) ([]byte, error) {
 	pred, err := vsa.New(
 		e.id.SAN,
 		e.nowUTC(),
-		expand(*e.p.Source.ResourceURI, e.in.Owner, e.in.Repo),
+		e.repo.Expand(*e.p.Source.ResourceURI),
 		e.in.PolicyURI, e.in.MachineryRef,
 		vsa.ResultPassed,
 		levels,
@@ -806,7 +811,7 @@ func (e *chainRun) statement(rev, predicateType string, pred any) ([]byte, error
 		return nil, fmt.Errorf("emit: annotations for %s: %w", rev, err)
 	}
 
-	uri := serverURL + "/" + e.in.Owner + "/" + e.in.Repo + "/commit/" + rev
+	uri := serverURL + "/" + e.repo.Slug() + "/commit/" + rev
 	stype := intoto.StatementType
 	stmt := intoto.Statement{
 		Type: &stype,

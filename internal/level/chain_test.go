@@ -178,7 +178,7 @@ func measured(t *testing.T, signer string, links ...linkOpts) *verify.Measured {
 	}
 
 	got, err := verify.MeasureChain(
-		verify.Coords{Owner: "acme", Repo: "widget"}, sourceRef, h,
+		verify.Repository{Owner: "acme", Name: "widget"}, sourceRef, h,
 		scriptedSigner{san: signer}, func(string, ...any) {},
 	)
 	if err != nil {
@@ -378,7 +378,7 @@ func TestSourceLadderFromADegradedChain(t *testing.T) {
 				}
 
 				m, err := verify.MeasureChain(
-					verify.Coords{Owner: "acme", Repo: "widget"}, sourceRef, h,
+					verify.Repository{Owner: "acme", Name: "widget"}, sourceRef, h,
 					scriptedSigner{san: linkSigner}, func(string, ...any) {},
 				)
 				if err != nil {

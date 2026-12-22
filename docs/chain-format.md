@@ -232,14 +232,18 @@ repository:
   statement attests, and the two must agree.
 - **`stele emit chain-append --links <dir>`** holds no signing
   identity and trusts nothing because of where the files came from.
-  For each link, in order, it requires: the revision is on the
-  protected branch and carries no link yet; the predecessor the link
-  names is the ledger's current tip for that revision's chain, by
-  revision and by the hash of its stored note (a genesis link
-  requires no link on its history at all); the chain as it would
-  stand with the link appended passes the verify walk below exactly
-  as `stele verify chain` runs it; and git stores the file's bytes
-  unchanged. Then it pushes by the same compare-and-swap. A rejected
+  For each link, oldest first and with the ones before it counted
+  in, it requires: the revision is on the protected branch and
+  carries no link yet; and the predecessor the link names is the
+  ledger's current tip for that revision's chain, by revision and by
+  the hash of its stored note (a genesis link requires no link on
+  its history at all). Then the chain as it would stand with every
+  link appended must pass the verify walk below, run once and exactly
+  as `stele verify chain` runs it, and that walk must have verified
+  each link itself: one off the newest link's first-parent line is
+  refused. Nothing is written before that. Each link is then written,
+  and git must store the file's bytes unchanged. Last, it pushes by
+  the same compare-and-swap. A rejected
   push is a **refusal, not a rebuild**: the half that could re-sign
   is another job, so the ledger moved under the run and the run is
   re-run from the signing job.

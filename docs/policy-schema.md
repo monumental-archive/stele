@@ -21,10 +21,15 @@ One JSON document, decoded strictly (unknown fields refused,
 `internal/jsonx`). Must-be-present fields are pointers in the decode
 type and nil is refused — absent and zero never conflate.
 
-Templates use `{owner}`, `{repo}`, `{tag}`, `{version}` placeholders,
-substituted verbatim, nothing else interpolated. A template is used
-where the convention is per-repository (the source-attest identity)
-or per-release (the resourceUri); a literal is used where the org
+Templates are substituted verbatim, nothing else interpolated, and
+which placeholders a field takes follows from what it names. The two
+that describe a release, `build.resourceUri` and
+`build.sourceRepository`, take `{owner}`, `{repo}`, `{tag}` and
+`{version}`. The three that describe a source chain
+(`source.identity`, `source.legacyIdentity.identity`,
+`source.resourceUri`) and the workflow identities take `{owner}` and
+`{repo}` only. A placeholder a field does not take is refused at
+load, by field and placeholder. A literal is used where the org
 states one value (the signer workflow).
 
 The example below elides one key, `source.claims`: it is the largest
@@ -341,6 +346,11 @@ track (the source form is a spec MUST in shape; the exact value is
 the SCS's documented choice). Verified by exact match after
 substitution.
 
+`source.resourceUri` takes `{owner}` and `{repo}` only: a chain
+belongs to a branch, not to a release, so its links are signed
+before any tag exists and nothing that reads one has a tag to fill
+in.
+
 ### `build.targetLevel`, `source.protectedBranches[].targetLevel`
 
 What the org claims when every check passes, and what `stele
@@ -521,6 +531,9 @@ The per-repo reserved workflow SAN — the frozen root-of-trust
 contract for chain links. A template because the convention is
 structural across repos; the ref is pinned inside the template
 (`@refs/heads/main`) because the identity contract includes it.
+`{owner}` and `{repo}` only: a chain belongs to a branch, not to a
+release, and an identity templated on a tag would be a different
+signer for every release that reads the chain.
 
 ### `source.legacyIdentity` (optional)
 
@@ -538,8 +551,9 @@ existed.
 ```
 
 - `identity` (required inside the block) is a template under the
-  same rules as `source.identity`, and must differ from it: a change
-  to the same signer changes nothing.
+  same rules as `source.identity` (`{owner}` and `{repo}` only, since
+  a chain belongs to a branch, not to a release), and must differ
+  from it: a change to the same signer changes nothing.
 - `until` (optional) is an RFC 3339 instant.
 
 **The rule**, applied walking a chain from its genesis: a link

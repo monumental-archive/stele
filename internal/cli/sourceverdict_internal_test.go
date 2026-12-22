@@ -19,6 +19,7 @@ import (
 
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
+	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/dsse"
 	"github.com/monumental-archive/stele/internal/emit"
@@ -176,7 +177,8 @@ func (s registeringSigner) Sign(payload []byte) ([]byte, error) {
 		return nil, s.signErr
 	}
 
-	raw := []byte(`{"prepared":"source-verdict"}`)
+	// One bundle per payload, so a run signing two verdicts keeps both.
+	raw := []byte(`{"prepared":"source-verdict-` + chain.SHA256Hex(payload) + `"}`)
 	if !s.unregistered {
 		s.bv.byRaw[string(raw)] = &prepared{
 			raw: raw, san: srcVerdictSAN,
@@ -356,7 +358,7 @@ func TestEmitSourceVSAWritesTheEnvelopeWithoutARelease(t *testing.T) {
 
 	c := verify.Coords{Owner: "acme", Repo: "widget", Tag: relTag}
 
-	walk, err := verify.Chain(vp, c, "refs/heads/main", h, w.bv, func(string, ...any) {})
+	walk, err := verify.Chain(vp, c.Repository(), "refs/heads/main", h, w.bv, func(string, ...any) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1031,13 +1033,48 @@ func TestVerifySourceVSAWithoutASourceSection(t *testing.T) {
 	}
 }
 
-// fixedHistories serves one clone for every repository, or one error.
-type fixedHistories struct {
-	repo *gitrepo.Repo
-	err  error
+// sourcePins are the pins the world's verdict identity signs under.
+func sourcePins() verify.Pins {
+	return verify.Pins{Signer: strings.Repeat("a", 40), Machinery: strings.Repeat("b", 40)}
 }
 
-func (h fixedHistories) Repo(string, string) (*gitrepo.Repo, error) { return h.repo, h.err }
+// deepSource builds the engine verifier a source-verdict walk gets,
+// through the same loader the walk uses: its history is a real git
+// session over the repositories given.
+func deepSource(t *testing.T, bv verify.BundleVerifier, repos map[string]*gittest.Repo) *engineVerifier {
+	t.Helper()
+
+	swap(t, bv, scriptedStore{})
+	swapGitRemotes(t, repos)
+
+	var ev *engineVerifier
+
+	orig := newDeepVerifier
+	newDeepVerifier = func(
+		vp *policy.Policy, forge gh.Forge, tags assert.TagResolver, bv verify.BundleVerifier, history sourceHistories,
+	) (*assert.FullDepth, error) {
+		ev = &engineVerifier{vp: vp, bv: bv, history: history}
+
+		return orig(vp, forge, tags, bv, history)
+	}
+
+	t.Cleanup(func() { newDeepVerifier = orig })
+
+	_, session, err := loadFullDepth(
+		files(t).policy, []byte(`{"any": "bytes"}`), &storeForge{}, noPins{}, true, func(string, ...any) {},
+	)
+	if err != nil {
+		t.Fatalf("loadFullDepth = %v", err)
+	}
+
+	t.Cleanup(func() {
+		if cerr := session.Close(); cerr != nil {
+			t.Errorf("closing the history session: %v", cerr)
+		}
+	})
+
+	return ev
+}
 
 // TestEngineVerifierSourceVSA: the full-depth seam runs the same read
 // over the history session, and says so when no history was fetched.
@@ -1052,29 +1089,25 @@ func TestEngineVerifierSourceVSA(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	clone, err := gitrepo.Open(w.repo.Dir, "refs/notes/commits")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	c := verify.Coords{Owner: "acme", Repo: "widget", Tag: relTag}
-	pins := verify.Pins{Signer: strings.Repeat("a", 40), Machinery: strings.Repeat("b", 40)}
-
 	tests := []struct {
-		name    string
-		history sourceHistories
-		want    string
+		name string
+		ev   *engineVerifier
+		want string
 	}{
-		{"the read passes over the fetched clone", fixedHistories{repo: clone}, ""},
-		{"no history was fetched", nil, "no history was fetched for source verdicts"},
-		{"the fetch failed", fixedHistories{err: errors.New("fetch torn")}, "fetch torn"},
+		{
+			"the read passes over the fetched clone",
+			deepSource(t, w.bv, map[string]*gittest.Repo{"acme/widget": w.repo}), "",
+		},
+		{
+			"no history was fetched",
+			&engineVerifier{vp: loadTestPolicy(t), bv: w.bv}, "no history was fetched for source verdicts",
+		},
+		{"the fetch failed", deepSource(t, w.bv, nil), "could not be fetched"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ev := &engineVerifier{vp: loadTestPolicy(t), bv: w.bv, history: tt.history}
-
-			err := ev.SourceVSA(c, env, pins)
+			err := tt.ev.SourceVSA(verify.Coords{Owner: "acme", Repo: "widget", Tag: relTag}, env, sourcePins())
 			if tt.want == "" {
 				if err != nil {
 					t.Fatalf("SourceVSA = %v", err)
@@ -1085,6 +1118,94 @@ func TestEngineVerifierSourceVSA(t *testing.T) {
 
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("SourceVSA = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// linkCountingBV counts the signature checks made under the source
+// identity: a chain walk's own, apart from the one each source
+// verdict's envelope costs under the verdict identity.
+type linkCountingBV struct {
+	verify.BundleVerifier
+
+	links *int
+}
+
+func (c linkCountingBV) Blob(raw []byte, id trust.Identity, sha256Hex string) (*trust.Verified, error) {
+	if id.SAN == srcLinkSAN {
+		*c.links++
+	}
+
+	return c.BundleVerifier.Blob(raw, id, sha256Hex)
+}
+
+// TestEngineVerifierSourceVSAWalksTheChainOnce (stele#570): two
+// releases of one repository read through one engine verifier cost one
+// walk of its chain, whether that walk passes or refuses.
+func TestEngineVerifierSourceVSAWalksTheChainOnce(t *testing.T) {
+	const nextTag = "v1.2.4"
+
+	tests := []struct {
+		name string
+		// attested is the revision the link's statements name, given
+		// the commit its note sits on.
+		attested func(commit string) string
+		checks   int
+		want     string
+	}{
+		{
+			name:     "the chain verifies",
+			attested: func(commit string) string { return commit },
+			checks:   2, // one link, two halves
+		},
+		{
+			name:     "the chain's walk refuses",
+			attested: func(string) string { return strings.Repeat("e", 40) },
+			checks:   1, // the walk ends at the first half's subject
+			want:     "carries no verified chain link on a declared protected branch (walks refused: refs/heads/main: ",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newSourceWorld(t)
+			w.build(t)
+			w.repo.Annotated(nextTag, w.commit, srcMinter, true)
+
+			// Signed while the chain still verified.
+			envelopes := map[string][]byte{}
+
+			for _, tag := range []string{relTag, nextTag} {
+				run := w.emitSource(t, sourceAssertPolicy(t, true, signingEpochs), "--tag", tag)
+				if run.code != exitOK {
+					t.Fatalf("emit source-vsa %s = %d: %s", tag, run.code, run.stderr)
+				}
+
+				envelopes[tag] = []byte(mustRead(t, run.source))
+			}
+
+			w.repo.Note("refs/notes/commits", w.commit,
+				w.linkNote(t, tt.attested(w.commit), []string{"SLSA_SOURCE_LEVEL_3"}))
+
+			checks := 0
+			ev := deepSource(t, linkCountingBV{BundleVerifier: w.bv, links: &checks},
+				map[string]*gittest.Repo{"acme/widget": w.repo})
+
+			for _, tag := range []string{relTag, nextTag} {
+				err := ev.SourceVSA(verify.Coords{Owner: "acme", Repo: "widget", Tag: tag}, envelopes[tag], sourcePins())
+
+				switch {
+				case tt.want == "" && err != nil:
+					t.Fatalf("SourceVSA %s = %v", tag, err)
+				case tt.want != "" && (err == nil ||
+					!strings.Contains(err.Error(), "source verdict for "+tag+": commit "+w.commit+" "+tt.want)):
+					t.Fatalf("SourceVSA %s = %v, want %q", tag, err, tt.want)
+				}
+			}
+
+			if checks != tt.checks {
+				t.Fatalf("two source verdicts cost %d link signature check(s), want one walk's %d", checks, tt.checks)
 			}
 		})
 	}

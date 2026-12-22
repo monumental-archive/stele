@@ -102,8 +102,8 @@ func (m *Measured) PredicateType() string { return m.predicate }
 
 // MeasureChain walks a branch's source chain from tip to genesis,
 // proving every link and asserting nothing.
-func MeasureChain(c Coords, ref string, h History, m Measurer, log Logf) (*Measured, error) {
-	if err := validateCoords(c, false); err != nil {
+func MeasureChain(r Repository, ref string, h History, m Measurer, log Logf) (*Measured, error) {
+	if err := r.validate(); err != nil {
 		return nil, err
 	}
 
