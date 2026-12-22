@@ -18,6 +18,7 @@ import (
 	"github.com/monumental-archive/stele/internal/pkgtime"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
+	"github.com/monumental-archive/stele/internal/workflow"
 )
 
 // levelForge is a scripted release: a digest manifest found by
@@ -601,27 +602,32 @@ func TestSplitWorkflowURI(t *testing.T) {
 	t.Parallel()
 
 	for _, tt := range []struct {
-		uri               string
-		owner, repo, path string
-		ok                bool
+		uri  string
+		want workflow.Ref
+		ok   bool
 	}{
 		{
-			uri:   "https://github.com/acme/signer/.github/workflows/sign.yml@refs/heads/main",
-			owner: "acme", repo: "signer", path: ".github/workflows/sign.yml", ok: true,
+			uri: "https://github.com/acme/signer/.github/workflows/sign.yml@refs/heads/main",
+			want: workflow.Ref{
+				Owner: "acme", Repo: "signer", Path: ".github/workflows/sign.yml", Version: "refs/heads/main",
+			},
+			ok: true,
 		},
 		{
 			// No scheme, and a ref that is a tag rather than a branch.
-			uri:   "github.com/acme/signer/.github/workflows/sign.yml@refs/tags/v1.0.0",
-			owner: "acme", repo: "signer", path: ".github/workflows/sign.yml", ok: true,
+			uri: "github.com/acme/signer/.github/workflows/sign.yml@refs/tags/v1.0.0",
+			want: workflow.Ref{
+				Owner: "acme", Repo: "signer", Path: ".github/workflows/sign.yml", Version: "refs/tags/v1.0.0",
+			},
+			ok: true,
 		},
 		{uri: "https://github.com/acme@refs/heads/main"},
 		{uri: "not a uri"},
 		{uri: ""},
 	} {
-		owner, repo, path, ok := splitWorkflowURI(tt.uri)
-		if ok != tt.ok || owner != tt.owner || repo != tt.repo || path != tt.path {
-			t.Errorf("splitWorkflowURI(%q) = %q, %q, %q, %v — want %q, %q, %q, %v",
-				tt.uri, owner, repo, path, ok, tt.owner, tt.repo, tt.path, tt.ok)
+		got, ok := splitWorkflowURI(tt.uri)
+		if ok != tt.ok || got != tt.want {
+			t.Errorf("splitWorkflowURI(%q) = %+v, %v — want %+v, %v", tt.uri, got, ok, tt.want, tt.ok)
 		}
 	}
 }
@@ -712,6 +718,17 @@ func TestProvenanceShape(t *testing.T) {
 			isProvenance: true,
 		},
 		{
+			name:         "provenance carrying no build definition declares nothing",
+			statement:    `{"predicateType":"https://slsa.dev/provenance/v1","predicate":{}}`,
+			isProvenance: true,
+		},
+		{
+			name: "a build definition naming no buildType declares nothing",
+			statement: `{"predicateType":"https://slsa.dev/provenance/v1","predicate":{"buildDefinition":{` +
+				`"externalParameters":{"surprise":{}}}}}`,
+			isProvenance: true,
+		},
+		{
 			// The verdict summarising the provenance is not the
 			// provenance: reading the build track's facts off whichever
 			// attestation verified first is how a verifier's identity
@@ -721,14 +738,14 @@ func TestProvenanceShape(t *testing.T) {
 		},
 		{name: "not a statement at all", statement: "{{{"},
 	} {
-		buildType, unrecognised, isProvenance := provenanceShape([]byte(tt.statement))
-		if isProvenance != tt.isProvenance || buildType != tt.buildType {
+		build, isProvenance := provenanceShape([]byte(tt.statement))
+		if isProvenance != tt.isProvenance || build.buildType != tt.buildType {
 			t.Errorf("%s: provenanceShape = %q, %v, %v — want %q, %v",
-				tt.name, buildType, unrecognised, isProvenance, tt.buildType, tt.isProvenance)
+				tt.name, build.buildType, build.unrecognised, isProvenance, tt.buildType, tt.isProvenance)
 		}
 
-		if len(unrecognised) != len(tt.unrecognised) {
-			t.Errorf("%s: unrecognised = %v, want %v", tt.name, unrecognised, tt.unrecognised)
+		if len(build.unrecognised) != len(tt.unrecognised) {
+			t.Errorf("%s: unrecognised = %v, want %v", tt.name, build.unrecognised, tt.unrecognised)
 		}
 	}
 }

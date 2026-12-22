@@ -277,18 +277,18 @@ func cargoDocument(ctx context.Context, e *env, sa *sbomArgs) (*sbom.Document, e
 		return nil, err
 	}
 
-	root, closure, err := cargo.Closure(metadata, sa.cargoRoot)
+	closure, err := cargo.ReadClosure(metadata, sa.cargoRoot)
 	if err != nil {
 		return nil, err
 	}
 
-	deps := make([]sbom.Package, 0, len(closure))
-	for _, pkg := range closure {
+	deps := make([]sbom.Package, 0, len(closure.Dependencies))
+	for _, pkg := range closure.Dependencies {
 		deps = append(deps, sbom.CargoPackage(pkg.Name, pkg.Version))
 	}
 
 	return sbom.FromPackages(sa.created, "stele-"+selfVersion(),
-		displayAs(sbom.CargoPackage(root.Name, root.Version), sa.artifact), deps)
+		displayAs(sbom.CargoPackage(closure.Root.Name, closure.Root.Version), sa.artifact), deps)
 }
 
 // runDeriveNpmSBOM derives one npm artifact's inventory from its own
@@ -307,18 +307,18 @@ func runDeriveNpmSBOM(ctx context.Context, e *env, sa *sbomArgs, doc io.Writer, 
 		return err
 	}
 
-	root, closure, err := npm.Closure(tree)
+	closure, err := npm.ReadClosure(tree)
 	if err != nil {
 		return err
 	}
 
-	deps := make([]sbom.Package, 0, len(closure))
-	for _, pkg := range closure {
+	deps := make([]sbom.Package, 0, len(closure.Dependencies))
+	for _, pkg := range closure.Dependencies {
 		deps = append(deps, sbom.NpmPackage(pkg.Name, pkg.Version))
 	}
 
 	document, err := sbom.FromPackages(sa.created, "stele-"+selfVersion(),
-		displayAs(sbom.NpmPackage(root.Name, root.Version), sa.artifact), deps)
+		displayAs(sbom.NpmPackage(closure.Root.Name, closure.Root.Version), sa.artifact), deps)
 	if err != nil {
 		return err
 	}

@@ -184,16 +184,22 @@ type metadataDoc struct {
 // answered, but not with the thing a closure needs.
 var ErrNoResolution = errors.New("cargo: metadata carries no resolved dependency graph")
 
-// Closure returns the named root and the packages reachable from it,
-// the dependencies ordered.
+// Closure is one artifact's packages: the root it is built from, and
+// everything reachable from that root.
 //
-// The root travels as its own return value, never as a position in
-// the list. The dependency list is SORTED — the same inputs must
-// render the same inventory — and under sorting "the root is first"
-// is true exactly when the root's name happens to sort first, which
-// is the kind of coincidence a fixture satisfies and a real workspace
-// does not. A caller that cannot ask for the root by position cannot
-// build a document that describes the wrong artifact.
+// The root is its own field, never a position in the list. The
+// dependency list is SORTED — the same inputs must render the same
+// inventory — and under sorting "the root is first" is true exactly
+// when the root's name happens to sort first, which is the kind of
+// coincidence a fixture satisfies and a real workspace does not. A
+// caller that cannot ask for the root by position cannot build a
+// document that describes the wrong artifact.
+type Closure struct {
+	Root         Package
+	Dependencies []Package
+}
+
+// ReadClosure reads the named root's closure out of cargo's metadata.
 //
 // Only NORMAL dependency edges are followed. A dev-dependency is used
 // to test the package and a build-dependency to build it; neither ends
@@ -201,16 +207,14 @@ var ErrNoResolution = errors.New("cargo: metadata carries no resolved dependency
 // describe the machine that produced the artifact rather than the
 // artifact itself — and would put advisories a consumer cannot be
 // exposed to into their triage surface.
-//
-//nolint:gocritic // unnamedResult: the root, its dependencies, and any error
-func Closure(metadata []byte, root string) (Package, []Package, error) {
+func ReadClosure(metadata []byte, root string) (Closure, error) {
 	doc, err := jsonx.DecodeForeign[metadataDoc](metadata)
 	if err != nil {
-		return Package{}, nil, fmt.Errorf("cargo: metadata: %w", err)
+		return Closure{}, fmt.Errorf("cargo: metadata: %w", err)
 	}
 
 	if doc.Resolve == nil || len(doc.Resolve.Nodes) == 0 {
-		return Package{}, nil, ErrNoResolution
+		return Closure{}, ErrNoResolution
 	}
 
 	byID := make(map[string]Package, len(doc.Packages))
@@ -225,13 +229,13 @@ func Closure(metadata []byte, root string) (Package, []Package, error) {
 
 	switch len(rootIDs) {
 	case 0:
-		return Package{}, nil, fmt.Errorf("cargo: %q is not a package in this workspace", root)
+		return Closure{}, fmt.Errorf("cargo: %q is not a package in this workspace", root)
 	case 1:
 	default:
 		// One name resolving to several packages means the closure has
 		// no single starting point, and guessing would describe an
 		// artifact nobody built.
-		return Package{}, nil, fmt.Errorf("cargo: %q names %d packages in this workspace", root, len(rootIDs))
+		return Closure{}, fmt.Errorf("cargo: %q names %d packages in this workspace", root, len(rootIDs))
 	}
 
 	edges := make(map[string][]string, len(doc.Resolve.Nodes))
@@ -244,7 +248,7 @@ func Closure(metadata []byte, root string) (Package, []Package, error) {
 		}
 	}
 
-	return byID[rootIDs[0]], walk(rootIDs[0], edges, byID), nil
+	return Closure{Root: byID[rootIDs[0]], Dependencies: walk(rootIDs[0], edges, byID)}, nil
 }
 
 // normalEdge reports whether this dependency ends up in the artifact.

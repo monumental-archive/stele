@@ -48,20 +48,19 @@ func names(pkgs []npm.Package) []string {
 func TestClosureWalksAndDeduplicates(t *testing.T) {
 	t.Parallel()
 
-	root, deps, err := npm.Closure([]byte(tree))
+	closure, err := npm.ReadClosure([]byte(tree))
 	if err != nil {
-		t.Fatalf("Closure = %v", err)
+		t.Fatalf("ReadClosure = %v", err)
 	}
 
 	// The root arrives on its own: "@acme/widget-wasm" sorts before
 	// every dependency here, so a positional read would happen to pass —
-	// which is exactly why the contract is the return value, not the
-	// order.
-	if root.Name != "@acme/widget-wasm" || root.Version != "1.2.0" {
-		t.Errorf("root = %s@%s", root.Name, root.Version)
+	// which is exactly why the contract is the field, not the order.
+	if closure.Root.Name != "@acme/widget-wasm" || closure.Root.Version != "1.2.0" {
+		t.Errorf("root = %s@%s", closure.Root.Name, closure.Root.Version)
 	}
 
-	if got := strings.Join(names(deps), ","); got != "aardvark@2.0.0,leaf@1.0.0,zlib-shim@3.0.0" {
+	if got := strings.Join(names(closure.Dependencies), ","); got != "aardvark@2.0.0,leaf@1.0.0,zlib-shim@3.0.0" {
 		t.Errorf("closure = %s, want the diamond's leaf once", got)
 	}
 }
@@ -76,12 +75,12 @@ func TestClosureKeepsBothVersions(t *testing.T) {
 	  "a": {"version": "1.0.0", "dependencies": {"leaf": {"version": "1.0.0"}}},
 	  "b": {"version": "1.0.0", "dependencies": {"leaf": {"version": "2.0.0"}}}}}`
 
-	_, deps, err := npm.Closure([]byte(forked))
+	closure, err := npm.ReadClosure([]byte(forked))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if got := strings.Join(names(deps), ","); got != "a@1.0.0,b@1.0.0,leaf@1.0.0,leaf@2.0.0" {
+	if got := strings.Join(names(closure.Dependencies), ","); got != "a@1.0.0,b@1.0.0,leaf@1.0.0,leaf@2.0.0" {
 		t.Errorf("closure = %s, want both leaf versions", got)
 	}
 }
@@ -114,9 +113,9 @@ func TestClosureRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := npm.Closure([]byte(tt.tree))
+			_, err := npm.ReadClosure([]byte(tt.tree))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("Closure = %v, want it to mention %q", err, tt.want)
+				t.Fatalf("ReadClosure = %v, want it to mention %q", err, tt.want)
 			}
 		})
 	}

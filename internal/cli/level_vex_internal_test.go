@@ -82,15 +82,15 @@ func TestPublishedDecisionsRoundTripTheWriter(t *testing.T) {
 	// The scanner reports the module path as written; the join folds
 	// it (docs/vex-join.md). The `affected` statement is a triage: the
 	// rung asks Has, never Excuses.
-	found, triaged := joinFindings(findingsReport(
+	got := joinFindings(findingsReport(
 		[4]string{"RUSTSEC-2021-0127", "serde_cbor", "0.11.2", "crates.io"},
 		[4]string{"GO-2026-0001", "github.com/Masterminds/semver/v3", "v3.5.0", "Go"},
 		[4]string{"RUSTSEC-2099-0001", "half", "1.8.2", "crates.io"},
 	), decisions)
 
-	if found != 3 || triaged != 2 {
+	if got.found != 3 || got.decided != 2 {
 		t.Errorf("found %d, triaged %d — want 3 and 2: both covered findings decided, the uncovered one not",
-			found, triaged)
+			got.found, got.decided)
 	}
 }
 

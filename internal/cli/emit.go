@@ -753,32 +753,38 @@ func emitRepo(ctx context.Context, e *env, ea *emitArgs, token, workDir string) 
 		return e.openEmitGit(ctx, ea.gitDir, *branch.NotesRef, ea.remote, token)
 	}
 
-	name, email, err := splitCommitter(ea.committer)
+	author, err := splitCommitter(ea.committer)
 	if err != nil {
 		return nil, err
 	}
 
 	return e.cloneEmitGit(
-		ctx, filepath.Join(workDir, "scratch-repo"), *branch.NotesRef, ea.clone, token, branch.Ref(), name, email,
+		ctx, filepath.Join(workDir, "scratch-repo"), *branch.NotesRef, ea.clone, token, branch.Ref(),
+		author.name, author.email,
 	)
 }
 
-// splitCommitter reads a `Name <email>` identity, returning the name,
-// the address, and any refusal.
-//
-//nolint:gocritic // unnamedResult: named results are refused by nonamedreturns
-func splitCommitter(spec string) (string, string, error) {
+// gitAuthor is who the ledger's commits are written as.
+type gitAuthor struct {
+	name  string
+	email string
+}
+
+// splitCommitter reads a `Name <email>` identity.
+func splitCommitter(spec string) (gitAuthor, error) {
 	open := strings.LastIndex(spec, "<")
 	if open < 0 || !strings.HasSuffix(strings.TrimSpace(spec), ">") {
-		return "", "", fmt.Errorf("emit: --committer %q is not `Name <email>`", spec)
+		return gitAuthor{}, fmt.Errorf("emit: --committer %q is not `Name <email>`", spec)
 	}
 
-	name := strings.TrimSpace(spec[:open])
-	email := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(spec)[open+1:], ">"))
-
-	if name == "" || email == "" {
-		return "", "", fmt.Errorf("emit: --committer %q names no author", spec)
+	author := gitAuthor{
+		name:  strings.TrimSpace(spec[:open]),
+		email: strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(spec)[open+1:], ">")),
 	}
 
-	return name, email, nil
+	if author.name == "" || author.email == "" {
+		return gitAuthor{}, fmt.Errorf("emit: --committer %q names no author", spec)
+	}
+
+	return author, nil
 }
