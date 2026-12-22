@@ -111,6 +111,30 @@ func TestAFailureThatCannotBeWritten(t *testing.T) {
 	}
 }
 
+// TestAVerifyThatCannotWriteItsOutputSaysWhy: the exit code says the
+// output failed, and the one line says how.
+func TestAVerifyThatCannotWriteItsOutputSaysWhy(t *testing.T) {
+	t.Parallel()
+
+	px := files(t)
+	e := newTestEnv(t)
+	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
+		return scriptedBV{payload: []byte(vsaStatement)}, nil
+	}
+	e.newStore = func(bool) verify.Store { return scriptedStore{} }
+
+	var stderr bytes.Buffer
+
+	code := runIn(t, e, []string{
+		"verify", "vsa", "--policy", px.policy, "--trusted-root", px.root,
+		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
+		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
+	}, failWriterI{}, &stderr)
+	if code != exitIO || stderr.String() != "sink closed\n" {
+		t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), exitIO, "sink closed\n")
+	}
+}
+
 // interruptingStore is a store the run is interrupted while reading.
 type interruptingStore struct{ interrupt context.CancelFunc }
 
