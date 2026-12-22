@@ -21,6 +21,7 @@ import (
 	"github.com/Masterminds/semver/v3"
 	ociname "github.com/google/go-containerregistry/pkg/name"
 
+	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/release"
 )
@@ -36,7 +37,7 @@ type Policy struct {
 	// ProvenanceSigner is trust.provenance.signerWorkflow: a rolling
 	// image's provenance is build provenance, so its signer is the one
 	// `verify` holds a release's images to, never restated here.
-	ProvenanceSigner *string
+	ProvenanceSigner *placeholder.Repository
 	// DebtFile is the committed exceptions file (repo-relative in the
 	// policy repo's checkout) holding human-asserted debt. It sits at
 	// the ROOT because every target reads it (#147): excusability is a

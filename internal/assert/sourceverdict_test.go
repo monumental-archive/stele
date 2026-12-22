@@ -8,6 +8,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/placeholder/placeholdertest"
 	"github.com/monumental-archive/stele/internal/report"
 )
 
@@ -219,7 +220,8 @@ func TestEvidenceSourceVerdictBlind(t *testing.T) {
 			pol := sourcePolicy(t, "1.70.0")
 
 			full, err := assert.NewFullDepth(deep, f,
-				"acme/canon/.github/workflows/verify-release.yml", "acme/signer/.github/workflows/sign.yml")
+				placeholdertest.Repository(t, "acme/canon/.github/workflows/verify-release.yml"),
+				placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
 			if err != nil {
 				t.Fatal(err)
 			}

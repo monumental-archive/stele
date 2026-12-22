@@ -29,6 +29,7 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/evidence"
+	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/provenance"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/workflow"
@@ -586,7 +587,7 @@ type PinRoots struct {
 	// the same resolution the tag audit uses (stele#384).
 	Tags                          TagResolver
 	MachineryOwner, MachineryRepo string
-	SignerWorkflow                string
+	SignerWorkflow                placeholder.Repository
 	// SelfSigned marks the self-attesting topology: the signer
 	// identity is templated to the repository under verification, so
 	// pins derive from each release's own tag, no machinery hop.
@@ -599,9 +600,10 @@ type PinRoots struct {
 
 // NewPinRoots derives the pin-resolution roots from the policy's
 // trust identities. verifierWorkflow is empty when the policy declares
-// no verdict obligation; the machinery repository is then unknown, and
-// no release is read as the machinery's own.
-func NewPinRoots(tags TagResolver, verifierWorkflow, signerWorkflow string) (PinRoots, error) {
+// no verdict obligation, and a role when each repository verifies its
+// own releases: neither names one machinery repository, so it is then
+// unknown, and no release is read as the machinery's own.
+func NewPinRoots(tags TagResolver, verifierWorkflow, signerWorkflow placeholder.Repository) (PinRoots, error) {
 	const ownerRepoPath = 3
 
 	if tags == nil {
@@ -611,16 +613,19 @@ func NewPinRoots(tags TagResolver, verifierWorkflow, signerWorkflow string) (Pin
 	roots := PinRoots{
 		Tags:           tags,
 		SignerWorkflow: signerWorkflow,
-		SelfSigned:     strings.Contains(signerWorkflow, "{"),
+		SelfSigned:     signerWorkflow.Templated(),
 	}
 
-	if verifierWorkflow == "" {
+	if verifierWorkflow == (placeholder.Repository{}) || verifierWorkflow.Templated() {
 		return roots, nil
 	}
 
-	parts := strings.SplitN(verifierWorkflow, "/", ownerRepoPath)
+	// A literal, so it is filled with nothing.
+	literal := verifierWorkflow.For("", "")
+
+	parts := strings.SplitN(literal, "/", ownerRepoPath)
 	if len(parts) < ownerRepoPath {
-		return PinRoots{}, fmt.Errorf("verifier workflow %q does not name owner/repo/path", verifierWorkflow)
+		return PinRoots{}, fmt.Errorf("verifier workflow %q does not name owner/repo/path", literal)
 	}
 
 	roots.MachineryOwner, roots.MachineryRepo = parts[0], parts[1]
@@ -745,7 +750,8 @@ func (r *PinRoots) signerAt(rel *ReleaseView, owner, repo, path, pin string) (st
 
 	subject := fmt.Sprintf("the machinery publish workflow %s/%s/%s at %.12s", owner, repo, path, pin)
 
-	signer, err := workflow.PinnedCommit([]workflow.File{{Name: path, Content: content}}, r.SignerWorkflow, subject)
+	signer, err := workflow.PinnedCommit([]workflow.File{{Name: path, Content: content}},
+		r.SignerWorkflow.For(rel.at.Owner, rel.at.Repo), subject)
 	if err != nil {
 		return "", fmt.Errorf("the provenance identity cannot be derived: %w", err)
 	}
@@ -891,7 +897,9 @@ type FullDepth struct {
 // NewFullDepth derives the pin-resolution roots from the verify
 // policy's trust identities. verifierWorkflow is empty when the
 // policy declares no verdict obligation.
-func NewFullDepth(v DeepVerifier, tags TagResolver, verifierWorkflow, signerWorkflow string) (*FullDepth, error) {
+func NewFullDepth(
+	v DeepVerifier, tags TagResolver, verifierWorkflow, signerWorkflow placeholder.Repository,
+) (*FullDepth, error) {
 	if tags == nil {
 		return nil, errors.New("full depth needs a tag resolver: the pins are read through git")
 	}
@@ -901,7 +909,7 @@ func NewFullDepth(v DeepVerifier, tags TagResolver, verifierWorkflow, signerWork
 		return nil, err
 	}
 
-	return &FullDepth{Verifier: v, PinRoots: roots, VerdictDeclared: verifierWorkflow != ""}, nil
+	return &FullDepth{Verifier: v, PinRoots: roots, VerdictDeclared: verifierWorkflow != (placeholder.Repository{})}, nil
 }
 
 // SBOMSuffix reports the policy's SBOM asset suffix — the naming
