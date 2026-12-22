@@ -26,7 +26,7 @@ import (
 // refuses, so any test that reaches it must swap this seam
 // deliberately and say what it is proving. Git fetches are fenced the
 // same way: every remote is a path that is not there, so a test that
-// fetches must build its repositories and say so (swapGitRemotes). It
+// fetches must build its repositories and say so (gitRemotes). It
 // also lets the binary serve as its own stand-in cosign
 // (internal/standin, stele#320).
 func TestMain(m *testing.M) {

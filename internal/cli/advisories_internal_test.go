@@ -95,9 +95,10 @@ func TestAssertAdvisoriesUsage(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(tt.args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, e, tt.args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d", code, exitUsage)
 			}
 
@@ -130,11 +131,12 @@ func TestAssertAdvisoriesVerdicts(t *testing.T) {
 		{"a truncated stream cannot be judged", scanConfig + `{"finding":{"osv":"GO-1","trace":[{"mod`, "", exitBlind},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			scanPath, vexDir := advisoryFixture(t, tt.stream, tt.status)
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"assert", "advisories", "--scan", scanPath, "--vex", vexDir, "--subject", "example.com/mod",
 			}, &stdout, &stderr)
 
@@ -149,11 +151,12 @@ func TestAssertAdvisoriesVerdicts(t *testing.T) {
 // excuse: a red line whose reader cannot tell somebody already looked
 // is how one advisory gets triaged twice.
 func TestAssertAdvisoriesNamesANonExcusingDecision(t *testing.T) {
+	e := newTestEnv(t)
 	scanPath, vexDir := advisoryFixture(t, scanConfig+calledFinding, "affected")
 
 	var stdout, stderr bytes.Buffer
 
-	if code := Run([]string{
+	if code := runIn(t, e, []string{
 		"assert", "advisories", "--scan", scanPath, "--vex", vexDir, "--subject", "example.com/mod",
 	}, &stdout, &stderr); code != exitRefused {
 		t.Fatalf("Run = %d, want %d", code, exitRefused)
@@ -169,11 +172,12 @@ func TestAssertAdvisoriesNamesANonExcusingDecision(t *testing.T) {
 // --json puts the document on stdout and moves progress to stderr, so
 // a caller can pipe one without the other.
 func TestAssertAdvisoriesJSON(t *testing.T) {
+	e := newTestEnv(t)
 	scanPath, vexDir := advisoryFixture(t, scanConfig+calledFinding, "not_affected")
 
 	var stdout, stderr bytes.Buffer
 
-	if code := Run([]string{
+	if code := runIn(t, e, []string{
 		"assert", "advisories", "--scan", scanPath, "--vex", vexDir,
 		"--subject", "example.com/mod", "--json",
 	}, &stdout, &stderr); code != exitOK {
@@ -205,6 +209,7 @@ func TestAssertAdvisoriesJSON(t *testing.T) {
 // A malformed decision refuses the run rather than deciding nothing
 // silently — the vexjoin law, reached through this surface.
 func TestAssertAdvisoriesRefusesAMalformedDecision(t *testing.T) {
+	e := newTestEnv(t)
 	scanPath, vexDir := advisoryFixture(t, scanConfig, "")
 
 	if err := os.WriteFile(filepath.Join(vexDir, "broken.openvex.json"), []byte("{"), 0o600); err != nil {
@@ -213,7 +218,7 @@ func TestAssertAdvisoriesRefusesAMalformedDecision(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if code := Run([]string{
+	if code := runIn(t, e, []string{
 		"assert", "advisories", "--scan", scanPath, "--vex", vexDir, "--subject", ".",
 	}, &stdout, &stderr); code == exitOK {
 		t.Fatalf("Run = %d, want a refusal: %s", code, stderr.String())
@@ -228,33 +233,37 @@ func TestAssertAdvisoriesOutputFailures(t *testing.T) {
 	args := []string{"assert", "advisories", "--scan", scanPath, "--vex", vexDir, "--subject", "."}
 
 	t.Run("dead stdout during a passing run", func(t *testing.T) {
+		e := newTestEnv(t)
 		var stderr bytes.Buffer
 
-		if code := Run(args, failWriterI{}, &stderr); code != exitIO {
+		if code := runIn(t, e, args, failWriterI{}, &stderr); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})
 
 	t.Run("dead stdout during a --json run", func(t *testing.T) {
+		e := newTestEnv(t)
 		var stderr bytes.Buffer
 
-		if code := Run(append(append([]string{}, args...), "--json"), failWriterI{}, &stderr); code != exitIO {
+		if code := runIn(t, e, append(append([]string{}, args...), "--json"), failWriterI{}, &stderr); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})
 
 	t.Run("dead stderr on a usage error", func(t *testing.T) {
-		if code := Run([]string{"assert", "advisories"}, failWriterI{}, failWriterI{}); code != exitIO {
+		e := newTestEnv(t)
+		if code := runIn(t, e, []string{"assert", "advisories"}, failWriterI{}, failWriterI{}); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})
 
 	t.Run("dead stderr while refusing an unreadable scan", func(t *testing.T) {
+		e := newTestEnv(t)
 		unreadable := []string{
 			"assert", "advisories", "--scan", filepath.Join(t.TempDir(), "absent.json"),
 			"--vex", vexDir, "--subject", ".",
 		}
-		if code := Run(unreadable, failWriterI{}, failWriterI{}); code != exitIO {
+		if code := runIn(t, e, unreadable, failWriterI{}, failWriterI{}); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})

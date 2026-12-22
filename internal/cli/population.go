@@ -92,7 +92,7 @@ func runDerivePopulation(pa *populationArgs, stdout, stderr io.Writer) int {
 		return say(stderr, exitUsage, "stele derive population: %v", err)
 	}
 
-	set, err := resolvePopulation(population.Scope{Org: pa.org, Repo: pa.repo}, newForge(), pol.Population)
+	set, err := resolvePopulation(context.TODO(), population.Scope{Org: pa.org, Repo: pa.repo}, newForge(), pol.Population)
 
 	var disagree *population.ReconcileError
 

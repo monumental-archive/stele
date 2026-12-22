@@ -136,7 +136,7 @@ func TestDerivePopulationIsTheAssertPopulation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	set, err := resolvePopulation(population.Scope{Org: "acme"}, f, pol.Population)
+	set, err := resolvePopulation(t.Context(), population.Scope{Org: "acme"}, f, pol.Population)
 	if err != nil {
 		t.Fatal(err)
 	}

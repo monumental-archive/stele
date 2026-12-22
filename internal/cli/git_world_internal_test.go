@@ -6,22 +6,22 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gittest"
 )
 
-// swapGitRemotes points every git fetch a run makes at repositories
-// built in the test, by owner/repo; any other repository is a remote
-// that is not there, so a walk over it could not see its history. No
-// test reaches the network through it.
-func swapGitRemotes(t *testing.T, repos map[string]*gittest.Repo) {
+// gitRemotes builds sessions whose every fetch reads a repository built
+// in the test, by owner/repo; any other repository is a remote that is
+// not there, so a walk over it could not see its history. No test
+// reaches the network through it.
+func gitRemotes(
+	t *testing.T, repos map[string]*gittest.Repo,
+) func(gitfetch.Want, func(string, ...any)) *gitfetch.Session {
 	t.Helper()
 
-	orig := newGitSession
 	nowhere := t.TempDir()
 
-	newGitSession = func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
+	return func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
 		return &gitfetch.Session{
 			Remote: func(owner, repo string) string {
 				if r, ok := repos[owner+"/"+repo]; ok {
@@ -34,20 +34,17 @@ func swapGitRemotes(t *testing.T, repos map[string]*gittest.Repo) {
 			Log:  log,
 		}
 	}
-
-	t.Cleanup(func() { newGitSession = orig })
 }
 
-// swapForgeSnapshot replays a forge snapshot for the reads that are
-// still the forge's — the population listing — while git objects come
-// from swapGitRemotes.
-func swapForgeSnapshot(t *testing.T, dir string) {
+// swapGitRemotes is env.fetches for the commands that are not handed an
+// env yet (stele#592).
+func swapGitRemotes(t *testing.T, repos map[string]*gittest.Repo) {
 	t.Helper()
 
-	orig := newForge
-	newForge = func() gh.Forge { return gh.Snapshot{Dir: dir} }
+	orig := newGitSession
+	newGitSession = gitRemotes(t, repos)
 
-	t.Cleanup(func() { newForge = orig })
+	t.Cleanup(func() { newGitSession = orig })
 }
 
 // TestTheSnapshotFlagsAreGoneFromTheGitWalks (stele#384): the tag and
@@ -62,9 +59,10 @@ func TestTheSnapshotFlagsAreGoneFromTheGitWalks(t *testing.T) {
 		{"assert", "chains", "--repo", "acme/lab", "--policy", "p.json", "--capture", "s"},
 	} {
 		t.Run(strings.Join(args[1:2], "")+" "+args[len(args)-2], func(t *testing.T) {
+			e := newTestEnv(t)
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, e, args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d", code, exitUsage)
 			}
 

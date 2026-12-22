@@ -19,11 +19,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gh"
@@ -32,160 +30,151 @@ import (
 	"github.com/monumental-archive/stele/internal/workflow"
 )
 
-// assertPermissions runs the caller/callee permissions join.
-func assertPermissions(args []string, stdout, stderr io.Writer) int {
-	var (
-		jsonOut                 bool
-		policyAt                policyFlag
-		treeDir                 string
-		callersDir, org, repo   string
-		debtPath                string
-		snapshotDir, captureDir string
-	)
+// permissionsArgs is everything the target reads.
+type permissionsArgs struct {
+	policy     policyFlag
+	debtPath   string
+	treeDir    string
+	callersDir string
+	scope      population.Scope
+	recording  recordFlags
+	jsonOut    bool
+}
 
-	flags := flag.NewFlagSet("stele assert permissions", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	policyAt.register(flags, " (required)")
-	debtFlag(flags, &debtPath)
-	flags.StringVar(&treeDir, "tree", ".",
+// parsePermissionsArgs parses the target's flags.
+func parsePermissionsArgs(e *env, args []string) (*permissionsArgs, error) {
+	in := &permissionsArgs{}
+
+	flags := flag.NewFlagSet(assertName(targetPermissions), flag.ContinueOnError)
+	in.policy.register(flags, " (required)")
+	debtFlag(flags, &in.debtPath)
+	flags.StringVar(&in.treeDir, "tree", ".",
 		"checkout root holding the policy's declared reusable workflow tree")
-	flags.StringVar(&callersDir, "callers", "",
+	flags.StringVar(&in.callersDir, "callers", "",
 		`checkout root whose declared caller directories are judged (default ".", exclusive with --org/--repo)`)
-	flags.StringVar(&org, "org", "",
+	flags.StringVar(&in.scope.Org, "org", "",
 		"organisation whose repositories are judged as callers, through the forge (this or --repo)")
-	flags.StringVar(&repo, "repo", "",
+	flags.StringVar(&in.scope.Repo, "repo", "",
 		"owner/name judged as a caller — the single-repository population (this or --org)")
-	flags.StringVar(&snapshotDir, "snapshot", "", "replay a captured snapshot directory instead of the live API")
-	flags.StringVar(&captureDir, "capture", "", "record every live answer into this directory while walking")
-	flags.BoolVar(&jsonOut, "json", false,
+	in.recording.register(flags)
+	flags.BoolVar(&in.jsonOut, "json", false,
 		"emit the verdict as one JSON report document on stdout (progress moves to stderr)")
 
-	if err := flags.Parse(args); err != nil {
-		return exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return nil, err
 	}
 
-	usageFail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele assert permissions: %s\n", msg); err != nil {
-			return exitIO
+	if err := in.check(flags.NArg()); err != nil {
+		return nil, usageOf(flags.Name(), err)
+	}
+
+	if !in.walked() && in.callersDir == "" {
+		in.callersDir = "."
+	}
+
+	return in, nil
+}
+
+// walked reports whether the callers are a population read through the
+// forge rather than one checkout.
+func (in *permissionsArgs) walked() bool { return in.scope != population.Scope{} }
+
+// check holds the flags together before anything is read.
+func (in *permissionsArgs) check(extra int) error {
+	if in.policy.path == "" {
+		return errors.New("--policy is required")
+	}
+
+	if in.walked() {
+		if err := checkScope(in.scope); err != nil {
+			return err
 		}
-
-		return exitUsage
 	}
 
-	walked := org != "" || repo != ""
+	if in.callersDir != "" && in.walked() {
+		return errors.New("--callers reads a checkout and --org/--repo walk the forge: name one caller population")
+	}
+
+	if err := in.recording.check(); err != nil {
+		return err
+	}
 
 	switch {
-	case policyAt.path == "":
-		return usageFail("--policy is required")
-	case org != "" && repo != "":
-		return usageFail("--org and --repo are exclusive: one population, named once")
-	case repo != "" && !strings.Contains(repo, "/"):
-		return usageFail("--repo must be owner/name")
-	case callersDir != "" && walked:
-		return usageFail("--callers reads a checkout and --org/--repo walk the forge: name one caller population")
-	case snapshotDir != "" && captureDir != "":
-		return usageFail("--snapshot and --capture are exclusive: replay reads, capture writes")
-	case (snapshotDir != "" || captureDir != "") && !walked:
-		return usageFail("--snapshot and --capture record a forge walk: name --org or --repo")
-	case flags.NArg() > 0:
+	case in.recording != recordFlags{} && !in.walked():
+		return errors.New("--snapshot and --capture record a forge walk: name --org or --repo")
+	case extra > 0:
 		// Silently ignoring named files would report a green check over
 		// a population the caller did not get.
-		return usageFail("the callers come from --callers, --org or --repo; extra arguments name nothing")
+		return errors.New("the callers come from --callers, --org or --repo; extra arguments name nothing")
 	}
 
-	pol, code := loadPermissionsPolicy(&policyAt, stderr)
-	if code != exitOK {
-		return code
-	}
+	return nil
+}
 
-	tree, err := reusableTree(pol.Permissions, treeDir)
+// assertPermissions runs the caller/callee permissions join.
+func assertPermissions(ctx context.Context, e *env, args []string) error {
+	in, err := parsePermissionsArgs(e, args)
 	if err != nil {
-		return usageFail(err.Error())
+		return err
 	}
 
-	out := &latch{w: stdout}
-	if jsonOut {
-		out = &latch{w: stderr}
+	name := assertName(targetPermissions)
+
+	pol, err := loadPermissionsPolicy(&in.policy)
+	if err != nil {
+		return usageOf(name, err)
 	}
+
+	tree, err := reusableTree(pol.Permissions, in.treeDir)
+	if err != nil {
+		return usageOf(name, err)
+	}
+
+	j, err := openJournal(debtPathFor(pol, in.debtPath), targetPermissions)
+	if err != nil {
+		return err
+	}
+
+	run := newAssertRun(e, targetPermissions, in.subject(), in.jsonOut)
 
 	// The forge is built only for a walk: a checkout-local run reads
 	// nothing over the network, so it needs no credential and no
 	// client.
-	var forge gh.Forge
-
-	if walked {
-		forge = newForge()
-		if snapshotDir != "" {
-			forge = gh.Snapshot{Dir: snapshotDir}
-		} else if captureDir != "" {
-			forge = gh.Capture{Live: forge, Dir: captureDir}
-		}
+	if in.walked() {
+		run.readThrough(&in.recording)
 	}
 
-	scope := population.Scope{Org: org, Repo: repo}
+	// The population of a run that could not gather its inputs.
+	unread := report.PopulationFromEvidence(0, "walk incomplete")
 
-	j, code := openJournal(debtPathFor(pol, debtPath), targetPermissions, stderr)
-	if code != exitOK {
-		return code
-	}
-
-	subject, callers, err := permissionCallers(pol, scope, callersDir, forge)
+	callers, err := in.callers(ctx, pol, run.forge)
 	if err != nil {
-		return emitReport(blindPermissions(subject, err), jsonOut, stdout, stderr)
+		// The report's own finding is the only place this is said.
+		return e.emitReport(ctx, refusal(targetPermissions, run.subject, err.Error(), unread), in.jsonOut)
 	}
 
-	rep, err := assert.Permissions(pol, subject, tree, callers, j, out.logf)
-	if out.err != nil {
-		return exitIO
-	}
+	rep, err := assert.Permissions(pol, run.subject, tree, callers, j, run.out.logf)
 
-	if err != nil {
-		if _, werr := fmt.Fprintf(stderr, "%v\n", err); werr != nil {
-			return exitIO
-		}
-
-		rep = blindPermissions(subject, err)
-	}
-
-	return emitReport(rep, jsonOut, stdout, stderr)
-}
-
-// blindPermissions seals the report a run that could not gather its
-// inputs must still produce: an empty population, so the verdict is
-// CANNOT_JUDGE, carrying the reason as a finding rather than only on
-// stderr.
-func blindPermissions(subject string, err error) *report.Report {
-	return refusal(targetPermissions, subject, err.Error(),
-		report.PopulationFromEvidence(0, "walk incomplete"))
+	return run.finish(ctx, rep, err, unread)
 }
 
 // loadPermissionsPolicy loads the policy and refuses one that
 // declares no permissions section — the section's PRESENCE is the
 // declared obligation, so its absence is a run that was asked for
 // nothing, never a run that found nothing.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func loadPermissionsPolicy(policyAt *policyFlag, stderr io.Writer) (*assert.Policy, int) {
-	fail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele assert permissions: %s\n", msg); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
-	}
-
+func loadPermissionsPolicy(policyAt *policyFlag) (*assert.Policy, error) {
 	doc, err := policyAt.load()
 	if err != nil {
-		return nil, fail(err.Error())
+		return nil, err
 	}
 
 	pol := doc.Assert()
 
 	if pol.Permissions == nil {
-		return nil, fail("the policy declares no permissions section")
+		return nil, errors.New("the policy declares no permissions section")
 	}
 
-	return pol, exitOK
+	return pol, nil
 }
 
 // reusableTree reads the declared shared-workflow tree out of the
@@ -218,36 +207,37 @@ func reusableTree(pp *assert.PermissionsPolicy, root string) ([]workflow.File, e
 	return files, nil
 }
 
-// permissionCallers builds the caller sets and the report subject. A
-// nil forge is the checkout-local run: no forge, no walk — and no
-// population either, because a checkout is not an organisation and
-// the declaration says nothing about the directories in front of it.
-func permissionCallers(
-	pol *assert.Policy, scope population.Scope, callersDir string, forge gh.Forge,
-) (string, []assert.CallerSet, error) {
-	if forge == nil {
-		if callersDir == "" {
-			callersDir = "."
-		}
-
-		sets, err := localCallers(pol.Permissions, callersDir)
-
-		return callersDir, sets, err
+// subject is what the run judges: the population, or the checkout.
+func (in *permissionsArgs) subject() string {
+	if in.walked() {
+		return in.scope.Subject()
 	}
 
-	pop, err := resolvePopulation(scope, forge, pol.Population)
+	return in.callersDir
+}
+
+// callers builds the caller sets. A checkout-local run reads no forge
+// and has no population either, because a checkout is not an
+// organisation and the declaration says nothing about the directories
+// in front of it.
+func (in *permissionsArgs) callers(
+	ctx context.Context, pol *assert.Policy, forge gh.Forge,
+) ([]assert.CallerSet, error) {
+	if !in.walked() {
+		return localCallers(pol.Permissions, in.callersDir)
+	}
+
+	pop, err := resolvePopulation(ctx, in.scope, forge, pol.Population)
 	if err != nil {
-		return scope.Subject(), nil, err
+		return nil, err
 	}
 
 	repos, err := assert.PermissionsSubjects.Enumerate(pop)
 	if err != nil {
-		return scope.Subject(), nil, err
+		return nil, err
 	}
 
-	sets, err := forgeCallers(pop.Owner(), repos, forge)
-
-	return scope.Subject(), sets, err
+	return forgeCallers(ctx, pop.Owner(), repos, forge)
 }
 
 // localCallers reads each declared caller directory out of one
@@ -279,11 +269,11 @@ func localCallers(pp *assert.PermissionsPolicy, root string) ([]assert.CallerSet
 // repository, because a local call names a workflow in its OWN
 // repository — merging the population into one set would let one
 // repository's workflow answer another's call.
-func forgeCallers(owner string, repos []string, forge gh.Forge) ([]assert.CallerSet, error) {
+func forgeCallers(ctx context.Context, owner string, repos []string, forge gh.Forge) ([]assert.CallerSet, error) {
 	sets := make([]assert.CallerSet, 0, len(repos))
 
 	for _, repo := range repos {
-		files, err := forge.Workflows(context.TODO(), owner, repo)
+		files, err := forge.Workflows(ctx, owner, repo)
 		if err != nil {
 			return nil, err
 		}

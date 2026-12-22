@@ -190,8 +190,8 @@ func levelTrack(track string, args []string, stdout, stderr io.Writer) int {
 	if la.shieldPath != "" {
 		// Rendered beside the report from the same seal, so no copy of
 		// the level can drift from another.
-		if code := writeDoc(la.shieldPath, assessment.Shield().Encode); code != exitOK {
-			return code
+		if err := writeDoc("--shield", la.shieldPath, assessment.Shield().Encode); err != nil {
+			return conclude(context.TODO(), stderr, err)
 		}
 	}
 
@@ -347,7 +347,7 @@ func (la *levelArgs) members(forge gh.Forge) (*enumerated, error) {
 		declared = doc.Population
 	}
 
-	pop, err := resolvePopulation(population.Scope{Org: la.org}, forge, declared)
+	pop, err := resolvePopulation(context.TODO(), population.Scope{Org: la.org}, forge, declared)
 	if err != nil {
 		return nil, err
 	}

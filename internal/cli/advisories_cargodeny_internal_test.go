@@ -118,7 +118,7 @@ func runCargo(t *testing.T, stream string, decisions map[string]string) cargoRun
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, newTestEnv(t), []string{
 		"assert", "advisories", "--scanner", "cargo-deny", "--scan", scanPath, "--vex", vexDir,
 		"--subject", "iiif-server", "--json",
 	}, &stdout, &stderr)
@@ -301,6 +301,7 @@ func TestAdvisoriesCargoDenyCountsAWarning(t *testing.T) {
 // --scanner govulncheck and no flag at all are one reader: the same
 // report, byte for byte, over the same govulncheck stream.
 func TestAdvisoriesScannerGovulncheckIsTheDefault(t *testing.T) {
+	e := newTestEnv(t)
 	scanPath, vexDir := advisoryFixture(t, scanConfig+calledFinding, "affected")
 
 	run := func(extra ...string) string {
@@ -309,7 +310,7 @@ func TestAdvisoriesScannerGovulncheckIsTheDefault(t *testing.T) {
 		args := append([]string{
 			"assert", "advisories", "--scan", scanPath, "--vex", vexDir, "--subject", "example.com/mod", "--json",
 		}, extra...)
-		if code := Run(args, &stdout, &stderr); code != exitRefused {
+		if code := runIn(t, e, args, &stdout, &stderr); code != exitRefused {
 			t.Fatalf("Run(%v) = %d, want %d: %s", extra, code, exitRefused, stderr.String())
 		}
 

@@ -10,7 +10,12 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
+	"github.com/monumental-archive/stele/internal/gittest"
+	"github.com/monumental-archive/stele/internal/oci"
+	"github.com/monumental-archive/stele/internal/osv"
+	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -31,7 +36,9 @@ func newTestEnv(t *testing.T) *env {
 	e.newBundleVerifier = newBundleVerifier
 	e.newStore = newStore
 	e.newForge = newForge
-	e.newAttestor = newAttestor
+	e.newGitSession = newGitSession
+	e.newOCIReader = newOCIReader
+	e.newScanner = newScanner
 	e.openSourceGit = func(_ context.Context, dir, notesRef string) (sourceGit, error) {
 		return openSourceGit(dir, notesRef)
 	}
@@ -63,6 +70,41 @@ func scriptedEnv(t *testing.T, bv verify.BundleVerifier, store verify.Store) *en
 // walks hands the environment's chain walk a scripted repository.
 func (e *env) walks(src verify.HistorySource) {
 	e.openHistory = func(ctx context.Context, _, _, ref string) (*chain.History, error) { return src.HistoryAt(ctx, ref) }
+}
+
+// reads hands the environment's commands a scripted forge.
+func (e *env) reads(f gh.Forge) { e.newForge = func() gh.Forge { return f } }
+
+// proves hands them a scripted cryptographic verifier.
+func (e *env) proves(bv verify.BundleVerifier) {
+	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return bv, nil }
+}
+
+// fetches points every git fetch at the repositories given.
+func (e *env) fetches(t *testing.T, repos map[string]*gittest.Repo) {
+	t.Helper()
+
+	e.newGitSession = gitRemotes(t, repos)
+}
+
+// pulls hands them a scripted registry.
+func (e *env) pulls(r oci.Reader) { e.newOCIReader = func() oci.Reader { return r } }
+
+// scans hands them a scripted SBOM scanner.
+func (e *env) scans(s osv.Scanner) { e.newScanner = func() osv.Scanner { return s } }
+
+// provesTags hands them a scripted tag-signature verifier.
+func (e *env) provesTags(tv assert.TagVerifier) {
+	e.newTagVerifier = func([]byte, string, string) (assert.TagVerifier, error) { return tv, nil }
+}
+
+// reverifies hands the full-depth walk a scripted engine.
+func (e *env) reverifies(deep assert.DeepVerifier) {
+	e.newDeepVerifier = func(
+		vp *policy.Policy, tags assert.TagResolver, _ verify.BundleVerifier, _ sourceHistories,
+	) (*assert.FullDepth, error) {
+		return assert.NewFullDepth(deep, tags, *vp.Trust.Verdict.VerifierWorkflow, *vp.Trust.Provenance.SignerWorkflow)
+	}
 }
 
 // runIn runs one command line in e, writing to the two streams given.

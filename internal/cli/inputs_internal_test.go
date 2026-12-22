@@ -500,7 +500,7 @@ func TestLoaderStreamGuards(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		sweepWriteFailures(t, []string{
+		sweepIn(t, newTestEnv(t), []string{
 			"assert", "evidence", "--org", "acme", "--policy", policy, "--debt", debt,
 		})
 	})
@@ -513,7 +513,7 @@ func TestLoaderStreamGuards(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		sweepWriteFailures(t, []string{
+		sweepIn(t, newTestEnv(t), []string{
 			"assert", "blast-radius", "--org", "acme", "--policy", policy, "--vex", notADir,
 		})
 	})
@@ -521,7 +521,7 @@ func TestLoaderStreamGuards(t *testing.T) {
 	t.Run("signing epochs with no trusted root", func(t *testing.T) {
 		policy := tagsPolicy(t)
 
-		sweepWriteFailures(t, []string{"assert", "tags", "--repo", "acme/widget", "--policy", policy})
+		sweepIn(t, newTestEnv(t), []string{"assert", "tags", "--repo", "acme/widget", "--policy", policy})
 	})
 }
 
