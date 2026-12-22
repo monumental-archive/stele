@@ -2,6 +2,7 @@ package placeholder_test
 
 import (
 	"encoding"
+	"slices"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/placeholder"
@@ -78,6 +79,16 @@ func TestVocabularies(t *testing.T) {
 		return v, v.For("ext", "17")
 	}
 
+	registry := func(t *testing.T, text string) (vocabulary, string) {
+		t.Helper()
+
+		var v placeholder.Registry
+
+		decoded(t, &v, text)
+
+		return v, v.For("w-1.2.3.tgz", "@acme/w", "1.2.3", "w")
+	}
+
 	tests := []struct {
 		name            string
 		state           func(t *testing.T, text string) (vocabulary, string)
@@ -111,6 +122,13 @@ func TestVocabularies(t *testing.T) {
 			template: "x/{owner}-{repo}-run-{run}", want: "x/acme-widget-run-42",
 			foreign: "x/{owner}-{version}",
 			refuse:  "f carries placeholder {version} — it admits only {owner} {repo} {run}",
+		},
+		{
+			name:     "a registry's",
+			state:    registry,
+			template: "https://x/{name}/{version}/{basename}/{file}", want: "https://x/@acme/w/1.2.3/w/w-1.2.3.tgz",
+			foreign: "https://x/{file}/{owner}",
+			refuse:  "f carries placeholder {owner} — the vocabulary is {file}, {name}, {version} and {basename}",
 		},
 		{
 			// A name lacking one of its two is what is refused: a third
@@ -206,6 +224,25 @@ func TestFeature(t *testing.T) {
 
 		if got := f.For("17"); got != want {
 			t.Errorf("For(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
+// TestRegistryPlaceholders: listed as the template carries them, in its
+// order, a repeat and a stranger included.
+func TestRegistryPlaceholders(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string][]string{
+		"https://x/{version}/{owner}/{file}/{version}": {"{version}", "{owner}", "{file}", "{version}"},
+		"https://x/one": nil,
+	} {
+		var r placeholder.Registry
+
+		decoded(t, &r, text)
+
+		if got := r.Placeholders(); !slices.Equal(got, want) {
+			t.Errorf("Placeholders(%q) = %q, want %q", text, got, want)
 		}
 	}
 }

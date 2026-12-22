@@ -29,6 +29,16 @@ const (
 	variant     = "{variant}"
 )
 
+// The registry address's placeholders. They are exported because
+// Placeholders hands them out: where each one's value comes from, and
+// how it is escaped, is the registry's rule and not the vocabulary's.
+const (
+	File     = "{file}"
+	Name     = "{name}"
+	Version  = version
+	Basename = "{basename}"
+)
+
 // placeholderRE finds a template's placeholders.
 var placeholderRE = regexp.MustCompile(`\{[^{}]*\}`)
 
@@ -179,3 +189,27 @@ type Feature struct{ template }
 
 // For is the feature for one variant.
 func (f Feature) For(variantName string) string { return fill(f.text, variant, variantName) }
+
+// Registry is the address one published file is served at: {file},
+// {name}, {version} and {basename}.
+type Registry struct{ template }
+
+// Check refuses a placeholder a published file cannot fill.
+func (r Registry) Check(field string) error {
+	if ph := parse(r.text, File, Name, Version, Basename); ph != "" {
+		return fmt.Errorf("%s carries placeholder %s — the vocabulary is %s, %s, %s and %s",
+			field, ph, File, Name, Version, Basename)
+	}
+
+	return nil
+}
+
+// Placeholders lists what the address carries, in the order it carries
+// them, so a caller with more than one fault to report names the first.
+func (r Registry) Placeholders() []string { return placeholderRE.FindAllString(r.text, -1) }
+
+// For is the address of one file. The values are taken as they are to
+// stand in it: escaping them is the caller's.
+func (r Registry) For(file, name, versionNumber, basename string) string {
+	return fill(r.text, File, file, Name, name, Version, versionNumber, Basename, basename)
+}
