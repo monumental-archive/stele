@@ -1,7 +1,7 @@
 // `assert published` end to end through Run: every refusal of the
 // input before a store is asked (usage, exit 2, the message asserted),
 // the judgment's three exits, the manifest written only on PASS, the
-// rehearsal, and the broken streams. The stores are seams; the waiting
+// rehearsal, and the broken streams. The stores are scripted; the waiting
 // rule itself is internal/published's table.
 
 package cli
@@ -412,7 +412,7 @@ func TestAssertPublishedBrokenOutputs(t *testing.T) {
 	}
 }
 
-// TestPublishedFetcherIsTheLadder: the store seam's default is the
+// TestPublishedFetcherIsTheLadder: the shipped store read is the
 // waiting rule's own fetcher, naming the tool to the host.
 func TestPublishedFetcherIsTheLadder(t *testing.T) {
 	t.Parallel()

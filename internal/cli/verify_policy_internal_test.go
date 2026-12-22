@@ -278,8 +278,8 @@ func TestVerifyPolicyRefusesAnUnknownFlag(t *testing.T) {
 }
 
 // TestVerifyPolicyReachesNothing is the offline claim, held to the
-// seams rather than asserted in a comment. Every effectful constructor
-// in this package is replaced with one that fails the test if it is
+// environment rather than asserted in a comment. Every constructor a
+// verify mode takes is replaced with one that fails the test if it is
 // called; a clean load and a refusal must both complete without
 // touching any of them.
 func TestVerifyPolicyReachesNothing(t *testing.T) {

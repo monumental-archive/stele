@@ -45,33 +45,25 @@ func (w *nthFailWriter) Write(p []byte) (int, error) {
 
 var errSinkI = io.ErrClosedPipe
 
-// sweepWriteFailures runs argv once per write the command makes,
-// failing exactly one write each time — every stdout write, then every
-// stderr write. Every run must exit exitIO.
-func sweepWriteFailures(t *testing.T, argv []string) {
+// sweepIn runs argv in e once per write the command makes, failing
+// exactly one write each time — every stdout write, then every stderr
+// write. Every run must exit exitIO.
+func sweepIn(t *testing.T, e *env, argv []string) {
 	t.Helper()
-	sweepWriteFailuresReseeding(t, argv, func() {})
+	sweepReseeding(t, e, argv, func() {})
 }
 
-// sweepWriteFailuresReseeding is the same sweep for commands whose
-// world one run changes — an emitter that appends a note cannot be run
-// twice against the same history, so reseed rebuilds it before each
-// attempt.
-func sweepWriteFailuresReseeding(t *testing.T, argv []string, reseed func()) {
+// sweepReseeding is the same sweep for commands whose world one run
+// changes — an emitter that appends a note cannot be run twice against
+// the same history, so reseed rebuilds it before each attempt.
+func sweepReseeding(t *testing.T, e *env, argv []string, reseed func()) {
 	t.Helper()
 
 	sweep(t, argv, func(stdout, stderr io.Writer) int {
 		reseed()
 
-		return Run(argv, stdout, stderr)
+		return runIn(t, e, argv, stdout, stderr)
 	})
-}
-
-// sweepIn is sweepWriteFailures for a command handed e.
-func sweepIn(t *testing.T, e *env, argv []string) {
-	t.Helper()
-
-	sweep(t, argv, func(stdout, stderr io.Writer) int { return runIn(t, e, argv, stdout, stderr) })
 }
 
 // sweep fails each write one run of argv makes, in turn.
@@ -370,22 +362,22 @@ func TestAssertStreamGuards(t *testing.T) {
 // two modes' refusals.
 func TestDeriveStreamGuards(t *testing.T) {
 	t.Run("no mode", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"derive"})
+		sweepIn(t, newTestEnv(t), []string{"derive"})
 	})
 
 	t.Run("an unknown mode", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"derive", "conjure"})
+		sweepIn(t, newTestEnv(t), []string{"derive", "conjure"})
 	})
 
 	t.Run("version without a clone", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"derive", "version"})
+		sweepIn(t, newTestEnv(t), []string{"derive", "version"})
 	})
 
 	t.Run("notes without a clone", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"derive", "notes"})
+		sweepIn(t, newTestEnv(t), []string{"derive", "notes"})
 	})
 
 	t.Run("sbom without a binary", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"derive", "sbom"})
+		sweepIn(t, newTestEnv(t), []string{"derive", "sbom"})
 	})
 }

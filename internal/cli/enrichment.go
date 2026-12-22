@@ -111,7 +111,7 @@ type enrichmentArgs struct {
 }
 
 // emitEnrichmentCmd runs `stele emit enrichment`.
-func emitEnrichmentCmd(args []string, stdout, stderr io.Writer) int {
+func emitEnrichmentCmd(ctx context.Context, e *env, args []string) error {
 	ea := &enrichmentArgs{
 		tables:   keyedFlags{flag: "--rows-tables", values: map[string]string{}},
 		prefixes: keyedFlags{flag: "--rows-prefix", values: map[string]string{}},
@@ -120,7 +120,6 @@ func emitEnrichmentCmd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	flags := flag.NewFlagSet("stele emit "+emitEnrichment, flag.ContinueOnError)
-	flags.SetOutput(stderr)
 	ea.policy.register(flags, ": build.enrichment says which names a claim must and may carry (required)")
 	flags.StringVar(&ea.policyTree, "policy-tree", "", "the checkout the policy is read from (required)")
 	flags.StringVar(&ea.policyRepo, "policy-repo", "", "owner/repo the policy tree is (required)")
@@ -141,25 +140,25 @@ func emitEnrichmentCmd(args []string, stdout, stderr io.Writer) int {
 		"<name>=<key>,...: the rows the build consumed; empty claims none, and not the file either")
 	flags.StringVar(&ea.out, "out", "", "write the predicate here instead of stdout")
 
-	if err := flags.Parse(args); err != nil {
-		return exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return err
 	}
 
 	in, p, err := ea.load()
 	if err != nil {
-		if _, werr := fmt.Fprintf(stderr, "stele emit %s: %v\n", emitEnrichment, err); werr != nil {
-			return exitIO
-		}
-
-		return exitUsage
+		return usageOf(flags.Name(), err)
 	}
 
 	owner, repo, _ := strings.Cut(ea.repo, "/")
-	trees := enrichTrees{args: ea, owner: owner, repo: repo, forge: newForge(), urls: gh.New("")}
+	trees := enrichTrees{args: ea, owner: owner, repo: repo, forge: e.newForge(), urls: gh.New("")}
 
-	return runDeriveMode(ea.out, stdout, stderr, func(doc io.Writer, log *latch) error {
-		pred, err := emit.Enrichment(context.TODO(), p.Build.Enrichment, in, trees, log.logf)
+	return e.document(ea.out, func(doc io.Writer, log *latch) error {
+		pred, err := emit.Enrichment(ctx, p.Build.Enrichment, in, trees, log.logf)
 		if err != nil {
+			return err
+		}
+
+		if err := interrupted(ctx); err != nil {
 			return err
 		}
 

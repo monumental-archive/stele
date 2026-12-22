@@ -7,38 +7,30 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/oci"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// newTestEnv is an environment that reaches no network: the trusted
-// root is the one TestMain fences, and no git fetch finds a remote. A
-// test sets the fields its command is to be handed.
-//
-// Where a constructor is still a package variable too, the environment
-// takes what the variable holds now, so a fixture shared with a command
-// that is not handed an env yet serves both. Each line goes when its
-// variable does.
+// newTestEnv is an environment that reaches no network: a trusted root
+// is resolved from a file alone, and no git fetch finds a remote. A test
+// sets the fields its command is to be handed.
 func newTestEnv(t *testing.T) *env {
 	t.Helper()
 
 	e := newEnv(io.Discard, io.Discard)
 
-	e.resolveTrustedRoot = resolveTrustedRoot
-	e.newBundleVerifier = newBundleVerifier
-	e.newStore = newStore
-	e.newForge = newForge
+	e.resolveTrustedRoot = noInstance
 	e.newGitSession = noRemotes
-	e.openSourceGit = func(_ context.Context, dir, notesRef string) (sourceGit, error) {
-		return openSourceGit(dir, notesRef)
-	}
 	e.newPinTags = func(log func(string, ...any)) (assert.TagResolver, func() error) {
 		s := noRemotes(gitfetch.Want{Tags: true, Shallow: true}, log)
 
@@ -46,6 +38,17 @@ func newTestEnv(t *testing.T) *env {
 	}
 
 	return e
+}
+
+// noInstance resolves a trusted root that is a file, which is just a
+// read, and refuses the one that is fetched from a TUF instance: a test
+// that means to fetch one hands its own resolver.
+func noInstance(ctx context.Context, p trust.RootPlan) ([]byte, error) {
+	if p.Origin == trust.OriginTUF {
+		return nil, errors.New("the gate does not reach the network: plan " + p.Describe())
+	}
+
+	return trust.ResolveRoot(ctx, p)
 }
 
 // noRemotes is a git session whose every remote is a path that is not
@@ -112,6 +115,22 @@ func (e *env) reverifies(deep assert.DeepVerifier) {
 	) (*assert.FullDepth, error) {
 		return assert.NewFullDepth(deep, tags, *vp.Trust.Verdict.VerifierWorkflow, *vp.Trust.Provenance.SignerWorkflow)
 	}
+}
+
+// signs hands them a scripted signer.
+func (e *env) signs(s emit.Signer) { e.newSigner = func(string) emit.Signer { return s } }
+
+// stamps stops their clock.
+func (e *env) stamps(at time.Time) { e.clock = func() time.Time { return at } }
+
+// resolves hands them the forge's answer to which commit a ref names.
+func (e *env) resolves(sha string, ok bool, err error) {
+	e.resolveCommit = func(context.Context, string, string, string) (string, bool, error) { return sha, ok, err }
+}
+
+// emitsInto hands them a scripted repository to emit a chain into.
+func (e *env) emitsInto(g emit.Git, err error) {
+	e.openEmitGit = func(context.Context, string, string, string, string) (emit.Git, error) { return g, err }
 }
 
 // runIn runs one command line in e, writing to the two streams given.

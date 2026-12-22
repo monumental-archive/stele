@@ -64,48 +64,13 @@ func run(ctx context.Context, e *env, args []string) int {
 		return conclude(ctx, e.stderr, err)
 	}
 
-	if c.run == nil {
-		return c.runOld(ctx, e)
-	}
-
 	return conclude(ctx, e.stderr, c.run(ctx, e, c.args))
 }
 
-// call is the code a command line names and the arguments left for it:
-// run, or one of the old pair where the command has not moved to that
-// form yet.
+// call is the code a command line names and the arguments left for it.
 type call struct {
-	run      func(ctx context.Context, e *env, args []string) error
-	oldRun   func(args []string, stdout, stderr io.Writer) int
-	oldNamed func(name string, args []string, stdout, stderr io.Writer) int
-	name     string
-	args     []string
-}
-
-// runOld runs a command of the old form, which is not handed the
-// context: when ctx ends, the run stops waiting for it, and what it
-// started ends or not as it did before there was a context.
-func (c *call) runOld(ctx context.Context, e *env) int {
-	code := make(chan int, 1)
-
-	go func() {
-		defer close(code)
-
-		if c.oldNamed != nil {
-			code <- c.oldNamed(c.name, c.args, e.stdout, e.stderr)
-
-			return
-		}
-
-		code <- c.oldRun(c.args, e.stdout, e.stderr)
-	}()
-
-	select {
-	case got := <-code:
-		return got
-	case <-ctx.Done():
-		return conclude(ctx, e.stderr, context.Cause(ctx))
-	}
+	run  func(ctx context.Context, e *env, args []string) error
+	args []string
 }
 
 // find walks the tree to the command args name.
@@ -117,13 +82,13 @@ func find(args []string) (*call, error) {
 	node := tree()
 	path := node.name
 
-	for node.run == nil && node.oldRun == nil && node.oldNamed == nil {
+	for node.run == nil {
 		if len(args) == 0 {
 			return nil, asUsage(errors.New(node.missing(path)))
 		}
 
-		if (node.flags != nil || node.oldFlags != nil) && strings.HasPrefix(args[0], "-") {
-			return &call{run: node.flags, oldRun: node.oldFlags, args: args}, nil
+		if node.flags != nil && strings.HasPrefix(args[0], "-") {
+			return &call{run: node.flags, args: args}, nil
 		}
 
 		sub := node.sub(args[0])
@@ -135,7 +100,7 @@ func find(args []string) (*call, error) {
 		path += " " + sub.name
 	}
 
-	return &call{run: node.run, oldRun: node.oldRun, oldNamed: node.oldNamed, name: node.name, args: args}, nil
+	return &call{run: node.run, args: args}, nil
 }
 
 // The synopsis's constant text: what surrounds the command blocks the

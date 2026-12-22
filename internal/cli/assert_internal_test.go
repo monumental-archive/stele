@@ -1,5 +1,5 @@
-// Internal tests for the assert verb's dispatch: the registry seam
-// is swapped for a scripted fake so every guard, exit path and the
+// Internal tests for the assert verb's dispatch: the registry
+// is a scripted fake, so every guard, exit path and the
 // three-way verdict→exit mapping are table rows.
 
 package cli
@@ -480,7 +480,7 @@ func blastSnapshot(t *testing.T) (string, string, string) {
 	return filepath.Join(dir, "snap"), filepath.Join(dir, "policy.json"), filepath.Join(dir, "vex")
 }
 
-// cliScanner scripts the scanner seam for CLI tests.
+// cliScanner scripts the scanner for CLI tests.
 type cliScanner struct{ out string }
 
 func (s cliScanner) Scan(context.Context, []byte) ([]byte, error) { return []byte(s.out), nil }
@@ -1024,7 +1024,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 		}
 
 		// The snapshot's store must hold a bundle for the pin — the
-		// seam-swapped verifier accepts any bytes it is handed.
+		// scripted verifier accepts any bytes it is handed.
 		attDir := filepath.Join(snap, "acme", ".github", "attestations")
 		if err := os.MkdirAll(attDir, 0o750); err != nil {
 			t.Fatal(err)

@@ -265,7 +265,7 @@ func (e *chainRun) preflight(ctx context.Context, provePush bool) error {
 		)
 	}
 
-	if err := e.s.Check(); err != nil {
+	if err := e.s.Check(ctx); err != nil {
 		return fmt.Errorf("emit: preflight: %w", err)
 	}
 
@@ -586,7 +586,7 @@ func (e *chainRun) link(ctx context.Context, rev, tail string) error {
 		return err
 	}
 
-	provBundle, err := e.signAndProve(prov.bytes)
+	provBundle, err := e.signAndProve(ctx, prov.bytes)
 	if err != nil {
 		return fmt.Errorf("emit: provenance for %s: %w", rev, err)
 	}
@@ -601,7 +601,7 @@ func (e *chainRun) link(ctx context.Context, rev, tail string) error {
 		return err
 	}
 
-	vsaBundle, err := e.signAndProve(vsaBytes)
+	vsaBundle, err := e.signAndProve(ctx, vsaBytes)
 	if err != nil {
 		return fmt.Errorf("emit: vsa for %s: %w", rev, err)
 	}
@@ -803,13 +803,13 @@ func (e *chainRun) statement(rev, predicateType string, pred any) ([]byte, error
 // identity and the statement digest, nothing this run knows that a
 // consumer does not. A signature that does not verify against the
 // published contract refuses the run.
-func (e *chainRun) signAndProve(stmtBytes []byte) (jsonx.Raw, error) {
+func (e *chainRun) signAndProve(ctx context.Context, stmtBytes []byte) (jsonx.Raw, error) {
 	// The signature covers PAE(type, statement), never the bare
 	// statement bytes — DSSE's payload-type authentication, so a
 	// signed statement cannot be replayed as another document kind.
 	pae := dsse.PAE(chain.StatementType, stmtBytes)
 
-	bundle, err := e.s.Sign(pae)
+	bundle, err := e.s.Sign(ctx, pae)
 	if err != nil {
 		return nil, fmt.Errorf("signing: %w", err)
 	}

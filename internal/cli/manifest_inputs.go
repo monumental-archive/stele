@@ -83,9 +83,9 @@ func splitClassLines(flagName string, files classLines) ([]legSubjectSet, error)
 	)
 
 	for _, f := range files {
-		raw, err := os.ReadFile(f.path)
+		raw, err := readInput(f.path)
 		if err != nil {
-			return nil, err //nolint:wrapcheck // the path is in the message; a prefix would say it twice
+			return nil, err
 		}
 
 		split, err := splitOneClass(flagName, f.class, string(raw))

@@ -7,7 +7,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
 	"strings"
 )
 
@@ -35,12 +34,6 @@ type command struct {
 	// run is a leaf's code: the run's context, its environment and the
 	// arguments after its name in, its failure out. nil on a parent.
 	run func(ctx context.Context, e *env, args []string) error
-	// oldRun is the form run replaces, on a leaf not moved to it yet
-	// (stele#592): it writes its own failure and returns the exit code.
-	oldRun func(args []string, stdout, stderr io.Writer) int
-	// oldNamed is oldRun for the code several leaves share, which is told
-	// the name of the one invoked.
-	oldNamed func(name string, args []string, stdout, stderr io.Writer) int
 
 	// noun is what a parent calls its subs: a mode, a target, a track.
 	noun string
@@ -48,8 +41,6 @@ type command struct {
 
 	// flags runs a parent invoked with a flag where a sub would be.
 	flags func(ctx context.Context, e *env, args []string) error
-	// oldFlags is to flags what oldRun is to run.
-	oldFlags func(args []string, stdout, stderr io.Writer) int
 	// also is a second line of the missing-sub refusal.
 	also string
 	// hint replaces the list of names in the unknown-sub refusal.

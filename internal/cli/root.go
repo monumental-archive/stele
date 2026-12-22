@@ -23,14 +23,6 @@ const (
 	factTrustedRootSHA = "trustedRootSha256"
 )
 
-// resolveTrustedRoot is env.resolveTrustedRoot for the commands that
-// are not handed an env yet (stele#592). Swapped only by test setup:
-// the file origin is proven in internal/trust, the TUF origin in
-// shadow mode against the live instance.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var resolveTrustedRoot = trust.ResolveRoot
-
 // rootFlags is one verb's trusted-root surface plus what its
 // resolution turned out to be. The plan and digest are recorded so
 // the report can name the trust material the run actually held.

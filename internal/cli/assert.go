@@ -61,12 +61,6 @@ const (
 	targetSignerCertificates = "signer-certificates"
 )
 
-// newForge is env.newForge for the emit commands, which are not handed an
-// env yet (stele#592). Swapped only by tests.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var newForge = func() gh.Forge { return gh.New(forgeToken()) }
-
 // openGitSession builds the session a walk reads git objects through
 // (stele#384): every repository fetched once, from the same forge
 // server the forge reads go to and with the same credential.
@@ -711,7 +705,7 @@ func debtPathFor(pol *assert.Policy, override string) string {
 
 // resolvePopulation enumerates a walk's population once, through the
 // one component allowed to enumerate one (stele#153). The forge is
-// asked for its listing seam here and nowhere else: a forge that
+// asked for its listing here and nowhere else: a forge that
 // cannot list an organisation can still serve a single-repository
 // scope, and saying so by name beats a walk that quietly covers
 // nothing.

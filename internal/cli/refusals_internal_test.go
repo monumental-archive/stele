@@ -53,17 +53,6 @@ func overridePins(path string) basePins {
 	return basePins{baseScopeName: path}
 }
 
-// swapForge installs a scripted forge for one test, so --capture wraps
-// something that answers without reaching the network.
-func swapForge(t *testing.T, f gh.Forge) {
-	t.Helper()
-
-	orig := newForge
-	newForge = func() gh.Forge { return f }
-
-	t.Cleanup(func() { newForge = orig })
-}
-
 // TestAssertCaptureThrough pins the capture mode on the walking targets
 // that read the forge: the walk answers AND leaves a snapshot behind. A capture
 // that recorded nothing would still exit 0, so the directory is the
@@ -487,9 +476,6 @@ func TestStoreAttestorWithoutCandidates(t *testing.T) {
 // every input they need refuses at load — a broken root, and a pin
 // file whose path cannot be read at all (distinct from absent, which
 // has its own refusal).
-// Not parallel: the pin-file row swaps the trust seam, and a package
-// seam written while the parallel group reads it is a data race — the
-// house rule every other seam-swapping test here follows.
 func TestLoadStoreInputsGuards(t *testing.T) {
 	dir := t.TempDir()
 	root := []byte("not a trusted root")
@@ -521,7 +507,6 @@ func TestLoadStoreInputsGuards(t *testing.T) {
 // remedy (#237). Both directions: an absent pin file refuses AND
 // names --base-pins, and a pin file that is there refuses nothing —
 // the flag is a remedy, never a requirement.
-// Not parallel: the rows swap the trust seam.
 func TestLoadStoreInputsPinFileMessage(t *testing.T) {
 	dir := t.TempDir()
 

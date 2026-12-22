@@ -19,6 +19,7 @@ import (
 	"github.com/monumental-archive/stele/internal/cargo"
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/ctlog"
+	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gitrepo"
@@ -56,7 +57,8 @@ type env struct {
 	newAttestor func(forge gh.Forge, bv verify.BundleVerifier, issuer string) assert.Attestor
 	// newOCIReader builds the registry read of a published image.
 	newOCIReader func() oci.Reader
-	// clock is the instant a measurement is stamped with.
+	// clock is the instant a measurement, or a statement that is signed,
+	// is stamped with.
 	clock func() time.Time
 	// newPkgTime builds the resolver of a dependency's publication time.
 	newPkgTime func() pkgtime.Resolver
@@ -113,6 +115,25 @@ type env struct {
 	// package's closure is resolved through.
 	newCargoResolver func() cargo.Resolver
 	newNpmResolver   func() npm.Resolver
+
+	// newSigner builds the signer of what emit renders; it stages the
+	// bytes in workDir.
+	newSigner func(workDir string) emit.Signer
+	// openEmitGit opens the clone a chain is emitted from; its ledger is
+	// fetched from and pushed to remote.
+	openEmitGit func(ctx context.Context, dir, notesRef, remote, token string) (emit.Git, error)
+	// cloneEmitGit prepares that clone in dir. Apart from openEmitGit
+	// because it is the one that networks, and a run that does not ask
+	// for it does not.
+	cloneEmitGit func(
+		ctx context.Context, dir, notesRef, remote, token, branch, name, email string,
+	) (emit.Git, error)
+	// resolveCommit is the forge's answer to which commit a ref names.
+	resolveCommit func(ctx context.Context, owner, repo, ref string) (string, bool, error)
+	// verifyTagSignature proves one release tag's signature.
+	verifyTagSignature func(
+		ctx context.Context, rootJSON, payload, sig []byte, id trust.TagIdentity, floor trust.TagFloor,
+	) (*trust.TagVerdict, error)
 }
 
 // newEnv is the environment the binary runs in.
@@ -167,6 +188,20 @@ func newEnv(stdout, stderr io.Writer) *env {
 		readBinary:         buildinfo.ReadFile,
 		newCargoResolver:   func() cargo.Resolver { return cargo.Runner{} },
 		newNpmResolver:     func() npm.Resolver { return npm.Runner{} },
+
+		newSigner: func(workDir string) emit.Signer { return cosignSigner{dir: workDir} },
+		openEmitGit: func(ctx context.Context, dir, notesRef, remote, token string) (emit.Git, error) {
+			return openEmitGit(ctx, dir, notesRef, remote, token)
+		},
+		cloneEmitGit: func(
+			ctx context.Context, dir, notesRef, remote, token, branch, name, email string,
+		) (emit.Git, error) {
+			return cloneEmitGit(ctx, dir, notesRef, remote, token, branch, name, email)
+		},
+		resolveCommit: func(ctx context.Context, owner, repo, ref string) (string, bool, error) {
+			return gh.New(forgeToken()).CommitSHA(ctx, owner, repo, ref)
+		},
+		verifyTagSignature: verifyTagSignature,
 	}
 }
 

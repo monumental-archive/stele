@@ -11,11 +11,11 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +28,7 @@ import (
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/proc"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -43,43 +44,33 @@ const (
 // ownerRW is the mode for files this process stages for itself.
 const ownerRW = 0o600
 
-// The emit-side effect seams, swapped only by tests — the same
-// pattern as the verify seams above.
-//
-//nolint:gochecknoglobals // test seams, written only by test setup
-var (
-	newSigner = func(workDir string) emit.Signer {
-		return cosignSigner{dir: workDir}
+// openEmitGit opens the clone the chain halves work in.
+func openEmitGit(ctx context.Context, dir, notesRef, remote, token string) (emitGit, error) {
+	r, err := openWalkRepo(ctx, dir, notesRef)
+	if err != nil {
+		return emitGit{}, err
 	}
 
-	openEmitGit = func(dir, notesRef, remote, token string) (emit.Git, error) {
-		r, err := gitrepo.Open(context.TODO(), dir, notesRef)
-		if err != nil {
-			return nil, err
-		}
+	return emitGit{walkRepo: r, remote: remote, token: token}, nil
+}
 
-		return emitGit{Repo: r, remote: remote, token: token}, nil
+// cloneEmitGit prepares a scratch tree and fetches exactly the refs the
+// run needs: the branch under attestation and the ledger the policy
+// names.
+func cloneEmitGit(
+	ctx context.Context, dir, notesRef, remote, token, branch, name, email string,
+) (emitGit, error) {
+	r, err := gitrepo.Clone(ctx, dir, remote, token, name, email, branch, notesRef)
+	if err != nil {
+		return emitGit{}, err
 	}
 
-	// cloneEmitGit prepares a scratch tree and fetches exactly the refs
-	// the run needs — the branch under attestation and the ledger the
-	// POLICY names. Separate seam from openEmitGit because it is the
-	// one that networks, and a run that does not ask for it does not.
-	cloneEmitGit = func(dir, notesRef, remote, token, branch, name, email string) (emit.Git, error) {
-		r, err := gitrepo.Clone(context.TODO(), dir, remote, token, name, email, branch, notesRef)
-		if err != nil {
-			return nil, err
-		}
-
-		if err := r.SetNotesRef(notesRef); err != nil {
-			return nil, err
-		}
-
-		return emitGit{Repo: r, remote: remote, token: token}, nil
+	if err := r.SetNotesRef(notesRef); err != nil {
+		return emitGit{}, err
 	}
 
-	emitNow = time.Now
-)
+	return emitGit{Repo: r, remote: remote, token: token}, nil
+}
 
 // emitGit curries the network coordinates onto the repository so the
 // engine only ever says fetch and push.
@@ -110,16 +101,15 @@ type cosignSigner struct {
 
 // Check proves cosign is present and executable — the preflight's
 // tooling half, refused by name instead of dying mid-append.
-func (c cosignSigner) Check() error {
-	//nolint:noctx // local probe, no cancellation surface
-	if out, err := exec.Command("cosign", "version").CombinedOutput(); err != nil {
-		return fmt.Errorf("cosign is not usable on PATH: %w: %s", err, strings.TrimSpace(string(out)))
+func (c cosignSigner) Check(ctx context.Context) error {
+	if err := runCosign(ctx, exec.CommandContext(ctx, "cosign", "version")); err != nil {
+		return fmt.Errorf("cosign is not usable on PATH: %w", err)
 	}
 
 	return nil
 }
 
-func (c cosignSigner) Sign(payload []byte) ([]byte, error) {
+func (c cosignSigner) Sign(ctx context.Context, payload []byte) ([]byte, error) {
 	payloadPath := filepath.Join(c.dir, "payload.json")
 	bundlePath := filepath.Join(c.dir, "bundle.json")
 
@@ -127,12 +117,10 @@ func (c cosignSigner) Sign(payload []byte) ([]byte, error) {
 		return nil, fmt.Errorf("staging the payload: %w", err)
 	}
 
-	//nolint:gosec,noctx // fixed executable, paths this process just built
-	cmd := exec.Command("cosign", "sign-blob", "--yes", "--bundle", bundlePath, payloadPath)
-
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("cosign sign-blob: %w: %s", err, strings.TrimSpace(string(out)))
+	//nolint:gosec // fixed executable, paths this process just built
+	cmd := exec.CommandContext(ctx, "cosign", "sign-blob", "--yes", "--bundle", bundlePath, payloadPath)
+	if err := runCosign(ctx, cmd); err != nil {
+		return nil, fmt.Errorf("cosign sign-blob: %w", err)
 	}
 
 	bundle, err := os.ReadFile(bundlePath) //nolint:gosec // G304: a path this process just built in its own temp dir
@@ -141,6 +129,20 @@ func (c cosignSigner) Sign(payload []byte) ([]byte, error) {
 	}
 
 	return bundle, nil
+}
+
+// runCosign runs one cosign command. What cosign said is said only when
+// it fails.
+func runCosign(ctx context.Context, cmd *exec.Cmd) error {
+	var said bytes.Buffer
+
+	cmd.Stdout, cmd.Stderr = &said, &said
+
+	if err := proc.Run(ctx, cmd); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(said.String()))
+	}
+
+	return nil
 }
 
 // emitArgs is everything the four modes read, parsed in one place.
@@ -207,7 +209,9 @@ type emitArgs struct {
 // signer, and a decision needs no root, repository or pin.
 func emitCommand() *command {
 	shared := func(mode, about string) *command {
-		return &command{name: mode, about: about, oldNamed: emitMode}
+		return &command{name: mode, about: about, run: func(ctx context.Context, e *env, args []string) error {
+			return emitMode(ctx, e, mode, args)
+		}}
 	}
 
 	return &command{
@@ -228,11 +232,11 @@ policy owes a source verdict, the published one must bind the commit the release
 			shared(emitSourceVSA, `the release tag's source verdict: the tag proven, the
 link at its target, signed and self-proved — reading no
 release, so it runs before one exists`),
-			{name: emitManifest, oldRun: emitManifestCmd, about: `the release evidence manifest — the declared contract a
+			{name: emitManifest, run: emitManifestCmd, about: `the release evidence manifest — the declared contract a
 stranger reads at the tag; every value a stated fact and
 every published asset pinned and typed, read back
 through the assert reader before it leaves`},
-			{name: emitEnrichment, oldRun: emitEnrichmentCmd, about: `the build-enrichment predicate the workflow signs:
+			{name: emitEnrichment, run: emitEnrichmentCmd, about: `the build-enrichment predicate the workflow signs:
 the names the policy's build.enrichment requires and
 permits, each computed from the source the caller
 declares — a file of the policy tree or of the released
@@ -241,7 +245,7 @@ build consumed (--policy --policy-tree --policy-repo
 --machinery-digest --repo --tag --source-revision
 [--file --rows --rows-tables --rows-prefix --rows-file
 --rows-keys --out])`},
-			{name: emitDecision, oldRun: emitDecisionCmd, about: `the release decision a commit point signs: every
+			{name: emitDecision, run: emitDecisionCmd, about: `the release decision a commit point signs: every
 required proof judged by name, the covered documents
 hashed into subject lines, read back through the
 verifier's decision reader before it is written`},
@@ -250,39 +254,21 @@ verifier's decision reader before it is written`},
 }
 
 // emitMode runs one of the modes emitArgs serves.
-func emitMode(mode string, args []string, stdout, stderr io.Writer) int {
-	ea, code := parseEmitArgs(mode, args, stderr)
-	if code != exitOK {
-		return code
-	}
-
-	out := &latch{w: stdout}
-
-	err := runEmit(ea, out)
-	if out.err != nil {
-		return exitIO
-	}
-
+func emitMode(ctx context.Context, e *env, mode string, args []string) error {
+	ea, err := parseEmitArgs(ctx, e, mode, args)
 	if err != nil {
-		if _, werr := fmt.Fprintf(stderr, "%v\n", err); werr != nil {
-			return exitIO
-		}
-
-		return exitRefused
+		return err
 	}
 
-	return exitOK
+	return e.lines(func(out *latch) error { return runEmit(ctx, e, ea, out) })
 }
 
 // parseEmitArgs parses flags and loads every file input — all
 // refusals land here, before anything signs or writes.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseEmitArgs(mode string, args []string, stderr io.Writer) (*emitArgs, int) {
+func parseEmitArgs(ctx context.Context, e *env, mode string, args []string) (*emitArgs, error) {
 	ea := &emitArgs{mode: mode}
 
 	fs := flag.NewFlagSet("stele emit "+mode, flag.ContinueOnError)
-	fs.SetOutput(stderr)
 	ea.policy.register(fs, " (required)")
 	ea.root.register(fs)
 	fs.StringVar(&ea.repo, "repo", "", "owner/repo being attested (required)")
@@ -329,66 +315,58 @@ func parseEmitArgs(mode string, args []string, stderr io.Writer) (*emitArgs, int
 		ea.pin.register(fs)
 	}
 
-	if err := fs.Parse(args); err != nil {
-		return nil, exitUsage
+	if err := e.parse(fs, args); err != nil {
+		return nil, err
 	}
 
-	if code := ea.load(stderr); code != exitOK {
-		return nil, code
+	if err := ea.load(ctx, e); err != nil {
+		return nil, usageOf(fs.Name(), err)
 	}
 
-	return ea, exitOK
+	return ea, nil
 }
 
 // load reads and validates the file-backed inputs.
-func (ea *emitArgs) load(stderr io.Writer) int {
-	fail := func(err error) int {
-		if _, werr := fmt.Fprintf(stderr, "stele emit %s: %v\n", ea.mode, err); werr != nil {
-			return exitIO
-		}
-
-		return exitUsage
-	}
-
+func (ea *emitArgs) load(ctx context.Context, e *env) error {
 	owner, repo, ok := strings.Cut(ea.repo, "/")
 	if !ok || owner == "" || repo == "" {
-		return fail(errors.New("--repo must be owner/repo"))
+		return errors.New("--repo must be owner/repo")
 	}
 
 	ea.coords = verify.Coords{Owner: owner, Repo: repo, Tag: ea.tag}
 
 	if ea.policy.path == "" {
-		return fail(errors.New("--policy is required"))
+		return errors.New("--policy is required")
 	}
 
 	doc, err := ea.policy.load()
 	if err != nil {
-		return fail(err)
+		return err
 	}
 
 	ea.p, ea.declared, ea.issuer = doc.Verify(), doc.Assert(), *doc.Issuer
 
-	rootJSON, err := ea.root.resolve(context.TODO(), resolveTrustedRoot)
+	rootJSON, err := ea.root.resolve(ctx, e.resolveTrustedRoot)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 
-	ea.bv, err = newBundleVerifier(rootJSON)
+	ea.bv, err = e.newBundleVerifier(rootJSON)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 
 	ea.rootJSON = rootJSON
 
 	switch ea.mode {
 	case emitChain:
-		return ea.loadChain(fail)
+		return ea.loadChain()
 	case emitChainAppend:
-		return ea.loadChainAppend(fail)
+		return ea.loadChainAppend()
 	case emitSourceVSA:
-		return ea.loadSourceVSA(fail)
+		return ea.loadSourceVSA()
 	default:
-		return ea.loadVSA(fail)
+		return ea.loadVSA()
 	}
 }
 
@@ -427,141 +405,124 @@ func (ea *emitArgs) loadTree() error {
 // loadChainAppend reads the append half's links. The directory is
 // read whole before anything touches the repository, so a malformed
 // hand-off refuses before the ledger is opened.
-func (ea *emitArgs) loadChainAppend(fail func(error) int) int {
+func (ea *emitArgs) loadChainAppend() error {
 	if err := ea.loadTree(); err != nil {
-		return fail(err)
+		return err
 	}
 
 	if ea.linksIn == "" {
-		return fail(errors.New("--links is required"))
+		return errors.New("--links is required")
 	}
 
 	links, err := emit.ReadLinks(ea.linksIn)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 
 	ea.linkFiles = links
 
-	return exitOK
+	return nil
 }
 
 // loadChain reads the chain mode's file inputs.
-func (ea *emitArgs) loadChain(fail func(error) int) int {
+func (ea *emitArgs) loadChain() error {
 	if err := ea.loadTree(); err != nil {
-		return fail(err)
+		return err
 	}
 
 	switch {
 	case ea.noAppend && ea.linksOut == "":
-		return fail(errors.New("--no-append needs --out: the signed links must land somewhere the append half reads"))
+		return errors.New("--no-append needs --out: the signed links must land somewhere the append half reads")
 	case !ea.noAppend && ea.linksOut != "":
-		return fail(errors.New("--out is the --no-append hand-off; without --no-append the links are appended here"))
+		return errors.New("--out is the --no-append hand-off; without --no-append the links are appended here")
 	}
 
 	if ea.claims == "" {
-		return fail(errors.New("--claims is required"))
+		return errors.New("--claims is required")
 	}
 
-	claimsJSON, err := os.ReadFile(ea.claims)
+	claimsJSON, err := readInput(ea.claims)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 
 	ea.claimsDoc, err = jsonx.DecodeBytes[claims.Payload](claimsJSON)
 	if err != nil {
-		return fail(fmt.Errorf("claims payload: %w", err))
+		return fmt.Errorf("claims payload: %w", err)
 	}
 
-	return exitOK
+	return nil
 }
 
 // loadVSA reads the vsa mode's manifests.
-func (ea *emitArgs) loadVSA(fail func(error) int) int {
+func (ea *emitArgs) loadVSA() error {
 	if ea.subjects == "" {
-		return fail(errors.New("--subjects is required"))
+		return errors.New("--subjects is required")
 	}
 
-	manifest, err := os.ReadFile(ea.subjects)
-	if err != nil {
-		return fail(err)
-	}
+	var err error
 
-	ea.subjectList, err = parseManifest(string(manifest))
+	ea.subjectList, err = digestManifest(ea.subjects)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 
 	switch {
 	case ea.sboms != "" && ea.vsaIn.sbomSuffix != "":
-		return fail(errors.New("--sboms and --sbom-assets are exclusive — the SBOM manifest is stated once"))
+		return errors.New("--sboms and --sbom-assets are exclusive — the SBOM manifest is stated once")
 	case ea.sboms == "" && ea.vsaIn.sbomSuffix == "":
-		return fail(errors.New(sbomsRequired))
+		return errors.New(sbomsRequired)
 	case ea.sboms != "":
-		manifest, err = os.ReadFile(ea.sboms)
+		ea.sbomList, err = digestManifest(ea.sboms)
 		if err != nil {
-			return fail(err)
-		}
-
-		ea.sbomList, err = parseManifest(string(manifest))
-		if err != nil {
-			return fail(err)
+			return err
 		}
 	}
 
 	if ea.inventories != "" {
-		manifest, err = os.ReadFile(ea.inventories)
-		if err != nil {
-			return fail(err)
+		plan, rerr := readInput(ea.inventories)
+		if rerr != nil {
+			return rerr
 		}
 
-		ea.inventoryList, err = parsePlan(string(manifest))
+		ea.inventoryList, err = parsePlan(string(plan))
 		if err != nil {
-			return fail(err)
+			return err
 		}
 	}
 
 	if err := ea.vsaIn.load(ea); err != nil {
-		return fail(err)
+		return err
 	}
 
-	return ea.loadSourceVerdict(fail)
+	return ea.loadSourceVerdict()
 }
 
 // runEmit runs the selected mode against real dependencies.
-func runEmit(ea *emitArgs, out *latch) error {
+func runEmit(ctx context.Context, e *env, ea *emitArgs, out *latch) error {
 	switch ea.mode {
 	case emitChain:
-		return runEmitChain(ea, out)
+		return runEmitChain(ctx, e, ea, out)
 	case emitChainAppend:
-		return runEmitChainAppend(ea, out)
+		return runEmitChainAppend(ctx, e, ea, out)
 	case emitSourceVSA:
-		if err := ea.pin.resolve(ea, out.logf); err != nil {
+		if err := ea.pin.resolve(ctx, e, ea, out.logf); err != nil {
 			return err
 		}
 
-		return runEmitSourceVSA(ea, out)
+		return runEmitSourceVSA(ctx, e, ea, out)
 	default:
-		if err := ea.vsaIn.resolve(ea, out.logf); err != nil {
+		if err := ea.vsaIn.resolve(ctx, e, ea, out.logf); err != nil {
 			return err
 		}
 
-		return runEmitVSA(ea, out)
+		return runEmitVSA(ctx, e, ea, out)
 	}
-}
-
-// emitToken is the credential the ledger's fetch and push carry.
-func emitToken() string {
-	if token := os.Getenv("GITHUB_TOKEN"); token != "" {
-		return token
-	}
-
-	return os.Getenv("GH_TOKEN")
 }
 
 // runEmitChain assembles the engine's dependencies and emits.
-func runEmitChain(ea *emitArgs, out *latch) error {
-	token := emitToken()
+func runEmitChain(ctx context.Context, e *env, ea *emitArgs, out *latch) error {
+	token := forgeToken()
 
 	workDir, err := os.MkdirTemp("", "stele-emit-*")
 	if err != nil {
@@ -569,7 +530,7 @@ func runEmitChain(ea *emitArgs, out *latch) error {
 	}
 	defer os.RemoveAll(workDir) //nolint:errcheck // best-effort cleanup of a temp dir
 
-	g, err := emitRepo(ea, token, workDir)
+	g, err := emitRepo(ctx, e, ea, token, workDir)
 	if err != nil {
 		return err
 	}
@@ -589,10 +550,10 @@ func runEmitChain(ea *emitArgs, out *latch) error {
 	}
 
 	if ea.noAppend {
-		return signLinks(ea, in, g, workDir, out)
+		return signLinks(ctx, e, ea, in, g, workDir, out)
 	}
 
-	return emit.Chain(context.TODO(), ea.p, in, g, newSigner(workDir), ea.bv, emitNow, out.logf)
+	return emit.Chain(ctx, ea.p, in, g, e.newSigner(workDir), ea.bv, e.clock, out.logf)
 }
 
 // notesStager is the repository surface the signing half alone needs:
@@ -605,24 +566,26 @@ type notesStager interface {
 // signLinks is `emit chain --no-append`: the signing half against a
 // staged ledger, its stored notes read back out and handed to the
 // append half as files.
-func signLinks(ea *emitArgs, in *emit.ChainInputs, g emit.Git, workDir string, out *latch) (err error) {
+func signLinks(
+	ctx context.Context, e *env, ea *emitArgs, in *emit.ChainInputs, g emit.Git, workDir string, out *latch,
+) (err error) {
 	st, ok := g.(notesStager)
 	if !ok {
 		return errors.New("emit: this repository cannot stage a ledger — --no-append has nowhere to sign against")
 	}
 
-	release, err := st.StageNotes(context.TODO())
+	release, err := st.StageNotes(ctx)
 	if err != nil {
 		return err
 	}
 
 	defer func() {
-		if rerr := release(context.TODO()); rerr != nil && err == nil {
+		if rerr := release(ctx); rerr != nil && err == nil {
 			err = rerr
 		}
 	}()
 
-	revs, err := emit.ChainLinks(context.TODO(), ea.p, in, g, newSigner(workDir), ea.bv, emitNow, out.logf)
+	revs, err := emit.ChainLinks(ctx, ea.p, in, g, e.newSigner(workDir), ea.bv, e.clock, out.logf)
 	if err != nil {
 		return err
 	}
@@ -630,12 +593,16 @@ func signLinks(ea *emitArgs, in *emit.ChainInputs, g emit.Git, workDir string, o
 	links := make([]emit.LinkFile, 0, len(revs))
 
 	for _, rev := range revs {
-		note, nerr := g.Note(context.TODO(), rev)
+		note, nerr := g.Note(ctx, rev)
 		if nerr != nil {
 			return fmt.Errorf("emit: reading the staged note for %s: %w", rev, nerr)
 		}
 
 		links = append(links, emit.LinkFile{Rev: rev, Note: note})
+	}
+
+	if err := interrupted(ctx); err != nil {
+		return err
 	}
 
 	if err := emit.WriteLinks(ea.linksOut, links); err != nil {
@@ -650,8 +617,8 @@ func signLinks(ea *emitArgs, in *emit.ChainInputs, g emit.Git, workDir string, o
 // runEmitChainAppend is `emit chain-append`: no signer, no workflow
 // identity — the links are judged as a stranger would judge them,
 // then appended and pushed.
-func runEmitChainAppend(ea *emitArgs, out *latch) error {
-	token := emitToken()
+func runEmitChainAppend(ctx context.Context, e *env, ea *emitArgs, out *latch) error {
+	token := forgeToken()
 
 	workDir, err := os.MkdirTemp("", "stele-emit-*")
 	if err != nil {
@@ -659,25 +626,25 @@ func runEmitChainAppend(ea *emitArgs, out *latch) error {
 	}
 	defer os.RemoveAll(workDir) //nolint:errcheck // best-effort cleanup of a temp dir
 
-	g, err := emitRepo(ea, token, workDir)
+	g, err := emitRepo(ctx, e, ea, token, workDir)
 	if err != nil {
 		return err
 	}
 
 	in := &emit.AppendInputs{Owner: ea.coords.Owner, Repo: ea.coords.Repo, Ref: ea.ref, Links: ea.linkFiles}
 
-	return emit.Append(context.TODO(), ea.p, in, g, ea.bv, out.logf)
+	return emit.Append(ctx, ea.p, in, g, ea.bv, out.logf)
 }
 
 // runEmitVSA verifies the release in full and renders the verdict
 // predicate — written whole or not at all.
-func runEmitVSA(ea *emitArgs, out *latch) error {
+func runEmitVSA(ctx context.Context, e *env, ea *emitArgs, out *latch) error {
 	pins := verify.Pins{Signer: ea.signerPin, Machinery: ea.machineryPin}
 
 	sboms := verify.SBOMs{Assets: ea.sbomList, Planned: ea.inventoryList}
 
 	verdict, err := verify.Release(
-		context.TODO(), ea.p, ea.coords, ea.subjectList, sboms, pins, verify.NewStoreView(newStore(false)), ea.bv, out.logf,
+		ctx, ea.p, ea.coords, ea.subjectList, sboms, pins, verify.NewStoreView(e.newStore(false)), ea.bv, out.logf,
 	)
 	if err != nil {
 		return err
@@ -689,7 +656,7 @@ func runEmitVSA(ea *emitArgs, out *latch) error {
 	// disagreement), so printing it here is the safe hand-off.
 	out.logf("emit: source revision %s", verdict.SourceRevision())
 
-	when := emitNow().UTC().Truncate(time.Second).Format(time.RFC3339)
+	when := e.clock().UTC().Truncate(time.Second).Format(time.RFC3339)
 
 	pred, err := verdict.VSAPredicate(ea.p, ea.coords, ea.policyURI, ea.machineryPin, when)
 	if err != nil {
@@ -699,7 +666,12 @@ func runEmitVSA(ea *emitArgs, out *latch) error {
 	// The published source verdict, where one is owed, must bind the
 	// commit this release was built from — checked before the predicate
 	// is written, so a mismatch leaves nothing behind.
-	if err := ea.checkPublishedSourceVerdict(verdict.SourceRevision(), out); err != nil {
+	if err := ea.checkPublishedSourceVerdict(ctx, e, verdict.SourceRevision(), out); err != nil {
+		return err
+	}
+
+	// An interrupted run has no verdict to write.
+	if err := interrupted(ctx); err != nil {
 		return err
 	}
 
@@ -733,11 +705,11 @@ func runEmitVSA(ea *emitArgs, out *latch) error {
 // missing-directory class that took source-attest down org-wide is
 // unrepresentable when no caller supplies a path at all.
 //
-//nolint:ireturn // the git seam is the point
-func emitRepo(ea *emitArgs, token, workDir string) (emit.Git, error) {
+//nolint:ireturn // env chooses the repository
+func emitRepo(ctx context.Context, e *env, ea *emitArgs, token, workDir string) (emit.Git, error) {
 	notesRef := *ea.p.Source.NotesRef
 	if ea.clone == "" {
-		return openEmitGit(ea.gitDir, notesRef, ea.remote, token)
+		return e.openEmitGit(ctx, ea.gitDir, notesRef, ea.remote, token)
 	}
 
 	name, email, err := splitCommitter(ea.committer)
@@ -750,7 +722,7 @@ func emitRepo(ea *emitArgs, token, workDir string) (emit.Git, error) {
 		return nil, errors.New("emit: --clone needs --ref: the branch under attestation is what it fetches")
 	}
 
-	return cloneEmitGit(filepath.Join(workDir, "scratch-repo"), notesRef, ea.clone, token, branch, name, email)
+	return e.cloneEmitGit(ctx, filepath.Join(workDir, "scratch-repo"), notesRef, ea.clone, token, branch, name, email)
 }
 
 // splitCommitter reads a `Name <email>` identity, returning the name,

@@ -37,7 +37,7 @@ const (
 
 // factsHistory is the released checkout, read for exactly two facts:
 // which commit is being released, and when it was made. Narrow like
-// every other history seam here — this verb never writes and never
+// every other history read here — this verb never writes and never
 // walks a range.
 type factsHistory interface {
 	Tip(ctx context.Context, ref string) (string, error)

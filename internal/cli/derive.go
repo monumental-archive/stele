@@ -363,25 +363,6 @@ func (l *latch) outcome(err error) error {
 	return err
 }
 
-// finishDerive is latch.outcome for a command of the old form: it writes
-// the failure and returns the exit code. The emit modes that have not
-// moved are its callers, and it goes with them (stele#592).
-func finishDerive(err error, out *latch, stderr io.Writer) int {
-	if out.err != nil {
-		return exitIO
-	}
-
-	if err != nil {
-		if _, werr := fmt.Fprintf(stderr, "%v\n", err); werr != nil {
-			return exitIO
-		}
-
-		return exitRefused
-	}
-
-	return exitOK
-}
-
 // parseDeriveArgs reads the flag surface.
 func parseDeriveArgs(e *env, mode string, args []string) (*deriveArgs, error) {
 	da := &deriveArgs{}
@@ -764,17 +745,4 @@ func reportPrevious(previous *derive.Previous, out *latch) error {
 	out.logf("previous=%s", encoded)
 
 	return nil
-}
-
-// runDeriveMode is env.document for a command of the old form, with
-// finishDerive's callers and its end (stele#592).
-func runDeriveMode(docPath string, stdout, stderr io.Writer, run func(io.Writer, *latch) error) int {
-	logTo := stdout
-	if docPath == "" {
-		logTo = stderr
-	}
-
-	out := &latch{w: logTo}
-
-	return finishDerive(run(stdout, out), out, stderr)
 }

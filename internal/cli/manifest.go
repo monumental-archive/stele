@@ -50,13 +50,15 @@
 //
 // What leaves this command is proven readable, not assumed: the
 // rendered bytes are read back through the same internal/evidence
-// seam the assert reader uses, so a manifest this writer can produce
+// reader the assert walk uses, so a manifest this writer can produce
 // and a manifest the reader admits are one set by construction.
 
 package cli
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -117,14 +119,11 @@ type manifestFlags struct {
 // parseManifestArgs reads the flag surface, then prepares the inputs:
 // the policy, the bundles placed, the directory hashed, the lines
 // split and every asset typed.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseManifestArgs(args []string, stderr io.Writer) (*manifestArgs, int) {
+func parseManifestArgs(e *env, args []string) (*manifestArgs, error) {
 	ma := &manifestArgs{}
 	mf := &manifestFlags{}
 
 	flags := flag.NewFlagSet("stele emit manifest", flag.ContinueOnError)
-	flags.SetOutput(stderr)
 	flags.StringVar(&mf.classes, "classes", "",
 		"comma-separated evidence classes this release ships (required)")
 	flags.StringVar(&mf.storeVSA, "store-vsa", "",
@@ -153,52 +152,63 @@ func parseManifestArgs(args []string, stderr io.Writer) (*manifestArgs, int) {
 			" none may also be an asset")
 	flags.StringVar(&ma.out, "out", "", "file to write the manifest to; empty prints to stdout")
 
-	if err := flags.Parse(args); err != nil {
-		return ma, exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return nil, err
 	}
 
-	usageFail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele emit manifest: %s\n", msg); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	if err := mf.load(ma, flags.Args()); err != nil {
+		return nil, usageOf(flags.Name(), err)
 	}
 
-	switch {
-	case flags.NArg() > 0:
-		return ma, usageFail(fmt.Sprintf("unexpected argument %q", flags.Arg(0)))
-	case mf.classes == "":
-		return ma, usageFail("--classes is required — a manifest declaring no classes declares nothing")
-	case mf.storeVSA == "":
-		return ma, usageFail("--store-vsa is required: true or false — the verdict layout is declared, never defaulted")
-	case mf.machineryTree == "":
-		return ma, usageFail("--machinery-tree is required — obligations are derived from its version through" +
-			" the policy epochs, and a manifest without it cannot answer them")
-	case mf.assetsDir == "":
-		return ma, usageFail("--assets-dir is required — a manifest that lists nothing says nothing about what" +
-			" the release published")
-	case mf.bundlesDir == "":
-		return ma, usageFail("--bundles-dir is required — a release's provenance is placed beside what it" +
-			" describes, or its absence is declared a rehearsal")
-	case mf.policy.path == "":
-		return ma, usageFail("--policy is required: the asset types come from the org's declared" +
-			" evidence vocabulary, and this tool holds no names of its own")
+	return ma, nil
+}
+
+// load refuses a run that does not state its inputs, then prepares
+// them. extra is what the command line held beside its flags.
+func (mf *manifestFlags) load(ma *manifestArgs, extra []string) error {
+	if err := mf.check(extra); err != nil {
+		return err
 	}
 
 	layout, err := strconv.ParseBool(mf.storeVSA)
 	if err != nil {
-		return ma, usageFail(fmt.Sprintf("--store-vsa %q is not true or false", mf.storeVSA))
+		return fmt.Errorf("--store-vsa %q is not true or false", mf.storeVSA)
 	}
 
 	if err := prepareManifest(ma, mf); err != nil {
-		return ma, usageFail(err.Error())
+		return err
 	}
 
 	ma.storeVSA = layout
 	ma.classes = splitTypes(mf.classes)
 
-	return ma, exitOK
+	return nil
+}
+
+// check refuses a missing input: each is declared, never defaulted.
+func (mf *manifestFlags) check(extra []string) error {
+	switch {
+	case len(extra) > 0:
+		return fmt.Errorf("unexpected argument %q", extra[0])
+	case mf.classes == "":
+		return errors.New("--classes is required — a manifest declaring no classes declares nothing")
+	case mf.storeVSA == "":
+		return errors.New("--store-vsa is required: true or false — the verdict layout is declared, never defaulted")
+	case mf.machineryTree == "":
+		return errors.New("--machinery-tree is required — obligations are derived from its version through" +
+			" the policy epochs, and a manifest without it cannot answer them")
+	case mf.assetsDir == "":
+		return errors.New("--assets-dir is required — a manifest that lists nothing says nothing about what" +
+			" the release published")
+	case mf.bundlesDir == "":
+		return errors.New("--bundles-dir is required — a release's provenance is placed beside what it" +
+			" describes, or its absence is declared a rehearsal")
+	case mf.policy.path == "":
+		return errors.New("--policy is required: the asset types come from the org's declared" +
+			" evidence vocabulary, and this tool holds no names of its own")
+	default:
+		return nil
+	}
 }
 
 // prepareManifest reads every input in the one order that is correct:
@@ -412,16 +422,26 @@ func joinClassLines(into *legSubjects, flagName string, files classLines) error 
 // one: two parsers of one format drift into a writer whose output the
 // reader refuses.
 func digestManifest(path string) ([]verify.Subject, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // the manifest path is operator-supplied by design
+	raw, err := readInput(path)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // the path is in the message; a prefix would say it twice
+		return nil, err
 	}
 
 	return parseManifest(string(raw))
 }
 
+// readInput reads a file a flag named.
+func readInput(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // the path is operator-supplied by design
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the path is in the message; a prefix would say it twice
+	}
+
+	return raw, nil
+}
+
 // runEmitManifest builds, proves, and writes the manifest.
-func runEmitManifest(ma *manifestArgs, doc io.Writer, out *latch) error {
+func runEmitManifest(ctx context.Context, ma *manifestArgs, doc io.Writer, out *latch) error {
 	manifest, err := evidence.New(ma.classes, ma.storeVSA, ma.machineryVersion, ma.entries)
 	if err != nil {
 		return fmt.Errorf("emit manifest: %w", err)
@@ -437,6 +457,10 @@ func runEmitManifest(ma *manifestArgs, doc io.Writer, out *latch) error {
 
 	if _, err := evidence.Parse(rendered.Bytes()); err != nil {
 		return fmt.Errorf("emit manifest: the rendered bytes do not read back: %w", err)
+	}
+
+	if err := interrupted(ctx); err != nil {
+		return err
 	}
 
 	if err := writeJSONDoc(ma.out, manifest, doc, out); err != nil {
@@ -459,16 +483,13 @@ func runEmitManifest(ma *manifestArgs, doc io.Writer, out *latch) error {
 // emitManifestCmd runs the manifest mode — a function of its own,
 // because it shares none of the chain/vsa flag surface: it
 // signs nothing and walks nothing, and the one section it reads of the
-// policy is the evidence vocabulary that types the assets. Wired
-// through the document-mode seam, so the document owns stdout and
-// progress moves to stderr when no --out is given — a progress line spliced into a JSON document is a corruption that
-// only surfaces in production.
-func emitManifestCmd(args []string, stdout, stderr io.Writer) int {
-	ma, code := parseManifestArgs(args, stderr)
-	if code != exitOK {
-		return code
+// policy is the evidence vocabulary that types the assets.
+func emitManifestCmd(ctx context.Context, e *env, args []string) error {
+	ma, err := parseManifestArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	return runDeriveMode(ma.out, stdout, stderr,
-		func(doc io.Writer, log *latch) error { return runEmitManifest(ma, doc, log) })
+	return e.document(ma.out,
+		func(doc io.Writer, log *latch) error { return runEmitManifest(ctx, ma, doc, log) })
 }

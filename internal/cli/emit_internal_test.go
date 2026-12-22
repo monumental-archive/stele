@@ -1,6 +1,5 @@
-// Internal tests for the emit verb's dispatch: the effect seams are
-// swapped for scripted fakes so every guard and exit path is a table
-// row. The engine itself is proven in internal/emit; the render in
+// Internal tests for the emit verb's dispatch: the environment is
+// scripted, so every guard and exit path is a table row. The engine itself is proven in internal/emit; the render in
 // internal/verify.
 
 package cli
@@ -67,14 +66,15 @@ func (g *fakeEmitGit) PushNotes(context.Context) error  { return nil }
 // scripted verifier accepts unconditionally.
 type fakeEmitSigner struct{}
 
-func (fakeEmitSigner) Sign([]byte) ([]byte, error) {
+func (fakeEmitSigner) Sign(context.Context, []byte) ([]byte, error) {
 	return []byte(`{"scripted": "bundle"}`), nil
 }
 
-func (fakeEmitSigner) Check() error { return nil }
+func (fakeEmitSigner) Check(context.Context) error { return nil }
 
-// swapEmit installs the emit seams for one test.
-func swapEmit(t *testing.T, g emit.Git, gitErr error) {
+// emitsChain scripts what a chain emission is handed: its repository,
+// or why that cannot be opened, its signer and its clock.
+func (e *env) emitsChain(t *testing.T, g emit.Git, gitErr error) {
 	t.Helper()
 
 	// CI itself runs under a workflow ref; the guard under test must
@@ -83,21 +83,9 @@ func swapEmit(t *testing.T, g emit.Git, gitErr error) {
 	// now a refusal in its own right (stele#69 item 4).
 	t.Setenv("GITHUB_WORKFLOW_REF", "acme/widget/.github/workflows/source-attest.yml@refs/heads/main")
 
-	origSigner, origGit, origNow := newSigner, openEmitGit, emitNow
-
-	newSigner = func(string) emit.Signer { return fakeEmitSigner{} }
-	openEmitGit = func(string, string, string, string) (emit.Git, error) {
-		if gitErr != nil {
-			return nil, gitErr
-		}
-
-		return g, nil
-	}
-	emitNow = func() time.Time { return time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC) }
-
-	t.Cleanup(func() {
-		newSigner, openEmitGit, emitNow = origSigner, origGit, origNow
-	})
+	e.emitsInto(g, gitErr)
+	e.signs(fakeEmitSigner{})
+	e.stamps(time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC))
 }
 
 // emitFiles adds the chain mode's claims payload to the shared
@@ -137,16 +125,16 @@ func chainArgs(px paths, claims string) []string {
 }
 
 func TestEmitChainPasses(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 	g := &fakeEmitGit{notes: map[string][]byte{}}
-	swapEmit(t, g, nil)
+	e.emitsChain(t, g, nil)
 
 	px, claims := emitFiles(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run(chainArgs(px, claims), &stdout, &stderr)
+	code := runIn(t, e, chainArgs(px, claims), &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 	}
@@ -161,10 +149,10 @@ func TestEmitChainPasses(t *testing.T) {
 }
 
 func TestEmitChainRefusalExitsOne(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 	g := &fakeEmitGit{notes: map[string][]byte{}}
-	swapEmit(t, g, nil)
+	e.emitsChain(t, g, nil)
 
 	px, claims := emitFiles(t)
 
@@ -175,34 +163,34 @@ func TestEmitChainRefusalExitsOne(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run(args, &stdout, &stderr)
+	code := runIn(t, e, args, &stdout, &stderr)
 	if code != exitRefused || !strings.Contains(stderr.String(), "no genesis link") {
 		t.Fatalf("Run = %d, stderr %q — want the engine refusal", code, stderr.String())
 	}
 }
 
 func TestEmitChainGitOpenFailure(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
-	swapEmit(t, nil, errors.New("not a repository"))
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e.emitsChain(t, nil, errors.New("not a repository"))
 
 	px, claims := emitFiles(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run(chainArgs(px, claims), &stdout, &stderr)
+	code := runIn(t, e, chainArgs(px, claims), &stdout, &stderr)
 	if code != exitRefused || !strings.Contains(stderr.String(), "not a repository") {
 		t.Fatalf("Run = %d, stderr %q — want the open failure", code, stderr.String())
 	}
 }
 
 func TestEmitVSARefusalExitsOne(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{err: errors.New("store torn")})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{err: errors.New("store torn")})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"emit", "vsa",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3",
@@ -217,7 +205,7 @@ func TestEmitVSARefusalExitsOne(t *testing.T) {
 }
 
 func TestEmitUsageRefusals(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 	px := files(t)
 
@@ -309,7 +297,7 @@ func TestEmitUsageRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(tt.args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, e, tt.args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d (stderr: %s)", code, exitUsage, stderr.String())
 			}
 
@@ -321,33 +309,33 @@ func TestEmitUsageRefusals(t *testing.T) {
 }
 
 func TestEmitOutputFailures(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 	g := &fakeEmitGit{notes: map[string][]byte{}}
-	swapEmit(t, g, nil)
+	e.emitsChain(t, g, nil)
 
 	px, claims := emitFiles(t)
 
 	t.Run("dead stdout during a passing run", func(t *testing.T) {
 		var stderr bytes.Buffer
 
-		if code := Run(chainArgs(px, claims), failWriterI{}, &stderr); code != exitIO {
+		if code := runIn(t, e, chainArgs(px, claims), failWriterI{}, &stderr); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})
 
 	t.Run("dead stderr on a usage error", func(t *testing.T) {
-		if code := Run([]string{"emit"}, failWriterI{}, failWriterI{}); code != exitIO {
+		if code := runIn(t, e, []string{"emit"}, failWriterI{}, failWriterI{}); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 
-		if code := Run([]string{"emit", "conjure"}, failWriterI{}, failWriterI{}); code != exitIO {
+		if code := runIn(t, e, []string{"emit", "conjure"}, failWriterI{}, failWriterI{}); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})
 }
 
-// TestCosignSigner proves the exec seam against a stand-in cosign on
+// TestCosignSigner proves the signer against a stand-in cosign on
 // PATH (internal/standin — never a written script, stele#320): the
 // success path (bundle read back) and the failure path (non-zero exit
 // surfaces cosign's own words).
@@ -355,9 +343,9 @@ func TestCosignSigner(t *testing.T) {
 	dir := standin.Plant(t, "cosign", &standin.Spec{WriteAfter: "--bundle", Write: `{"stub":"bundle"}`})
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	s := newSigner(t.TempDir())
+	s := cosignSigner{dir: t.TempDir()}
 
-	bundle, err := s.Sign([]byte(`{"the":"payload"}`))
+	bundle, err := s.Sign(t.Context(), []byte(`{"the":"payload"}`))
 	if err != nil {
 		t.Fatalf("Sign = %v", err)
 	}
@@ -369,12 +357,12 @@ func TestCosignSigner(t *testing.T) {
 	failing := standin.Plant(t, "cosign", &standin.Spec{Stderr: "no ambient identity\n", Exit: 1})
 	t.Setenv("PATH", failing+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	if _, err := s.Sign([]byte(`{}`)); err == nil || !strings.Contains(err.Error(), "no ambient identity") {
+	if _, err := s.Sign(t.Context(), []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "no ambient identity") {
 		t.Errorf("Sign = %v, want cosign's own failure words", err)
 	}
 }
 
-// TestEmitGitWrapper proves the currying seam over a real repository:
+// TestEmitGitWrapper proves the remote's currying over a real repository:
 // fetch and push reach the named remote.
 func TestEmitGitWrapper(t *testing.T) {
 	t.Parallel()
@@ -408,7 +396,7 @@ func TestEmitGitWrapper(t *testing.T) {
 
 	run("remote", "add", "origin", remote)
 
-	g, err := openEmitGit(dir, "refs/notes/commits", "origin", "")
+	g, err := openEmitGit(t.Context(), dir, "refs/notes/commits", "origin", "")
 	if err != nil {
 		t.Fatalf("openEmitGit = %v", err)
 	}
@@ -421,13 +409,13 @@ func TestEmitGitWrapper(t *testing.T) {
 		t.Errorf("FetchNotes = %v", err)
 	}
 
-	if _, err := openEmitGit(t.TempDir(), "refs/notes/commits", "origin", ""); err == nil {
+	if _, err := openEmitGit(t.Context(), t.TempDir(), "refs/notes/commits", "origin", ""); err == nil {
 		t.Error("openEmitGit accepted a directory git does not recognise")
 	}
 }
 
 func TestEmitVSAManifestRefusals(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 	px := files(t)
 	bad := filepath.Join(t.TempDir(), "bad.sha256")
@@ -451,7 +439,7 @@ func TestEmitVSAManifestRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"emit", "vsa",
 				"--policy", px.policy, "--trusted-root", px.root,
 				"--repo", "acme/widget", "--tag", "v1.2.3",
@@ -471,7 +459,7 @@ func TestEmitVSAManifestRefusals(t *testing.T) {
 func TestCosignCheckRefusesWithoutBinary(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 
-	if err := (cosignSigner{}).Check(); err == nil {
+	if err := (cosignSigner{}).Check(t.Context()); err == nil {
 		t.Fatal("Check passed with no cosign on PATH")
 	}
 }
@@ -495,7 +483,7 @@ func TestEmitGitPreflightAdapters(t *testing.T) {
 		}
 	}
 
-	g, err := openEmitGit(dir, "refs/notes/commits", "origin", "")
+	g, err := openEmitGit(t.Context(), dir, "refs/notes/commits", "origin", "")
 	if err != nil {
 		t.Fatalf("openEmitGit = %v", err)
 	}
@@ -531,16 +519,16 @@ func TestEmitClonePreparesTheRefsThePolicyNames(t *testing.T) {
 		called                                     bool
 	}
 
-	previous := cloneEmitGit
-	cloneEmitGit = func(dir, notesRef, remote, _, branch, name, email string) (emit.Git, error) {
+	e := newTestEnv(t)
+	e.cloneEmitGit = func(
+		_ context.Context, dir, notesRef, remote, _, branch, name, email string,
+	) (emit.Git, error) {
 		got.dir, got.notesRef, got.remote = dir, notesRef, remote
 		got.branch, got.name, got.email = branch, name, email
 		got.called = true
 
 		return nil, errors.New("stop here: the wiring is what this row proves")
 	}
-
-	t.Cleanup(func() { cloneEmitGit = previous })
 
 	ea := &emitArgs{
 		clone:     "https://example.test/acme/widget.git",
@@ -551,7 +539,7 @@ func TestEmitClonePreparesTheRefsThePolicyNames(t *testing.T) {
 
 	work := t.TempDir()
 
-	if _, err := emitRepo(ea, "tok", work); err == nil {
+	if _, err := emitRepo(t.Context(), e, ea, "tok", work); err == nil {
 		t.Fatal("emitRepo = nil error, want the stub's")
 	}
 
@@ -583,25 +571,22 @@ func TestEmitClonePreparesTheRefsThePolicyNames(t *testing.T) {
 // than a habit.
 func TestEmitWithoutCloneDoesNotNetwork(t *testing.T) {
 	cloned := false
-	previousClone := cloneEmitGit
-	cloneEmitGit = func(string, string, string, string, string, string, string) (emit.Git, error) {
+	e := newTestEnv(t)
+	e.cloneEmitGit = func(context.Context, string, string, string, string, string, string, string) (emit.Git, error) {
 		cloned = true
 
 		return nil, errors.New("must not be called")
 	}
 
 	opened := false
-	previousOpen := openEmitGit
-	openEmitGit = func(string, string, string, string) (emit.Git, error) {
+	e.openEmitGit = func(context.Context, string, string, string, string) (emit.Git, error) {
 		opened = true
 
 		return nil, errors.New("stop here")
 	}
 
-	t.Cleanup(func() { cloneEmitGit, openEmitGit = previousClone, previousOpen })
-
 	ea := &emitArgs{gitDir: "/existing", p: policyNamingNotesRef("refs/notes/commits")}
-	if _, err := emitRepo(ea, "", t.TempDir()); err == nil {
+	if _, err := emitRepo(t.Context(), e, ea, "", t.TempDir()); err == nil {
 		t.Fatal("emitRepo = nil error, want the stub's")
 	}
 
@@ -647,7 +632,7 @@ func TestEmitCloneRefusals(t *testing.T) {
 			ea := tt.args
 			ea.p = policyNamingNotesRef("refs/notes/commits")
 
-			_, err := emitRepo(&ea, "", t.TempDir())
+			_, err := emitRepo(t.Context(), newTestEnv(t), &ea, "", t.TempDir())
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("emitRepo = %v, want it to mention %q", err, tt.want)
 			}
@@ -683,24 +668,20 @@ func gitAt(t *testing.T, dir string) func(...string) string {
 }
 
 // TestEmitChainClonesForReal runs the whole --clone leg with NO git
-// seam stubbed: the outage shipped because the seams hid the real
-// path from every test, so the real path is now a tested path —
+// scripted: the outage shipped because the scripts hid the real path
+// from every test, so the real path is now a tested path —
 // engine-owned scratch materialization, the bare init, the strict
 // branch fetch, the ledger probe on an unfounded chain (genesis),
 // the note write and the push back to the remote. Only the signer,
 // the bundle verifier and the clock are scripted.
 func TestEmitChainClonesForReal(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 	t.Setenv("GITHUB_WORKFLOW_REF", "acme/widget/.github/workflows/source-attest.yml@refs/heads/main")
 	t.Setenv("GITHUB_TOKEN", "")
 	t.Setenv("GH_TOKEN", "")
 
-	origSigner, origNow := newSigner, emitNow
-
-	newSigner = func(string) emit.Signer { return fakeEmitSigner{} }
-	emitNow = func() time.Time { return time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC) }
-
-	t.Cleanup(func() { newSigner, emitNow = origSigner, origNow })
+	e.signs(fakeEmitSigner{})
+	e.stamps(time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC))
 
 	// A bare remote seeded with one commit on main and NO ledger —
 	// the fresh repository every genesis run meets.
@@ -717,7 +698,7 @@ func TestEmitChainClonesForReal(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"emit", "chain",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget",

@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,6 +46,9 @@ const (
 // verdict reads.
 type sourceWorld struct {
 	*releaseWorld
+
+	// env is what the world's commands are handed.
+	env *env
 
 	repo   *gittest.Repo
 	commit string
@@ -128,27 +132,30 @@ func newSourceWorld(t *testing.T) *sourceWorld {
 	return w
 }
 
-// build lays the notes and the tag, and swaps every seam the leg
-// reaches: the release seams, a signer that registers its bundles with
-// the truthful verifier, and a tag verifier that records what it was
-// asked.
+// build lays the notes and the tag, and scripts what the leg is handed:
+// the release's verifier and store, a signer that registers its bundles
+// with the truthful verifier, and a tag verifier that records what it
+// was asked.
 func (w *sourceWorld) build(t *testing.T) {
 	t.Helper()
 
 	w.repo.Note("refs/notes/commits", w.commit, w.linkNote(t, w.commit, []string{"SLSA_SOURCE_LEVEL_3"}))
 	w.repo.Annotated(relTag, w.tagged, srcMinter, true)
 
-	swap(t, w.bv, w.store)
-	swapSourceSeams(t, w, registeringSigner{bv: w.bv}, nil)
+	w.script(t, w.store, registeringSigner{bv: w.bv}, nil)
 }
 
-func swapSourceSeams(t *testing.T, w *sourceWorld, s emit.Signer, tagErr error) {
+// script builds the environment over the world's truthful verifier.
+func (w *sourceWorld) script(t *testing.T, store verify.Store, s emit.Signer, tagErr error) {
 	t.Helper()
 
-	origSigner, origTag, origNow := newSigner, verifyTagSignature, emitNow
-
-	newSigner = func(string) emit.Signer { return s }
-	verifyTagSignature = func(_, _, _ []byte, id trust.TagIdentity, floor trust.TagFloor) (*trust.TagVerdict, error) {
+	w.env = scriptedEnv(t, w.bv, store)
+	w.env.signs(s)
+	// The instant both verdicts are stamped with.
+	w.env.stamps(time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC))
+	w.env.verifyTagSignature = func(
+		_ context.Context, _, _, _ []byte, id trust.TagIdentity, floor trust.TagFloor,
+	) (*trust.TagVerdict, error) {
 		w.lastFloor, w.lastIdentity = floor, id
 		if tagErr != nil {
 			return nil, tagErr
@@ -156,9 +163,6 @@ func swapSourceSeams(t *testing.T, w *sourceWorld, s emit.Signer, tagErr error) 
 
 		return &trust.TagVerdict{SAN: "https://github.com/acme/mint", Depth: floor}, nil
 	}
-	emitNow = swapNow
-
-	t.Cleanup(func() { newSigner, verifyTagSignature, emitNow = origSigner, origTag, origNow })
 }
 
 // registeringSigner plays the verdict identity: what it signs, the
@@ -172,9 +176,9 @@ type registeringSigner struct {
 	unregistered bool
 }
 
-func (s registeringSigner) Check() error { return s.checkErr }
+func (s registeringSigner) Check(context.Context) error { return s.checkErr }
 
-func (s registeringSigner) Sign(payload []byte) ([]byte, error) {
+func (s registeringSigner) Sign(_ context.Context, payload []byte) ([]byte, error) {
 	if s.signErr != nil {
 		return nil, s.signErr
 	}
@@ -241,10 +245,13 @@ type sourceRun struct {
 	source         string
 }
 
-func runCLI(args []string, run sourceRun) sourceRun {
+// run runs one command line in the world's environment.
+func (w *sourceWorld) run(t *testing.T, args []string, run sourceRun) sourceRun {
+	t.Helper()
+
 	var stdout, stderr bytes.Buffer
 
-	run.code = Run(args, &stdout, &stderr)
+	run.code = runIn(t, w.env, args, &stdout, &stderr)
 	run.stdout, run.stderr = stdout.String(), stderr.String()
 
 	return run
@@ -255,10 +262,19 @@ func runCLI(args []string, run sourceRun) sourceRun {
 func (w *sourceWorld) emitSource(t *testing.T, policyPath string, extra ...string) sourceRun {
 	t.Helper()
 
+	args, run := w.sourceArgs(t, policyPath)
+
+	return w.run(t, append(args, extra...), run)
+}
+
+// sourceArgs is that command line, and where it writes.
+func (w *sourceWorld) sourceArgs(t *testing.T, policyPath string) ([]string, sourceRun) {
+	t.Helper()
+
 	px := files(t)
 	run := sourceRun{source: filepath.Join(t.TempDir(), "source.json")}
 
-	args := []string{
+	return []string{
 		"emit", "source-vsa",
 		"--policy", policyPath, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,
@@ -266,14 +282,21 @@ func (w *sourceWorld) emitSource(t *testing.T, policyPath string, extra ...strin
 		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 		"--git-dir", w.repo.Dir, "--out", run.source,
 		"--machinery-version", srcMachinery,
-	}
-
-	return runCLI(append(args, extra...), run)
+	}, run
 }
 
 // emitVSA runs `emit vsa` for the release under the given policy, with
 // the published source verdict when given.
 func (w *sourceWorld) emitVSA(t *testing.T, policyPath, sourceVerdict string, extra ...string) sourceRun {
+	t.Helper()
+
+	args, run := w.vsaArgs(t, policyPath, sourceVerdict)
+
+	return w.run(t, append(args, extra...), run)
+}
+
+// vsaArgs is that command line, and where it writes.
+func (w *sourceWorld) vsaArgs(t *testing.T, policyPath, sourceVerdict string) ([]string, sourceRun) {
 	t.Helper()
 
 	px := files(t)
@@ -295,7 +318,7 @@ func (w *sourceWorld) emitVSA(t *testing.T, policyPath, sourceVerdict string, ex
 		args = append(args, "--source-verdict", sourceVerdict)
 	}
 
-	return runCLI(append(args, extra...), run)
+	return args, run
 }
 
 func written(path string) bool {
@@ -319,7 +342,8 @@ func taglessPolicy(t *testing.T) string {
 func TestEmitSourceVSAWritesTheEnvelopeWithoutARelease(t *testing.T) {
 	w := newSourceWorld(t)
 	w.build(t)
-	swap(t, w.bv, scriptedStore{err: errors.New("the store was read — this mode reads none")})
+	w.script(t, scriptedStore{err: errors.New("the store was read — this mode reads none")},
+		registeringSigner{bv: w.bv}, nil)
 
 	run := w.emitSource(t, sourcePolicy(t, true, signingEpochs))
 	if run.code != exitOK {
@@ -497,8 +521,7 @@ func TestEmitSourceVSARefusals(t *testing.T) {
 				signer.bv = w.bv
 			}
 
-			swap(t, w.bv, w.store)
-			swapSourceSeams(t, w, signer, tt.tagErr)
+			w.script(t, w.store, signer, tt.tagErr)
 
 			epochs := tt.epochs
 			if epochs == "" {
@@ -517,6 +540,38 @@ func TestEmitSourceVSARefusals(t *testing.T) {
 
 			if written(run.source) {
 				t.Error("a refusal wrote an envelope")
+			}
+		})
+	}
+}
+
+// TestVerifyTagSignatureIsTheTrustedRoots: the shipped check is built
+// from the root it is handed: one that is no root refuses as such, and a
+// real one refuses a signature that is none.
+func TestVerifyTagSignatureIsTheTrustedRoots(t *testing.T) {
+	t.Parallel()
+
+	id, err := tagIdentity("^https://github\\.com/acme/", "https://token.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		name string
+		root []byte
+		want string
+	}{
+		{"no root", []byte("junk"), "trusted root: "},
+		{"no signature", upstreamRoot(t, "public-good.json"), "trust: "},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			verdict, err := newEnv(io.Discard, io.Discard).verifyTagSignature(
+				t.Context(), tt.root, []byte("a tag"), []byte("no signature"), id, trust.TagFloorObserverTimestamp,
+			)
+			if verdict != nil || err == nil || !strings.HasPrefix(err.Error(), tt.want) {
+				t.Fatalf("verifyTagSignature = %v, %v, want a refusal starting %q", verdict, err, tt.want)
 			}
 		})
 	}
@@ -756,10 +811,10 @@ func TestEmitVSASourceOutIsGone(t *testing.T) {
 		t.Fatalf("Run = %d, stderr %q", run.code, run.stderr)
 	}
 
-	help := runCLI([]string{"emit", "vsa", "-h"}, sourceRun{})
-	if help.code != exitUsage || strings.Contains(help.stderr, "source-out") ||
-		!strings.Contains(help.stderr, "-source-verdict") {
-		t.Fatalf("emit vsa -h = %d:\n%s", help.code, help.stderr)
+	help := w.run(t, []string{"emit", "vsa", "-h"}, sourceRun{})
+	if help.code != exitOK || strings.Contains(help.stdout, "source-out") ||
+		!strings.Contains(help.stdout, "-source-verdict") {
+		t.Fatalf("emit vsa -h = %d:\n%s", help.code, help.stdout)
 	}
 }
 
@@ -776,9 +831,6 @@ func mustMarshal(t *testing.T, v any) []byte {
 }
 
 func b64Std(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
-
-// swapNow is the fixed clock both verdicts are stamped with.
-func swapNow() time.Time { return time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC) }
 
 func loadTestPolicy(t *testing.T) *policy.Policy {
 	t.Helper()
@@ -825,10 +877,7 @@ func (w *sourceWorld) publishedVerdict(t *testing.T, tags ...string) string {
 		f.assets["widget@"+tag+"/source-verdict.json"] = env
 	}
 
-	orig := newForge
-	newForge = func() gh.Forge { return f }
-
-	t.Cleanup(func() { newForge = orig })
+	w.env.reads(f)
 
 	return policyPath
 }
@@ -846,11 +895,7 @@ func (w *sourceWorld) verifySource(t *testing.T, policyPath, tag string, extra .
 		"--machinery-digest", strings.Repeat("b", 40),
 	}, extra...)
 
-	var stdout, stderr bytes.Buffer
-
-	code := runIn(t, newTestEnv(t), args, &stdout, &stderr)
-
-	return sourceRun{code: code, stdout: stdout.String(), stderr: stderr.String()}
+	return w.run(t, args, sourceRun{})
 }
 
 // TestVerifySourceVSA: the published verdict, fetched as the release
@@ -1011,7 +1056,7 @@ func deepSource(t *testing.T, bv verify.BundleVerifier, repos map[string]*gittes
 	return ev
 }
 
-// TestEngineVerifierSourceVSA: the full-depth seam runs the same read
+// TestEngineVerifierSourceVSA: the full-depth engine runs the same read
 // over the history session, and says so when no history was fetched.
 func TestEngineVerifierSourceVSA(t *testing.T) {
 	w := newSourceWorld(t)
@@ -1019,7 +1064,7 @@ func TestEngineVerifierSourceVSA(t *testing.T) {
 
 	w.publishedVerdict(t, relTag)
 
-	env, err := newForge().Asset(t.Context(), "acme", "widget", relTag, "source-verdict.json")
+	env, err := w.env.newForge().Asset(t.Context(), "acme", "widget", relTag, "source-verdict.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1211,7 +1256,7 @@ func (w *sourceWorld) emitSourcePinned(t *testing.T, pin func(tree string) []str
 		"--git-dir", w.repo.Dir, "--out", run.source, "--machinery-version", srcMachinery,
 	}, pin(filepath.Dir(policyPath))...)
 
-	return runCLI(append(args, extra...), run)
+	return w.run(t, append(args, extra...), run)
 }
 
 // TestEmitSourceVSAResolvesThePolicyRef (stele#472): --policy-ref,
@@ -1223,7 +1268,7 @@ func TestEmitSourceVSAResolvesThePolicyRef(t *testing.T) {
 	w.build(t)
 
 	sha := strings.Repeat("b", 40)
-	swapResolveCommit(t, sha, true, nil)
+	w.env.resolves(sha, true, nil)
 
 	byRef := w.emitSourcePinned(t, func(tree string) []string {
 		return []string{"--policy-ref", "v1.69.4", "--policy-repo", "acme/canon", "--policy-tree", tree}
@@ -1269,7 +1314,7 @@ func TestEmitSourceVSAPolicyRefRefusals(t *testing.T) {
 	tests := []struct {
 		name    string
 		pin     func(tree string) []string
-		resolve func(t *testing.T)
+		resolve func(e *env)
 		code    int
 		want    string
 	}{
@@ -1288,18 +1333,18 @@ func TestEmitSourceVSAPolicyRefRefusals(t *testing.T) {
 		{"a ref with no tree", func(string) []string {
 			return []string{"--policy-ref", "v1.69.4", "--policy-repo", "acme/canon"}
 		}, nil, exitUsage, "--policy-tree is required"},
-		{"a ref the forge does not resolve", func(tree string) []string {
-			return []string{"--policy-ref", "v9.9.9", "--policy-repo", "acme/canon", "--policy-tree", tree}
-		}, func(t *testing.T) {
-			t.Helper()
-			swapResolveCommit(t, "", false, nil)
-		}, exitRefused, "emit: could not resolve the policy ref v9.9.9 to a commit: acme/canon has no such ref"},
-		{"a forge that fails", func(tree string) []string {
-			return []string{"--policy-ref", "v1.69.4", "--policy-repo", "acme/canon", "--policy-tree", tree}
-		}, func(t *testing.T) {
-			t.Helper()
-			swapResolveCommit(t, "", false, errors.New("forge down"))
-		}, exitRefused, "could not resolve the policy ref v1.69.4 to a commit: forge down"},
+		{
+			"a ref the forge does not resolve", func(tree string) []string {
+				return []string{"--policy-ref", "v9.9.9", "--policy-repo", "acme/canon", "--policy-tree", tree}
+			}, func(e *env) { e.resolves("", false, nil) }, exitRefused,
+			"emit: could not resolve the policy ref v9.9.9 to a commit: acme/canon has no such ref",
+		},
+		{
+			"a forge that fails", func(tree string) []string {
+				return []string{"--policy-ref", "v1.69.4", "--policy-repo", "acme/canon", "--policy-tree", tree}
+			}, func(e *env) { e.resolves("", false, errors.New("forge down")) }, exitRefused,
+			"could not resolve the policy ref v1.69.4 to a commit: forge down",
+		},
 		{
 			"no pin at all", func(string) []string { return nil }, nil, exitUsage,
 			`--machinery-digest "" is not a commit, and no --policy-ref names one`,
@@ -1312,7 +1357,7 @@ func TestEmitSourceVSAPolicyRefRefusals(t *testing.T) {
 			w.build(t)
 
 			if tt.resolve != nil {
-				tt.resolve(t)
+				tt.resolve(w.env)
 			}
 
 			run := w.emitSourcePinned(t, tt.pin)

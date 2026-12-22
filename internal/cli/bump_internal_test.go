@@ -1,4 +1,4 @@
-// `derive bump` end to end through the history seam and a real temp
+// `derive bump` end to end over a scripted history and a real temp
 // tree: the derivation decides the version, the mirrors move to it, and
 // every refusal a degraded state produces actually fires.
 
