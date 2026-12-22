@@ -144,7 +144,8 @@ func TestRefusalAndSynopsisShareOneOrder(t *testing.T) {
 }
 
 // TestRunWalk holds every branch of the walk to its exit code and its
-// exact words.
+// exact words, and with them the one refusal past the walk that lists
+// a verb's subs: the board form's.
 func TestRunWalk(t *testing.T) {
 	t.Parallel()
 
@@ -216,6 +217,12 @@ func TestRunWalk(t *testing.T) {
 		{
 			name: "a flag where a sub would be, on a verb with that form",
 			args: []string{"level", "--bogus"}, want: exitUsage, stderr: board.String(),
+		},
+		{
+			name: "the board form with no track and nowhere to put the answer",
+			args: []string{"level", "--org", "acme"}, want: exitUsage,
+			stderr: "stele level: a track is required: build, source or dependency\n" +
+				"stele level: or --out-dir <dir> to publish every track as its own document\n",
 		},
 		{
 			name: "a flag where a sub would be, on a verb without it", args: []string{"verify", "--bogus"}, want: exitUsage,

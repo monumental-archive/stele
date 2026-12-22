@@ -200,12 +200,6 @@ func TestLevelBoardRefusals(t *testing.T) {
 			want:  exitUsage, says: "--repo must be owner/repo",
 		},
 		{
-			name:  "--org with no track and nowhere to put the answer",
-			forge: &levelForge{},
-			args:  []string{"level", "--org", "acme"},
-			want:  exitUsage, says: "a track is required",
-		},
-		{
 			name:  "a listing that tore is not an organisation with no repositories",
 			forge: &levelForge{err: errors.New("the forge tore")},
 			args:  []string{"level", "--org", "acme", "--out-dir", dir},

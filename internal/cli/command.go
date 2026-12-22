@@ -84,13 +84,17 @@ func (c *command) names() []string {
 	return names
 }
 
-// missing is the refusal for a parent invoked with nothing under it.
-func (c *command) missing(path string) string {
+// required says that a sub must be named, and lists the ones there are.
+func (c *command) required() string {
 	names := c.names()
 	last := len(names) - 1
 
-	text := fmt.Sprintf("%s: a %s is required: %s or %s",
-		path, c.noun, strings.Join(names[:last], ", "), names[last])
+	return fmt.Sprintf("a %s is required: %s or %s", c.noun, strings.Join(names[:last], ", "), names[last])
+}
+
+// missing is the refusal for a parent invoked with nothing under it.
+func (c *command) missing(path string) string {
+	text := path + ": " + c.required()
 	if c.also != "" {
 		text += "\n" + path + ": " + c.also
 	}
