@@ -569,14 +569,14 @@ func (c *Client) ListRepos(ctx context.Context, org string) ([]Repo, error) {
 
 type releaseEntry struct {
 	ID          int64  `json:"id"`
-	TagName     string `json:"tag_name"` //nolint:tagliatelle // the forge's own field name
+	TagName     string `json:"tag_name"`
 	Name        string `json:"name"`
-	HTMLURL     string `json:"html_url"` //nolint:tagliatelle // the forge's own field name
+	HTMLURL     string `json:"html_url"`
 	Draft       bool   `json:"draft"`
-	PublishedAt string `json:"published_at"` //nolint:tagliatelle // the forge's own field name
+	PublishedAt string `json:"published_at"`
 	Assets      []struct {
 		Name string `json:"name"`
-		URL  string `json:"browser_download_url"` //nolint:tagliatelle // the forge's own field name
+		URL  string `json:"browser_download_url"`
 	} `json:"assets"`
 }
 

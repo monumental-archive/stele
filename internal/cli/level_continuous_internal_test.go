@@ -684,7 +684,6 @@ func TestStrangerDeclaresItsOwnSurface(t *testing.T) {
 		t.Fatalf("the stranger's board exited %d:\n%s\n%s", code, stdout.String(), stderr.String())
 	}
 
-	//nolint:gosec // the path is this test's own temporary directory
 	doc, err := os.ReadFile(filepath.Join(outDir, "loom", "dependency.report.json"))
 	if err != nil {
 		t.Fatalf("reading the published cell: %v", err)

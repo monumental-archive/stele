@@ -118,7 +118,7 @@ func TestAssertChainsUnactivatedWithoutExceptionFails(t *testing.T) {
 
 	stripped := strings.Replace(string(content),
 		`[{"repo": "lab", "reason": "lab-first activation"}]`, `[]`, 1)
-	if err := os.WriteFile(bare, []byte(stripped), 0o600); err != nil { //nolint:gosec // test-owned path
+	if err := os.WriteFile(bare, []byte(stripped), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

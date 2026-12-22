@@ -667,7 +667,7 @@ func TestAssertSignerCertificatesCannotStart(t *testing.T) {
 			t.Fatalf("founding run: exit %d\n%s", code, errs.String())
 		}
 
-		before, err := os.ReadFile(cp) //nolint:gosec // a path this test just wrote
+		before, err := os.ReadFile(cp)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -683,7 +683,7 @@ func TestAssertSignerCertificatesCannotStart(t *testing.T) {
 			t.Fatalf("exit %d, stderr:\n%s", code, errs.String())
 		}
 
-		after, rerr := os.ReadFile(cp) //nolint:gosec // a path this test just wrote
+		after, rerr := os.ReadFile(cp)
 		if rerr != nil || !bytes.Equal(before, after) {
 			t.Fatalf("a refused head moved the checkpoint (%v)", rerr)
 		}

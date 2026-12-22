@@ -39,7 +39,7 @@ const planData = "testdata/plan"
 func readPlanFile(t *testing.T, name string) []byte {
 	t.Helper()
 
-	raw, err := os.ReadFile(filepath.Join(planData, name)) //nolint:gosec // G304: a fixed fixture path
+	raw, err := os.ReadFile(filepath.Join(planData, name))
 	if err != nil {
 		t.Fatal(err)
 	}

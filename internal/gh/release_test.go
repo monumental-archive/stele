@@ -263,7 +263,7 @@ const (
 func recordedOwner(t *testing.T, name string) []byte {
 	t.Helper()
 
-	b, err := os.ReadFile(filepath.Join("testdata", "owner-attestations", name)) //nolint:gosec // fixed testdata
+	b, err := os.ReadFile(filepath.Join("testdata", "owner-attestations", name))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -75,7 +75,7 @@ func TestBumpRewritesTheMirrors(t *testing.T) {
 		}
 	}
 
-	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestBumpNothingToRelease(t *testing.T) {
 		t.Fatalf("bump = %d, want release=false:\n%s", r.code, r.stdout)
 	}
 
-	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestBumpCitationDate(t *testing.T) {
 			t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 		}
 
-		got, err := os.ReadFile(filepath.Join(dir, "CITATION.cff")) //nolint:gosec // a path this test just wrote
+		got, err := os.ReadFile(filepath.Join(dir, "CITATION.cff"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -187,7 +187,7 @@ func TestBumpCitationDate(t *testing.T) {
 			t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 		}
 
-		got, err := os.ReadFile(filepath.Join(dir, "CITATION.cff")) //nolint:gosec // a path this test just wrote
+		got, err := os.ReadFile(filepath.Join(dir, "CITATION.cff"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,7 +250,7 @@ func TestBumpCheck(t *testing.T) {
 			}
 
 			// Check mode never writes.
-			cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+			cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -328,7 +328,7 @@ func TestBumpCarriesTheRewriteRefusal(t *testing.T) {
 		t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 	}
 
-	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +386,7 @@ func TestBumpWritesADeclaredVersion(t *testing.T) {
 		}
 	}
 
-	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +423,7 @@ func TestBumpRefusedDeclarationWritesNothing(t *testing.T) {
 		t.Fatalf("bump = %d, want %d:\n%s", r.code, exitRefused, r.stdout)
 	}
 
-	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}

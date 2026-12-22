@@ -35,7 +35,7 @@ func gitAt(t *testing.T, dir string) func(when string, args ...string) string {
 	return func(when string, args ...string) string {
 		t.Helper()
 
-		cmd := exec.CommandContext(t.Context(), "git", //nolint:gosec // fixed executable, test-owned args
+		cmd := exec.CommandContext(t.Context(), "git",
 			append([]string{"-C", dir}, args...)...)
 		cmd.Env = gitrepo.Env(
 			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",

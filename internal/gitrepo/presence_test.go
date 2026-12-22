@@ -29,7 +29,7 @@ func commitsOnly(t *testing.T, src *gittest.Repo) string {
 			"+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*",
 		},
 	} {
-		cmd := exec.CommandContext(t.Context(), "git", args...) //nolint:gosec // fixed executable, test-owned args
+		cmd := exec.CommandContext(t.Context(), "git", args...)
 		cmd.Env = gitrepo.Env()
 
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -61,7 +61,6 @@ func TestHasCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	//nolint:gosec // test-owned args
 	cmd := exec.CommandContext(t.Context(), "git", "-C", dir, "hash-object", "-w", "--stdin")
 	cmd.Env = gitrepo.Env()
 	cmd.Stdin = bytes.NewReader([]byte("a blob\n"))

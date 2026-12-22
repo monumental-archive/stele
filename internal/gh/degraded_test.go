@@ -341,7 +341,7 @@ func truncatingServer(t *testing.T) *gh.Client {
 		}
 		defer conn.Close() //nolint:errcheck // the test server's socket
 
-		//nolint:errcheck,gosec // test server write
+		//nolint:errcheck // test server write
 		conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n[{\"name\":"))
 	}))
 	t.Cleanup(srv.Close)

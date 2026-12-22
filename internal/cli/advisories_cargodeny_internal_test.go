@@ -63,7 +63,7 @@ func (r *cargoReport) fact(name string) (string, bool) {
 func readTestFile(t *testing.T, path string) string {
 	t.Helper()
 
-	b, err := os.ReadFile(path) //nolint:gosec // test fixture paths
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}

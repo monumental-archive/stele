@@ -338,7 +338,7 @@ func TestSeedRefusals(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				t.Cleanup(func() { _ = os.Chmod(locked, 0o700) }) //nolint:gosec,errcheck // G302: test cleanup
+				t.Cleanup(func() { _ = os.Chmod(locked, 0o700) }) //nolint:errcheck // test cleanup
 
 				return filepath.Join(locked, "fresh"), p
 			},

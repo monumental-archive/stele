@@ -122,7 +122,7 @@ func TestSourceVerdictStatementGolden(t *testing.T) {
 
 	stmt := sourceStatement(t, genesisLink(t, defaultChain(t)))
 
-	want, err := os.ReadFile(goldenSourceVerdict) //nolint:gosec // G304: a fixed path under testdata
+	want, err := os.ReadFile(goldenSourceVerdict)
 	if err != nil {
 		t.Fatal(err)
 	}

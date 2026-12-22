@@ -50,7 +50,7 @@ func TestBundles(t *testing.T) {
 
 		// The envelope carries fields this tool does not model —
 		// lenient by design for a foreign schema.
-		//nolint:errcheck,gosec // test server write
+		//nolint:errcheck // test server write
 		w.Write([]byte(`{"attestations": [{"bundle": {"a": 1}, "bundle_url": "x"}, {"bundle": {"b": 2}}]}`))
 	})
 
@@ -88,7 +88,7 @@ func TestBundlesRetries(t *testing.T) {
 				return
 			}
 
-			w.Write([]byte(`{"attestations": [{"bundle": {}}]}`)) //nolint:errcheck,gosec // test server write
+			w.Write([]byte(`{"attestations": [{"bundle": {}}]}`)) //nolint:errcheck // test server write
 		}))
 		t.Cleanup(srv.Close)
 
@@ -108,7 +108,7 @@ func TestBundlesRetries(t *testing.T) {
 		t.Parallel()
 
 		c, calls := client(t, func(w http.ResponseWriter, _ *http.Request) {
-			w.Write([]byte(`{"attestations": []}`)) //nolint:errcheck,gosec // test server write
+			w.Write([]byte(`{"attestations": []}`)) //nolint:errcheck // test server write
 		})
 
 		_, err := c.Bundles(t.Context(), "acme/widget", digest)
@@ -148,7 +148,7 @@ func TestBundlesRetries(t *testing.T) {
 		t.Parallel()
 
 		c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) {
-			w.Write([]byte(`not json`)) //nolint:errcheck,gosec // test server write
+			w.Write([]byte(`not json`)) //nolint:errcheck // test server write
 		})
 
 		_, err := c.Bundles(t.Context(), "acme/widget", digest)
@@ -291,7 +291,7 @@ func TestBundlesTransportFailures(t *testing.T) {
 			}
 			defer conn.Close() //nolint:errcheck // the test server's socket
 
-			//nolint:errcheck,gosec // test server write
+			//nolint:errcheck // test server write
 			conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n{\"attestations\":"))
 		})
 
@@ -321,7 +321,7 @@ func remainingZero403(w http.ResponseWriter) {
 
 func secondaryLimit403(w http.ResponseWriter) {
 	w.WriteHeader(http.StatusForbidden)
-	//nolint:errcheck,gosec // test server write
+	//nolint:errcheck // test server write
 	w.Write([]byte(secondaryLimitBody))
 }
 
@@ -342,7 +342,7 @@ func primaryLimit403(w http.ResponseWriter) {
 	h.Set("X-Ratelimit-Reset", "1377013266")
 	h.Set("X-Ratelimit-Resource", "core")
 	w.WriteHeader(http.StatusForbidden)
-	//nolint:errcheck,gosec // test server write
+	//nolint:errcheck // test server write
 	w.Write([]byte(`{"message":"API rate limit exceeded for xxx.xxx.xxx.xxx. (But here's the good news:` +
 		` Authenticated requests get a higher rate limit. Check out the documentation for more details.)",` +
 		`"documentation_url":"https://docs.github.com/rest/overview/rate-limits-for-the-rest-api"}`))
@@ -398,7 +398,7 @@ func newThrottleProbe(t *testing.T, refuse int32, respond func(http.ResponseWrit
 			return
 		}
 
-		w.Write([]byte(`{"attestations": [{"bundle": {}}]}`)) //nolint:errcheck,gosec // test server write
+		w.Write([]byte(`{"attestations": [{"bundle": {}}]}`)) //nolint:errcheck // test server write
 	}))
 	t.Cleanup(srv.Close)
 
@@ -587,12 +587,12 @@ func TestBundlesReadsEveryPage(t *testing.T) {
 		if r.URL.Query().Get("after") == "" {
 			w.Header().Set("Link", "<"+base+"/repositories/9/attestations/sha256:"+digest+
 				`?per_page=100&after=cursor>; rel="next"`)
-			w.Write([]byte(provenancePage)) //nolint:errcheck,gosec // test server write
+			w.Write([]byte(provenancePage)) //nolint:errcheck // test server write
 
 			return
 		}
 
-		w.Write([]byte(`{"attestations": [{"bundle": {"kind": "verdict"}}]}`)) //nolint:errcheck,gosec // test server write
+		w.Write([]byte(`{"attestations": [{"bundle": {"kind": "verdict"}}]}`)) //nolint:errcheck // test server write
 	})
 	base = c.Base
 
@@ -624,7 +624,7 @@ func TestBundlesNeverReturnsAPartialStore(t *testing.T) {
 	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("after") == "" {
 			w.Header().Set("Link", "<"+base+"/repositories/9/attestations?after=cursor>; rel=\"next\"")
-			w.Write([]byte(provenancePage)) //nolint:errcheck,gosec // test server write
+			w.Write([]byte(provenancePage)) //nolint:errcheck // test server write
 
 			return
 		}

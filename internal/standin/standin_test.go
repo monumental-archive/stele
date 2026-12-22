@@ -36,7 +36,6 @@ func TestPlantedStandInActsItsSpec(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	//nolint:gosec // the stand-in this test just planted
 	cmd := exec.CommandContext(t.Context(), filepath.Join(dir, "tool"), "sign", "--bundle", bundle, "a b")
 	cmd.Dir = work
 	cmd.Stdout = &stdout
@@ -59,7 +58,6 @@ func TestPlantedStandInActsItsSpec(t *testing.T) {
 		t.Errorf("no marker in the working directory: %v", err)
 	}
 
-	//nolint:gosec // G304: this test's own temp dir
 	if raw, err := os.ReadFile(bundle); err != nil || string(raw) != `{"stub":"bundle"}` {
 		t.Errorf("bundle = %q, %v", raw, err)
 	}

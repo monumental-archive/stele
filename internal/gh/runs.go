@@ -48,15 +48,15 @@ type ReferencedWorkflow struct {
 // reader cannot use, never a run with empty fields.
 type runEntry struct {
 	Path       *string `json:"path"`
-	HeadSHA    *string `json:"head_sha"` //nolint:tagliatelle // the forge's own field name
-	HTMLURL    *string `json:"html_url"` //nolint:tagliatelle // the forge's own field name
+	HeadSHA    *string `json:"head_sha"`
+	HTMLURL    *string `json:"html_url"`
 	Event      *string `json:"event"`
 	Repository *struct {
-		FullName *string `json:"full_name"` //nolint:tagliatelle // the forge's own field name
+		FullName *string `json:"full_name"`
 	} `json:"repository"`
 	// The forge's schema makes this nullable: a run that called no
 	// reusable workflow may carry null, and null is none.
-	Referenced []referencedEntry `json:"referenced_workflows"` //nolint:tagliatelle // the forge's own field name
+	Referenced []referencedEntry `json:"referenced_workflows"`
 }
 
 type referencedEntry struct {
@@ -106,7 +106,7 @@ func (c *Client) WorkflowRun(ctx context.Context, owner, repo string, id uint64)
 }
 
 type defaultBranchEntry struct {
-	DefaultBranch *string `json:"default_branch"` //nolint:tagliatelle // the forge's own field name
+	DefaultBranch *string `json:"default_branch"`
 }
 
 // DefaultBranch reads a repository's default branch. found=false is

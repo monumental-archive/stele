@@ -450,7 +450,7 @@ type literal struct {
 func stringLiterals(t *testing.T, path string) []literal {
 	t.Helper()
 
-	src, err := os.ReadFile(path) //nolint:gosec // a path under this repository
+	src, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}

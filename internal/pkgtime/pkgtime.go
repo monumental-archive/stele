@@ -64,8 +64,8 @@ func New() *Client {
 
 // goInfo is the module proxy's version metadata document.
 type goInfo struct {
-	Version *string `json:"Version"` //nolint:tagliatelle // the proxy's own field names
-	Time    *string `json:"Time"`    //nolint:tagliatelle // the proxy's own field names
+	Version *string `json:"Version"`
+	Time    *string `json:"Time"`
 }
 
 // Published implements Resolver.

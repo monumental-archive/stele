@@ -384,7 +384,7 @@ func TestLevelShieldWritesBesideTheReport(t *testing.T) {
 
 	runIn(t, e, []string{"level", "source", "--repo", "acme/widget", "--shield", path}, &stdout, &stderr)
 
-	got, err := os.ReadFile(path) //nolint:gosec // the path is this test's own temp dir
+	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("the shield was not written: %v", err)
 	}

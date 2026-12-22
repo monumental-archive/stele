@@ -191,7 +191,6 @@ func writeCrate(t *testing.T, manifest string) string {
 
 	dir := t.TempDir()
 	if manifest != "" {
-		//nolint:gosec // G703: the path is the test's own temp dir; the manifest's bytes are content, not a path
 		if err := os.WriteFile(filepath.Join(dir, "Cargo.toml"), []byte(manifest), 0o600); err != nil {
 			t.Fatal(err)
 		}

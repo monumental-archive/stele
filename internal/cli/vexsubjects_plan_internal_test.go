@@ -58,7 +58,7 @@ func (f vexStoreForge) Attestations(ctx context.Context, owner, repo, digest str
 func holdDecision(t *testing.T, snap, decision string) {
 	t.Helper()
 
-	raw, err := os.ReadFile(decision) //nolint:gosec // a path this test wrote
+	raw, err := os.ReadFile(decision)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,6 @@ func holdDecision(t *testing.T, snap, decision string) {
 		t.Fatal(err)
 	}
 
-	//nolint:gosec // G703: a path under this test's own temp directory
 	if err := os.WriteFile(filepath.Join(dir, strings.Repeat("a", 64)+".json"), []byte(bundles), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +81,7 @@ func holdDecision(t *testing.T, snap, decision string) {
 func readPlan(t *testing.T, path string) *vexsubjects.Plan {
 	t.Helper()
 
-	raw, err := os.ReadFile(path) //nolint:gosec // a path this test named
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("the plan was not written: %v", err)
 	}

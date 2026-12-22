@@ -34,7 +34,7 @@ func plannedFile(t *testing.T, body string) string {
 func readGolden(t *testing.T, rel string) string {
 	t.Helper()
 
-	b, err := os.ReadFile(filepath.Join(subjectsFixtures, rel)) //nolint:gosec // a fixture path
+	b, err := os.ReadFile(filepath.Join(subjectsFixtures, rel))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestDeriveSubjectsFileClass(t *testing.T) {
 	}
 
 	for path, golden := range map[string]string{subjects: "go/subjects.golden", legs: "go/leg-subjects.golden"} {
-		got, err := os.ReadFile(path) //nolint:gosec // a path this test chose
+		got, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -99,7 +99,7 @@ func TestDeriveSubjectsPgrxClass(t *testing.T) {
 		t.Errorf("stdout:\n%s\nwant:\n%s", stdout.String(), want)
 	}
 
-	got, err := os.ReadFile(legs) //nolint:gosec // a path this test chose
+	got, err := os.ReadFile(legs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestDeriveSubjectsRegistryClass(t *testing.T) {
 		t.Errorf("stdout:\n%s\nwant:\n%s", stdout.String(), want)
 	}
 
-	got, err := os.ReadFile(registry) //nolint:gosec // a path this test chose
+	got, err := os.ReadFile(registry)
 	if err != nil {
 		t.Fatal(err)
 	}

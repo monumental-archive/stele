@@ -612,7 +612,7 @@ func TestVerifyBaseUpstream(t *testing.T) {
 			t.Fatalf("code %d\nstdout: %s\nstderr: %s", got.code, got.stdout, got.stderr)
 		}
 
-		written, err := os.ReadFile(facts) //nolint:gosec // the test's own temp file
+		written, err := os.ReadFile(facts)
 		if err != nil {
 			t.Fatal(err)
 		}

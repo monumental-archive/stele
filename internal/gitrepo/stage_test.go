@@ -181,11 +181,11 @@ func lockDir(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 
-	if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // G302: a test directory made read-only on purpose
+	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
 
 	t.Cleanup(func() {
-		_ = os.Chmod(dir, 0o700) //nolint:gosec,errcheck // G302: restoring the test directory; best-effort cleanup
+		_ = os.Chmod(dir, 0o700) //nolint:errcheck // restoring the test directory; best-effort cleanup
 	})
 }

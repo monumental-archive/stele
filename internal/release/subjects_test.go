@@ -49,12 +49,11 @@ func copyFixture(t *testing.T, src string) string {
 	}
 
 	for _, e := range entries {
-		b, rerr := os.ReadFile(filepath.Join(src, e.Name())) //nolint:gosec // a fixture path
+		b, rerr := os.ReadFile(filepath.Join(src, e.Name()))
 		if rerr != nil {
 			t.Fatal(rerr)
 		}
 
-		//nolint:gosec // G703: a fixture name, copied into this test's own directory
 		if werr := os.WriteFile(filepath.Join(dst, e.Name()), b, 0o600); werr != nil {
 			t.Fatal(werr)
 		}
@@ -121,7 +120,7 @@ func refused(t *testing.T, err error, want []string) {
 func golden(t *testing.T, path string) string {
 	t.Helper()
 
-	b, err := os.ReadFile(path) //nolint:gosec // a fixture path
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}

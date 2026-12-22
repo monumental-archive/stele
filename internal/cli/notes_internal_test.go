@@ -47,7 +47,7 @@ func runNotes(t *testing.T, hist deriveHistory, extra ...string) outcome {
 func readFile(t *testing.T, path string) string {
 	t.Helper()
 
-	b, err := os.ReadFile(path) //nolint:gosec // a path this test just wrote
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}

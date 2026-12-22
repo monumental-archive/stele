@@ -173,7 +173,7 @@ func TestDeriveInventoriesFromPlans(t *testing.T) {
 		"sbom-cargo-edtf-crate-0.4.2.spdx.json", "sbom-pgrx-pg_edtf-pg16-0.4.2.spdx.json",
 		"sbom-pgrx-pg_edtf-pg17-0.4.2.spdx.json", "edtf-0.4.2.spdx.json",
 	} {
-		body, err := os.ReadFile(filepath.Join(out, name)) //nolint:gosec // the test's own temp file
+		body, err := os.ReadFile(filepath.Join(out, name))
 		if err != nil {
 			t.Fatalf("%s was not written: %v", name, err)
 		}
@@ -186,7 +186,7 @@ func TestDeriveInventoriesFromPlans(t *testing.T) {
 	// stele#126: the document calls the artifact by its name, and the
 	// PURL keeps the package's real identity — advisory matching runs
 	// on what the artifact IS.
-	pg16, err := os.ReadFile(filepath.Join(out, "sbom-pgrx-pg_edtf-pg16-0.4.2.spdx.json")) //nolint:gosec // temp file
+	pg16, err := os.ReadFile(filepath.Join(out, "sbom-pgrx-pg_edtf-pg16-0.4.2.spdx.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestDeriveInventoriesFromPlans(t *testing.T) {
 		t.Errorf("the pg16 document does not name its artifact over the package's real PURL:\n%s", pg16)
 	}
 
-	view, err := os.ReadFile(filepath.Join(out, "edtf-0.4.2.spdx.json")) //nolint:gosec // the test's own temp file
+	view, err := os.ReadFile(filepath.Join(out, "edtf-0.4.2.spdx.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestDeriveInventoriesFromTheDependencyGraph(t *testing.T) {
 
 	// The leading dot goes: a dotfile is skipped by every release-asset
 	// glob (measured in the canon: releases shipped without their SBOM).
-	written, err := os.ReadFile(filepath.Join(out, "github-0.4.2.spdx.json")) //nolint:gosec // the test's own temp file
+	written, err := os.ReadFile(filepath.Join(out, "github-0.4.2.spdx.json"))
 	if err != nil {
 		t.Fatalf("the dependency graph was not written: %v", err)
 	}

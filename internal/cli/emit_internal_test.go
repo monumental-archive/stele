@@ -378,7 +378,6 @@ func TestEmitGitWrapper(t *testing.T) {
 	run := func(args ...string) {
 		t.Helper()
 
-		//nolint:gosec // test-owned args
 		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
 		cmd.Env = gitrepo.Env(
 			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@e",
@@ -394,7 +393,7 @@ func TestEmitGitWrapper(t *testing.T) {
 	run("notes", "add", "-m", "n", "HEAD")
 
 	remote := t.TempDir()
-	run2 := exec.CommandContext(t.Context(), "git", "-C", remote, "init", "-q", "--bare") //nolint:gosec // test-owned args
+	run2 := exec.CommandContext(t.Context(), "git", "-C", remote, "init", "-q", "--bare")
 	run2.Env = gitrepo.Env()
 	if out, err := run2.CombinedOutput(); err != nil {
 		t.Fatalf("git init --bare: %v: %s", err, out)
@@ -482,7 +481,7 @@ func TestEmitGitPreflightAdapters(t *testing.T) {
 		{"init", "-q"},
 		{"-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "seed"},
 	} {
-		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // test fixture
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
 		cmd.Env = gitrepo.Env()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
@@ -664,7 +663,7 @@ func gitAt(t *testing.T, dir string) func(...string) string {
 	return func(args ...string) string {
 		t.Helper()
 
-		cmd := exec.CommandContext(t.Context(), "git", //nolint:gosec // fixed executable, test-owned args
+		cmd := exec.CommandContext(t.Context(), "git",
 			append([]string{"-C", dir}, args...)...)
 		cmd.Env = gitrepo.Env(
 			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",

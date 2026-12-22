@@ -266,7 +266,7 @@ func refusedWith(cause, detail string) func(*testing.T, *release.Plan) {
 func TestAssembleWritesNothing(t *testing.T) {
 	root := tree(t, "Cargo.toml", "CHANGELOG.md")
 
-	before, err := os.ReadFile(filepath.Join(root, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	before, err := os.ReadFile(filepath.Join(root, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestAssembleWritesNothing(t *testing.T) {
 		t.Fatalf("Assemble twice: %v", err)
 	}
 
-	after, err := os.ReadFile(filepath.Join(root, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	after, err := os.ReadFile(filepath.Join(root, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}

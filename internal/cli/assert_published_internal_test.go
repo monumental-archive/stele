@@ -297,7 +297,7 @@ func TestAssertPublishedVerdicts(t *testing.T) {
 				t.Errorf("stderr = %q, want it to contain %q", got.stderr, tt.stderr)
 			}
 
-			written, err := os.ReadFile(out) //nolint:gosec // the test's own temp file
+			written, err := os.ReadFile(out)
 			switch {
 			case tt.written == "" && err == nil:
 				t.Fatalf("a %d exit wrote the manifest:\n%s", got.code, written)
@@ -360,7 +360,7 @@ func TestAssertPublishedRehearsal(t *testing.T) {
 		t.Fatalf("a rehearsal asked the stores: %q", stores.asked)
 	}
 
-	written, err := os.ReadFile(out) //nolint:gosec // the test's own temp file
+	written, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
 	}

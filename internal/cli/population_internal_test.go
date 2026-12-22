@@ -319,7 +319,7 @@ func TestDerivePopulationWritesWhereAsked(t *testing.T) {
 		t.Fatalf("run = %+v", run)
 	}
 
-	b, err := os.ReadFile(out) //nolint:gosec // a path this test named
+	b, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
 	}

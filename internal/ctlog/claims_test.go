@@ -27,7 +27,7 @@ type capturedEntries struct {
 func capturedLeaf(t *testing.T, index string) []byte {
 	t.Helper()
 
-	b, err := os.ReadFile(filepath.Join(capturedDir, "ct-"+index+".json")) //nolint:gosec // a fixture this test names
+	b, err := os.ReadFile(filepath.Join(capturedDir, "ct-"+index+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}

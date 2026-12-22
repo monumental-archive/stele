@@ -29,7 +29,6 @@ func gitStarts(t *testing.T, fn func()) [][]byte {
 	record := filepath.Join(dir, "starts")
 	script := "#!/bin/sh\necho \"$*\" >> '" + record + "'\nexec '" + git + "' \"$@\"\n"
 
-	//nolint:gosec // G306: the recorder must be executable
 	if werr := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o700); werr != nil {
 		t.Fatal(werr)
 	}
@@ -40,7 +39,7 @@ func gitStarts(t *testing.T, fn func()) [][]byte {
 	fn()
 	t.Setenv("PATH", path)
 
-	starts, err := os.ReadFile(record) //nolint:gosec // G304: the recorder's own file
+	starts, err := os.ReadFile(record)
 	if err != nil {
 		t.Fatalf("no git was started: %v", err)
 	}
