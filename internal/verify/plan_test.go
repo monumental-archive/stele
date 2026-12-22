@@ -258,7 +258,7 @@ func (w *planWorld) run(t *testing.T) (*verify.ReleaseVerdict, error) {
 
 	return verify.Release(loadPolicy(t), coords, w.subjects,
 		verify.SBOMs{Assets: w.sboms(), Planned: w.inventories},
-		pins, w.store, fakeBV{}, discardLog)
+		pins, w.store.view(), fakeBV{}, discardLog)
 }
 
 // TestReleasePerInventoryDecisions is the whole point of stele#158:
@@ -428,7 +428,7 @@ func TestReleasePlanInputRefusals(t *testing.T) {
 
 			_, err := verify.Release(loadPolicy(t), coords, w.subjects,
 				verify.SBOMs{Assets: w.sboms(), Planned: tt.planned(w)},
-				pins, w.store, fakeBV{}, discardLog)
+				pins, w.store.view(), fakeBV{}, discardLog)
 			if err == nil {
 				t.Fatal("Release accepted what it must refuse")
 			} else if !strings.Contains(err.Error(), tt.want) {

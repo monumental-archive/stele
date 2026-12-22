@@ -41,13 +41,21 @@ import (
 type DeepVerifier interface {
 	// Release proves the release; decision=false runs the provenance
 	// half alone (pre-decision-epoch history verifies what it can).
-	Release(c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins, decision bool) error
+	// Both halves read the store through the walk's one view of the
+	// release (stele#574).
+	Release(
+		c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
+		store *verify.StoreView, decision bool,
+	) error
 	// VSA proves the store-resident verdict over every subject;
 	// a nil demand leaves a declared enrichment obligation unasked
 	// (pre-enrichment-epoch history proves what it can), and a
 	// non-nil one carries the class-keyed names this release owes on
 	// top of the universal set.
-	VSA(c verify.Coords, subjects []verify.Subject, pins verify.Pins, demand *verify.EnrichmentDemand) error
+	VSA(
+		c verify.Coords, subjects []verify.Subject, pins verify.Pins,
+		store *verify.StoreView, demand *verify.EnrichmentDemand,
+	) error
 	// SourceVSA proves one release tag's source verdict (stele#391)
 	// from the asset's bytes: the read `verify source-vsa` runs.
 	SourceVSA(c verify.Coords, envelope []byte, pins verify.Pins) error
@@ -67,7 +75,7 @@ const (
 // apply to them exactly as to presence findings; everything else is
 // the release engine's own refusal under the "deep" assertion,
 // excusable only by a written debt line naming it.
-func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, bundles []string) error {
+func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, reads *releaseReads) error {
 	subject := repo + "@" + tag
 
 	// One check for the deep release leg, taken before its outcome is
@@ -90,7 +98,7 @@ func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, bundles [
 	// What the release published somewhere other than its assets
 	// (stele#329): no checksum manifest can name it, so it is read
 	// from the document that can.
-	registry, unplaced, err := w.registrySubjects(repo, tag, contract, files, bundles)
+	registry, unplaced, err := w.registrySubjects(subject, contract, files, reads.bundles())
 	if err != nil {
 		if unseen(err) {
 			return blind(deepRelease, subject, "class bundles", err)
@@ -114,7 +122,7 @@ func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, bundles [
 	// cause, and `deep` has already spoken for it.
 	w.checksumAgreement(subject, contract, pinned)
 
-	pins, err := w.resolvePins(repo, tag)
+	pins, err := reads.pins()
 	if err != nil {
 		if unseen(err) {
 			return blind(deepRelease, subject, "signing pins", err)
@@ -138,7 +146,7 @@ func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, bundles [
 	planned := w.pol.PlannedInventories(contract, sboms)
 
 	if rerr := w.full.Verifier.Release(
-		c, subjects, verify.SBOMs{Assets: sboms, Planned: planned}, pins, contract.Decision,
+		c, subjects, verify.SBOMs{Assets: sboms, Planned: planned}, pins, reads.store, contract.Decision,
 	); rerr != nil {
 		if unseen(rerr) {
 			return blind(deepRelease, subject, "release attestations", rerr)
@@ -180,7 +188,7 @@ func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, bundles [
 	demand := w.enrichmentDemand(subject, contract, slices.Concat(files, placed(registry, unplaced)), unplaced)
 
 	vc := w.check(subject, "vsa:deep")
-	if verr := w.full.Verifier.VSA(c, subjects, pins, demand); verr != nil {
+	if verr := w.full.Verifier.VSA(c, subjects, pins, reads.store, demand); verr != nil {
 		if unseen(verr) {
 			return blind(deepVerdict, subject, "verification summaries", verr)
 		}
@@ -396,11 +404,9 @@ func (e *EvidencePolicy) splitChecksumPins(pinned []verify.Subject) ([]verify.Su
 //
 //nolint:gocritic // unnamedResult: the registry subjects, then the ones no source placed — named above
 func (w *evidenceWalk) registrySubjects(
-	repo, tag string, contract *Contract, files []verify.Subject, bundles []string,
+	subject string, contract *Contract, files []verify.Subject, bundles []classBundle,
 ) ([]verify.Subject, []verify.Subject, error) {
-	subject := repo + "@" + tag
-
-	attested, err := w.provenanceSubjects(repo, tag, bundles)
+	attested, err := readProvenanceSubjects(bundles)
 	if err != nil && unseen(err) {
 		// A bundle the run could not read is not a cross-check that
 		// failed: the release's claim was never held against anything.
@@ -522,33 +528,26 @@ func placed(registry, unplaced []verify.Subject) []verify.Subject {
 	return registry
 }
 
-// provenanceSubjects reads every subject the release's present class
+// readProvenanceSubjects reads every subject the release's present class
 // bundles attest PROVENANCE over, named and digested. Provenance only:
 // its subjects are the artifacts of the build by definition, while a
 // verdict or a triage statement riding the same asset is a claim about
 // them and names nothing new.
 //
-// The bundles are the ones the presence leg already judged — the same
-// list, so the two legs cannot disagree about which assets carry the
-// release's evidence.
-func (w *evidenceWalk) provenanceSubjects(repo, tag string, bundles []string) ([]verify.Subject, error) {
-	return readProvenanceSubjects(w.forge, w.org, repo, tag, bundles)
-}
-
-// readProvenanceSubjects is provenanceSubjects' reading, reachable
-// without a walk.
-func readProvenanceSubjects(f AssetReader, owner, repo, tag string, bundles []string) ([]verify.Subject, error) {
+// It takes the assets as their caller read them. The walk hands it the
+// ones the presence leg judged — the same answers, so the two legs
+// cannot disagree about what the release's evidence says.
+func readProvenanceSubjects(bundles []classBundle) ([]verify.Subject, error) {
 	var out []verify.Subject
 
-	for _, asset := range bundles {
-		raw, err := f.Asset(owner, repo, tag, asset)
-		if err != nil {
-			return nil, fmt.Errorf("%s is unreadable: %w", asset, err)
+	for _, b := range bundles {
+		if b.err != nil {
+			return nil, fmt.Errorf("%s is unreadable: %w", b.name, b.err)
 		}
 
-		subjects, err := bundleSubjects(raw)
+		subjects, err := bundleSubjects(b.raw)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", asset, err)
+			return nil, fmt.Errorf("%s: %w", b.name, err)
 		}
 
 		out = append(out, subjects...)
@@ -1019,7 +1018,7 @@ func (e *EvidencePolicy) DeriveRelease(
 		}
 	}
 
-	attested, err := readProvenanceSubjects(f, owner, repo, tag, present)
+	attested, err := readProvenanceSubjects(readClassBundles(f, owner, repo, tag, present))
 	if err != nil {
 		return nil, err
 	}

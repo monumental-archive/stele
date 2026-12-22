@@ -153,11 +153,12 @@ type SBOMs struct {
 // Release verifies one published release like a stranger: subjects
 // are the manifest the release claims, sboms carries the release's
 // SBOM assets and its inventory plan, and everything else is fetched
-// through store and proven through bv. It fails closed at the first
+// through the view of the store and proven through bv, each digest
+// read once however many passes need it. It fails closed at the first
 // refusal; the returned verdict exists only on a fully clean pass.
 func Release(
 	p *policy.Policy, c Coords, subjects []Subject, sboms SBOMs, pins Pins,
-	store Store, bv BundleVerifier, log Logf,
+	store *StoreView, bv BundleVerifier, log Logf,
 ) (*ReleaseVerdict, error) {
 	if p.Build == nil {
 		return nil, errors.New("verify: the policy declares no build section — release verification needs one")
@@ -202,7 +203,7 @@ func Release(
 // data, never a try-each.
 func ReleaseProvenance(
 	p *policy.Policy, c Coords, subjects []Subject, pins Pins,
-	store Store, bv BundleVerifier, log Logf,
+	store *StoreView, bv BundleVerifier, log Logf,
 ) (*ReleaseVerdict, error) {
 	if p.Build == nil {
 		return nil, errors.New("verify: the policy declares no build section — release verification needs one")
@@ -227,7 +228,7 @@ func ReleaseProvenance(
 // implementation, two obligations.
 func releaseProvenance(
 	p *policy.Policy, c Coords, subjects []Subject, pins Pins,
-	store Store, bv BundleVerifier, log Logf,
+	store *StoreView, bv BundleVerifier, log Logf,
 ) (*ReleaseVerdict, *provenancePass, error) {
 	if err := validateInputs(c, subjects, pins); err != nil {
 		return nil, nil, err
@@ -684,7 +685,7 @@ func subjectKey(s Subject) string { return s.SHA256 + "  " + s.Name }
 // published under.
 func verifyDecision(
 	p *policy.Policy, c Coords, sboms SBOMs, pins Pins,
-	store Store, bv BundleVerifier, log Logf,
+	store *StoreView, bv BundleVerifier, log Logf,
 ) ([]Ref, error) {
 	dp := &decisionPass{
 		p: p,
@@ -716,7 +717,7 @@ type decisionPass struct {
 	c      Coords
 	id     trust.Identity
 	pin    string
-	store  Store
+	store  *StoreView
 	bv     BundleVerifier
 	opened map[string]bool
 	refs   []Ref

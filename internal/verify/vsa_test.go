@@ -62,7 +62,9 @@ func (w *vsaWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
 		w.appSHA: {{URI: "https://store.example/vsa", Bundle: bundle}},
 	}}
 
-	return verify.VSA(loadPolicy(t), coords, w.subjects, pins, w.store, fakeBV{}, discardLog, &verify.EnrichmentDemand{})
+	return verify.VSA(
+		loadPolicy(t), coords, w.subjects, pins, w.store.view(), fakeBV{}, discardLog, &verify.EnrichmentDemand{},
+	)
 }
 
 func TestVSA(t *testing.T) {
@@ -105,7 +107,7 @@ func TestVSALegacyRoot(t *testing.T) {
 		w.appSHA: {{URI: "u", Bundle: bundle}},
 	}}
 
-	if _, err := verify.VSA(loadPolicy(t), legacy, w.subjects, pins, store, fakeBV{}, discardLog,
+	if _, err := verify.VSA(loadPolicy(t), legacy, w.subjects, pins, store.view(), fakeBV{}, discardLog,
 		&verify.EnrichmentDemand{}); err != nil {
 		t.Errorf("VSA under the enumerated legacy root = %v, want acceptance", err)
 	}
@@ -120,9 +122,24 @@ func TestVSALegacyRoot(t *testing.T) {
 	}).bytes(t)
 	store.bundles[w.appSHA] = []verify.StoredBundle{{URI: "u", Bundle: bundle}}
 
-	if _, err := verify.VSA(loadPolicy(t), other, w.subjects, pins, store, fakeBV{}, discardLog,
+	if _, err := verify.VSA(loadPolicy(t), other, w.subjects, pins, store.view(), fakeBV{}, discardLog,
 		&verify.EnrichmentDemand{}); err == nil {
 		t.Error("VSA accepted a legacy-signed verdict for a release the policy does not enumerate")
+	}
+}
+
+// TestVSAProvesEverySubjectBeforeJudgingLevels: a release with an
+// unproven subject is refused for that, even when a subject before it
+// already claims too low a level.
+func TestVSAProvesEverySubjectBeforeJudgingLevels(t *testing.T) {
+	t.Parallel()
+
+	w := newVSAWorld()
+	dig(w.stmt, "predicate")["verifiedLevels"] = []any{"SLSA_BUILD_LEVEL_2"}
+	w.subjects = append(w.subjects, verify.Subject{Name: "b.tar.gz", SHA256: digestHex([]byte("b"))})
+
+	if _, err := w.run(t); err == nil || !strings.Contains(err.Error(), "b.tar.gz: no attestation retrievable") {
+		t.Fatalf("VSA = %v, want the unproven subject named", err)
 	}
 }
 
@@ -236,7 +253,7 @@ func TestReleaseDivergentPeek(t *testing.T) {
 		}).bytes(t)
 		w.store.bundles[w.appSHA] = []verify.StoredBundle{{URI: "u", Bundle: bundle}}
 
-		_, err := verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store, fakeBV{}, discardLog)
+		_, err := w.release(t)
 		if err == nil || !strings.Contains(err.Error(), "verified payload is not provenance") {
 			t.Errorf("Release error = %v, want the divergence refusal", err)
 		}
@@ -262,7 +279,7 @@ func TestReleaseDivergentPeek(t *testing.T) {
 		}).bytes(t)
 		w.store.bundles[w.sbomSHA] = []verify.StoredBundle{w.store.bundles[w.sbomSHA][0], {URI: "u", Bundle: bundle}}
 
-		_, err := verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store, fakeBV{}, discardLog)
+		_, err := w.release(t)
 		if err == nil || !strings.Contains(err.Error(), "not a release decision") {
 			t.Errorf("Release error = %v, want the divergence refusal", err)
 		}

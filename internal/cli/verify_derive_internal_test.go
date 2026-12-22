@@ -16,7 +16,6 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/trust"
@@ -202,7 +201,9 @@ type recordingDeep struct {
 	calls    int
 }
 
-func (r *recordingDeep) Release(_ verify.Coords, s []verify.Subject, sb verify.SBOMs, p verify.Pins, _ bool) error {
+func (r *recordingDeep) Release(
+	_ verify.Coords, s []verify.Subject, sb verify.SBOMs, p verify.Pins, _ *verify.StoreView, _ bool,
+) error {
 	r.subjects, r.sboms, r.pins = s, sb, p
 	r.calls++
 
@@ -224,7 +225,7 @@ func TestVerifyAndTheDeepWalkDeriveTheSame(t *testing.T) {
 	deep := &recordingDeep{}
 	orig := newDeepVerifier
 	newDeepVerifier = func(
-		vp *policy.Policy, _ gh.Forge, tags assert.TagResolver, _ verify.BundleVerifier, _ sourceHistories,
+		vp *policy.Policy, tags assert.TagResolver, _ verify.BundleVerifier, _ sourceHistories,
 	) (*assert.FullDepth, error) {
 		return assert.NewFullDepth(deep, tags, *vp.Trust.Verdict.VerifierWorkflow, *vp.Trust.Provenance.SignerWorkflow)
 	}

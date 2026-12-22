@@ -208,12 +208,9 @@ func TestDeriveRelease(t *testing.T) {
 		{
 			name: "a class bundle cannot be read",
 			shape: func(f *fakeForge) assert.ContractSource {
-				f.lateAssetErr = map[string]error{
+				f.assetErr = map[string]error{
 					"widget@v1.0.0/attestations-image.intoto.jsonl": errors.New("bundle torn"),
 				}
-				// The contract read is the first read; the bundle is the
-				// derivation's own.
-				f.assetReads = map[string]int{"widget@v1.0.0/attestations-image.intoto.jsonl": 1}
 
 				return manifestContract(f, loadTestPolicy(t))
 			},
