@@ -2804,10 +2804,10 @@ the section declares the obligation.
   may call that signer, at least one: a signer nobody may call
   reconciles no certificate.
 
-The identity is the subject AND the issuer: the policy's top-level
-`issuer` is required beside this section, and a certificate for the
-subject from another issuer is not the declared identity. The
-population is the root `population`, opened at the roster door (see
+The identity is the subject AND the issuer: a certificate for the
+subject from an issuer other than the policy's top-level `issuer` is not
+the declared identity. The population is the root `population`, opened
+at the roster door (see
 [Which door a target opens](#which-door-a-target-opens)).
 
 ### The reconciliation
