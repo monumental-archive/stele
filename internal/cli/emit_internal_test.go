@@ -8,20 +8,19 @@ package cli
 import (
 	"bytes"
 	"errors"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/standin"
-	"github.com/monumental-archive/stele/internal/verify"
 )
 
 const emitRev = "1111111111111111111111111111111111111111"
@@ -33,11 +32,9 @@ type fakeEmitGit struct {
 }
 
 // HistoryAt is the history as it stands: a run takes it before it
-// writes, so it holds the notes by value.
-//
-//nolint:ireturn // the engine's own seam: verify.HistorySource declares it
-func (g *fakeEmitGit) HistoryAt(string) (verify.History, error) {
-	return lineHistory{line: []string{emitRev}, notes: maps.Clone(g.notes)}, nil
+// writes.
+func (g *fakeEmitGit) HistoryAt(string) (*chain.History, error) {
+	return chaintest.Line(g.notes, emitRev)
 }
 
 func (g *fakeEmitGit) CommitterIdent() error { return nil }
@@ -61,32 +58,6 @@ func (g *fakeEmitGit) AddNote(rev string, note []byte) error {
 
 func (g *fakeEmitGit) FetchNotes() error { return nil }
 func (g *fakeEmitGit) PushNotes() error  { return nil }
-
-// lineHistory is a scripted first-parent line, newest first, and the
-// notes on it.
-type lineHistory struct {
-	line  []string
-	notes map[string][]byte
-}
-
-func (h lineHistory) Start() string { return h.line[0] }
-
-func (h lineHistory) Parent(rev string) (string, error) {
-	i := slices.Index(h.line, rev)
-	if i < 0 {
-		return "", errUnusedSeam
-	}
-
-	if i == len(h.line)-1 {
-		return "", nil
-	}
-
-	return h.line[i+1], nil
-}
-
-func (h lineHistory) Note(rev string) []byte { return h.notes[rev] }
-
-func (h lineHistory) Noted() []string { return slices.Collect(maps.Keys(h.notes)) }
 
 // fakeEmitSigner mirrors the emit package's test signer: a bundle the
 // scripted verifier accepts unconditionally.

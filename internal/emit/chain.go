@@ -339,7 +339,7 @@ type linkAt struct {
 // instead: it requires a history bearing no link at all and heals
 // exactly the pushed revision; a gap is debt, never a reason to
 // re-found.
-func (e *chainRun) discover(h verify.History) ([]string, []linkAt, error) {
+func (e *chainRun) discover(h *chain.History) ([]string, []linkAt, error) {
 	var (
 		holes []string
 		links []linkAt

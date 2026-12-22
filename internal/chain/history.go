@@ -1,0 +1,104 @@
+// This file: the history a chain walk reads, as a value. Git builds
+// one, a test builds one the same way, and the walks take it.
+
+package chain
+
+import (
+	"bytes"
+	"fmt"
+	"maps"
+	"slices"
+)
+
+// Noted is one revision and the note on it, its bytes exactly as
+// stored: the ledger's noteSha256 covers the blob, not a reading of it.
+type Noted struct {
+	Rev  string
+	Note []byte
+}
+
+// History is one history as it stood when it was read: a revision, its
+// first-parent line, and every note on the ledger, whether or not the
+// note's revision is on the line. It resolves no ref, reads nothing
+// and never changes, so a walk judges one state from start to end.
+// Constructor: NewHistory.
+type History struct {
+	start string
+	// parents is the first parent of every revision on the line, ""
+	// at its root.
+	parents map[string]string
+	// noted is every revision carrying a note, in the order the ledger
+	// lists them; notes is those notes by revision.
+	noted []string
+	notes map[string][]byte
+}
+
+// NewHistory builds the history that starts at a revision. parents
+// holds the first parent of every revision on the line, "" at its
+// root; notes is the ledger in its own order. A start that is not on
+// the line is refused.
+func NewHistory(start string, parents map[string]string, notes []Noted) (*History, error) {
+	if _, ok := parents[start]; !ok {
+		return nil, fmt.Errorf("chain: a history cannot start at %q: it is not on the first-parent line given", start)
+	}
+
+	h := &History{
+		start:   start,
+		parents: maps.Clone(parents),
+		noted:   make([]string, 0, len(notes)),
+		notes:   make(map[string][]byte, len(notes)),
+	}
+
+	for _, n := range notes {
+		h.put(n.Rev, n.Note)
+	}
+
+	return h, nil
+}
+
+// WithNote returns the history as it would stand with a note on a
+// revision; the receiver is unchanged. A revision already noted keeps
+// its place in Noted and takes the new bytes, and a new one is listed
+// last.
+func (h *History) WithNote(rev string, note []byte) *History {
+	next := &History{
+		start:   h.start,
+		parents: h.parents,
+		noted:   slices.Clone(h.noted),
+		notes:   maps.Clone(h.notes),
+	}
+	next.put(rev, note)
+
+	return next
+}
+
+// Start is the revision the history starts from.
+func (h *History) Start() string { return h.start }
+
+// Parent returns the first parent of a revision on the line, "" at its
+// root. A revision that is not on the line is refused by name: "" says
+// root, and an unknown revision is not one.
+func (h *History) Parent(rev string) (string, error) {
+	parent, ok := h.parents[rev]
+	if !ok {
+		return "", fmt.Errorf("chain: %s is not on the first-parent line of %s", rev, h.start)
+	}
+
+	return parent, nil
+}
+
+// Note returns the note on any revision, its bytes exactly as stored,
+// or nil when it has none. Every note was read, so nil is certain.
+func (h *History) Note(rev string) []byte { return bytes.Clone(h.notes[rev]) }
+
+// Noted lists every revision carrying a note.
+func (h *History) Noted() []string { return slices.Clone(h.noted) }
+
+// put lays a note on a revision, listing the revision once.
+func (h *History) put(rev string, note []byte) {
+	if _, ok := h.notes[rev]; !ok {
+		h.noted = append(h.noted, rev)
+	}
+
+	h.notes[rev] = bytes.Clone(note)
+}

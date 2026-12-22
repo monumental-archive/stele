@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/gittest"
@@ -164,7 +165,7 @@ func equal(a, b any) bool {
 		y, ok := b.([]string)
 
 		return ok && slices.Equal(x, y)
-	case *gitrepo.Snapshot:
+	case *chain.History:
 		return reflect.DeepEqual(a, b)
 	default:
 		return a == b

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -340,7 +341,7 @@ func swapHistory(t *testing.T, src verify.HistorySource) {
 	t.Helper()
 
 	orig := openHistory
-	openHistory = func(_, _, ref string) (verify.History, error) { return src.HistoryAt(ref) }
+	openHistory = func(_, _, ref string) (*chain.History, error) { return src.HistoryAt(ref) }
 
 	t.Cleanup(func() { openHistory = orig })
 }
@@ -423,8 +424,7 @@ func factOf(doc *jsonReportDoc, name string) string {
 // opened, the walk cannot start.
 type refless struct{}
 
-//nolint:ireturn // the engine's own seam: verify.HistorySource declares it
-func (refless) HistoryAt(string) (verify.History, error) { return nil, errNoSuchRef }
+func (refless) HistoryAt(string) (*chain.History, error) { return nil, errNoSuchRef }
 
 var errNoSuchRef = errors.New("no such ref in this clone")
 

@@ -15,7 +15,6 @@ import (
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/trust"
-	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // signHalf runs the signing half against a COPY of g's ledger at rev
@@ -160,28 +159,24 @@ func TestAppendNothingToAppend(t *testing.T) {
 }
 
 // appendGit wraps the fake with the three states its tables cannot
-// script: a parent lookup that fails, a revision the store holds and
-// the branch does not, and a read-back that tears only after the note
-// was written.
+// script: a line that stops short of a parent it names, a revision the
+// store holds and the branch does not, and a read-back that tears only
+// after the note was written.
 type appendGit struct {
 	*fakeGit
 
-	failParent string
-	offBranch  string
-	tornRead   bool
-	added      bool
+	shortOf   string
+	offBranch string
+	tornRead  bool
+	added     bool
 }
 
-//nolint:ireturn // the engine's own seam: verify.HistorySource declares it
-func (g *appendGit) HistoryAt(ref string) (verify.History, error) {
-	h, err := g.take(ref)
-	if err != nil {
-		return nil, err
+func (g *appendGit) HistoryAt(ref string) (*chain.History, error) {
+	if g.shortOf != "" {
+		return chain.NewHistory(ref, map[string]string{ref: g.shortOf}, nil)
 	}
 
-	h.failParent = g.failParent
-
-	return h, nil
+	return g.fakeGit.HistoryAt(ref)
 }
 
 func (g *appendGit) IsAncestor(rev, ref string) (bool, error) {
@@ -451,11 +446,11 @@ func TestAppendRefusals(t *testing.T) {
 				// The pushed revision's link alone: its parent carries
 				// no link, so the walk must read one parent further.
 				links := w.signHalf(t, rev3, false, fixedNow)[1:]
-				g.failParent = rev2
+				g.shortOf = rev2
 
 				return links
 			},
-			want: "emit: parent of " + rev2 + ": not on the line",
+			want: "emit: parent of " + rev2 + ": chain: " + rev2 + " is not on the first-parent line of " + rev3,
 		},
 		{
 			name: "the provenance statement is not a statement",
@@ -532,7 +527,8 @@ func TestAppendRefusals(t *testing.T) {
 				return leafPolicy(t, rev3)
 			},
 			want: "the link file for " + rev3 + " is refused — it is not on the first-parent line of " + rev2 +
-				", the newest link, so the walk would verify no signature on it: not on the line",
+				", the newest link, so the walk would verify no signature on it: chain: " + rev3 +
+				" is not on the first-parent line of " + rev2,
 		},
 		{
 			// The chain is founded at rev2, and rev1's link founds it a

@@ -9,10 +9,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 )
 
-func snapshotAt(t *testing.T, r *gitrepo.Repo, ref string) *gitrepo.Snapshot {
+func snapshotAt(t *testing.T, r *gitrepo.Repo, ref string) *chain.History {
 	t.Helper()
 
 	s, err := r.Snapshot(ref)
@@ -24,7 +25,7 @@ func snapshotAt(t *testing.T, r *gitrepo.Repo, ref string) *gitrepo.Snapshot {
 }
 
 // assertNotes requires the snapshot's ledger to be exactly these notes.
-func assertNotes(t *testing.T, s *gitrepo.Snapshot, want map[string]string) {
+func assertNotes(t *testing.T, s *chain.History, want map[string]string) {
 	t.Helper()
 
 	for rev, note := range want {
@@ -51,7 +52,7 @@ func TestSnapshotAnswers(t *testing.T) {
 	w.repo.Note(notesRef, w.side, sideNote)
 
 	off := func(rev, start string) string {
-		return "gitrepo: " + rev + " is not on the first-parent line of " + start
+		return "chain: " + rev + " is not on the first-parent line of " + start
 	}
 
 	tests := []struct {

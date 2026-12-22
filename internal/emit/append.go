@@ -16,7 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 
 	"github.com/monumental-archive/stele/internal/chain"
@@ -203,15 +202,13 @@ func Append(p *policy.Policy, in *AppendInputs, g LedgerGit, bv verify.BundleVer
 // under them starts at the newest link's revision, whether or not the
 // branch has moved past it since: that is the chain the append would
 // leave. No signature is checked here: that is the walk's.
-func layLinks(in *AppendInputs, g LedgerGit) (*pendingLedger, error) {
+func layLinks(in *AppendInputs, g LedgerGit) (*chain.History, error) {
 	newest := in.Links[len(in.Links)-1].Rev
 
-	h, err := g.HistoryAt(newest)
+	pending, err := g.HistoryAt(newest)
 	if err != nil {
 		return nil, fmt.Errorf("emit: history of %s: %w", newest, err)
 	}
-
-	pending := &pendingLedger{History: h, notes: make(map[string][]byte, len(in.Links))}
 
 	for _, l := range in.Links {
 		link, isLink := decodeLink(l.Note)
@@ -237,7 +234,7 @@ func layLinks(in *AppendInputs, g LedgerGit) (*pendingLedger, error) {
 			return nil, perr
 		}
 
-		pending.notes[l.Rev] = l.Note
+		pending = pending.WithNote(l.Rev, l.Note)
 	}
 
 	return pending, nil
@@ -250,7 +247,7 @@ func layLinks(in *AppendInputs, g LedgerGit) (*pendingLedger, error) {
 // can be checked and its signature is not, so a walk that passed says
 // nothing of it.
 func verifyPending(
-	p *policy.Policy, in *AppendInputs, pending *pendingLedger, bv verify.BundleVerifier, log Logf,
+	p *policy.Policy, in *AppendInputs, pending *chain.History, bv verify.BundleVerifier, log Logf,
 ) error {
 	repo := verify.Repository{Owner: in.Owner, Name: in.Repo}
 
@@ -328,7 +325,7 @@ func linkLedger(link *chain.Note, rev string) (*chain.Pointer, bool, error) {
 //
 // The history holds one first-parent line, the newest link's, and a
 // link off it has no predecessor there to judge: it is refused by name.
-func requirePredecessor(h verify.History, rev string, ptr *chain.Pointer, genesis bool) error {
+func requirePredecessor(h *chain.History, rev string, ptr *chain.Pointer, genesis bool) error {
 	if _, isLink := decodeLink(h.Note(rev)); isLink {
 		return fmt.Errorf("emit: the ledger moved under this run — %s already carries a link; re-run the signing job",
 			rev)
@@ -377,7 +374,7 @@ type linkedRevision struct {
 
 // ledgerTip walks first-parent from c to the nearest revision carrying
 // a link.
-func ledgerTip(h verify.History, c string) (linkedRevision, error) {
+func ledgerTip(h *chain.History, c string) (linkedRevision, error) {
 	for c != "" {
 		note := h.Note(c)
 		if _, isLink := decodeLink(note); isLink {
@@ -393,34 +390,4 @@ func ledgerTip(h verify.History, c string) (linkedRevision, error) {
 	}
 
 	return linkedRevision{}, nil
-}
-
-// pendingLedger is the ledger as it would stand with the links laid
-// over the history it was read as: the verify walk reads it exactly as
-// it reads a repository's. Nothing is written until the walk has passed
-// over it.
-type pendingLedger struct {
-	verify.History
-
-	notes map[string][]byte
-}
-
-func (h *pendingLedger) Note(rev string) []byte {
-	if note, ok := h.notes[rev]; ok {
-		return note
-	}
-
-	return h.History.Note(rev)
-}
-
-func (h *pendingLedger) Noted() []string {
-	noted := h.History.Noted()
-
-	for rev := range h.notes {
-		if !slices.Contains(noted, rev) {
-			noted = append(noted, rev)
-		}
-	}
-
-	return noted
 }
