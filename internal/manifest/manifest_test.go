@@ -1,8 +1,6 @@
 package manifest_test
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -37,21 +35,6 @@ title: demo
 version: 0.9.0
 date-released: 2026-01-01
 `
-
-// write lays a tree out in a temp dir.
-func write(t *testing.T, files map[string]string) string {
-	t.Helper()
-
-	dir := t.TempDir()
-
-	for name, content := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
-			t.Fatalf("writing %s: %v", name, err)
-		}
-	}
-
-	return dir
-}
 
 func TestDetectKinds(t *testing.T) {
 	for _, tc := range []struct {
@@ -88,7 +71,7 @@ func TestDetectKinds(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			set, err := manifest.Detect(write(t, tc.files))
+			set, err := manifest.Detect(tree(t, tc.files))
 			if err != nil {
 				t.Fatalf("Detect: %v", err)
 			}
@@ -142,7 +125,7 @@ func TestDetectRefuses(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := manifest.Detect(write(t, tc.files))
+			_, err := manifest.Detect(tree(t, tc.files))
 			if err == nil || !strings.Contains(err.Error(), tc.match) {
 				t.Fatalf("Detect() error = %v, want a refusal mentioning %q", err, tc.match)
 			}
@@ -152,7 +135,7 @@ func TestDetectRefuses(t *testing.T) {
 
 func TestVersionAgreement(t *testing.T) {
 	t.Run("agreeing mirrors report the version", func(t *testing.T) {
-		set, err := manifest.Detect(write(t, map[string]string{
+		set, err := manifest.Detect(tree(t, map[string]string{
 			"Cargo.toml": workspaceToml, "CITATION.cff": citationCff,
 		}))
 		if err != nil {
@@ -170,7 +153,7 @@ func TestVersionAgreement(t *testing.T) {
 	})
 
 	t.Run("a disagreeing mirror is refused by name", func(t *testing.T) {
-		set, err := manifest.Detect(write(t, map[string]string{
+		set, err := manifest.Detect(tree(t, map[string]string{
 			"Cargo.toml":   workspaceToml,
 			"CITATION.cff": "version: 0.8.7\ndate-released: 2026-01-01\n",
 		}))
@@ -185,7 +168,7 @@ func TestVersionAgreement(t *testing.T) {
 	})
 
 	t.Run("no mirrors is its own fact", func(t *testing.T) {
-		set, err := manifest.Detect(write(t, nil))
+		set, err := manifest.Detect(tree(t, nil))
 		if err != nil {
 			t.Fatalf("Detect: %v", err)
 		}
@@ -197,7 +180,7 @@ func TestVersionAgreement(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
-	set, err := manifest.Detect(write(t, map[string]string{
+	set, err := manifest.Detect(tree(t, map[string]string{
 		"Cargo.toml": workspaceToml, "CITATION.cff": citationCff,
 	}))
 	if err != nil {
@@ -215,7 +198,7 @@ func TestCheck(t *testing.T) {
 }
 
 func TestRewrite(t *testing.T) {
-	dir := write(t, map[string]string{"Cargo.toml": workspaceToml, "CITATION.cff": citationCff})
+	dir := tree(t, map[string]string{"Cargo.toml": workspaceToml, "CITATION.cff": citationCff})
 
 	set, err := manifest.Detect(dir)
 	if err != nil {
@@ -231,10 +214,7 @@ func TestRewrite(t *testing.T) {
 		t.Errorf("files = %q", got)
 	}
 
-	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
-	if err != nil {
-		t.Fatalf("reading back: %v", err)
-	}
+	cargo := read(t, dir, "Cargo.toml")
 
 	for _, tc := range []struct {
 		name, needle string
@@ -260,19 +240,14 @@ func TestRewrite(t *testing.T) {
 		{name: "comments survive", needle: "# workspace manifest", want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if strings.Contains(string(cargo), tc.needle) != tc.want {
+			if strings.Contains(cargo, tc.needle) != tc.want {
 				t.Errorf("Cargo.toml contains %q = %v, want %v\n%s", tc.needle, !tc.want, tc.want, cargo)
 			}
 		})
 	}
 
-	citation, err := os.ReadFile(filepath.Join(dir, "CITATION.cff")) //nolint:gosec // a path this test just wrote
-	if err != nil {
-		t.Fatalf("reading back: %v", err)
-	}
-
 	want := "cff-version: 1.2.0\ntitle: demo\nversion: 0.10.0\ndate-released: 2026-08-18\n"
-	if string(citation) != want {
+	if citation := read(t, dir, "CITATION.cff"); citation != want {
 		t.Errorf("CITATION.cff = %q, want %q", citation, want)
 	}
 
@@ -289,7 +264,7 @@ func TestRewrite(t *testing.T) {
 }
 
 func TestFiles(t *testing.T) {
-	set, err := manifest.Detect(write(t, map[string]string{
+	set, err := manifest.Detect(tree(t, map[string]string{
 		"Cargo.toml": workspaceToml, "CITATION.cff": citationCff,
 	}))
 	if err != nil {
