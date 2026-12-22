@@ -94,12 +94,12 @@ func (w *evidenceWalk) fullDepth(rel *ReleaseView, contract *Contract, bundles [
 		return nil
 	}
 
-	files, sboms := w.checksumSubjects(pinned)
+	split := w.pol.splitChecksumPins(pinned)
 
 	// What the release published somewhere other than its assets
 	// (stele#329): no checksum manifest can name it, so it is read
 	// from the document that can.
-	registry, unplaced, err := w.registrySubjects(subject, contract, files, rel.classBundles(bundles))
+	registry, err := w.registrySubjects(subject, contract, split.files, rel.classBundles(bundles))
 	if err != nil {
 		if unseen(err) {
 			return blind(deepRelease, subject, "class bundles", err)
@@ -110,7 +110,7 @@ func (w *evidenceWalk) fullDepth(rel *ReleaseView, contract *Contract, bundles [
 		return nil
 	}
 
-	subjects := slices.Concat(files, registry)
+	subjects := slices.Concat(split.files, registry.placed, registry.unplaced)
 	if len(subjects) == 0 {
 		deep.Diverged(w.pol.namesNoSubjects(contract))
 
@@ -142,10 +142,10 @@ func (w *evidenceWalk) fullDepth(rel *ReleaseView, contract *Contract, bundles [
 	// release planned to inventory, recovered from the obligations its
 	// classes owed at its own machinery version — derived once, beside
 	// the vocabulary it reads, never re-spelled here.
-	planned := w.pol.PlannedInventories(contract, sboms)
+	planned := w.pol.PlannedInventories(contract, split.sboms)
 
 	if rerr := w.full.Verifier.Release(
-		rel.at, subjects, verify.SBOMs{Assets: sboms, Planned: planned}, pins, rel.store, contract.Decision,
+		rel.at, subjects, verify.SBOMs{Assets: split.sboms, Planned: planned}, pins, rel.store, contract.Decision,
 	); rerr != nil {
 		if unseen(rerr) {
 			return blind(deepRelease, subject, "release attestations", rerr)
@@ -184,7 +184,7 @@ func (w *evidenceWalk) fullDepth(rel *ReleaseView, contract *Contract, bundles [
 		return nil
 	}
 
-	demand := w.enrichmentDemand(subject, contract, slices.Concat(files, placed(registry, unplaced)), unplaced)
+	demand := w.enrichmentDemand(subject, contract, slices.Concat(split.files, registry.placed), registry.unplaced)
 
 	vc := w.check(subject, "vsa:deep")
 	if verr := w.full.Verifier.VSA(rel.at, subjects, pins, rel.store, demand); verr != nil {
@@ -330,7 +330,15 @@ func (e *EvidencePolicy) checksumDisagreement(contract *Contract, pinned []verif
 	return details
 }
 
-// checksumSubjects classifies the checksum manifest's pins into the
+// checksumSplit is the checksum manifest's pins by what they are to
+// the verify engine: the files it verifies as subjects, and the SBOMs
+// it reads as the decision's candidates.
+type checksumSplit struct {
+	files []verify.Subject
+	sboms []verify.Subject
+}
+
+// splitChecksumPins classifies the checksum manifest's pins into the
 // verify engine's subject list — the same manifest a stranger pins
 // bytes against. SBOM candidates are the subset carrying the policy's
 // SBOM suffix.
@@ -340,18 +348,8 @@ func (e *EvidencePolicy) checksumDisagreement(contract *Contract, pinned []verif
 // in a registry pins only documents, correctly (stele#329). Whether
 // the release names any subject at all is asked once, by the caller,
 // with both halves in hand.
-//
-//nolint:gocritic // unnamedResult: subjects then sboms, documented above
-func (w *evidenceWalk) checksumSubjects(pinned []verify.Subject) ([]verify.Subject, []verify.Subject) {
-	return w.pol.splitChecksumPins(pinned)
-}
-
-// splitChecksumPins is checksumSubjects' classification, reachable
-// without a walk.
-//
-//nolint:gocritic // unnamedResult: subjects then sboms, as checksumSubjects documents
-func (e *EvidencePolicy) splitChecksumPins(pinned []verify.Subject) ([]verify.Subject, []verify.Subject) {
-	var subjects, sboms []verify.Subject
+func (e *EvidencePolicy) splitChecksumPins(pinned []verify.Subject) checksumSplit {
+	var split checksumSplit
 
 	for _, s := range pinned {
 		// The checksum manifest pins evidence documents beside the
@@ -364,14 +362,22 @@ func (e *EvidencePolicy) splitChecksumPins(pinned []verify.Subject) ([]verify.Su
 		// and this walk needs the subset by name.
 		switch {
 		case strings.HasSuffix(s.Name, *e.SBOMSuffix):
-			sboms = append(sboms, s)
+			split.sboms = append(split.sboms, s)
 		case e.Classify(s.Name) == evidence.TypeEvidence:
 		default:
-			subjects = append(subjects, s)
+			split.files = append(split.files, s)
 		}
 	}
 
-	return subjects, sboms
+	return split
+}
+
+// registrySplit is a release's registry subjects by whether a source
+// attributed them: all of them are placed where the contract named
+// them, and none where they were read back out of the bundles.
+type registrySplit struct {
+	placed   []verify.Subject
+	unplaced []verify.Subject
 }
 
 // registrySubjects answers what the release published somewhere other
@@ -392,19 +398,17 @@ func (e *EvidencePolicy) splitChecksumPins(pinned []verify.Subject) ([]verify.Su
 // document that names these subjects, so they are read from there, and
 // the walk says so per release. That is history proving what it CAN
 // prove: an immutable manifest cannot be re-emitted, and refusing the
-// release would red it forever for a format it was never offered. The
-// second return names those subjects, because nothing attributed them
-// to a class and the demand derivation must narrow rather than accuse.
-//
-//nolint:gocritic // unnamedResult: the registry subjects, then the ones no source placed — named above
+// release would red it forever for a format it was never offered.
+// Those subjects are unplaced, because nothing attributed them to a
+// class and the demand derivation must narrow rather than accuse.
 func (w *evidenceWalk) registrySubjects(
 	subject string, contract *Contract, files []verify.Subject, bundles []classBundle,
-) ([]verify.Subject, []verify.Subject, error) {
+) (registrySplit, error) {
 	attested, err := readProvenanceSubjects(bundles)
 	if err != nil && unseen(err) {
 		// A bundle the run could not read is not a cross-check that
 		// failed: the release's claim was never held against anything.
-		return nil, nil, err
+		return registrySplit{}, err
 	}
 
 	if contract.Registered {
@@ -422,11 +426,11 @@ func (w *evidenceWalk) registrySubjects(
 			}
 		}
 
-		return contract.RegistrySubjects, nil, nil
+		return registrySplit{placed: contract.RegistrySubjects}, nil
 	}
 
 	if err != nil {
-		return nil, nil, err
+		return registrySplit{}, err
 	}
 
 	derived := derivedRegistry(files, attested)
@@ -436,7 +440,7 @@ func (w *evidenceWalk) registrySubjects(
 			subject, registrySource(contract), len(derived))
 	}
 
-	return derived, derived, nil
+	return registrySplit{unplaced: derived}, nil
 }
 
 // derivedRegistry is what the release's provenance attests beyond the
@@ -509,17 +513,6 @@ func unclaimed(attested []verify.Subject, claimed map[string]bool) []string {
 	}
 
 	return out
-}
-
-// placed is the registry subjects a source attributed: all of them
-// where the contract named them, none where they were read back out of
-// the bundles.
-func placed(registry, unplaced []verify.Subject) []verify.Subject {
-	if len(unplaced) > 0 {
-		return nil
-	}
-
-	return registry
 }
 
 // readProvenanceSubjects reads every subject the release's present class
@@ -970,8 +963,8 @@ func (e *EvidencePolicy) DeriveRelease(
 		have[a] = true
 	}
 
-	present, absent := e.presentBundles(e.owedBundles(contract), have)
-	for _, b := range slices.Sorted(maps.Keys(absent)) {
+	owed := e.presentBundles(e.owedBundles(contract), have)
+	for _, b := range slices.Sorted(maps.Keys(owed.absent)) {
 		log("%s: the owed class bundle %s is absent — the claim is cross-checked against the bundles present",
 			rel, b)
 	}
@@ -981,7 +974,7 @@ func (e *EvidencePolicy) DeriveRelease(
 		return nil, err
 	}
 
-	files, sboms := e.splitChecksumPins(pinned)
+	split := e.splitChecksumPins(pinned)
 
 	if contract.Pinned {
 		if details := e.checksumDisagreement(contract, pinned); len(details) > 0 {
@@ -989,15 +982,15 @@ func (e *EvidencePolicy) DeriveRelease(
 		}
 	}
 
-	attested, err := readProvenanceSubjects(rel.classBundles(present))
+	attested, err := readProvenanceSubjects(rel.classBundles(owed.present))
 	if err != nil {
 		return nil, err
 	}
 
-	registry := derivedRegistry(files, attested)
+	registry := derivedRegistry(split.files, attested)
 
 	if contract.Registered {
-		claimed := subjectSet(slices.Concat(files, contract.RegistrySubjects))
+		claimed := subjectSet(slices.Concat(split.files, contract.RegistrySubjects))
 		if stray := unclaimed(attested, claimed); len(stray) > 0 {
 			return nil, errors.New(e.strayMessage(stray))
 		}
@@ -1005,13 +998,13 @@ func (e *EvidencePolicy) DeriveRelease(
 		registry = contract.RegistrySubjects
 	}
 
-	subjects := slices.Concat(files, registry)
+	subjects := slices.Concat(split.files, registry)
 	if len(subjects) == 0 {
 		return nil, errors.New(e.namesNoSubjects(contract))
 	}
 
 	return &ReleaseInputs{
 		Subjects: subjects,
-		SBOMs:    verify.SBOMs{Assets: sboms, Planned: e.PlannedInventories(contract, sboms)},
+		SBOMs:    verify.SBOMs{Assets: split.sboms, Planned: e.PlannedInventories(contract, split.sboms)},
 	}, nil
 }

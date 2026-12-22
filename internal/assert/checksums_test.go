@@ -121,7 +121,7 @@ func TestChecksumAgreement(t *testing.T) {
 			f := deepForge()
 			tt.arrange(f)
 
-			rep, _ := runDeepDemand(t, f, &fakeDeep{}, enrichedDeepPolicy(t))
+			rep := runDeepDemand(t, f, &fakeDeep{}, enrichedDeepPolicy(t)).rep
 
 			got := findingsFor(rep, "manifest:checksums")
 
@@ -153,8 +153,8 @@ func TestChecksumAgreement(t *testing.T) {
 func TestChecksumAgreementJudged(t *testing.T) {
 	t.Parallel()
 
-	rep, _ := runDeepDemand(t, deepForge(), &fakeDeep{}, enrichedDeepPolicy(t),
-		report.Declared("widget@v1.0.0", "manifest:checksums", "debt.txt:1"))
+	rep := runDeepDemand(t, deepForge(), &fakeDeep{}, enrichedDeepPolicy(t),
+		report.Declared("widget@v1.0.0", "manifest:checksums", "debt.txt:1")).rep
 
 	if doc := encoded(t, rep); !strings.Contains(doc, "staleExceptions") {
 		t.Fatalf("the cross-check was not recorded on a release that pins its assets:\n%s", doc)
@@ -209,8 +209,9 @@ func TestChecksumAgreementNotOwed(t *testing.T) {
 			f := deepForge()
 			tt.arrange(f)
 
-			rep, said := runDeepSource(t, f, pol, tt.src(pol),
+			run := runDeepSource(t, f, pol, tt.src(pol),
 				report.Declared("widget@v1.0.0", "manifest:checksums", "debt.txt:1"))
+			rep, said := run.rep, run.said
 
 			if got := findingsFor(rep, "manifest:checksums"); len(got) != 0 {
 				t.Fatalf("manifest:checksums findings = %+v, want none from a source that cannot pin", got)
@@ -236,7 +237,7 @@ func TestChecksumAgreementUnreadable(t *testing.T) {
 	f := deepForge()
 	delete(f.assetBytes["widget@v1.0.0"], "checksums.txt")
 
-	rep, _ := runDeepDemand(t, f, &fakeDeep{}, enrichedDeepPolicy(t))
+	rep := runDeepDemand(t, f, &fakeDeep{}, enrichedDeepPolicy(t)).rep
 
 	if got := findingsFor(rep, "manifest:checksums"); len(got) != 0 {
 		t.Fatalf("manifest:checksums findings = %+v, want none where the document would not read", got)

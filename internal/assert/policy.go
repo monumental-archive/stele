@@ -1621,6 +1621,13 @@ func (e *EvidencePolicy) enrichment(machineryVersion string) bool {
 	return owedFrom(e.EnrichmentFromVersion, machineryVersion)
 }
 
+// SourceVerdictDuty is whether a release tag owes a source verdict, and
+// where it does not, why, in words a refusal can carry.
+type SourceVerdictDuty struct {
+	Owed bool
+	Why  string
+}
+
 // SourceVerdictOwed is THE answer to whether one release tag owes a
 // source verdict (stele#391, stele#468), shared by the evidence walk
 // and both emit modes so no caller reads "owed" twice. Owed exactly
@@ -1629,24 +1636,21 @@ func (e *EvidencePolicy) enrichment(machineryVersion string) bool {
 // section says this repository signs this tag — a verdict binds a
 // signed tag, so a tag nobody signs owes none. The machinery version is
 // the release machinery's, never the tag's own: for any repository but
-// the one carrying its own machinery the two differ. Not owed, the
-// second return says why, in words a refusal can carry.
-//
-//nolint:gocritic // unnamedResult: owed, and why not — named results are refused by nonamedreturns
-func SourceVerdictOwed(e *EvidencePolicy, tags *TagsPolicy, repo, tag, machineryVersion string) (bool, string) {
+// the one carrying its own machinery the two differ.
+func SourceVerdictOwed(e *EvidencePolicy, tags *TagsPolicy, repo, tag, machineryVersion string) SourceVerdictDuty {
 	switch {
 	case e.SourceVerdictFromVersion == nil:
-		return false, "the policy declares no evidence.sourceVerdictFromVersion"
+		return SourceVerdictDuty{Why: "the policy declares no evidence.sourceVerdictFromVersion"}
 	case !owedFrom(e.SourceVerdictFromVersion, machineryVersion):
-		return false, "machinery " + machineryVersion + " predates evidence.sourceVerdictFromVersion " +
-			*e.SourceVerdictFromVersion
+		return SourceVerdictDuty{Why: "machinery " + machineryVersion +
+			" predates evidence.sourceVerdictFromVersion " + *e.SourceVerdictFromVersion}
 	case tags == nil:
-		return false, "the policy declares no tags section"
+		return SourceVerdictDuty{Why: "the policy declares no tags section"}
 	case !tags.SignsTag(repo, tag):
-		return false, "the tags section owes no signature on " + repo + "@" + tag
+		return SourceVerdictDuty{Why: "the tags section owes no signature on " + repo + "@" + tag}
 	}
 
-	return true, ""
+	return SourceVerdictDuty{Owed: true}
 }
 
 // manifestSchema reports whether a release under the given machinery
