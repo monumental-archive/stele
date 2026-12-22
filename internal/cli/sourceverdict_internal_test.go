@@ -26,7 +26,6 @@ import (
 	"github.com/monumental-archive/stele/internal/dsse"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gh"
-	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
@@ -345,32 +344,16 @@ func TestEmitSourceVSAWritesTheEnvelopeWithoutARelease(t *testing.T) {
 
 	vp := loadTestPolicy(t)
 
-	main, err := vp.Source.Branch("refs/heads/main")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	r, err := gitrepo.Open(t.Context(), w.repo.Dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	h, err := walkRepo{Repo: r}.HistoryAt(t.Context(), main, main.Ref())
+	g, err := openWalkRepo(t.Context(), w.repo.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	c := verify.Coords{Owner: "acme", Repo: "widget", Tag: relTag}
-
-	walk, err := verify.Chain(vp, c.Repository(), main, h, w.bv, func(string, ...any) {})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	link, _ := walk.Link(w.commit)
+	chains := verify.NewProtectedChains(vp, c.Repository(), g, w.bv, func(string, ...any) {})
 	pins := verify.Pins{Signer: strings.Repeat("a", 40), Machinery: strings.Repeat("b", 40)}
 
-	got, err := verify.SourceVSA(vp, c, pins, w.commit, link, bytes.TrimSpace(env), w.bv)
+	got, err := verify.SourceVSA(t.Context(), vp, c, pins, w.commit, chains, bytes.TrimSpace(env), w.bv)
 	if err != nil {
 		t.Fatalf("the written envelope does not read back: %v", err)
 	}
@@ -1111,7 +1094,7 @@ func TestEngineVerifierSourceVSAWalksTheChainOnce(t *testing.T) {
 			name:     "the chain's walk refuses",
 			attested: func(string) string { return strings.Repeat("e", 40) },
 			checks:   1, // the walk ends at the first half's subject
-			want:     "carries no verified chain link on a declared protected branch (walks refused: refs/heads/main: ",
+			want:     " (walks refused: refs/heads/main: ",
 		},
 	}
 
@@ -1145,11 +1128,12 @@ func TestEngineVerifierSourceVSAWalksTheChainOnce(t *testing.T) {
 					t.Context(), verify.Coords{Owner: "acme", Repo: "widget", Tag: tag}, envelopes[tag], sourcePins(),
 				)
 
+				unnamed := "source verdict for " + tag + ": it names no link a declared branch's ledger holds on " + w.commit
+
 				switch {
 				case tt.want == "" && err != nil:
 					t.Fatalf("SourceVSA %s = %v", tag, err)
-				case tt.want != "" && (err == nil ||
-					!strings.Contains(err.Error(), "source verdict for "+tag+": commit "+w.commit+" "+tt.want)):
+				case tt.want != "" && (err == nil || !strings.Contains(err.Error(), unnamed+tt.want)):
 					t.Fatalf("SourceVSA %s = %v, want %q", tag, err, tt.want)
 				}
 			}

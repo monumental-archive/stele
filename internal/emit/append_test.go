@@ -500,7 +500,7 @@ func TestAppendRefusals(t *testing.T) {
 
 				return links
 			},
-			want: "the link file for " + rev2 + ": provenance statement",
+			want: "the link file for " + rev2 + ": chain: provenance statement",
 		},
 		{
 			name: "the provenance predicate is not a chain predicate",
@@ -513,7 +513,7 @@ func TestAppendRefusals(t *testing.T) {
 
 				return links
 			},
-			want: "the link file for " + rev2 + ": predicate",
+			want: "the link file for " + rev2 + ": chain: provenance predicate",
 		},
 		{
 			name: "a tampered link file",

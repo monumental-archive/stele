@@ -5,8 +5,10 @@
 package chain
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/monumental-archive/stele/internal/dsse"
 	"github.com/monumental-archive/stele/internal/intoto"
@@ -48,22 +50,34 @@ func claimsToBeALink(note []byte) bool {
 	return ok
 }
 
-// Ledger reads a validated link's ledger interpretation out of its
-// provenance statement: the previous link, or genesis.
-func (n *Note) Ledger() (*Pointer, bool, error) {
+// Attested reads what a validated link's provenance half says: its
+// statement, and the predicate that statement carries. Whether anybody
+// signed it is the caller's to prove.
+func (n *Note) Attested() (*intoto.Statement, *Predicate, error) {
 	raw, err := dsse.DecodeBase64(*n.Provenance.Statement)
 	if err != nil {
-		return nil, false, fmt.Errorf("chain: provenance statement: %w", err)
+		return nil, nil, fmt.Errorf("chain: provenance statement: %w", err)
 	}
 
 	stmt, err := jsonx.DecodeBytes[intoto.Statement](raw)
 	if err != nil {
-		return nil, false, fmt.Errorf("chain: provenance statement: %w", err)
+		return nil, nil, fmt.Errorf("chain: provenance statement: %w", err)
 	}
 
 	pred, err := jsonx.DecodeBytes[Predicate](stmt.Predicate)
 	if err != nil {
-		return nil, false, fmt.Errorf("chain: provenance predicate: %w", err)
+		return nil, nil, fmt.Errorf("chain: provenance predicate: %w", err)
+	}
+
+	return stmt, pred, nil
+}
+
+// Ledger reads a validated link's ledger interpretation out of its
+// provenance half: the previous link, or genesis.
+func (n *Note) Ledger() (*Pointer, bool, error) {
+	_, pred, err := n.Attested()
+	if err != nil {
+		return nil, false, err
 	}
 
 	return pred.Ledger()
@@ -99,6 +113,68 @@ func AttestsRevision(stmt *intoto.Statement, rev string) error {
 
 	if !found {
 		return errors.New("no subject carries a gitCommit digest — the link attests no revision")
+	}
+
+	return nil
+}
+
+// SourceRefsKey is the subject annotation naming the refs a statement
+// speaks for.
+const SourceRefsKey = "sourceRefs"
+
+// SourceRefs reads the refs one subject says it speaks for.
+func SourceRefs(sub intoto.ResourceDescriptor) ([]string, error) {
+	if len(sub.Annotations) == 0 {
+		return nil, errors.New("the subject carries no sourceRefs")
+	}
+
+	annotations, err := jsonx.DecodeBytes[map[string]jsonx.Raw](sub.Annotations)
+	if err != nil {
+		return nil, fmt.Errorf("annotations: %w", err)
+	}
+
+	raw, ok := (*annotations)[SourceRefsKey]
+	if !ok {
+		return nil, errors.New("the subject carries no sourceRefs")
+	}
+
+	refs, err := jsonx.DecodeBytes[[]string](raw)
+	if err != nil {
+		return nil, fmt.Errorf("sourceRefs: %w", err)
+	}
+
+	return *refs, nil
+}
+
+// AttestsRef requires a link to attest exactly one branch, named by its
+// full ref: the provenance predicate's ref, and the sourceRefs of every
+// statement given, name it and nothing else. A link another branch's
+// emission signed fails here, however valid its signatures: the
+// controls it records are the other branch's.
+func AttestsRef(rev, ref string, pred *Predicate, stmts ...*intoto.Statement) error {
+	var attested [][]string
+
+	if pred.Ref == nil {
+		attested = append(attested, nil)
+	} else {
+		attested = append(attested, []string{*pred.Ref})
+	}
+
+	for _, stmt := range stmts {
+		for _, sub := range stmt.Subject {
+			refs, err := SourceRefs(sub)
+			if err != nil {
+				return fmt.Errorf("link at %s: %w", rev, err)
+			}
+
+			attested = append(attested, refs)
+		}
+	}
+
+	for _, refs := range attested {
+		if len(refs) != 1 || refs[0] != ref {
+			return fmt.Errorf("link at %s attests %s, not %s", rev, cmp.Or(strings.Join(refs, ", "), "no ref"), ref)
+		}
 	}
 
 	return nil

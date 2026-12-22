@@ -20,9 +20,6 @@ import (
 	"strconv"
 
 	"github.com/monumental-archive/stele/internal/chain"
-	"github.com/monumental-archive/stele/internal/dsse"
-	"github.com/monumental-archive/stele/internal/intoto"
-	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -304,23 +301,13 @@ func storeLink(ctx context.Context, l LinkFile, g LedgerGit, log Logf) error {
 // provenance statement to attest exactly the revision the file is
 // named for — the name orders, the signed content decides.
 func linkLedger(link *chain.Note, rev string) (*chain.Pointer, bool, error) {
-	stmtBytes, err := dsse.DecodeBase64(*link.Provenance.Statement)
+	stmt, pred, err := link.Attested()
 	if err != nil {
-		return nil, false, fmt.Errorf("provenance statement: %w", err)
-	}
-
-	stmt, err := jsonx.DecodeBytes[intoto.Statement](stmtBytes)
-	if err != nil {
-		return nil, false, fmt.Errorf("provenance statement: %w", err)
+		return nil, false, err
 	}
 
 	if serr := chain.AttestsRevision(stmt, rev); serr != nil {
 		return nil, false, fmt.Errorf("the link attests a different revision than its file names: %w", serr)
-	}
-
-	pred, err := jsonx.DecodeBytes[chain.Predicate](stmt.Predicate)
-	if err != nil {
-		return nil, false, fmt.Errorf("predicate: %w", err)
 	}
 
 	return pred.Ledger()

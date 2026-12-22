@@ -314,10 +314,13 @@ func (e *chainRun) once(ctx context.Context) ([]string, error) {
 	return heal, nil
 }
 
-// linkAt is one existing link and the revision it sits on.
+// linkAt is one existing link, the revision it sits on, and what its
+// provenance half says.
 type linkAt struct {
 	rev  string
 	link *chain.Note
+	stmt *intoto.Statement
+	pred *chain.Predicate
 }
 
 // discover walks first-parent from the pushed revision toward the
@@ -345,11 +348,16 @@ func (e *chainRun) discover(h *chain.History) ([]string, []linkAt, error) {
 		if isLink {
 			sawLink = true
 
-			if c != e.in.Rev {
-				links = append(links, linkAt{rev: c, link: link})
+			stmt, pred, aerr := link.Attested()
+			if aerr != nil {
+				return nil, nil, fmt.Errorf("emit: link at %s: %w", c, aerr)
 			}
 
-			genesis, gerr := link.Genesis()
+			if c != e.in.Rev {
+				links = append(links, linkAt{rev: c, link: link, stmt: stmt, pred: pred})
+			}
+
+			_, genesis, gerr := pred.Ledger()
 			if gerr != nil {
 				return nil, nil, fmt.Errorf("emit: link at %s: %w", c, gerr)
 			}
@@ -410,14 +418,14 @@ func (e *chainRun) discover(h *chain.History) ([]string, []linkAt, error) {
 // verifyTail proves the pre-existing link this run signs on top of,
 // with exactly a stranger's inputs: a published source-signing
 // identity over the exact statement bytes, as the chain verifier's
-// rule classifies it, and a subject naming the revision the note
-// sits on. Extending a chain past a link that fails the published
-// contract is never a fallback. The links are discover's: the tail,
-// then every older one.
+// rule classifies it, a subject naming the revision the note sits on,
+// and the branch this run emits for. Extending a chain past a link that
+// fails the published contract is never a fallback. The links are
+// discover's: the tail, then every older one.
 func (e *chainRun) verifyTail(links []linkAt) error {
-	rev := links[0].rev
+	tail := links[0]
 
-	signing, stmtBytes, err := e.classify(links[0])
+	signing, err := e.classify(tail)
 	if err != nil {
 		return err
 	}
@@ -426,38 +434,36 @@ func (e *chainRun) verifyTail(links []linkAt) error {
 		return oerr
 	}
 
-	stmt, err := jsonx.DecodeBytes[intoto.Statement](stmtBytes)
-	if err != nil {
-		return fmt.Errorf("emit: tail at %s: statement: %w", rev, err)
+	if err := chain.AttestsRevision(tail.stmt, tail.rev); err != nil {
+		return fmt.Errorf("emit: link at %s attests a different revision than the commit it annotates: %w", tail.rev, err)
 	}
 
-	if err := chain.AttestsRevision(stmt, rev); err != nil {
-		return fmt.Errorf("emit: link at %s attests a different revision than the commit it annotates: %w", rev, err)
+	if err := chain.AttestsRef(tail.rev, e.pb.Ref(), tail.pred, tail.stmt); err != nil {
+		return fmt.Errorf("emit: refusing to extend the chain: %w", err)
 	}
 
 	return nil
 }
 
 // classify asks the chain verifier's rule which identity signed one
-// existing link's provenance half, and returns the exact statement
-// bytes that signature covers.
-func (e *chainRun) classify(l linkAt) (verify.Signing, []byte, error) {
+// existing link's provenance half, over its exact statement bytes.
+func (e *chainRun) classify(l linkAt) (verify.Signing, error) {
 	rev, prov := l.rev, l.link.Provenance
 
 	stmtBytes, err := dsse.DecodeBase64(*prov.Statement)
 	if err != nil {
-		return verify.Signing{}, nil, fmt.Errorf("emit: link at %s: statement: %w", rev, err)
+		return verify.Signing{}, fmt.Errorf("emit: link at %s: statement: %w", rev, err)
 	}
 
 	signing, err := e.sign.Classify(rev, prov.Bundle, chain.SHA256Hex(dsse.PAE(chain.StatementType, stmtBytes)))
 	if err != nil {
-		return verify.Signing{}, nil, fmt.Errorf(
+		return verify.Signing{}, fmt.Errorf(
 			"emit: link at %s does not verify against %s — refusing to extend a chain that fails the published root"+
 				" of trust: %w", rev, e.id.SAN, err,
 		)
 	}
 
-	return signing, stmtBytes, nil
+	return signing, nil
 }
 
 // judgeOrder applies the rule's order to the chain this run extends.
@@ -475,7 +481,7 @@ func (e *chainRun) judgeOrder(tail verify.Signing, older []linkAt) error {
 	signings := []verify.Signing{tail}
 
 	for _, l := range older {
-		signing, _, err := e.classify(l)
+		signing, err := e.classify(l)
 		if err != nil {
 			return err
 		}
@@ -699,7 +705,7 @@ func (e *chainRun) statement(rev, predicateType string, pred any) ([]byte, error
 		return nil, fmt.Errorf("emit: predicate for %s: %w", rev, err)
 	}
 
-	annotations, err := jsonx.Marshal(map[string][]string{"sourceRefs": {e.in.Ref}})
+	annotations, err := jsonx.Marshal(map[string][]string{chain.SourceRefsKey: {e.in.Ref}})
 	if err != nil {
 		return nil, fmt.Errorf("emit: annotations for %s: %w", rev, err)
 	}

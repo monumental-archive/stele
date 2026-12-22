@@ -30,7 +30,7 @@ the same statement as this one and tested against it.
 | `stele verify` | published evidence, judged as a stranger would, fail-closed |
 | `stele verify release` | every attestation of one release against the pinned signer identity, the verifying-artifacts comparisons, subject coverage, the release decision |
 | `stele verify vsa` | the published verdict, as the spec's consumer procedure |
-| `stele verify source-vsa` | a release tag's source verdict, from the release asset the policy names, against the tag's commit and its chain link now |
+| `stele verify source-vsa` | a release tag's source verdict, from the release asset the policy names, against the tag's commit and the chain link it was minted from, as the ledgers stand now |
 | `stele verify chain` | the source chain: coverage tip→genesis, and the ledger |
 | `stele verify repro` | the reproducibility rebuild's typed verdict, one finding per artifact that failed to reproduce; `--classes` is its pre-release form, the first build against the rebuild |
 | `stele verify base` | every base a build is about to instantiate, judged under the one declaration in the policy that claims it — a first-party scope's provenance, or an upstream entry's declared source — and a reference nothing claims named as not judged |

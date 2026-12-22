@@ -627,6 +627,10 @@ entry is that one ref: `release/1.x` is `refs/heads/release/1.x` and
 never `refs/heads/hotfix/1.x`. Every mode that takes `--ref` finds its
 entry by the whole ref and refuses one that no entry names.
 
+The order of the entries matters in one place: a release tag's source
+verdict is minted from the first declared branch that holds a link on
+the tag's commit ([below](#the-source-verdict-for-a-release-tag)).
+
 `notesRef` is where the branch's chain links are kept: one fully
 qualified ref, no wildcard, and no two branches may share one. A notes
 ref holds one note per commit, and one commit can be on two branches,
@@ -2583,8 +2587,9 @@ passes:
 - the tag's own target carries a chain link verified in the walk of a
   branch declared in `source.protectedBranches`. A commit on two
   declared branches may carry a link in each one's ledger, attesting
-  that branch's controls; the first branch in the policy's order whose
-  walk holds one answers.
+  that branch's controls. The order of `source.protectedBranches`
+  decides which one the verdict is minted from: the first declared
+  branch whose ledger holds a verified link on the commit.
 
 The verdict is a whole in-toto statement: one subject, the commit by
 `gitCommit` digest, annotated `{"sourceRefs": ["refs/tags/<tag>"]}`; a
@@ -2615,14 +2620,17 @@ Where none is owed, `emit vsa` is byte for byte what it was.
 
 `stele verify source-vsa` is the read: it fetches that asset from the
 release `--repo`/`--tag` names, resolves the tag to its commit in a
-clone (`--git-dir`), finds the commit's link on a protected branch,
-and holds the verdict against them; `assert evidence --depth full`
-runs the same read over the history it fetches. The read holds it
-against the commit's link as it is **now**: the
+clone (`--git-dir`), finds the link the verdict was minted from, and
+holds the verdict against them; `assert evidence --depth full` runs the
+same read over the history it fetches. That link is the one, among the
+declared branches' verified links on the commit, whose two halves are
+exactly the verdict's `inputAttestations`. What another branch's ledger
+says of the commit, now or later, changes nothing, and a verdict that
+names no link any declared ledger holds is refused. The read checks: the
 signature under the verdict identity at the machinery pin; exactly
 one subject, the tag's commit; `sourceRefs` naming exactly that tag;
 the predicate's verifier, resource and result; and every claimed
-level no higher than the link shows today (a track level not above
+level no higher than that link shows (a track level not above
 the link's on the same track, any other value one the link still
 carries).
 

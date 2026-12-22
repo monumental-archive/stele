@@ -835,6 +835,23 @@ func TestChainRefusals(t *testing.T) {
 			"refusing to extend a chain that fails the published root of trust",
 		},
 		{
+			"the tail attests another branch",
+			func(w *world) {
+				w.found(t)
+				w.in.Rev = rev2
+
+				link := readLink(t, w.g.notes[rev1])
+				stmt := bytes.ReplaceAll(mustDecodeB64(t, *link.Provenance.Statement),
+					[]byte(`"refs/heads/main"`), []byte(`"refs/heads/stable"`))
+				encoded := base64.StdEncoding.EncodeToString(stmt)
+				link.Provenance.Statement = &encoded
+				w.g.notes[rev1] = append(mustJSON(t, link), '\n')
+
+				tamperTailIdentity(t, w.g, rev1, identity)
+			},
+			"emit: refusing to extend the chain: link at " + rev1 + " attests refs/heads/stable, not refs/heads/main",
+		},
+		{
 			"signer that cannot satisfy the published identity",
 			func(w *world) {
 				w.found(t)

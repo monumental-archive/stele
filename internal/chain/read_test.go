@@ -211,3 +211,57 @@ func TestAttestsRevision(t *testing.T) {
 		})
 	}
 }
+
+// TestAttestsRef: a link speaks for one branch, and every place it says
+// so agrees.
+func TestAttestsRef(t *testing.T) {
+	t.Parallel()
+
+	const (
+		rev    = "1111111111111111111111111111111111111111"
+		main   = "refs/heads/main"
+		stable = "refs/heads/stable"
+	)
+
+	about := func(annotations string) *intoto.Statement {
+		return &intoto.Statement{Subject: []intoto.ResourceDescriptor{{Annotations: []byte(annotations)}}}
+	}
+	mains, stables := about(`{"sourceRefs": ["refs/heads/main"]}`), about(`{"sourceRefs": ["refs/heads/stable"]}`)
+
+	for _, tt := range []struct {
+		name  string
+		ref   string // the predicate's; "" is absent
+		stmts []*intoto.Statement
+		want  string
+	}{
+		{name: "the branch", ref: main, stmts: []*intoto.Statement{mains, mains}},
+		{name: "another ref", ref: stable, want: "link at " + rev + " attests " + stable + ", not " + main},
+		{name: "no ref", want: "link at " + rev + " attests no ref, not " + main},
+		{
+			name: "a second statement about another branch", ref: main, stmts: []*intoto.Statement{mains, stables},
+			want: "link at " + rev + " attests " + stable + ", not " + main,
+		},
+		{
+			name: "no annotations", ref: main, stmts: []*intoto.Statement{about("")},
+			want: "link at " + rev + ": the subject carries no sourceRefs",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			pred := &chain.Predicate{}
+			if tt.ref != "" {
+				pred.Ref = &tt.ref
+			}
+
+			got := ""
+			if err := chain.AttestsRef(rev, main, pred, tt.stmts...); err != nil {
+				got = err.Error()
+			}
+
+			if got != tt.want {
+				t.Errorf("AttestsRef = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

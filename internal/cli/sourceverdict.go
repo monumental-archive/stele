@@ -285,7 +285,9 @@ func (ea *emitArgs) sourceVerdict(when, workDir string, out *latch) ([]byte, err
 	// No release exists yet, so the only commit is the tag's own: the
 	// comparison with the release's commit is `emit vsa`'s, made on the
 	// published envelope (checkPublishedSourceVerdict).
-	link, err := verify.NewProtectedChains(ea.p, ea.coords.Repository(), g, ea.bv, out.logf).Link(context.TODO(), target)
+	chains := verify.NewProtectedChains(ea.p, ea.coords.Repository(), g, ea.bv, out.logf)
+
+	link, err := chains.Link(context.TODO(), target)
 	if err != nil {
 		return nil, fmt.Errorf("emit: source verdict for %s: %w", ea.coords.Tag, err)
 	}
@@ -319,7 +321,7 @@ func (ea *emitArgs) sourceVerdict(when, workDir string, out *latch) ([]byte, err
 	// written: an envelope `verify source-vsa` would refuse is never
 	// emitted.
 	pins := verify.Pins{Signer: ea.signerPin, Machinery: ea.machineryPin}
-	if _, perr := verify.SourceVSA(ea.p, ea.coords, pins, target, link, env, ea.bv); perr != nil {
+	if _, perr := verify.SourceVSA(context.TODO(), ea.p, ea.coords, pins, target, chains, env, ea.bv); perr != nil {
 		return nil, fmt.Errorf("emit: the source verdict just signed does not verify as published: %w", perr)
 	}
 
@@ -409,9 +411,9 @@ func newSourceHistory(
 
 // readSourceVerdict is the one read of a published source verdict —
 // `verify source-vsa`, `emit vsa` and the corpus walk's full depth all
-// run it: the tag resolved to its commit in the clone, that commit's
-// link found on a protected branch as it stands now, and the envelope
-// held against both.
+// run it: the tag resolved to its commit in the clone, and the envelope
+// held against that commit and the link it was minted from, as the
+// ledgers of the protected branches stand now.
 func readSourceVerdict(
 	ctx context.Context,
 	vp *policy.Policy, c verify.Coords, pins verify.Pins, h *sourceHistory, envelope []byte, bv verify.BundleVerifier,
@@ -421,12 +423,7 @@ func readSourceVerdict(
 		return nil, fmt.Errorf("verify: %w", err)
 	}
 
-	link, err := h.chains.Link(ctx, commit)
-	if err != nil {
-		return nil, fmt.Errorf("verify: source verdict for %s: %w", c.Tag, err)
-	}
-
-	return verify.SourceVSA(vp, c, pins, commit, link, envelope, bv)
+	return verify.SourceVSA(ctx, vp, c, pins, commit, h.chains, envelope, bv)
 }
 
 // checkPublishedSourceVerdict reads the source verdict the release

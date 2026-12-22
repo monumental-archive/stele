@@ -216,7 +216,8 @@ The producer's obligations, each of which a consumer may rely on:
 - **The tail is verified before it is extended**: the pre-existing
   link this run signs on top of must verify with exactly a
   stranger's inputs (the published identity, the exact statement
-  bytes, a subject naming its revision). Extending past a link that
+  bytes, a subject naming its revision) and attest the branch the run
+  emits for. Extending past a link that
   fails the published contract is never a fallback.
 - **Every bundle is self-verified before it is stored**, with the
   same stranger's inputs a consumer would use.

@@ -10,12 +10,10 @@
 package verify
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/dsse"
@@ -341,8 +339,8 @@ func (w *walker) judgeLink(
 		return nil, false, fmt.Errorf("verify: link at %s: predicate: %w", rev, err)
 	}
 
-	if berr := w.attestsBranch(rev, pred, provStmt, vsaStmt); berr != nil {
-		return nil, false, berr
+	if berr := chain.AttestsRef(rev, w.branch.Ref(), pred, provStmt, vsaStmt); berr != nil {
+		return nil, false, fmt.Errorf("verify: %w", berr)
 	}
 
 	_, genesis, err := pred.Ledger()
@@ -369,40 +367,6 @@ func (w *walker) judgeLink(
 	}
 
 	return facts, genesis, nil
-}
-
-// attestsBranch holds a verified link to the branch whose ledger it was
-// read from: the provenance's ref and both statements' sourceRefs name
-// that branch and nothing else. A link another branch's emission signed
-// is refused here, however valid its signatures: the controls it
-// records are the other branch's.
-func (w *walker) attestsBranch(rev string, pred *chain.Predicate, stmts ...*intoto.Statement) error {
-	var attested [][]string
-
-	if pred.Ref == nil {
-		attested = append(attested, nil)
-	} else {
-		attested = append(attested, []string{*pred.Ref})
-	}
-
-	for _, stmt := range stmts {
-		for _, sub := range stmt.Subject {
-			refs, err := sourceRefs(sub)
-			if err != nil {
-				return fmt.Errorf("verify: link at %s: %w", rev, err)
-			}
-
-			attested = append(attested, refs)
-		}
-	}
-
-	for _, refs := range attested {
-		if want := w.branch.Ref(); len(refs) != 1 || refs[0] != want {
-			return fmt.Errorf("verify: link at %s attests %s, not %s", rev, cmp.Or(strings.Join(refs, ", "), "no ref"), want)
-		}
-	}
-
-	return nil
 }
 
 // halfRef addresses one verified half: the ledger it lives in, the
