@@ -15,7 +15,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/monumental-archive/stele/internal/board"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/level"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -271,39 +270,89 @@ func TestBoardVerdict(t *testing.T) {
 	}
 }
 
-// TestBoardThatCannotBeRead: the two passes over a board already on
-// disk each fail as an output failure, with the board's own words
-// in the run's log.
-func TestBoardThatCannotBeRead(t *testing.T) {
+// tearingForge runs tear at the first read of a repository's releases:
+// after the board was seeded and before any cell is published.
+type tearingForge struct {
+	levelForge
+
+	tear func()
+}
+
+func (f *tearingForge) ReleaseTags(ctx context.Context, owner, repo string) ([]string, error) {
+	f.tear()
+
+	return f.levelForge.ReleaseTags(ctx, owner, repo)
+}
+
+// TestTheBoardsRefusals: the five ways a board run ends before it has a
+// verdict, each its exit code and its one line on stderr, with nothing
+// of it on stdout.
+func TestTheBoardsRefusals(t *testing.T) {
 	t.Parallel()
 
 	file := filepath.Join(t.TempDir(), "a-file")
-	if err := os.WriteFile(file, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeCellFile(t, file, "")
 
-	b := board.Board{Dir: file}
+	published := t.TempDir()
+	noTrack := boardPolicy(t, `"population": {"repositories": [
+	  {"repo": "widget", "tracks": [], "reason": "bears no evidence"}
+	]},`)
 
 	for _, tt := range []struct {
-		name string
-		pass func(out *latch) error
+		name  string
+		forge gh.Forge
+		args  []string
+		want  int
+		// stderr is the whole of it.
+		stderr string
 	}{
-		{name: "prune", pass: func(out *latch) error { return (&boardArgs{org: "acme"}).prune(b, plan{}, out) }},
-		{name: "compare", pass: func(out *latch) error {
-			_, err := (&boardArgs{published: file}).compare(b, out)
+		{
+			name: "the policy will not load", forge: &levelForge{},
+			args: []string{"--org", "acme", "--out-dir", t.TempDir(), "--policy", "absent.json"},
+			want: exitBlind, stderr: "level: reading the policy (--policy): open absent.json: no such file or directory\n",
+		},
+		{
+			name: "the population cannot be enumerated", forge: &levelForge{listErr: errors.New("HTTP 502")},
+			args: []string{"--org", "acme", "--out-dir", t.TempDir()},
+			want: exitBlind, stderr: "level: the population could not be enumerated: population: listing acme: HTTP 502\n",
+		},
+		{
+			name: "an organisation's population holds no cell", forge: &levelForge{},
+			args: []string{"--org", "acme", "--out-dir", t.TempDir()},
+			want: exitBlind, stderr: "level: acme's population holds no cell — a board over nobody publishes nothing\n",
+		},
+		{
+			name: "the board cannot be pruned", forge: &levelForge{},
+			args: []string{"--repo", "acme/widget", "--policy", noTrack, "--out-dir", file},
+			want: exitIO, stderr: "level: board: reading " + file + ": open " + file + ": not a directory\n",
+		},
+		{
+			// The published board is there to be seeded from, and gone
+			// when it is time to compare.
+			name: "the boards cannot be compared",
+			forge: &tearingForge{tear: func() {
+				if err := os.RemoveAll(published); err != nil {
+					t.Error(err)
+				}
 
-			return err
-		}},
+				writeCellFile(t, published, "")
+			}},
+			args: []string{"--repo", "acme/widget", "--out-dir", t.TempDir(), "--published", published},
+			want: exitIO, stderr: "level: board: reading " + published + ": open " + published + ": not a directory\n",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			var log, stderr bytes.Buffer
+			var stdout, stderr bytes.Buffer
 
-			code := conclude(t.Context(), &stderr, tt.pass(&latch{w: &log}))
-			if code != exitIO || !strings.HasPrefix(log.String(), "level: board: ") || stderr.Len() != 0 {
-				t.Fatalf("exit = %d, log %q, stderr %q, want %d and the board's own words logged",
-					code, log.String(), stderr.String(), exitIO)
+			code := runIn(t, levelEnv(t, tt.forge, nil), append([]string{"level"}, tt.args...), &stdout, &stderr)
+			if code != tt.want || stderr.String() != tt.stderr {
+				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), tt.want, tt.stderr)
+			}
+
+			if said := strings.TrimSuffix(tt.stderr, "\n"); strings.Contains(stdout.String(), said) {
+				t.Errorf("the refusal is on stdout too:\n%s", stdout.String())
 			}
 		})
 	}
@@ -351,34 +400,105 @@ func TestMeasurerRefusals(t *testing.T) {
 	}
 }
 
-// TestCapabilityBoundaryReadsEachWorkflowOnce: every artifact one
-// workflow signed asks about the same file, a certificate naming no
-// workflow asks about none, and one no subject carried has no answer.
-func TestCapabilityBoundaryReadsEachWorkflowOnce(t *testing.T) {
+// TestTheSignersAreReadBeforeTheJudgment holds the boundary's answers,
+// read while the evidence is gathered, against the same reads made when
+// the judge asks: one report, whatever the subjects' certificates say.
+// asked and read count the forge's file reads each way.
+func TestTheSignersAreReadBeforeTheJudgment(t *testing.T) {
 	t.Parallel()
 
 	const (
-		uri    = "https://github.com/acme/signer/.github/workflows/sign.yml@refs/heads/main"
+		at     = "https://github.com/acme/signer/.github/workflows/"
 		digest = "1111111111111111111111111111111111111111"
 	)
 
-	var signed level.Subject
-
-	signed.Cert.BuildSignerURI, signed.Cert.BuildSignerDigest = uri, digest
-
-	forge := &fileForge{files: map[string][]byte{".github/workflows/sign.yml": []byte("jobs: {}\n")}}
-
-	boundary := capabilityBoundary(t.Context(), forge, []level.Subject{signed, signed, {}})
-
-	if tenant, err := boundary(uri, digest); tenant || err != nil {
-		t.Errorf("the signer = %v, %v, want a clear boundary", tenant, err)
+	files := map[string][]byte{
+		".github/workflows/clean.yml":  []byte("jobs:\n  s:\n    steps:\n      - run: sign\n"),
+		".github/workflows/tenant.yml": []byte("jobs:\n  s:\n    steps:\n      - run: echo ${{ inputs.x }}\n"),
 	}
 
-	if forge.reads != 1 {
-		t.Errorf("%d read(s), want 1", forge.reads)
-	}
+	const clean, tenant, gone, unnamed = at + "clean.yml@refs/heads/main", at + "tenant.yml@refs/heads/main",
+		at + "gone.yml@refs/heads/main", ""
 
-	if _, err := boundary(uri, "2222222222222222222222222222222222222222"); err == nil {
+	for _, tt := range []struct {
+		name    string
+		signers []string
+		// unseen adds a surface the run could not reach, which the judge
+		// refuses on before it asks anything.
+		unseen      bool
+		asked, read int
+	}{
+		{name: "a clean signer", signers: []string{clean}, asked: 1, read: 1},
+		{name: "a signer running caller code", signers: []string{tenant}, asked: 1, read: 1},
+		{name: "a signer that cannot be read", signers: []string{gone}, asked: 1, read: 1},
+		{name: "a certificate naming none", signers: []string{unnamed}},
+		{name: "two signers", signers: []string{clean, gone}, asked: 2, read: 2},
+		// Fewer reads than before: one signer, however many artifacts.
+		{name: "three artifacts of one signer", signers: []string{clean, clean, clean}, asked: 3, read: 1},
+		// Reads that did not happen before: the judge stops at its first
+		// answer, and the signers after it are read all the same.
+		{name: "a signer after a tenant's", signers: []string{tenant, clean}, asked: 1, read: 2},
+		{name: "a signer after one that cannot be read", signers: []string{gone, clean}, asked: 1, read: 2},
+		{name: "a signer after a certificate naming none", signers: []string{unnamed, clean}, read: 1},
+		{name: "a surface that was not seen", signers: []string{clean}, unseen: true, read: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ev := &level.Evidence{Owner: "acme", Repo: "widget"}
+			if tt.unseen {
+				ev.PublishSurfaces = []level.PublishSurface{{Name: "release", Missing: []string{"not seen"}}}
+			}
+
+			for i, uri := range tt.signers {
+				s := level.Subject{Name: fmt.Sprintf("widget-%d", i), Verified: true}
+				s.Cert.BuildSignerURI, s.Cert.BuildSignerDigest = uri, digest
+				ev.Subjects = append(ev.Subjects, s)
+			}
+
+			judge := func() string {
+				var doc bytes.Buffer
+				if err := level.Assess(level.TrackBuild, ev).Report().Encode(&doc); err != nil {
+					t.Fatal(err)
+				}
+
+				return doc.String()
+			}
+
+			asking := &fileForge{files: files}
+			ev.SignerRunsTenantCode = func(uri, digest string) (bool, error) {
+				return signingWorkflow{uri: uri, digest: digest}.runsTenantCode(t.Context(), asking)
+			}
+			want := judge()
+
+			reading := &fileForge{files: files}
+			ev.SignerRunsTenantCode = capabilityBoundary(t.Context(), reading, ev.Subjects)
+			before := reading.reads
+
+			if got := judge(); got != want {
+				t.Errorf("the report changed:\n%s\nwant:\n%s", got, want)
+			}
+
+			if reading.reads != before {
+				t.Errorf("the judge made %d read(s) of its own", reading.reads-before)
+			}
+
+			if asking.reads != tt.asked || reading.reads != tt.read {
+				t.Errorf("%d read(s) when asked and %d ahead, want %d and %d",
+					asking.reads, reading.reads, tt.asked, tt.read)
+			}
+		})
+	}
+}
+
+// TestASignerNoSubjectCarriedIsNotCleared: a question about a workflow
+// this run never read has no answer, which is not a clear boundary.
+func TestASignerNoSubjectCarriedIsNotCleared(t *testing.T) {
+	t.Parallel()
+
+	boundary := capabilityBoundary(t.Context(), &fileForge{}, nil)
+
+	if _, err := boundary("https://github.com/acme/signer/sign.yml", "1"); err == nil {
 		t.Error("a workflow this run never read was cleared")
 	}
 }
