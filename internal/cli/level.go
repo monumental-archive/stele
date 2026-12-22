@@ -32,7 +32,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"maps"
 	"regexp"
 	"slices"
@@ -49,7 +48,6 @@ import (
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/level"
-	"github.com/monumental-archive/stele/internal/pkgtime"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/vexjoin"
@@ -80,15 +78,6 @@ const maxManifestProbes = 12
 // sha256HexRE is what a sha256sum record's first field looks like.
 var sha256HexRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// The seams, swapped only by test setup.
-//
-//nolint:gochecknoglobals // test seams, written only by test setup
-var (
-	clock = time.Now
-
-	newPkgTime = func() pkgtime.Resolver { return pkgtime.New() }
-)
-
 // levelArgs is everything the three tracks read.
 type levelArgs struct {
 	track       string
@@ -117,7 +106,9 @@ type levelArgs struct {
 // A track argument is the single cell.
 func levelCommand() *command {
 	cell := func(track, about string) *command {
-		return &command{name: track, about: about, oldNamed: levelTrack}
+		return &command{name: track, about: about, run: func(ctx context.Context, e *env, args []string) error {
+			return levelTrack(ctx, e, track, args)
+		}}
 	}
 
 	return &command{
@@ -132,8 +123,8 @@ declared, folded to its weakest member. With
 --out-dir and no track it publishes every
 cell instead of folding, and never over a
 level already proven:`,
-		oldFlags: levelBoard,
-		also:     "or --org with --out-dir <dir> to publish every track as its own document",
+		flags: levelBoard,
+		also:  "or --org with --out-dir <dir> to publish every track as its own document",
 		subs: []*command{
 			cell(trackBuild, `provenance, its authenticity, and the platform's own
 certificate claims about the runner and the workflow
@@ -150,30 +141,28 @@ build fetched its dependencies from`),
 }
 
 // levelTrack measures one track.
-func levelTrack(track string, args []string, stdout, stderr io.Writer) int {
-	la, code := parseLevelArgs(track, args, stderr)
-	if code != exitOK {
-		return code
+func levelTrack(ctx context.Context, e *env, track string, args []string) error {
+	la, err := parseLevelArgs(e, track, args)
+	if err != nil {
+		return err
 	}
 
-	out := &latch{w: stdout}
-	if la.jsonOut {
-		out = &latch{w: stderr}
-	}
+	out := e.progress(la.jsonOut)
 
 	if la.track == trackSource {
-		la.git = newGitSession(la.sourceWant(), out.logf)
-		if err := la.git.Check(context.TODO()); err != nil {
-			if _, werr := fmt.Fprintf(stderr, "stele level %s: %v\n", la.track, err); werr != nil {
-				return exitIO
-			}
-
-			return exitUsage
+		la.git = e.newGitSession(la.sourceWant(), out.logf)
+		if err := la.git.Check(ctx); err != nil {
+			return usageOf(levelName(track), err)
 		}
-		defer closeSession(la.git, stderr)
+		defer closeSession(la.git, e.stderr)
 	}
 
-	assessment := la.assess(out)
+	assessment := la.assess(ctx, e, out)
+
+	// An interrupted run has no level to state.
+	if err := interrupted(ctx); err != nil {
+		return err
+	}
 
 	subject := la.repo
 	if subject == "" {
@@ -184,29 +173,29 @@ func levelTrack(track string, args []string, stdout, stderr io.Writer) int {
 		la.track, subject, assessment.Track().Name(), assessment.Level(), assessment.Ladder())
 
 	if out.err != nil {
-		return exitIO
+		return asOutput(out.err)
 	}
 
 	if la.shieldPath != "" {
 		// Rendered beside the report from the same seal, so no copy of
 		// the level can drift from another.
 		if code := writeDoc(la.shieldPath, assessment.Shield().Encode); code != exitOK {
-			return code
+			return asOutput(errReported)
 		}
 	}
 
-	return emitReport(assessment.Report(), la.jsonOut, stdout, stderr)
+	return e.emitReport(ctx, assessment.Report(), la.jsonOut)
 }
+
+// levelName is one track's command name, which its refusals say.
+func levelName(track string) string { return boardName + " " + track }
 
 // parseLevelArgs parses flags. Only --repo is required, and it names
 // what to look at rather than what to expect.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseLevelArgs(track string, args []string, stderr io.Writer) (*levelArgs, int) {
+func parseLevelArgs(e *env, track string, args []string) (*levelArgs, error) {
 	la := &levelArgs{track: track}
 
-	fs := flag.NewFlagSet("stele level "+track, flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := flag.NewFlagSet(levelName(track), flag.ContinueOnError)
 	fs.StringVar(&la.repo, "repo", "", "owner/repo to measure (this or --org)")
 	fs.StringVar(&la.org, "org", "", "organisation whose repositories to measure (this or --repo)")
 	fs.BoolVar(&la.jsonOut, "json", false, "emit the judgment as one JSON report document on stdout")
@@ -218,45 +207,39 @@ func parseLevelArgs(track string, args []string, stderr io.Writer) (*levelArgs, 
 		", whose declared population scopes --org (membership only: no declaration reaches a verdict)")
 	la.root.register(fs)
 
-	if err := fs.Parse(args); err != nil {
-		return nil, exitUsage
-	}
-
-	fail := func(msg string) (*levelArgs, int) {
-		if _, werr := fmt.Fprintf(stderr, "stele level %s: %s\n", track, msg); werr != nil {
-			return nil, exitIO
-		}
-
-		return nil, exitUsage
+	if err := e.parse(fs, args); err != nil {
+		return nil, err
 	}
 
 	switch {
 	case la.repo != "" && la.org != "":
 		// Two populations is two questions; answering one and labelling
 		// it the other is how a measurement stops meaning anything.
-		return fail("--repo and --org name two different populations — choose one")
+		return nil, usageOf(fs.Name(), errors.New("--repo and --org name two different populations — choose one"))
 	case la.repo != "" && la.policy.path != "":
 		// A declared population is a statement about an organisation's
 		// listing. Over the one repository a caller named, it can only
 		// veto the question that was asked — so it is refused rather
 		// than reinterpreted (the stele#79 shape).
-		return fail("--policy declares a population and --repo already is one — the declaration cannot apply")
+		return nil, usageOf(fs.Name(), errors.New(
+			"--policy declares a population and --repo already is one — the declaration cannot apply",
+		))
 	case la.org != "":
 		la.owner = la.org
 
-		return la, exitOK
+		return la, nil
 	case la.repo == "":
-		return fail("--repo or --org is required")
+		return nil, usageOf(fs.Name(), errors.New("--repo or --org is required"))
 	}
 
 	owner, name, ok := strings.Cut(la.repo, "/")
 	if !ok || owner == "" || name == "" {
-		return fail("--repo must be owner/repo")
+		return nil, usageOf(fs.Name(), errors.New("--repo must be owner/repo"))
 	}
 
 	la.owner, la.name = owner, name
 
-	return la, exitOK
+	return la, nil
 }
 
 // assessOrg measures every repository in the organisation's
@@ -270,17 +253,17 @@ func parseLevelArgs(track string, args []string, stderr io.Writer) (*levelArgs, 
 // amber. What it is NOT is an excuse: a repository that is asked is
 // measured on the platform's own facts, and no declaration can lift
 // its rung or hide a shortfall it did establish.
-func (la *levelArgs) assessOrg(out *latch) *level.Assessment {
-	forge := newForge()
+func (la *levelArgs) assessOrg(ctx context.Context, e *env, out *latch) *level.Assessment {
+	forge := e.newForge()
 
-	pop, err := la.members(forge)
+	pop, err := la.members(ctx, forge)
 	if err != nil {
 		out.logf("level: the organisation's population could not be enumerated: %v", err)
 
 		// Sealed rather than measured: a run that does not know who it
 		// was asking about has measured nobody, and the report says so
 		// with the cause in it rather than only on this log.
-		return level.Unenumerated(la.trackValue(), la.org, err, clock())
+		return level.Unenumerated(la.trackValue(), la.org, err, e.clock())
 	}
 
 	members := make([]*level.Evidence, 0, len(pop.members))
@@ -291,7 +274,7 @@ func (la *levelArgs) assessOrg(out *latch) *level.Assessment {
 		member.repo = la.org + "/" + name
 		member.surfaces = pop.set.Surfaces(name)
 
-		members = append(members, member.gather(forge, out))
+		members = append(members, member.gather(ctx, e, forge, out))
 	}
 
 	out.logf("level: measured %d of %s's repositories", len(members), la.org)
@@ -300,7 +283,7 @@ func (la *levelArgs) assessOrg(out *latch) *level.Assessment {
 		out.logf("level: %s: not looked at — outside the declared enumeration coverage", name)
 	}
 
-	return level.AssessPopulation(la.trackValue(), members, pop.unlooked, clock())
+	return level.AssessPopulation(la.trackValue(), members, pop.unlooked, e.clock())
 }
 
 // enumerated is one run's population: the members to measure, the
@@ -333,7 +316,7 @@ type enumerated struct {
 // them, because it is judged on nothing and must lower nobody's rung
 // — what it does is keep the fold from being published as though it
 // covered the whole population.
-func (la *levelArgs) members(forge gh.Forge) (*enumerated, error) {
+func (la *levelArgs) members(ctx context.Context, forge gh.Forge) (*enumerated, error) {
 	var declared *population.Declaration
 
 	if la.policy.path != "" {
@@ -347,7 +330,7 @@ func (la *levelArgs) members(forge gh.Forge) (*enumerated, error) {
 		declared = doc.Population
 	}
 
-	pop, err := resolvePopulation(context.TODO(), population.Scope{Org: la.org}, forge, declared)
+	pop, err := resolvePopulation(ctx, population.Scope{Org: la.org}, forge, declared)
 	if err != nil {
 		return nil, err
 	}
@@ -374,27 +357,27 @@ func (la *levelArgs) members(forge gh.Forge) (*enumerated, error) {
 // and the judge turns an absence into an unevaluated requirement. A
 // tool that refused to answer because one read failed would be less
 // useful than one that answers with the gap named.
-func (la *levelArgs) assess(out *latch) *level.Assessment {
+func (la *levelArgs) assess(ctx context.Context, e *env, out *latch) *level.Assessment {
 	if la.org != "" {
-		return la.assessOrg(out)
+		return la.assessOrg(ctx, e, out)
 	}
 
-	return level.Assess(la.trackValue(), la.gather(newForge(), out))
+	return level.Assess(la.trackValue(), la.gather(ctx, e, e.newForge(), out))
 }
 
 // gather fetches one repository's evidence for the selected track.
-func (la *levelArgs) gather(forge gh.Forge, out *latch) *level.Evidence {
+func (la *levelArgs) gather(ctx context.Context, e *env, forge gh.Forge, out *latch) *level.Evidence {
 	ev := &level.Evidence{
-		Owner: la.owner, Repo: la.name, Ref: la.ref, Now: clock(),
+		Owner: la.owner, Repo: la.name, Ref: la.ref, Now: e.clock(),
 	}
 
 	switch la.track {
 	case trackSource:
-		la.gatherSource(ev, forge, out)
+		la.gatherSource(ctx, e, ev, forge, out)
 	case trackBuild:
-		la.gatherBuild(ev, forge, out)
+		la.gatherBuild(ctx, e, ev, forge, out)
 	case trackDependency:
-		la.gatherDependency(ev, forge, out)
+		la.gatherDependency(ctx, e, ev, forge, out)
 	}
 
 	return ev
@@ -418,50 +401,52 @@ func (la *levelArgs) trackValue() level.Track {
 // A history that could not be fetched is an absence, not a refusal:
 // the requirements that need no chain are still measured, and the
 // ones that do stay unevaluated with the fetch's own words logged.
-func (la *levelArgs) gatherSource(ev *level.Evidence, forge gh.Forge, out *latch) {
+func (la *levelArgs) gatherSource(ctx context.Context, e *env, ev *level.Evidence, forge gh.Forge, out *latch) {
 	if la.git == nil {
 		out.logf("level: no git reader was bound, so the source history cannot be read")
 
 		return
 	}
 
-	hist, herr := la.history()
+	hist, herr := la.history(ctx)
 	if herr != nil {
 		out.logf("level: %s: history unreadable: %v", la.ref, herr)
 	} else {
 		ev.HistoryFetch = &level.HistoryFetch{FilterIgnored: la.git.IgnoredFilter(la.owner, la.name)}
-		la.gatherRevisions(ev, hist, out)
+		la.gatherRevisions(ctx, ev, hist, out)
 	}
 
-	ev.Live = la.liveRules(forge, out)
+	ev.Live = la.liveRules(ctx, forge, out)
 
-	measurer, code := la.measurer(out)
-	if code != exitOK {
+	measurer, err := la.measurer(ctx, e)
+	if err != nil {
+		out.logf("level: %v", err)
+
 		return
 	}
 
 	if herr != nil {
 		out.logf("level: the source chain could not be measured: %v", herr)
 	} else {
-		la.measureChain(ev, hist, measurer, out)
+		la.measureChain(ctx, ev, hist, measurer, out)
 	}
 
-	la.gatherApprovals(ev, forge, out)
+	la.gatherApprovals(ctx, ev, forge, out)
 }
 
 // history fetches the repository the measured branch is in, once the
 // --ref naming that branch is known to be fully qualified.
-func (la *levelArgs) history() (*gitrepo.Repo, error) {
+func (la *levelArgs) history(ctx context.Context) (*gitrepo.Repo, error) {
 	if err := verify.QualifiedRef(la.ref); err != nil {
 		return nil, err
 	}
 
-	return la.git.Repo(context.TODO(), la.owner, la.name)
+	return la.git.Repo(ctx, la.owner, la.name)
 }
 
 // gatherRevisions reads the measured branch's whole first-parent line.
-func (la *levelArgs) gatherRevisions(ev *level.Evidence, hist *gitrepo.Repo, out *latch) {
-	revs, err := hist.Revisions(context.TODO(), la.ref, time.Time{})
+func (la *levelArgs) gatherRevisions(ctx context.Context, ev *level.Evidence, hist *gitrepo.Repo, out *latch) {
+	revs, err := hist.Revisions(ctx, la.ref, time.Time{})
 	if err != nil {
 		out.logf("level: %s: history unreadable: %v", la.ref, err)
 	}
@@ -473,8 +458,10 @@ func (la *levelArgs) gatherRevisions(ev *level.Evidence, hist *gitrepo.Repo, out
 }
 
 // measureChain measures the branch's source chain from its tip.
-func (la *levelArgs) measureChain(ev *level.Evidence, hist *gitrepo.Repo, measurer verify.Measurer, out *latch) {
-	h, err := hist.Snapshot(context.TODO(), la.ref)
+func (la *levelArgs) measureChain(
+	ctx context.Context, ev *level.Evidence, hist *gitrepo.Repo, measurer verify.Measurer, out *latch,
+) {
+	h, err := hist.Snapshot(ctx, la.ref)
 	if err != nil {
 		out.logf("level: the source chain could not be measured: %v", err)
 
@@ -516,7 +503,7 @@ const maxApprovalReads = 200
 // already settle the judgment: that pair is stronger evidence (a
 // contemporaneous record, corroborated), and reading a whole review
 // history to re-answer a settled question is cost without sight.
-func (la *levelArgs) gatherApprovals(ev *level.Evidence, forge gh.Forge, out *latch) {
+func (la *levelArgs) gatherApprovals(ctx context.Context, ev *level.Evidence, forge gh.Forge, out *latch) {
 	if recordSettlesReview(tipProperties(ev), ev.Live) {
 		return
 	}
@@ -542,7 +529,7 @@ func (la *levelArgs) gatherApprovals(ev *level.Evidence, forge gh.Forge, out *la
 	approvals := make(map[string]int, len(ev.Revisions))
 
 	for _, r := range ev.Revisions {
-		parties, found, err := reader.Approvals(context.TODO(), la.owner, la.name, r.ID)
+		parties, found, err := reader.Approvals(ctx, la.owner, la.name, r.ID)
 		if err != nil {
 			out.logf("level: review history for %.12s unreadable: %v", r.ID, err)
 
@@ -597,7 +584,7 @@ func recordSettlesReview(props []string, live *level.LiveRules) bool {
 // where this answer corroborates the record; nil (an unreadable read)
 // leaves those rungs unevaluated rather than letting a repository's
 // record about itself stand alone.
-func (la *levelArgs) liveRules(forge gh.Forge, out *latch) *level.LiveRules {
+func (la *levelArgs) liveRules(ctx context.Context, forge gh.Forge, out *latch) *level.LiveRules {
 	reader, ok := forge.(gh.RulesReader)
 	if !ok {
 		out.logf("level: this forge cannot serve branch rules, so recorded controls have no corroboration")
@@ -607,7 +594,7 @@ func (la *levelArgs) liveRules(forge gh.Forge, out *latch) *level.LiveRules {
 
 	branch := strings.TrimPrefix(la.ref, "refs/heads/")
 
-	live, err := gh.EnforcedControls(context.TODO(), reader, la.owner, la.name, branch)
+	live, err := gh.EnforcedControls(ctx, reader, la.owner, la.name, branch)
 	if err != nil {
 		out.logf("level: %s: effective rules unreadable, so recorded controls have no corroboration: %v",
 			branch, err)
@@ -628,15 +615,15 @@ func (la *levelArgs) liveRules(forge gh.Forge, out *latch) *level.LiveRules {
 // release that answered never stands in for a stream that could not
 // be read; the detectors ask the coverage question before they count
 // a single artifact.
-func (la *levelArgs) gatherBuild(ev *level.Evidence, forge gh.Forge, out *latch) {
+func (la *levelArgs) gatherBuild(ctx context.Context, e *env, ev *level.Evidence, forge gh.Forge, out *latch) {
 	for _, s := range la.surfaceSet() {
 		surface := level.PublishSurface{Name: s.Name()}
 
 		switch *s.Kind {
 		case population.SurfaceRelease:
-			la.buildOnRelease(ev, &surface, forge, out)
+			la.buildOnRelease(ctx, e, ev, &surface, forge, out)
 		case population.SurfaceContinuousDigest:
-			la.buildOnContinuous(ev, &surface, s, forge, out)
+			la.buildOnContinuous(ctx, e, ev, &surface, s, forge, out)
 		}
 
 		ev.PublishSurfaces = append(ev.PublishSurfaces, surface)
@@ -644,23 +631,24 @@ func (la *levelArgs) gatherBuild(ev *level.Evidence, forge gh.Forge, out *latch)
 
 	// The capability boundary is a question about the certificate's
 	// signing workflow, whichever surface the artifact came from.
-	ev.SignerRunsTenantCode = la.capabilityBoundary(forge)
+	ev.SignerRunsTenantCode = capabilityBoundary(ctx, forge, ev.Subjects)
 }
 
 // buildOnRelease gathers the release surface: the newest release's
 // artifacts and the platform claims behind each one's provenance.
 func (la *levelArgs) buildOnRelease(
-	ev *level.Evidence, surface *level.PublishSurface, forge gh.Forge, out *latch,
+	ctx context.Context, e *env, ev *level.Evidence, surface *level.PublishSurface, forge gh.Forge, out *latch,
 ) {
-	tag, subjects, missing := la.releaseSubjects(forge, out)
+	tag, subjects, missing := la.releaseSubjects(ctx, forge, out)
 	if tag == "" {
 		surface.Missing = append(surface.Missing, missing)
 
 		return
 	}
 
-	measurer, code := la.measurer(out)
-	if code != exitOK {
+	measurer, err := la.measurer(ctx, e)
+	if err != nil {
+		out.logf("level: %v", err)
 		surface.Missing = append(surface.Missing, noTrustMaterial)
 
 		return
@@ -672,7 +660,7 @@ func (la *levelArgs) buildOnRelease(
 	for _, sub := range subjects {
 		s := level.Subject{Name: sub.name}
 
-		bundles, err := forge.Attestations(context.TODO(), la.owner, la.name, sub.digest)
+		bundles, err := forge.Attestations(ctx, la.owner, la.name, sub.digest)
 		if err != nil {
 			// A read error is never evidence about the artifact: the
 			// store was not seen, so the surface is unreached. The
@@ -701,7 +689,7 @@ func (la *levelArgs) buildOnRelease(
 			// the release's own manifest typed it an artifact, and
 			// there is no asset to fetch; so does a file the release
 			// does not list, for the same reason.
-			evidenceDoc, err := la.evidenceDocument(forge, tag, sub.name)
+			evidenceDoc, err := la.evidenceDocument(ctx, forge, tag, sub.name)
 			if err != nil {
 				// Unverified artifact or evidence about the release:
 				// this run cannot say which, and only the first would
@@ -791,8 +779,8 @@ func (la *levelArgs) measureProvenance(
 // bytes: every one of these formats names itself. A read error is
 // returned, never answered: "could not read it" and "it is an
 // artifact" are different facts, and only the second can refute.
-func (la *levelArgs) evidenceDocument(forge gh.Forge, tag, name string) (bool, error) {
-	raw, err := forge.Asset(context.TODO(), la.owner, la.name, tag, name)
+func (la *levelArgs) evidenceDocument(ctx context.Context, forge gh.Forge, tag, name string) (bool, error) {
+	raw, err := forge.Asset(ctx, la.owner, la.name, tag, name)
 	if err != nil {
 		return false, err
 	}
@@ -899,31 +887,70 @@ var buildTypeSchemas = map[string][]string{
 	"https://actions.github.io/buildtypes/workflow/v1": {"workflow", "inputs", "vars"},
 }
 
-// capabilityBoundary answers whether the workflow that held the
-// signing capability executes any caller-controlled step.
+// signingWorkflow is the workflow one certificate says held the signing
+// capability: its identity, and the commit it was read at.
+type signingWorkflow struct{ uri, digest string }
+
+// capabilityBoundary answers, for every workflow the subjects'
+// certificates name, whether it executes any caller-controlled step.
+// Each workflow is read here, once, however many subjects it signed:
+// the judge is handed answers and reads nothing.
+func capabilityBoundary(
+	ctx context.Context, forge gh.Forge, subjects []level.Subject,
+) func(uri, digest string) (bool, error) {
+	type answer struct {
+		tenant bool
+		err    error
+	}
+
+	read := map[signingWorkflow]answer{}
+
+	for i := range subjects {
+		w := signingWorkflow{uri: subjects[i].Cert.BuildSignerURI, digest: subjects[i].Cert.BuildSignerDigest}
+		if _, done := read[w]; done || w.uri == "" || w.digest == "" {
+			continue
+		}
+
+		tenant, err := w.runsTenantCode(ctx, forge)
+		read[w] = answer{tenant: tenant, err: err}
+	}
+
+	return func(uri, digest string) (bool, error) {
+		got, ok := read[signingWorkflow{uri: uri, digest: digest}]
+		if !ok {
+			// The judge asks about the subjects' own certificates and
+			// refuses one that lacks either half before it asks, so
+			// every pair it can name was read above.
+			return false, errors.New("no artifact's certificate names it, so it was never read")
+		}
+
+		return got.tenant, got.err
+	}
+}
+
+// runsTenantCode reads the workflow and reports whether it executes any
+// caller-controlled step.
 //
 // This is Build L3's unforgeability requirement, checked rather than
 // assumed: the certificate names the workflow and the commit, so the
 // workflow's own text at that commit says whether tenant code could
 // reach the signing material.
-func (la *levelArgs) capabilityBoundary(forge gh.Forge) func(uri, digest string) (bool, error) {
-	return func(uri, digest string) (bool, error) {
-		owner, repo, path, ok := splitWorkflowURI(uri)
-		if !ok {
-			return false, fmt.Errorf("the signing identity %q does not name a workflow", uri)
-		}
-
-		content, found, err := forge.FileAt(context.TODO(), owner, repo, path, digest)
-		if err != nil {
-			return false, err
-		}
-
-		if !found {
-			return false, fmt.Errorf("%s carries no %s at %.12s", owner+"/"+repo, path, digest)
-		}
-
-		return runsTenantCode(content), nil
+func (w signingWorkflow) runsTenantCode(ctx context.Context, forge gh.Forge) (bool, error) {
+	owner, repo, path, ok := splitWorkflowURI(w.uri)
+	if !ok {
+		return false, fmt.Errorf("the signing identity %q does not name a workflow", w.uri)
 	}
+
+	content, found, err := forge.FileAt(ctx, owner, repo, path, w.digest)
+	if err != nil {
+		return false, err
+	}
+
+	if !found {
+		return false, fmt.Errorf("%s carries no %s at %.12s", owner+"/"+repo, path, w.digest)
+	}
+
+	return runsTenantCode(content), nil
 }
 
 // splitWorkflowURI breaks a signing identity into the repository and
@@ -1018,15 +1045,15 @@ func runsTenantCode(workflow []byte) bool {
 // a release gather that found nothing may not be quietly answered by
 // a continuous one, because absence read as compliance is the failure
 // mode that costs more than the missing rung.
-func (la *levelArgs) gatherDependency(ev *level.Evidence, forge gh.Forge, out *latch) {
+func (la *levelArgs) gatherDependency(ctx context.Context, e *env, ev *level.Evidence, forge gh.Forge, out *latch) {
 	for _, s := range la.surfaceSet() {
 		surface := level.PublishSurface{Name: s.Name()}
 
 		switch *s.Kind {
 		case population.SurfaceRelease:
-			la.dependencyOnRelease(ev, &surface, forge, out)
+			la.dependencyOnRelease(ctx, e, ev, &surface, forge, out)
 		case population.SurfaceContinuousDigest:
-			la.dependencyOnContinuous(ev, &surface, s, forge, out)
+			la.dependencyOnContinuous(ctx, e, ev, &surface, s, forge, out)
 		}
 
 		ev.PublishSurfaces = append(ev.PublishSurfaces, surface)
@@ -1059,16 +1086,16 @@ func (la *levelArgs) surfaceSet() []population.Surface {
 // enumeration of what that publish emitted, so an inventory missing
 // from it is an inventory the publish did not emit.
 func (la *levelArgs) dependencyOnRelease(
-	ev *level.Evidence, surface *level.PublishSurface, forge gh.Forge, out *latch,
+	ctx context.Context, e *env, ev *level.Evidence, surface *level.PublishSurface, forge gh.Forge, out *latch,
 ) {
-	tag, subjects, missing := la.releaseSubjects(forge, out)
+	tag, subjects, missing := la.releaseSubjects(ctx, forge, out)
 	if tag == "" {
 		surface.Missing = append(surface.Missing, missing)
 
 		return
 	}
 
-	assets, err := forge.ReleaseAssets(context.TODO(), la.owner, la.name, tag)
+	assets, err := forge.ReleaseAssets(ctx, la.owner, la.name, tag)
 	if err != nil {
 		out.logf("level: release %s: assets unreadable: %v", tag, err)
 		surface.Missing = append(surface.Missing,
@@ -1077,7 +1104,7 @@ func (la *levelArgs) dependencyOnRelease(
 		return
 	}
 
-	invs, unread, stoppedAfter := la.inventories(forge, tag, assets, out)
+	invs, unread, stoppedAfter := la.inventories(ctx, forge, tag, assets, out)
 
 	// The draft asks that a producer inventory the dependencies of
 	// every version they RELEASE. A union document covering the whole
@@ -1117,7 +1144,7 @@ func (la *levelArgs) dependencyOnRelease(
 		// typing; only a file can be evidence ABOUT the release, and
 		// only one the release lists can be read to ask.
 		if sub.listed {
-			evidenceDoc, err := la.evidenceDocument(forge, tag, sub.name)
+			evidenceDoc, err := la.evidenceDocument(ctx, forge, tag, sub.name)
 			if err != nil && !covered {
 				// Uninventoried or evidence about the release: this run
 				// cannot say which, and only the first would refute.
@@ -1152,8 +1179,8 @@ func (la *levelArgs) dependencyOnRelease(
 
 	out.logf("level: release %s: %d inventoried, %d not", tag, len(ev.Inventoried), len(ev.Uninventoried))
 
-	la.gatherIngestion(ev, forge, tag, invs, out)
-	la.gatherTriage(ev, forge, tag, assets, invs, out)
+	la.gatherIngestion(ctx, e, ev, forge, tag, invs, out)
+	la.gatherTriage(ctx, e, ev, forge, tag, assets, invs, out)
 	la.gatherSources(ev, invs)
 }
 
@@ -1163,9 +1190,9 @@ func (la *levelArgs) dependencyOnRelease(
 // ingestion policy, and it is a fact about published artifacts rather
 // than a claim about configuration.
 func (la *levelArgs) gatherIngestion(
-	ev *level.Evidence, forge gh.Forge, tag string, invs map[string][]byte, out *latch,
+	ctx context.Context, e *env, ev *level.Evidence, forge gh.Forge, tag string, invs map[string][]byte, out *latch,
 ) {
-	released, err := forge.ReleaseDate(context.TODO(), la.owner, la.name, tag)
+	released, err := forge.ReleaseDate(ctx, la.owner, la.name, tag)
 	if err != nil {
 		out.logf("level: release %s: publication date unreadable, so ingestion intervals are unknown: %v", tag, err)
 
@@ -1190,7 +1217,7 @@ func (la *levelArgs) gatherIngestion(
 			continue
 		}
 
-		when, ok, perr := newPkgTime().Published(context.TODO(), purl)
+		when, ok, perr := e.newPkgTime().Published(ctx, purl)
 		if perr != nil || !ok {
 			unresolved++
 
@@ -1212,11 +1239,12 @@ func (la *levelArgs) gatherIngestion(
 // TRIAGED, not that a release be free of them, so a decided finding is
 // the requirement met.
 func (la *levelArgs) gatherTriage(
+	ctx context.Context, e *env,
 	ev *level.Evidence, forge gh.Forge, tag string, assets []string, invs map[string][]byte, out *latch,
 ) {
-	decisions := publishedDecisions(la, forge, tag, assets, out)
+	decisions := publishedDecisions(ctx, la, forge, tag, assets, out)
 
-	scanAndJoin(ev, invs, decisions, "release "+tag, out)
+	scanAndJoin(ctx, e, ev, invs, decisions, "release "+tag, out)
 }
 
 // scanAndJoin scans one surface's inventories and joins their findings
@@ -1229,13 +1257,14 @@ func (la *levelArgs) gatherTriage(
 // decided finding, and the rung would quietly mean something different
 // depending on where a repository publishes.
 func scanAndJoin(
+	ctx context.Context, e *env,
 	ev *level.Evidence, invs map[string][]byte, decisions *vexjoin.Decisions, where string, out *latch,
 ) {
-	scanner := newScanner()
+	scanner := e.newScanner()
 	scanned := false
 
 	for name, raw := range invs {
-		report, err := scanner.Scan(context.TODO(), raw)
+		report, err := scanner.Scan(ctx, raw)
 		if err != nil {
 			out.logf("level: inventory %s could not be scanned: %v", name, err)
 
@@ -1320,11 +1349,13 @@ func joinFindings(report []byte, decisions *vexjoin.Decisions) (int, int) {
 // whichever product the statement names. A statement that cannot join
 // is logged by name and the read carries on: a stranger's document may
 // speak about things this join does not scan.
-func publishedDecisions(la *levelArgs, forge gh.Forge, tag string, assets []string, out *latch) *vexjoin.Decisions {
+func publishedDecisions(
+	ctx context.Context, la *levelArgs, forge gh.Forge, tag string, assets []string, out *latch,
+) *vexjoin.Decisions {
 	decisions := &vexjoin.Decisions{}
 
 	for _, name := range assets {
-		raw, err := forge.Asset(context.TODO(), la.owner, la.name, tag, name)
+		raw, err := forge.Asset(ctx, la.owner, la.name, tag, name)
 		if err != nil || !bytes.Contains(raw, []byte("openvex.dev/ns")) {
 			continue
 		}
@@ -1613,7 +1644,7 @@ const (
 //
 //nolint:gocritic // unnamedResult: inventories found, assets unread, then where the bound stopped the search
 func (la *levelArgs) inventories(
-	forge gh.Forge, tag string, assets []string, out *latch,
+	ctx context.Context, forge gh.Forge, tag string, assets []string, out *latch,
 ) (map[string][]byte, map[string]error, int) {
 	hinted, rest := splitByInventoryHint(assets)
 	found := map[string][]byte{}
@@ -1629,7 +1660,7 @@ func (la *levelArgs) inventories(
 
 		probes++
 
-		raw, err := forge.Asset(context.TODO(), la.owner, la.name, tag, name)
+		raw, err := forge.Asset(ctx, la.owner, la.name, tag, name)
 		if err != nil {
 			unread[name] = err
 
@@ -1741,11 +1772,13 @@ type releaseSubject struct {
 // published with nothing naming its artifacts.
 //
 //nolint:gocritic // unnamedResult: tag, subjects, then the absence to report
-func (la *levelArgs) releaseSubjects(forge gh.Forge, out *latch) (string, []releaseSubject, string) {
+func (la *levelArgs) releaseSubjects(
+	ctx context.Context, forge gh.Forge, out *latch,
+) (string, []releaseSubject, string) {
 	tag := la.tag
 
 	if tag == "" {
-		tags, err := forge.ReleaseTags(context.TODO(), la.owner, la.name)
+		tags, err := forge.ReleaseTags(ctx, la.owner, la.name)
 		if err != nil {
 			out.logf("level: releases unreadable: %v", err)
 
@@ -1761,14 +1794,14 @@ func (la *levelArgs) releaseSubjects(forge gh.Forge, out *latch) (string, []rele
 		return "", nil, "this repository has published no release this tool can order"
 	}
 
-	assets, err := forge.ReleaseAssets(context.TODO(), la.owner, la.name, tag)
+	assets, err := forge.ReleaseAssets(ctx, la.owner, la.name, tag)
 	if err != nil {
 		out.logf("level: release %s: assets unreadable: %v", tag, err)
 
 		return "", nil, fmt.Sprintf("release %s was found and its assets could not be listed: %v", tag, err)
 	}
 
-	files := la.findManifest(forge, tag, assets, out)
+	files := la.findManifest(ctx, forge, tag, assets, out)
 	subjects := make([]releaseSubject, 0, len(files))
 
 	for _, name := range slices.Sorted(maps.Keys(files)) {
@@ -1777,7 +1810,7 @@ func (la *levelArgs) releaseSubjects(forge gh.Forge, out *latch) (string, []rele
 		})
 	}
 
-	subjects = append(subjects, la.registrySubjects(forge, tag, assets, out)...)
+	subjects = append(subjects, la.registrySubjects(ctx, forge, tag, assets, out)...)
 
 	if len(subjects) == 0 {
 		out.logf("level: release %s: no asset lists artifact digests, so its artifacts cannot be located", tag)
@@ -1809,9 +1842,9 @@ func (la *levelArgs) releaseSubjects(forge gh.Forge, out *latch) (string, []rele
 // says plainly that registry subjects, if any, are not counted
 // (stele#373).
 func (la *levelArgs) registrySubjects(
-	forge gh.Forge, tag string, assets []string, out *latch,
+	ctx context.Context, forge gh.Forge, tag string, assets []string, out *latch,
 ) []releaseSubject {
-	doc, stoppedAfter := la.findEvidenceManifest(forge, tag, assets)
+	doc, stoppedAfter := la.findEvidenceManifest(ctx, forge, tag, assets)
 	if stoppedAfter > 0 {
 		out.logf("level: release %s: stopped looking for an evidence manifest after %d of %d asset(s);"+
 			" registry subjects, if the release names any, are not counted", tag, stoppedAfter, len(assets))
@@ -1852,7 +1885,7 @@ func (la *levelArgs) registrySubjects(
 //
 //nolint:gocritic // unnamedResult: the manifest, then where the bound stopped the search
 func (la *levelArgs) findEvidenceManifest(
-	forge gh.Forge, tag string, assets []string,
+	ctx context.Context, forge gh.Forge, tag string, assets []string,
 ) (*evidence.Manifest, int) {
 	var hinted, rest []string
 
@@ -1875,7 +1908,7 @@ func (la *levelArgs) findEvidenceManifest(
 
 		probes++
 
-		raw, err := forge.Asset(context.TODO(), la.owner, la.name, tag, a)
+		raw, err := forge.Asset(ctx, la.owner, la.name, tag, a)
 		if err != nil {
 			continue
 		}
@@ -1892,7 +1925,7 @@ func (la *levelArgs) findEvidenceManifest(
 // asset whose lines parse as sha256sum records. Names are conventions
 // and a universal tool cannot require one.
 func (la *levelArgs) findManifest(
-	forge gh.Forge, tag string, assets []string, out *latch,
+	ctx context.Context, forge gh.Forge, tag string, assets []string, out *latch,
 ) map[string]string {
 	probes := 0
 
@@ -1905,7 +1938,7 @@ func (la *levelArgs) findManifest(
 
 		probes++
 
-		raw, err := forge.Asset(context.TODO(), la.owner, la.name, tag, a)
+		raw, err := forge.Asset(ctx, la.owner, la.name, tag, a)
 		if err != nil {
 			continue
 		}
@@ -1966,30 +1999,22 @@ func newestRelease(tags []string) string {
 // measurer builds the cryptographic boundary. No flag is required: a
 // root resolves through TUF from the anchor pinned in this binary.
 //
-// verifier could name a gating one
-//
-//nolint:ireturn // the boundary IS an interface — a caller able to name a concrete
-func (la *levelArgs) measurer(out *latch) (m verify.Measurer, code int) { //nolint:nonamedreturns // named for the doc
-	rootJSON, err := la.root.resolve(context.TODO(), resolveTrustedRoot)
+//nolint:ireturn // the boundary IS an interface — a caller able to name a concrete verifier could name a gating one
+func (la *levelArgs) measurer(ctx context.Context, e *env) (verify.Measurer, error) {
+	rootJSON, err := la.root.resolve(ctx, e.resolveTrustedRoot)
 	if err != nil {
-		out.logf("level: no trust material could be resolved: %v", err)
-
-		return nil, exitIO
+		return nil, fmt.Errorf("no trust material could be resolved: %w", err)
 	}
 
-	bv, err := newBundleVerifier(rootJSON)
+	bv, err := e.newBundleVerifier(rootJSON)
 	if err != nil {
-		out.logf("level: the verifier could not be built: %v", err)
-
-		return nil, exitIO
+		return nil, fmt.Errorf("the verifier could not be built: %w", err)
 	}
 
 	m, ok := bv.(verify.Measurer)
 	if !ok {
-		out.logf("level: this verifier cannot measure without an identity")
-
-		return nil, exitIO
+		return nil, errors.New("this verifier cannot measure without an identity")
 	}
 
-	return m, exitOK
+	return m, nil
 }

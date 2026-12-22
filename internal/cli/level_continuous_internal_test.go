@@ -25,6 +25,7 @@ import (
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/level"
+	"github.com/monumental-archive/stele/internal/oci"
 	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/trust"
@@ -154,21 +155,20 @@ func (streamScanner) Scan(context.Context, []byte) ([]byte, error) {
 		`"vulnerabilities":[{"id":"GHSA-loom"}]}]}]}`), nil
 }
 
-// swapStreamSeams points the continuous leg at a scripted registry,
-// store and verifier.
-func swapStreamSeams(t *testing.T, forge gh.Forge, reader scriptedOCI, proven map[string]*trust.Verified) {
+// streamEnv is levelEnv with the continuous leg pointed at a scripted
+// registry, store and verifier.
+func streamEnv(t *testing.T, forge gh.Forge, reader scriptedOCI, proven map[string]*trust.Verified) *env {
 	t.Helper()
 
-	swapLevelSeams(t, forge, nil)
-	swapOCI(t, reader)
+	e := levelEnv(t, forge, nil)
 
-	origScan, origVerifier := newScanner, newBundleVerifier
-	newScanner = func() osv.Scanner { return streamScanner{} }
-	newBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
+	e.newOCIReader = func() oci.Reader { return reader }
+	e.newScanner = func() osv.Scanner { return streamScanner{} }
+	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
 		return scriptedMeasurer{proven: proven}, nil
 	}
 
-	t.Cleanup(func() { newScanner, newBundleVerifier = origScan, origVerifier })
+	return e
 }
 
 // TestContinuousSurfaceAbsences walks every way a stream's evidence
@@ -329,13 +329,13 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			forge := &storeForgeStream{bundles: tc.bundles, attErr: tc.attErr}
-			swapStreamSeams(t, forge, tc.reader, tc.proven)
+			e := streamEnv(t, forge, tc.reader, tc.proven)
 
 			ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 			surface := level.PublishSurface{Name: streamSurface().Name()}
 			la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
 
-			la.dependencyOnContinuous(ev, &surface, streamSurface(), forge, &latch{w: &bytes.Buffer{}})
+			la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, &latch{w: &bytes.Buffer{}})
 
 			account := strings.Join(surface.Missing, " | ")
 
@@ -376,7 +376,7 @@ func TestContinuousSurfaceYieldsALevel(t *testing.T) {
 		bare(armDigest):   {invBundle},
 	}}
 
-	swapStreamSeams(t,
+	e := streamEnv(t,
 		forge,
 		scriptedOCI{resolved: indexDigest, index: twoArchIndex},
 		map[string]*trust.Verified{"inventory": invVerified, "decision": vexVerified},
@@ -388,7 +388,7 @@ func TestContinuousSurfaceYieldsALevel(t *testing.T) {
 		surfaces: []population.Surface{streamSurface()},
 	}
 
-	la.gatherDependency(ev, forge, &latch{w: &bytes.Buffer{}})
+	la.gatherDependency(t.Context(), e, ev, forge, &latch{w: &bytes.Buffer{}})
 
 	switch {
 	case len(ev.Inventoried) != 2:
@@ -425,7 +425,7 @@ func TestContinuousInventoryCoveringNothing(t *testing.T) {
 		bare(armDigest): {empty},
 	}}
 
-	swapStreamSeams(t, forge,
+	e := streamEnv(t, forge,
 		scriptedOCI{resolved: indexDigest, index: twoArchIndex},
 		map[string]*trust.Verified{"empty-inventory": emptyVerified})
 
@@ -433,7 +433,7 @@ func TestContinuousInventoryCoveringNothing(t *testing.T) {
 	surface := level.PublishSurface{}
 	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
 
-	la.dependencyOnContinuous(ev, &surface, streamSurface(), forge, &latch{w: &bytes.Buffer{}})
+	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, &latch{w: &bytes.Buffer{}})
 
 	if len(ev.Uninventoried) != 2 || len(ev.Inventoried) != 0 {
 		t.Fatalf("inventoried = %v, uninventoried = %v — an inventory naming nothing covers nothing",
@@ -452,7 +452,7 @@ func TestContinuousSingleManifest(t *testing.T) {
 		bare(indexDigest): {invBundle},
 	}}
 
-	swapStreamSeams(t, forge,
+	e := streamEnv(t, forge,
 		scriptedOCI{resolved: indexDigest, index: `{"mediaType":"application/vnd.oci.image.manifest.v1+json"}`},
 		map[string]*trust.Verified{"inventory": invVerified})
 
@@ -460,7 +460,7 @@ func TestContinuousSingleManifest(t *testing.T) {
 	surface := level.PublishSurface{}
 	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
 
-	la.dependencyOnContinuous(ev, &surface, streamSurface(), forge, &latch{w: &bytes.Buffer{}})
+	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, &latch{w: &bytes.Buffer{}})
 
 	if len(ev.Inventoried) != 1 || ev.Inventoried[0] != streamRegistry+"@"+indexDigest {
 		t.Fatalf("inventoried = %v, want the one artifact the tag names", ev.Inventoried)
@@ -472,7 +472,7 @@ func TestContinuousSingleManifest(t *testing.T) {
 // hand-built surface — and it must still report rather than panic.
 func TestContinuousUnusableSigner(t *testing.T) {
 	forge := &storeForgeStream{}
-	swapStreamSeams(t, forge, scriptedOCI{resolved: indexDigest, index: twoArchIndex}, nil)
+	e := streamEnv(t, forge, scriptedOCI{resolved: indexDigest, index: twoArchIndex}, nil)
 
 	s := streamSurface()
 	broken := "^https://forge(.example"
@@ -482,7 +482,7 @@ func TestContinuousUnusableSigner(t *testing.T) {
 	surface := level.PublishSurface{}
 	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
 
-	la.dependencyOnContinuous(ev, &surface, s, forge, &latch{w: &bytes.Buffer{}})
+	la.dependencyOnContinuous(t.Context(), e, ev, &surface, s, forge, &latch{w: &bytes.Buffer{}})
 
 	if len(surface.Missing) != 1 || !strings.Contains(surface.Missing[0], "does not compile") {
 		t.Fatalf("missing = %v, want the unusable pattern reported", surface.Missing)
@@ -494,18 +494,15 @@ func TestContinuousUnusableSigner(t *testing.T) {
 // nothing rather than found nothing.
 func TestContinuousWithoutTrustMaterial(t *testing.T) {
 	forge := &storeForgeStream{}
-	swapStreamSeams(t, forge, scriptedOCI{resolved: indexDigest, index: twoArchIndex}, nil)
+	e := streamEnv(t, forge, scriptedOCI{resolved: indexDigest, index: twoArchIndex}, nil)
 
-	orig := resolveTrustedRoot
-	resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return nil, errors.New("no root") }
-
-	t.Cleanup(func() { resolveTrustedRoot = orig })
+	e.withoutTrust()
 
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	surface := level.PublishSurface{}
 	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
 
-	la.dependencyOnContinuous(ev, &surface, streamSurface(), forge, &latch{w: &bytes.Buffer{}})
+	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, &latch{w: &bytes.Buffer{}})
 
 	if len(surface.Missing) != 1 || !strings.Contains(surface.Missing[0], "no trust material") {
 		t.Fatalf("missing = %v, want the run to say it could prove nothing", surface.Missing)
@@ -556,7 +553,7 @@ func TestSurfaceSetShapes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			forge := &storeForgeStream{}
-			swapStreamSeams(t, forge, scriptedOCI{}, nil)
+			e := streamEnv(t, forge, scriptedOCI{}, nil)
 
 			ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 			la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
@@ -565,7 +562,7 @@ func TestSurfaceSetShapes(t *testing.T) {
 				la.surfaces = tc.surfaces
 			}
 
-			la.gatherDependency(ev, forge, &latch{w: &bytes.Buffer{}})
+			la.gatherDependency(t.Context(), e, ev, forge, &latch{w: &bytes.Buffer{}})
 
 			if got := len(ev.PublishSurfaces); got != len(tc.want) {
 				t.Fatalf("%d surface(s) looked at, want %d: %+v", got, len(tc.want), ev.PublishSurfaces)
@@ -602,7 +599,7 @@ func TestNoFallbackBetweenSurfaces(t *testing.T) {
 		bare(armDigest):   {invBundle},
 	}}
 
-	swapStreamSeams(t, forge,
+	e := streamEnv(t, forge,
 		scriptedOCI{resolved: indexDigest, index: twoArchIndex},
 		map[string]*trust.Verified{"inventory": invVerified, "decision": vexVerified})
 
@@ -613,7 +610,7 @@ func TestNoFallbackBetweenSurfaces(t *testing.T) {
 		surfaces: []population.Surface{{Kind: &kind}, streamSurface()},
 	}
 
-	la.gatherDependency(ev, forge, &latch{w: &bytes.Buffer{}})
+	la.gatherDependency(t.Context(), e, ev, forge, &latch{w: &bytes.Buffer{}})
 
 	if len(ev.PublishSurfaces) != 2 {
 		t.Fatalf("%d surface(s) looked at, want both", len(ev.PublishSurfaces))
@@ -666,7 +663,7 @@ func TestStrangerDeclaresItsOwnSurface(t *testing.T) {
 		bare(armDigest):   {invBundle},
 	}}
 
-	swapStreamSeams(t, forge,
+	e := streamEnv(t, forge,
 		scriptedOCI{resolved: indexDigest, index: twoArchIndex},
 		map[string]*trust.Verified{"inventory": invVerified, "decision": vexVerified})
 
@@ -681,7 +678,7 @@ func TestStrangerDeclaresItsOwnSurface(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if code := Run([]string{
+	if code := runIn(t, e, []string{
 		"level", "--repo", "atelier/loom", "--policy", path, "--out-dir", outDir,
 	}, &stdout, &stderr); code != exitOK {
 		t.Fatalf("the stranger's board exited %d:\n%s\n%s", code, stdout.String(), stderr.String())
@@ -773,11 +770,11 @@ func TestContinuousPublishWithoutDecisionDocument(t *testing.T) {
 				bare(armDigest): {invBundle},
 			}}
 
-			swapStreamSeams(t, forge,
+			e := streamEnv(t, forge,
 				scriptedOCI{resolved: indexDigest, index: twoArchIndex},
 				map[string]*trust.Verified{"inventory": invVerified})
 
-			newScanner = func() osv.Scanner { return tc.scanner }
+			e.newScanner = func() osv.Scanner { return tc.scanner }
 
 			ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 			la := &levelArgs{
@@ -785,7 +782,7 @@ func TestContinuousPublishWithoutDecisionDocument(t *testing.T) {
 				surfaces: []population.Surface{streamSurface()},
 			}
 
-			la.gatherDependency(ev, forge, &latch{w: &bytes.Buffer{}})
+			la.gatherDependency(t.Context(), e, ev, forge, &latch{w: &bytes.Buffer{}})
 
 			if len(ev.PublishSurfaces) != 1 || !ev.PublishSurfaces[0].Reached() {
 				t.Errorf("the stream was not reached: %v", ev.PublishSurfaces)

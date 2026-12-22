@@ -32,8 +32,9 @@ func newTestEnv(t *testing.T) *env {
 	e.newStore = newStore
 	e.newForge = newForge
 	e.newAttestor = newAttestor
-	e.newScanner = newScanner
 	e.newGitSession = newGitSession
+	e.newOCIReader = newOCIReader
+	e.newScanner = newScanner
 	e.openSourceGit = func(_ context.Context, dir, notesRef string) (sourceGit, error) {
 		return openSourceGit(dir, notesRef)
 	}

@@ -36,9 +36,9 @@ func TestSeamsDefaultToProduction(t *testing.T) {
 		t.Errorf("newScanner = %T, want the osv-scanner binary", e.newScanner())
 	}
 
-	resolver, ok := newPkgTime().(*pkgtime.Client)
+	resolver, ok := newEnv(io.Discard, io.Discard).newPkgTime().(*pkgtime.Client)
 	if !ok {
-		t.Fatalf("newPkgTime = %T, want the registry client", newPkgTime())
+		t.Fatal("newPkgTime is not the registry client")
 	}
 
 	// The registry the package doc rests its trust argument on: the

@@ -386,13 +386,18 @@ func TestACommandOfTheOldForm(t *testing.T) {
 }
 
 // flagCommands is every command that parses flags, of the verbs handed
-// an env: the verb and the name under it.
+// an env: the verb and the name under it, or the verb alone where it
+// takes flags itself.
 func flagCommands() [][]string {
 	var out [][]string
 
-	for _, verb := range []*command{verifyCommand(), deriveCommand()} {
+	for _, verb := range []*command{verifyCommand(), deriveCommand(), levelCommand()} {
 		for _, name := range verb.names() {
 			out = append(out, []string{verb.name, name})
+		}
+
+		if verb.flags != nil {
+			out = append(out, []string{verb.name})
 		}
 	}
 

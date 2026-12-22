@@ -137,7 +137,7 @@ func TestImageOnlyReleaseIsMeasured(t *testing.T) {
 			want:  `"dependency/inventory","value":"HELD: a published inventory covers all 1 published artifact(s)"`,
 		},
 	} {
-		swapStreamSeams(t, &storeForgeStream{
+		e := streamEnv(t, &storeForgeStream{
 			tags: []string{"v0.2.3", "v0.2.4"}, assets: iiifAssets(files), files: files,
 			released: time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC),
 			bundles:  map[string][]jsonx.Raw{iiifImageDigest: {bundle}},
@@ -147,7 +147,7 @@ func TestImageOnlyReleaseIsMeasured(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		Run([]string{"level", tt.track, "--repo", "monumental-archive/iiif-server", "--json"}, &stdout, &stderr)
+		runIn(t, e, []string{"level", tt.track, "--repo", "monumental-archive/iiif-server", "--json"}, &stdout, &stderr)
 
 		if !strings.Contains(stderr.String(), tt.log) {
 			t.Errorf("%s: the walk did not log %q:\n%s", tt.track, tt.log, stderr.String())
@@ -166,11 +166,11 @@ func TestImageOnlyReleaseIsMeasured(t *testing.T) {
 func TestRealManifestNamesTheImage(t *testing.T) {
 	files := iiifRelease(t)
 
-	swapLevelSeams(t, &levelForge{tags: []string{"v0.2.4"}, assets: iiifAssets(files), files: files}, nil)
+	e := levelEnv(t, &levelForge{tags: []string{"v0.2.4"}, assets: iiifAssets(files), files: files}, nil)
 
 	var stdout, stderr bytes.Buffer
 
-	Run([]string{"level", "build", "--repo", "monumental-archive/iiif-server", "--json"}, &stdout, &stderr)
+	runIn(t, e, []string{"level", "build", "--repo", "monumental-archive/iiif-server", "--json"}, &stdout, &stderr)
 
 	want := "1 of 1 published artifact(s) carry no provenance identifying them: [" + iiifImage + "]"
 	if !strings.Contains(stdout.String(), want) {
@@ -304,11 +304,11 @@ func TestRegistrySubjectGuards(t *testing.T) {
 				" artifact digests, so its artifacts cannot be located",
 		},
 	} {
-		swapLevelSeams(t, &levelForge{tags: []string{"v1.0.0"}, assets: tt.assets, files: tt.files}, nil)
+		e := levelEnv(t, &levelForge{tags: []string{"v1.0.0"}, assets: tt.assets, files: tt.files}, nil)
 
 		var stdout, stderr bytes.Buffer
 
-		Run([]string{"level", "build", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
+		runIn(t, e, []string{"level", "build", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
 
 		for _, want := range tt.logs {
 			if !strings.Contains(stderr.String(), want) {

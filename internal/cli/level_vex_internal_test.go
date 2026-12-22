@@ -72,7 +72,7 @@ func TestPublishedDecisionsRoundTripTheWriter(t *testing.T) {
 
 	var log bytes.Buffer
 
-	decisions := publishedDecisions(&levelArgs{owner: "acme", name: "widget"}, forge, "v1.0.0",
+	decisions := publishedDecisions(t.Context(), &levelArgs{owner: "acme", name: "widget"}, forge, "v1.0.0",
 		[]string{"widget.vex.openvex.json"}, &latch{w: &log})
 
 	if log.Len() != 0 {
@@ -116,7 +116,7 @@ func TestPublishedDecisionsLogsWhatCannotJoin(t *testing.T) {
 
 	var log bytes.Buffer
 
-	decisions := publishedDecisions(&levelArgs{owner: "acme", name: "widget"}, forge, "v1.0.0",
+	decisions := publishedDecisions(t.Context(), &levelArgs{owner: "acme", name: "widget"}, forge, "v1.0.0",
 		[]string{"a-broken.openvex.json", "notes.txt", "b-mixed.openvex.json", "missing.openvex.json"},
 		&latch{w: &log})
 

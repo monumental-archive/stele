@@ -144,17 +144,10 @@ func TestRefusalAndSynopsisShareOneOrder(t *testing.T) {
 }
 
 // TestRunWalk holds every branch of the walk to its exit code and its
-// exact words, and with them the one refusal past the walk that lists
-// a verb's subs: the board form's.
+// exact words, and with them the two refusals past the walk that show
+// which code a flag reached: the board form's.
 func TestRunWalk(t *testing.T) {
 	t.Parallel()
-
-	// The board form takes its arguments as they stand, so what Run
-	// answers is what the form itself answers.
-	var board bytes.Buffer
-	if code := levelBoard([]string{"--bogus"}, io.Discard, &board); code != exitUsage {
-		t.Fatalf("levelBoard = %d, want %d", code, exitUsage)
-	}
 
 	for _, tt := range []struct {
 		name   string
@@ -216,7 +209,8 @@ func TestRunWalk(t *testing.T) {
 		},
 		{
 			name: "a flag where a sub would be, on a verb with that form",
-			args: []string{"level", "--bogus"}, want: exitUsage, stderr: board.String(),
+			args: []string{"level", "--bogus"}, want: exitUsage,
+			stderr: "stele level: flag provided but not defined: -bogus\n",
 		},
 		{
 			name: "the board form with no track and nowhere to put the answer",
