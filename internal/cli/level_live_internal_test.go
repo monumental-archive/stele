@@ -65,7 +65,7 @@ func TestLiveRulesDegradedReads(t *testing.T) {
 
 	t.Run("a forge that cannot serve rules", func(t *testing.T) {
 		out := &latch{w: &strings.Builder{}}
-		if got := la.liveRules(&levelForge{}, out); got != nil {
+		if got := la.liveRules(t.Context(), &levelForge{}, out); got != nil {
 			t.Errorf("liveRules = %+v, want nil from a forge with no rules surface", got)
 		}
 	})
@@ -74,7 +74,7 @@ func TestLiveRulesDegradedReads(t *testing.T) {
 		out := &latch{w: &strings.Builder{}}
 		f := &rulesForge{rulesErr: errors.New("HTTP 403")}
 
-		if got := la.liveRules(f, out); got != nil {
+		if got := la.liveRules(t.Context(), f, out); got != nil {
 			t.Errorf("liveRules = %+v, want nil from an unreadable read", got)
 		}
 	})
@@ -84,7 +84,7 @@ func TestLiveRulesDegradedReads(t *testing.T) {
 		f := &rulesForge{rules: []byte(`[{"type": "non_fast_forward"},
 			{"type": "pull_request", "parameters": {"required_approving_review_count": 1}}]`)}
 
-		got := la.liveRules(f, out)
+		got := la.liveRules(t.Context(), f, out)
 		if got == nil || !got.Restrictive || !got.ForcePushBlocked || got.RequiredApprovals != 1 {
 			t.Errorf("liveRules = %+v, want the forge's facts", got)
 		}
@@ -110,7 +110,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 		out := &latch{w: &strings.Builder{}}
 		ev := &level.Evidence{Revisions: revs(1)}
 
-		la.gatherApprovals(ev, &levelForge{}, out)
+		la.gatherApprovals(t.Context(), ev, &levelForge{}, out)
 
 		if ev.Approvals != nil {
 			t.Errorf("Approvals = %v, want nil", ev.Approvals)
@@ -121,7 +121,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 		out := &latch{w: &strings.Builder{}}
 		ev := &level.Evidence{}
 
-		la.gatherApprovals(ev, &approvalsForge{}, out)
+		la.gatherApprovals(t.Context(), ev, &approvalsForge{}, out)
 
 		if ev.Approvals != nil {
 			t.Errorf("Approvals = %v, want nil", ev.Approvals)
@@ -134,7 +134,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 		out := &latch{w: &buf}
 		ev := &level.Evidence{Revisions: revs(maxApprovalReads + 1)}
 
-		la.gatherApprovals(ev, &approvalsForge{}, out)
+		la.gatherApprovals(t.Context(), ev, &approvalsForge{}, out)
 
 		if ev.Approvals != nil {
 			t.Errorf("Approvals = %v, want nil past the bound", ev.Approvals)
@@ -149,7 +149,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 		out := &latch{w: &strings.Builder{}}
 		ev := &level.Evidence{Revisions: revs(2)}
 
-		la.gatherApprovals(ev, &approvalsForge{partyErr: errors.New("HTTP 500")}, out)
+		la.gatherApprovals(t.Context(), ev, &approvalsForge{partyErr: errors.New("HTTP 500")}, out)
 
 		if len(ev.Approvals) != 0 {
 			t.Errorf("Approvals = %v, want empty when every read failed", ev.Approvals)
@@ -164,7 +164,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 			missing: map[string]bool{fmt.Sprintf("%040d", 1): true},
 		}
 
-		la.gatherApprovals(ev, f, out)
+		la.gatherApprovals(t.Context(), ev, f, out)
 
 		if got := ev.Approvals[fmt.Sprintf("%040d", 0)]; got != 2 {
 			t.Errorf("parties = %d, want 2", got)
@@ -230,7 +230,7 @@ func TestInventoriesFoundByContent(t *testing.T) {
 			files:  map[string][]byte{"deps.json": []byte(`{"spdxVersion":"SPDX-2.3","packages":[]}`)},
 		}
 
-		got, _, _ := la.inventories(f, "v1.0.0", f.assets, out)
+		got, _, _ := la.inventories(t.Context(), f, "v1.0.0", f.assets, out)
 		if _, ok := got["deps.json"]; !ok {
 			t.Errorf("inventories = %v, want deps.json found by content", got)
 		}
@@ -252,7 +252,7 @@ func TestInventoriesFoundByContent(t *testing.T) {
 
 		f := &levelForge{assets: assets, files: files}
 
-		if got, _, _ := la.inventories(f, "v1.0.0", assets, out); len(got) != 0 {
+		if got, _, _ := la.inventories(t.Context(), f, "v1.0.0", assets, out); len(got) != 0 {
 			t.Errorf("inventories = %v, want none", got)
 		}
 
