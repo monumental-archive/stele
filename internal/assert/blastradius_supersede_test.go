@@ -422,6 +422,7 @@ func TestBlastRadiusVEXKeys(t *testing.T) {
 			"blastRadius.vexId declares neither a release nor a stream template",
 		},
 		{"an empty release template", `"vexId": {"release": ""}`, "blastRadius.vexId.release is empty"},
+		{"an empty stream template", `"vexId": {"stream": ""}`, "blastRadius.vexId.stream is empty"},
 		{
 			"a release template naming a run", `"vexId": {"release": "x-{run}"}`,
 			"blastRadius.vexId.release carries placeholder {run} — it admits only {owner} {repo} {version}",

@@ -136,6 +136,17 @@ func TestPublishedPolicyRefusals(t *testing.T) {
 			reg(`{"extension": ".crate", "url": "https://x.example/{name}/{file}"}`),
 			"published.registries[0].url uses {name}, which needs a coordinate",
 		},
+		// Two faults: the one the template states first is named.
+		{
+			"a coordinate placeholder before an unknown one",
+			reg(`{"extension": ".crate", "url": "https://x.example/{version}/{name}/{owner}"}`),
+			"published.registries[0].url uses {version}, which needs a coordinate",
+		},
+		{
+			"an unknown placeholder before a coordinate one",
+			reg(`{"extension": ".crate", "url": "https://x.example/{file}/{owner}/{name}"}`),
+			"published.registries[0].url carries placeholder {owner} — the vocabulary is",
+		},
 		{
 			"a template that is no URL around its placeholders",
 			reg(`{"extension": ".crate", "url": "https:///{file}"}`),
@@ -214,7 +225,8 @@ func TestPublishedLocateRefusals(t *testing.T) {
 	t.Parallel()
 
 	pol := loadPublished(t, `{"registries": [`+crates+`, `+npm+`,
-	  {"extension": ".bin", "coordinate": "declared", "url": "https://files.example/{name}/{file}"}]}`)
+	  {"extension": ".bin", "coordinate": "declared", "url": "https://files.example/{name}/{file}"},
+	  {"extension": ".whl", "coordinate": "declared", "url": "https://files.example/{version}/{name}/{file}"}]}`)
 
 	tests := []struct {
 		name, file string
@@ -260,6 +272,12 @@ func TestPublishedLocateRefusals(t *testing.T) {
 			file:     "acme-w.tgz",
 			packages: map[string]assert.Package{".tgz": {Name: "w", Version: ".."}},
 			want:     `acme-w.tgz: {version} ".." cannot stand in a URL path`,
+		},
+		{
+			name:     "a name and a version that both walk the path, named in the template's order",
+			file:     "w.whl",
+			packages: map[string]assert.Package{".whl": {Name: "..", Version: "."}},
+			want:     `w.whl: {version} "." cannot stand in a URL path`,
 		},
 	}
 

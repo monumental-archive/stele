@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/placeholder/placeholdertest"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -38,7 +39,9 @@ func publishOf(stubPath, stubUses, selfStubPath string) *assert.PublishPolicy {
 func strangerRoots(t *testing.T, f *fakeForge) assert.PinRoots {
 	t.Helper()
 
-	roots, err := assert.NewPinRoots(f, "other/machinery/flows/verify.yml", "acme/signer/.github/workflows/sign.yml")
+	roots, err := assert.NewPinRoots(f,
+		placeholdertest.Repository(t, "other/machinery/flows/verify.yml"),
+		placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,8 +215,9 @@ func TestResolvePinsOwnMachinery(t *testing.T) {
 	resolve := func(t *testing.T, f *fakeForge, selfStub string) (verify.Pins, error) {
 		t.Helper()
 
-		roots, err := assert.NewPinRoots(f, "acme/canon/.github/workflows/verify-release.yml",
-			"acme/signer/.github/workflows/sign.yml")
+		roots, err := assert.NewPinRoots(f,
+			placeholdertest.Repository(t, "acme/canon/.github/workflows/verify-release.yml"),
+			placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
 		if err != nil {
 			t.Fatal(err)
 		}
