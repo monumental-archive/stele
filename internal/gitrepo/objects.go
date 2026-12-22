@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -221,7 +222,8 @@ func (r *Repo) TagCommit(name string) (string, error) {
 
 // ChainNotes reads every note on the notes ref with the revision it
 // annotates, in the order git keeps them. found is false when the notes
-// ref does not resolve: an empty ledger — an answer, not an error.
+// ref does not exist: an empty ledger — an answer, not an error. A ref
+// that is there and cannot be read is an error, never an empty ledger.
 //
 // The blobs come out of one cat-file batch rather than one process per
 // note: a ledger is hundreds of notes, and the bytes are the same
@@ -231,8 +233,9 @@ func (r *Repo) ChainNotes() ([]ChainNote, bool, error) {
 		return nil, false, errNoLedger
 	}
 
-	if _, err := r.git("rev-parse", "--verify", "--quiet", r.notesRef); err != nil {
-		return nil, false, nil //nolint:nilerr // an absent notes ref is an empty ledger, judged by the engine
+	found, err := r.refExists(r.notesRef)
+	if err != nil || !found {
+		return nil, false, err
 	}
 
 	out, err := r.git("notes", "--ref", r.notesRef, "list")
@@ -255,6 +258,25 @@ func (r *Repo) ChainNotes() ([]ChainNote, bool, error) {
 	}
 
 	return notes, true, nil
+}
+
+// refExists reports whether a fully qualified ref exists. git's exit
+// status 2 is the false answer; any other failure is a real error — a
+// ref that is broken, or a repository git cannot read.
+func (r *Repo) refExists(ref string) (bool, error) {
+	_, err := r.git("show-ref", "--exists", ref)
+	if err == nil {
+		return true, nil
+	}
+
+	const refMissing = 2
+
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == refMissing {
+		return false, nil
+	}
+
+	return false, fmt.Errorf("gitrepo: looking up %s: %w", ref, err)
 }
 
 // parseNotesList reads `notes list`, which prints one

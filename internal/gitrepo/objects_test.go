@@ -2,6 +2,8 @@ package gitrepo_test
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -221,7 +223,7 @@ func TestChainNotesReadsTheLedgerWhole(t *testing.T) {
 	}
 }
 
-// TestChainNotesOfAMissingRef: a notes ref that does not resolve is an
+// TestChainNotesOfAMissingRef: a notes ref that does not exist is an
 // answer — not found, no notes, no error.
 func TestChainNotesOfAMissingRef(t *testing.T) {
 	t.Parallel()
@@ -232,6 +234,44 @@ func TestChainNotesOfAMissingRef(t *testing.T) {
 	got, found, err := openAt(t, r.Dir).ChainNotes()
 	if err != nil || found || got != nil {
 		t.Fatalf("ChainNotes = %v, %v, %v — an absent notes ref is an empty chain", got, found, err)
+	}
+}
+
+// TestChainNotesOfABrokenRef: a ledger git cannot look up is an error
+// naming the ref, never an absent one.
+func TestChainNotesOfABrokenRef(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		file string
+	}{
+		{name: "garbage in the ref's file", file: notesRef},
+		{name: "a corrupt packed-refs", file: "packed-refs"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newTagWorld(t)
+			r := openAt(t, w.repo.Dir)
+
+			// Packed first, so looking the ref up has to read packed-refs.
+			w.repo.Git("pack-refs", "--all")
+
+			broken := filepath.Join(w.repo.Dir, ".git", tt.file)
+			if err := os.MkdirAll(filepath.Dir(broken), 0o750); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.WriteFile(broken, []byte("garbage\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			got, found, err := r.ChainNotes()
+			if err == nil || !strings.HasPrefix(err.Error(), "gitrepo: looking up "+notesRef+": ") || found || got != nil {
+				t.Fatalf("ChainNotes = %v, %v, %v, want an error naming %s", got, found, err, notesRef)
+			}
+		})
 	}
 }
 
