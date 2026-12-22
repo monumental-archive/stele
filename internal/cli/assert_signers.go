@@ -198,7 +198,7 @@ func (a *signerArgs) load() (*assert.Policy, *ctlog.Checkpoint, string) {
 // verifier resolves the trusted root and takes its keys for the
 // policy's log.
 func (a *signerArgs) verifier(pol *assert.Policy) (*ctlog.Verifier, error) {
-	rootJSON, err := a.root.resolve()
+	rootJSON, err := a.root.resolve(resolveTrustedRoot)
 	if err != nil {
 		return nil, err
 	}

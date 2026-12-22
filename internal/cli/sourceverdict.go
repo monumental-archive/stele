@@ -49,6 +49,16 @@ type walkRepo struct {
 // HistoryAt implements verify.HistorySource.
 func (r walkRepo) HistoryAt(ref string) (*chain.History, error) { return r.Snapshot(ref) }
 
+// openWalkRepo opens a local clone for those walks.
+func openWalkRepo(dir, notesRef string) (walkRepo, error) {
+	r, err := gitrepo.Open(dir, notesRef)
+	if err != nil {
+		return walkRepo{}, err
+	}
+
+	return walkRepo{Repo: r}, nil
+}
+
 // sourceTags is the tag half of that read.
 type sourceTags interface {
 	TagRefs() ([]gitrepo.TagRef, error)
@@ -59,14 +69,7 @@ type sourceTags interface {
 //
 //nolint:gochecknoglobals // test seams, written only by test setup
 var (
-	openSourceGit = func(dir, notesRef string) (sourceGit, error) {
-		r, err := gitrepo.Open(dir, notesRef)
-		if err != nil {
-			return nil, err
-		}
-
-		return walkRepo{Repo: r}, nil
-	}
+	openSourceGit = func(dir, notesRef string) (sourceGit, error) { return openWalkRepo(dir, notesRef) }
 
 	// verifyTagSignature proves one tag signature under the trusted
 	// root — the real gitsign verification; tests script it.

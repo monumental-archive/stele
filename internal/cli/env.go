@@ -1,0 +1,121 @@
+// What a command is handed: its output streams, and a constructor for
+// each thing it depends on (stele#592). Run builds the real one; a test
+// builds its own and calls run.
+
+package cli
+
+import (
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/gitfetch"
+	"github.com/monumental-archive/stele/internal/oci"
+	"github.com/monumental-archive/stele/internal/report"
+	"github.com/monumental-archive/stele/internal/trust"
+	"github.com/monumental-archive/stele/internal/verify"
+)
+
+// env is one run's environment.
+type env struct {
+	stdout, stderr io.Writer
+
+	// resolveTrustedRoot obtains the planned root's bytes; one of its
+	// two origins reaches the network.
+	resolveTrustedRoot func(trust.RootPlan) ([]byte, error)
+	// newBundleVerifier builds the cryptographic verifier from a
+	// trusted root.
+	newBundleVerifier func(rootJSON []byte) (verify.BundleVerifier, error)
+	// newStore builds the attestation store; noRetry fails fast.
+	newStore func(noRetry bool) verify.Store
+	// openHistory reads the chain history at ref from a local clone.
+	openHistory func(dir, notesRef, ref string) (*chain.History, error)
+	// openSourceGit opens the clone a source verdict is held against.
+	openSourceGit func(dir, notesRef string) (sourceGit, error)
+	// newForge builds the forge client.
+	newForge func() gh.Forge
+	// newAttestor builds the store attestor a first-party base is
+	// proved through.
+	newAttestor func(forge gh.Forge, bv verify.BundleVerifier, issuer string) assert.Attestor
+	// newPinTags builds the tag resolver the signing pins resolve
+	// through; the func it returns removes what the resolver fetched.
+	newPinTags func(log func(string, ...any)) (assert.TagResolver, func() error)
+	// newStatementReader builds the registry read of an index's
+	// per-platform provenance.
+	newStatementReader func() oci.StatementReader
+}
+
+// newEnv is the environment the binary runs in.
+func newEnv(stdout, stderr io.Writer) *env {
+	return &env{
+		stdout: stdout,
+		stderr: stderr,
+
+		resolveTrustedRoot: trust.ResolveRoot,
+		newBundleVerifier:  func(rootJSON []byte) (verify.BundleVerifier, error) { return loadTrustAdapter(rootJSON) },
+		newStore:           func(noRetry bool) verify.Store { return newStoreClient(noRetry) },
+		openHistory:        openCloneHistory,
+		openSourceGit:      func(dir, notesRef string) (sourceGit, error) { return openWalkRepo(dir, notesRef) },
+		newForge:           func() gh.Forge { return gh.New(forgeToken()) },
+		newAttestor: func(forge gh.Forge, bv verify.BundleVerifier, issuer string) assert.Attestor {
+			return storeAttestor{forge: forge, bv: bv, issuer: issuer}
+		},
+		newPinTags: func(log func(string, ...any)) (assert.TagResolver, func() error) {
+			s := openGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
+
+			return &checkedTags{s: s}, s.Close
+		},
+		newStatementReader: func() oci.StatementReader { return oci.Client{} },
+	}
+}
+
+// progress is where a run says what it is doing. With --json, stdout
+// carries exactly one report document, so progress moves to stderr — a
+// consumer parses the stream whole.
+func (e *env) progress(jsonOut bool) *latch {
+	if jsonOut {
+		return &latch{w: e.stderr}
+	}
+
+	return &latch{w: e.stdout}
+}
+
+// emitReport writes the sealed report (JSON or the human lines) and
+// returns its verdict: nil for a PASS, else the failure of its class.
+func (e *env) emitReport(rep *report.Report, jsonOut bool) error {
+	// The report names the verb that sealed it, so a line in a log
+	// says which run it came from. Taking it from the document
+	// rather than from a literal is what keeps a second caller from
+	// printing another verb's name over its own output.
+	verb, _, _ := strings.Cut(rep.Target(), " ")
+
+	if jsonOut {
+		if err := rep.Encode(e.stdout); err != nil {
+			return asOutput(err)
+		}
+	} else {
+		out := &latch{w: e.stdout}
+		findings := rep.Findings()
+		for i := range findings {
+			out.logf("%s: %s: %s: %s", verb, findings[i].Subject, findings[i].Assertion, findingLine(&findings[i]))
+		}
+
+		out.logf("%s: %s", verb, rep.Verdict())
+
+		if out.err != nil {
+			return asOutput(out.err)
+		}
+	}
+
+	switch rep.Verdict() {
+	case report.VerdictPass:
+		return nil
+	case report.VerdictFail:
+		return asRefused(errReported)
+	default: // CANNOT_JUDGE — Seal admits no fourth verdict.
+		return asBlind(fmt.Errorf("stele %s: the run could not see enough to judge", verb))
+	}
+}

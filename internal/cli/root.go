@@ -2,8 +2,8 @@
 // verifies. Four verbs registered the flag and read the file
 // themselves, which was four places for the boundary to drift; the
 // origin is now planned once, resolved once, and recorded once. The
-// resolution is a seam because one of its two origins reaches the
-// network, and the gate reaches nothing.
+// resolution is the caller's to give, because one of its two origins
+// reaches the network, and the gate reaches nothing.
 
 package cli
 
@@ -22,9 +22,10 @@ const (
 	factTrustedRootSHA = "trustedRootSha256"
 )
 
-// resolveTrustedRoot obtains the planned root's bytes. Swapped only
-// by test setup: the file origin is proven in internal/trust, the
-// TUF origin in shadow mode against the live instance.
+// resolveTrustedRoot is env.resolveTrustedRoot for the commands that
+// are not handed an env yet (stele#592). Swapped only by test setup:
+// the file origin is proven in internal/trust, the TUF origin in
+// shadow mode against the live instance.
 //
 //nolint:gochecknoglobals // test seam, written only by test setup
 var resolveTrustedRoot = trust.ResolveRoot
@@ -58,13 +59,13 @@ func (rf *rootFlags) register(fs *flag.FlagSet) {
 // Called at most once per invocation by design: the org's audit walks
 // many repositories in one run, and a root re-resolved per subject
 // could differ between them — one run, one root of trust.
-func (rf *rootFlags) resolve() ([]byte, error) {
+func (rf *rootFlags) resolve(obtain func(trust.RootPlan) ([]byte, error)) ([]byte, error) {
 	plan, err := trust.PlanRoot(rf.file, rf.anchor, rf.mirror)
 	if err != nil {
 		return nil, err
 	}
 
-	content, err := resolveTrustedRoot(plan)
+	content, err := obtain(plan)
 	if err != nil {
 		return nil, err
 	}

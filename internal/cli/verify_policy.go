@@ -20,8 +20,8 @@
 package cli
 
 import (
+	"errors"
 	"flag"
-	"io"
 
 	"github.com/monumental-archive/stele/internal/policyfile"
 )
@@ -32,19 +32,18 @@ const modePolicy = "policy"
 // loadPolicyDoc runs `stele verify policy`. It takes no trust
 // material, no repository and no store: the document under test is the
 // whole input, and the answer is whether the engine accepts it.
-func loadPolicyDoc(args []string, stderr io.Writer) int {
+func loadPolicyDoc(_ *env, args []string) error {
 	var policyAt policyFlag
 
 	fs := flag.NewFlagSet("stele verify policy", flag.ContinueOnError)
-	fs.SetOutput(stderr)
 	policyAt.register(fs, " to load (required)")
 
-	if err := fs.Parse(args); err != nil {
-		return exitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return err
 	}
 
 	if policyAt.path == "" {
-		return say(stderr, exitUsage, "stele verify policy: --policy is required")
+		return usageOf(fs.Name(), errors.New("--policy is required"))
 	}
 
 	// A path that will not READ is the operator's error, not the
@@ -54,7 +53,7 @@ func loadPolicyDoc(args []string, stderr io.Writer) int {
 	// reading the two needs them to be different answers.
 	raw, err := policyAt.read()
 	if err != nil {
-		return say(stderr, exitUsage, "stele verify policy: %v", err)
+		return usageOf(fs.Name(), err)
 	}
 
 	if _, err := policyfile.Load(raw); err != nil {
@@ -64,7 +63,7 @@ func loadPolicyDoc(args []string, stderr io.Writer) int {
 		// there the policy is an input to some other question; here it
 		// is the whole question.
 		//
-		// exitRefused, where the verbs answer exitUsage on the very same
+		// Refused, where the verbs answer a usage error on the very same
 		// document. Deliberate, and the codes' own definitions decide
 		// it: 2 is "you invoked me wrong", which is false — the
 		// invocation was right and found exactly what it looked for —
@@ -72,8 +71,8 @@ func loadPolicyDoc(args []string, stderr io.Writer) int {
 		// drifted policy is. It also keeps the two failures a
 		// consumer's lint must tell apart on separate codes: 1 means
 		// bump the document, 2 means fix the lint's own path.
-		return say(stderr, exitRefused, "%v", err)
+		return asRefused(err)
 	}
 
-	return exitOK
+	return nil
 }

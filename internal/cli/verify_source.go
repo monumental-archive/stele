@@ -46,19 +46,19 @@ func (va *verifyArgs) loadSourceVSA() error {
 }
 
 // runSourceVSA fetches the verdict asset and runs the one read.
-func runSourceVSA(va *verifyArgs, out *latch) (*verifyOutcome, error) {
+func runSourceVSA(e *env, va *verifyArgs, out *latch) (*verifyOutcome, error) {
 	if va.p.Source == nil {
 		return nil, errors.New("verify: the policy declares no source section — " +
 			"a source verdict names its resource")
 	}
 
-	envelope, err := newForge().Asset(va.coords.Owner, va.coords.Repo, va.tag, va.sourceAsset)
+	envelope, err := e.newForge().Asset(va.coords.Owner, va.coords.Repo, va.tag, va.sourceAsset)
 	if err != nil {
 		return nil, fmt.Errorf("verify: source verdict asset %s of %s@%s: %w",
 			va.sourceAsset, va.coords.Slug(), va.tag, err)
 	}
 
-	g, err := openSourceGit(va.gitDir, *va.p.Source.NotesRef)
+	g, err := e.openSourceGit(va.gitDir, *va.p.Source.NotesRef)
 	if err != nil {
 		return nil, fmt.Errorf("verify: %w", err)
 	}

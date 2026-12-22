@@ -15,8 +15,8 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
-	"io"
 	"strconv"
 	"strings"
 
@@ -76,6 +76,20 @@ type preReleaseArgs struct {
 	rehearsal, jsonOut bool
 }
 
+// check refuses a run that does not state its inputs.
+func (pa *preReleaseArgs) check() error {
+	if err := checkReleaseNamed(pa.repo, pa.tag); err != nil {
+		return err
+	}
+
+	if pa.policy.path == "" {
+		return errors.New("--policy is required with --classes: each class's subject shape is declared" +
+			" there, never assumed")
+	}
+
+	return nil
+}
+
 // classBuilds is one class's output from each build.
 type classBuilds struct {
 	first, rebuilt []verify.Subject
@@ -84,13 +98,6 @@ type classBuilds struct {
 // emptyProof is the refusal both "nothing" states share, in the
 // words the shell used.
 const emptyProof = "an empty proof is not a proof"
-
-// reproRefusal is a refusal and the exit code it carries: a flag
-// error is a usage error, a run that proved nothing is refused.
-type reproRefusal struct {
-	code int
-	msg  string
-}
 
 // preReleaseRun is what the read phase settled.
 type preReleaseRun struct {
@@ -102,23 +109,16 @@ type preReleaseRun struct {
 // one verdict. Refusals — a requested class one build produced nothing
 // for, a run that compared nothing — exit refused with the class named:
 // they are judgments about the run, not about the flags.
-func runPreReleaseRepro(pa *preReleaseArgs, stdout, stderr io.Writer) int {
+func runPreReleaseRepro(e *env, pa *preReleaseArgs) error {
 	// Every refusal is settled before anything is compared or said: a
 	// run that will refuse prints no progress a reader could mistake
 	// for a partial verdict.
-	run, refusal := readPreRelease(pa)
-	if refusal != nil {
-		if _, err := fmt.Fprintf(stderr, "stele verify repro: %s\n", refusal.msg); err != nil {
-			return exitIO
-		}
-
-		return refusal.code
+	run, err := readPreRelease(pa)
+	if err != nil {
+		return fmt.Errorf("%s: %w", reproName, err)
 	}
 
-	out := &latch{w: stdout}
-	if pa.jsonOut {
-		out = &latch{w: stderr}
-	}
+	out := e.progress(pa.jsonOut)
 
 	for _, class := range run.skipped {
 		out.logf("repro: rehearsal: %s pushed nothing, not compared", class)
@@ -143,7 +143,7 @@ func runPreReleaseRepro(pa *preReleaseArgs, stdout, stderr io.Writer) int {
 	}
 
 	if out.err != nil {
-		return exitIO
+		return asOutput(out.err)
 	}
 
 	facts := []report.Fact{
@@ -159,17 +159,17 @@ func runPreReleaseRepro(pa *preReleaseArgs, stdout, stderr io.Writer) int {
 		report.PopulationFromEvidence(judged, "first-build subjects under rebuild"),
 		j, report.NoCanary(), report.NoJudgedSet(), facts...)
 
-	return emitReport(rep, pa.jsonOut, stdout, stderr)
+	return e.emitReport(rep, pa.jsonOut)
 }
 
 // requestedClasses checks the request against the outputs given.
-func requestedClasses(pa *preReleaseArgs) ([]string, *reproRefusal) {
+func requestedClasses(pa *preReleaseArgs) ([]string, error) {
 	requested := splitTypes(pa.classes)
 
 	seen := map[string]bool{}
 	for _, c := range requested {
 		if seen[c] {
-			return nil, &reproRefusal{exitUsage, fmt.Sprintf("--classes names %s twice", c)}
+			return nil, fmt.Errorf("--classes names %s twice", c)
 		}
 
 		seen[c] = true
@@ -178,9 +178,7 @@ func requestedClasses(pa *preReleaseArgs) ([]string, *reproRefusal) {
 	for flagName, inputs := range map[string]buildInputs{"--first": pa.first, "--rebuild": pa.rebuild} {
 		for class := range inputs {
 			if !seen[class] {
-				return nil, &reproRefusal{
-					exitUsage, fmt.Sprintf("%s names %s, which --classes does not request", flagName, class),
-				}
+				return nil, fmt.Errorf("%s names %s, which --classes does not request", flagName, class)
 			}
 		}
 	}
@@ -188,11 +186,12 @@ func requestedClasses(pa *preReleaseArgs) ([]string, *reproRefusal) {
 	return requested, nil
 }
 
-// readPreRelease reads every requested class from both builds.
-func readPreRelease(pa *preReleaseArgs) (*preReleaseRun, *reproRefusal) {
-	requested, refusal := requestedClasses(pa)
-	if refusal != nil {
-		return nil, refusal
+// readPreRelease reads every requested class from both builds. A flag
+// that is wrong is a usage error; a run that proved nothing is refused.
+func readPreRelease(pa *preReleaseArgs) (*preReleaseRun, error) {
+	requested, err := requestedClasses(pa)
+	if err != nil {
+		return nil, asUsage(err)
 	}
 
 	run := &preReleaseRun{}
@@ -203,12 +202,12 @@ func readPreRelease(pa *preReleaseArgs) (*preReleaseRun, *reproRefusal) {
 		// declare, or declares with no subjects, refuses by name.
 		shape, err := subjectShape(&pa.policy, class)
 		if err != nil {
-			return nil, &reproRefusal{exitUsage, err.Error()}
+			return nil, asUsage(err)
 		}
 
 		if pa.rehearsal && shape.Registry != nil {
 			if pa.first[class] != "" || pa.rebuild[class] != "" {
-				return nil, &reproRefusal{exitUsage, class + ": a rehearsal pushes no image, so there are no digests to give"}
+				return nil, asUsage(fmt.Errorf("%s: a rehearsal pushes no image, so there are no digests to give", class))
 			}
 
 			run.skipped = append(run.skipped, class)
@@ -218,11 +217,11 @@ func readPreRelease(pa *preReleaseArgs) (*preReleaseRun, *reproRefusal) {
 
 		both, err := readBothBuilds(class, shape.Registry, pa.first[class], pa.rebuild[class])
 		if err != nil {
-			return nil, &reproRefusal{exitUsage, err.Error()}
+			return nil, asUsage(err)
 		}
 
 		if len(both.first) == 0 || len(both.rebuilt) == 0 {
-			return nil, &reproRefusal{exitRefused, class + ": a build produced no subjects — " + emptyProof}
+			return nil, asRefused(fmt.Errorf("%s: a build produced no subjects — %s", class, emptyProof))
 		}
 
 		run.reads = append(run.reads, both)
@@ -230,7 +229,7 @@ func readPreRelease(pa *preReleaseArgs) (*preReleaseRun, *reproRefusal) {
 	}
 
 	if len(run.compared) == 0 {
-		return nil, &reproRefusal{exitRefused, "the gate compared nothing — " + emptyProof}
+		return nil, asRefused(errors.New("the gate compared nothing — " + emptyProof))
 	}
 
 	return run, nil

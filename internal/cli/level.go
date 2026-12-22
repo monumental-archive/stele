@@ -116,7 +116,7 @@ type levelArgs struct {
 // A track argument is the single cell.
 func levelCommand() *command {
 	cell := func(track, about string) *command {
-		return &command{name: track, about: about, run: func(args []string, stdout, stderr io.Writer) int {
+		return &command{name: track, about: about, oldRun: func(args []string, stdout, stderr io.Writer) int {
 			return levelTrack(track, args, stdout, stderr)
 		}}
 	}
@@ -133,8 +133,8 @@ declared, folded to its weakest member. With
 --out-dir and no track it publishes every
 cell instead of folding, and never over a
 level already proven:`,
-		flags: levelBoard,
-		also:  "or --org with --out-dir <dir> to publish every track as its own document",
+		oldFlags: levelBoard,
+		also:     "or --org with --out-dir <dir> to publish every track as its own document",
 		subs: []*command{
 			cell(trackBuild, `provenance, its authenticity, and the platform's own
 certificate claims about the runner and the workflow
@@ -1971,7 +1971,7 @@ func newestRelease(tags []string) string {
 //
 //nolint:ireturn // the boundary IS an interface — a caller able to name a concrete
 func (la *levelArgs) measurer(out *latch) (m verify.Measurer, code int) { //nolint:nonamedreturns // named for the doc
-	rootJSON, err := la.root.resolve()
+	rootJSON, err := la.root.resolve(resolveTrustedRoot)
 	if err != nil {
 		out.logf("level: no trust material could be resolved: %v", err)
 

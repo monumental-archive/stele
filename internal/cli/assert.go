@@ -76,15 +76,17 @@ var (
 
 	newForge = func() gh.Forge { return gh.New(forgeToken()) }
 
-	// newGitSession builds the session a walk reads git objects through
-	// (stele#384): every repository fetched once, from the same forge
-	// server the forge reads go to and with the same credential.
-	newGitSession = func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
-		return &gitfetch.Session{
-			Remote: gitfetch.GitHubRemote(gh.DefaultServer), Token: forgeToken(), Want: want, Log: log,
-		}
-	}
+	newGitSession = openGitSession
 )
+
+// openGitSession builds the session a walk reads git objects through
+// (stele#384): every repository fetched once, from the same forge
+// server the forge reads go to and with the same credential.
+func openGitSession(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
+	return &gitfetch.Session{
+		Remote: gitfetch.GitHubRemote(gh.DefaultServer), Token: forgeToken(), Want: want, Log: log,
+	}
+}
 
 // forgeToken is the credential every forge read and git fetch carries,
 // "" for anonymous reads of public repositories.
@@ -114,39 +116,39 @@ target reads the policy's debtFile — written-
 down defects are reported, not failed — and
 --debt points one run at another file:`,
 		subs: []*command{
-			{name: targetImageFacts, run: assertImageFacts, about: `a published image's index annotations and every
+			{name: targetImageFacts, oldRun: assertImageFacts, about: `a published image's index annotations and every
 per-arch config's labels equal the resolved facts
 map (env contract: IMAGE, DIGEST, FACTS)`},
-			{name: targetEvidence, run: assertEvidence, about: `nothing ships unattested: every release's declared
+			{name: targetEvidence, oldRun: assertEvidence, about: `nothing ships unattested: every release's declared
 evidence contract is met and every covered subject
 carries a store-resident verdict (--org|--repo
 --policy [--debt --snapshot|--capture]; the
 snapshot flags replay presence depth only)`},
-			{name: targetBlastRadius, run: assertBlastRadius, about: `every SBOM scanned, every advisory finding joined
+			{name: targetBlastRadius, oldRun: assertBlastRadius, about: `every SBOM scanned, every advisory finding joined
 against the committed VEX decisions by exact
 (advisory, package, version) triple (--org|--repo
 --policy --vex [--debt --snapshot|--capture])`},
-			{name: targetTags, run: assertTags, about: `every release tag: minted by the declared role,
+			{name: targetTags, oldRun: assertTags, about: `every release tag: minted by the declared role,
 signed from the repository's epoch on (verified
 natively, no gitsign binary), target carries a
 source chain link — over the history it fetches with
 git (--org|--repo --policy [--debt])`},
-			{name: targetChains, run: assertChains, about: `every repository in the population: a founded source
+			{name: targetChains, oldRun: assertChains, about: `every repository in the population: a founded source
 chain verifies end to end over every protected
 branch, or the repository is a declared exception —
 over the history it fetches with git, no checkout and
 no source (--org|--repo --policy [--debt])`},
-			{name: targetPlans, run: assertPlans, about: `pre-publish: the build legs' inventory plans against
+			{name: targetPlans, oldRun: assertPlans, about: `pre-publish: the build legs' inventory plans against
 the planned obligations the post-publish walk reads,
 and the judged plan set emitted for the derivation
 leg to iterate (--policy --classes --machinery-version
 [--debt --out] <plan files...>)`},
-			{name: targetPermissions, run: assertPermissions, about: `the caller/callee join: every caller's permissions:
+			{name: targetPermissions, oldRun: assertPermissions, about: `the caller/callee join: every caller's permissions:
 grant covers what the reusable tree it calls
 requires — one checkout's callers at a pin bump, or
 the whole population on a schedule (--policy [--debt
 --tree --callers | --org|--repo] [--snapshot|--capture])`},
-			{name: targetAdvisories, run: assertAdvisories, about: `one scan joined against the committed VEX
+			{name: targetAdvisories, oldRun: assertAdvisories, about: `one scan joined against the committed VEX
 decisions — a Go module's govulncheck stream, or a
 Cargo lock's cargo-deny advisories check (--scanner
 govulncheck|cargo-deny, default govulncheck): only a
@@ -156,18 +158,18 @@ DENYING that the advisory applies excuses it — one
 that admits, withholds or claims a fix is reported on
 the finding (--scan --vex --subject [--scanner
 --json])`},
-			{name: targetInventory, run: assertInventory, about: `each handed inventory document (an image
+			{name: targetInventory, oldRun: assertInventory, about: `each handed inventory document (an image
 scanner's SPDX, for one) carries PURLs and every one
 versioned; one that will not read or parse is
 CANNOT_JUDGE ([--json] <document>...)`},
-			{name: targetSignerCertificates, run: assertSignerCertificates, about: `every certificate a transparency log holds
+			{name: targetSignerCertificates, oldRun: assertSignerCertificates, about: `every certificate a transparency log holds
 for a declared signing workflow reconciles against
 a signing the population performed; read in chunks
 from a checkpoint the caller keeps, each done chunk
 written back, the rest reported outstanding
 (--policy --checkpoint --org|--repo [--start-at
 --budget --debt --json])`},
-			{name: targetPublished, run: assertPublished, about: `a release's declared subjects against the stores
+			{name: targetPublished, oldRun: assertPublished, about: `a release's declared subjects against the stores
 that serve them: every file pulled back and compared
 to its built digest (a 404 waited on for ten
 minutes, any other failure tried three times), every
@@ -415,7 +417,7 @@ func assertEvidence(args []string, stdout, stderr io.Writer) int {
 
 	if depth == depthFull || storeHalvesDeclared(pol) {
 		var rerr error
-		if rootJSON, rerr = root.resolve(); rerr != nil {
+		if rootJSON, rerr = root.resolve(resolveTrustedRoot); rerr != nil {
 			return usageFail(rerr.Error())
 		}
 	}
@@ -900,48 +902,12 @@ func assertImageFacts(args []string, stdout, stderr io.Writer) int {
 	return emitReport(rep, jsonOut, stdout, stderr)
 }
 
-// emitReport writes the sealed report (JSON or the human lines) and
-// maps its verdict to the exit code.
+// emitReport is env.emitReport for a command of the old form: it writes
+// the failure itself and returns the exit code.
 func emitReport(rep *report.Report, jsonOut bool, stdout, stderr io.Writer) int {
-	if jsonOut {
-		if err := rep.Encode(stdout); err != nil {
-			return exitIO
-		}
-	} else {
-		// The report names the verb that sealed it, so a line in a log
-		// says which run it came from. Taking it from the document
-		// rather than from a literal is what keeps a second caller from
-		// printing another verb's name over its own output.
-		verb, _, _ := strings.Cut(rep.Target(), " ")
+	e := &env{stdout: stdout, stderr: stderr}
 
-		out := &latch{w: stdout}
-		findings := rep.Findings()
-		for i := range findings {
-			out.logf("%s: %s: %s: %s", verb, findings[i].Subject, findings[i].Assertion, findingLine(&findings[i]))
-		}
-
-		out.logf("%s: %s", verb, rep.Verdict())
-
-		if out.err != nil {
-			return exitIO
-		}
-	}
-
-	if rep.Verdict() == report.VerdictPass {
-		return exitOK
-	}
-
-	if rep.Verdict() == report.VerdictFail {
-		return exitRefused
-	}
-
-	// CANNOT_JUDGE — Seal admits no fourth verdict.
-	verb, _, _ := strings.Cut(rep.Target(), " ")
-	if _, err := fmt.Fprintf(stderr, "stele %s: the run could not see enough to judge\n", verb); err != nil {
-		return exitIO
-	}
-
-	return exitBlind
+	return conclude(stderr, e.emitReport(rep, jsonOut))
 }
 
 // emitJudgedSet places the collapsed entry set the judgment judged,
@@ -1322,7 +1288,7 @@ func assertChains(args []string, stdout, stderr io.Writer) int {
 
 	notesRef, refs := *vpol.Source.NotesRef, protectedRefs(vpol.Source)
 
-	rootJSON, err := root.resolve()
+	rootJSON, err := root.resolve(resolveTrustedRoot)
 	if err != nil {
 		return usageFail(err.Error())
 	}
@@ -1446,7 +1412,7 @@ func loadTagVerifier(pol *assert.Policy, root *rootFlags, stderr io.Writer) (ass
 		return nil, exitUsage
 	}
 
-	rootJSON, err := root.resolve()
+	rootJSON, err := root.resolve(resolveTrustedRoot)
 	if err != nil {
 		return fail(err.Error())
 	}

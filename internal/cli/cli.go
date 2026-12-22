@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"runtime/debug"
@@ -46,36 +47,59 @@ const (
 // tool whose job is asserting facts must not report success after
 // failing to write its output.
 func Run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		if err := usage(stderr); err != nil {
-			return exitIO
-		}
+	return run(newEnv(stdout, stderr), args)
+}
 
-		return exitUsage
+// run is Run in an environment the caller built.
+func run(e *env, args []string) int {
+	c, err := find(args)
+	if err != nil {
+		return conclude(e.stderr, err)
+	}
+
+	if c.oldRun != nil {
+		return c.oldRun(c.args, e.stdout, e.stderr)
+	}
+
+	return conclude(e.stderr, c.run(e, c.args))
+}
+
+// call is the code a command line names and the arguments left for it:
+// run, or oldRun where the command has not moved to that form yet.
+type call struct {
+	run    func(e *env, args []string) error
+	oldRun func(args []string, stdout, stderr io.Writer) int
+	args   []string
+}
+
+// find walks the tree to the command args name.
+func find(args []string) (*call, error) {
+	if len(args) == 0 {
+		return nil, asUsage(errors.New(strings.TrimSuffix(synopsisText(), "\n")))
 	}
 
 	node := tree()
 	path := node.name
 
-	for node.run == nil {
+	for node.run == nil && node.oldRun == nil {
 		if len(args) == 0 {
-			return say(stderr, exitUsage, "%s", node.missing(path))
+			return nil, asUsage(errors.New(node.missing(path)))
 		}
 
-		if node.flags != nil && strings.HasPrefix(args[0], "-") {
-			return node.flags(args, stdout, stderr)
+		if (node.flags != nil || node.oldFlags != nil) && strings.HasPrefix(args[0], "-") {
+			return &call{run: node.flags, oldRun: node.oldFlags, args: args}, nil
 		}
 
 		sub := node.sub(args[0])
 		if sub == nil {
-			return say(stderr, exitUsage, "%s", node.unknown(path, args[0]))
+			return nil, asUsage(errors.New(node.unknown(path, args[0])))
 		}
 
 		node, args = sub, args[1:]
 		path += " " + sub.name
 	}
 
-	return node.run(args, stdout, stderr)
+	return &call{run: node.run, oldRun: node.oldRun, args: args}, nil
 }
 
 // The synopsis's constant text: what surrounds the command blocks the
@@ -173,8 +197,8 @@ GITHUB_TOKEN/GH_TOKEN authenticates store reads and the notes push.
 `
 )
 
-// usage writes the command synopsis.
-func usage(w io.Writer) error {
+// synopsisText renders the command synopsis.
+func synopsisText() string {
 	var text strings.Builder
 
 	text.WriteString(synopsisHead)
@@ -185,7 +209,12 @@ func usage(w io.Writer) error {
 
 	text.WriteString(synopsisTail)
 
-	if _, err := io.WriteString(w, text.String()); err != nil {
+	return text.String()
+}
+
+// usage writes the command synopsis.
+func usage(w io.Writer) error {
+	if _, err := io.WriteString(w, synopsisText()); err != nil {
 		return fmt.Errorf("write usage: %w", err)
 	}
 
@@ -193,21 +222,21 @@ func usage(w io.Writer) error {
 }
 
 // runHelp is `stele help`.
-func runHelp(_ []string, stdout, _ io.Writer) int {
-	if err := usage(stdout); err != nil {
-		return exitIO
+func runHelp(e *env, _ []string) error {
+	if err := usage(e.stdout); err != nil {
+		return asOutput(err)
 	}
 
-	return exitOK
+	return nil
 }
 
 // runVersion is `stele version`.
-func runVersion(_ []string, stdout, _ io.Writer) int {
-	if err := version(stdout); err != nil {
-		return exitIO
+func runVersion(e *env, _ []string) error {
+	if err := version(e.stdout); err != nil {
+		return asOutput(err)
 	}
 
-	return exitOK
+	return nil
 }
 
 // version reports the module version stamped into the binary by the Go

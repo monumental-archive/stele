@@ -17,21 +17,10 @@ import (
 	"github.com/monumental-archive/stele/internal/gitfetch"
 )
 
-// newPinTags builds the tag resolver pins resolve through: the same
-// git session the deep walk reads tags with (stele#384), checked and
+// checkedTags is the tag resolver pins resolve through: the same git
+// session the deep walk reads tags with (stele#384), checked and
 // fetched only if a pin needs a tag's commit — the two-hop topology
-// never does. The returned func removes what it fetched. Swappable in
-// tests.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var newPinTags = func(log func(string, ...any)) (assert.TagResolver, func() error) {
-	s := newGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
-
-	return &checkedTags{s: s}, s.Close
-}
-
-// checkedTags checks the machine's git on first use, the refusal
-// openFullDepth makes up front, made here only when it is needed.
+// never does. The check is the refusal openFullDepth makes up front.
 type checkedTags struct {
 	s       *gitfetch.Session
 	checked bool
@@ -66,14 +55,14 @@ func (va *verifyArgs) sbomsDerived() bool { return va.mode == modeRelease && va.
 
 // derive fills every absent input of a release or vsa run from the
 // release itself, printing each value it derived.
-func (va *verifyArgs) derive(out *latch) error {
+func (va *verifyArgs) derive(e *env, out *latch) error {
 	// One view of the release for both derivations, so what the pins
 	// read the contract does not read again (stele#579).
-	forge := newForge()
+	forge := e.newForge()
 	rel := assert.NewReleaseView(forge, assert.NewCommitFiles(forge), va.coords.Owner, va.coords.Repo, va.tag)
 
 	if va.signerPin == "" || va.machineryPin == "" {
-		if err := va.derivePins(rel, out); err != nil {
+		if err := va.derivePins(e, rel, out); err != nil {
 			return fmt.Errorf("verify: the signing pins of %s: %w", rel, err)
 		}
 	}
@@ -116,13 +105,13 @@ func (va *verifyArgs) derive(out *latch) error {
 }
 
 // derivePins resolves the absent pins through the walk's resolution.
-func (va *verifyArgs) derivePins(rel *assert.ReleaseView, out *latch) error {
+func (va *verifyArgs) derivePins(e *env, rel *assert.ReleaseView, out *latch) error {
 	verifierWorkflow := ""
 	if va.p.Trust.Verdict != nil {
 		verifierWorkflow = *va.p.Trust.Verdict.VerifierWorkflow
 	}
 
-	tags, closeTags := newPinTags(out.logf)
+	tags, closeTags := e.newPinTags(out.logf)
 
 	defer func() {
 		if cerr := closeTags(); cerr != nil {
