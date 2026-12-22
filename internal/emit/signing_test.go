@@ -113,7 +113,7 @@ func buildSigned(t *testing.T, w *world, links []signer) {
 		}
 
 		s := fakeSigner{t: t, san: l.san, loggedAt: l.loggedAt}
-		if err := emit.Chain(p, &in, w.g, s, anyIdentityBV{}, fixedNow, discardLog); err != nil {
+		if err := emit.Chain(t.Context(), p, &in, w.g, s, anyIdentityBV{}, fixedNow, discardLog); err != nil {
 			t.Fatalf("building link %d = %v", i, err)
 		}
 	}
@@ -134,7 +134,7 @@ func extend(t *testing.T, w *world, p *policy.Policy, g emit.Git, at int) ([]str
 
 	s := fakeSigner{t: t, san: sharedIdentity, loggedAt: afterUntil}
 
-	return lines, emit.Chain(p, &in, g, s, fakeBV{}, fixedNow, logf)
+	return lines, emit.Chain(t.Context(), p, &in, g, s, fakeBV{}, fixedNow, logf)
 }
 
 // TestChainExtendsAcrossAnIdentityChange holds the walk's rows through

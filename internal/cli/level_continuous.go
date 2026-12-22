@@ -33,6 +33,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
@@ -147,7 +148,7 @@ func (p publish) digests() []string {
 func (la *levelArgs) publishedDigests(
 	reader oci.Reader, image, tag string, out *latch,
 ) (publish, string) {
-	digest, err := reader.Resolve(image, tag)
+	digest, err := reader.Resolve(context.TODO(), image, tag)
 	if err != nil {
 		out.logf("level: %s:%s could not be resolved: %v", image, tag, err)
 
@@ -158,7 +159,7 @@ func (la *levelArgs) publishedDigests(
 		return publish{}, fmt.Sprintf("the registry holds nothing under the rolling tag %s:%s", image, tag)
 	}
 
-	manifest, err := reader.Index(image, digest)
+	manifest, err := reader.Index(context.TODO(), image, digest)
 	if err != nil {
 		out.logf("level: %s@%s could not be read: %v", image, digest, err)
 
@@ -251,7 +252,7 @@ func (la *levelArgs) storeEvidence(
 	}
 
 	for _, d := range pub.digests() {
-		bundles, err := forge.Attestations(la.owner, la.name, strings.TrimPrefix(d, "sha256:"))
+		bundles, err := forge.Attestations(context.TODO(), la.owner, la.name, strings.TrimPrefix(d, "sha256:"))
 		if err != nil {
 			out.logf("level: attestations of %s unreadable: %v", shortDigest(d), err)
 
@@ -450,7 +451,7 @@ func (la *levelArgs) buildOnContinuous(
 			continue // a single-manifest tag is its own index and its own artifact
 		}
 
-		bundles, err := forge.Attestations(la.owner, la.name, strings.TrimPrefix(d, "sha256:"))
+		bundles, err := forge.Attestations(context.TODO(), la.owner, la.name, strings.TrimPrefix(d, "sha256:"))
 		if err != nil {
 			out.logf("level: attestations of %s unreadable: %v", shortDigest(d), err)
 			surface.Missing = append(surface.Missing,

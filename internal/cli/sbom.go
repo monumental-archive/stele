@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"context"
 	"debug/buildinfo"
 	"errors"
 	"flag"
@@ -296,7 +297,7 @@ func cargoDocument(sa *sbomArgs) (*sbom.Document, error) {
 		return nil, err
 	}
 
-	metadata, err := newCargoResolver().Metadata(sa.tree, selection)
+	metadata, err := newCargoResolver().Metadata(context.TODO(), sa.tree, selection)
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +334,7 @@ func runDeriveNpmSBOM(sa *sbomArgs, doc io.Writer, out *latch) error {
 			" artifact, never by the run that described it")
 	}
 
-	tree, err := newNpmResolver().Tree(sa.npmDir)
+	tree, err := newNpmResolver().Tree(context.TODO(), sa.npmDir)
 	if err != nil {
 		return err
 	}

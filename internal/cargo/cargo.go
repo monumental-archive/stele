@@ -24,6 +24,7 @@
 package cargo
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -32,6 +33,7 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/proc"
 )
 
 // Package is one resolved dependency: what it is, and where it came
@@ -114,7 +116,7 @@ func (s Selection) Args() []string {
 type Resolver interface {
 	// Metadata returns the resolved graph for one manifest under one
 	// selection.
-	Metadata(manifestDir string, sel Selection) ([]byte, error)
+	Metadata(ctx context.Context, manifestDir string, sel Selection) ([]byte, error)
 }
 
 // Runner is the production Resolver over the cargo binary.
@@ -128,7 +130,7 @@ type Runner struct {
 // lockfile describes a dependency set that differs from the one the
 // artifact was built with, which makes the inventory a description of
 // a build nobody shipped.
-func (r Runner) Metadata(manifestDir string, sel Selection) ([]byte, error) {
+func (r Runner) Metadata(ctx context.Context, manifestDir string, sel Selection) ([]byte, error) {
 	bin := r.Bin
 	if bin == "" {
 		bin = "cargo"
@@ -136,24 +138,24 @@ func (r Runner) Metadata(manifestDir string, sel Selection) ([]byte, error) {
 
 	args := append([]string{"metadata", "--format-version", "1", "--locked"}, sel.Args()...)
 
-	// The CLI has no cancellation surface, so context.Background is the
-	// honest parent — the same reading internal/osv takes of the
-	// scanner it runs.
 	//nolint:gosec // the binary name is operator configuration, the dir is the caller's tree
-	cmd := exec.CommandContext(context.Background(), bin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = manifestDir
 
-	out, err := cmd.Output()
-	if err != nil {
-		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
-			return nil, fmt.Errorf("cargo: metadata in %s: %w: %s", manifestDir, err,
-				strings.TrimSpace(string(exitErr.Stderr)))
+	var stdout, stderr bytes.Buffer
+
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := proc.Run(ctx, cmd); err != nil {
+		if _, ok := errors.AsType[*exec.ExitError](err); ok {
+			return nil, fmt.Errorf("cargo: metadata in %s: %w: %s", manifestDir, err, strings.TrimSpace(stderr.String()))
 		}
 
 		return nil, fmt.Errorf("cargo: metadata in %s: %w", manifestDir, err)
 	}
 
-	return out, nil
+	return stdout.Bytes(), nil
 }
 
 // metadataDoc is cargo's own output shape, read leniently: it is

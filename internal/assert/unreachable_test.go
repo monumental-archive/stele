@@ -164,7 +164,7 @@ func TestTagsGitFailingStillCannotJudge(t *testing.T) {
 			f := conformantTags()
 			tc.tamper(f)
 
-			_, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
+			_, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
 				f, &fakeTagVerifier{}, report.NewJournal(), func(string, ...any) {})
 			if err == nil || !slices.Contains(tc.want, err.Error()) {
 				t.Fatalf("Tags = %v, want one of %s", err, fmt.Sprintf("%q", tc.want))

@@ -237,7 +237,7 @@ func runStoreWalk(
 
 	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, att,
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, att,
 		report.NewJournal(), pinFiles, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence: %v", err)
@@ -660,7 +660,7 @@ func TestAPassingPinIsStillRecorded(t *testing.T) {
 	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 	j := report.NewJournal(report.Declared(ref, "base-image-approval:pgrx-bases", "debt.toml"))
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{}, j,
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{}, j,
 		pinsFor([]byte(`images = ["`+ref+`"]`)), nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence: %v", err)
@@ -699,7 +699,7 @@ func TestProvenanceScopeRefusesAnUnparsablePattern(t *testing.T) {
 	f := provenanceForge()
 	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	_, err = assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+	_, err = assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 		report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err == nil || !strings.Contains(err.Error(), "pinPattern") {
 		t.Fatalf("Evidence = %v, want the walk to refuse by name", err)
@@ -832,7 +832,7 @@ func TestSharedSignerScopeRefusesAnUnparsableRule(t *testing.T) {
 	f := provenanceForge()
 	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	_, err = assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+	_, err = assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 		report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err == nil || !strings.Contains(err.Error(), "assert: base scope shared-bases refs[0].tag") {
 		t.Fatalf("Evidence = %v, want the walk to refuse by name", err)
@@ -850,7 +850,7 @@ func TestJudgeBaseRefusesAPinFileScope(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = pol.Evidence.BaseImages.Scopes[0].JudgeBase(orgBaseRef, &fakeAttestor{},
+	_, err = pol.Evidence.BaseImages.Scopes[0].JudgeBase(t.Context(), orgBaseRef, &fakeAttestor{},
 		func(string) { t.Fatal("a refusal was recorded as a finding") })
 	if err == nil || err.Error() != "assert: base scope pgrx-bases: the pin-file mechanism judges no single reference" {
 		t.Fatalf("JudgeBase = %v", err)

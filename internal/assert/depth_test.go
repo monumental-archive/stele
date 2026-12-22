@@ -6,6 +6,7 @@
 package assert_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -44,7 +45,7 @@ type fakeDeep struct {
 }
 
 func (d *fakeDeep) Release(
-	_ verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
+	_ context.Context, _ verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
 	_ *verify.StoreView, decision bool,
 ) error {
 	d.releasePins = append(d.releasePins, pins)
@@ -59,7 +60,7 @@ func (d *fakeDeep) Release(
 	return d.releaseErr
 }
 
-func (d *fakeDeep) SourceVSA(_ verify.Coords, envelope []byte, pins verify.Pins) error {
+func (d *fakeDeep) SourceVSA(_ context.Context, _ verify.Coords, envelope []byte, pins verify.Pins) error {
 	d.sourceEnvelopes = append(d.sourceEnvelopes, string(envelope))
 	d.sourcePins = append(d.sourcePins, pins)
 
@@ -67,6 +68,7 @@ func (d *fakeDeep) SourceVSA(_ verify.Coords, envelope []byte, pins verify.Pins)
 }
 
 func (d *fakeDeep) VSA(
+	_ context.Context,
 	_ verify.Coords, _ []verify.Subject, pins verify.Pins, _ *verify.StoreView, demand *verify.EnrichmentDemand,
 ) error {
 	d.vsaPins = append(d.vsaPins, pins)
@@ -122,7 +124,7 @@ func runDeepWalkPolicy(t *testing.T, f *fakeForge, deep *fakeDeep, pol *assert.P
 
 	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 		report.NewJournal(), nil, full, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence: %v", err)
@@ -352,7 +354,7 @@ func TestDepthFullBounds(t *testing.T) {
 
 		src := assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}}
 
-		rep, rerr := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+		rep, rerr := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 			report.NewJournal(), nil, full,
 			func(string, ...any) {})
 		if rerr != nil {
@@ -442,7 +444,7 @@ func TestDepthClassDemand(t *testing.T) {
 
 	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	rep, rerr := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+	rep, rerr := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 		report.NewJournal(), nil, full,
 		func(string, ...any) {})
 	if rerr != nil {
@@ -538,7 +540,7 @@ func runDeepDemandSource(t *testing.T, f *fakeForge, deep *fakeDeep, pol *assert
 
 	var said strings.Builder
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 		report.NewJournal(declared...), nil, full,
 		func(format string, args ...any) { fmt.Fprintf(&said, format+"\n", args...) })
 	if err != nil {
@@ -699,7 +701,7 @@ func TestDepthSelfAttesting(t *testing.T) {
 		pol := loadTestPolicy(t)
 		src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-		rep, rerr := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+		rep, rerr := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 			report.NewJournal(), nil, full,
 			func(string, ...any) {})
 		if rerr != nil {
@@ -743,7 +745,7 @@ func TestDepthSelfAttesting(t *testing.T) {
 		pol.Evidence.Publish = nil
 		src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-		rep, rerr := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+		rep, rerr := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 			report.NewJournal(), nil, full,
 			func(string, ...any) {})
 		if rerr != nil {

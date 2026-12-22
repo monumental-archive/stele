@@ -1,6 +1,7 @@
 package ghstore_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -31,7 +32,7 @@ func client(t *testing.T, handler http.HandlerFunc) (*ghstore.Client, *atomic.In
 		Base:  srv.URL,
 		Token: "tok",
 		HTTP:  srv.Client(),
-		Sleep: func(time.Duration) {},
+		Sleep: noWait,
 	}, &calls
 }
 
@@ -53,7 +54,7 @@ func TestBundles(t *testing.T) {
 		w.Write([]byte(`{"attestations": [{"bundle": {"a": 1}, "bundle_url": "x"}, {"bundle": {"b": 2}}]}`))
 	})
 
-	got, err := c.Bundles("acme/widget", digest)
+	got, err := c.Bundles(t.Context(), "acme/widget", digest)
 	if err != nil {
 		t.Fatalf("Bundles = %v", err)
 	}
@@ -91,9 +92,9 @@ func TestBundlesRetries(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		cl := &ghstore.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: func(time.Duration) {}}
+		cl := &ghstore.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 
-		got, err := cl.Bundles("acme/widget", digest)
+		got, err := cl.Bundles(t.Context(), "acme/widget", digest)
 		if err != nil || len(got) != 1 {
 			t.Errorf("Bundles = %v, %v — want the retry to succeed", got, err)
 		}
@@ -110,7 +111,7 @@ func TestBundlesRetries(t *testing.T) {
 			w.Write([]byte(`{"attestations": []}`)) //nolint:errcheck,gosec // test server write
 		})
 
-		_, err := c.Bundles("acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest)
 		if err == nil || !strings.Contains(err.Error(), "no attestations") {
 			t.Errorf("Bundles = %v, want the empty-store refusal", err)
 		}
@@ -133,7 +134,7 @@ func TestBundlesRetries(t *testing.T) {
 			http.Error(w, "secret prose", http.StatusInternalServerError)
 		})
 
-		_, err := c.Bundles("acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest)
 		if err == nil || !strings.Contains(err.Error(), "HTTP 500") {
 			t.Errorf("Bundles = %v, want the status", err)
 		}
@@ -150,7 +151,7 @@ func TestBundlesRetries(t *testing.T) {
 			w.Write([]byte(`not json`)) //nolint:errcheck,gosec // test server write
 		})
 
-		_, err := c.Bundles("acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest)
 		if err == nil || !strings.Contains(err.Error(), "page 1: jsonx: decode") {
 			t.Errorf("Bundles = %v, want the decode refusal", err)
 		}
@@ -168,7 +169,7 @@ func TestPropagationSignalIsUnchanged(t *testing.T) {
 		http.Error(w, "not yet", http.StatusNotFound)
 	})
 
-	_, err := c.Bundles("acme/widget", digest)
+	_, err := c.Bundles(t.Context(), "acme/widget", digest)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 404") {
 		t.Fatalf("Bundles = %v, want the propagation refusal", err)
 	}
@@ -193,7 +194,7 @@ func TestBundlesFailFast(t *testing.T) {
 	})
 	c.Attempts = 1
 
-	if _, err := c.Bundles("acme/widget", digest); err == nil {
+	if _, err := c.Bundles(t.Context(), "acme/widget", digest); err == nil {
 		t.Fatal("an empty store did not refuse")
 	}
 
@@ -245,9 +246,9 @@ func TestBundlesTransportFailures(t *testing.T) {
 
 		// DEL is a control character net/url refuses, so the request
 		// never exists to be sent.
-		c := &ghstore.Client{Base: "http://example\x7f.invalid", HTTP: http.DefaultClient, Sleep: func(time.Duration) {}}
+		c := &ghstore.Client{Base: "http://example\x7f.invalid", HTTP: http.DefaultClient, Sleep: noWait}
 
-		_, err := c.Bundles("acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest)
 		if err == nil || !strings.Contains(err.Error(), "build request") {
 			t.Fatalf("Bundles = %v, want the build-request refusal", err)
 		}
@@ -260,9 +261,9 @@ func TestBundlesTransportFailures(t *testing.T) {
 		base, cl := srv.URL, srv.Client()
 		srv.Close() // nothing listens now: the dial fails
 
-		c := &ghstore.Client{Base: base, HTTP: cl, Sleep: func(time.Duration) {}}
+		c := &ghstore.Client{Base: base, HTTP: cl, Sleep: noWait}
 
-		_, err := c.Bundles("acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest)
 		if err == nil || !strings.Contains(err.Error(), "connection refused") {
 			t.Fatalf("Bundles = %v, want the fetch refusal", err)
 		}
@@ -294,7 +295,7 @@ func TestBundlesTransportFailures(t *testing.T) {
 			conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n{\"attestations\":"))
 		})
 
-		_, err := c.Bundles("acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest)
 		if err == nil || !strings.Contains(err.Error(), "read") {
 			t.Fatalf("Bundles = %v, want the read refusal", err)
 		}
@@ -406,7 +407,11 @@ func newThrottleProbe(t *testing.T, refuse int32, respond func(http.ResponseWrit
 		HTTP: srv.Client(),
 		// The clock is the assertion: honouring the host's own number
 		// and ignoring it differ nowhere else.
-		Sleep: func(d time.Duration) { p.waits = append(p.waits, d) },
+		Sleep: func(_ context.Context, d time.Duration) error {
+			p.waits = append(p.waits, d)
+
+			return nil
+		},
 	}
 
 	return p
@@ -527,7 +532,7 @@ func TestThrottleIsNotAFactAboutTheDigest(t *testing.T) {
 
 			p := newThrottleProbe(t, tc.refuse, tc.respond)
 
-			got, err := p.client.Bundles("acme/widget", digest)
+			got, err := p.client.Bundles(t.Context(), "acme/widget", digest)
 
 			switch {
 			case tc.found && (err != nil || len(got) != 1):
@@ -591,7 +596,7 @@ func TestBundlesReadsEveryPage(t *testing.T) {
 	})
 	base = c.Base
 
-	got, err := c.Bundles("acme/widget", digest)
+	got, err := c.Bundles(t.Context(), "acme/widget", digest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,7 +634,7 @@ func TestBundlesNeverReturnsAPartialStore(t *testing.T) {
 	base = c.Base
 	c.Attempts = 2
 
-	got, err := c.Bundles("acme/widget", digest)
+	got, err := c.Bundles(t.Context(), "acme/widget", digest)
 	if err == nil || !strings.Contains(err.Error(), "after 2 attempt(s)") || !strings.Contains(err.Error(), "HTTP 500") {
 		t.Fatalf("Bundles = %v, want the failed page through the ladder", err)
 	}
@@ -638,3 +643,6 @@ func TestBundlesNeverReturnsAPartialStore(t *testing.T) {
 		t.Errorf("a failed read returned %d bundle(s)", len(got))
 	}
 }
+
+// noWait is a retry clock that takes no wall time.
+func noWait(context.Context, time.Duration) error { return nil }

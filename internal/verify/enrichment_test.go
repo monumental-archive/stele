@@ -133,7 +133,7 @@ func (w *enrichWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
 func (w *enrichWorld) runDemand(t *testing.T, d *verify.EnrichmentDemand) (*verify.VSAVerdict, error) {
 	t.Helper()
 
-	return verify.VSA(w.policy, coords, w.subjects, pins, w.store(t).view(), fakeBV{}, discardLog, d)
+	return verify.VSA(t.Context(), w.policy, coords, w.subjects, pins, w.store(t).view(), fakeBV{}, discardLog, d)
 }
 
 // runVerdictOnly is the corpus entry point: the same world judged by

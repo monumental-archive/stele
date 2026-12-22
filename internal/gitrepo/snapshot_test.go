@@ -1,6 +1,7 @@
 package gitrepo_test
 
 import (
+	"context"
 	"maps"
 	"os"
 	"os/exec"
@@ -16,7 +17,7 @@ import (
 func snapshotAt(t *testing.T, r *gitrepo.Repo, ref string) *chain.History {
 	t.Helper()
 
-	s, err := r.Snapshot(ref)
+	s, err := r.Snapshot(t.Context(), ref)
 	if err != nil {
 		t.Fatalf("Snapshot(%s) = %v", ref, err)
 	}
@@ -160,7 +161,7 @@ func TestSnapshotOfAnUnfoundedLedger(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(fx.dir, "refs/notes/absent")
+	r, err := gitrepo.Open(t.Context(), fx.dir, "refs/notes/absent")
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
@@ -186,7 +187,7 @@ func TestSnapshotRefusals(t *testing.T) {
 
 	for _, tt := range []struct {
 		name string
-		open func(dir string) (*gitrepo.Repo, error)
+		open func(ctx context.Context, dir string) (*gitrepo.Repo, error)
 		// spoil breaks the repository before the read.
 		spoil func(t *testing.T, fx fixture)
 		ref   string
@@ -239,10 +240,10 @@ func TestSnapshotRefusals(t *testing.T) {
 
 			open := tt.open
 			if open == nil {
-				open = func(dir string) (*gitrepo.Repo, error) { return gitrepo.Open(dir, notesRef) }
+				open = func(ctx context.Context, dir string) (*gitrepo.Repo, error) { return gitrepo.Open(ctx, dir, notesRef) }
 			}
 
-			r, err := open(fx.dir)
+			r, err := open(t.Context(), fx.dir)
 			if err != nil {
 				t.Fatalf("opening = %v", err)
 			}
@@ -252,7 +253,7 @@ func TestSnapshotRefusals(t *testing.T) {
 				ref = "refs/heads/main"
 			}
 
-			s, err := r.Snapshot(ref)
+			s, err := r.Snapshot(t.Context(), ref)
 			if err == nil || s != nil || !strings.HasPrefix(err.Error(), tt.want) {
 				t.Fatalf("Snapshot = %v, %v, want a refusal starting %q", s, err, tt.want)
 			}
@@ -281,13 +282,13 @@ func TestSnapshotRefusesALineItCannotRead(t *testing.T) {
 
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	want := `gitrepo: rev-list line "not a commit" is not a commit and its parents`
-	if s, err := r.Snapshot("refs/heads/main"); err == nil || s != nil || err.Error() != want {
+	if s, err := r.Snapshot(t.Context(), "refs/heads/main"); err == nil || s != nil || err.Error() != want {
 		t.Fatalf("Snapshot = %v, %v, want %q", s, err, want)
 	}
 }

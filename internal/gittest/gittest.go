@@ -69,7 +69,7 @@ func (r *Repo) GitIn(stdin []byte, args ...string) string {
 
 	when := fmt.Sprintf("@%d +0000", Epoch+r.tick*int(time.Minute/time.Second))
 
-	cmd := exec.Command("git", //nolint:gosec,noctx // fixed executable, test-owned args
+	cmd := exec.CommandContext(r.t.Context(), "git", //nolint:gosec // fixed executable, test-owned args
 		append([]string{"-C", r.Dir}, args...)...)
 	cmd.Env = gitrepo.Env(
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",

@@ -22,7 +22,9 @@ func TestSleepDefaultsToTheRealClock(t *testing.T) {
 	c := &Client{}
 
 	start := time.Now()
-	c.sleep(wait)
+	if err := c.sleep(t.Context(), wait); err != nil {
+		t.Fatalf("sleep = %v", err)
+	}
 
 	if elapsed := time.Since(start); elapsed < wait {
 		t.Fatalf("sleep(%v) returned after %v — a nil Sleep must be the real clock", wait, elapsed)

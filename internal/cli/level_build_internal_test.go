@@ -12,6 +12,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"maps"
@@ -285,7 +286,7 @@ func TestBuildOverAStream(t *testing.T) {
 
 			if tt.noTrust {
 				orig := resolveTrustedRoot
-				resolveTrustedRoot = func(trust.RootPlan) ([]byte, error) { return nil, errors.New("no root") }
+				resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return nil, errors.New("no root") }
 
 				t.Cleanup(func() { resolveTrustedRoot = orig })
 			}
@@ -386,7 +387,7 @@ func TestBuildReleaseSurfaceReportsItsAbsence(t *testing.T) {
 
 			if tt.noTrust {
 				orig := resolveTrustedRoot
-				resolveTrustedRoot = func(trust.RootPlan) ([]byte, error) { return nil, errors.New("no root") }
+				resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return nil, errors.New("no root") }
 
 				t.Cleanup(func() { resolveTrustedRoot = orig })
 			}

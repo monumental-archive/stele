@@ -10,6 +10,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -113,7 +114,7 @@ type releaseWorld struct {
 // mapStore serves the prepared bundles by subject digest.
 type mapStore map[string][]verify.StoredBundle
 
-func (m mapStore) Bundles(_, sha256Hex string) ([]verify.StoredBundle, error) {
+func (m mapStore) Bundles(_ context.Context, _, sha256Hex string) ([]verify.StoredBundle, error) {
 	return m[sha256Hex], nil
 }
 

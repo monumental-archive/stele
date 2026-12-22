@@ -16,6 +16,7 @@
 package emit
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"time"
@@ -40,10 +41,10 @@ type Git interface {
 // already taken never does.
 type GitReader interface {
 	verify.HistorySource
-	Parents(rev string) ([]string, error)
-	Note(rev string) ([]byte, error)
-	CommitTime(rev string) (string, error)
-	IsAncestor(rev, ref string) (bool, error)
+	Parents(ctx context.Context, rev string) ([]string, error)
+	Note(ctx context.Context, rev string) ([]byte, error)
+	CommitTime(ctx context.Context, rev string) (string, error)
+	IsAncestor(ctx context.Context, rev, ref string) (bool, error)
 }
 
 // GitLedger is the write-and-prove half: note writes, the notes-ref
@@ -51,11 +52,11 @@ type GitReader interface {
 // the storage identity is usable, DryRunPushNotes proves the push
 // can land before signing mints anything irreversible (#236).
 type GitLedger interface {
-	AddNote(rev string, note []byte) error
-	FetchNotes() error
-	PushNotes() error
-	CommitterIdent() error
-	DryRunPushNotes(rev string) error
+	AddNote(ctx context.Context, rev string, note []byte) error
+	FetchNotes(ctx context.Context) error
+	PushNotes(ctx context.Context) error
+	CommitterIdent(ctx context.Context) error
+	DryRunPushNotes(ctx context.Context, rev string) error
 }
 
 // Signer signs one payload and returns the Sigstore bundle JSON. The

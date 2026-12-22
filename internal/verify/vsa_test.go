@@ -65,6 +65,7 @@ func (w *vsaWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
 	}}
 
 	return verify.VSA(
+		t.Context(),
 		loadPolicy(t), coords, w.subjects, pins, w.store.view(), fakeBV{}, discardLog, &verify.EnrichmentDemand{},
 	)
 }
@@ -129,7 +130,7 @@ func TestVSALevelsAreWhatEverySubjectClaims(t *testing.T) {
 				store.bundles[sha] = []verify.StoredBundle{{URI: "https://store.example/vsa", Bundle: bundle}}
 			}
 
-			verdict, err := verify.VSA(loadPolicy(t), coords, subjects, pins, store.view(), fakeBV{}, discardLog,
+			verdict, err := verify.VSA(t.Context(), loadPolicy(t), coords, subjects, pins, store.view(), fakeBV{}, discardLog,
 				&verify.EnrichmentDemand{})
 			if err != nil {
 				t.Fatalf("VSA = %v", err)
@@ -167,7 +168,7 @@ func TestVSALegacyRoot(t *testing.T) {
 		w.appSHA: {{URI: "u", Bundle: bundle}},
 	}}
 
-	if _, err := verify.VSA(loadPolicy(t), legacy, w.subjects, pins, store.view(), fakeBV{}, discardLog,
+	if _, err := verify.VSA(t.Context(), loadPolicy(t), legacy, w.subjects, pins, store.view(), fakeBV{}, discardLog,
 		&verify.EnrichmentDemand{}); err != nil {
 		t.Errorf("VSA under the enumerated legacy root = %v, want acceptance", err)
 	}
@@ -182,7 +183,7 @@ func TestVSALegacyRoot(t *testing.T) {
 	}).bytes(t)
 	store.bundles[w.appSHA] = []verify.StoredBundle{{URI: "u", Bundle: bundle}}
 
-	if _, err := verify.VSA(loadPolicy(t), other, w.subjects, pins, store.view(), fakeBV{}, discardLog,
+	if _, err := verify.VSA(t.Context(), loadPolicy(t), other, w.subjects, pins, store.view(), fakeBV{}, discardLog,
 		&verify.EnrichmentDemand{}); err == nil {
 		t.Error("VSA accepted a legacy-signed verdict for a release the policy does not enumerate")
 	}

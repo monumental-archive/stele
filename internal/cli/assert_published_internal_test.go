@@ -8,6 +8,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,7 +31,7 @@ type pubStores struct {
 	asked  []string
 }
 
-func (s *pubStores) Fetch(name, url string) (string, error) {
+func (s *pubStores) Fetch(_ context.Context, name, url string) (string, error) {
 	s.asked = append(s.asked, url)
 
 	if d, ok := s.served[url]; ok {

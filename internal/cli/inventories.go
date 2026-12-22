@@ -16,6 +16,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -49,12 +50,12 @@ var (
 	// trackedManifests answers which dependency manifests the tree's
 	// index tracks.
 	trackedManifests = func(tree string) ([]string, error) {
-		r, err := gitrepo.OpenObjects(tree)
+		r, err := gitrepo.OpenObjects(context.TODO(), tree)
 		if err != nil {
 			return nil, err
 		}
 
-		return r.TrackedPaths(manifestPathspecs()...)
+		return r.TrackedPaths(context.TODO(), manifestPathspecs()...)
 	}
 
 	// newDependencyGraph reads the forge's dependency-graph export.
@@ -63,7 +64,7 @@ var (
 
 // dependencyGraph is the one forge read this mode makes.
 type dependencyGraph interface {
-	DependencyGraphSBOM(owner, repo string) ([]byte, error)
+	DependencyGraphSBOM(ctx context.Context, owner, repo string) ([]byte, error)
 }
 
 // releaseInventoriesArgs is the mode's whole argument surface.
@@ -511,7 +512,7 @@ func (r *inventoriesRun) withoutPlans() ([]string, error) {
 
 	owner, repo, _ := strings.Cut(r.ia.repo, "/")
 
-	raw, err := newDependencyGraph().DependencyGraphSBOM(owner, repo)
+	raw, err := newDependencyGraph().DependencyGraphSBOM(context.TODO(), owner, repo)
 	if err != nil {
 		return nil, fmt.Errorf("derive inventories: %w", err)
 	}

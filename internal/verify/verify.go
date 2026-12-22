@@ -13,6 +13,7 @@
 package verify
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -104,7 +105,7 @@ type StoredBundle struct {
 // fetch here also a persistence proof. The engine reads one through a
 // StoreView, so an implementation need remember nothing.
 type Store interface {
-	Bundles(slug, sha256Hex string) ([]StoredBundle, error)
+	Bundles(ctx context.Context, slug, sha256Hex string) ([]StoredBundle, error)
 }
 
 // BundleVerifier is the cryptographic boundary, interface-shaped so

@@ -7,6 +7,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -63,7 +64,7 @@ func openFullDepth(
 	vp *policy.Policy, rootJSON []byte, owesSource bool, log func(string, ...any),
 ) (*assert.FullDepth, func(io.Writer), error) {
 	pins := newGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
-	if err := pins.Check(); err != nil {
+	if err := pins.Check(context.TODO()); err != nil {
 		return nil, nil, err
 	}
 
@@ -277,7 +278,7 @@ type engineVerifier struct {
 // sourceHistories serves, per repository, the fetched clone and its
 // verified chains together.
 type sourceHistories interface {
-	History(r verify.Repository) (*sourceHistory, error)
+	History(ctx context.Context, r verify.Repository) (*sourceHistory, error)
 }
 
 // sessionHistories is sourceHistories over the walk's git session. The
@@ -297,12 +298,12 @@ func newSessionHistories(s *gitfetch.Session, vp *policy.Policy, bv verify.Bundl
 
 // History implements sourceHistories. A fetch that failed is the
 // session's to remember.
-func (s *sessionHistories) History(r verify.Repository) (*sourceHistory, error) {
+func (s *sessionHistories) History(ctx context.Context, r verify.Repository) (*sourceHistory, error) {
 	if h, ok := s.bound[r]; ok {
 		return h, nil
 	}
 
-	g, err := s.session.Repo(r.Owner, r.Name)
+	g, err := s.session.Repo(ctx, r.Owner, r.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -315,41 +316,41 @@ func (s *sessionHistories) History(r verify.Repository) (*sourceHistory, error) 
 
 // SourceVSA implements assert.DeepVerifier: the one read of a source
 // verdict, over the repository's fetched history.
-func (e *engineVerifier) SourceVSA(c verify.Coords, envelope []byte, pins verify.Pins) error {
+func (e *engineVerifier) SourceVSA(ctx context.Context, c verify.Coords, envelope []byte, pins verify.Pins) error {
 	if e.history == nil {
 		return errors.New("no history was fetched for source verdicts — the walk owes none")
 	}
 
-	h, err := e.history.History(c.Repository())
+	h, err := e.history.History(ctx, c.Repository())
 	if err != nil {
 		return err
 	}
 
-	_, err = readSourceVerdict(e.vp, c, pins, h, envelope, e.bv)
+	_, err = readSourceVerdict(ctx, e.vp, c, pins, h, envelope, e.bv)
 
 	return err
 }
 
 func (e *engineVerifier) Release(
-	c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
+	ctx context.Context, c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
 	store *verify.StoreView, decision bool,
 ) error {
 	if !decision {
-		_, err := verify.ReleaseProvenance(e.vp, c, subjects, pins, store, e.bv, func(string, ...any) {})
+		_, err := verify.ReleaseProvenance(ctx, e.vp, c, subjects, pins, store, e.bv, func(string, ...any) {})
 
 		return err
 	}
 
-	_, err := verify.Release(e.vp, c, subjects, sboms, pins, store, e.bv, func(string, ...any) {})
+	_, err := verify.Release(ctx, e.vp, c, subjects, sboms, pins, store, e.bv, func(string, ...any) {})
 
 	return err
 }
 
 func (e *engineVerifier) VSA(
-	c verify.Coords, subjects []verify.Subject, pins verify.Pins,
+	ctx context.Context, c verify.Coords, subjects []verify.Subject, pins verify.Pins,
 	store *verify.StoreView, demand *verify.EnrichmentDemand,
 ) error {
-	_, err := verify.VSA(e.vp, c, subjects, pins, store, e.bv, func(string, ...any) {}, demand)
+	_, err := verify.VSA(ctx, e.vp, c, subjects, pins, store, e.bv, func(string, ...any) {}, demand)
 
 	return err
 }

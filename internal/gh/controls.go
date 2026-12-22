@@ -11,6 +11,7 @@
 package gh
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
@@ -40,8 +41,8 @@ type branchRule struct {
 // subject-issued records against. The answer is the platform's, about
 // now; whether now is the revision under judgment is the judge's
 // question, not this read's.
-func EnforcedControls(r RulesReader, owner, repo, branch string) (*level.LiveRules, error) {
-	raw, err := r.BranchRules(owner, repo, branch)
+func EnforcedControls(ctx context.Context, r RulesReader, owner, repo, branch string) (*level.LiveRules, error) {
+	raw, err := r.BranchRules(ctx, owner, repo, branch)
 	if err != nil {
 		return nil, err
 	}

@@ -36,6 +36,7 @@ package trust
 
 import (
 	"bytes"
+	"context"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -95,7 +96,9 @@ type TagVerdict struct {
 // floor's observer obligations, and the tagger clock's consistency
 // with the countersigned issuance. Returns the verdict with the
 // depth actually reached.
-func (t *Verifier) VerifyTag(payload, sigPEM []byte, id TagIdentity, floor TagFloor) (*TagVerdict, error) {
+func (t *Verifier) VerifyTag(
+	ctx context.Context, payload, sigPEM []byte, id TagIdentity, floor TagFloor,
+) (*TagVerdict, error) {
 	if floor != TagFloorCertificateTransparency && floor != TagFloorObserverTimestamp {
 		return nil, fmt.Errorf("trust: unknown tag proof floor %q", floor)
 	}
@@ -132,7 +135,7 @@ func (t *Verifier) VerifyTag(payload, sigPEM []byte, id TagIdentity, floor TagFl
 		return nil, err
 	}
 
-	verdict, issuance, err := t.judgeTag(leaf, pieces, id, floor)
+	verdict, issuance, err := t.judgeTag(ctx, leaf, pieces, id, floor)
 	if err != nil {
 		return nil, err
 	}
@@ -157,9 +160,9 @@ func (t *Verifier) VerifyTag(payload, sigPEM []byte, id TagIdentity, floor TagFl
 // tampering-shaped and must refuse loudly, never be ignored down to
 // a shallower success.
 func (t *Verifier) judgeTag(
-	leaf *x509.Certificate, pieces *cmsPieces, id TagIdentity, floor TagFloor,
+	ctx context.Context, leaf *x509.Certificate, pieces *cmsPieces, id TagIdentity, floor TagFloor,
 ) (*TagVerdict, ObservedInstant, error) {
-	receipts, err := parseTagTlogEntries(pieces, leaf)
+	receipts, err := parseTagTlogEntries(ctx, pieces, leaf)
 	if err != nil {
 		return nil, ObservedInstant{}, err
 	}
@@ -303,7 +306,7 @@ func (r tagReceipts) rebuiltNote() string {
 // holds a Rekor v1 entry field-by-field against this signature, this
 // certificate and this digest, so there is nothing to rebuild and
 // rebuilding would only add a second definition of the same bytes.
-func parseTagTlogEntries(pieces *cmsPieces, leaf *x509.Certificate) (tagReceipts, error) {
+func parseTagTlogEntries(ctx context.Context, pieces *cmsPieces, leaf *x509.Certificate) (tagReceipts, error) {
 	receipts := tagReceipts{entries: make([]*tlog.Entry, 0, len(pieces.tlogEntries))}
 
 	for _, data := range pieces.tlogEntries {
@@ -317,7 +320,7 @@ func parseTagTlogEntries(pieces *cmsPieces, leaf *x509.Certificate) (tagReceipts
 		}
 
 		if len(pb.GetCanonicalizedBody()) == 0 {
-			body, berr := rebuildRekorBody(pb.GetKindVersion(), leaf, pieces)
+			body, berr := rebuildRekorBody(ctx, pb.GetKindVersion(), leaf, pieces)
 			if berr != nil {
 				return tagReceipts{}, berr
 			}

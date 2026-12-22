@@ -10,6 +10,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -200,7 +201,7 @@ func (r *baseRun) judge() {
 		check := r.journal.Check(c.ref, c.assertion())
 
 		if c.scope != nil {
-			approval, err := c.scope.JudgeBase(c.ref, r.att, check.Diverged)
+			approval, err := c.scope.JudgeBase(context.TODO(), c.ref, r.att, check.Diverged)
 			if err != nil {
 				r.out.logf("verify base: %v", err)
 
@@ -212,7 +213,7 @@ func (r *baseRun) judge() {
 				r.facts = append(r.facts, report.Fact{Name: approval.Fact + ":" + c.ref, Value: approval.Value})
 			}
 		} else {
-			facts, err := c.upstream.JudgeUpstream(c.ref, r.binds, r.reader, check.Diverged)
+			facts, err := c.upstream.JudgeUpstream(context.TODO(), c.ref, r.binds, r.reader, check.Diverged)
 			if err != nil {
 				r.out.logf("verify base: %v", err)
 

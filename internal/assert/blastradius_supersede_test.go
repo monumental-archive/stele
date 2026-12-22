@@ -10,6 +10,7 @@ package assert_test
 
 import (
 	"bytes"
+	"context"
 	"sort"
 	"strings"
 	"testing"
@@ -25,7 +26,7 @@ import (
 // different things.
 type scriptedScanner map[string]string
 
-func (s scriptedScanner) Scan(sbom []byte) ([]byte, error) {
+func (s scriptedScanner) Scan(_ context.Context, sbom []byte) ([]byte, error) {
 	out, ok := s[string(sbom)]
 	if !ok {
 		return []byte(`{"results": []}`), nil
@@ -86,7 +87,7 @@ func runSuperseding(
 ) *report.Report {
 	t.Helper()
 
-	rep, err := assert.BlastRadius(pol, orgPop(t, f, nil), f, scans, d,
+	rep, err := assert.BlastRadius(t.Context(), pol, orgPop(t, f, nil), f, scans, d,
 		report.NewJournal(), func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("BlastRadius: %v", err)

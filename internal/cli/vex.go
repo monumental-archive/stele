@@ -18,6 +18,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -424,7 +425,7 @@ func scanSubject(
 		return triage.Split{}, fmt.Errorf("derive vex: %s: %w", s.product, aerr)
 	}
 
-	report, err := scanner.Scan(inventory)
+	report, err := scanner.Scan(context.TODO(), inventory)
 	if errors.Is(err, osv.ErrZeroPackages) {
 		// A scan that read nothing must not report clean: an inventory
 		// parsing to zero packages would derive a document asserting

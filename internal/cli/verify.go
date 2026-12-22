@@ -9,6 +9,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -86,12 +87,12 @@ var (
 	}
 
 	openHistory = func(dir, notesRef, ref string) (*chain.History, error) {
-		r, err := gitrepo.Open(dir, notesRef)
+		r, err := gitrepo.Open(context.TODO(), dir, notesRef)
 		if err != nil {
 			return nil, err
 		}
 
-		return r.Snapshot(ref)
+		return r.Snapshot(context.TODO(), ref)
 	}
 )
 
@@ -1238,6 +1239,7 @@ func runVerify(va *verifyArgs, out *latch) (*verifyOutcome, error) {
 		sboms := verify.SBOMs{Assets: va.sbomList, Planned: va.inventoryList}
 
 		verdict, err := verify.Release(
+			context.TODO(),
 			va.p, va.coords, va.subjectList, sboms, pins, verify.NewStoreView(newStore(va.noRetry)), va.bv, out.logf,
 		)
 		if err != nil {
@@ -1252,7 +1254,7 @@ func runVerify(va *verifyArgs, out *latch) (*verifyOutcome, error) {
 		// The empty demand, never nil: a stranger has no evidence
 		// classes, and gets the whole universal obligation.
 		verdict, err := verify.VSA(
-			va.p, va.coords, va.subjectList, pins, verify.NewStoreView(newStore(va.noRetry)), va.bv, out.logf,
+			context.TODO(), va.p, va.coords, va.subjectList, pins, verify.NewStoreView(newStore(va.noRetry)), va.bv, out.logf,
 			&verify.EnrichmentDemand{},
 		)
 		if err != nil {

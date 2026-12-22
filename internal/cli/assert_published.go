@@ -9,6 +9,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -146,7 +147,9 @@ func assertPublished(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 
-	rep := assert.Published(pa.repo+pa.atTag(), located, images, newPublishedFetcher(), newOCIReader(), j, out.logf)
+	rep := assert.Published(
+		context.TODO(), pa.repo+pa.atTag(), located, images, newPublishedFetcher(), newOCIReader(), j, out.logf,
+	)
 
 	if pa.out != "" && rep.Passed() {
 		if code := writeDoc(pa.out, func(w io.Writer) error { return writeJudgedLines(w, rep.Judged()) }); code != exitOK {

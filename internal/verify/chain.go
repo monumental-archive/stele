@@ -10,6 +10,7 @@
 package verify
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -36,7 +37,7 @@ var ErrNoChain = errors.New("no chain founded on this branch")
 type HistorySource interface {
 	// HistoryAt takes the history that starts at a ref or a full
 	// revision, as it stands now.
-	HistoryAt(ref string) (*chain.History, error)
+	HistoryAt(ctx context.Context, ref string) (*chain.History, error)
 }
 
 // ChainVerdict proves one branch's chain walked clean: coverage from

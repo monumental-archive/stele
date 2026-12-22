@@ -102,7 +102,7 @@ func TestStatements(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := oci.Client{}.Statements(w.repo, dig.String(), provV02)
+	got, err := oci.Client{}.Statements(t.Context(), w.repo, dig.String(), provV02)
 	if err != nil {
 		t.Fatalf("Statements = %v", err)
 	}
@@ -170,7 +170,7 @@ func TestStatementsByDigestAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := oci.Client{}.Statements(w.repo, dig.String(), provV02)
+	got, err := oci.Client{}.Statements(t.Context(), w.repo, dig.String(), provV02)
 	if err != nil || len(got) != 1 || string(got[0].Statements[0]) != `{"build": "pinned"}` {
 		t.Fatalf("Statements = %+v, %v; want the pinned index's provenance", got, err)
 	}
@@ -181,12 +181,12 @@ func TestStatementsRefusals(t *testing.T) {
 
 	w := newWorld(t)
 
-	if _, err := (oci.Client{}).Statements(w.repo, "not-a-digest", provV02); err == nil ||
+	if _, err := (oci.Client{}).Statements(t.Context(), w.repo, "not-a-digest", provV02); err == nil ||
 		!strings.Contains(err.Error(), "oci: "+w.repo+"@not-a-digest") {
 		t.Fatalf("a malformed reference = %v", err)
 	}
 
-	if _, err := (oci.Client{}).Statements(w.repo, absentBlob, provV02); err == nil ||
+	if _, err := (oci.Client{}).Statements(t.Context(), w.repo, absentBlob, provV02); err == nil ||
 		!strings.Contains(err.Error(), "oci: fetching index") {
 		t.Fatalf("an absent index = %v", err)
 	}

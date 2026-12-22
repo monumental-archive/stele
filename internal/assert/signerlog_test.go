@@ -2,6 +2,7 @@ package assert_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -372,12 +373,14 @@ func (c *fakeClock) Now() time.Time {
 	return c.now
 }
 
-func (c *fakeClock) Sleep(d time.Duration) {
+func (c *fakeClock) Sleep(_ context.Context, d time.Duration) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	c.slept = append(c.slept, d)
 	c.now = c.now.Add(d)
+
+	return nil
 }
 
 func (c *fakeClock) Slept() []time.Duration {

@@ -11,6 +11,7 @@
 package oci
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"sort"
@@ -51,17 +52,17 @@ type StatementReader interface {
 	// predicateType its attestation manifest carries. Only layers
 	// annotated with that predicate type are fetched: an index also
 	// carries SBOM layers megabytes large that this read never needs.
-	Statements(image, digest, predicateType string) ([]PlatformStatements, error)
+	Statements(ctx context.Context, image, digest, predicateType string) ([]PlatformStatements, error)
 }
 
 // Statements implements StatementReader.
-func (Client) Statements(image, digest, predicateType string) ([]PlatformStatements, error) {
+func (Client) Statements(ctx context.Context, image, digest, predicateType string) ([]PlatformStatements, error) {
 	ref, err := name.NewDigest(image + "@" + digest)
 	if err != nil {
 		return nil, fmt.Errorf("oci: %s@%s: %w", image, digest, err)
 	}
 
-	idx, err := remote.Index(ref, remote.WithAuthFromKeychain(authn.DefaultKeychain))
+	idx, err := remote.Index(ref, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain))
 	if err != nil {
 		return nil, fmt.Errorf("oci: fetching index %s@%s: %w", image, digest, err)
 	}

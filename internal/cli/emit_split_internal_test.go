@@ -11,6 +11,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -87,8 +88,7 @@ func (digestBV) LoggedAt(*trust.Verified) (time.Time, error) {
 func splitEnv(t *testing.T) []string {
 	t.Helper()
 
-	//nolint:noctx // local probe, no cancellation surface
-	out, err := exec.Command("git", "rev-parse", "--local-env-vars").Output()
+	out, err := exec.CommandContext(t.Context(), "git", "rev-parse", "--local-env-vars").Output()
 	if err != nil {
 		t.Fatalf("git rev-parse --local-env-vars: %v", err)
 	}
@@ -106,7 +106,8 @@ func splitEnv(t *testing.T) []string {
 func splitGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) //nolint:gosec,noctx // test-owned args
+	//nolint:gosec // test-owned args
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = splitEnv(t)
 
 	var out bytes.Buffer
@@ -282,12 +283,12 @@ func (w *splitWorld) walk(t *testing.T, remote string) {
 
 	p := loadTestPolicy(t)
 
-	r, err := gitrepo.Open(clone(t, remote), *p.Source.NotesRef)
+	r, err := gitrepo.Open(t.Context(), clone(t, remote), *p.Source.NotesRef)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	h, err := r.Snapshot("refs/heads/main")
+	h, err := r.Snapshot(t.Context(), "refs/heads/main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -621,26 +622,26 @@ type stagingGit struct {
 	staged                        bool
 }
 
-func (g *stagingGit) StageNotes() (func() error, error) {
+func (g *stagingGit) StageNotes(context.Context) (func(context.Context) error, error) {
 	if g.stageErr != nil {
 		return nil, g.stageErr
 	}
 
 	g.staged = true
 
-	return func() error {
+	return func(context.Context) error {
 		g.staged = false
 
 		return g.releaseErr
 	}, nil
 }
 
-func (g *stagingGit) Note(rev string) ([]byte, error) {
+func (g *stagingGit) Note(ctx context.Context, rev string) ([]byte, error) {
 	if g.noteErr != nil && len(g.notes) > 0 {
 		return nil, g.noteErr
 	}
 
-	return g.fakeEmitGit.Note(rev)
+	return g.fakeEmitGit.Note(ctx, rev)
 }
 
 // TestEmitChainSplitRefusals: every guard branch of the CLI's two

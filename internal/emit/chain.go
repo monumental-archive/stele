@@ -9,6 +9,7 @@
 package emit
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -62,26 +63,26 @@ type ChainInputs struct {
 // which is what closes the lost-update window structurally
 // (.github#434 rule 3).
 func Chain(
-	p *policy.Policy, in *ChainInputs,
+	ctx context.Context, p *policy.Policy, in *ChainInputs,
 	g Git, s Signer, bv BlobVerifier, now func() time.Time, log Logf,
 ) error {
-	e, err := newChainRun(p, in, g, s, bv, now, log)
+	e, err := newChainRun(ctx, p, in, g, s, bv, now, log)
 	if err != nil {
 		return err
 	}
 
-	if err := e.preflight(true); err != nil {
+	if err := e.preflight(ctx, true); err != nil {
 		return err
 	}
 
 	for attempt := 1; attempt <= pushAttempts; attempt++ {
 		if attempt > 1 {
-			if ferr := g.FetchNotes(); ferr != nil {
+			if ferr := g.FetchNotes(ctx); ferr != nil {
 				return fmt.Errorf("emit: refetching the notes ref: %w", ferr)
 			}
 		}
 
-		emitted, err := e.once()
+		emitted, err := e.once(ctx)
 		if err != nil {
 			return err
 		}
@@ -92,7 +93,7 @@ func Chain(
 			return nil
 		}
 
-		if err := g.PushNotes(); err == nil {
+		if err := g.PushNotes(ctx); err == nil {
 			log("emit: %d chain link(s) pushed (attempt %d)", len(emitted), attempt)
 
 			return nil
@@ -113,19 +114,19 @@ func Chain(
 // half, which judges them as a stranger would. Chain is this half
 // followed by the push, so the two cannot drift.
 func ChainLinks(
-	p *policy.Policy, in *ChainInputs,
+	ctx context.Context, p *policy.Policy, in *ChainInputs,
 	g Git, s Signer, bv BlobVerifier, now func() time.Time, log Logf,
 ) ([]string, error) {
-	e, err := newChainRun(p, in, g, s, bv, now, log)
+	e, err := newChainRun(ctx, p, in, g, s, bv, now, log)
 	if err != nil {
 		return nil, err
 	}
 
-	if perr := e.preflight(false); perr != nil {
+	if perr := e.preflight(ctx, false); perr != nil {
 		return nil, perr
 	}
 
-	emitted, err := e.once()
+	emitted, err := e.once(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +140,7 @@ func ChainLinks(
 
 // newChainRun validates one emission's inputs and binds its state.
 func newChainRun(
-	p *policy.Policy, in *ChainInputs,
+	ctx context.Context, p *policy.Policy, in *ChainInputs,
 	g Git, s Signer, bv BlobVerifier, now func() time.Time, log Logf,
 ) (*chainRun, error) {
 	if in == nil {
@@ -155,7 +156,7 @@ func newChainRun(
 		return nil, err
 	}
 
-	onBranch, err := g.IsAncestor(in.Rev, in.Ref)
+	onBranch, err := g.IsAncestor(ctx, in.Rev, in.Ref)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +248,7 @@ type chainRun struct {
 // provePush is false only for the signing half alone (ChainLinks):
 // the push proof needs the very grant that half must not hold, and
 // the append half proves the push by making it.
-func (e *chainRun) preflight(provePush bool) error {
+func (e *chainRun) preflight(ctx context.Context, provePush bool) error {
 	if e.in.WorkflowRef == "" {
 		// An emitter that cannot state its own workflow identity
 		// cannot prove it runs under the reserved path, and an
@@ -268,14 +269,14 @@ func (e *chainRun) preflight(provePush bool) error {
 		return fmt.Errorf("emit: preflight: %w", err)
 	}
 
-	if err := e.g.CommitterIdent(); err != nil {
+	if err := e.g.CommitterIdent(ctx); err != nil {
 		return fmt.Errorf("emit: preflight: %w", err)
 	}
 
 	// At genesis there is no ledger to prove a fast-forward against;
 	// every later emission proves the push before signing.
 	if provePush && !e.in.Genesis {
-		if err := e.g.DryRunPushNotes(e.in.Rev); err != nil {
+		if err := e.g.DryRunPushNotes(ctx, e.in.Rev); err != nil {
 			return fmt.Errorf("emit: preflight: %w", err)
 		}
 	}
@@ -289,8 +290,8 @@ func (e *chainRun) preflight(provePush bool) error {
 // that follows a refetch judges the ledger the refetch brought.
 // Returns the revisions linked, oldest first; none means the ledger
 // already covers everything and there is nothing to push.
-func (e *chainRun) once() ([]string, error) {
-	h, err := e.g.HistoryAt(e.in.Rev)
+func (e *chainRun) once(ctx context.Context) ([]string, error) {
+	h, err := e.g.HistoryAt(ctx, e.in.Rev)
 	if err != nil {
 		return nil, fmt.Errorf("emit: history of %s: %w", e.in.Rev, err)
 	}
@@ -315,7 +316,7 @@ func (e *chainRun) once() ([]string, error) {
 	}
 
 	for _, rev := range heal {
-		if err := e.link(rev, tail); err != nil {
+		if err := e.link(ctx, rev, tail); err != nil {
 			return nil, err
 		}
 
@@ -579,8 +580,8 @@ func subjectNamesRevision(stmt *intoto.Statement, rev string) error {
 // the self-verification with a stranger's inputs, the level computed
 // from the VERIFIED statement, the VSA derived from it, and the note
 // written to the object store.
-func (e *chainRun) link(rev, tail string) error {
-	prov, err := e.provenance(rev, tail)
+func (e *chainRun) link(ctx context.Context, rev, tail string) error {
+	prov, err := e.provenance(ctx, rev, tail)
 	if err != nil {
 		return err
 	}
@@ -610,7 +611,7 @@ func (e *chainRun) link(rev, tail string) error {
 		return fmt.Errorf("emit: note for %s: %w", rev, err)
 	}
 
-	if aerr := e.g.AddNote(rev, note); aerr != nil {
+	if aerr := e.g.AddNote(ctx, rev, note); aerr != nil {
 		return aerr
 	}
 
@@ -619,7 +620,7 @@ func (e *chainRun) link(rev, tail string) error {
 	// ledgerPrev will hash are the stored bytes, nothing else
 	// (.github#434 rule 2), so storage mangling the note into
 	// something else must refuse here, not verify red later.
-	stored, err := e.g.Note(rev)
+	stored, err := e.g.Note(ctx, rev)
 	if err != nil {
 		return fmt.Errorf("emit: reading back the note for %s: %w", rev, err)
 	}
@@ -647,13 +648,13 @@ type provDoc struct {
 }
 
 // provenance renders the provenance statement for one revision.
-func (e *chainRun) provenance(rev, tail string) (*provDoc, error) {
-	parents, err := e.g.Parents(rev)
+func (e *chainRun) provenance(ctx context.Context, rev, tail string) (*provDoc, error) {
+	parents, err := e.g.Parents(ctx, rev)
 	if err != nil {
 		return nil, err
 	}
 
-	ctStr, err := e.g.CommitTime(rev)
+	ctStr, err := e.g.CommitTime(ctx, rev)
 	if err != nil {
 		return nil, err
 	}
@@ -663,7 +664,7 @@ func (e *chainRun) provenance(rev, tail string) (*provDoc, error) {
 		return nil, fmt.Errorf("emit: commit time of %s: %w", rev, err)
 	}
 
-	ledgerPrev, err := e.ledgerPrev(tail)
+	ledgerPrev, err := e.ledgerPrev(ctx, tail)
 	if err != nil {
 		return nil, err
 	}
@@ -718,12 +719,12 @@ func (e *chainRun) provenance(rev, tail string) (*provDoc, error) {
 // read back OUT of the object store — never bytes this process wrote
 // (.github#434 rule 2), and through the same digest function the
 // verify walk proves against (rule 1).
-func (e *chainRun) ledgerPrev(tail string) (jsonx.Raw, error) {
+func (e *chainRun) ledgerPrev(ctx context.Context, tail string) (jsonx.Raw, error) {
 	if tail == "" {
 		return jsonx.Raw("null"), nil
 	}
 
-	stored, err := e.g.Note(tail)
+	stored, err := e.g.Note(ctx, tail)
 	if err != nil {
 		return nil, fmt.Errorf("emit: note for %s: %w", tail, err)
 	}

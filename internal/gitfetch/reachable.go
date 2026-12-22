@@ -1,6 +1,9 @@
 package gitfetch
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
 // errNotEveryRef refuses Reachable on a session that fetched less than
 // every branch and every tag at full depth.
@@ -21,15 +24,15 @@ var errNotEveryRef = errors.New(
 // brought down is reachable from none of them — and so is an ancestor
 // of no tag's target. A session that fetched less refuses by name
 // rather than turn "not fetched" into "not reachable".
-func (s *Session) Reachable(owner, repo, commit string) (bool, error) {
+func (s *Session) Reachable(ctx context.Context, owner, repo, commit string) (bool, error) {
 	if !s.Want.Heads || !s.Want.Tags || s.Want.Shallow {
 		return false, errNotEveryRef
 	}
 
-	r, err := s.Repo(owner, repo)
+	r, err := s.Repo(ctx, owner, repo)
 	if err != nil {
 		return false, err
 	}
 
-	return r.HasCommit(commit)
+	return r.HasCommit(ctx, commit)
 }

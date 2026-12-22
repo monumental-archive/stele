@@ -53,26 +53,26 @@ func stageOnce(t *testing.T, withLedger bool) {
 
 	before := notesRefs(g)
 
-	r, err := gitrepo.Open(g.Dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), g.Dir, notesRef)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	release, err := r.StageNotes()
+	release, err := r.StageNotes(t.Context())
 	if err != nil {
 		t.Fatalf("StageNotes = %v", err)
 	}
 
-	if aerr := r.AddNote(tip, []byte("staged")); aerr != nil {
+	if aerr := r.AddNote(t.Context(), tip, []byte("staged")); aerr != nil {
 		t.Fatal(aerr)
 	}
 
-	if staged, nerr := r.Note(tip); nerr != nil || string(staged) != "staged\n" {
+	if staged, nerr := r.Note(t.Context(), tip); nerr != nil || string(staged) != "staged\n" {
 		t.Fatalf("staged note = %q, %v; want git's stored bytes", staged, nerr)
 	}
 
 	if withLedger {
-		if seeded, nerr := r.Note(root); nerr != nil || string(seeded) != "founding\n" {
+		if seeded, nerr := r.Note(t.Context(), root); nerr != nil || string(seeded) != "founding\n" {
 			t.Fatalf("the staged ledger does not carry the ledger's notes: %q, %v", seeded, nerr)
 		}
 	}
@@ -81,7 +81,7 @@ func stageOnce(t *testing.T, withLedger bool) {
 		t.Fatalf("no scratch ref while staged: %q", got)
 	}
 
-	if rerr := release(); rerr != nil {
+	if rerr := release(t.Context()); rerr != nil {
 		t.Fatalf("release = %v", rerr)
 	}
 
@@ -89,7 +89,7 @@ func stageOnce(t *testing.T, withLedger bool) {
 		t.Fatalf("refs/notes/ moved: before %q, after %q", before, after)
 	}
 
-	if note, nerr := r.Note(tip); nerr != nil || note != nil {
+	if note, nerr := r.Note(t.Context(), tip); nerr != nil || note != nil {
 		t.Fatalf("after release the repository reads the ledger again; got %q, %v", note, nerr)
 	}
 }
@@ -109,7 +109,7 @@ func TestStageNotesOfABrokenRef(t *testing.T) {
 			r := openAt(t, g.Dir)
 			breakLedger(t, g, file)
 
-			release, err := r.StageNotes()
+			release, err := r.StageNotes(t.Context())
 			if err == nil || !strings.HasPrefix(err.Error(), "gitrepo: looking up "+notesRef+": ") || release != nil {
 				t.Fatalf("StageNotes = %v, want an error naming %s", err, notesRef)
 			}
@@ -135,12 +135,12 @@ func TestStageNotesRefusals(t *testing.T) {
 		g := gittest.New(t)
 		g.Commit("one")
 
-		r, err := gitrepo.OpenObjects(g.Dir)
+		r, err := gitrepo.OpenObjects(t.Context(), g.Dir)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if _, err := r.StageNotes(); err == nil || !strings.Contains(err.Error(), "no notes ref") {
+		if _, err := r.StageNotes(t.Context()); err == nil || !strings.Contains(err.Error(), "no notes ref") {
 			t.Fatalf("StageNotes = %v, want the no-ledger refusal", err)
 		}
 	})
@@ -152,7 +152,7 @@ func TestStageNotesRefusals(t *testing.T) {
 		g.Commit("one")
 		g.Git("symbolic-ref", notesRef, "refs/notes/gone")
 
-		_, err := openAt(t, g.Dir).StageNotes()
+		_, err := openAt(t, g.Dir).StageNotes(t.Context())
 		if err == nil || !strings.Contains(err.Error(), " from "+notesRef+": ") {
 			t.Fatalf("StageNotes = %v, want the seeding refusal naming the ledger", err)
 		}
@@ -166,12 +166,13 @@ func TestStageNotesRefusals(t *testing.T) {
 		g.Git("pack-refs", "--all")
 		lockDir(t, filepath.Join(g.Dir, ".git", "refs", "notes"))
 
-		r, err := gitrepo.Open(g.Dir, notesRef)
+		r, err := gitrepo.Open(t.Context(), g.Dir, notesRef)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if _, err := r.StageNotes(); err == nil || !strings.Contains(err.Error(), "seeding refs/notes/stele-staging-") {
+		_, err = r.StageNotes(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "seeding refs/notes/stele-staging-") {
 			t.Fatalf("StageNotes = %v, want the seeding refusal", err)
 		}
 	})
@@ -182,19 +183,19 @@ func TestStageNotesRefusals(t *testing.T) {
 		g := gittest.New(t)
 		g.Note(notesRef, g.Commit("one"), []byte("founding"))
 
-		r, err := gitrepo.Open(g.Dir, notesRef)
+		r, err := gitrepo.Open(t.Context(), g.Dir, notesRef)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		release, err := r.StageNotes()
+		release, err := r.StageNotes(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		lockDir(t, filepath.Join(g.Dir, ".git", "refs", "notes"))
 
-		if err := release(); err == nil || !strings.Contains(err.Error(), "deleting refs/notes/stele-staging-") {
+		if err := release(t.Context()); err == nil || !strings.Contains(err.Error(), "deleting refs/notes/stele-staging-") {
 			t.Fatalf("release = %v, want the deletion refusal", err)
 		}
 	})

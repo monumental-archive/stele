@@ -21,6 +21,7 @@
 package assert
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -45,7 +46,7 @@ type DeepVerifier interface {
 	// Both halves read the store through the walk's one view of the
 	// release (stele#574).
 	Release(
-		c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
+		ctx context.Context, c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
 		store *verify.StoreView, decision bool,
 	) error
 	// VSA proves the store-resident verdict over every subject;
@@ -54,12 +55,12 @@ type DeepVerifier interface {
 	// non-nil one carries the class-keyed names this release owes on
 	// top of the universal set.
 	VSA(
-		c verify.Coords, subjects []verify.Subject, pins verify.Pins,
+		ctx context.Context, c verify.Coords, subjects []verify.Subject, pins verify.Pins,
 		store *verify.StoreView, demand *verify.EnrichmentDemand,
 	) error
 	// SourceVSA proves one release tag's source verdict (stele#391)
 	// from the asset's bytes: the read `verify source-vsa` runs.
-	SourceVSA(c verify.Coords, envelope []byte, pins verify.Pins) error
+	SourceVSA(ctx context.Context, c verify.Coords, envelope []byte, pins verify.Pins) error
 }
 
 // The two halves of the deep leg, as an unseen read names them.
@@ -76,14 +77,14 @@ const (
 // apply to them exactly as to presence findings; everything else is
 // the release engine's own refusal under the "deep" assertion,
 // excusable only by a written debt line naming it.
-func (w *evidenceWalk) fullDepth(rel *ReleaseView, contract *Contract, bundles []string) error {
+func (w *evidenceWalk) fullDepth(ctx context.Context, rel *ReleaseView, contract *Contract, bundles []string) error {
 	subject := rel.subject()
 
 	// One check for the deep release leg, taken before its outcome is
 	// known: the three ways it can fail are one obligation.
 	deep := w.check(subject, "deep")
 
-	pinned, err := w.pol.checksumPins(rel)
+	pinned, err := w.pol.checksumPins(ctx, rel)
 	if err != nil {
 		if unseen(err) {
 			return blind(deepRelease, subject, "checksum manifest", err)
@@ -99,7 +100,7 @@ func (w *evidenceWalk) fullDepth(rel *ReleaseView, contract *Contract, bundles [
 	// What the release published somewhere other than its assets
 	// (stele#329): no checksum manifest can name it, so it is read
 	// from the document that can.
-	registry, err := w.registrySubjects(subject, contract, split.files, rel.classBundles(bundles))
+	registry, err := w.registrySubjects(subject, contract, split.files, rel.classBundles(ctx, bundles))
 	if err != nil {
 		if unseen(err) {
 			return blind(deepRelease, subject, "class bundles", err)
@@ -123,7 +124,7 @@ func (w *evidenceWalk) fullDepth(rel *ReleaseView, contract *Contract, bundles [
 	// cause, and `deep` has already spoken for it.
 	w.checksumAgreement(subject, contract, pinned)
 
-	pins, err := rel.signingPins(w.roots)
+	pins, err := rel.signingPins(ctx, w.roots)
 	if err != nil {
 		if unseen(err) {
 			return blind(deepRelease, subject, "signing pins", err)
@@ -145,7 +146,7 @@ func (w *evidenceWalk) fullDepth(rel *ReleaseView, contract *Contract, bundles [
 	planned := w.pol.PlannedInventories(contract, split.sboms)
 
 	if rerr := w.full.Verifier.Release(
-		rel.at, subjects, verify.SBOMs{Assets: split.sboms, Planned: planned}, pins, rel.store, contract.Decision,
+		ctx, rel.at, subjects, verify.SBOMs{Assets: split.sboms, Planned: planned}, pins, rel.store, contract.Decision,
 	); rerr != nil {
 		if unseen(rerr) {
 			return blind(deepRelease, subject, "release attestations", rerr)
@@ -187,7 +188,7 @@ func (w *evidenceWalk) fullDepth(rel *ReleaseView, contract *Contract, bundles [
 	demand := w.enrichmentDemand(subject, contract, slices.Concat(split.files, registry.placed), registry.unplaced)
 
 	vc := w.check(subject, "vsa:deep")
-	if verr := w.full.Verifier.VSA(rel.at, subjects, pins, rel.store, demand); verr != nil {
+	if verr := w.full.Verifier.VSA(ctx, rel.at, subjects, pins, rel.store, demand); verr != nil {
 		if unseen(verr) {
 			return blind(deepVerdict, subject, "verification summaries", verr)
 		}
@@ -253,8 +254,8 @@ func (w *evidenceWalk) enrichmentDemand(
 // and verify. Lines that pin nothing (blank, commentary, a digest
 // that is not one) are not part of the document's claim and are
 // skipped once, here.
-func (e *EvidencePolicy) checksumPins(rel *ReleaseView) ([]verify.Subject, error) {
-	raw, err := rel.Asset(*e.Checksums)
+func (e *EvidencePolicy) checksumPins(ctx context.Context, rel *ReleaseView) ([]verify.Subject, error) {
+	raw, err := rel.Asset(ctx, *e.Checksums)
 	if err != nil {
 		return nil, fmt.Errorf("the checksum manifest is unreadable: %w", err)
 	}
@@ -636,14 +637,14 @@ func NewPinRoots(tags TagResolver, verifierWorkflow, signerWorkflow placeholder.
 // (workflow.PinnedCommit). The machinery repository's own releases
 // run at the tag: their declared self stub calls the machinery
 // locally.
-func (r *PinRoots) Resolve(rel *ReleaseView) (verify.Pins, error) {
+func (r *PinRoots) Resolve(ctx context.Context, rel *ReleaseView) (verify.Pins, error) {
 	// The self-attesting topology (#82): a templated signer identity
 	// means every repository signs for itself — there is no foreign
 	// machinery tree to hop through, and both pins ARE the release
 	// commit: the certificate names the repo's own workflow at the
 	// tag, and its signer digest is the tag's commit.
 	if r.SelfSigned {
-		sha, err := r.Tags.TagCommit(rel.at.Owner, rel.at.Repo, rel.at.Tag)
+		sha, err := r.Tags.TagCommit(ctx, rel.at.Owner, rel.at.Repo, rel.at.Tag)
 		if err != nil {
 			return verify.Pins{}, fmt.Errorf("the tag's commit is unreadable: %w", err)
 		}
@@ -659,10 +660,10 @@ func (r *PinRoots) Resolve(rel *ReleaseView) (verify.Pins, error) {
 	}
 
 	if rel.at.Owner == r.MachineryOwner && rel.at.Repo == r.MachineryRepo {
-		return r.ownMachinery(rel)
+		return r.ownMachinery(ctx, rel)
 	}
 
-	stub, err := readStub(rel, *pub.StubPath)
+	stub, err := readStub(ctx, rel, *pub.StubPath)
 	if err != nil {
 		return verify.Pins{}, err
 	}
@@ -672,7 +673,7 @@ func (r *PinRoots) Resolve(rel *ReleaseView) (verify.Pins, error) {
 		return verify.Pins{}, err
 	}
 
-	signer, err := r.signerAt(rel, call.Owner, call.Repo, call.Path, call.Version)
+	signer, err := r.signerAt(ctx, rel, call.Owner, call.Repo, call.Path, call.Version)
 	if err != nil {
 		return verify.Pins{}, err
 	}
@@ -683,18 +684,18 @@ func (r *PinRoots) Resolve(rel *ReleaseView) (verify.Pins, error) {
 // ownMachinery resolves a release of the machinery repository itself:
 // its machinery pin is the tag's commit, and the workflow its declared
 // self stub calls locally carries the signer pin at that commit.
-func (r *PinRoots) ownMachinery(rel *ReleaseView) (verify.Pins, error) {
+func (r *PinRoots) ownMachinery(ctx context.Context, rel *ReleaseView) (verify.Pins, error) {
 	if r.Publish.SelfStubPath == nil {
 		return verify.Pins{}, fmt.Errorf("%s carries its own machinery, and evidence.publish declares no"+
 			" selfStubPath — the stub its releases run is undeclared", rel.at.Slug())
 	}
 
-	sha, err := r.Tags.TagCommit(rel.at.Owner, rel.at.Repo, rel.at.Tag)
+	sha, err := r.Tags.TagCommit(ctx, rel.at.Owner, rel.at.Repo, rel.at.Tag)
 	if err != nil {
 		return verify.Pins{}, fmt.Errorf("the tag's commit is unreadable: %w", err)
 	}
 
-	self, err := readStub(rel, *r.Publish.SelfStubPath)
+	self, err := readStub(ctx, rel, *r.Publish.SelfStubPath)
 	if err != nil {
 		return verify.Pins{}, err
 	}
@@ -704,7 +705,7 @@ func (r *PinRoots) ownMachinery(rel *ReleaseView) (verify.Pins, error) {
 		return verify.Pins{}, err
 	}
 
-	signer, err := r.signerAt(rel, rel.at.Owner, rel.at.Repo, path, sha)
+	signer, err := r.signerAt(ctx, rel, rel.at.Owner, rel.at.Repo, path, sha)
 	if err != nil {
 		return verify.Pins{}, err
 	}
@@ -715,8 +716,8 @@ func (r *PinRoots) ownMachinery(rel *ReleaseView) (verify.Pins, error) {
 // readStub reads a declared stub at the tag. Absent is its own
 // refusal: a release with no stub has no release workflow to read,
 // which is not a stub that pins badly.
-func readStub(rel *ReleaseView, path string) ([]byte, error) {
-	stub, ok, err := rel.FileAtTag(path)
+func readStub(ctx context.Context, rel *ReleaseView, path string) ([]byte, error) {
+	stub, ok, err := rel.FileAtTag(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("the publish workflow at the tag is unreadable: %w", err)
 	}
@@ -731,8 +732,8 @@ func readStub(rel *ReleaseView, path string) ([]byte, error) {
 
 // signerAt reads the machinery workflow a stub called, at the commit it
 // called it, and derives the signer pin from its job-level calls.
-func (r *PinRoots) signerAt(rel *ReleaseView, owner, repo, path, pin string) (string, error) {
-	content, ok, err := rel.FileAtCommit(owner, repo, path, pin)
+func (r *PinRoots) signerAt(ctx context.Context, rel *ReleaseView, owner, repo, path, pin string) (string, error) {
+	content, ok, err := rel.FileAtCommit(ctx, owner, repo, path, pin)
 	if err != nil {
 		return "", fmt.Errorf("the machinery publish workflow at %.12s is unreadable: %w", pin, err)
 	}
@@ -941,9 +942,9 @@ type ReleaseInputs struct {
 // cross-check the claim — the attestations themselves are the
 // engine's to fetch and prove, from the store.
 func (e *EvidencePolicy) DeriveRelease(
-	rel *ReleaseView, src ContractSource, log Logf,
+	ctx context.Context, rel *ReleaseView, src ContractSource, log Logf,
 ) (*ReleaseInputs, error) {
-	contract, ok, err := src.Contract(rel)
+	contract, ok, err := src.Contract(ctx, rel)
 	if err != nil {
 		return nil, err
 	}
@@ -953,7 +954,7 @@ func (e *EvidencePolicy) DeriveRelease(
 			" at the tag says what the release shipped", rel, *e.ManifestAsset)
 	}
 
-	assets, err := rel.Assets()
+	assets, err := rel.Assets(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("the assets of %s are unreadable: %w", rel, err)
 	}
@@ -969,7 +970,7 @@ func (e *EvidencePolicy) DeriveRelease(
 			rel, b)
 	}
 
-	pinned, err := e.checksumPins(rel)
+	pinned, err := e.checksumPins(ctx, rel)
 	if err != nil {
 		return nil, err
 	}
@@ -982,7 +983,7 @@ func (e *EvidencePolicy) DeriveRelease(
 		}
 	}
 
-	attested, err := readProvenanceSubjects(rel.classBundles(owed.present))
+	attested, err := readProvenanceSubjects(rel.classBundles(ctx, owed.present))
 	if err != nil {
 		return nil, err
 	}

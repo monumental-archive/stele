@@ -7,6 +7,7 @@ package gitrepo
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 )
@@ -14,12 +15,12 @@ import (
 // TrackedPaths lists the tracked paths matching any of the pathspecs,
 // in git's order. git's own pathspec rules apply: `*/Cargo.lock`
 // matches at any depth, because a pathspec's `*` crosses `/`.
-func (r *Repo) TrackedPaths(pathspecs ...string) ([]string, error) {
+func (r *Repo) TrackedPaths(ctx context.Context, pathspecs ...string) ([]string, error) {
 	if len(pathspecs) == 0 {
 		return nil, errors.New("gitrepo: a tracked-paths read names at least one pathspec")
 	}
 
-	out, err := r.git(append([]string{"ls-files", "-z", "--"}, pathspecs...)...)
+	out, err := r.git(ctx, append([]string{"ls-files", "-z", "--"}, pathspecs...)...)
 	if err != nil {
 		return nil, fmt.Errorf("gitrepo: %w", err)
 	}

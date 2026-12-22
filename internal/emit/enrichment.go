@@ -10,6 +10,7 @@
 package emit
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -59,7 +60,7 @@ type Rows struct {
 // file. Read reports absence as (nil, false, nil): absence is an
 // answer, and what it means is decided here, by the name's obligation.
 type Trees interface {
-	Read(tree, path string) ([]byte, bool, error)
+	Read(ctx context.Context, tree, path string) ([]byte, bool, error)
 	URI(tree, path string) string
 }
 
@@ -88,7 +89,9 @@ type EnrichmentInputs struct {
 // The result is validated by the shape's own rule and the names
 // re-judged before it is returned: the producing side holds itself to
 // what the consuming side will hold it to.
-func Enrichment(e *policy.Enrichment, in *EnrichmentInputs, trees Trees, log Logf) (*enrichment.Predicate, error) {
+func Enrichment(
+	ctx context.Context, e *policy.Enrichment, in *EnrichmentInputs, trees Trees, log Logf,
+) (*enrichment.Predicate, error) {
 	if e == nil {
 		return nil, errors.New("emit: the policy declares no build.enrichment — no enrichment is owed, and none" +
 			" is emitted")
@@ -101,7 +104,7 @@ func Enrichment(e *policy.Enrichment, in *EnrichmentInputs, trees Trees, log Log
 	var deps []intoto.ResourceDescriptor
 
 	for i := range in.Sources {
-		got, err := computeSource(e, &in.Sources[i], trees, log)
+		got, err := computeSource(ctx, e, &in.Sources[i], trees, log)
 		if err != nil {
 			return nil, err
 		}
@@ -179,14 +182,16 @@ func declaredNames(e *policy.Enrichment, sources []Source) error {
 }
 
 // computeSource claims what one source yields.
-func computeSource(e *policy.Enrichment, s *Source, trees Trees, log Logf) ([]intoto.ResourceDescriptor, error) {
+func computeSource(
+	ctx context.Context, e *policy.Enrichment, s *Source, trees Trees, log Logf,
+) ([]intoto.ResourceDescriptor, error) {
 	if s.Rows != nil && len(s.Rows.Keys) == 0 {
 		log("emit: enrichment: %s: no keys declared — no rows claimed", s.Name)
 
 		return nil, nil
 	}
 
-	content, ok, err := trees.Read(s.Tree, s.Path)
+	content, ok, err := trees.Read(ctx, s.Tree, s.Path)
 	if err != nil {
 		return nil, fmt.Errorf("emit: enrichment: %s: reading %s from the %s tree: %w", s.Name, s.Path, s.Tree, err)
 	}

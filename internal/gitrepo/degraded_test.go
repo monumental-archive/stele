@@ -51,7 +51,7 @@ func TestSHA256RepositoryIsRefusedByName(t *testing.T) {
 
 	fx := sha256Repo(t)
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
@@ -60,19 +60,19 @@ func TestSHA256RepositoryIsRefusedByName(t *testing.T) {
 		t.Fatalf("tip = %q, want a 64-hex SHA-256 object id", fx.tip)
 	}
 
-	if _, err := r.Tip("refs/heads/main"); err == nil || !strings.Contains(err.Error(), "not a commit") {
+	if _, err := r.Tip(t.Context(), "refs/heads/main"); err == nil || !strings.Contains(err.Error(), "not a commit") {
 		t.Errorf("Tip = %v, want the non-revision refusal", err)
 	}
 
-	if _, err := r.Snapshot("refs/heads/main"); err == nil || !strings.Contains(err.Error(), "not a commit") {
+	if _, err := r.Snapshot(t.Context(), "refs/heads/main"); err == nil || !strings.Contains(err.Error(), "not a commit") {
 		t.Errorf("Snapshot = %v, want the non-revision refusal", err)
 	}
 
-	if _, err := r.Note(fx.tip); err == nil || !strings.Contains(err.Error(), "not a blob id") {
+	if _, err := r.Note(t.Context(), fx.tip); err == nil || !strings.Contains(err.Error(), "not a blob id") {
 		t.Errorf("Note = %v, want the non-blob refusal", err)
 	}
 
-	if _, err := r.Commits("", fx.tip); err == nil || !strings.Contains(err.Error(), "not a revision") {
+	if _, err := r.Commits(t.Context(), "", fx.tip); err == nil || !strings.Contains(err.Error(), "not a revision") {
 		t.Errorf("Commits = %v, want the non-revision refusal", err)
 	}
 }
@@ -86,13 +86,13 @@ func TestParentsRequiresAFullRevision(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
 
 	for _, name := range []string{"HEAD", fx.tip[:8]} {
-		if _, err := r.Parents(name); err == nil || !strings.Contains(err.Error(), "rev-list for") {
+		if _, err := r.Parents(t.Context(), name); err == nil || !strings.Contains(err.Error(), "rev-list for") {
 			t.Errorf("Parents(%q) = %v, want the echo refusal", name, err)
 		}
 	}
@@ -116,12 +116,12 @@ func TestNoteRefusesACorruptObjectStore(t *testing.T) {
 		t.Fatalf("removing the note blob: %v", err)
 	}
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
 
-	if _, err := r.Note(fx.tip); err == nil || !strings.Contains(err.Error(), "cat-file") {
+	if _, err := r.Note(t.Context(), fx.tip); err == nil || !strings.Contains(err.Error(), "cat-file") {
 		t.Fatalf("Note = %v, want the cat-file refusal", err)
 	}
 }
@@ -147,12 +147,12 @@ func TestCommitterIdentRefusesWhenGitWillNotGuess(t *testing.T) {
 	git("config", "--unset", "user.email")
 	git("config", "user.useConfigOnly", "true")
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
 
-	if err := r.CommitterIdent(); err == nil || !strings.Contains(err.Error(), "no usable committer identity") {
+	if err := r.CommitterIdent(t.Context()); err == nil || !strings.Contains(err.Error(), "no usable committer identity") {
 		t.Fatalf("CommitterIdent = %v, want the named refusal", err)
 	}
 }
@@ -173,12 +173,12 @@ func TestDryRunPushRefusals(t *testing.T) {
 		git("config", "user.email", "t@example.com")
 		git("commit", "-q", "--allow-empty", "-m", "one")
 
-		r, err := gitrepo.Open(dir, notesRef)
+		r, err := gitrepo.Open(t.Context(), dir, notesRef)
 		if err != nil {
 			t.Fatalf("Open = %v", err)
 		}
 
-		if err := r.DryRunPushNotes("origin", "", "HEAD"); err == nil ||
+		if err := r.DryRunPushNotes(t.Context(), "origin", "", "HEAD"); err == nil ||
 			!strings.Contains(err.Error(), "nothing to prove a push against") {
 			t.Fatalf("DryRunPushNotes = %v, want the absent-ref refusal", err)
 		}
@@ -189,12 +189,12 @@ func TestDryRunPushRefusals(t *testing.T) {
 
 		fx := repo(t)
 
-		r, err := gitrepo.Open(fx.dir, notesRef)
+		r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
 		if err != nil {
 			t.Fatalf("Open = %v", err)
 		}
 
-		if err := r.DryRunPushNotes("origin", "", "not-a-valid-object"); err == nil ||
+		if err := r.DryRunPushNotes(t.Context(), "origin", "", "not-a-valid-object"); err == nil ||
 			!strings.Contains(err.Error(), "could not annotate") {
 			t.Fatalf("DryRunPushNotes = %v, want the annotate refusal", err)
 		}
@@ -210,17 +210,17 @@ func TestNetworkRefusals(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
 
-	if err := r.FetchNotes("no-such-remote", ""); err == nil ||
+	if err := r.FetchNotes(t.Context(), "no-such-remote", ""); err == nil ||
 		!strings.Contains(err.Error(), "fetch "+notesRef) {
 		t.Fatalf("FetchNotes = %v, want the fetch refusal", err)
 	}
 
-	if err := r.FetchNotes("no-such-remote", "a-token"); err == nil {
+	if err := r.FetchNotes(t.Context(), "no-such-remote", "a-token"); err == nil {
 		t.Fatal("FetchNotes with a token accepted a remote that does not exist")
 	}
 }
@@ -241,16 +241,16 @@ func TestTokenTravelsToTheRemote(t *testing.T) {
 	local("remote", "add", "origin", remoteDir)
 	local("push", "-q", "origin", "main")
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
 
-	if err := r.PushNotes("origin", "a-token"); err != nil {
+	if err := r.PushNotes(t.Context(), "origin", "a-token"); err != nil {
 		t.Fatalf("PushNotes with a token = %v", err)
 	}
 
-	if err := r.FetchNotes("origin", "a-token"); err != nil {
+	if err := r.FetchNotes(t.Context(), "origin", "a-token"); err != nil {
 		t.Fatalf("FetchNotes with a token = %v", err)
 	}
 }
@@ -268,7 +268,7 @@ func TestHistoryRefusesAVanishedClone(t *testing.T) {
 	git("config", "user.email", "t@example.com")
 	git("commit", "-q", "--allow-empty", "-m", "one")
 
-	r, err := gitrepo.Open(dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), dir, notesRef)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
@@ -277,7 +277,7 @@ func TestHistoryRefusesAVanishedClone(t *testing.T) {
 		t.Fatalf("removing the clone: %v", err)
 	}
 
-	if _, err := r.Tags("HEAD"); err == nil || !strings.Contains(err.Error(), "checking clone depth") {
+	if _, err := r.Tags(t.Context(), "HEAD"); err == nil || !strings.Contains(err.Error(), "checking clone depth") {
 		t.Fatalf("Tags = %v, want the depth-probe refusal", err)
 	}
 }
@@ -290,12 +290,12 @@ func TestTagsRefusesARefThatIsNotOne(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir, notesRef)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
 
-	if _, err := r.Tags("refs/heads/no-such-branch"); err == nil ||
+	if _, err := r.Tags(t.Context(), "refs/heads/no-such-branch"); err == nil ||
 		!strings.Contains(err.Error(), "listing tags reachable from") {
 		t.Fatalf("Tags = %v, want the listing refusal", err)
 	}

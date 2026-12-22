@@ -19,7 +19,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/monumental-archive/stele/internal/gh"
 )
@@ -60,7 +59,7 @@ func TestReleaseByTagDecodes(t *testing.T) {
 		    {"name": "checksums.txt", "browser_download_url": "https://forge.example/d/checksums.txt"}]}`,
 	}, nil)
 
-	release, found, err := client.ReleaseByTag("acme", "widget", "v1.0.0")
+	release, found, err := client.ReleaseByTag(t.Context(), "acme", "widget", "v1.0.0")
 	if err != nil || !found {
 		t.Fatalf("ReleaseByTag = (%v, %t, %v), want a release", release, found, err)
 	}
@@ -89,7 +88,7 @@ func TestReleaseByTagCarriesNoAssets(t *testing.T) {
 		"v1.0.0": `{"id": 7, "tag_name": "v1.0.0", "draft": false, "assets": []}`,
 	}, nil)
 
-	release, found, err := client.ReleaseByTag("acme", "widget", "v1.0.0")
+	release, found, err := client.ReleaseByTag(t.Context(), "acme", "widget", "v1.0.0")
 	if err != nil || !found {
 		t.Fatalf("ReleaseByTag = (%v, %t, %v), want a release", release, found, err)
 	}
@@ -108,7 +107,7 @@ func TestReleaseByTagAbsentIsAnAnswer(t *testing.T) {
 		map[string]string{"v1.2.3": ""},
 		map[string]int{"v1.2.3": http.StatusNotFound})
 
-	release, found, err := client.ReleaseByTag("acme", "widget", "v1.2.3")
+	release, found, err := client.ReleaseByTag(t.Context(), "acme", "widget", "v1.2.3")
 	if err != nil {
 		t.Fatalf("ReleaseByTag = %v, want no error for a tag with no release", err)
 	}
@@ -127,7 +126,7 @@ func TestReleaseByTagForbidden(t *testing.T) {
 		map[string]string{"v1.0.0": ""},
 		map[string]int{"v1.0.0": http.StatusForbidden})
 
-	_, found, err := client.ReleaseByTag("acme", "widget", "v1.0.0")
+	_, found, err := client.ReleaseByTag(t.Context(), "acme", "widget", "v1.0.0")
 	if !errors.Is(err, gh.ErrForbidden) {
 		t.Errorf("ReleaseByTag error = %v, want %v", err, gh.ErrForbidden)
 	}
@@ -142,7 +141,7 @@ func TestReleaseByTagUnreadableBody(t *testing.T) {
 
 	client := releaseServer(t, map[string]string{"v1.0.0": `{"id": "not a number"}`}, nil)
 
-	if _, found, err := client.ReleaseByTag("acme", "widget", "v1.0.0"); err == nil || found {
+	if _, found, err := client.ReleaseByTag(t.Context(), "acme", "widget", "v1.0.0"); err == nil || found {
 		t.Errorf("ReleaseByTag = (%t, %v), want a decode refusal", found, err)
 	}
 }
@@ -239,16 +238,16 @@ func TestCommitSHA(t *testing.T) {
 	c.Base = srv.URL
 	ownTransport(c, srv)
 
-	got, ok, err := c.CommitSHA("acme", "canon", "v1.68.8")
+	got, ok, err := c.CommitSHA(t.Context(), "acme", "canon", "v1.68.8")
 	if err != nil || !ok || got != sha {
 		t.Fatalf("CommitSHA = %q, %v, %v", got, ok, err)
 	}
 
-	if got, ok, err := c.CommitSHA("acme", "canon", "v0.0.0"); err != nil || ok || got != "" {
+	if got, ok, err := c.CommitSHA(t.Context(), "acme", "canon", "v0.0.0"); err != nil || ok || got != "" {
 		t.Fatalf("an unknown ref = %q, %v, %v; want no answer and no error", got, ok, err)
 	}
 
-	if _, _, err := c.CommitSHA("acme", "canon", "garbled"); err == nil ||
+	if _, _, err := c.CommitSHA(t.Context(), "acme", "canon", "garbled"); err == nil ||
 		!strings.Contains(err.Error(), "gh: commit acme/canon@garbled") {
 		t.Fatalf("a body that is no commit = %v", err)
 	}
@@ -314,7 +313,7 @@ func ownerForge(t *testing.T) *gh.Client {
 
 	c := gh.New("")
 	c.Base = srv.URL
-	c.Sleep = func(time.Duration) {}
+	c.Sleep = noWait
 	ownTransport(c, srv)
 
 	return c
@@ -335,7 +334,7 @@ func TestOwnerAttestations(t *testing.T) {
 		{"jdx", "", miseHex},
 		{"monumental-archive", "release-lab", labPgHex},
 	} {
-		got, err := c.Attestations(tt.owner, tt.repo, tt.hex)
+		got, err := c.Attestations(t.Context(), tt.owner, tt.repo, tt.hex)
 		if err != nil || len(got) != 1 || !strings.Contains(string(got[0]), `"dsseEnvelope"`) {
 			t.Fatalf("Attestations(%s, %q) = %d bundle(s), %v; want the recorded one", tt.owner, tt.repo, len(got), err)
 		}
@@ -343,7 +342,8 @@ func TestOwnerAttestations(t *testing.T) {
 
 	// A digest the owner's store holds nothing for is an empty store,
 	// the answer the repository read gives too.
-	if got, err := c.Attestations("monumental-archive", "", strings.Repeat("1", 64)); err != nil || len(got) != 0 {
+	got, err := c.Attestations(t.Context(), "monumental-archive", "", strings.Repeat("1", 64))
+	if err != nil || len(got) != 0 {
 		t.Fatalf("an absent digest = %v, %v; want the empty store", got, err)
 	}
 }
@@ -363,7 +363,7 @@ func TestOwnerAttestationsRefusals(t *testing.T) {
 		"unparsable": "gh: owner unparsable:",
 		"unreadable": "HTTP 403",
 	} {
-		if got, err := c.Attestations(owner, "", labPgHex); err == nil || !strings.Contains(err.Error(), want) {
+		if got, err := c.Attestations(t.Context(), owner, "", labPgHex); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Attestations(%s) = %v, %v; want the refusal %q", owner, got, err, want)
 		}
 	}
