@@ -10,6 +10,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [0.28.4](https://github.com/monumental-archive/stele/compare/v0.28.3...v0.28.4) - 2026-12-22
+
+### Fixed
+
+- update github.com/sigstore/rekor to v1.6.6 ([#572](https://github.com/monumental-archive/stele/pull/572))
+- verify a source chain once per run ([#576](https://github.com/monumental-archive/stele/pull/576))
+- read one release's evidence from the forge once ([#577](https://github.com/monumental-archive/stele/pull/577))
+- read a chain history once and walk it in memory ([#582](https://github.com/monumental-archive/stele/pull/582))
+
+### Dependencies
+
+- update govulncheck to v1.11.0 ([#569](https://github.com/monumental-archive/stele/pull/569))
+- update github/codeql-action to v4.39.7 ([#571](https://github.com/monumental-archive/stele/pull/571))
+
 ## [0.28.3](https://github.com/monumental-archive/stele/compare/v0.28.2...v0.28.3) - 2026-12-16
 
 ### Fixed
