@@ -848,7 +848,7 @@ func (w *sourceWorld) verifySource(t *testing.T, policyPath, tag string, extra .
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run(args, &stdout, &stderr)
+	code := runIn(t, newTestEnv(t), args, &stdout, &stderr)
 
 	return sourceRun{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }

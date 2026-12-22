@@ -5,6 +5,8 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"runtime/debug"
@@ -46,36 +48,94 @@ const (
 // tool whose job is asserting facts must not report success after
 // failing to write its output.
 func Run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		if err := usage(stderr); err != nil {
-			return exitIO
+	return RunContext(context.Background(), args, stdout, stderr)
+}
+
+// RunContext is Run for a caller that may interrupt it: when ctx ends,
+// what the run started ends with it, and the run could not judge.
+func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return run(ctx, newEnv(stdout, stderr), args)
+}
+
+// run is RunContext in an environment the caller built.
+func run(ctx context.Context, e *env, args []string) int {
+	c, err := find(args)
+	if err != nil {
+		return conclude(ctx, e.stderr, err)
+	}
+
+	if c.run == nil {
+		return c.runOld(ctx, e)
+	}
+
+	return conclude(ctx, e.stderr, c.run(ctx, e, c.args))
+}
+
+// call is the code a command line names and the arguments left for it:
+// run, or one of the old pair where the command has not moved to that
+// form yet.
+type call struct {
+	run      func(ctx context.Context, e *env, args []string) error
+	oldRun   func(args []string, stdout, stderr io.Writer) int
+	oldNamed func(name string, args []string, stdout, stderr io.Writer) int
+	name     string
+	args     []string
+}
+
+// runOld runs a command of the old form, which is not handed the
+// context: when ctx ends, the run stops waiting for it, and what it
+// started ends or not as it did before there was a context.
+func (c *call) runOld(ctx context.Context, e *env) int {
+	code := make(chan int, 1)
+
+	go func() {
+		defer close(code)
+
+		if c.oldNamed != nil {
+			code <- c.oldNamed(c.name, c.args, e.stdout, e.stderr)
+
+			return
 		}
 
-		return exitUsage
+		code <- c.oldRun(c.args, e.stdout, e.stderr)
+	}()
+
+	select {
+	case got := <-code:
+		return got
+	case <-ctx.Done():
+		return conclude(ctx, e.stderr, context.Cause(ctx))
+	}
+}
+
+// find walks the tree to the command args name.
+func find(args []string) (*call, error) {
+	if len(args) == 0 {
+		return nil, asUsage(errors.New(strings.TrimSuffix(synopsisText(), "\n")))
 	}
 
 	node := tree()
 	path := node.name
 
-	for node.run == nil {
+	for node.run == nil && node.oldRun == nil && node.oldNamed == nil {
 		if len(args) == 0 {
-			return say(stderr, exitUsage, "%s", node.missing(path))
+			return nil, asUsage(errors.New(node.missing(path)))
 		}
 
-		if node.flags != nil && strings.HasPrefix(args[0], "-") {
-			return node.flags(args, stdout, stderr)
+		if (node.flags != nil || node.oldFlags != nil) && strings.HasPrefix(args[0], "-") {
+			return &call{run: node.flags, oldRun: node.oldFlags, args: args}, nil
 		}
 
 		sub := node.sub(args[0])
 		if sub == nil {
-			return say(stderr, exitUsage, "%s", node.unknown(path, args[0]))
+			return nil, asUsage(errors.New(node.unknown(path, args[0])))
 		}
 
 		node, args = sub, args[1:]
 		path += " " + sub.name
 	}
 
-	return node.run(args, stdout, stderr)
+	return &call{run: node.run, oldRun: node.oldRun, oldNamed: node.oldNamed, name: node.name, args: args}, nil
 }
 
 // The synopsis's constant text: what surrounds the command blocks the
@@ -173,8 +233,8 @@ GITHUB_TOKEN/GH_TOKEN authenticates store reads and the notes push.
 `
 )
 
-// usage writes the command synopsis.
-func usage(w io.Writer) error {
+// synopsisText renders the command synopsis.
+func synopsisText() string {
 	var text strings.Builder
 
 	text.WriteString(synopsisHead)
@@ -185,7 +245,12 @@ func usage(w io.Writer) error {
 
 	text.WriteString(synopsisTail)
 
-	if _, err := io.WriteString(w, text.String()); err != nil {
+	return text.String()
+}
+
+// usage writes the command synopsis.
+func usage(w io.Writer) error {
+	if _, err := io.WriteString(w, synopsisText()); err != nil {
 		return fmt.Errorf("write usage: %w", err)
 	}
 
@@ -193,21 +258,21 @@ func usage(w io.Writer) error {
 }
 
 // runHelp is `stele help`.
-func runHelp(_ []string, stdout, _ io.Writer) int {
-	if err := usage(stdout); err != nil {
-		return exitIO
+func runHelp(_ context.Context, e *env, _ []string) error {
+	if err := usage(e.stdout); err != nil {
+		return asOutput(err)
 	}
 
-	return exitOK
+	return nil
 }
 
 // runVersion is `stele version`.
-func runVersion(_ []string, stdout, _ io.Writer) int {
-	if err := version(stdout); err != nil {
-		return exitIO
+func runVersion(_ context.Context, e *env, _ []string) error {
+	if err := version(e.stdout); err != nil {
+		return asOutput(err)
 	}
 
-	return exitOK
+	return nil
 }
 
 // version reports the module version stamped into the binary by the Go

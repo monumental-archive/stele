@@ -60,10 +60,26 @@ func sweepWriteFailures(t *testing.T, argv []string) {
 func sweepWriteFailuresReseeding(t *testing.T, argv []string, reseed func()) {
 	t.Helper()
 
-	reseed()
+	sweep(t, argv, func(stdout, stderr io.Writer) int {
+		reseed()
+
+		return Run(argv, stdout, stderr)
+	})
+}
+
+// sweepIn is sweepWriteFailures for a command handed e.
+func sweepIn(t *testing.T, e *env, argv []string) {
+	t.Helper()
+
+	sweep(t, argv, func(stdout, stderr io.Writer) int { return runIn(t, e, argv, stdout, stderr) })
+}
+
+// sweep fails each write one run of argv makes, in turn.
+func sweep(t *testing.T, argv []string, run func(stdout, stderr io.Writer) int) {
+	t.Helper()
 
 	var outCount, errCount countingWriter
-	Run(argv, &outCount, &errCount)
+	run(&outCount, &errCount)
 
 	if outCount.n+errCount.n == 0 {
 		t.Fatalf("Run(%v) wrote nothing — a sweep over no writes proves nothing", argv)
@@ -74,15 +90,13 @@ func sweepWriteFailuresReseeding(t *testing.T, argv []string, reseed func()) {
 		total int
 		run   func(fail, sink io.Writer) int
 	}{
-		{"stdout", outCount.n, func(fail, sink io.Writer) int { return Run(argv, fail, sink) }},
-		{"stderr", errCount.n, func(fail, sink io.Writer) int { return Run(argv, sink, fail) }},
+		{"stdout", outCount.n, func(fail, sink io.Writer) int { return run(fail, sink) }},
+		{"stderr", errCount.n, func(fail, sink io.Writer) int { return run(sink, fail) }},
 	}
 
 	for _, s := range streams {
 		for n := range s.total {
 			var sink bytes.Buffer
-
-			reseed()
 
 			if code := s.run(&nthFailWriter{n: n}, &sink); code != exitIO {
 				t.Errorf("%v: %s write %d failed but Run = %d, want exitIO", argv, s.name, n, code)
@@ -104,33 +118,33 @@ func TestVerifyStreamGuards(t *testing.T) {
 	}
 
 	t.Run("a passing vsa run", func(t *testing.T) {
-		swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
-		sweepWriteFailures(t, append([]string{"verify", "vsa"}, base...))
+		e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+		sweepIn(t, e, append([]string{"verify", "vsa"}, base...))
 	})
 
 	t.Run("a passing vsa run as json", func(t *testing.T) {
-		swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
-		sweepWriteFailures(t, append([]string{"verify", "vsa", "--json"}, base...))
+		e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+		sweepIn(t, e, append([]string{"verify", "vsa", "--json"}, base...))
 	})
 
 	t.Run("a refused release run", func(t *testing.T) {
-		swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{err: errSinkI})
-		sweepWriteFailures(t, append([]string{"verify", "release", "--sboms", px.subjects}, base...))
+		e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{err: errSinkI})
+		sweepIn(t, e, append([]string{"verify", "release", "--sboms", px.subjects}, base...))
 	})
 
 	t.Run("a refused release run as json", func(t *testing.T) {
-		swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{err: errSinkI})
-		sweepWriteFailures(t, append([]string{"verify", "release", "--json", "--sboms", px.subjects}, base...))
+		e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{err: errSinkI})
+		sweepIn(t, e, append([]string{"verify", "release", "--json", "--sboms", px.subjects}, base...))
 	})
 
 	t.Run("a usage refusal", func(t *testing.T) {
-		swap(t, scriptedBV{}, scriptedStore{})
-		sweepWriteFailures(t, []string{"verify", "vsa", "--policy", px.policy, "--trusted-root", px.root})
+		e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+		sweepIn(t, e, []string{"verify", "vsa", "--policy", px.policy, "--trusted-root", px.root})
 	})
 
 	t.Run("a chain walk that cannot open history", func(t *testing.T) {
-		swap(t, scriptedBV{}, scriptedStore{})
-		sweepWriteFailures(t, []string{
+		e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+		sweepIn(t, e, []string{
 			"verify", "chain", "--policy", px.policy, "--trusted-root", px.root,
 			"--repo", "acme/widget", "--git-dir", t.TempDir(),
 		})

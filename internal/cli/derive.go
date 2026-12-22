@@ -127,9 +127,7 @@ type deriveArgs struct {
 // inputs, and shares nothing with them but the verb.
 func deriveCommand() *command {
 	shared := func(mode, about string) *command {
-		return &command{name: mode, about: about, run: func(args []string, stdout, stderr io.Writer) int {
-			return deriveMode(mode, args, stdout, stderr)
-		}}
+		return &command{name: mode, about: about, oldNamed: deriveMode}
 	}
 
 	return &command{
@@ -151,58 +149,58 @@ executor runs: the version, the notes, the commit's
 contents, the branch it lands on and the tag that
 follows — safe to compute twice, and --prepare writes
 the tree it names`),
-			{name: deriveSBOM, run: deriveSBOMCmd, about: `an artifact's inventory (SPDX 2.3), from one of three
+			{name: deriveSBOM, oldRun: deriveSBOMCmd, about: `an artifact's inventory (SPDX 2.3), from one of three
 sources: the shipped binaries' embedded module lists
 (stamped with the released commit, --expect-revision),
 a Cargo package's own resolved closure scoped to the
 target it was built for, or an aggregation of
 per-artifact documents into the release view — which is
 folded from them, never derived a second time`},
-			{name: deriveFacts, run: deriveFactsCmd, about: `the OCI image metadata one release asserts on its
+			{name: deriveFacts, oldRun: deriveFactsCmd, about: `the OCI image metadata one release asserts on its
 images: provenance from the released commit and the
 forge, editorial with derived defaults, licence
 validated as an SPDX expression and shipped canonical`},
-			{name: deriveVEX, run: deriveVEXCmd, about: `this release's coverage document: every shipped
+			{name: deriveVEX, oldRun: deriveVEXCmd, about: `this release's coverage document: every shipped
 inventory scanned, every finding joined to the recorded
 decisions by exact (advisory, package, version), and a
 refusal when a gate-class finding has no decision; the
 base-layer ecosystems and the author are the assert
 policy's, and --inventories finds the documents itself`},
-			{name: deriveClaims, run: deriveClaimsCmd, about: `the control claims for one branch, matched by RULE
+			{name: deriveClaims, oldRun: deriveClaimsCmd, about: `the control claims for one branch, matched by RULE
 CONTENT against the forge's live enforcement state
 through the policy's declared table; a lapsed control
 is absent, an unreadable one refuses`},
-			{name: deriveVEXSubjects, run: deriveVEXSubjectsCmd, about: `the signing plan for VEX decisions: per decision,
+			{name: deriveVEXSubjects, oldRun: deriveVEXSubjectsCmd, about: `the signing plan for VEX decisions: per decision,
 which published releases it reaches and the subjects
 a claim about it is signed over — the assert engine's
 own inventory walk and join, read from the other
 direction — or why it is refused; with
 --unsigned-only, the decisions the store already holds
 are omitted (exit 4 when the store cannot be read)`},
-			{name: deriveSignerDigest, run: deriveSignerDigestCmd, about: `the one commit a workflow tree pins its trusted
+			{name: deriveSignerDigest, oldRun: deriveSignerDigestCmd, about: `the one commit a workflow tree pins its trusted
 signer at, read from the job-level uses: lines the
 platform runs; the signer is the policy's, a tree
 pinning none or two refuses`},
-			{name: deriveSubjects, run: deriveSubjectsCmd, about: `the digests a build's provenance names: every asset
+			{name: deriveSubjects, oldRun: deriveSubjectsCmd, about: `the digests a build's provenance names: every asset
 the class's planned legs must produce, present exactly
 once and nothing unplanned, as sha256 lines flat and
 grouped by leg — or a registry class's image digests`},
-			{name: deriveInventories, run: deriveInventoriesCmd, about: `a release's every inventory in one call: the plans
+			{name: deriveInventories, oldRun: deriveInventoriesCmd, about: `a release's every inventory in one call: the plans
 judged as assert plans judges them, one document per
 judged entry and the release view folded from them, or
 the shipped binaries' own, or the forge's dependency
 graph for a tree tracking no manifest — and the list of
 documents the release decision covers on stdout`},
-			{name: deriveInventoryPlan, run: deriveInventoryPlanCmd, about: `a build leg's inventory plan, the document
+			{name: deriveInventoryPlan, oldRun: deriveInventoryPlanCmd, about: `a build leg's inventory plan, the document
 assert plans judges, by the kind the class declares in
 the policy: one entry per packaged crate, or one
 per variant cell, named under the class's planned prefix`},
-			{name: derivePopulation, run: derivePopulationCmd, about: `the population every assert target walks, printed:
+			{name: derivePopulation, oldRun: derivePopulationCmd, about: `the population every assert target walks, printed:
 each member's resolved tracks and the reconciliation
 by name; exit 1 when roster and listing disagree, 4
 when the listing cannot be read. With --repo and
 --tracks: is it a member, and do the tracks match`},
-			{name: deriveClasses, run: deriveClassesCmd, about: `the evidence classes a release request declares: each
+			{name: deriveClasses, oldRun: deriveClassesCmd, about: `the evidence classes a release request declares: each
 requested class validated against the policy's
 evidence.classes and expanded as its declares say,
 printed as classes=<list> and each declared output`},
