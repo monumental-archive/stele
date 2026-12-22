@@ -564,17 +564,27 @@ func TestAFailedCommandNamesItself(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			made := filepath.Join(t.TempDir(), "made")
+			tmp, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			t.Cleanup(func() {
+				if cerr := tmp.Close(); cerr != nil {
+					t.Errorf("closing the test's directory: %v", cerr)
+				}
+			})
+
 			git := fakeGit(t, `[ "$1" = version ] && echo "git version 2.44.0" && exit 0
-[ "$1" = init ] && printf '%s' "$4" > '`+made+`'
+[ "$1" = init ] && printf '%s' "$4" > '`+filepath.Join(tmp.Name(), "made")+`'
 `+tc.fails)
 
-			_, err := (&Fetcher{Git: git}).Fetch("file:///nowhere", "", Want{Branches: []string{"refs/heads/main"}})
+			_, err = (&Fetcher{Git: git}).Fetch("file:///nowhere", "", Want{Branches: []string{"refs/heads/main"}})
 			if err == nil {
 				t.Fatal("Fetch = nil, want the failed command")
 			}
 
-			dir, rerr := os.ReadFile(made) //nolint:gosec // test-owned path
+			dir, rerr := tmp.ReadFile("made")
 			if rerr != nil {
 				t.Fatal(rerr)
 			}
