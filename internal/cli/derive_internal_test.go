@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 )
@@ -62,14 +63,16 @@ func (s *stubHistory) Message(_ context.Context, rev string) (string, error) {
 	return s.messages[rev], nil
 }
 
-// withHistory swaps the seam for one test and restores it after.
-func withHistory(t *testing.T, h deriveHistory, err error) {
+// withHistory hands e a scripted history to derive from.
+func withHistory(e *env, h deriveHistory, err error) {
+	e.openDeriveGit = func(context.Context, string) (deriveHistory, error) { return h, err }
+}
+
+// runDeriveIn runs `stele derive` in e.
+func runDeriveIn(t *testing.T, e *env, args []string, stdout, stderr io.Writer) int {
 	t.Helper()
 
-	previous := openDeriveGit
-	openDeriveGit = func(string) (deriveHistory, error) { return h, err }
-
-	t.Cleanup(func() { openDeriveGit = previous })
+	return runIn(t, e, append([]string{verbDerive}, args...), stdout, stderr)
 }
 
 func TestDeriveCmdUsage(t *testing.T) {
@@ -86,7 +89,7 @@ func TestDeriveCmdUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := runVerb(verbDerive, tc.args, &stdout, &stderr); got != tc.want {
+			if got := runDeriveIn(t, newTestEnv(t), tc.args, &stdout, &stderr); got != tc.want {
 				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, tc.want, stderr.String())
 			}
 		})
@@ -129,12 +132,13 @@ func TestDeriveRefusals(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			withHistory(t, tc.hist, tc.open)
+			e := newTestEnv(t)
+			withHistory(e, tc.hist, tc.open)
 
 			var stdout, stderr bytes.Buffer
 
 			args := append([]string{"version", "--git-dir", "."}, tc.args...)
-			if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused {
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitRefused {
 				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
@@ -225,12 +229,13 @@ func TestDeriveVersionReports(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			withHistory(t, tc.hist, nil)
+			e := newTestEnv(t)
+			withHistory(e, tc.hist, nil)
 
 			var stdout, stderr bytes.Buffer
 
 			args := append([]string{"version", "--git-dir", "."}, tc.args...)
-			if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
 				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitOK, stderr.String())
 			}
 
@@ -251,14 +256,15 @@ func TestDeriveVersionReports(t *testing.T) {
 
 // A tool that fails to say what it derived must not report success.
 func TestDeriveWriterFailure(t *testing.T) {
-	withHistory(t, &stubHistory{
+	e := newTestEnv(t)
+	withHistory(e, &stubHistory{
 		commits:  []string{"a"},
 		messages: map[string]string{"a": "feat: the first thing"},
 	}, nil)
 
 	var stderr bytes.Buffer
 
-	if got := runVerb(verbDerive, []string{"version", "--git-dir", "."}, failWriterI{}, &stderr); got != exitIO {
+	if got := runDeriveIn(t, e, []string{"version", "--git-dir", "."}, failWriterI{}, &stderr); got != exitIO {
 		t.Errorf("derive = %d, want %d", got, exitIO)
 	}
 }
@@ -380,11 +386,12 @@ func TestDeriveVersionReleaseAs(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			withHistory(t, tc.hist, nil)
+			e := newTestEnv(t)
+			withHistory(e, tc.hist, nil)
 
 			var stdout, stderr bytes.Buffer
 
-			code := runVerb(verbDerive, append([]string{"version", "--git-dir", "."}, tc.args...), &stdout, &stderr)
+			code := runDeriveIn(t, e, append([]string{"version", "--git-dir", "."}, tc.args...), &stdout, &stderr)
 
 			if tc.refus != "" {
 				if code != exitRefused {

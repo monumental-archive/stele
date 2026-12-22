@@ -10,6 +10,7 @@ package cli
 import (
 	"bytes"
 	"encoding/hex"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -415,6 +416,7 @@ func TestGitSeamsOpenRealRepositories(t *testing.T) {
 	t.Parallel()
 
 	dir := gitWorld(t)
+	e := newEnv(io.Discard, io.Discard)
 
 	if _, err := openCloneHistory(t.Context(), dir, "refs/notes/commits", "refs/heads/main"); err != nil {
 		t.Errorf("openCloneHistory over a real clone = %v", err)
@@ -424,7 +426,7 @@ func TestGitSeamsOpenRealRepositories(t *testing.T) {
 		t.Errorf("openCloneHistory at a ref the clone does not have = %v, %v", h, err)
 	}
 
-	if _, err := openDeriveGit(dir); err != nil {
+	if _, err := e.openDeriveGit(t.Context(), dir); err != nil {
 		t.Errorf("openDeriveGit over a real clone = %v", err)
 	}
 
@@ -434,7 +436,7 @@ func TestGitSeamsOpenRealRepositories(t *testing.T) {
 		t.Error("openCloneHistory accepted a directory that is not a clone")
 	}
 
-	if _, err := openDeriveGit(notARepo); err == nil {
+	if _, err := e.openDeriveGit(t.Context(), notARepo); err == nil {
 		t.Error("openDeriveGit accepted a directory that is not a clone")
 	}
 }

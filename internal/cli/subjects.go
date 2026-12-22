@@ -13,9 +13,9 @@
 package cli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
@@ -39,13 +39,10 @@ type subjectsArgs struct {
 }
 
 // parseSubjectsArgs parses and validates the flags.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseSubjectsArgs(args []string, stderr io.Writer) (*subjectsArgs, int) {
+func parseSubjectsArgs(e *env, args []string) (*subjectsArgs, error) {
 	sa := &subjectsArgs{}
 
 	flags := flag.NewFlagSet("stele derive subjects", flag.ContinueOnError)
-	flags.SetOutput(stderr)
 	sa.policy.register(flags, ", declaring the class's subject shape (required)")
 	flags.StringVar(&sa.class, "class", "", "the evidence class whose build this is (required)")
 	flags.StringVar(&sa.expected, "expected", "",
@@ -57,56 +54,60 @@ func parseSubjectsArgs(args []string, stderr io.Writer) (*subjectsArgs, int) {
 	flags.StringVar(&sa.registryOut, "registry-subjects-out", "",
 		"file to write a registry class's subject lines to as well")
 
-	if err := flags.Parse(args); err != nil {
-		return sa, exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return nil, err
 	}
 
-	usageFail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele derive subjects: %s\n", msg); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	if err := sa.check(flags.Args()); err != nil {
+		return nil, usageOf(flags.Name(), err)
 	}
 
+	if err := sa.readShape(); err != nil {
+		return nil, usageOf(flags.Name(), err)
+	}
+
+	return sa, nil
+}
+
+// check refuses a run that does not state its inputs, or was given
+// arguments (rest) no flag takes.
+func (sa *subjectsArgs) check(rest []string) error {
 	switch {
-	case flags.NArg() > 0:
-		return sa, usageFail(fmt.Sprintf("unexpected argument %q", flags.Arg(0)))
+	case len(rest) > 0:
+		return fmt.Errorf("unexpected argument %q", rest[0])
 	case sa.policy.path == "":
-		return sa, usageFail("--policy is required")
+		return errors.New("--policy is required")
 	case sa.class == "":
-		return sa, usageFail("--class is required")
+		return errors.New("--class is required")
 	case sa.expected == "":
-		return sa, usageFail("--expected is required")
+		return errors.New("--expected is required")
 	case sa.dir == "":
-		return sa, usageFail("--dir is required")
+		return errors.New("--dir is required")
 	}
 
+	return nil
+}
+
+// readShape reads the class's declared shape from the policy, and
+// refuses an output flag that belongs to the other shape.
+func (sa *subjectsArgs) readShape() error {
 	shape, err := subjectShape(&sa.policy, sa.class)
 	if err != nil {
-		return sa, usageFail(err.Error())
+		return err
 	}
 
-	if shape.Files != nil {
-		sa.assetClass = shape.Files
-		if sa.registryOut != "" {
-			return sa, usageFail(fmt.Sprintf(
-				"--registry-subjects-out: %s ships files, not registry subjects", sa.class,
-			))
-		}
+	sa.assetClass, sa.registryClass = shape.Files, shape.Registry
 
-		return sa, exitOK
+	if sa.assetClass != nil && sa.registryOut != "" {
+		return fmt.Errorf("--registry-subjects-out: %s ships files, not registry subjects", sa.class)
 	}
 
-	sa.registryClass = shape.Registry
-	if sa.subjectsOut != "" || sa.legSubjectsOut != "" {
-		return sa, usageFail(fmt.Sprintf(
-			"--subjects-out and --leg-subjects-out: %s publishes to a registry; its lines are"+
-				" --registry-subjects-out", sa.class,
-		))
+	if sa.assetClass == nil && (sa.subjectsOut != "" || sa.legSubjectsOut != "") {
+		return fmt.Errorf("--subjects-out and --leg-subjects-out: %s publishes to a registry; its lines are"+
+			" --registry-subjects-out", sa.class)
 	}
 
-	return sa, exitOK
+	return nil
 }
 
 // subjectShape loads the policy and compiles the class's

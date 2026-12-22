@@ -11,7 +11,7 @@ import (
 	"github.com/monumental-archive/stele/internal/gittest"
 )
 
-// gitRemotes is a git session over repositories built in the test, by
+// gitRemotes builds a session over repositories built in the test, by
 // owner/repo; any other repository is a remote that is not there, so a
 // walk over it could not see its history. No test reaches the network
 // through it.
@@ -37,8 +37,8 @@ func gitRemotes(
 	}
 }
 
-// swapGitRemotes is gitRemotes for the commands that are not handed an
-// env yet (stele#592).
+// swapGitRemotes points every git fetch of a command that is not handed
+// an env yet at gitRemotes.
 func swapGitRemotes(t *testing.T, repos map[string]*gittest.Repo) {
 	t.Helper()
 

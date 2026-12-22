@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -173,6 +174,152 @@ func TestAnInterruptedVerifySealsNoVerdict(t *testing.T) {
 	}
 }
 
+// TestADeriveThatCannotWriteItsOutputSaysWhy: over each way a derive
+// mode writes, lines and documents alike.
+func TestADeriveThatCannotWriteItsOutputSaysWhy(t *testing.T) {
+	t.Parallel()
+
+	history := newTestEnv(t)
+	withHistory(history, releaseHistory(), nil)
+
+	missing := filepath.Join(t.TempDir(), "absent", "population.json")
+
+	for _, tt := range []struct {
+		name   string
+		e      *env
+		args   []string
+		stdout io.Writer
+		stderr string
+	}{
+		{
+			name: "lines", e: history, args: []string{"derive", "version", "--git-dir", "."},
+			stdout: failWriterI{}, stderr: "sink closed\n",
+		},
+		{
+			name: "a document", e: newTestEnv(t), stdout: failWriterI{},
+			args: []string{"derive", "classes", "--policy", classesPolicy(t), "--classes", "firmware"},
+			stderr: "derive: classes: the evidence declares firmware\n" +
+				"sink closed\n",
+		},
+		{
+			name: "the population", e: popEnv(t, popOrg()), stdout: failWriterI{},
+			args:   []string{"derive", "population", "--policy", popPolicy(t, popRoster), "--org", "acme"},
+			stderr: "jsonx: encode: sink closed\n",
+		},
+		{
+			name: "the population's file", e: popEnv(t, popOrg()), stdout: io.Discard,
+			args: []string{
+				"derive", "population", "--policy", popPolicy(t, popRoster), "--org", "acme", "--out", missing,
+			},
+			stderr: "derive population: derive: open " + missing + ": no such file or directory\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var stderr bytes.Buffer
+
+			if code := runIn(t, tt.e, tt.args, tt.stdout, &stderr); code != exitIO || stderr.String() != tt.stderr {
+				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), exitIO, tt.stderr)
+			}
+		})
+	}
+}
+
+// interruptingHistory is a history the run is interrupted while reading.
+type interruptingHistory struct {
+	stubHistory
+
+	interrupt context.CancelFunc
+}
+
+func (h *interruptingHistory) Tags(ctx context.Context, _ string) ([]string, error) {
+	h.interrupt()
+
+	return nil, fmt.Errorf("reading the tags: %w", ctx.Err())
+}
+
+// interruptingForge is a forge the run is interrupted while listing.
+type interruptingForge struct {
+	storeForge
+
+	interrupt context.CancelFunc
+}
+
+func (f *interruptingForge) ListRepos(ctx context.Context, _ string) ([]gh.Repo, error) {
+	f.interrupt()
+
+	return nil, fmt.Errorf("listing: %w", ctx.Err())
+}
+
+// interruptingScanner is a scanner the run is interrupted while waiting
+// for.
+type interruptingScanner struct{ interrupt context.CancelFunc }
+
+func (s interruptingScanner) Scan(ctx context.Context, _ []byte) ([]byte, error) {
+	s.interrupt()
+
+	return nil, fmt.Errorf("scanning: %w", ctx.Err())
+}
+
+// TestAnInterruptedDeriveWritesNoDocument: what it could not finish
+// reading is not a refusal, and a plan whose refusals are the interrupt
+// is not written.
+func TestAnInterruptedDeriveWritesNoDocument(t *testing.T) {
+	t.Parallel()
+
+	snap, vexPolicy, decision := vexSubjectsSnapshot(t)
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		arm  func(e *env, interrupt context.CancelFunc)
+	}{
+		{
+			name: "a history", args: []string{"derive", "release-plan", "--git-dir", "."},
+			arm: func(e *env, interrupt context.CancelFunc) {
+				withHistory(e, &interruptingHistory{interrupt: interrupt}, nil)
+			},
+		},
+		{
+			name: "a listing",
+			args: []string{"derive", "population", "--policy", popPolicy(t, popRoster), "--org", "acme"},
+			arm: func(e *env, interrupt context.CancelFunc) {
+				e.newForge = func() gh.Forge { return &interruptingForge{interrupt: interrupt} }
+			},
+		},
+		{
+			name: "a plan of several decisions",
+			args: []string{
+				"derive", "vex-subjects", "--org", "acme", "--policy", vexPolicy,
+				"--decision", decision, "--snapshot", snap,
+			},
+			arm: func(e *env, interrupt context.CancelFunc) { withScanner(e, interruptingScanner{interrupt: interrupt}) },
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			var stdout, stderr bytes.Buffer
+
+			e := newTestEnv(t)
+			e.stdout, e.stderr = &stdout, &stderr
+			tt.arm(e, cancel)
+
+			if code := run(ctx, e, tt.args); code != exitBlind || stdout.Len() != 0 {
+				t.Fatalf("run = %d, stdout %q, want %d and no document", code, stdout.String(), exitBlind)
+			}
+
+			if !strings.HasSuffix(stderr.String(), "stele: interrupted before the run could finish\n") {
+				t.Fatalf("stderr = %q", stderr.String())
+			}
+		})
+	}
+}
+
 // TestACommandOfTheOldForm: it answers with its own exit code, and an
 // interrupt ends the wait for one that does not.
 func TestACommandOfTheOldForm(t *testing.T) {
@@ -238,12 +385,13 @@ func TestACommandOfTheOldForm(t *testing.T) {
 	})
 }
 
-// flagSets is every command handed an env that parses flags, as the
-// words that name it: verify's modes, level's tracks and its board.
-func flagSets() [][]string {
+// flagCommands is every command that parses flags, of the verbs handed
+// an env: the verb and the name under it, or the verb alone where it
+// takes flags itself.
+func flagCommands() [][]string {
 	var out [][]string
 
-	for _, verb := range []*command{verifyCommand(), levelCommand()} {
+	for _, verb := range []*command{verifyCommand(), deriveCommand(), levelCommand()} {
 		for _, name := range verb.names() {
 			out = append(out, []string{verb.name, name})
 		}
@@ -260,9 +408,9 @@ func flagSets() [][]string {
 func TestAskingForTheFlags(t *testing.T) {
 	t.Parallel()
 
-	for _, words := range flagSets() {
-		name := strings.Join(words, " ")
-		args := slices.Concat(words, []string{"-h"})
+	for _, command := range flagCommands() {
+		name := strings.Join(command, " ")
+		args := append(slices.Clone(command), "-h")
 
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -289,9 +437,9 @@ func TestAskingForTheFlags(t *testing.T) {
 func TestAWrongFlagIsOneLine(t *testing.T) {
 	t.Parallel()
 
-	for _, words := range flagSets() {
-		name := strings.Join(words, " ")
-		args := slices.Concat(words, []string{"--conjure"})
+	for _, command := range flagCommands() {
+		name := strings.Join(command, " ")
+		args := append(slices.Clone(command), "--conjure")
 
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

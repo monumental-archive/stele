@@ -6,6 +6,7 @@ package cli
 
 import (
 	"context"
+	"debug/buildinfo"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,9 +15,12 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/cargo"
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
+	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/npm"
 	"github.com/monumental-archive/stele/internal/oci"
 	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/pkgtime"
@@ -46,12 +50,8 @@ type env struct {
 	// newAttestor builds the store attestor a first-party base is
 	// proved through.
 	newAttestor func(forge gh.Forge, bv verify.BundleVerifier, issuer string) assert.Attestor
-	// newGitSession builds the session a run reads git objects through.
-	newGitSession func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session
 	// newOCIReader builds the registry read of a published image.
 	newOCIReader func() oci.Reader
-	// newScanner builds the advisory scanner.
-	newScanner func() osv.Scanner
 	// clock is the instant a measurement is stamped with.
 	clock func() time.Time
 	// newPkgTime builds the resolver of a dependency's publication time.
@@ -62,6 +62,37 @@ type env struct {
 	// newStatementReader builds the registry read of an index's
 	// per-platform provenance.
 	newStatementReader func() oci.StatementReader
+	// newScanner builds the advisory scanner.
+	newScanner func() osv.Scanner
+	// newGitSession builds the session a walk reads git objects through.
+	newGitSession func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session
+
+	// openDeriveGit opens the clone a release is derived from.
+	openDeriveGit func(ctx context.Context, dir string) (deriveHistory, error)
+	// openFactsGit opens the released checkout.
+	openFactsGit func(ctx context.Context, dir string) (factsHistory, error)
+	// newClient builds the forge client for the reads gh.Forge does not
+	// carry: a release by its tag, and the rules in force. Concrete,
+	// because the live client is both a gh.Forge and a gh.RulesReader
+	// and a capture wraps the one to record the other.
+	newClient func() *gh.Client
+	// newMetaClient is newClient for the forge at serverURL, the one the
+	// caller's facts name: a client pinned to github.com would fold a
+	// stranger's licence and description into a release's signed
+	// annotations.
+	newMetaClient func(serverURL string) *gh.Client
+	// newDependencyGraph builds the read of the forge's dependency-graph
+	// export.
+	newDependencyGraph func() dependencyGraph
+	// trackedManifests answers which dependency manifests the tree's
+	// index tracks.
+	trackedManifests func(ctx context.Context, tree string) ([]string, error)
+	// readBinary reads a shipped binary's embedded build info.
+	readBinary func(path string) (*buildinfo.BuildInfo, error)
+	// newCargoResolver and newNpmResolver build the toolchains a
+	// package's closure is resolved through.
+	newCargoResolver func() cargo.Resolver
+	newNpmResolver   func() npm.Resolver
 }
 
 // newEnv is the environment the binary runs in.
@@ -81,17 +112,31 @@ func newEnv(stdout, stderr io.Writer) *env {
 		newAttestor: func(forge gh.Forge, bv verify.BundleVerifier, issuer string) assert.Attestor {
 			return storeAttestor{forge: forge, bv: bv, issuer: issuer}
 		},
-		newGitSession: openGitSession,
-		newOCIReader:  func() oci.Reader { return oci.Client{} },
-		newScanner:    func() osv.Scanner { return osv.Runner{} },
-		clock:         time.Now,
-		newPkgTime:    func() pkgtime.Resolver { return pkgtime.New() },
+		newOCIReader: func() oci.Reader { return oci.Client{} },
+		clock:        time.Now,
+		newPkgTime:   func() pkgtime.Resolver { return pkgtime.New() },
 		newPinTags: func(log func(string, ...any)) (assert.TagResolver, func() error) {
 			s := openGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
 
 			return &checkedTags{s: s}, s.Close
 		},
 		newStatementReader: func() oci.StatementReader { return oci.Client{} },
+		newScanner:         func() osv.Scanner { return osv.Runner{} },
+		newGitSession:      openGitSession,
+
+		openDeriveGit: func(ctx context.Context, dir string) (deriveHistory, error) {
+			return gitrepo.Open(ctx, dir, notesRefUnused)
+		},
+		openFactsGit: func(ctx context.Context, dir string) (factsHistory, error) {
+			return gitrepo.Open(ctx, dir, notesRefUnused)
+		},
+		newClient:          func() *gh.Client { return gh.New(forgeToken()) },
+		newMetaClient:      func(serverURL string) *gh.Client { return gh.NewForServer(serverURL, forgeToken()) },
+		newDependencyGraph: func() dependencyGraph { return gh.New(forgeToken()) },
+		trackedManifests:   readTrackedManifests,
+		readBinary:         buildinfo.ReadFile,
+		newCargoResolver:   func() cargo.Resolver { return cargo.Runner{} },
+		newNpmResolver:     func() npm.Resolver { return npm.Runner{} },
 	}
 }
 

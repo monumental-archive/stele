@@ -22,26 +22,16 @@ import (
 
 const interruptedLine = "stele: interrupted before the run could finish\n"
 
-// interruptingForge is a forge the run is interrupted while reading:
-// at the named repository's releases, or at the listing for "".
-type interruptingForge struct {
+// interruptingReleases is a forge the run is interrupted while reading
+// the named repository's releases.
+type interruptingReleases struct {
 	levelForge
 
 	at        string
 	interrupt context.CancelFunc
 }
 
-func (f *interruptingForge) ListRepos(ctx context.Context, org string) ([]gh.Repo, error) {
-	if f.at == "" {
-		f.interrupt()
-
-		return nil, fmt.Errorf("reading the forge: %w", ctx.Err())
-	}
-
-	return f.levelForge.ListRepos(ctx, org)
-}
-
-func (f *interruptingForge) ReleaseTags(ctx context.Context, owner, repo string) ([]string, error) {
+func (f *interruptingReleases) ReleaseTags(ctx context.Context, owner, repo string) ([]string, error) {
 	if repo == f.at {
 		f.interrupt()
 
@@ -52,7 +42,7 @@ func (f *interruptingForge) ReleaseTags(ctx context.Context, owner, repo string)
 }
 
 // interruptedRun runs args over a forge that interrupts it at the named
-// repository, and holds what every interrupted run owes: exit 4, and
+// repository, or at the listing for "", and holds what every interrupted run owes: exit 4, and
 // the one line last on stderr. It returns stdout.
 func interruptedRun(t *testing.T, at string, args ...string) string {
 	t.Helper()
@@ -62,8 +52,13 @@ func interruptedRun(t *testing.T, at string, args ...string) string {
 
 	var stdout, stderr bytes.Buffer
 
-	forge := &interruptingForge{at: at, interrupt: cancel}
-	forge.repos = []string{"gadget", "sprocket", "widget"}
+	var forge gh.Forge = &interruptingForge{interrupt: cancel}
+
+	if at != "" {
+		releases := &interruptingReleases{at: at, interrupt: cancel}
+		releases.repos = []string{"gadget", "sprocket", "widget"}
+		forge = releases
+	}
 
 	e := levelEnv(t, forge, nil)
 	e.stdout, e.stderr = &stdout, &stderr

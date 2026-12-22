@@ -6,7 +6,6 @@ package cli
 
 import (
 	"context"
-	"debug/buildinfo"
 	"errors"
 	"flag"
 	"fmt"
@@ -24,13 +23,6 @@ import (
 
 // deriveSBOM is the mode name.
 const deriveSBOM = "sbom"
-
-// The binary-reading seam, swapped only by tests: constructing real
-// per-case Go binaries to exercise refusal branches would test the
-// toolchain, not the guards.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var readBinary = buildinfo.ReadFile
 
 // sbomArgs is everything `derive sbom` reads.
 type sbomArgs struct {
@@ -59,13 +51,10 @@ type sbomArgs struct {
 // parseSBOMArgs reads the flag surface. The binaries are positional:
 // they are file paths, and a comma-separated flag would make a legal
 // path unspellable.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseSBOMArgs(args []string, stderr io.Writer) (*sbomArgs, int) {
+func parseSBOMArgs(e *env, args []string) (*sbomArgs, error) {
 	sa := &sbomArgs{}
 
 	fs := flag.NewFlagSet("stele derive sbom", flag.ContinueOnError)
-	fs.SetOutput(stderr)
 	fs.StringVar(&sa.out, "out", "", "file to write the SPDX document to; empty prints to stdout")
 	fs.StringVar(&sa.expectVersion, "expect-version", "",
 		"version the pipeline believes it is releasing; refused unless the binaries agree. "+
@@ -100,30 +89,23 @@ func parseSBOMArgs(args []string, stderr io.Writer) (*sbomArgs, int) {
 			"the view is folded from them, never derived a second time")
 	fs.StringVar(&sa.unionName, "union-name", "", "the release the aggregated view describes (with --union)")
 
-	if err := fs.Parse(args); err != nil {
-		return sa, exitUsage
+	if err := e.parse(fs, args); err != nil {
+		return nil, err
 	}
 
 	sa.binaries = fs.Args()
-	if sa.cargoRoot != "" || sa.npmDir != "" || sa.unionOf != "" {
-		return sa, exitOK
+
+	if len(sa.binaries) == 0 && sa.cargoRoot == "" && sa.npmDir == "" && sa.unionOf == "" {
+		return nil, usageOf(fs.Name(), errors.New("at least one binary path is required"))
 	}
 
-	if len(sa.binaries) == 0 {
-		if _, err := fmt.Fprintln(stderr, "stele derive sbom: at least one binary path is required"); err != nil {
-			return sa, exitIO
-		}
-
-		return sa, exitUsage
-	}
-
-	return sa, exitOK
+	return sa, nil
 }
 
 // runDeriveSBOM dispatches the four sources: an artifact's Cargo or
 // npm closure, an aggregation of per-artifact documents, or the
 // shipped binaries' embedded module lists.
-func runDeriveSBOM(sa *sbomArgs, doc io.Writer, out *latch) error {
+func runDeriveSBOM(ctx context.Context, e *env, sa *sbomArgs, doc io.Writer, out *latch) error {
 	sources := 0
 	for _, set := range []bool{sa.cargoRoot != "", sa.npmDir != "", sa.unionOf != ""} {
 		if set {
@@ -147,15 +129,15 @@ func runDeriveSBOM(sa *sbomArgs, doc io.Writer, out *latch) error {
 
 		switch {
 		case sa.cargoRoot != "":
-			return runDeriveCargoSBOM(sa, doc, out)
+			return runDeriveCargoSBOM(ctx, e, sa, doc, out)
 		case sa.npmDir != "":
-			return runDeriveNpmSBOM(sa, doc, out)
+			return runDeriveNpmSBOM(ctx, e, sa, doc, out)
 		}
 
 		return runDeriveUnion(sa, doc, out)
 	}
 
-	return runDeriveBinarySBOM(sa, doc, out)
+	return runDeriveBinarySBOM(e, sa, doc, out)
 }
 
 // writeInventory admits an inventory this tool derived before a byte
@@ -175,8 +157,8 @@ var releasedCommitRE = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // runDeriveBinarySBOM reads every leg, unions the platform legs, and
 // writes the document where asked.
-func runDeriveBinarySBOM(sa *sbomArgs, doc io.Writer, out *latch) error {
-	document, legs, err := binaryDocument(sa)
+func runDeriveBinarySBOM(e *env, sa *sbomArgs, doc io.Writer, out *latch) error {
+	document, legs, err := binaryDocument(e, sa)
 	if err != nil {
 		return err
 	}
@@ -198,11 +180,11 @@ func runDeriveBinarySBOM(sa *sbomArgs, doc io.Writer, out *latch) error {
 // the one derivation `derive sbom` and `derive inventories` both run
 // over shipped binaries. It returns the document and how many legs
 // it read.
-func binaryDocument(sa *sbomArgs) (*sbom.Document, int, error) {
+func binaryDocument(e *env, sa *sbomArgs) (*sbom.Document, int, error) {
 	bins := make([]sbom.Binary, 0, len(sa.binaries))
 
 	for _, path := range sa.binaries {
-		info, err := readBinary(path)
+		info, err := e.readBinary(path)
 		if err != nil {
 			return nil, 0, fmt.Errorf("derive sbom: %s: %w", path, err)
 		}
@@ -255,17 +237,10 @@ func selfVersion() string {
 	return develVersion
 }
 
-// The Cargo resolver seam, swapped only by tests: resolving for real
-// needs a workspace and a toolchain, which would test cargo rather
-// than this wiring.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var newCargoResolver = func() cargo.Resolver { return cargo.Runner{} }
-
 // runDeriveCargoSBOM derives one artifact's inventory from its own
 // resolved closure — the .github#492 rule that the unit of description
 // is the artifact, because the artifact is the unit of consumption.
-func runDeriveCargoSBOM(sa *sbomArgs, doc io.Writer, out *latch) error {
+func runDeriveCargoSBOM(ctx context.Context, e *env, sa *sbomArgs, doc io.Writer, out *latch) error {
 	switch {
 	case sa.tree == "":
 		return errors.New("derive sbom: --tree is required with --cargo-package")
@@ -274,7 +249,7 @@ func runDeriveCargoSBOM(sa *sbomArgs, doc io.Writer, out *latch) error {
 			" artifact, never by the run that described it")
 	}
 
-	document, err := cargoDocument(sa)
+	document, err := cargoDocument(ctx, e, sa)
 	if err != nil {
 		return err
 	}
@@ -291,13 +266,13 @@ func runDeriveCargoSBOM(sa *sbomArgs, doc io.Writer, out *latch) error {
 // cargoDocument derives one Cargo artifact's inventory from its own
 // resolved closure: the one derivation `derive sbom --cargo-package`
 // and `derive inventories` both run per artifact.
-func cargoDocument(sa *sbomArgs) (*sbom.Document, error) {
+func cargoDocument(ctx context.Context, e *env, sa *sbomArgs) (*sbom.Document, error) {
 	selection, err := cargo.Select(sa.target, splitTypes(sa.features), sa.noDefaultFeatures, sa.allFeatures)
 	if err != nil {
 		return nil, err
 	}
 
-	metadata, err := newCargoResolver().Metadata(context.TODO(), sa.tree, selection)
+	metadata, err := e.newCargoResolver().Metadata(ctx, sa.tree, selection)
 	if err != nil {
 		return nil, err
 	}
@@ -316,25 +291,18 @@ func cargoDocument(sa *sbomArgs) (*sbom.Document, error) {
 		displayAs(sbom.CargoPackage(root.Name, root.Version), sa.artifact), deps)
 }
 
-// The npm resolver seam, swapped only by tests, for the reason the
-// cargo one is: resolving for real needs a lockfile and a toolchain,
-// which would test npm rather than this wiring.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var newNpmResolver = func() npm.Resolver { return npm.Runner{} }
-
 // runDeriveNpmSBOM derives one npm artifact's inventory from its own
 // resolved production closure — the wasm-npm class's JS half
 // (.github#492 item 2), under the same rule as the Cargo leg: the
 // unit of description is the artifact, because the artifact is the
 // unit of consumption.
-func runDeriveNpmSBOM(sa *sbomArgs, doc io.Writer, out *latch) error {
+func runDeriveNpmSBOM(ctx context.Context, e *env, sa *sbomArgs, doc io.Writer, out *latch) error {
 	if sa.created == "" {
 		return errors.New("derive sbom: --created is required — an artifact's inventory is dated by the" +
 			" artifact, never by the run that described it")
 	}
 
-	tree, err := newNpmResolver().Tree(context.TODO(), sa.npmDir)
+	tree, err := e.newNpmResolver().Tree(ctx, sa.npmDir)
 	if err != nil {
 		return err
 	}
