@@ -186,8 +186,8 @@ func TestAssertStreamGuards(t *testing.T) {
 
 	t.Run("evidence over a snapshot", func(t *testing.T) {
 		e := newTestEnv(t)
-		snap, policy := evidenceSnapshot(t)
-		sweepIn(t, e, []string{"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", snap})
+		snap := evidenceSnapshot(t)
+		sweepIn(t, e, []string{"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir})
 	})
 
 	t.Run("evidence usage refusal", func(t *testing.T) {
@@ -197,7 +197,7 @@ func TestAssertStreamGuards(t *testing.T) {
 
 	t.Run("evidence walk torn", func(t *testing.T) {
 		e := newTestEnv(t)
-		_, policy := evidenceSnapshot(t)
+		policy := evidenceSnapshot(t).policy
 		sweepIn(t, e, []string{
 			"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", t.TempDir(),
 		})
@@ -205,10 +205,10 @@ func TestAssertStreamGuards(t *testing.T) {
 
 	t.Run("blast-radius over a snapshot", func(t *testing.T) {
 		e := newTestEnv(t)
-		snap, policy, vex := blastSnapshot(t)
+		blast := blastSnapshot(t)
 		withScanner(e, cliScanner{out: `{"results": []}`})
 		sweepIn(t, e, []string{
-			"assert", "blast-radius", "--org", "acme", "--policy", policy, "--vex", vex, "--snapshot", snap,
+			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex, "--snapshot", blast.dir,
 		})
 	})
 
@@ -219,10 +219,10 @@ func TestAssertStreamGuards(t *testing.T) {
 
 	t.Run("blast-radius walk torn", func(t *testing.T) {
 		e := newTestEnv(t)
-		_, policy, vex := blastSnapshot(t)
+		blast := blastSnapshot(t)
 		withScanner(e, cliScanner{out: `{"results": []}`})
 		sweepIn(t, e, []string{
-			"assert", "blast-radius", "--org", "acme", "--policy", policy, "--vex", vex,
+			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex,
 			"--snapshot", t.TempDir(),
 		})
 	})
@@ -266,26 +266,26 @@ func TestAssertStreamGuards(t *testing.T) {
 
 	t.Run("plans passing", func(t *testing.T) {
 		e := newTestEnv(t)
-		policy, plan := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
+		plans := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
 		sweepIn(t, e, []string{
-			"assert", "plans", "--policy", policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0", plan,
+			"assert", "plans", "--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan,
 		})
 	})
 
 	t.Run("plans drifted", func(t *testing.T) {
 		e := newTestEnv(t)
-		policy, plan := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-cargo-lab-wasm"}]`)
+		plans := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-cargo-lab-wasm"}]`)
 		sweepIn(t, e, []string{
-			"assert", "plans", "--policy", policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0", plan,
+			"assert", "plans", "--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan,
 		})
 	})
 
 	t.Run("plans drifted as json", func(t *testing.T) {
 		e := newTestEnv(t)
-		policy, plan := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-cargo-lab-wasm"}]`)
+		plans := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-cargo-lab-wasm"}]`)
 		sweepIn(t, e, []string{
-			"assert", "plans", "--json", "--policy", policy,
-			"--classes", "wasm-npm", "--machinery-version", "1.43.0", plan,
+			"assert", "plans", "--json", "--policy", plans.policy,
+			"--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan,
 		})
 	})
 
@@ -296,25 +296,25 @@ func TestAssertStreamGuards(t *testing.T) {
 
 	t.Run("permissions passing", func(t *testing.T) {
 		e := newTestEnv(t)
-		policy, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
+		checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 		sweepIn(t, e, []string{
-			"assert", "permissions", "--policy", policy, "--tree", root, "--callers", root,
+			"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root, "--callers", checkout.root,
 		})
 	})
 
 	t.Run("permissions short of the ask", func(t *testing.T) {
 		e := newTestEnv(t)
-		policy, root := permissionsCheckout(t, permissionsCLIShortCaller)
+		checkout := permissionsCheckout(t, permissionsCLIShortCaller)
 		sweepIn(t, e, []string{
-			"assert", "permissions", "--policy", policy, "--tree", root, "--callers", root,
+			"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root, "--callers", checkout.root,
 		})
 	})
 
 	t.Run("permissions short of the ask as json", func(t *testing.T) {
 		e := newTestEnv(t)
-		policy, root := permissionsCheckout(t, permissionsCLIShortCaller)
+		checkout := permissionsCheckout(t, permissionsCLIShortCaller)
 		sweepIn(t, e, []string{
-			"assert", "permissions", "--json", "--policy", policy, "--tree", root, "--callers", root,
+			"assert", "permissions", "--json", "--policy", checkout.policy, "--tree", checkout.root, "--callers", checkout.root,
 		})
 	})
 
@@ -332,18 +332,18 @@ func TestAssertStreamGuards(t *testing.T) {
 
 	t.Run("permissions walk torn", func(t *testing.T) {
 		e := newTestEnv(t)
-		policy, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
+		checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 		sweepIn(t, e, []string{
-			"assert", "permissions", "--policy", policy, "--tree", root, "--org", "acme",
+			"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root, "--org", "acme",
 			"--snapshot", t.TempDir(),
 		})
 	})
 
 	t.Run("permissions engine refusal", func(t *testing.T) {
 		e := newTestEnv(t)
-		policy, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
+		checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 		sweepIn(t, e, []string{
-			"assert", "permissions", "--policy", policy, "--tree", emptyTreeCheckout(t), "--callers", root,
+			"assert", "permissions", "--policy", checkout.policy, "--tree", emptyTreeCheckout(t), "--callers", checkout.root,
 		})
 	})
 

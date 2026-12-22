@@ -107,18 +107,11 @@ func (e *env) states(reader oci.StatementReader) {
 
 // runBase runs `stele verify base` in e with the policy and the
 // arguments.
-//
-//nolint:gocritic // unnamedResult: code, stdout, stderr — the order Run's own signature implies
-func runBase(t *testing.T, e *env, policyDoc string, args ...string) (int, string, string) {
+func runBase(t *testing.T, e *env, policyDoc string, args ...string) ran {
 	t.Helper()
 
-	var stdout, stderr bytes.Buffer
-
-	argv := append([]string{"verify", "base", "--policy", tempFile(t, "policy.json", policyDoc)},
-		args...)
-	code := runIn(t, e, argv, &stdout, &stderr)
-
-	return code, stdout.String(), stderr.String()
+	return ranIn(t, e, append([]string{"verify", "base", "--policy", tempFile(t, "policy.json", policyDoc)},
+		args...))
 }
 
 // refArgs renders each reference as its own --ref.
@@ -253,15 +246,15 @@ func TestVerifyBaseRecorded(t *testing.T) {
 				runner = tt.runner
 			}
 
-			code, stdout, stderr := runBase(t, e, scopedPolicy(signer, runner), append(refArgs(tt.refs...),
+			got := runBase(t, e, scopedPolicy(signer, runner), append(refArgs(tt.refs...),
 				"--trusted-root", root)...)
-			if code != tt.code {
-				t.Fatalf("code = %d, want %d\nstdout: %s\nstderr: %s", code, tt.code, stdout, stderr)
+			if got.code != tt.code {
+				t.Fatalf("code = %d, want %d\nstdout: %s\nstderr: %s", got.code, tt.code, got.stdout, got.stderr)
 			}
 
 			for _, w := range tt.want {
-				if !strings.Contains(stdout, w) {
-					t.Errorf("stdout lacks %q\nstdout: %s", w, stdout)
+				if !strings.Contains(got.stdout, w) {
+					t.Errorf("stdout lacks %q\nstdout: %s", w, got.stdout)
 				}
 			}
 		})
@@ -310,10 +303,10 @@ func TestVerifyBaseProvenanceVerified(t *testing.T) {
 		e := newTestEnv(t)
 		e.newAttestor = func(gh.Forge, verify.BundleVerifier, string) assert.Attestor { return att }
 
-		code, stdout, stderr := runBase(t, e, documentedPolicy(), append(refArgs(labPgRef), "--trusted-root", root)...)
-		if code != exitOK || !strings.Contains(stdout,
+		got := runBase(t, e, documentedPolicy(), append(refArgs(labPgRef), "--trusted-root", root)...)
+		if got.code != exitOK || !strings.Contains(got.stdout,
 			"verify base: approved first-party base: "+labPgRef+" (under "+documented+")") {
-			t.Fatalf("code %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+			t.Fatalf("code %d\nstdout: %s\nstderr: %s", got.code, got.stdout, got.stderr)
 		}
 
 		if len(att.candidates) != 1 || att.candidates[0].Identity != documented || att.candidates[0].Workflow != nil {
@@ -335,10 +328,10 @@ func TestVerifyBaseProvenanceVerified(t *testing.T) {
 			`"https://github.com/monumental-archive/${repo}/.github/workflows/publish.yml@refs/tags/v${version}"`,
 			`"`+signedBy+`"`, 1)
 
-		code, stdout, stderr := runBase(t, e, doc, append(refArgs(labPgRef), "--trusted-root", root)...)
-		if code != exitOK || !strings.Contains(stdout,
+		got := runBase(t, e, doc, append(refArgs(labPgRef), "--trusted-root", root)...)
+		if got.code != exitOK || !strings.Contains(got.stdout,
 			"verify base: approved first-party base: "+labPgRef+" (under "+signedBy+")") {
-			t.Fatalf("code %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+			t.Fatalf("code %d\nstdout: %s\nstderr: %s", got.code, got.stdout, got.stderr)
 		}
 	})
 
@@ -349,10 +342,10 @@ func TestVerifyBaseProvenanceVerified(t *testing.T) {
 	t.Run("the documented example, over the org's real store", func(t *testing.T) {
 		e := recordedForge(t)
 
-		code, stdout, _ := runBase(t, e, documentedPolicy(), append(refArgs(labPgRef), "--trusted-root", root)...)
-		if code != exitRefused || !strings.Contains(stdout,
+		got := runBase(t, e, documentedPolicy(), append(refArgs(labPgRef), "--trusted-root", root)...)
+		if got.code != exitRefused || !strings.Contains(got.stdout,
 			"no https://slsa.dev/provenance/v1 attestation verifies for this base under "+documented) {
-			t.Fatalf("code %d\nstdout: %s", code, stdout)
+			t.Fatalf("code %d\nstdout: %s", got.code, got.stdout)
 		}
 	})
 }
@@ -376,28 +369,28 @@ type baseReport struct {
 func TestVerifyBaseJSON(t *testing.T) {
 	e := recordedForge(t)
 
-	code, stdout, stderr := runBase(t, e, basePolicy(),
+	got := runBase(t, e, basePolicy(),
 		append(refArgs(debianRef, labPgRef, labPgRef), "--trusted-root", publicGood(t), "--json")...)
-	if code != exitOK {
-		t.Fatalf("code = %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	if got.code != exitOK {
+		t.Fatalf("code = %d\nstdout: %s\nstderr: %s", got.code, got.stdout, got.stderr)
 	}
 
-	doc, err := jsonx.DecodeForeign[baseReport]([]byte(stdout))
+	doc, err := jsonx.DecodeForeign[baseReport]([]byte(got.stdout))
 	if err != nil {
-		t.Fatalf("stdout is not one report document: %v\n%s", err, stdout)
+		t.Fatalf("stdout is not one report document: %v\n%s", err, got.stdout)
 	}
 
 	// One base named twice is instantiated once, and judged once.
 	if *doc.Verdict != "PASS" || *doc.Population.Size != 1 || *doc.Population.Expected != 1 {
-		t.Fatalf("report = %s", stdout)
+		t.Fatalf("report = %s", got.stdout)
 	}
 
 	if len(doc.Facts) != 1 || doc.Facts[0].Name != "produced:"+labPgRef || doc.Facts[0].Value != "refs/tags/v0.28.4" {
 		t.Fatalf("facts = %+v", doc.Facts)
 	}
 
-	if !strings.Contains(stderr, "verify base: not judged: "+debianRef) {
-		t.Fatalf("stderr = %s, want the unclaimed base named", stderr)
+	if !strings.Contains(got.stderr, "verify base: not judged: "+debianRef) {
+		t.Fatalf("stderr = %s, want the unclaimed base named", got.stderr)
 	}
 }
 
@@ -431,10 +424,10 @@ func TestVerifyBaseNothingToJudge(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			code, stdout, stderr := runBase(t, newTestEnv(t), basePolicy(), tt.args...)
-			if code != exitOK || stdout != tt.wantStdout || stderr != tt.wantStderr {
+			got := runBase(t, newTestEnv(t), basePolicy(), tt.args...)
+			if got.code != exitOK || got.stdout != tt.wantStdout || got.stderr != tt.wantStderr {
 				t.Fatalf("code = %d\nstdout: %q, want %q\nstderr: %q, want %q",
-					code, stdout, tt.wantStdout, stderr, tt.wantStderr)
+					got.code, got.stdout, tt.wantStdout, got.stderr, tt.wantStderr)
 			}
 		})
 	}
@@ -495,9 +488,9 @@ func TestVerifyBaseUsage(t *testing.T) {
 				doc = basePolicy()
 			}
 
-			code, stdout, stderr := runBase(t, e, doc, tt.args...)
-			if code != exitUsage || stdout != "" || !strings.Contains(stderr, tt.want) {
-				t.Fatalf("code = %d, stdout %q\nstderr: %s\nwant the refusal %q", code, stdout, stderr, tt.want)
+			got := runBase(t, e, doc, tt.args...)
+			if got.code != exitUsage || got.stdout != "" || !strings.Contains(got.stderr, tt.want) {
+				t.Fatalf("code = %d, stdout %q\nstderr: %s\nwant the refusal %q", got.code, got.stdout, got.stderr, tt.want)
 			}
 		})
 	}
@@ -523,25 +516,25 @@ func TestVerifyBaseUsage(t *testing.T) {
 func TestVerifyBaseTrustGuards(t *testing.T) {
 	e := newTestEnv(t)
 
-	code, _, stderr := runBase(t, e, basePolicy(),
+	got := runBase(t, e, basePolicy(),
 		append(refArgs(latestRef), "--trusted-root", "/no/such/root.json")...)
-	if code != exitUsage || !strings.Contains(stderr, "/no/such/root.json") {
-		t.Fatalf("an unreadable root: code %d, stderr %q", code, stderr)
+	if got.code != exitUsage || !strings.Contains(got.stderr, "/no/such/root.json") {
+		t.Fatalf("an unreadable root: code %d, stderr %q", got.code, got.stderr)
 	}
 
-	code, _, stderr = runBase(t, e, basePolicy(),
+	got = runBase(t, e, basePolicy(),
 		append(refArgs(latestRef), "--trusted-root", tempFile(t, "root.json", "not a root"))...)
-	if code != exitUsage || !strings.Contains(stderr, "stele verify base: trusted root:") {
-		t.Fatalf("a root that builds no verifier: code %d, stderr %q", code, stderr)
+	if got.code != exitUsage || !strings.Contains(got.stderr, "stele verify base: trusted root:") {
+		t.Fatalf("a root that builds no verifier: code %d, stderr %q", got.code, got.stderr)
 	}
 
 	// An upstream reference alone owes none: its provenance is
 	// unsigned, so no root is read and a bad one is never noticed.
 	e.states(statementsFor(upstreamPlatforms(pgUpstreamURI)))
 
-	if code, stdout, stderr := runBase(t, e, basePolicy(),
-		append(refArgs(pgBaseRef), "--trusted-root", "/no/such/root.json")...); code != exitOK {
-		t.Fatalf("an upstream reference read a root: code %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	if got := runBase(t, e, basePolicy(),
+		append(refArgs(pgBaseRef), "--trusted-root", "/no/such/root.json")...); got.code != exitOK {
+		t.Fatalf("an upstream reference read a root: code %d\nstdout: %s\nstderr: %s", got.code, got.stdout, got.stderr)
 	}
 }
 
@@ -554,18 +547,19 @@ func TestVerifyBaseBlind(t *testing.T) {
 
 	root := tempFile(t, "root.json", `{"any": "bytes — the seam swallows them"}`)
 
-	code, stdout, stderr := runBase(t, e, basePolicy(), append(refArgs(latestRef), "--trusted-root", root)...)
-	if code != exitBlind || !strings.Contains(stdout, "the credential cannot read "+latestRef) ||
-		!strings.Contains(stdout, "verify: CANNOT_JUDGE") ||
-		!strings.Contains(stderr, "the run could not see enough to judge") {
-		t.Fatalf("an unreadable store: code %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	got := runBase(t, e, basePolicy(), append(refArgs(latestRef), "--trusted-root", root)...)
+	if got.code != exitBlind || !strings.Contains(got.stdout, "the credential cannot read "+latestRef) ||
+		!strings.Contains(got.stdout, "verify: CANNOT_JUDGE") ||
+		!strings.Contains(got.stderr, "the run could not see enough to judge") {
+		t.Fatalf("an unreadable store: code %d\nstdout: %s\nstderr: %s", got.code, got.stdout, got.stderr)
 	}
 
 	e.states(statementsFor(nil, errors.New("connection refused")))
 
-	code, stdout, _ = runBase(t, e, basePolicy(), refArgs(pgBaseRef)...)
-	if code != exitBlind || !strings.Contains(stdout, "verify: reading "+pgBaseRef+"'s provenance: connection refused") {
-		t.Fatalf("an unreadable registry: code %d\nstdout: %s", code, stdout)
+	got = runBase(t, e, basePolicy(), refArgs(pgBaseRef)...)
+	if got.code != exitBlind ||
+		!strings.Contains(got.stdout, "verify: reading "+pgBaseRef+"'s provenance: connection refused") {
+		t.Fatalf("an unreadable registry: code %d\nstdout: %s", got.code, got.stdout)
 	}
 }
 
@@ -611,22 +605,22 @@ func TestVerifyBaseUpstream(t *testing.T) {
 
 		facts := filepath.Join(t.TempDir(), "upstream.json")
 
-		code, stdout, stderr := runBase(t, e, basePolicy(),
+		got := runBase(t, e, basePolicy(),
 			append(refArgs(pgBaseRef), "--bind", "major=14", "--facts-out", facts)...)
-		if code != exitOK || !strings.Contains(stdout,
+		if got.code != exitOK || !strings.Contains(got.stdout,
 			"verify base: "+pgBaseRef+": upstream provenance verified across 2 platform(s)") {
-			t.Fatalf("code %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+			t.Fatalf("code %d\nstdout: %s\nstderr: %s", got.code, got.stdout, got.stderr)
 		}
 
-		got, err := os.ReadFile(facts) //nolint:gosec // the test's own temp file
+		written, err := os.ReadFile(facts) //nolint:gosec // the test's own temp file
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		want := `{"sources":["` + pgUpstreamURI + `"],"platforms":["linux/amd64","linux/arm64/v8"],` +
 			`"provenanceType":"https://slsa.dev/provenance/v0.2"}`
-		if strings.Join(strings.Fields(string(got)), "") != want {
-			t.Fatalf("facts = %s, want %s", got, want)
+		if strings.Join(strings.Fields(string(written)), "") != want {
+			t.Fatalf("facts = %s, want %s", written, want)
 		}
 	})
 
@@ -639,9 +633,9 @@ func TestVerifyBaseUpstream(t *testing.T) {
 
 		facts := filepath.Join(t.TempDir(), "upstream.json")
 
-		code, stdout, _ := runBase(t, e, basePolicy(), append(refArgs(pgBaseRef), "--facts-out", facts)...)
-		if code != exitRefused || !strings.Contains(stdout, "linux/arm64/v8's provenance names") {
-			t.Fatalf("code %d\nstdout: %s", code, stdout)
+		got := runBase(t, e, basePolicy(), append(refArgs(pgBaseRef), "--facts-out", facts)...)
+		if got.code != exitRefused || !strings.Contains(got.stdout, "linux/arm64/v8's provenance names") {
+			t.Fatalf("code %d\nstdout: %s", got.code, got.stdout)
 		}
 
 		if _, err := os.Stat(facts); !errors.Is(err, os.ErrNotExist) {
@@ -653,9 +647,9 @@ func TestVerifyBaseUpstream(t *testing.T) {
 		e := newTestEnv(t)
 		e.states(statementsFor(upstreamPlatforms(pgUpstreamURI)))
 
-		code, stdout, _ := runBase(t, e, basePolicy(), append(refArgs(pgBaseRef), "--bind", "major=15")...)
-		if code != exitRefused || !strings.Contains(stdout, `the tag's major is "14", the caller bound "15"`) {
-			t.Fatalf("code %d\nstdout: %s", code, stdout)
+		got := runBase(t, e, basePolicy(), append(refArgs(pgBaseRef), "--bind", "major=15")...)
+		if got.code != exitRefused || !strings.Contains(got.stdout, `the tag's major is "14", the caller bound "15"`) {
+			t.Fatalf("code %d\nstdout: %s", got.code, got.stdout)
 		}
 	})
 
@@ -663,10 +657,10 @@ func TestVerifyBaseUpstream(t *testing.T) {
 		e := newTestEnv(t)
 		e.states(statementsFor(upstreamPlatforms(pgUpstreamURI)))
 
-		code, _, stderr := runBase(t, e, basePolicy(),
+		got := runBase(t, e, basePolicy(),
 			append(refArgs(pgBaseRef), "--facts-out", t.TempDir())...)
-		if code != exitIO || !strings.Contains(stderr, "stele verify base: --facts-out:") {
-			t.Fatalf("code %d\nstderr: %s", code, stderr)
+		if got.code != exitIO || !strings.Contains(got.stderr, "stele verify base: --facts-out:") {
+			t.Fatalf("code %d\nstderr: %s", got.code, got.stderr)
 		}
 	})
 }

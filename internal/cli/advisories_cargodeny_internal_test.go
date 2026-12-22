@@ -302,13 +302,13 @@ func TestAdvisoriesCargoDenyCountsAWarning(t *testing.T) {
 // report, byte for byte, over the same govulncheck stream.
 func TestAdvisoriesScannerGovulncheckIsTheDefault(t *testing.T) {
 	e := newTestEnv(t)
-	scanPath, vexDir := advisoryFixture(t, scanConfig+calledFinding, "affected")
+	advisory := advisoryFixture(t, scanConfig+calledFinding, "affected")
 
 	run := func(extra ...string) string {
 		var stdout, stderr bytes.Buffer
 
 		args := append([]string{
-			"assert", "advisories", "--scan", scanPath, "--vex", vexDir, "--subject", "example.com/mod", "--json",
+			"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex, "--subject", "example.com/mod", "--json",
 		}, extra...)
 		if code := runIn(t, e, args, &stdout, &stderr); code != exitRefused {
 			t.Fatalf("Run(%v) = %d, want %d: %s", extra, code, exitRefused, stderr.String())

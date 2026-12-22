@@ -99,7 +99,7 @@ func readPlan(t *testing.T, path string) *vexsubjects.Plan {
 // other is still planned, the plan is written whole, and the run exits
 // 1 because something was refused.
 func TestDeriveVEXSubjectsPlansSeveral(t *testing.T) {
-	snap, policy, decision := vexSubjectsSnapshot(t)
+	snap := vexSubjectsSnapshot(t)
 	e := newTestEnv(t)
 	withScanner(e, cliScanner{out: vexSubjectsScan})
 
@@ -113,8 +113,8 @@ func TestDeriveVEXSubjectsPlansSeveral(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, e, []string{
-		"derive", "vex-subjects", "--org", "acme", "--policy", policy,
-		"--decision", broken, "--decision", decision, "--snapshot", snap, "--out", out,
+		"derive", "vex-subjects", "--org", "acme", "--policy", snap.policy,
+		"--decision", broken, "--decision", snap.decision, "--snapshot", snap.dir, "--out", out,
 	}, &stdout, &stderr)
 	if code != exitRefused {
 		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitRefused, stdout.String(), stderr.String())
@@ -131,7 +131,7 @@ func TestDeriveVEXSubjectsPlansSeveral(t *testing.T) {
 		t.Errorf("refused = %+v, want the non-OpenVEX file named", plan.Refused)
 	}
 
-	if len(plan.Cells) != 1 || plan.Cells[0].Decision != decision {
+	if len(plan.Cells) != 1 || plan.Cells[0].Decision != snap.decision {
 		t.Errorf("cells = %+v, want the other decision still planned", plan.Cells)
 	}
 }
@@ -180,16 +180,16 @@ func TestDeriveVEXSubjectsUnsignedOnly(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			snap, policy, decision := vexSubjectsSnapshot(t)
+			snap := vexSubjectsSnapshot(t)
 			e := newTestEnv(t)
 			withScanner(e, cliScanner{out: vexSubjectsScan})
 
 			if tt.held {
-				holdDecision(t, snap, decision)
+				holdDecision(t, snap.dir, snap.decision)
 			}
 
 			f := tt.forge
-			f.Snapshot = gh.Snapshot{Dir: snap}
+			f.Snapshot = gh.Snapshot{Dir: snap.dir}
 			e.newForge = func() gh.Forge { return f }
 
 			out := filepath.Join(t.TempDir(), "plan.json")
@@ -197,7 +197,7 @@ func TestDeriveVEXSubjectsUnsignedOnly(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
 			code := runIn(t, e, []string{
-				"derive", "vex-subjects", "--org", "acme", "--policy", policy, "--decision", decision,
+				"derive", "vex-subjects", "--org", "acme", "--policy", snap.policy, "--decision", snap.decision,
 				"--unsigned-only", "--store", "acme/canon", "--out", out,
 			}, &stdout, &stderr)
 			if code != tt.code {
@@ -226,9 +226,9 @@ func TestDeriveVEXSubjectsUnsignedOnly(t *testing.T) {
 
 // TestDeriveVEXSubjectsPlanUsage: the new flags' contradictions.
 func TestDeriveVEXSubjectsPlanUsage(t *testing.T) {
-	snap, policy, decision := vexSubjectsSnapshot(t)
+	snap := vexSubjectsSnapshot(t)
 
-	base := []string{"derive", "vex-subjects", "--org", "acme", "--policy", policy, "--decision", decision}
+	base := []string{"derive", "vex-subjects", "--org", "acme", "--policy", snap.policy, "--decision", snap.decision}
 
 	for _, tt := range []struct {
 		name string
@@ -256,14 +256,14 @@ func TestDeriveVEXSubjectsPlanUsage(t *testing.T) {
 		},
 		{
 			name: "one decision named twice",
-			args: append(append([]string{}, base...), "--decision", decision),
+			args: append(append([]string{}, base...), "--decision", snap.decision),
 			code: exitUsage,
 			says: "is named twice — one decision is planned once",
 		},
 		{
 			// A replayed forge has no live store behind it.
 			name: "unsigned-only against a replay",
-			args: append(append([]string{}, base...), "--unsigned-only", "--store", "acme/canon", "--snapshot", snap),
+			args: append(append([]string{}, base...), "--unsigned-only", "--store", "acme/canon", "--snapshot", snap.dir),
 			code: exitRefused,
 			says: "--unsigned-only asks the live attestation store, and this forge cannot read one",
 		},

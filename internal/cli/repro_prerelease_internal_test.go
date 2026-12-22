@@ -534,18 +534,18 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 func TestPostReleaseReproRefusesThePreReleaseFlags(t *testing.T) {
 	t.Parallel()
 
-	sub, reb := reproManifests(t, digestA+"  a\n", digestA+"  a\n")
+	built := reproManifests(t, digestA+"  a\n", digestA+"  a\n")
 
 	for _, flagArgs := range [][]string{
-		{"--first", "go-binary=" + sub},
-		{"--rebuild", "go-binary=" + reb},
+		{"--first", "go-binary=" + built.released},
+		{"--rebuild", "go-binary=" + built.rebuilt},
 		{"--rehearsal"},
 	} {
 		t.Run(flagArgs[0], func(t *testing.T) {
 			t.Parallel()
 
 			args := append([]string{
-				"verify", "repro", "--repo", "a/b", "--tag", "v1", "--released", sub, "--rebuilt", reb,
+				"verify", "repro", "--repo", "a/b", "--tag", "v1", "--released", built.released, "--rebuilt", built.rebuilt,
 			}, flagArgs...)
 
 			var stdout, stderr bytes.Buffer

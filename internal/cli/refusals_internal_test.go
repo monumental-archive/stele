@@ -60,14 +60,14 @@ func overridePins(path string) basePins {
 func TestAssertCaptureThrough(t *testing.T) {
 	t.Run("evidence", func(t *testing.T) {
 		e := newTestEnv(t)
-		snap, policy := evidenceSnapshot(t)
-		e.reads(gh.Snapshot{Dir: snap})
+		snap := evidenceSnapshot(t)
+		e.reads(gh.Snapshot{Dir: snap.dir})
 
 		into := filepath.Join(t.TempDir(), "capture")
 
 		var stdout, stderr bytes.Buffer
 
-		if code := runIn(t, e, []string{"assert", "evidence", "--org", "acme", "--policy", policy, "--capture", into},
+		if code := runIn(t, e, []string{"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--capture", into},
 			&stdout, &stderr); code != exitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
@@ -77,8 +77,8 @@ func TestAssertCaptureThrough(t *testing.T) {
 
 	t.Run("blast-radius", func(t *testing.T) {
 		e := newTestEnv(t)
-		snap, policy, vex := blastSnapshot(t)
-		e.reads(gh.Snapshot{Dir: snap})
+		blast := blastSnapshot(t)
+		e.reads(gh.Snapshot{Dir: blast.dir})
 		// The policy declares a canary, so the scan must report it:
 		// anything else is CANNOT_JUDGE, and the capture would not be
 		// what failed.
@@ -91,7 +91,7 @@ func TestAssertCaptureThrough(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := runIn(t, e, []string{
-			"assert", "blast-radius", "--org", "acme", "--policy", policy, "--vex", vex, "--capture", into,
+			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex, "--capture", into,
 		}, &stdout, &stderr)
 		if code != exitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -126,8 +126,8 @@ func TestAssertUsageMatrix(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, evidencePolicy := evidenceSnapshot(t)
-	_, blastPolicy, vex := blastSnapshot(t)
+	evidencePolicy := evidenceSnapshot(t).policy
+	blast := blastSnapshot(t)
 	tagsPol := tagsPolicy(t)
 
 	cases := []struct {
@@ -202,26 +202,26 @@ func TestAssertUsageMatrix(t *testing.T) {
 			"blast-radius: both populations",
 			[]string{
 				"assert", "blast-radius", "--org", "acme", "--repo", "acme/widget",
-				"--policy", blastPolicy, "--vex", vex,
+				"--policy", blast.policy, "--vex", blast.vex,
 			},
 			"exclusive",
 		},
 		{
 			"blast-radius: a repo without an owner",
-			[]string{"assert", "blast-radius", "--repo", "widget", "--policy", blastPolicy, "--vex", vex},
+			[]string{"assert", "blast-radius", "--repo", "widget", "--policy", blast.policy, "--vex", blast.vex},
 			"owner/name",
 		},
 		{
 			"blast-radius: an unreadable policy",
 			[]string{
 				"assert", "blast-radius", "--org", "acme",
-				"--policy", filepath.Join(dir, "absent.json"), "--vex", vex,
+				"--policy", filepath.Join(dir, "absent.json"), "--vex", blast.vex,
 			},
 			"absent.json",
 		},
 		{
 			"blast-radius: a policy that is not one",
-			[]string{"assert", "blast-radius", "--org", "acme", "--policy", notAPolicy, "--vex", vex},
+			[]string{"assert", "blast-radius", "--org", "acme", "--policy", notAPolicy, "--vex", blast.vex},
 			"issuer must be present",
 		},
 		{

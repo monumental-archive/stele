@@ -305,14 +305,14 @@ func (w *sourceWorld) vsaArgs(t *testing.T, policyPath, sourceVerdict string) ([
 	t.Helper()
 
 	px := files(t)
-	subjects, sboms := w.manifests(t)
+	manifests := w.manifests(t)
 	run := sourceRun{predicate: filepath.Join(t.TempDir(), "vsa.json")}
 
 	args := []string{
 		"emit", "vsa",
 		"--policy", policyPath, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,
-		"--subjects", subjects, "--sboms", sboms,
+		"--subjects", manifests.subjects, "--sboms", manifests.sboms,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 		"--out", run.predicate,

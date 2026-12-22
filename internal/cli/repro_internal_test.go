@@ -40,9 +40,14 @@ const digestC = "444444444444444444444444444444444444444444444444444444444444444
 
 const digestD = "5555555555555555555555555555555555555555555555555555555555555555"
 
-// reproManifests writes a released and a rebuilt manifest and returns
-// their paths.
-func reproManifests(t *testing.T, released, rebuilt string) (string, string) { //nolint:gocritic // two paths
+// builtManifests is where the released and the rebuilt manifest were
+// written.
+type builtManifests struct {
+	released, rebuilt string
+}
+
+// reproManifests writes a released and a rebuilt manifest.
+func reproManifests(t *testing.T, released, rebuilt string) builtManifests {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -57,7 +62,7 @@ func reproManifests(t *testing.T, released, rebuilt string) (string, string) { /
 		t.Fatal(err)
 	}
 
-	return sub, reb
+	return builtManifests{released: sub, rebuilt: reb}
 }
 
 // reproPolicy writes the evidence vocabulary an untyped manifest is
@@ -120,14 +125,14 @@ func legacyTypedManifest(entries string) string {
 }
 
 func TestVerifyReproPass(t *testing.T) {
-	sub, reb := reproManifests(t,
+	built := reproManifests(t,
 		digestA+"  stele.tar.gz\n", digestA+"  stele.tar.gz\n")
 
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
-		"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t), "--json",
+		"--released", built.released, "--rebuilt", built.rebuilt, "--policy", reproPolicy(t), "--json",
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -150,13 +155,13 @@ func TestVerifyReproTakesTheReleasedManifestWhole(t *testing.T) {
 		digestB + "  github-1.44.1.spdx.json\n" +
 		digestB + "  checksums.txt\n"
 
-	sub, reb := reproManifests(t, released, digestA+"  github-1.44.1.tar.gz\n")
+	built := reproManifests(t, released, digestA+"  github-1.44.1.tar.gz\n")
 
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.44.1",
-		"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t), "--json",
+		"--released", built.released, "--rebuilt", built.rebuilt, "--policy", reproPolicy(t), "--json",
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d — the evidence documents were judged as artifacts\nstdout: %s\nstderr: %s",
@@ -183,13 +188,13 @@ func TestVerifyReproReadsTheManifestTyping(t *testing.T) {
 			typedEntry("widget-linux-amd64.tar.gz", digestB, "evidence", "", ""),
 	)
 
-	sub, reb := reproManifests(t, released, digestA+"  odd-name-no-convention-would-match\n")
+	built := reproManifests(t, released, digestA+"  odd-name-no-convention-would-match\n")
 
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
-		"--released", sub, "--rebuilt", reb, "--json",
+		"--released", built.released, "--rebuilt", built.rebuilt, "--json",
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -205,7 +210,7 @@ func TestVerifyReproReadsTheManifestTyping(t *testing.T) {
 // falls through to the text parser, which would launder a version
 // skew into a differently-worded failure.
 func TestVerifyReproRefusesAManifestItCannotRead(t *testing.T) {
-	sub, reb := reproManifests(t,
+	built := reproManifests(t,
 		`{"schema": 109, "classes": ["go-binary"], "storeVsa": true, "machineryVersion": "1.0.0"}`,
 		digestA+"  a.tar.gz\n")
 
@@ -213,7 +218,7 @@ func TestVerifyReproRefusesAManifestItCannotRead(t *testing.T) {
 
 	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
-		"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t),
+		"--released", built.released, "--rebuilt", built.rebuilt, "--policy", reproPolicy(t),
 	}, &stdout, &stderr)
 	if code != exitUsage {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
@@ -225,14 +230,14 @@ func TestVerifyReproRefusesAManifestItCannotRead(t *testing.T) {
 }
 
 func TestVerifyReproDivergenceFails(t *testing.T) {
-	sub, reb := reproManifests(t,
+	built := reproManifests(t,
 		digestA+"  stele.tar.gz\n", digestB+"  stele.tar.gz\n")
 
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
-		"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t),
+		"--released", built.released, "--rebuilt", built.rebuilt, "--policy", reproPolicy(t),
 	}, &stdout, &stderr)
 	if code != exitRefused {
 		t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitRefused, stdout.String())
@@ -261,13 +266,13 @@ func TestVerifyReproEmptySubjectPopulationCannotJudge(t *testing.T) {
 			`"storeVsa": true, "machineryVersion": "1.0.0"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			sub, reb := reproManifests(t, released, digestA+"  stele.tar.gz\n")
+			built := reproManifests(t, released, digestA+"  stele.tar.gz\n")
 
 			var stdout, stderr bytes.Buffer
 
 			code := runIn(t, newTestEnv(t), []string{
 				"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
-				"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t),
+				"--released", built.released, "--rebuilt", built.rebuilt, "--policy", reproPolicy(t),
 			}, &stdout, &stderr)
 			if code != exitBlind {
 				t.Fatalf("Run = %d, want %d — comparing nothing proves nothing\nstdout: %s",
@@ -278,7 +283,7 @@ func TestVerifyReproEmptySubjectPopulationCannotJudge(t *testing.T) {
 }
 
 func TestVerifyReproUsageRefusals(t *testing.T) {
-	sub, reb := reproManifests(t, digestA+"  a\n", digestA+"  a\n")
+	built := reproManifests(t, digestA+"  a\n", digestA+"  a\n")
 	pol := reproPolicy(t)
 
 	junk := filepath.Join(t.TempDir(), "junk.txt")
@@ -287,37 +292,37 @@ func TestVerifyReproUsageRefusals(t *testing.T) {
 	}
 
 	rows := [][]string{
-		{"verify", "repro", "--tag", "v1", "--released", sub, "--rebuilt", reb, "--policy", pol},
+		{"verify", "repro", "--tag", "v1", "--released", built.released, "--rebuilt", built.rebuilt, "--policy", pol},
 		{
 			"verify", "repro", "--repo", "solo", "--tag", "v1",
-			"--released", sub, "--rebuilt", reb, "--policy", pol,
+			"--released", built.released, "--rebuilt", built.rebuilt, "--policy", pol,
 		},
-		{"verify", "repro", "--repo", "a/b", "--released", sub, "--rebuilt", reb, "--policy", pol},
-		{"verify", "repro", "--repo", "a/b", "--tag", "v1", "--rebuilt", reb, "--policy", pol},
-		{"verify", "repro", "--repo", "a/b", "--tag", "v1", "--released", sub, "--policy", pol},
+		{"verify", "repro", "--repo", "a/b", "--released", built.released, "--rebuilt", built.rebuilt, "--policy", pol},
+		{"verify", "repro", "--repo", "a/b", "--tag", "v1", "--rebuilt", built.rebuilt, "--policy", pol},
+		{"verify", "repro", "--repo", "a/b", "--tag", "v1", "--released", built.released, "--policy", pol},
 		// An untyped manifest with no vocabulary to classify it: the
 		// population would have to be guessed, and guessing it is the
 		// defect this verb was rebuilt to remove.
-		{"verify", "repro", "--repo", "a/b", "--tag", "v1", "--released", sub, "--rebuilt", reb},
+		{"verify", "repro", "--repo", "a/b", "--tag", "v1", "--released", built.released, "--rebuilt", built.rebuilt},
 		{
 			"verify", "repro", "--repo", "a/b", "--tag", "v1",
-			"--released", "/no/such", "--rebuilt", reb, "--policy", pol,
+			"--released", "/no/such", "--rebuilt", built.rebuilt, "--policy", pol,
 		},
 		{
 			"verify", "repro", "--repo", "a/b", "--tag", "v1",
-			"--released", sub, "--rebuilt", "/no/such", "--policy", pol,
+			"--released", built.released, "--rebuilt", "/no/such", "--policy", pol,
 		},
 		{
 			"verify", "repro", "--repo", "a/b", "--tag", "v1",
-			"--released", junk, "--rebuilt", reb, "--policy", pol,
+			"--released", junk, "--rebuilt", built.rebuilt, "--policy", pol,
 		},
 		{
 			"verify", "repro", "--repo", "a/b", "--tag", "v1",
-			"--released", sub, "--rebuilt", reb, "--policy", "/no/such",
+			"--released", built.released, "--rebuilt", built.rebuilt, "--policy", "/no/such",
 		},
 		{
 			"verify", "repro", "--repo", "a/b", "--tag", "v1",
-			"--released", sub, "--rebuilt", reb, "--policy", junk,
+			"--released", built.released, "--rebuilt", built.rebuilt, "--policy", junk,
 		},
 		{"verify", "repro", "--conjure"},
 	}
@@ -374,13 +379,13 @@ func TestVerifyReproScopesToTheClassUnderRebuild(t *testing.T) {
 
 	// The pgrx leg alone rebuilt: the rust binaries are absent from
 	// this rebuild by design, not by defect.
-	sub, reb := reproManifests(t, released, digestC+"  lab_pg-pg17-linux-amd64.tar.gz\n")
+	built := reproManifests(t, released, digestC+"  lab_pg-pg17-linux-amd64.tar.gz\n")
 
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.25.3",
-		"--released", sub, "--rebuilt", reb, "--class", "pgrx-extension", "--json",
+		"--released", built.released, "--rebuilt", built.rebuilt, "--class", "pgrx-extension", "--json",
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d — a class nobody rebuilt was judged\nstdout: %s\nstderr: %s",
@@ -414,13 +419,13 @@ func TestVerifyReproScopeStaysLoudInsideItsClass(t *testing.T) {
 			typedEntry("lab-aarch64-darwin.tar.gz", digestB, "build-subject", "rust-binary", "aarch64-apple-darwin")+", "+
 			typedEntry("lab_pg-pg17-linux-amd64.tar.gz", digestC, "build-subject", "pgrx-extension", "pg17-amd64"))
 
-	sub, reb := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
+	built := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
 
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.25.3",
-		"--released", sub, "--rebuilt", reb, "--class", "rust-binary", "--json",
+		"--released", built.released, "--rebuilt", built.rebuilt, "--class", "rust-binary", "--json",
 	}, &stdout, &stderr)
 	if code != exitRefused {
 		t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitRefused, stdout.String())
@@ -486,11 +491,11 @@ func TestVerifyReproStatesWhatItCovered(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sub, reb := reproManifests(t, tt.released, oneSubject)
+			built := reproManifests(t, tt.released, oneSubject)
 
 			args := []string{
 				"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
-				"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t), "--json",
+				"--released", built.released, "--rebuilt", built.rebuilt, "--policy", reproPolicy(t), "--json",
 			}
 			if tt.class != "" {
 				args = append(args, "--class", tt.class)
@@ -537,7 +542,7 @@ func TestVerifyReproStatesWhatItCovered(t *testing.T) {
 // CANNOT_JUDGE for a class that built nothing, and a misspelling that
 // seals the same way is a verdict nobody asked for.
 func TestVerifyReproRefusesAClassTheReleaseNeverShipped(t *testing.T) {
-	sub, reb := reproManifests(t,
+	built := reproManifests(t,
 		typedManifest(typedEntry("widget-linux-amd64.tar.gz", digestA, "build-subject", "go-binary", "linux-amd64")),
 		digestA+"  widget-linux-amd64.tar.gz\n")
 
@@ -545,7 +550,7 @@ func TestVerifyReproRefusesAClassTheReleaseNeverShipped(t *testing.T) {
 
 	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
-		"--released", sub, "--rebuilt", reb, "--class", "go-binaries",
+		"--released", built.released, "--rebuilt", built.rebuilt, "--class", "go-binaries",
 	}, &stdout, &stderr)
 	if code != exitUsage {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
@@ -563,13 +568,13 @@ func TestVerifyReproScopedToAClassThatShipsNoAssets(t *testing.T) {
 	released := classedManifest([]string{"go-binary", "oci-image"},
 		typedEntry("widget-linux-amd64.tar.gz", digestA, "build-subject", "go-binary", "linux-amd64"))
 
-	sub, reb := reproManifests(t, released, digestA+"  widget-linux-amd64.tar.gz\n")
+	built := reproManifests(t, released, digestA+"  widget-linux-amd64.tar.gz\n")
 
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
-		"--released", sub, "--rebuilt", reb, "--class", "oci-image", "--json",
+		"--released", built.released, "--rebuilt", built.rebuilt, "--class", "oci-image", "--json",
 	}, &stdout, &stderr)
 	if code != exitBlind {
 		t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitBlind, stdout.String())
@@ -603,11 +608,11 @@ func TestVerifyReproScopesToTheDeclaredTargets(t *testing.T) {
 
 	// The canary rebuild, healthy: the one target it covered, at the
 	// digest the release published.
-	sub, reb := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
+	built := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
 
 	base := []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
-		"--released", sub, "--rebuilt", reb, "--class", "rust-binary", "--json",
+		"--released", built.released, "--rebuilt", built.rebuilt, "--class", "rust-binary", "--json",
 	}
 
 	t.Run("declaring no target judges the whole class, as it did", func(t *testing.T) {
@@ -697,13 +702,13 @@ func TestVerifyReproDeclaredTargetStaysLoud(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sub, reb := reproManifests(t, released, tt.rebuilt)
+			built := reproManifests(t, released, tt.rebuilt)
 
 			var stdout, stderr bytes.Buffer
 
 			code := runIn(t, newTestEnv(t), []string{
 				"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
-				"--released", sub, "--rebuilt", reb, "--class", "rust-binary", "--targets", muslX86, "--json",
+				"--released", built.released, "--rebuilt", built.rebuilt, "--class", "rust-binary", "--targets", muslX86, "--json",
 			}, &stdout, &stderr)
 			if code != exitRefused {
 				t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitRefused, stdout.String())
@@ -760,13 +765,13 @@ func TestVerifyReproDeclaredTargetTheReleaseCannotPlace(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sub, reb := reproManifests(t, tt.released, digestA+"  lab-x86_64-linux.tar.gz\n")
+			built := reproManifests(t, tt.released, digestA+"  lab-x86_64-linux.tar.gz\n")
 
 			var stdout, stderr bytes.Buffer
 
 			code := runIn(t, newTestEnv(t), []string{
 				"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
-				"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t),
+				"--released", built.released, "--rebuilt", built.rebuilt, "--policy", reproPolicy(t),
 				"--targets", tt.targets, "--json",
 			}, &stdout, &stderr)
 			if code != exitBlind {
@@ -802,12 +807,12 @@ func TestVerifyReproPartlyPlaceableDeclarationCannotJudge(t *testing.T) {
 	released := classedManifest([]string{"rust-binary"},
 		typedEntry("lab-x86_64-linux.tar.gz", digestA, "build-subject", "rust-binary", muslX86))
 
-	sub, reb := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
+	built := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
 
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, newTestEnv(t), []string{
-		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0", "--released", sub, "--rebuilt", reb,
+		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0", "--released", built.released, "--rebuilt", built.rebuilt,
 		"--targets", muslX86 + ",riscv64gc-unknown-linux-gnu", "--json",
 	}, &stdout, &stderr)
 	if code != exitBlind {
@@ -837,13 +842,13 @@ func TestVerifyReproUndeclaredTargetProducesNothing(t *testing.T) {
 			typedEntry("lab-aarch64-darwin.tar.gz", digestB, "build-subject", "rust-binary",
 				"aarch64-apple-darwin"))
 
-	sub, reb := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
+	built := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
 
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
-		"--released", sub, "--rebuilt", reb, "--targets", muslX86, "--json",
+		"--released", built.released, "--rebuilt", built.rebuilt, "--targets", muslX86, "--json",
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -867,7 +872,7 @@ func TestVerifyReproRefusesADeclarationWithAHole(t *testing.T) {
 	released := classedManifest([]string{"rust-binary"},
 		typedEntry("lab-x86_64-linux.tar.gz", digestA, "build-subject", "rust-binary", muslX86))
 
-	sub, reb := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
+	built := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
 
 	for _, targets := range []string{muslX86 + ",", ",", muslX86 + "," + muslX86} {
 		t.Run(targets, func(t *testing.T) {
@@ -875,7 +880,7 @@ func TestVerifyReproRefusesADeclarationWithAHole(t *testing.T) {
 
 			code := runIn(t, newTestEnv(t), []string{
 				"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
-				"--released", sub, "--rebuilt", reb, "--targets", targets,
+				"--released", built.released, "--rebuilt", built.rebuilt, "--targets", targets,
 			}, &stdout, &stderr)
 			if code != exitUsage {
 				t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
@@ -893,12 +898,12 @@ func TestVerifyReproUnmetClassSaysWhatTheTargetsBecame(t *testing.T) {
 		`{"name": "lab-x86_64-linux.tar.gz", "sha256": "` + digestA + `", "type": "build-subject"}`,
 	)
 
-	sub, reb := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
+	built := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
 
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, newTestEnv(t), []string{
-		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0", "--released", sub, "--rebuilt", reb,
+		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0", "--released", built.released, "--rebuilt", built.rebuilt,
 		"--class", "go-binary", "--targets", muslX86, "--json",
 	}, &stdout, &stderr)
 	if code != exitBlind {
@@ -927,7 +932,7 @@ func TestVerifyReproRefusesAnEmptyTargetDeclaration(t *testing.T) {
 	released := classedManifest([]string{"rust-binary"},
 		typedEntry("lab-x86_64-linux.tar.gz", digestA, "build-subject", "rust-binary", muslX86))
 
-	sub, reb := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
+	built := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
 
 	for _, tc := range []struct {
 		name, targets, class, want string
@@ -940,7 +945,7 @@ func TestVerifyReproRefusesAnEmptyTargetDeclaration(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			args := []string{
 				"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
-				"--released", sub, "--rebuilt", reb, "--targets", tc.targets,
+				"--released", built.released, "--rebuilt", built.rebuilt, "--targets", tc.targets,
 			}
 			if tc.class != "" {
 				args = append(args, "--class", tc.class)

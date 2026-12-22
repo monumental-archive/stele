@@ -40,29 +40,29 @@ func TestADebtFileIsRefusedInTheTargetsName(t *testing.T) {
 	// A path that is there and is no file: neither debt nor its absence.
 	debt := t.TempDir()
 
-	snap, evidence := evidenceSnapshot(t)
-	blastSnap, blast, vex := blastSnapshot(t)
-	plans, plan := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
-	permissions, tree := permissionsCheckout(t, permissionsCLIGrantingCaller)
+	snap := evidenceSnapshot(t)
+	blast := blastSnapshot(t)
+	plans := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
+	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 	pub := newPubFixture(t)
 	world := newTestEnv(t)
 	tags := tagsWorld(t, world)
-	_, chains, root := chainsWorld(t, newTestEnv(t))
+	chains := chainsWorld(t, newTestEnv(t))
 
 	for _, tt := range []struct {
 		target string
 		args   []string
 	}{
 		{targetImageFacts, nil},
-		{targetEvidence, []string{"--org", "acme", "--policy", evidence, "--snapshot", snap}},
-		{targetBlastRadius, []string{"--org", "acme", "--policy", blast, "--vex", vex, "--snapshot", blastSnap}},
-		{targetPlans, []string{"--policy", plans, "--classes", "wasm-npm", "--machinery-version", "1.43.0"}},
-		{targetPermissions, []string{"--policy", permissions, "--tree", tree}},
+		{targetEvidence, []string{"--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir}},
+		{targetBlastRadius, []string{"--org", "acme", "--policy", blast.policy, "--vex", blast.vex, "--snapshot", blast.dir}},
+		{targetPlans, []string{"--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0"}},
+		{targetPermissions, []string{"--policy", checkout.policy, "--tree", checkout.root}},
 		{targetPublished, []string{
 			"--policy", pub.policy, "--repo", "acme/widget", "--subjects", pub.subjects, "--package", ".tgz=@acme/widget@1.0.0",
 		}},
-		{targetTags, []string{"--repo", "acme/widget", "--policy", tags, "--trusted-root", root}},
-		{targetChains, []string{"--repo", "acme/lab", "--policy", chains, "--trusted-root", root}},
+		{targetTags, []string{"--repo", "acme/widget", "--policy", tags, "--trusted-root", chains.root}},
+		{targetChains, []string{"--repo", "acme/lab", "--policy", chains.policy, "--trusted-root", chains.root}},
 	} {
 		t.Run(tt.target, func(t *testing.T) {
 			e := newTestEnv(t)
@@ -71,7 +71,7 @@ func TestADebtFileIsRefusedInTheTargetsName(t *testing.T) {
 
 			args := append([]string{"assert", tt.target, "--debt", debt}, tt.args...)
 			if tt.target == targetPlans {
-				args = append(args, plan)
+				args = append(args, plans.plan)
 			}
 
 			refusedAsUsage(t, e, args, "stele assert "+tt.target+": read "+debt+": is a directory\n")
@@ -98,7 +98,7 @@ func TestAnAssertInputIsRefusedBeforeTheWalk(t *testing.T) {
 	t.Parallel()
 
 	bare := writePolicy(t, `{`+minimalMembers+`}`)
-	_, chains, root := chainsWorld(t, newTestEnv(t))
+	chains := chainsWorld(t, newTestEnv(t))
 	deep := stageDeep(t, nil)
 	tags := tagsPolicy(t)
 
@@ -132,21 +132,22 @@ func TestAnAssertInputIsRefusedBeforeTheWalk(t *testing.T) {
 		{name: "evidence at full depth, no verifier", set: noVerifier, args: deep.args[1:], want: "no verifier"},
 		{
 			name: "tags, no git", set: noGit,
-			args: []string{"tags", "--repo", "acme/widget", "--policy", tags, "--trusted-root", root},
+			args: []string{"tags", "--repo", "acme/widget", "--policy", tags, "--trusted-root", chains.root},
 			want: noGitSaid,
 		},
 		{
 			name: "chains, no root",
-			args: []string{"chains", "--repo", "acme/lab", "--policy", chains, "--trusted-root", "/no/such/root.json"},
+			args: []string{"chains", "--repo", "acme/lab", "--policy", chains.policy, "--trusted-root", "/no/such/root.json"},
 			want: "trust: read trusted root: open /no/such/root.json: no such file or directory",
 		},
 		{
 			name: "chains, no verifier", set: noVerifier,
-			args: []string{"chains", "--repo", "acme/lab", "--policy", chains, "--trusted-root", root}, want: "no verifier",
+			args: []string{"chains", "--repo", "acme/lab", "--policy", chains.policy, "--trusted-root", chains.root},
+			want: "no verifier",
 		},
 		{
 			name: "chains, no git", set: noGit,
-			args: []string{"chains", "--repo", "acme/lab", "--policy", chains, "--trusted-root", root},
+			args: []string{"chains", "--repo", "acme/lab", "--policy", chains.policy, "--trusted-root", chains.root},
 			want: noGitSaid,
 		},
 	} {

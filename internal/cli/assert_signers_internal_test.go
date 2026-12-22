@@ -949,15 +949,15 @@ func TestAssertSignerCertificatesDeletedBranch(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newTestEnv(t)
-			policy, root, d, c := signingWorld(t, e, tc.deleteSigner, tc.deleteCaller, tc.unreachable)
+			signing := signingWorld(t, e, tc.deleteSigner, tc.deleteCaller, tc.unreachable)
 
 			cp := filepath.Join(t.TempDir(), "checkpoint.json")
 
 			var out, errs bytes.Buffer
 
 			code := runIn(t, e, []string{
-				"assert", "signer-certificates", "--policy", policy, "--checkpoint", cp, "--start-at", "0",
-				"--org", "acme", "--trusted-root", root,
+				"assert", "signer-certificates", "--policy", signing.policy, "--checkpoint", cp, "--start-at", "0",
+				"--org", "acme", "--trusted-root", signing.root,
 			}, &out, &errs)
 
 			if code != tc.code {
@@ -965,7 +965,7 @@ func TestAssertSignerCertificatesDeletedBranch(t *testing.T) {
 			}
 
 			if tc.finding != "" {
-				if want := fmt.Sprintf(tc.finding, d, c); !strings.Contains(out.String(), want) {
+				if want := fmt.Sprintf(tc.finding, signing.signer, signing.caller); !strings.Contains(out.String(), want) {
 					t.Errorf("stdout does not carry the finding %q:\n%s", want, out.String())
 				}
 
@@ -986,15 +986,20 @@ func TestAssertSignerCertificatesDeletedBranch(t *testing.T) {
 	}
 }
 
+// signingFiles is what a run over one signing is handed and names: the
+// paths of the policy and the trusted root, then the signer commit and
+// the caller workflow's.
+type signingFiles struct {
+	policy, root   string
+	signer, caller string
+}
+
 // signingWorld is one signing, end to end: the signer and canon
 // repositories as real git, the signer commit D and the caller
 // workflow's commit C each on main or on a branch deleted after the
 // push, the forge's REST answers for the run and its files, and a log
-// holding the certificate at index 5 of 12. It returns the policy, the
-// trusted root, D and C.
-//
-//nolint:gocritic // unnamedResult: the policy and trusted-root paths, then the two commits
-func signingWorld(t *testing.T, e *env, deleteSigner, deleteCaller, unreachable bool) (string, string, string, string) {
+// holding the certificate at index 5 of 12.
+func signingWorld(t *testing.T, e *env, deleteSigner, deleteCaller, unreachable bool) signingFiles {
 	t.Helper()
 
 	commitOn := func(r *gittest.Repo, deleted bool, msg string) string {
@@ -1057,5 +1062,5 @@ func signingWorld(t *testing.T, e *env, deleteSigner, deleteCaller, unreachable 
 		t.Fatal(err)
 	}
 
-	return policy, l.trustedRoot(t), d, c
+	return signingFiles{policy: policy, root: l.trustedRoot(t), signer: d, caller: c}
 }

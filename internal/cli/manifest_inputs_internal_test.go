@@ -136,7 +136,7 @@ func TestEmitManifestSplitsClassLines(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			out, _ := emitWants(t, theRelease(t).args("go-binary", tc.flags(t)...), exitOK)
+			out := emitWants(t, theRelease(t).args("go-binary", tc.flags(t)...), exitOK).stdout
 			if !strings.Contains(out, want) {
 				t.Errorf("manifest lacks %s:\n%s", want, out)
 			}
@@ -244,7 +244,7 @@ func TestEmitManifestClassLineRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, stderr := emitWants(t, theRelease(t).args("go-binary,oci-image", tc.flags(t)...), exitUsage)
+			stderr := emitWants(t, theRelease(t).args("go-binary,oci-image", tc.flags(t)...), exitUsage).stderr
 			if !strings.Contains(stderr, tc.want) {
 				t.Errorf("stderr %q\nlacks %q", stderr, tc.want)
 			}
@@ -409,7 +409,7 @@ func TestEmitManifestAssetsDirectoryRefusals(t *testing.T) {
 				args = r.args("go-binary", "--leg-lines", goBinaryLines(t))
 			}
 
-			_, stderr := emitWants(t, args, exitUsage)
+			stderr := emitWants(t, args, exitUsage).stderr
 			if !strings.Contains(stderr, tc.want) {
 				t.Errorf("stderr %q\nlacks %q", stderr, tc.want)
 			}
@@ -449,7 +449,7 @@ func TestEmitManifestMachineryTreeRefusals(t *testing.T) {
 				writeFile(t, path, tc.citation)
 			}
 
-			_, stderr := emitWants(t, r.args("go-binary", "--leg-lines", goBinaryLines(t)), exitUsage)
+			stderr := emitWants(t, r.args("go-binary", "--leg-lines", goBinaryLines(t)), exitUsage).stderr
 			if want := "--machinery-tree " + r.tree + tc.want; !strings.Contains(stderr, want) {
 				t.Errorf("stderr %q\nlacks %q", stderr, want)
 			}
@@ -523,7 +523,7 @@ func TestEmitManifestPlacesBundles(t *testing.T) {
 			args := append(r.args("go-binary", "--leg-lines", goBinaryLines(t),
 				"--out", filepath.Join(t.TempDir(), "m.json")), tc.extra...)
 
-			stdout, _ := emitWants(t, args, exitOK)
+			stdout := emitWants(t, args, exitOK).stdout
 
 			for _, name := range tc.placed {
 				if _, err := os.Stat(filepath.Join(r.assets, name)); err != nil {
@@ -698,7 +698,7 @@ func TestEmitManifestBundleRefusals(t *testing.T) {
 			r := newRelease(t, map[string]string{widget: widgetBody}, nil)
 			tc.bundles(t, r)
 
-			_, stderr := emitWants(t, r.args("go-binary", "--leg-lines", goBinaryLines(t)), exitUsage)
+			stderr := emitWants(t, r.args("go-binary", "--leg-lines", goBinaryLines(t)), exitUsage).stderr
 			if !strings.Contains(stderr, tc.want) {
 				t.Errorf("stderr %q\nlacks %q", stderr, tc.want)
 			}

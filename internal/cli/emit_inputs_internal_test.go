@@ -38,7 +38,7 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 	e := scriptedEnv(t, w.bv, w.store)
 
 	px := files(t)
-	subjects, _ := w.manifests(t)
+	subjects := w.manifests(t).subjects
 
 	dir := t.TempDir()
 	role := strings.Replace(testPolicy, `"acme/signer/.github/workflows/sign.yml"`,
