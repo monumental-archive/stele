@@ -27,7 +27,6 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/report"
@@ -43,24 +42,16 @@ func manifestPathspecs() []string {
 	return []string{"Cargo.lock", "*/Cargo.lock", "go.mod", "*/go.mod"}
 }
 
-// The effect seams, swapped only by tests.
-//
-//nolint:gochecknoglobals // test seams, written only by test setup
-var (
-	// trackedManifests answers which dependency manifests the tree's
-	// index tracks.
-	trackedManifests = func(tree string) ([]string, error) {
-		r, err := gitrepo.OpenObjects(context.TODO(), tree)
-		if err != nil {
-			return nil, err
-		}
-
-		return r.TrackedPaths(context.TODO(), manifestPathspecs()...)
+// readTrackedManifests reads which dependency manifests the tree's
+// index tracks.
+func readTrackedManifests(ctx context.Context, tree string) ([]string, error) {
+	r, err := gitrepo.OpenObjects(ctx, tree)
+	if err != nil {
+		return nil, err
 	}
 
-	// newDependencyGraph reads the forge's dependency-graph export.
-	newDependencyGraph = func() dependencyGraph { return gh.New(forgeToken()) }
-)
+	return r.TrackedPaths(ctx, manifestPathspecs()...)
+}
 
 // dependencyGraph is the one forge read this mode makes.
 type dependencyGraph interface {
@@ -86,13 +77,10 @@ type releaseInventoriesArgs struct {
 }
 
 // parseReleaseInventoriesArgs parses and validates the flags.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseReleaseInventoriesArgs(args []string, stderr io.Writer) (*releaseInventoriesArgs, int) {
+func parseReleaseInventoriesArgs(e *env, args []string) (*releaseInventoriesArgs, error) {
 	ia := &releaseInventoriesArgs{}
 
 	flags := flag.NewFlagSet("stele derive inventories", flag.ContinueOnError)
-	flags.SetOutput(stderr)
 	ia.policy.register(flags, ": the plans' judgment and the documents' names (required)")
 	flags.StringVar(&ia.classes, "classes", "", "comma-separated classes whose build legs ran (required)")
 	flags.StringVar(&ia.evidenceClasses, "evidence-classes", "",
@@ -114,42 +102,45 @@ func parseReleaseInventoriesArgs(args []string, stderr io.Writer) (*releaseInven
 			" kind must cover each")
 	flags.StringVar(&ia.outDir, "out-dir", "", "where every document is written (required)")
 
-	if err := flags.Parse(args); err != nil {
-		return ia, exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return nil, err
 	}
 
 	ia.plans = flags.Args()
 
-	usageFail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele derive inventories: %s\n", msg); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	if err := ia.check(); err != nil {
+		return nil, usageOf(flags.Name(), err)
 	}
 
+	return ia, nil
+}
+
+// check refuses a run that does not state its inputs, or states two
+// that contradict each other.
+func (ia *releaseInventoriesArgs) check() error {
 	switch {
 	case ia.policy.path == "":
-		return ia, usageFail("--policy is required")
+		return errors.New("--policy is required")
 	case strings.Trim(ia.classes, ",") == "":
-		return ia, usageFail("--classes is required — a release that ran no build leg ships nothing to describe")
+		return errors.New("--classes is required — a release that ran no build leg ships nothing to describe")
 	case !strings.Contains(ia.repo, "/"):
-		return ia, usageFail("--repo is required as owner/repo")
+		return errors.New("--repo is required as owner/repo")
 	case ia.version == "" || strings.HasPrefix(ia.version, "v"):
-		return ia, usageFail("--version is required, with no v prefix: documents are named <doc>-<version>")
+		return errors.New("--version is required, with no v prefix: documents are named <doc>-<version>")
 	case ia.created == "":
-		return ia, usageFail("--created is required — every document is dated by the release, never the run")
+		return errors.New("--created is required — every document is dated by the release, never the run")
 	case ia.outDir == "":
-		return ia, usageFail("--out-dir is required")
+		return errors.New("--out-dir is required")
 	case len(ia.plans) > 0 && (ia.evidenceClasses == "" || ia.machinery == ""):
-		return ia, usageFail("--evidence-classes and --machinery-version are required to judge the plans")
+		return errors.New("--evidence-classes and --machinery-version are required to judge the plans")
 	}
 
-	return ia, exitOK
+	return nil
 }
 
 // inventoriesRun is one run's resolved facts.
 type inventoriesRun struct {
+	e      *env
 	ia     *releaseInventoriesArgs
 	pol    *assert.Policy
 	suffix string
@@ -159,7 +150,7 @@ type inventoriesRun struct {
 
 // runDeriveInventories derives the release's inventories and prints
 // the list of documents the release decision covers.
-func runDeriveInventories(ia *releaseInventoriesArgs, doc io.Writer, out *latch) error {
+func runDeriveInventories(ctx context.Context, e *env, ia *releaseInventoriesArgs, doc io.Writer, out *latch) error {
 	loaded, err := ia.policy.load()
 	if err != nil {
 		return fmt.Errorf("derive inventories: %w", err)
@@ -172,9 +163,9 @@ func runDeriveInventories(ia *releaseInventoriesArgs, doc io.Writer, out *latch)
 		return fmt.Errorf("derive inventories: %w", err)
 	}
 
-	run := &inventoriesRun{ia: ia, pol: pol, suffix: *ev.SBOMSuffix, base: baseName(ia), out: out}
+	run := &inventoriesRun{e: e, ia: ia, pol: pol, suffix: *ev.SBOMSuffix, base: baseName(ia), out: out}
 
-	carries, planned, err := judgeClassCombination(ev, splitList(ia.classes))
+	classes, err := judgeClassCombination(ev, splitList(ia.classes))
 	if err != nil {
 		return err
 	}
@@ -182,12 +173,12 @@ func runDeriveInventories(ia *releaseInventoriesArgs, doc io.Writer, out *latch)
 	var covered []string
 
 	switch {
-	case ia.binariesDir != "" && len(planned) == 0:
-		covered, err = run.fromBinaries(carries)
+	case ia.binariesDir != "" && len(classes.planned) == 0:
+		covered, err = run.fromBinaries(classes.carries)
 	case len(ia.plans) > 0:
-		covered, err = run.fromPlans()
+		covered, err = run.fromPlans(ctx)
 	default:
-		covered, err = run.withoutPlans()
+		covered, err = run.withoutPlans(ctx)
 	}
 
 	if err != nil {
@@ -203,42 +194,46 @@ func runDeriveInventories(ia *releaseInventoriesArgs, doc io.Writer, out *latch)
 	return nil
 }
 
-// judgeClassCombination reads each class's declared inventory kind,
-// refuses the class sets no inventory can describe, and returns the
-// classes whose binaries carry their own inventory and the classes
-// that plan theirs.
-//
-//nolint:gocritic // unnamedResult: the two class sets, documented above
-func judgeClassCombination(ev *assert.EvidencePolicy, classes []string) ([]string, []string, error) {
-	var carries, planned []string
+// classKinds is a release's classes by where their inventory comes from.
+type classKinds struct {
+	// carries are the classes whose binaries carry their own inventory.
+	carries []string
+	// planned are the classes whose build legs plan theirs.
+	planned []string
+}
+
+// judgeClassCombination reads each class's declared inventory kind and
+// refuses the class sets no inventory can describe.
+func judgeClassCombination(ev *assert.EvidencePolicy, classes []string) (*classKinds, error) {
+	kinds := &classKinds{}
 
 	for _, class := range classes {
 		cp, ok := ev.Classes[class]
 
 		switch {
 		case !ok:
-			return nil, nil, fmt.Errorf("derive inventories: class %q is not declared in the policy", class)
+			return nil, fmt.Errorf("derive inventories: class %q is not declared in the policy", class)
 		case cp.Inventory == nil:
-			return nil, nil, fmt.Errorf("derive inventories: class %q declares no inventory"+
+			return nil, fmt.Errorf("derive inventories: class %q declares no inventory"+
 				" (evidence.classes.%s.inventory) — the release cannot say what it owes", class, class)
 		case *cp.Inventory.Kind == assert.InventoryBinaries:
-			carries = append(carries, class)
+			kinds.carries = append(kinds.carries, class)
 		case cp.Inventory.Kind.Planned():
-			planned = append(planned, class)
+			kinds.planned = append(kinds.planned, class)
 		}
 	}
 
 	// A binaries-carry class beside a planning class would take the
 	// plan path, where the binaries have no plan to offer, and the
 	// release would publish an inventory omitting them (.github#784).
-	if len(carries) > 0 && len(planned) > 0 {
-		return nil, nil, fmt.Errorf(
+	if len(kinds.carries) > 0 && len(kinds.planned) > 0 {
+		return nil, fmt.Errorf(
 			"derive inventories: %s cannot yet ship beside %s: the inventory would omit the binaries'"+
-				" packages (.github#784)", strings.Join(carries, ","), strings.Join(planned, ","),
+				" packages (.github#784)", strings.Join(kinds.carries, ","), strings.Join(kinds.planned, ","),
 		)
 	}
 
-	return carries, planned, nil
+	return kinds, nil
 }
 
 // fromBinaries is the release whose shipped binaries speak for it:
@@ -264,7 +259,7 @@ func (r *inventoriesRun) fromBinaries(carries []string) ([]string, error) {
 			" nothing asserts nothing")
 	}
 
-	document, legs, err := binaryDocument(&sbomArgs{
+	document, legs, err := binaryDocument(r.e, &sbomArgs{
 		binaries: bins, expectVersion: r.ia.version, expectRevision: r.ia.expectRevision,
 	})
 	if err != nil {
@@ -286,7 +281,7 @@ func (r *inventoriesRun) fromBinaries(carries []string) ([]string, error) {
 // fromPlans judges the build legs' plans, derives one document per
 // judged entry, checks every requested variant is covered, and folds the
 // release view from the documents.
-func (r *inventoriesRun) fromPlans() ([]string, error) {
+func (r *inventoriesRun) fromPlans(ctx context.Context) ([]string, error) {
 	entries, err := r.judgePlans()
 	if err != nil {
 		return nil, err
@@ -296,7 +291,7 @@ func (r *inventoriesRun) fromPlans() ([]string, error) {
 	covered := map[string]bool{}
 
 	for _, e := range entries {
-		document, derr := r.derivePlanned(e)
+		document, derr := r.derivePlanned(ctx, e)
 		if derr != nil {
 			return nil, derr
 		}
@@ -381,7 +376,7 @@ type plannedParams struct {
 }
 
 // derivePlanned derives one judged entry's document from the tree.
-func (r *inventoriesRun) derivePlanned(e assert.PlanEntry) (*sbom.Document, error) {
+func (r *inventoriesRun) derivePlanned(ctx context.Context, e assert.PlanEntry) (*sbom.Document, error) {
 	params, err := entryParams(e)
 	if err != nil {
 		return nil, err
@@ -400,7 +395,7 @@ func (r *inventoriesRun) derivePlanned(e assert.PlanEntry) (*sbom.Document, erro
 		sa.artifact = *e.Artifact
 	}
 
-	document, err := cargoDocument(sa)
+	document, err := cargoDocument(ctx, r.e, sa)
 	if err != nil {
 		return nil, fmt.Errorf("derive inventories: %s: %w", *e.Doc, err)
 	}
@@ -497,8 +492,8 @@ func coversVariant(
 
 // withoutPlans is a release no leg planned for: refused when the tree
 // tracks a dependency manifest, else the forge's dependency graph.
-func (r *inventoriesRun) withoutPlans() ([]string, error) {
-	tracked, err := trackedManifests(r.ia.tree)
+func (r *inventoriesRun) withoutPlans(ctx context.Context) ([]string, error) {
+	tracked, err := r.e.trackedManifests(ctx, r.ia.tree)
 	if err != nil {
 		return nil, fmt.Errorf("derive inventories: %w", err)
 	}
@@ -512,7 +507,7 @@ func (r *inventoriesRun) withoutPlans() ([]string, error) {
 
 	owner, repo, _ := strings.Cut(r.ia.repo, "/")
 
-	raw, err := newDependencyGraph().DependencyGraphSBOM(context.TODO(), owner, repo)
+	raw, err := r.e.newDependencyGraph().DependencyGraphSBOM(ctx, owner, repo)
 	if err != nil {
 		return nil, fmt.Errorf("derive inventories: %w", err)
 	}

@@ -35,13 +35,10 @@ type signerDigestArgs struct {
 // parseSignerDigestArgs reads the flag surface. Exactly one of --workflows
 // and --workflow names the tree: a directory is a repository's whole
 // workflow set, a file is the one workflow a caller is running.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseSignerDigestArgs(args []string, stderr io.Writer) (*signerDigestArgs, int) {
+func parseSignerDigestArgs(e *env, args []string) (*signerDigestArgs, error) {
 	sa := &signerDigestArgs{}
 
 	fs := flag.NewFlagSet("stele derive "+deriveSignerDigest, flag.ContinueOnError)
-	fs.SetOutput(stderr)
 	sa.policy.register(fs,
 		"; its trust.provenance.signerWorkflow names the workflow whose pin is derived (required)")
 	fs.StringVar(&sa.workflows, "workflows", "",
@@ -51,30 +48,30 @@ func parseSignerDigestArgs(args []string, stderr io.Writer) (*signerDigestArgs, 
 	fs.StringVar(&sa.repo, "repo", "",
 		"owner/repo the policy's {owner} and {repo} expand to; required when the signer workflow is templated")
 
-	if err := fs.Parse(args); err != nil {
-		return nil, exitUsage
+	if err := e.parse(fs, args); err != nil {
+		return nil, err
 	}
 
-	var refusal error
+	if err := sa.check(); err != nil {
+		return nil, usageOf(fs.Name(), err)
+	}
 
+	return sa, nil
+}
+
+// check refuses a run that does not state its inputs, or states two
+// that contradict each other.
+func (sa *signerDigestArgs) check() error {
 	switch {
 	case sa.policy.path == "":
-		refusal = errors.New("--policy is required")
+		return errors.New("--policy is required")
 	case sa.workflows != "" && sa.workflow != "":
-		refusal = errors.New("--workflows and --workflow are exclusive — one names the tree")
+		return errors.New("--workflows and --workflow are exclusive — one names the tree")
 	case sa.workflows == "" && sa.workflow == "":
-		refusal = errors.New("one of --workflows or --workflow is required")
+		return errors.New("one of --workflows or --workflow is required")
 	}
 
-	if refusal != nil {
-		if _, err := fmt.Fprintf(stderr, "stele derive %s: %v\n", deriveSignerDigest, refusal); err != nil {
-			return nil, exitIO
-		}
-
-		return nil, exitUsage
-	}
-
-	return sa, exitOK
+	return nil
 }
 
 // runDeriveSignerDigest derives the pin and prints it alone, so a

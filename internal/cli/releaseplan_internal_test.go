@@ -45,12 +45,13 @@ func planTree(t *testing.T, version string) string {
 func runPlan(t *testing.T, dir string, h deriveHistory, extra ...string) (int, *release.Plan, string) {
 	t.Helper()
 
-	withHistory(t, h, nil)
+	e := newTestEnv(t)
+	withHistory(e, h, nil)
 
 	var stdout, stderr bytes.Buffer
 
 	args := append([]string{"release-plan", "--git-dir", dir}, extra...)
-	code := runVerb(verbDerive, args, &stdout, &stderr)
+	code := runDeriveIn(t, e, args, &stdout, &stderr)
 
 	var plan *release.Plan
 
@@ -432,7 +433,8 @@ func TestReleasePlanDerivesTheSameDocumentOnBothLegs(t *testing.T) {
 
 	for _, prepare := range []bool{false, true} {
 		dir := planTree(t, "0.9.0")
-		withHistory(t, bumpHistory(), nil)
+		e := newTestEnv(t)
+		withHistory(e, bumpHistory(), nil)
 
 		args := []string{"release-plan", "--git-dir", dir, "--changelog", "CHANGELOG.md"}
 		if prepare {
@@ -441,7 +443,7 @@ func TestReleasePlanDerivesTheSameDocumentOnBothLegs(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		if code := runVerb(verbDerive, args, &stdout, &stderr); code != exitOK {
+		if code := runDeriveIn(t, e, args, &stdout, &stderr); code != exitOK {
 			t.Fatalf("release-plan --prepare=%t = %d, stderr: %s", prepare, code, stderr.String())
 		}
 
