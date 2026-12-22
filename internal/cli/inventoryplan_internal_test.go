@@ -132,7 +132,7 @@ func TestDeriveInventoryPlanWritesTheShellsBytes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := runVerb(verbDerive, tt.args, &stdout, &stderr); got != exitOK {
+			if got := runDeriveIn(t, newTestEnv(t), tt.args, &stdout, &stderr); got != exitOK {
 				t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 			}
 
@@ -164,7 +164,7 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		if got := runVerb(verbDerive, append(cratesArgs(policy), "--out", out), &stdout, &stderr); got != exitOK {
+		if got := runDeriveIn(t, newTestEnv(t), append(cratesArgs(policy), "--out", out), &stdout, &stderr); got != exitOK {
 			t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 		}
 
@@ -188,7 +188,8 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		if got := runVerb(verbDerive, append(cratesArgs(policy), "--out", out), &stdout, &stderr); got != exitRefused {
+		args := append(cratesArgs(policy), "--out", out)
+		if got := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); got != exitRefused {
 			t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 		}
 
@@ -200,7 +201,7 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 	t.Run("a failing stdout", func(t *testing.T) {
 		var stderr bytes.Buffer
 
-		if got := runVerb(verbDerive, cratesArgs(policy), failWriterI{}, &stderr); got != exitIO {
+		if got := runDeriveIn(t, newTestEnv(t), cratesArgs(policy), failWriterI{}, &stderr); got != exitIO {
 			t.Fatalf("derive = %d, want %d", got, exitIO)
 		}
 	})
@@ -305,7 +306,7 @@ func TestDeriveInventoryPlanRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := runVerb(verbDerive, tt.args, &stdout, &stderr); got != tt.code {
+			if got := runDeriveIn(t, newTestEnv(t), tt.args, &stdout, &stderr); got != tt.code {
 				t.Fatalf("derive = %d, want %d (stderr: %s)", got, tt.code, stderr.String())
 			}
 
@@ -325,7 +326,7 @@ func TestDeriveInventoryPlanFollowsAPolicyRename(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := runVerb(verbDerive, cratesArgs(renamed), &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, newTestEnv(t), cratesArgs(renamed), &stdout, &stderr); got != exitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 

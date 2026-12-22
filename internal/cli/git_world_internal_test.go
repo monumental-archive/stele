@@ -10,10 +10,10 @@ import (
 	"github.com/monumental-archive/stele/internal/gittest"
 )
 
-// gitRemotes builds sessions whose every fetch reads a repository built
-// in the test, by owner/repo; any other repository is a remote that is
-// not there, so a walk over it could not see its history. No test
-// reaches the network through it.
+// gitRemotes builds a session over repositories built in the test, by
+// owner/repo; any other repository is a remote that is not there, so a
+// walk over it could not see its history. No test reaches the network
+// through it.
 func gitRemotes(
 	t *testing.T, repos map[string]*gittest.Repo,
 ) func(gitfetch.Want, func(string, ...any)) *gitfetch.Session {

@@ -52,15 +52,6 @@ func (f vexStoreForge) Attestations(ctx context.Context, owner, repo, digest str
 	return f.Snapshot.Attestations(ctx, owner, repo, digest)
 }
 
-func swapVEXStoreForge(t *testing.T, f vexStoreForge) {
-	t.Helper()
-
-	orig := newForge
-	newForge = func() gh.Forge { return f }
-
-	t.Cleanup(func() { newForge = orig })
-}
-
 // holdDecision records, in the snapshot's acme/canon store, a signed
 // statement whose predicate is the decision — under the derived set's
 // first subject.
@@ -109,7 +100,8 @@ func readPlan(t *testing.T, path string) *vexsubjects.Plan {
 // 1 because something was refused.
 func TestDeriveVEXSubjectsPlansSeveral(t *testing.T) {
 	snap, policy, decision := vexSubjectsSnapshot(t)
-	swapScanner(t, cliScanner{out: vexSubjectsScan})
+	e := newTestEnv(t)
+	withScanner(e, cliScanner{out: vexSubjectsScan})
 
 	broken := filepath.Join(t.TempDir(), "broken.openvex.json")
 	if err := os.WriteFile(broken, []byte(`{"statements": []}`), 0o600); err != nil {
@@ -120,12 +112,17 @@ func TestDeriveVEXSubjectsPlansSeveral(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"derive", "vex-subjects", "--org", "acme", "--policy", policy,
 		"--decision", broken, "--decision", decision, "--snapshot", snap, "--out", out,
 	}, &stdout, &stderr)
 	if code != exitRefused {
 		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitRefused, stdout.String(), stderr.String())
+	}
+
+	// The plan names what it refused; nothing is written beside it.
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want nothing", stderr.String())
 	}
 
 	plan := readPlan(t, out)
@@ -184,7 +181,8 @@ func TestDeriveVEXSubjectsUnsignedOnly(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			snap, policy, decision := vexSubjectsSnapshot(t)
-			swapScanner(t, cliScanner{out: vexSubjectsScan})
+			e := newTestEnv(t)
+			withScanner(e, cliScanner{out: vexSubjectsScan})
 
 			if tt.held {
 				holdDecision(t, snap, decision)
@@ -192,13 +190,13 @@ func TestDeriveVEXSubjectsUnsignedOnly(t *testing.T) {
 
 			f := tt.forge
 			f.Snapshot = gh.Snapshot{Dir: snap}
-			swapVEXStoreForge(t, f)
+			e.newForge = func() gh.Forge { return f }
 
 			out := filepath.Join(t.TempDir(), "plan.json")
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"derive", "vex-subjects", "--org", "acme", "--policy", policy, "--decision", decision,
 				"--unsigned-only", "--store", "acme/canon", "--out", out,
 			}, &stdout, &stderr)
@@ -271,11 +269,12 @@ func TestDeriveVEXSubjectsPlanUsage(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			swapScanner(t, cliScanner{out: vexSubjectsScan})
+			e := newTestEnv(t)
+			withScanner(e, cliScanner{out: vexSubjectsScan})
 
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(tt.args, &stdout, &stderr); code != tt.code {
+			if code := runIn(t, e, tt.args, &stdout, &stderr); code != tt.code {
 				t.Fatalf("Run = %d, want %d; stderr: %s", code, tt.code, stderr.String())
 			}
 

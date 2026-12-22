@@ -24,7 +24,6 @@ import (
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/oci"
-	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/workflow"
@@ -496,19 +495,10 @@ type cliScanner struct{ out string }
 
 func (s cliScanner) Scan(context.Context, []byte) ([]byte, error) { return []byte(s.out), nil }
 
-func swapScanner(t *testing.T, s osv.Scanner) {
-	t.Helper()
-
-	orig := newScanner
-	newScanner = func() osv.Scanner { return s }
-
-	t.Cleanup(func() { newScanner = orig })
-}
-
 func TestAssertBlastRadiusEndToEnd(t *testing.T) {
 	e := newTestEnv(t)
 	snap, policy, vex := blastSnapshot(t)
-	e.scans(cliScanner{out: `{"results": [{"packages": [{
+	withScanner(e, cliScanner{out: `{"results": [{"packages": [{
 	  "package": {"name": "serde_cbor", "version": "0.11.2", "ecosystem": "crates.io"},
 	  "vulnerabilities": [{"id": "RUSTSEC-2021-0127", "affected": []}]}]}]}`})
 
@@ -571,7 +561,7 @@ func TestAssertBlastRadiusUsageRefusals(t *testing.T) {
 
 	t.Run("an absent vex directory decides nothing and gates", func(t *testing.T) {
 		e := newTestEnv(t)
-		e.scans(cliScanner{out: `{"results": [{"packages": [{
+		withScanner(e, cliScanner{out: `{"results": [{"packages": [{
 		  "package": {"name": "serde_cbor", "version": "0.11.2", "ecosystem": "crates.io"},
 		  "vulnerabilities": [{"id": "RUSTSEC-2021-0127", "affected": []}]}]}]}`})
 

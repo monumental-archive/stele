@@ -214,7 +214,7 @@ func TestAssertStreamGuards(t *testing.T) {
 	t.Run("blast-radius over a snapshot", func(t *testing.T) {
 		e := newTestEnv(t)
 		snap, policy, vex := blastSnapshot(t)
-		e.scans(cliScanner{out: `{"results": []}`})
+		withScanner(e, cliScanner{out: `{"results": []}`})
 		sweepIn(t, e, []string{
 			"assert", "blast-radius", "--org", "acme", "--policy", policy, "--vex", vex, "--snapshot", snap,
 		})
@@ -228,7 +228,7 @@ func TestAssertStreamGuards(t *testing.T) {
 	t.Run("blast-radius walk torn", func(t *testing.T) {
 		e := newTestEnv(t)
 		_, policy, vex := blastSnapshot(t)
-		e.scans(cliScanner{out: `{"results": []}`})
+		withScanner(e, cliScanner{out: `{"results": []}`})
 		sweepIn(t, e, []string{
 			"assert", "blast-radius", "--org", "acme", "--policy", policy, "--vex", vex,
 			"--snapshot", t.TempDir(),

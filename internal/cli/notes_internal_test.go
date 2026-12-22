@@ -33,12 +33,13 @@ type outcome struct {
 func runNotes(t *testing.T, hist deriveHistory, extra ...string) outcome {
 	t.Helper()
 
-	withHistory(t, hist, nil)
+	e := newTestEnv(t)
+	withHistory(e, hist, nil)
 
 	var stdout, stderr bytes.Buffer
 
 	args := append([]string{"notes", "--git-dir", "."}, extra...)
-	code := runVerb(verbDerive, args, &stdout, &stderr)
+	code := runDeriveIn(t, e, args, &stdout, &stderr)
 
 	return outcome{stdout: stdout.String(), stderr: stderr.String(), code: code}
 }

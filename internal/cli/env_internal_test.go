@@ -14,7 +14,6 @@ import (
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/oci"
-	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -89,9 +88,6 @@ func (e *env) fetches(t *testing.T, repos map[string]*gittest.Repo) {
 
 // pulls hands them a scripted registry.
 func (e *env) pulls(r oci.Reader) { e.newOCIReader = func() oci.Reader { return r } }
-
-// scans hands them a scripted SBOM scanner.
-func (e *env) scans(s osv.Scanner) { e.newScanner = func() osv.Scanner { return s } }
 
 // provesTags hands them a scripted tag-signature verifier.
 func (e *env) provesTags(tv assert.TagVerifier) {

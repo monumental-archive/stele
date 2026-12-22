@@ -15,7 +15,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -39,13 +38,10 @@ type populationArgs struct {
 }
 
 // parsePopulationArgs reads the flag surface.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parsePopulationArgs(args []string, stderr io.Writer) (*populationArgs, int) {
+func parsePopulationArgs(e *env, args []string) (*populationArgs, error) {
 	pa := &populationArgs{}
 
 	flags := flag.NewFlagSet("stele derive population", flag.ContinueOnError)
-	flags.SetOutput(stderr)
 	pa.policy.register(flags, " (required)")
 	flags.StringVar(&pa.org, "org", "", "organisation whose population is printed (this or --repo)")
 	flags.StringVar(&pa.repo, "repo", "",
@@ -54,57 +50,59 @@ func parsePopulationArgs(args []string, stderr io.Writer) (*populationArgs, int)
 		"whitespace- or comma-separated tracks the caller states for --repo")
 	flags.StringVar(&pa.out, "out", "", "file to write the document to; empty prints to stdout")
 
-	if err := flags.Parse(args); err != nil {
-		return pa, exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return nil, err
 	}
 
-	usageFail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele derive population: %s\n", msg); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	if err := pa.check(); err != nil {
+		return nil, usageOf(flags.Name(), err)
 	}
 
-	switch {
-	case pa.policy.path == "":
-		return pa, usageFail("--policy is required")
-	case pa.org == "" && pa.repo == "":
-		return pa, usageFail("--org or --repo is required")
-	case pa.org != "" && pa.repo != "":
-		return pa, usageFail("--org and --repo are exclusive: one population, named once")
-	case pa.repo != "" && !strings.Contains(pa.repo, "/"):
-		return pa, usageFail("--repo must be owner/name")
-	case pa.org != "" && pa.tracks != "":
-		return pa, usageFail("--tracks is stated for one repository: it goes with --repo")
-	}
-
-	return pa, exitOK
+	return pa, nil
 }
 
-// runDerivePopulation resolves the population and prints it. Exit
-// codes as everywhere: 1 when the roster and the listing disagree, or
-// a single repository's question is refused; 4 when the population
-// could not be enumerated at all.
-func runDerivePopulation(pa *populationArgs, stdout, stderr io.Writer) int {
-	pol, err := pa.policy.load()
-	if err != nil {
-		return say(stderr, exitUsage, "stele derive population: %v", err)
+// check refuses a run that does not state its inputs, or states two
+// that contradict each other.
+func (pa *populationArgs) check() error {
+	switch {
+	case pa.policy.path == "":
+		return errors.New("--policy is required")
+	case pa.org == "" && pa.repo == "":
+		return errors.New("--org or --repo is required")
+	case pa.org != "" && pa.repo != "":
+		return errors.New("--org and --repo are exclusive: one population, named once")
+	case pa.repo != "" && !strings.Contains(pa.repo, "/"):
+		return errors.New("--repo must be owner/name")
+	case pa.org != "" && pa.tracks != "":
+		return errors.New("--tracks is stated for one repository: it goes with --repo")
 	}
 
-	set, err := resolvePopulation(context.TODO(), population.Scope{Org: pa.org, Repo: pa.repo}, newForge(), pol.Population)
+	return nil
+}
+
+// runDerivePopulation resolves the population and prints it. It is
+// refused when the roster and the listing disagree, or a single
+// repository's question is; blind when the population could not be
+// enumerated at all.
+func runDerivePopulation(ctx context.Context, e *env, pa *populationArgs) error {
+	pol, err := pa.policy.load()
+	if err != nil {
+		return usageOf("stele derive population", err)
+	}
+
+	set, err := resolvePopulation(ctx, population.Scope{Org: pa.org, Repo: pa.repo}, e.newForge(), pol.Population)
 
 	var disagree *population.ReconcileError
 
 	switch {
 	case errors.As(err, &disagree):
-		if code := printPopulation(pa.out, new(disagree.RefusedDocument()), stdout, stderr); code != exitOK {
-			return code
+		if perr := printPopulation(e, pa.out, new(disagree.RefusedDocument())); perr != nil {
+			return perr
 		}
 
-		return say(stderr, exitRefused, "derive population: %v", err)
+		return asRefused(fmt.Errorf("derive population: %w", err))
 	case err != nil:
-		return say(stderr, exitBlind, "derive population: %v — the population could not be enumerated", err)
+		return asBlind(fmt.Errorf("derive population: %w — the population could not be enumerated", err))
 	}
 
 	// A listing that came back with nobody in it is the degraded forge
@@ -113,25 +111,25 @@ func runDerivePopulation(pa *populationArgs, stdout, stderr io.Writer) int {
 	// population cannot reach here empty — the reconciliation refuses a
 	// listing that does not show what the roster names.
 	if len(set.Roster()) == 0 && len(set.UnexercisedRoster()) == 0 {
-		return say(stderr, exitBlind, "derive population: the listing of %s holds no repository the population"+
-			" admits — an empty answer is a blind read until shown otherwise", set.Subject())
+		return asBlind(fmt.Errorf("derive population: the listing of %s holds no repository the population"+
+			" admits — an empty answer is a blind read until shown otherwise", set.Subject()))
 	}
 
 	doc := set.Document()
 
 	if pa.repo != "" {
-		if rerr := askMembership(pa, set, pol.Population != nil); rerr != nil {
-			return say(stderr, exitRefused, "derive population: %v", rerr)
+		if err := askMembership(pa, set, pol.Population != nil); err != nil {
+			return asRefused(fmt.Errorf("derive population: %w", err))
 		}
 	} else if pol.Tags != nil {
 		// The org form says which members carry a release tag; the
 		// single-repository question does not ask it.
-		if code := markReleaseTags(&doc, *pol.Tags.TagPattern, stderr); code != exitOK {
-			return code
+		if err := markReleaseTags(ctx, e, &doc, *pol.Tags.TagPattern); err != nil {
+			return err
 		}
 	}
 
-	return printPopulation(pa.out, &doc, stdout, stderr)
+	return printPopulation(e, pa.out, &doc)
 }
 
 // markReleaseTags reads each member's tag refs through the session the
@@ -140,42 +138,38 @@ func runDerivePopulation(pa *populationArgs, stdout, stderr io.Writer) int {
 // release tag, so the two cannot disagree about which repositories have
 // released. A member whose tags cannot be read is CANNOT_JUDGE for the
 // run, named, never "carries none".
-func markReleaseTags(doc *population.Document, pattern string, stderr io.Writer) int {
+func markReleaseTags(ctx context.Context, e *env, doc *population.Document, pattern string) error {
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		// Validated at policy load; reaching here is a loader defect.
-		return say(stderr, exitUsage, "derive population: tags.tagPattern: %v", err)
+		return asUsage(fmt.Errorf("derive population: tags.tagPattern: %w", err))
 	}
 
-	log := &latch{w: stderr}
+	log := &latch{w: e.stderr}
 
 	// Not shallow: git refuses a --depth fetch whose tag glob matches
 	// nothing, so a shallow read would make every untagged member look
 	// unreadable. Commits-only still brings down no tree.
-	git := newGitSession(gitfetch.Want{Tags: true}, log.logf)
-	if cerr := git.Check(context.TODO()); cerr != nil {
-		return say(stderr, exitBlind, "derive population: %v — release tags cannot be read", cerr)
+	git := e.newGitSession(gitfetch.Want{Tags: true}, log.logf)
+	if err := git.Check(ctx); err != nil {
+		return asBlind(fmt.Errorf("derive population: %w — release tags cannot be read", err))
 	}
-	defer closeSession(git, stderr)
+	defer closeSession(git, e.stderr)
 
 	for i := range doc.Members {
 		m := &doc.Members[i]
 
-		refs, rerr := git.TagRefs(context.TODO(), doc.Owner, m.Repo)
-		if rerr != nil {
-			return say(stderr, exitBlind, "derive population: the tags of %s/%s could not be read — "+
-				"whether it has released is unknown, not no: %v", doc.Owner, m.Repo, rerr)
+		refs, err := git.TagRefs(ctx, doc.Owner, m.Repo)
+		if err != nil {
+			return asBlind(fmt.Errorf("derive population: the tags of %s/%s could not be read — "+
+				"whether it has released is unknown, not no: %w", doc.Owner, m.Repo, err))
 		}
 
 		carries := slices.ContainsFunc(refs, func(r gitrepo.TagRef) bool { return re.MatchString(r.Name) })
 		m.ReleaseTags = &carries
 	}
 
-	if log.err != nil {
-		return exitIO
-	}
-
-	return exitOK
+	return log.outcome(nil)
 }
 
 // askMembership answers the single-repository question: the repository
@@ -241,26 +235,12 @@ func statedTracks(spec string) ([]string, error) {
 }
 
 // printPopulation writes the document where asked.
-func printPopulation(path string, doc *population.Document, stdout, stderr io.Writer) int {
-	out := &latch{w: stderr}
+func printPopulation(e *env, path string, doc *population.Document) error {
+	out := &latch{}
 
-	if err := writeJSONDoc(path, doc, stdout, out); err != nil {
-		return say(stderr, exitIO, "derive population: %v", err)
+	if err := writeJSONDoc(path, doc, e.stdout, out); err != nil {
+		return asOutput(fmt.Errorf("derive population: %w", err))
 	}
 
-	if out.err != nil {
-		return exitIO
-	}
-
-	return exitOK
-}
-
-// say writes one line to stderr and returns the code, or the stream
-// failure's code when the line cannot be written.
-func say(stderr io.Writer, code int, format string, args ...any) int {
-	if _, err := fmt.Fprintf(stderr, format+"\n", args...); err != nil {
-		return exitIO
-	}
-
-	return code
+	return out.outcome(nil)
 }

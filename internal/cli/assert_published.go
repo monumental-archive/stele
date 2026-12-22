@@ -275,11 +275,7 @@ func (pa *publishedArgs) rehearse(files []published.File, images []published.Ima
 
 	out.logf("assert: published: rehearsal — %d subject(s) passed through, none proved", len(lines))
 
-	if out.err != nil {
-		return asOutput(out.err)
-	}
-
-	return nil
+	return out.outcome(nil)
 }
 
 // atTag renders the release in the report's subject, when one was
