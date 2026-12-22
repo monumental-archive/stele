@@ -137,7 +137,7 @@ func judgeEnrichment(
 		)
 	}
 
-	if srcRepo := expand(*p.Build.SourceRepository, c); *pred.SourceRevision.URI != srcRepo {
+	if srcRepo := p.Build.SourceRepository.For(c.Owner, c.Repo, c.Tag, c.Version()); *pred.SourceRevision.URI != srcRepo {
 		return nil, fmt.Errorf(
 			"verify: %s: enrichment binds to source repository %q, expected %q",
 			s.Name, *pred.SourceRevision.URI, srcRepo,

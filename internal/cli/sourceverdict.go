@@ -232,9 +232,9 @@ func (ea *emitArgs) sourceVerdictOwed() (bool, string, error) {
 			"evidence.sourceVerdictFromVersion, which is read against the release machinery's version")
 	}
 
-	owed, why := assert.SourceVerdictOwed(ap.Evidence, ap.Tags, ea.coords.Repo, ea.coords.Tag, ea.machineryVersion)
+	duty := assert.SourceVerdictOwed(ap.Evidence, ap.Tags, ea.coords.Repo, ea.coords.Tag, ea.machineryVersion)
 
-	return owed, why, nil
+	return duty.Owed, duty.Why, nil
 }
 
 // runEmitSourceVSA produces the source verdict for one tag and writes

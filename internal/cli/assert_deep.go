@@ -20,6 +20,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
+	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -40,7 +41,7 @@ var newDeepVerifier = func(
 	// The verdict obligation is declared, not assumed (#82): an empty
 	// verifier workflow tells the walk to skip the deep verdict half,
 	// logged per release.
-	verifierWorkflow := ""
+	var verifierWorkflow placeholder.Repository
 	if vp.Trust.Verdict != nil {
 		verifierWorkflow = *vp.Trust.Verdict.VerifierWorkflow
 	}

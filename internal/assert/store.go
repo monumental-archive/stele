@@ -25,7 +25,6 @@ import (
 
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
-	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // Candidate is one identity the artifact may have been signed under.
@@ -163,7 +162,7 @@ func (w *evidenceWalk) continuous(ctx context.Context, repo string) error {
 
 	// The signer is a role where the policy templates it, and the
 	// repository publishing the image is whose role it is.
-	signer := verify.Repository{Owner: w.org, Name: repo}.Expand(*w.signer)
+	signer := w.signer.For(w.org, repo)
 
 	// One candidate per declared pin: the signer is reached through a
 	// commit-pinned uses:, so the pin IS the certificate's ref.

@@ -69,9 +69,9 @@ func (v *ReleaseVerdict) VSAPredicate(
 	}
 
 	pred, err := vsa.New(
-		serverURL+"/"+expandWorkflow(*p.Trust.Verdict.VerifierWorkflow, c),
+		serverURL+"/"+p.Trust.Verdict.VerifierWorkflow.For(c.Owner, c.Repo),
 		timeVerified,
-		expand(*p.Build.ResourceURI, c),
+		p.Build.ResourceURI.For(c.Owner, c.Repo, c.Tag, c.Version()),
 		policyURI, machineryDigest,
 		vsa.ResultPassed,
 		[]string{*p.Build.TargetLevel},
@@ -298,16 +298,17 @@ type provenancePass struct {
 }
 
 func newProvenancePass(p *policy.Policy, c Coords, pins Pins) *provenancePass {
+	signer := p.Trust.Provenance.SignerWorkflow.For(c.Owner, c.Repo)
+
 	return &provenancePass{
 		p:    p,
 		c:    c,
 		pins: pins,
 		signerID: trust.Identity{
-			SAN: workflowSAN(expandWorkflow(*p.Trust.Provenance.SignerWorkflow, c),
-				identityRef(expandWorkflow(*p.Trust.Provenance.SignerWorkflow, c), c, pins.Signer)),
+			SAN:    workflowSAN(signer, identityRef(signer, c, pins.Signer)),
 			Issuer: *p.Issuer,
 		},
-		srcRepo:   expand(*p.Build.SourceRepository, c),
+		srcRepo:   p.Build.SourceRepository.For(c.Owner, c.Repo, c.Tag, c.Version()),
 		manifest:  map[string]bool{},
 		covered:   map[string]bool{},
 		seen:      map[string]bool{},
@@ -445,7 +446,7 @@ func (pp *provenancePass) checkPredicate(s Subject, pred *provenance.Predicate, 
 		return fmt.Errorf("verify: %s: %w", s.Name, err)
 	}
 
-	builderPrefix := serverURL + "/" + expandWorkflow(*pp.p.Trust.Provenance.SignerWorkflow, pp.c) + "@"
+	builderPrefix := serverURL + "/" + pp.p.Trust.Provenance.SignerWorkflow.For(pp.c.Owner, pp.c.Repo) + "@"
 	if !strings.HasPrefix(*pred.RunDetails.Builder.ID, builderPrefix) {
 		return fmt.Errorf("verify: %s: builder.id does not name the trusted signer", s.Name)
 	}
@@ -688,12 +689,13 @@ func verifyDecision(
 	ctx context.Context, p *policy.Policy, c Coords, sboms SBOMs, pins Pins,
 	store *StoreView, bv BundleVerifier, log Logf,
 ) ([]Ref, error) {
+	signer := p.Trust.Decision.SignerWorkflow.For(c.Owner, c.Repo)
+
 	dp := &decisionPass{
 		p: p,
 		c: c,
 		id: trust.Identity{
-			SAN: workflowSAN(expandWorkflow(*p.Trust.Decision.SignerWorkflow, c),
-				identityRef(expandWorkflow(*p.Trust.Decision.SignerWorkflow, c), c, pins.Machinery)),
+			SAN:    workflowSAN(signer, identityRef(signer, c, pins.Machinery)),
 			Issuer: *p.Issuer,
 		},
 		pin:    pins.Machinery,

@@ -88,7 +88,7 @@ func TestLoadValid(t *testing.T) {
 		t.Fatalf("Load(valid) = %v", err)
 	}
 
-	if got := *p.Trust.Provenance.SignerWorkflow; got != "acme/signer/.github/workflows/sign.yml" {
+	if got := p.Trust.Provenance.SignerWorkflow.For("acme", "widget"); got != "acme/signer/.github/workflows/sign.yml" {
 		t.Errorf("signerWorkflow = %q", got)
 	}
 
@@ -135,16 +135,23 @@ func TestLoadTemplatedIdentities(t *testing.T) {
 		t.Fatalf("Load templated signerWorkflow = %v — the self-attesting role must be expressible", err)
 	}
 
-	for _, bad := range []string{
-		"{owner}/{repo}/.github/workflows/{tag}.yml",
-		"{owner}/{typo}/.github/workflows/release.yml",
-		"{owner}/{repo}",
+	const (
+		field     = "trust.provenance.signerWorkflow"
+		admits    = " — it admits only {owner} and {repo}"
+		malformed = field + " must be present and owner/repo/path-to-workflow"
+	)
+
+	for bad, want := range map[string]string{
+		"{owner}/{repo}/.github/workflows/{tag}.yml":   field + " carries placeholder {tag}" + admits,
+		"{owner}/{typo}/.github/workflows/release.yml": field + " carries placeholder {typo}" + admits,
+		"{owner}/{repo}": malformed,
+		"":               malformed,
 	} {
 		doc := strings.Replace(valid,
 			`"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}`,
 			`"provenance": {"signerWorkflow": "`+bad+`"}`, 1)
-		if _, err := policyfile.Load([]byte(doc)); err == nil {
-			t.Fatalf("Load accepted signerWorkflow %q", bad)
+		if _, err := policyfile.Load([]byte(doc)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("Load signerWorkflow %q = %v, want %q", bad, err, want)
 		}
 	}
 

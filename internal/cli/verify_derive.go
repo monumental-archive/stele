@@ -16,6 +16,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gitfetch"
+	"github.com/monumental-archive/stele/internal/placeholder"
 )
 
 // newPinTags builds the tag resolver pins resolve through: the same
@@ -118,7 +119,7 @@ func (va *verifyArgs) derive(out *latch) error {
 
 // derivePins resolves the absent pins through the walk's resolution.
 func (va *verifyArgs) derivePins(rel *assert.ReleaseView, out *latch) error {
-	verifierWorkflow := ""
+	var verifierWorkflow placeholder.Repository
 	if va.p.Trust.Verdict != nil {
 		verifierWorkflow = *va.p.Trust.Verdict.VerifierWorkflow
 	}

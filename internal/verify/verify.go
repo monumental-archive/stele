@@ -63,14 +63,6 @@ type Repository struct {
 // Slug is the owner/repo form GitHub APIs and policies speak.
 func (r Repository) Slug() string { return r.Owner + "/" + r.Name }
 
-// Expand substitutes the two placeholders a repository can fill,
-// {owner} and {repo} — the one expansion of the policy's source
-// templates, shared by the emitter, the walk and every read of a
-// chain. The loader admits no other placeholder in those fields.
-func (r Repository) Expand(tmpl string) string {
-	return strings.NewReplacer("{owner}", r.Owner, "{repo}", r.Name).Replace(tmpl)
-}
-
 // validate refuses a repository that could not be one: every
 // expectation of a chain is substituted from it.
 func (r Repository) validate() error {
@@ -206,23 +198,6 @@ func validateSubjects(subjects []Subject) error {
 	return nil
 }
 
-// Expand substitutes the policy template vocabulary for one release —
-// the one expansion every leg that writes or judges a templated field
-// uses, so an emitter and the verifier judging its output cannot
-// expand the same template two ways.
-func Expand(tmpl string, c Coords) string { return expand(tmpl, c) }
-
-// expand substitutes the policy template vocabulary — verbatim,
-// nothing else interpolated (docs/policy-schema.md).
-func expand(tmpl string, c Coords) string {
-	return strings.NewReplacer(
-		"{owner}", c.Owner,
-		"{repo}", c.Repo,
-		"{tag}", c.Tag,
-		"{version}", c.Version(),
-	).Replace(tmpl)
-}
-
 // ReleaseResource is the release's resource URI: the policy's
 // build.resourceUri expanded for the coordinates — the one definition
 // the release verdict names and any other document speaking for the
@@ -232,16 +207,7 @@ func ReleaseResource(p *policy.Policy, c Coords) (string, error) {
 		return "", errors.New("verify: the policy declares no build.resourceUri — the release names no resource")
 	}
 
-	return expand(*p.Build.ResourceURI, c), nil
-}
-
-// expandWorkflow substitutes the identity-role placeholders (#82):
-// a workflow identity templated `{owner}/{repo}/…` names the
-// repository under verification's own workflow — the self-attesting
-// topology. Only owner and repo: identities are roles, not per-tag
-// wildcards (the policy loader enforces the vocabulary).
-func expandWorkflow(workflow string, c Coords) string {
-	return c.Repository().Expand(workflow)
+	return p.Build.ResourceURI.For(c.Owner, c.Repo, c.Tag, c.Version()), nil
 }
 
 // workflowSAN renders the certificate identity a workflow signs

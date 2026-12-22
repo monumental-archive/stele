@@ -92,8 +92,9 @@ func TestDepthImageOnlyRelease(t *testing.T) {
 
 		deep := &fakeDeep{}
 
-		rep, said := runDeepDemand(t, imageOnlyForge(manifestAt(evidence.Schema, theInventory(), imageEntry())),
+		run := runDeepDemand(t, imageOnlyForge(manifestAt(evidence.Schema, theInventory(), imageEntry())),
 			deep, enrichedDeepPolicy(t))
+		rep, said := run.rep, run.said
 		if rep.Verdict() != report.VerdictPass {
 			t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
 		}
@@ -118,7 +119,8 @@ func TestDepthImageOnlyRelease(t *testing.T) {
 
 		deep := &fakeDeep{}
 
-		rep, said := runDeepDemand(t, imageOnlyForge(manifestAt(4, theInventory())), deep, enrichedDeepPolicy(t))
+		run := runDeepDemand(t, imageOnlyForge(manifestAt(4, theInventory())), deep, enrichedDeepPolicy(t))
+		rep, said := run.rep, run.said
 		if rep.Verdict() != report.VerdictPass {
 			t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
 		}
@@ -155,7 +157,8 @@ func TestDepthImageOnlyRelease(t *testing.T) {
 
 		pol := enrichedDeepPolicy(t)
 
-		rep, said := runDeepSource(t, f, pol, assert.WorkflowSource{Policy: pol.Evidence})
+		run := runDeepSource(t, f, pol, assert.WorkflowSource{Policy: pol.Evidence})
+		rep, said := run.rep, run.said
 		if rep.Verdict() != report.VerdictPass {
 			t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
 		}
@@ -203,7 +206,7 @@ func TestDepthNoSubjectOfAnyKind(t *testing.T) {
 
 			deep := &fakeDeep{}
 
-			rep, _ := runDeepDemand(t, f, deep, enrichedDeepPolicy(t))
+			rep := runDeepDemand(t, f, deep, enrichedDeepPolicy(t)).rep
 
 			got := rep.Findings()
 			if len(got) != 1 || got[0].Assertion != "deep" || !strings.Contains(got[0].Detail, tt.want) {
@@ -244,7 +247,7 @@ func TestDepthMixedRelease(t *testing.T) {
 
 		deep := &fakeDeep{}
 
-		rep, _ := runDeepDemand(t, mixed(manifestAt(evidence.Schema, file, imageEntry())), deep, enrichedDeepPolicy(t))
+		rep := runDeepDemand(t, mixed(manifestAt(evidence.Schema, file, imageEntry())), deep, enrichedDeepPolicy(t)).rep
 		if rep.Verdict() != report.VerdictPass {
 			t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
 		}
@@ -259,7 +262,8 @@ func TestDepthMixedRelease(t *testing.T) {
 
 		deep := &fakeDeep{}
 
-		rep, said := runDeepDemand(t, mixed(manifestAt(4, file)), deep, enrichedDeepPolicy(t))
+		run := runDeepDemand(t, mixed(manifestAt(4, file)), deep, enrichedDeepPolicy(t))
+		rep, said := run.rep, run.said
 		if rep.Verdict() != report.VerdictPass {
 			t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
 		}
@@ -303,7 +307,7 @@ func TestDepthManifestSubjectsCrossCheck(t *testing.T) {
 
 		deep := &fakeDeep{}
 
-		rep, _ := runDeepDemand(t, f, deep, enrichedDeepPolicy(t))
+		rep := runDeepDemand(t, f, deep, enrichedDeepPolicy(t)).rep
 
 		got := rep.Findings()
 		if len(got) != 1 || got[0].Assertion != "manifest:subjects" ||
@@ -326,7 +330,7 @@ func TestDepthManifestSubjectsCrossCheck(t *testing.T) {
 			"widget@v1.0.0/attestations-image.intoto.jsonl": errors.New("asset fetch failed"),
 		}
 
-		rep, _ := runDeepDemand(t, f, &fakeDeep{}, enrichedDeepPolicy(t))
+		rep := runDeepDemand(t, f, &fakeDeep{}, enrichedDeepPolicy(t)).rep
 
 		if !hasFinding(rep, "manifest:subjects", "attestations-image.intoto.jsonl is unreadable") {
 			t.Fatalf("findings = %+v, want manifest:subjects to say it could not cross-check", rep.Findings())
@@ -336,8 +340,8 @@ func TestDepthManifestSubjectsCrossCheck(t *testing.T) {
 	t.Run("a release that agrees with itself records the check and passes", func(t *testing.T) {
 		t.Parallel()
 
-		rep, _ := runDeepDemand(t, imageOnlyForge(registered), &fakeDeep{}, enrichedDeepPolicy(t),
-			report.Declared("widget@v1.0.0", "manifest:subjects", "debt.txt:1"))
+		rep := runDeepDemand(t, imageOnlyForge(registered), &fakeDeep{}, enrichedDeepPolicy(t),
+			report.Declared("widget@v1.0.0", "manifest:subjects", "debt.txt:1")).rep
 
 		// Judged and clean, so an excuse written against it is STALE —
 		// which is how the journal proves the check ran.
@@ -349,8 +353,8 @@ func TestDepthManifestSubjectsCrossCheck(t *testing.T) {
 	t.Run("a manifest that could not claim is never judged against one", func(t *testing.T) {
 		t.Parallel()
 
-		rep, _ := runDeepDemand(t, imageOnlyForge(manifestAt(4, theInventory())), &fakeDeep{}, enrichedDeepPolicy(t),
-			report.Declared("widget@v1.0.0", "manifest:subjects", "debt.txt:1"))
+		rep := runDeepDemand(t, imageOnlyForge(manifestAt(4, theInventory())), &fakeDeep{}, enrichedDeepPolicy(t),
+			report.Declared("widget@v1.0.0", "manifest:subjects", "debt.txt:1")).rep
 
 		if doc := encoded(t, rep); !strings.Contains(doc, "unexercisedExceptions") ||
 			strings.Contains(doc, "staleExceptions") {
@@ -410,7 +414,7 @@ func TestDepthProvenanceFallbackRefusals(t *testing.T) {
 
 			deep := &fakeDeep{}
 
-			rep, _ := runDeepDemand(t, f, deep, enrichedDeepPolicy(t))
+			rep := runDeepDemand(t, f, deep, enrichedDeepPolicy(t)).rep
 			if !hasFinding(rep, "deep", tt.want) {
 				t.Fatalf("findings = %+v, want a deep finding mentioning %q", rep.Findings(), tt.want)
 			}

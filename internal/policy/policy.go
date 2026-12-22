@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/claims"
+	"github.com/monumental-archive/stele/internal/placeholder"
 )
 
 // Policy is what the verify and emit engines are held to: the
@@ -69,37 +70,37 @@ type Trust struct {
 // The commit-level pin is deliberately not here — it is derived from
 // the consuming tree at invocation (docs/policy-schema.md).
 type ProvenanceTrust struct {
-	SignerWorkflow *string `json:"signerWorkflow"`
+	SignerWorkflow *placeholder.Repository `json:"signerWorkflow"`
 }
 
 // VerdictTrust is the identity VSAs verify against, plus the closed
 // list of grandfathered releases signed under an earlier root.
 type VerdictTrust struct {
-	VerifierWorkflow *string         `json:"verifierWorkflow"`
-	LegacyVerdicts   []LegacyVerdict `json:"legacyVerdicts"`
+	VerifierWorkflow *placeholder.Repository `json:"verifierWorkflow"`
+	LegacyVerdicts   []LegacyVerdict         `json:"legacyVerdicts"`
 }
 
 // LegacyVerdict grandfathers one release whose verdict predates the
 // current root. The set is closed history: enumerated, never derived.
 type LegacyVerdict struct {
-	Repository     *string `json:"repository"`
-	Tag            *string `json:"tag"`
-	SignerWorkflow *string `json:"signerWorkflow"`
+	Repository     *string                 `json:"repository"`
+	Tag            *string                 `json:"tag"`
+	SignerWorkflow *placeholder.Repository `json:"signerWorkflow"`
 }
 
 // DecisionTrust is the release-decision gate.
 type DecisionTrust struct {
-	SignerWorkflow     *string `json:"signerWorkflow"`
-	PredicateType      *string `json:"predicateType"`
-	RequiredConclusion *string `json:"requiredConclusion"`
+	SignerWorkflow     *placeholder.Repository `json:"signerWorkflow"`
+	PredicateType      *string                 `json:"predicateType"`
+	RequiredConclusion *string                 `json:"requiredConclusion"`
 }
 
 // Build carries the build-track expectations — all four of
 // verifying-artifacts' comparisons are named here or in Trust.
 type Build struct {
 	BuildTypes       map[string]BuildType `json:"buildTypes"`
-	ResourceURI      *string              `json:"resourceUri"`
-	SourceRepository *string              `json:"sourceRepository"`
+	ResourceURI      *placeholder.Release `json:"resourceUri"`
+	SourceRepository *placeholder.Release `json:"sourceRepository"`
 	TargetLevel      *string              `json:"targetLevel"`
 	// RunnerEnvironments are the runner environments a release's
 	// provenance may carry, compared exactly as the certificate writes
@@ -143,19 +144,19 @@ type BuildType struct {
 
 // Source carries the source-track policy.
 type Source struct {
-	Identity *string `json:"identity"`
+	Identity *placeholder.Repository `json:"identity"`
 	// LegacyIdentity is the OPTIONAL earlier source-signing identity a
 	// chain may have been signed under before Identity (stele#389).
 	// Absent, Identity is the only identity a link verifies under.
-	LegacyIdentity          *LegacyIdentity   `json:"legacyIdentity,omitempty"`
-	NotesRef                *string           `json:"notesRef"`
-	ProvenancePredicateType *string           `json:"provenancePredicateType"`
-	PropertyPrefix          *string           `json:"propertyPrefix"`
-	ResourceURI             *string           `json:"resourceUri"`
-	ProtectedBranches       []ProtectedBranch `json:"protectedBranches"`
-	HealedContinuity        *bool             `json:"healedContinuity"`
-	UnderclaimLevel         *string           `json:"underclaimLevel"`
-	LegacyLeaves            []LegacyLeaf      `json:"legacyLeaves"`
+	LegacyIdentity          *LegacyIdentity         `json:"legacyIdentity,omitempty"`
+	NotesRef                *string                 `json:"notesRef"`
+	ProvenancePredicateType *string                 `json:"provenancePredicateType"`
+	PropertyPrefix          *string                 `json:"propertyPrefix"`
+	ResourceURI             *placeholder.Repository `json:"resourceUri"`
+	ProtectedBranches       []ProtectedBranch       `json:"protectedBranches"`
+	HealedContinuity        *bool                   `json:"healedContinuity"`
+	UnderclaimLevel         *string                 `json:"underclaimLevel"`
+	LegacyLeaves            []LegacyLeaf            `json:"legacyLeaves"`
 	// Claims is the frozen control table: what makes each property
 	// live. An obligation like every other section — absent means the
 	// org does not derive claims with this tool. Declared, it is
@@ -170,8 +171,8 @@ type Source struct {
 // (internal/verify), the one place every reader of the source
 // identity goes through.
 type LegacyIdentity struct {
-	Identity *string `json:"identity"`
-	Until    *string `json:"until,omitempty"`
+	Identity *placeholder.Repository `json:"identity"`
+	Until    *string                 `json:"until,omitempty"`
 
 	// until is Until as Validate parsed it — one parse, at load.
 	until time.Time
@@ -241,22 +242,8 @@ var (
 	repoRE       = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 	// workflowRE is owner/repo/path-to-workflow — the identity shape
 	// every root of trust names.
-	workflowRE    = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+\.ya?ml$`)
-	placeholderRE = regexp.MustCompile(`\{[^{}]*\}`)
+	workflowRE = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+\.ya?ml$`)
 )
-
-// knownPlaceholder reports membership in the closed template
-// vocabulary. A placeholder outside it is a typo that would
-// substitute to nothing and then exact-match compare — refused at
-// load, not discovered at verify.
-func knownPlaceholder(ph string) bool {
-	switch ph {
-	case "{owner}", "{repo}", "{tag}", "{version}":
-		return true
-	default:
-		return false
-	}
-}
 
 // MaxLevel reports the maximum level the policy trusts one attester
 // to on one track, and whether the attester is in the map at all.
@@ -473,11 +460,11 @@ func (p *Policy) validateBuild() error {
 		}
 	}
 
-	if err := templateField("build.resourceUri", p.Build.ResourceURI); err != nil {
+	if err := releaseField("build.resourceUri", p.Build.ResourceURI); err != nil {
 		return err
 	}
 
-	if err := templateField("build.sourceRepository", p.Build.SourceRepository); err != nil {
+	if err := releaseField("build.sourceRepository", p.Build.SourceRepository); err != nil {
 		return err
 	}
 
@@ -560,7 +547,7 @@ func (p *Policy) validateEnrichment() error {
 func (p *Policy) validateSource() error {
 	s := p.Source
 
-	if err := sourceTemplateField("source.identity", s.Identity); err != nil {
+	if err := sourceField("source.identity", s.Identity); err != nil {
 		return err
 	}
 
@@ -580,7 +567,7 @@ func (p *Policy) validateSource() error {
 		return errors.New("source.propertyPrefix is absent or empty")
 	}
 
-	if err := sourceTemplateField("source.resourceUri", s.ResourceURI); err != nil {
+	if err := sourceField("source.resourceUri", s.ResourceURI); err != nil {
 		return err
 	}
 
@@ -634,7 +621,7 @@ func validateLegacyIdentity(s *Source) error {
 		return nil
 	}
 
-	if err := sourceTemplateField("source.legacyIdentity.identity", l.Identity); err != nil {
+	if err := sourceField("source.legacyIdentity.identity", l.Identity); err != nil {
 		return err
 	}
 
@@ -772,21 +759,18 @@ func validateLevelClaims(field string, levels []LevelClaim, prefix *string) erro
 // Only those two placeholders: a workflow path templated on tag or
 // version would move the identity per release, which is not a role
 // but a wildcard.
-func workflowField(name string, v *string) error {
+func workflowField(name string, v *placeholder.Repository) error {
 	if v == nil {
 		return fmt.Errorf("%s must be present and owner/repo/path-to-workflow", name)
 	}
 
-	shape := *v
-
-	if err := repositoryPlaceholders(name, shape); err != nil {
+	if err := v.Check(name); err != nil {
 		return err
 	}
 
-	// Substitute a well-formed dummy so the shape check judges the
+	// Filled with a well-formed stand-in, so the shape check judges the
 	// template's own syntax, not the placeholders.
-	shape = strings.NewReplacer("{owner}", "o", "{repo}", "r").Replace(shape)
-	if !workflowRE.MatchString(shape) {
+	if !workflowRE.MatchString(v.For("o", "r")) {
 		return fmt.Errorf("%s must be present and owner/repo/path-to-workflow", name)
 	}
 
@@ -802,44 +786,27 @@ func levelField(name string, v *string) error {
 	return nil
 }
 
-// templateField refuses an absent template or one carrying a
-// placeholder outside the closed vocabulary — an unknown placeholder
-// would substitute to nothing and then exact-match compare, which is
-// a verification passing against a typo.
-func templateField(name string, v *string) error {
-	if v == nil || *v == "" {
+// releaseField refuses an absent template or one no release can fill.
+func releaseField(name string, v *placeholder.Release) error {
+	if v == nil || *v == (placeholder.Release{}) {
 		return fmt.Errorf("%s is absent or empty", name)
 	}
 
-	for _, ph := range placeholderRE.FindAllString(*v, -1) {
-		if !knownPlaceholder(ph) {
-			return fmt.Errorf("%s carries unknown placeholder %s", name, ph)
-		}
-	}
-
-	return nil
+	return v.Check(name)
 }
 
-// sourceTemplateField is templateField for the source section's
-// templates, which take {owner} and {repo} only: a chain belongs to a
-// branch and its links are signed per commit, before any tag exists,
-// so nothing that reads one has a tag or a version to fill in.
-func sourceTemplateField(name string, v *string) error {
-	if err := templateField(name, v); err != nil {
+// sourceField refuses an absent source-section template or one a
+// repository alone cannot fill: a chain belongs to a branch and its
+// links are signed per commit, before any tag exists, so nothing that
+// reads one has a tag or a version to fill in.
+func sourceField(name string, v *placeholder.Repository) error {
+	if v == nil || *v == (placeholder.Repository{}) {
+		return fmt.Errorf("%s is absent or empty", name)
+	}
+
+	if err := v.CheckKnown(name); err != nil {
 		return err
 	}
 
-	return repositoryPlaceholders(name, *v)
-}
-
-// repositoryPlaceholders refuses a template carrying any placeholder
-// but the two a repository alone can fill.
-func repositoryPlaceholders(name, tmpl string) error {
-	for _, ph := range placeholderRE.FindAllString(tmpl, -1) {
-		if ph != "{owner}" && ph != "{repo}" {
-			return fmt.Errorf("%s carries placeholder %s — it admits only {owner} and {repo}", name, ph)
-		}
-	}
-
-	return nil
+	return v.Check(name)
 }

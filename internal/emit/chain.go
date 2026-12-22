@@ -750,7 +750,7 @@ func (e *chainRun) summary(rev, lvl string) ([]byte, error) {
 	pred, err := vsa.New(
 		e.id.SAN,
 		e.nowUTC(),
-		e.repo.Expand(*e.p.Source.ResourceURI),
+		e.p.Source.ResourceURI.For(e.repo.Owner, e.repo.Name),
 		e.in.PolicyURI, e.in.MachineryRef,
 		vsa.ResultPassed,
 		levels,

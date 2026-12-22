@@ -41,7 +41,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -50,6 +49,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/osv"
+	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/sbomwalk"
@@ -91,13 +91,10 @@ type BlastRadiusPolicy struct {
 // by the run that made it. Each placeholder set is closed.
 type VEXIDPolicy struct {
 	// Release admits {owner}, {repo} and {version}.
-	Release *string `json:"release,omitempty"`
+	Release *placeholder.ReleaseDocument `json:"release,omitempty"`
 	// Stream admits {owner}, {repo} and {run}.
-	Stream *string `json:"stream,omitempty"`
+	Stream *placeholder.StreamDocument `json:"stream,omitempty"`
 }
-
-// vexPlaceholderRE finds a template's placeholders.
-var vexPlaceholderRE = regexp.MustCompile(`\{[^{}]*\}`)
 
 // ReleaseID renders a release's document id, or refuses by name when
 // the policy templates none.
@@ -106,7 +103,7 @@ func (v *VEXIDPolicy) ReleaseID(owner, repo, version string) (string, error) {
 		return "", errors.New("blastRadius.vexId.release is not declared — pass --id or declare the template")
 	}
 
-	return strings.NewReplacer("{owner}", owner, "{repo}", repo, "{version}", version).Replace(*v.Release), nil
+	return v.Release.For(owner, repo, version), nil
 }
 
 // StreamID renders a stream publish's document id, or refuses by name
@@ -116,7 +113,7 @@ func (v *VEXIDPolicy) StreamID(owner, repo, run string) (string, error) {
 		return "", errors.New("blastRadius.vexId.stream is not declared — pass --id or declare the template")
 	}
 
-	return strings.NewReplacer("{owner}", owner, "{repo}", repo, "{run}", run).Replace(*v.Stream), nil
+	return v.Stream.For(owner, repo, run), nil
 }
 
 func (v *VEXIDPolicy) validate() error {
@@ -125,31 +122,30 @@ func (v *VEXIDPolicy) validate() error {
 			"an id policy that templates nothing")
 	}
 
-	for _, f := range []struct {
-		name  string
-		value *string
-		known []string
-	}{
-		{"blastRadius.vexId.release", v.Release, []string{"{owner}", "{repo}", "{version}"}},
-		{"blastRadius.vexId.stream", v.Stream, []string{"{owner}", "{repo}", "{run}"}},
-	} {
-		if f.value == nil {
-			continue
+	const (
+		release = "blastRadius.vexId.release"
+		stream  = "blastRadius.vexId.stream"
+	)
+
+	if v.Release != nil {
+		if *v.Release == (placeholder.ReleaseDocument{}) {
+			return errors.New(release + " is empty")
 		}
 
-		if *f.value == "" {
-			return fmt.Errorf("%s is empty", f.name)
-		}
-
-		for _, ph := range vexPlaceholderRE.FindAllString(*f.value, -1) {
-			if !slices.Contains(f.known, ph) {
-				return fmt.Errorf("%s carries placeholder %s — it admits only %s",
-					f.name, ph, strings.Join(f.known, " "))
-			}
+		if err := v.Release.Check(release); err != nil {
+			return err
 		}
 	}
 
-	return nil
+	if v.Stream == nil {
+		return nil
+	}
+
+	if *v.Stream == (placeholder.StreamDocument{}) {
+		return errors.New(stream + " is empty")
+	}
+
+	return v.Stream.Check(stream)
 }
 
 // SupportedLatestRelease is the one support window this walk knows:

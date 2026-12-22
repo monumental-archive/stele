@@ -76,7 +76,7 @@ func VSA(
 	}
 
 	root := verdictIdentity(p, c, pins)
-	resource := expand(*p.Build.ResourceURI, c)
+	resource := p.Build.ResourceURI.For(c.Owner, c.Repo, c.Tag, c.Version())
 
 	// What each subject's verdict claims, in subject order.
 	claimed := make([][]string, 0, len(subjects))
@@ -173,11 +173,11 @@ func oneEnrichmentRevision(revisions map[string]bool) (string, error) {
 // signer. A release absent from the list verifies under the current
 // root or refuses, loudly; try-each is unrepresentable.
 func verdictIdentity(p *policy.Policy, c Coords, pins Pins) verdictRoot {
-	workflow, pin := expandWorkflow(*p.Trust.Verdict.VerifierWorkflow, c), pins.Machinery
+	workflow, pin := p.Trust.Verdict.VerifierWorkflow.For(c.Owner, c.Repo), pins.Machinery
 
 	for _, lv := range p.Trust.Verdict.LegacyVerdicts {
 		if *lv.Repository == c.Slug() && *lv.Tag == c.Tag {
-			workflow, pin = expandWorkflow(*lv.SignerWorkflow, c), pins.Signer
+			workflow, pin = lv.SignerWorkflow.For(c.Owner, c.Repo), pins.Signer
 
 			break
 		}
@@ -193,7 +193,7 @@ func verdictIdentity(p *policy.Policy, c Coords, pins Pins) verdictRoot {
 	return verdictRoot{
 		id:  trust.Identity{SAN: workflowSAN(workflow, identityRef(workflow, c, pin)), Issuer: *p.Issuer},
 		pin: pin,
-		uri: serverURL + "/" + expandWorkflow(*p.Trust.Verdict.VerifierWorkflow, c),
+		uri: serverURL + "/" + p.Trust.Verdict.VerifierWorkflow.For(c.Owner, c.Repo),
 	}
 }
 

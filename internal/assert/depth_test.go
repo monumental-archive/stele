@@ -16,6 +16,8 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/evidence"
+	"github.com/monumental-archive/stele/internal/placeholder"
+	"github.com/monumental-archive/stele/internal/placeholder/placeholdertest"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -114,7 +116,8 @@ func runDeepWalkPolicy(t *testing.T, f *fakeForge, deep *fakeDeep, pol *assert.P
 	t.Helper()
 
 	full, err := assert.NewFullDepth(deep, f,
-		"acme/canon/.github/workflows/verify-release.yml", "acme/signer/.github/workflows/sign.yml")
+		placeholdertest.Repository(t, "acme/canon/.github/workflows/verify-release.yml"),
+		placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +346,8 @@ func TestDepthFullBounds(t *testing.T) {
 
 		deep := &fakeDeep{}
 		full, err := assert.NewFullDepth(deep, f,
-			"acme/canon/.github/workflows/verify-release.yml", "acme/signer/.github/workflows/sign.yml")
+			placeholdertest.Repository(t, "acme/canon/.github/workflows/verify-release.yml"),
+			placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -390,7 +394,10 @@ func TestDepthFullBounds(t *testing.T) {
 	t.Run("a malformed verifier workflow refuses at construction", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := assert.NewFullDepth(&fakeDeep{}, deepForge(), "not-a-workflow", "s"); err == nil {
+		_, err := assert.NewFullDepth(&fakeDeep{}, deepForge(),
+			placeholdertest.Repository(t, "not-a-workflow"),
+			placeholdertest.Repository(t, "s"))
+		if err == nil {
 			t.Fatal("NewFullDepth accepted a workflow that names no owner/repo")
 		}
 	})
@@ -398,7 +405,9 @@ func TestDepthFullBounds(t *testing.T) {
 	t.Run("no tag resolver refuses at construction", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := assert.NewFullDepth(&fakeDeep{}, nil, "", "{owner}/{repo}/.github/workflows/release.yml")
+		_, err := assert.NewFullDepth(&fakeDeep{}, nil,
+			placeholder.Repository{},
+			placeholdertest.Repository(t, "{owner}/{repo}/.github/workflows/release.yml"))
 		if err == nil || err.Error() != "full depth needs a tag resolver: the pins are read through git" {
 			t.Fatalf("NewFullDepth = %v, want the missing resolver named", err)
 		}
@@ -427,7 +436,8 @@ func TestDepthClassDemand(t *testing.T) {
 	f := deepForge()
 	deep := &fakeDeep{}
 	full, ferr := assert.NewFullDepth(deep, f,
-		"acme/canon/.github/workflows/verify-release.yml", "acme/signer/.github/workflows/sign.yml")
+		placeholdertest.Repository(t, "acme/canon/.github/workflows/verify-release.yml"),
+		placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
 	if ferr != nil {
 		t.Fatal(ferr)
 	}
@@ -484,12 +494,17 @@ func classlessManifest() string {
 		`", "type": "build-subject"}]}`
 }
 
-// runDeepDemand walks one release at full depth, returning the sealed
-// report and everything the walk said out loud.
-//
-//nolint:gocritic // unnamedResult: the report, then its transcript — named in the doc
+// deepRun is one full-depth walk: the sealed report, and everything the
+// walk said out loud.
+type deepRun struct {
+	rep  *report.Report
+	said string
+}
+
+// runDeepDemand walks one release at full depth, its contract read from
+// the evidence manifest.
 func runDeepDemand(t *testing.T, f *fakeForge, deep *fakeDeep, pol *assert.Policy, declared ...report.Exception,
-) (*report.Report, string) {
+) deepRun {
 	t.Helper()
 
 	return runDeepDemandSource(t, f, deep, pol,
@@ -499,24 +514,24 @@ func runDeepDemand(t *testing.T, f *fakeForge, deep *fakeDeep, pol *assert.Polic
 // runDeepSource walks one release at full depth through the given
 // contract source — the seam the cross-check's not-owed rows need,
 // where WHICH source speaks for the release is the fixture.
-//
-//nolint:gocritic // unnamedResult: the report, then its transcript — named in the doc
 func runDeepSource(t *testing.T, f *fakeForge, pol *assert.Policy, src assert.ContractSource,
 	declared ...report.Exception,
-) (*report.Report, string) {
+) deepRun {
 	t.Helper()
 
 	return runDeepDemandSource(t, f, &fakeDeep{}, pol, src, declared...)
 }
 
-//nolint:gocritic // unnamedResult: the report, then its transcript — named in the doc
+// runDeepDemandSource is the walk both of them run: the engine and the
+// contract source are each the caller's.
 func runDeepDemandSource(t *testing.T, f *fakeForge, deep *fakeDeep, pol *assert.Policy,
 	source assert.ContractSource, declared ...report.Exception,
-) (*report.Report, string) {
+) deepRun {
 	t.Helper()
 
 	full, err := assert.NewFullDepth(deep, f,
-		"acme/canon/.github/workflows/verify-release.yml", "acme/signer/.github/workflows/sign.yml")
+		placeholdertest.Repository(t, "acme/canon/.github/workflows/verify-release.yml"),
+		placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +547,7 @@ func runDeepDemandSource(t *testing.T, f *fakeForge, deep *fakeDeep, pol *assert
 		t.Fatalf("Evidence: %v", err)
 	}
 
-	return rep, said.String()
+	return deepRun{rep: rep, said: said.String()}
 }
 
 // encoded renders a sealed report as the document a consumer reads —
@@ -565,11 +580,11 @@ func TestDepthClasslessManifestNarrows(t *testing.T) {
 	f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = classlessManifest()
 
 	deep := &fakeDeep{}
-	rep, said := runDeepDemand(t, f, deep, pol,
+	run := runDeepDemand(t, f, deep, pol,
 		report.Declared("widget@v1.0.0", "manifest:attribution", "debt.txt:1"))
 
-	if rep.Verdict() != report.VerdictPass {
-		t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
+	if run.rep.Verdict() != report.VerdictPass {
+		t.Fatalf("verdict = %s, findings: %+v", run.rep.Verdict(), run.rep.Findings())
 	}
 
 	if len(deep.demands) != 1 || deep.demands[0] == nil || len(deep.demands[0].ByArtifact) != 0 {
@@ -577,14 +592,14 @@ func TestDepthClasslessManifestNarrows(t *testing.T) {
 	}
 
 	want := "widget-v1.0.0.tar.gz: class unknowable under schema 2 — excused: base-images"
-	if !strings.Contains(said, want) {
-		t.Fatalf("the walk did not state the narrowing:\n%s\nwant substring %q", said, want)
+	if !strings.Contains(run.said, want) {
+		t.Fatalf("the walk did not state the narrowing:\n%s\nwant substring %q", run.said, want)
 	}
 
 	// The obligation is not judged where the manifest could never meet
 	// it, so an excuse written against it is unexercised — never stale,
 	// which would claim this run watched it run clean.
-	if doc := encoded(t, rep); !strings.Contains(doc, "unexercisedExceptions") ||
+	if doc := encoded(t, run.rep); !strings.Contains(doc, "unexercisedExceptions") ||
 		strings.Contains(doc, "staleExceptions") {
 		t.Fatalf("attribution was judged on a manifest that cannot attribute:\n%s", doc)
 	}
@@ -627,13 +642,13 @@ func TestDepthAttributionDefects(t *testing.T) {
 			f := deepForge()
 			f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = tt.manifest
 
-			rep, said := runDeepDemand(t, f, &fakeDeep{}, pol)
+			run := runDeepDemand(t, f, &fakeDeep{}, pol)
 
-			if rep.Verdict() != report.VerdictFail {
-				t.Fatalf("verdict = %s, want a finding on a manifest that could attribute and did not", rep.Verdict())
+			if run.rep.Verdict() != report.VerdictFail {
+				t.Fatalf("verdict = %s, want a finding on a manifest that could attribute and did not", run.rep.Verdict())
 			}
 
-			found := rep.Findings()
+			found := run.rep.Findings()
 
 			var got *report.Finding
 
@@ -655,8 +670,8 @@ func TestDepthAttributionDefects(t *testing.T) {
 
 			// A defect is never an excusal: the walk must not also have
 			// told the reader it narrowed anything.
-			if strings.Contains(said, "class unknowable") {
-				t.Fatalf("a broken attribution was reported as a narrowing:\n%s", said)
+			if strings.Contains(run.said, "class unknowable") {
+				t.Fatalf("a broken attribution was reported as a narrowing:\n%s", run.said)
 			}
 		})
 	}
@@ -676,7 +691,9 @@ func TestDepthSelfAttesting(t *testing.T) {
 
 		deep := &fakeDeep{}
 
-		full, err := assert.NewFullDepth(deep, f, "", "{owner}/{repo}/.github/workflows/release.yml")
+		full, err := assert.NewFullDepth(deep, f,
+			placeholder.Repository{},
+			placeholdertest.Repository(t, "{owner}/{repo}/.github/workflows/release.yml"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -717,7 +734,9 @@ func TestDepthSelfAttesting(t *testing.T) {
 
 		f := deepForge()
 
-		full, err := assert.NewFullDepth(&fakeDeep{}, f, "", "acme/signer/.github/workflows/sign.yml")
+		full, err := assert.NewFullDepth(&fakeDeep{}, f,
+			placeholder.Repository{},
+			placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
 		if err != nil {
 			t.Fatal(err)
 		}

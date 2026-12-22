@@ -8,6 +8,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/placeholder/placeholdertest"
 	"github.com/monumental-archive/stele/internal/report"
 )
 
@@ -219,7 +220,8 @@ func TestEvidenceSourceVerdictBlind(t *testing.T) {
 			pol := sourcePolicy(t, "1.70.0")
 
 			full, err := assert.NewFullDepth(deep, f,
-				"acme/canon/.github/workflows/verify-release.yml", "acme/signer/.github/workflows/sign.yml")
+				placeholdertest.Repository(t, "acme/canon/.github/workflows/verify-release.yml"),
+				placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -282,9 +284,9 @@ func TestSourceVerdictOwed(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			owed, why := assert.SourceVerdictOwed(tt.pol.Evidence, tt.pol.Tags, "widget", tt.tag, tt.machinery)
-			if owed != tt.owed || why != tt.why {
-				t.Fatalf("SourceVerdictOwed = %v %q, want %v %q", owed, why, tt.owed, tt.why)
+			got := assert.SourceVerdictOwed(tt.pol.Evidence, tt.pol.Tags, "widget", tt.tag, tt.machinery)
+			if got.Owed != tt.owed || got.Why != tt.why {
+				t.Fatalf("SourceVerdictOwed = %v %q, want %v %q", got.Owed, got.Why, tt.owed, tt.why)
 			}
 		})
 	}
@@ -292,8 +294,8 @@ func TestSourceVerdictOwed(t *testing.T) {
 	// A policy owing nothing because it declares no tags section is
 	// refused at load (the epoch needs the tag obligation), so the arm
 	// is reached only by passing no tags section at all.
-	if owed, why := assert.SourceVerdictOwed(signing.Evidence, nil, "widget", "v1.0.0", "1.70.0"); owed ||
-		why != "the policy declares no tags section" {
-		t.Fatalf("SourceVerdictOwed without tags = %v %q", owed, why)
+	if got := assert.SourceVerdictOwed(signing.Evidence, nil, "widget", "v1.0.0", "1.70.0"); got.Owed ||
+		got.Why != "the policy declares no tags section" {
+		t.Fatalf("SourceVerdictOwed without tags = %v %q", got.Owed, got.Why)
 	}
 }
