@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,7 +64,7 @@ func interruptedRun(t *testing.T, at string, args ...string) string {
 	var stdout, stderr bytes.Buffer
 
 	forge := &interruptingForge{at: at, interrupt: cancel}
-	forge.repos = []string{"gadget", "widget"}
+	forge.repos = []string{"gadget", "sprocket", "widget"}
 
 	e := levelEnv(t, forge, nil)
 	e.stdout, e.stderr = &stdout, &stderr
@@ -109,39 +110,50 @@ func TestAnInterruptedLevelStatesNone(t *testing.T) {
 	}
 }
 
-// TestAnInterruptedBoardPublishesNothingMore: the cell being measured
-// is not published, nor any after it, and nothing is pruned. A cell
-// judged whole before the interrupt stands.
+// TestAnInterruptedBoardPublishesNothingMore: over a board of three
+// cells, the one being measured is not published, nor any after it, and
+// nothing is pruned. A cell published before the interrupt stands.
 func TestAnInterruptedBoardPublishesNothingMore(t *testing.T) {
 	t.Parallel()
 
+	policy := boardPolicy(t, `"population": {"repositories": [
+	  {"repo": "gadget", "tracks": ["build"], "reason": "one cell"},
+	  {"repo": "sprocket", "tracks": ["build"], "reason": "one cell"},
+	  {"repo": "widget", "tracks": ["build"], "reason": "one cell"}
+	]},`)
+
 	for _, tt := range []struct {
 		name, at string
-		before   bool
+		stand    []string
 	}{
 		{name: "at the listing"},
-		{name: "at the first member", at: "gadget"},
-		{name: "at the second member", at: "widget", before: true},
+		{name: "at the first cell", at: "gadget"},
+		{name: "at the second cell", at: "sprocket", stand: []string{"gadget"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			dir := t.TempDir()
-			retired := cellPath(dir, "retired", "build", ".shield.json")
-			writeCellFile(t, retired, `{"schemaVersion":1,"label":"SLSA Build","message":"L3","color":"brightgreen"}`)
+			writeCellFile(t, cellPath(dir, "retired", "build", ".shield.json"),
+				`{"schemaVersion":1,"label":"SLSA Build","message":"L3","color":"brightgreen"}`)
 
-			interruptedRun(t, tt.at, "level", "--org", "acme", "--out-dir", dir)
+			interruptedRun(t, tt.at, "level", "--org", "acme", "--policy", policy, "--out-dir", dir)
 
-			if got := exists(t, cellPath(dir, "gadget", "build", ".report.json")); got != tt.before {
-				t.Errorf("the first member's cell published = %v, want %v", got, tt.before)
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
 			}
 
-			if exists(t, filepath.Join(dir, "widget")) {
-				t.Error("a member the run was interrupted at, or never reached, was published")
+			held := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				held = append(held, entry.Name())
 			}
 
-			if !exists(t, retired) {
-				t.Error("an interrupted run pruned the board")
+			// The retired cell is no longer in the population, and only
+			// a run that finished may remove it.
+			want := slices.Sorted(slices.Values(append([]string{"retired"}, tt.stand...)))
+			if !slices.Equal(held, want) {
+				t.Errorf("the board holds %v, want %v", held, want)
 			}
 		})
 	}
@@ -260,7 +272,8 @@ func TestBoardVerdict(t *testing.T) {
 }
 
 // TestBoardThatCannotBeRead: the two passes over a board already on
-// disk each fail as an output failure in the board's own words.
+// disk each fail as an output failure, with the board's own words
+// in the run's log.
 func TestBoardThatCannotBeRead(t *testing.T) {
 	t.Parallel()
 
@@ -270,14 +283,13 @@ func TestBoardThatCannotBeRead(t *testing.T) {
 	}
 
 	b := board.Board{Dir: file}
-	out := &latch{w: &bytes.Buffer{}}
 
 	for _, tt := range []struct {
 		name string
-		pass func() error
+		pass func(out *latch) error
 	}{
-		{name: "prune", pass: func() error { return (&boardArgs{org: "acme"}).prune(b, plan{}, out) }},
-		{name: "compare", pass: func() error {
+		{name: "prune", pass: func(out *latch) error { return (&boardArgs{org: "acme"}).prune(b, plan{}, out) }},
+		{name: "compare", pass: func(out *latch) error {
 			_, err := (&boardArgs{published: file}).compare(b, out)
 
 			return err
@@ -286,11 +298,12 @@ func TestBoardThatCannotBeRead(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			var stderr bytes.Buffer
+			var log, stderr bytes.Buffer
 
-			code := conclude(t.Context(), &stderr, tt.pass())
-			if code != exitIO || !strings.HasPrefix(stderr.String(), "level: board: ") {
-				t.Fatalf("exit = %d, stderr %q, want %d and the board's own words", code, stderr.String(), exitIO)
+			code := conclude(t.Context(), &stderr, tt.pass(&latch{w: &log}))
+			if code != exitIO || !strings.HasPrefix(log.String(), "level: board: ") || stderr.Len() != 0 {
+				t.Fatalf("exit = %d, log %q, stderr %q, want %d and the board's own words logged",
+					code, log.String(), stderr.String(), exitIO)
 			}
 		})
 	}

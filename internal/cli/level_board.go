@@ -210,7 +210,9 @@ func (opts *boardArgs) compare(b board.Board, out *latch) (int, error) {
 
 	drift, err := b.Compare(board.Board{Dir: opts.published})
 	if err != nil {
-		return 0, asOutput(fmt.Errorf("level: %w", err))
+		out.logf("level: %v", err)
+
+		return 0, asOutput(errReported)
 	}
 
 	for _, d := range drift {
@@ -259,7 +261,9 @@ func (opts *boardArgs) plan(ctx context.Context, forge gh.Forge, out *latch) (pl
 			// This call site's verb, on the one line the cause reaches:
 			// the loader names none, and a board that refused before it
 			// planned publishes no document to carry one.
-			return plan{}, asBlind(fmt.Errorf("level: %w", err))
+			out.logf("level: %v", err)
+
+			return plan{}, asBlind(errReported)
 		}
 
 		declared = doc.Population
@@ -267,7 +271,14 @@ func (opts *boardArgs) plan(ctx context.Context, forge gh.Forge, out *latch) (pl
 
 	pop, err := resolvePopulation(ctx, population.Scope{Org: opts.org, Repo: opts.repo}, forge, declared)
 	if err != nil {
-		return plan{}, asBlind(fmt.Errorf("level: the population could not be enumerated: %w", err))
+		// An interrupted listing says nothing about the population.
+		if cut := interrupted(ctx); cut != nil {
+			return plan{}, cut
+		}
+
+		out.logf("level: the population could not be enumerated: %v", err)
+
+		return plan{}, asBlind(errReported)
 	}
 
 	grid := pop.Grid()
@@ -311,9 +322,9 @@ func (opts *boardArgs) empty(out *latch) error {
 		return nil
 	}
 
-	return asBlind(fmt.Errorf(
-		"level: %s's population holds no cell — a board over nobody publishes nothing", opts.org,
-	))
+	out.logf("level: %s's population holds no cell — a board over nobody publishes nothing", opts.org)
+
+	return asBlind(errReported)
 }
 
 // measure judges one cell through the single-cell path, so the board
@@ -347,7 +358,9 @@ func (opts *boardArgs) measure(
 func (opts *boardArgs) prune(b board.Board, p plan, out *latch) error {
 	removed, err := opts.removals(b, p)
 	if err != nil {
-		return asOutput(fmt.Errorf("level: %w", err))
+		out.logf("level: %v", err)
+
+		return asOutput(errReported)
 	}
 
 	for _, c := range removed {
