@@ -178,7 +178,7 @@ func runDeriveVEXSubjects(va *vexSubjectsArgs, doc io.Writer, out *latch) (*vexs
 		forge = gh.Snapshot{Dir: va.snapshotDir}
 	}
 
-	pop, err := resolvePopulation(population.Scope{Org: va.org, Repo: va.repo}, forge, pol.Population)
+	pop, err := resolvePopulation(context.TODO(), population.Scope{Org: va.org, Repo: va.repo}, forge, pol.Population)
 	if err != nil {
 		return nil, fmt.Errorf("derive vex-subjects: %w", err)
 	}

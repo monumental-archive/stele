@@ -237,7 +237,7 @@ func (a *signerArgs) run(
 	forge := newForge()
 	scope := population.Scope{Org: a.org, Repo: a.repo}
 
-	pop, err := resolvePopulation(scope, forge, pol.Population)
+	pop, err := resolvePopulation(context.TODO(), scope, forge, pol.Population)
 	if err != nil {
 		return refuseToStart(targetSignerCertificates, scope.Subject(), err, a.jsonOut, stdout, stderr)
 	}

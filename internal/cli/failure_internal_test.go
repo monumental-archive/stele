@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -237,29 +238,47 @@ func TestACommandOfTheOldForm(t *testing.T) {
 	})
 }
 
-// verifyModes is every mode of the verb, each parsing its own flags.
-func verifyModes() []string { return verifyCommand().names() }
+// flagSets is every command handed an env that parses flags, as the
+// words that name it: verify's modes, level's tracks and its board.
+func flagSets() [][]string {
+	var out [][]string
+
+	for _, verb := range []*command{verifyCommand(), levelCommand()} {
+		for _, name := range verb.names() {
+			out = append(out, []string{verb.name, name})
+		}
+
+		if verb.flags != nil {
+			out = append(out, []string{verb.name})
+		}
+	}
+
+	return out
+}
 
 // TestAskingForTheFlags: -h is a question, answered on stdout.
 func TestAskingForTheFlags(t *testing.T) {
 	t.Parallel()
 
-	for _, mode := range verifyModes() {
-		t.Run(mode, func(t *testing.T) {
+	for _, words := range flagSets() {
+		name := strings.Join(words, " ")
+		args := slices.Concat(words, []string{"-h"})
+
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, newTestEnv(t), []string{"verify", mode, "-h"}, &stdout, &stderr)
+			code := runIn(t, newTestEnv(t), args, &stdout, &stderr)
 			if code != exitOK || stderr.Len() != 0 {
 				t.Fatalf("exit = %d, stderr %q, want %d and nothing", code, stderr.String(), exitOK)
 			}
 
-			if !strings.HasPrefix(stdout.String(), "Usage of stele verify "+mode+":\n  -") {
-				t.Fatalf("stdout = %q, want the mode's flags", stdout.String())
+			if !strings.HasPrefix(stdout.String(), "Usage of stele "+name+":\n  -") {
+				t.Fatalf("stdout = %q, want the command's flags", stdout.String())
 			}
 
-			if code := runIn(t, newTestEnv(t), []string{"verify", mode, "-h"}, failWriterI{}, io.Discard); code != exitIO {
+			if code := runIn(t, newTestEnv(t), args, failWriterI{}, io.Discard); code != exitIO {
 				t.Fatalf("exit = %d with nowhere to print, want %d", code, exitIO)
 			}
 		})
@@ -270,14 +289,17 @@ func TestAskingForTheFlags(t *testing.T) {
 func TestAWrongFlagIsOneLine(t *testing.T) {
 	t.Parallel()
 
-	for _, mode := range verifyModes() {
-		t.Run(mode, func(t *testing.T) {
+	for _, words := range flagSets() {
+		name := strings.Join(words, " ")
+		args := slices.Concat(words, []string{"--conjure"})
+
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, newTestEnv(t), []string{"verify", mode, "--conjure"}, &stdout, &stderr)
-			want := "stele verify " + mode + ": flag provided but not defined: -conjure\n"
+			code := runIn(t, newTestEnv(t), args, &stdout, &stderr)
+			want := "stele " + name + ": flag provided but not defined: -conjure\n"
 
 			if code != exitUsage || stderr.String() != want || stdout.Len() != 0 {
 				t.Fatalf("exit = %d, stdout %q, stderr %q, want %d and %q",

@@ -13,6 +13,7 @@ import (
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/level"
 	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/pkgtime"
 	"github.com/monumental-archive/stele/internal/trust"
@@ -113,25 +114,26 @@ func (scriptedVerifier) MeasureAttestation([]byte, string) (*trust.Verified, err
 
 var errScriptedVerifier = errors.New("this fixture proves nothing")
 
-// swapLevelSeams points the verb at a scripted world, including the
+// levelEnv is an environment pointed at a scripted world, including the
 // trust material, so no test reaches the network.
-func swapLevelSeams(t *testing.T, f gh.Forge, times map[string]time.Time) {
+func levelEnv(t *testing.T, f gh.Forge, times map[string]time.Time) *env {
 	t.Helper()
 
-	origForge, origClock, origTime := newForge, clock, newPkgTime
-	origScan, origRoot, origVerifier := newScanner, resolveTrustedRoot, newBundleVerifier
+	e := newTestEnv(t)
 
-	newForge = func() gh.Forge { return f }
-	clock = func() time.Time { return time.Unix(0, 0).UTC() }
-	newPkgTime = func() pkgtime.Resolver { return scriptedPkgTime{when: times} }
-	newScanner = func() osv.Scanner { return scriptedScanner{} }
-	resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return []byte("{}"), nil }
-	newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return scriptedVerifier{}, nil }
+	e.newForge = func() gh.Forge { return f }
+	e.clock = func() time.Time { return time.Unix(0, 0).UTC() }
+	e.newPkgTime = func() pkgtime.Resolver { return scriptedPkgTime{when: times} }
+	e.newScanner = func() osv.Scanner { return scriptedScanner{} }
+	e.resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return []byte("{}"), nil }
+	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return scriptedVerifier{}, nil }
 
-	t.Cleanup(func() {
-		newForge, clock, newPkgTime = origForge, origClock, origTime
-		newScanner, resolveTrustedRoot, newBundleVerifier = origScan, origRoot, origVerifier
-	})
+	return e
+}
+
+// withoutTrust leaves the run with no trust root to be had.
+func (e *env) withoutTrust() {
+	e.resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return nil, errors.New("no root") }
 }
 
 // TestLevelUsage covers the dispatch guards: a verb that cannot tell
@@ -156,7 +158,7 @@ func TestLevelUsage(t *testing.T) {
 	} {
 		var stdout, stderr bytes.Buffer
 
-		if got := Run(tt.args, &stdout, &stderr); got != tt.want {
+		if got := runIn(t, newTestEnv(t), tt.args, &stdout, &stderr); got != tt.want {
 			t.Errorf("%s: Run = %d, want %d\nstderr: %s", tt.name, got, tt.want, stderr.String())
 		}
 	}
@@ -175,7 +177,7 @@ func TestLevelDependencyFromAScriptedRelease(t *testing.T) {
 
 	released := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 
-	swapLevelSeams(t, &levelForge{
+	e := levelEnv(t, &levelForge{
 		tags: []string{"v0.9.0", "v1.0.0"},
 		assets: []string{
 			"README.md", "checksums.txt", artifact + ".spdx.json", "decisions.openvex.json",
@@ -201,7 +203,7 @@ func TestLevelDependencyFromAScriptedRelease(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{"level", "dependency", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
+	code := runIn(t, e, []string{"level", "dependency", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d — level three is established, and blindness above a floor is not a refusal\n"+
 			"stdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -237,11 +239,11 @@ func TestLevelDependencyFromAScriptedRelease(t *testing.T) {
 // nothing supports no claim, and the verb says so rather than
 // answering zero.
 func TestLevelWithNoReleaseCannotJudge(t *testing.T) {
-	swapLevelSeams(t, &levelForge{}, nil)
+	e := levelEnv(t, &levelForge{}, nil)
 
 	var stdout, stderr bytes.Buffer
 
-	if got := Run([]string{"level", "build", "--repo", "acme/widget"}, &stdout, &stderr); got != exitBlind {
+	if got := runIn(t, e, []string{"level", "build", "--repo", "acme/widget"}, &stdout, &stderr); got != exitBlind {
 		t.Errorf("Run = %d, want %d (could-not-judge)\nstderr: %s", got, exitBlind, stderr.String())
 	}
 }
@@ -249,11 +251,11 @@ func TestLevelWithNoReleaseCannotJudge(t *testing.T) {
 // TestLevelOrgFoldsThePopulation: --org measures the forge's own
 // listing, which is evidence, and folds to the weakest member.
 func TestLevelOrgFoldsThePopulation(t *testing.T) {
-	swapLevelSeams(t, &levelForge{repos: []string{"widget", "gadget"}}, nil)
+	e := levelEnv(t, &levelForge{repos: []string{"widget", "gadget"}}, nil)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{"level", "build", "--org", "acme", "--json"}, &stdout, &stderr)
+	code := runIn(t, e, []string{"level", "build", "--org", "acme", "--json"}, &stdout, &stderr)
 	if code != exitBlind {
 		t.Fatalf("Run = %d, want could-not-judge\nstderr: %s", code, stderr.String())
 	}
@@ -268,7 +270,7 @@ func TestLevelOrgFoldsThePopulation(t *testing.T) {
 // absent from that board — not measured, not counted, not a grey cell
 // — while the track it does bear evidence on still names it.
 func TestLevelOrgDeclaredPopulation(t *testing.T) {
-	swapLevelSeams(t, &levelForge{repos: []string{"widget", "signer"}}, nil)
+	e := levelEnv(t, &levelForge{repos: []string{"widget", "signer"}}, nil)
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "policy.json")
@@ -302,7 +304,7 @@ func TestLevelOrgDeclaredPopulation(t *testing.T) {
 		t.Run(tc.track, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			Run([]string{"level", tc.track, "--org", "acme", "--policy", path, "--json"}, &stdout, &stderr)
+			runIn(t, e, []string{"level", tc.track, "--org", "acme", "--policy", path, "--json"}, &stdout, &stderr)
 
 			if !strings.Contains(stdout.String(), tc.want) {
 				t.Errorf("the %s board does not carry %q:\n%s", tc.track, tc.want, stdout.String())
@@ -316,7 +318,7 @@ func TestLevelOrgDeclaredPopulation(t *testing.T) {
 // named could only veto the question, and a policy that will not load
 // is a refusal, never a walk over whatever arrived.
 func TestLevelPolicyRefusals(t *testing.T) {
-	swapLevelSeams(t, &levelForge{repos: []string{"widget"}}, nil)
+	e := levelEnv(t, &levelForge{repos: []string{"widget"}}, nil)
 
 	// A policy written against a retired schema: the decode leg of the
 	// same guard, which fails with the file already open.
@@ -359,7 +361,7 @@ func TestLevelPolicyRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := Run(append(tc.args, "--json"), &stdout, &stderr); got != tc.want {
+			if got := runIn(t, e, append(tc.args, "--json"), &stdout, &stderr); got != tc.want {
 				t.Errorf("Run = %d, want %d\nstderr: %s", got, tc.want, stderr.String())
 			}
 
@@ -373,13 +375,13 @@ func TestLevelPolicyRefusals(t *testing.T) {
 // TestLevelShieldWritesBesideTheReport: the endpoint document comes
 // from the same seal, so no copy of the level can drift from another.
 func TestLevelShieldWritesBesideTheReport(t *testing.T) {
-	swapLevelSeams(t, &levelForge{}, nil)
+	e := levelEnv(t, &levelForge{}, nil)
 
 	path := filepath.Join(t.TempDir(), "shield.json")
 
 	var stdout, stderr bytes.Buffer
 
-	Run([]string{"level", "source", "--repo", "acme/widget", "--shield", path}, &stdout, &stderr)
+	runIn(t, e, []string{"level", "source", "--repo", "acme/widget", "--shield", path}, &stdout, &stderr)
 
 	got, err := os.ReadFile(path) //nolint:gosec // the path is this test's own temp dir
 	if err != nil {
@@ -396,11 +398,11 @@ func TestLevelShieldWritesBesideTheReport(t *testing.T) {
 // TestLevelShieldRefusesAnUnwritablePath: a verb that cannot write
 // what it was asked for must not report success.
 func TestLevelShieldRefusesAnUnwritablePath(t *testing.T) {
-	swapLevelSeams(t, &levelForge{}, nil)
+	e := levelEnv(t, &levelForge{}, nil)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"level", "source", "--repo", "acme/widget",
 		"--shield", filepath.Join(t.TempDir(), "no-such-dir", "shield.json"),
 	}, &stdout, &stderr)
@@ -451,11 +453,11 @@ func TestLevelDependencyDegradedReads(t *testing.T) {
 			code: exitOK,
 		},
 	} {
-		swapLevelSeams(t, tt.forge, nil)
+		e := levelEnv(t, tt.forge, nil)
 
 		var stdout, stderr bytes.Buffer
 
-		if code := Run([]string{"level", "dependency", "--repo", "acme/widget"}, &stdout, &stderr); code != tt.code {
+		if code := runIn(t, e, []string{"level", "dependency", "--repo", "acme/widget"}, &stdout, &stderr); code != tt.code {
 			t.Errorf("%s: Run = %d, want %d", tt.name, code, tt.code)
 		}
 
@@ -470,11 +472,11 @@ func TestLevelDependencyDegradedReads(t *testing.T) {
 // notes is Source Level 0, and the verb says which requirement settled
 // it rather than reporting a bare number.
 func TestLevelSourceWithoutAChain(t *testing.T) {
-	swapLevelSeams(t, &levelForge{}, nil)
+	e := levelEnv(t, &levelForge{}, nil)
 
 	var stdout, stderr bytes.Buffer
 
-	Run([]string{"level", "source", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
+	runIn(t, e, []string{"level", "source", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
 
 	if !strings.Contains(stdout.String(), "SLSA_SOURCE_SCS_REPO_ID") {
 		t.Errorf("the report does not name the requirements it judged:\n%s", stdout.String())
@@ -501,7 +503,7 @@ func TestEvidenceDocumentsAreNotBuildSubjects(t *testing.T) {
 		{name: "a digest manifest", content: digest + "  widget\n"},
 		{name: "an actual artifact", content: "\x7fELF binary bytes", subject: true},
 	} {
-		swapLevelSeams(t, &levelForge{
+		e := levelEnv(t, &levelForge{
 			tags:   []string{"v1.0.0"},
 			assets: []string{"checksums.txt", "thing"},
 			files: map[string][]byte{
@@ -512,7 +514,7 @@ func TestEvidenceDocumentsAreNotBuildSubjects(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		Run([]string{"level", "build", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
+		runIn(t, e, []string{"level", "build", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
 
 		// A subject with no provenance refutes; an evidence document
 		// leaves the population empty, which cannot be judged.
@@ -537,7 +539,7 @@ func TestTheReleasesOwnModuleIsNotADependency(t *testing.T) {
 
 	released := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 
-	swapLevelSeams(t, &levelForge{
+	e := levelEnv(t, &levelForge{
 		tags:     []string{"v1.0.0"},
 		assets:   []string{"checksums.txt", "widget.spdx.json"},
 		released: released,
@@ -554,7 +556,7 @@ func TestTheReleasesOwnModuleIsNotADependency(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	Run([]string{"level", "dependency", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
+	runIn(t, e, []string{"level", "dependency", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
 
 	// The own module's zero interval must not appear: were it counted,
 	// the rung would read CONTRADICTED ("taken at or before its
@@ -573,7 +575,7 @@ func TestUnionInventoryCoversEveryArtifact(t *testing.T) {
 		two = "4444444444444444444444444444444444444444444444444444444444444444"
 	)
 
-	swapLevelSeams(t, &levelForge{
+	e := levelEnv(t, &levelForge{
 		tags:     []string{"v1.0.0"},
 		assets:   []string{"checksums.txt", "widget.spdx.json"},
 		released: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC),
@@ -586,7 +588,7 @@ func TestUnionInventoryCoversEveryArtifact(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	Run([]string{"level", "dependency", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
+	runIn(t, e, []string{"level", "dependency", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
 
 	if !strings.Contains(stdout.String(), "a published inventory covers all 2 published artifact(s)") {
 		t.Errorf("one union inventory did not cover the release's artifacts:\n%s", stdout.String())
@@ -737,8 +739,6 @@ func TestProvenanceShape(t *testing.T) {
 func TestCapabilityBoundaryReads(t *testing.T) {
 	t.Parallel()
 
-	la := &levelArgs{owner: "acme", name: "widget"}
-
 	for _, tt := range []struct {
 		name    string
 		uri     string
@@ -771,9 +771,14 @@ func TestCapabilityBoundaryReads(t *testing.T) {
 			wantErr: true,
 		},
 	} {
-		boundary := la.capabilityBoundary(&fileForge{files: tt.files})
+		const digest = "1111111111111111111111111111111111111111"
 
-		tenant, err := boundary(tt.uri, "1111111111111111111111111111111111111111")
+		signed := level.Subject{Name: "widget"}
+		signed.Cert.BuildSignerURI, signed.Cert.BuildSignerDigest = tt.uri, digest
+
+		boundary := capabilityBoundary(t.Context(), &fileForge{files: tt.files}, []level.Subject{signed})
+
+		tenant, err := boundary(tt.uri, digest)
 		if (err != nil) != tt.wantErr {
 			t.Errorf("%s: err = %v, want error = %v", tt.name, err, tt.wantErr)
 		}
@@ -789,10 +794,14 @@ type fileForge struct {
 	levelForge
 
 	files map[string][]byte
+	// reads counts the files asked for.
+	reads int
 }
 
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (f *fileForge) FileAt(_ context.Context, _, _, path, _ string) ([]byte, bool, error) {
+	f.reads++
+
 	if f.files == nil {
 		return nil, false, errors.New("the forge is unreachable")
 	}
@@ -807,11 +816,11 @@ func (f *fileForge) FileAt(_ context.Context, _, _, path, _ string) ([]byte, boo
 // fetch leaves the chain's requirements unevaluated — never a crash,
 // and never a demand for a checkout.
 func TestLevelSourceWithoutItsHistoryIsUnevaluated(t *testing.T) {
-	swapLevelSeams(t, &levelForge{}, nil)
+	e := levelEnv(t, &levelForge{}, nil)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"level", "source", "--repo", "acme/widget", "--ref", "refs/heads/trunk", "--json",
 	}, &stdout, &stderr)
 
@@ -850,12 +859,13 @@ func TestLevelSourceNamesTheRefItCannotRead(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			swapLevelSeams(t, &levelForge{}, nil)
-			swapGitRemotes(t, map[string]*gittest.Repo{"acme/widget": r})
+			e := levelEnv(t, &levelForge{}, nil)
+			e.newGitSession = gitRemotes(t, map[string]*gittest.Repo{"acme/widget": r})
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{"level", "source", "--repo", "acme/widget", "--ref", tt.ref, "--json"}, &stdout, &stderr)
+			code := runIn(t, e, []string{"level", "source", "--repo", "acme/widget", "--ref", tt.ref, "--json"},
+				&stdout, &stderr)
 			if code != exitBlind {
 				t.Errorf("Run = %d, want could-not-judge", code)
 			}
@@ -872,18 +882,13 @@ func TestLevelSourceNamesTheRefItCannotRead(t *testing.T) {
 // TestLevelBuildWithoutTrustMaterial: a run that cannot obtain a trust
 // root proves nothing, and must say so rather than reporting a level.
 func TestLevelBuildWithoutTrustMaterial(t *testing.T) {
-	swapLevelSeams(t, &levelForge{tags: []string{"v1.0.0"}}, nil)
+	e := levelEnv(t, &levelForge{tags: []string{"v1.0.0"}}, nil)
 
-	orig := resolveTrustedRoot
-	resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) {
-		return nil, errors.New("no trust material is reachable")
-	}
-
-	t.Cleanup(func() { resolveTrustedRoot = orig })
+	e.withoutTrust()
 
 	var stdout, stderr bytes.Buffer
 
-	if code := Run([]string{"level", "build", "--repo", "acme/widget"}, &stdout, &stderr); code != exitBlind {
+	if code := runIn(t, e, []string{"level", "build", "--repo", "acme/widget"}, &stdout, &stderr); code != exitBlind {
 		t.Errorf("Run = %d, want could-not-judge without trust material", code)
 	}
 }
@@ -899,7 +904,7 @@ func TestLevelBuildWithoutTrustMaterial(t *testing.T) {
 // when it covered less than the population. The declaration decides
 // who is asked; it still reaches no rung.
 func TestLevelOrgNamesWhatItCouldNotLookAt(t *testing.T) {
-	swapLevelSeams(t, &levelForge{repos: []string{"widget"}}, nil)
+	e := levelEnv(t, &levelForge{repos: []string{"widget"}}, nil)
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "policy.json")
@@ -928,7 +933,7 @@ func TestLevelOrgNamesWhatItCouldNotLookAt(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	Run([]string{"level", "source", "--org", "acme", "--policy", path, "--json"}, &stdout, &stderr)
+	runIn(t, e, []string{"level", "source", "--org", "acme", "--policy", path, "--json"}, &stdout, &stderr)
 
 	for _, want := range []string{"1 repositories", "unexercised:acme/vault", `"size":0,"expected":2`} {
 		if !strings.Contains(stdout.String(), want) {
@@ -947,16 +952,16 @@ func TestLevelOrgNamesWhatItCouldNotLookAt(t *testing.T) {
 // over the fetched ledger (an unfounded one here: walked, none found),
 // and the report counts the fetch.
 func TestLevelSourceReadsTheHistoryItFetched(t *testing.T) {
-	swapLevelSeams(t, &levelForge{}, nil)
+	e := levelEnv(t, &levelForge{}, nil)
 
 	r := gittest.New(t)
 	r.Commit("feat: the first")
 	r.Commit("fix: the second")
-	swapGitRemotes(t, map[string]*gittest.Repo{"acme/widget": r})
+	e.newGitSession = gitRemotes(t, map[string]*gittest.Repo{"acme/widget": r})
 
 	var stdout, stderr bytes.Buffer
 
-	Run([]string{"level", "source", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
+	runIn(t, e, []string{"level", "source", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
 
 	if strings.Contains(stderr.String(), "history unreadable") {
 		t.Fatalf("the fetched history did not read:\n%s", stderr.String())

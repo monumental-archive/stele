@@ -11,17 +11,18 @@ import (
 	"github.com/monumental-archive/stele/internal/gittest"
 )
 
-// swapGitRemotes points every git fetch a run makes at repositories
-// built in the test, by owner/repo; any other repository is a remote
-// that is not there, so a walk over it could not see its history. No
-// test reaches the network through it.
-func swapGitRemotes(t *testing.T, repos map[string]*gittest.Repo) {
+// gitRemotes is a git session over repositories built in the test, by
+// owner/repo; any other repository is a remote that is not there, so a
+// walk over it could not see its history. No test reaches the network
+// through it.
+func gitRemotes(
+	t *testing.T, repos map[string]*gittest.Repo,
+) func(gitfetch.Want, func(string, ...any)) *gitfetch.Session {
 	t.Helper()
 
-	orig := newGitSession
 	nowhere := t.TempDir()
 
-	newGitSession = func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
+	return func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
 		return &gitfetch.Session{
 			Remote: func(owner, repo string) string {
 				if r, ok := repos[owner+"/"+repo]; ok {
@@ -34,6 +35,15 @@ func swapGitRemotes(t *testing.T, repos map[string]*gittest.Repo) {
 			Log:  log,
 		}
 	}
+}
+
+// swapGitRemotes is gitRemotes for the commands that are not handed an
+// env yet (stele#592).
+func swapGitRemotes(t *testing.T, repos map[string]*gittest.Repo) {
+	t.Helper()
+
+	orig := newGitSession
+	newGitSession = gitRemotes(t, repos)
 
 	t.Cleanup(func() { newGitSession = orig })
 }

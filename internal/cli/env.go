@@ -11,12 +11,15 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/oci"
+	"github.com/monumental-archive/stele/internal/osv"
+	"github.com/monumental-archive/stele/internal/pkgtime"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -43,6 +46,16 @@ type env struct {
 	// newAttestor builds the store attestor a first-party base is
 	// proved through.
 	newAttestor func(forge gh.Forge, bv verify.BundleVerifier, issuer string) assert.Attestor
+	// newGitSession builds the session a run reads git objects through.
+	newGitSession func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session
+	// newOCIReader builds the registry read of a published image.
+	newOCIReader func() oci.Reader
+	// newScanner builds the advisory scanner.
+	newScanner func() osv.Scanner
+	// clock is the instant a measurement is stamped with.
+	clock func() time.Time
+	// newPkgTime builds the resolver of a dependency's publication time.
+	newPkgTime func() pkgtime.Resolver
 	// newPinTags builds the tag resolver the signing pins resolve
 	// through; the func it returns removes what the resolver fetched.
 	newPinTags func(log func(string, ...any)) (assert.TagResolver, func() error)
@@ -68,6 +81,11 @@ func newEnv(stdout, stderr io.Writer) *env {
 		newAttestor: func(forge gh.Forge, bv verify.BundleVerifier, issuer string) assert.Attestor {
 			return storeAttestor{forge: forge, bv: bv, issuer: issuer}
 		},
+		newGitSession: openGitSession,
+		newOCIReader:  func() oci.Reader { return oci.Client{} },
+		newScanner:    func() osv.Scanner { return osv.Runner{} },
+		clock:         time.Now,
+		newPkgTime:    func() pkgtime.Resolver { return pkgtime.New() },
 		newPinTags: func(log func(string, ...any)) (assert.TagResolver, func() error) {
 			s := openGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
 

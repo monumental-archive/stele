@@ -19,6 +19,7 @@
 package cli
 
 import (
+	"io"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/osv"
@@ -32,9 +33,9 @@ func TestSeamsDefaultToProduction(t *testing.T) {
 		t.Errorf("newVEXScanner = %T, want the osv-scanner binary", newVEXScanner())
 	}
 
-	resolver, ok := newPkgTime().(*pkgtime.Client)
+	resolver, ok := newEnv(io.Discard, io.Discard).newPkgTime().(*pkgtime.Client)
 	if !ok {
-		t.Fatalf("newPkgTime = %T, want the registry client", newPkgTime())
+		t.Fatal("newPkgTime is not the registry client")
 	}
 
 	// The registry the package doc rests its trust argument on: the

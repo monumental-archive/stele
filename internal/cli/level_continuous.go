@@ -52,6 +52,7 @@ import (
 // the rolling tag names now, and what the attestation store holds
 // about those bytes under the surface's declared signer.
 func (la *levelArgs) dependencyOnContinuous(
+	ctx context.Context, e *env,
 	ev *level.Evidence, surface *level.PublishSurface, s population.Surface, forge gh.Forge, out *latch,
 ) {
 	image, tag := *s.Registry, *s.Tag
@@ -68,22 +69,22 @@ func (la *levelArgs) dependencyOnContinuous(
 		return
 	}
 
-	pub, missing := la.publishedDigests(newOCIReader(), image, tag, out)
+	pub, missing := la.publishedDigests(ctx, e.newOCIReader(), image, tag, out)
 	if missing != "" {
 		surface.Missing = append(surface.Missing, missing)
 
 		return
 	}
 
-	measurer, code := la.measurer(out)
-	if code != exitOK {
-		surface.Missing = append(surface.Missing,
-			"no trust material could be resolved, so nothing the store holds could be proven")
+	measurer, err := la.measurer(ctx, e)
+	if err != nil {
+		out.logf("level: %v", err)
+		surface.Missing = append(surface.Missing, noTrustMaterial)
 
 		return
 	}
 
-	held := la.storeEvidence(forge, pub, identity, measurer, out)
+	held := la.storeEvidence(ctx, forge, pub, identity, measurer, out)
 
 	surface.Missing = append(surface.Missing, held.absences(*s.Identity, pub)...)
 
@@ -111,7 +112,7 @@ func (la *levelArgs) dependencyOnContinuous(
 		ev.Uninventoried = append(ev.Uninventoried, name)
 	}
 
-	scanAndJoin(ev, held.inventories, held.decisions, image+":"+tag, out)
+	scanAndJoin(ctx, e, ev, held.inventories, held.decisions, image+":"+tag, out)
 	la.gatherSources(ev, held.inventories)
 }
 
@@ -146,9 +147,9 @@ func (p publish) digests() []string {
 //
 //nolint:gocritic // unnamedResult: the publish, then the absence to report when there is none
 func (la *levelArgs) publishedDigests(
-	reader oci.Reader, image, tag string, out *latch,
+	ctx context.Context, reader oci.Reader, image, tag string, out *latch,
 ) (publish, string) {
-	digest, err := reader.Resolve(context.TODO(), image, tag)
+	digest, err := reader.Resolve(ctx, image, tag)
 	if err != nil {
 		out.logf("level: %s:%s could not be resolved: %v", image, tag, err)
 
@@ -159,7 +160,7 @@ func (la *levelArgs) publishedDigests(
 		return publish{}, fmt.Sprintf("the registry holds nothing under the rolling tag %s:%s", image, tag)
 	}
 
-	manifest, err := reader.Index(context.TODO(), image, digest)
+	manifest, err := reader.Index(ctx, image, digest)
 	if err != nil {
 		out.logf("level: %s@%s could not be read: %v", image, digest, err)
 
@@ -242,7 +243,7 @@ type stored struct {
 // a bundle still has to CARRY an inventory or a decision to count for
 // one, and the declared identity only says whose bundles are read.
 func (la *levelArgs) storeEvidence(
-	forge gh.Forge, pub publish, identity *regexp.Regexp, measurer verify.Measurer, out *latch,
+	ctx context.Context, forge gh.Forge, pub publish, identity *regexp.Regexp, measurer verify.Measurer, out *latch,
 ) stored {
 	held := stored{inventories: map[string][]byte{}, decisions: &vexjoin.Decisions{}}
 	artifacts := map[string]bool{}
@@ -252,7 +253,7 @@ func (la *levelArgs) storeEvidence(
 	}
 
 	for _, d := range pub.digests() {
-		bundles, err := forge.Attestations(context.TODO(), la.owner, la.name, strings.TrimPrefix(d, "sha256:"))
+		bundles, err := forge.Attestations(ctx, la.owner, la.name, strings.TrimPrefix(d, "sha256:"))
 		if err != nil {
 			out.logf("level: attestations of %s unreadable: %v", shortDigest(d), err)
 
@@ -418,6 +419,7 @@ func shortDigest(d string) string {
 // with no provenance verifying under the declared identity yields
 // subjects that did not verify, which the provenance detector refutes.
 func (la *levelArgs) buildOnContinuous(
+	ctx context.Context, e *env,
 	ev *level.Evidence, surface *level.PublishSurface, s population.Surface, forge gh.Forge, out *latch,
 ) {
 	image, tag := *s.Registry, *s.Tag
@@ -430,15 +432,16 @@ func (la *levelArgs) buildOnContinuous(
 		return
 	}
 
-	pub, missing := la.publishedDigests(newOCIReader(), image, tag, out)
+	pub, missing := la.publishedDigests(ctx, e.newOCIReader(), image, tag, out)
 	if missing != "" {
 		surface.Missing = append(surface.Missing, missing)
 
 		return
 	}
 
-	measurer, code := la.measurer(out)
-	if code != exitOK {
+	measurer, err := la.measurer(ctx, e)
+	if err != nil {
+		out.logf("level: %v", err)
 		surface.Missing = append(surface.Missing, noTrustMaterial)
 
 		return
@@ -451,7 +454,7 @@ func (la *levelArgs) buildOnContinuous(
 			continue // a single-manifest tag is its own index and its own artifact
 		}
 
-		bundles, err := forge.Attestations(context.TODO(), la.owner, la.name, strings.TrimPrefix(d, "sha256:"))
+		bundles, err := forge.Attestations(ctx, la.owner, la.name, strings.TrimPrefix(d, "sha256:"))
 		if err != nil {
 			out.logf("level: attestations of %s unreadable: %v", shortDigest(d), err)
 			surface.Missing = append(surface.Missing,
