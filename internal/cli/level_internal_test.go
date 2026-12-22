@@ -817,6 +817,49 @@ func TestLevelSourceWithoutItsHistoryIsUnevaluated(t *testing.T) {
 	}
 }
 
+// TestLevelSourceNamesTheRefItCannotRead: a --ref that is not a branch
+// ref, and one the repository does not have, each leave the chain
+// unmeasured in words that say which.
+func TestLevelSourceNamesTheRefItCannotRead(t *testing.T) {
+	r := gittest.New(t)
+	r.Commit("feat: the first")
+
+	for _, tt := range []struct {
+		name, ref string
+		want      []string
+	}{
+		{
+			name: "a bare branch name", ref: "main",
+			want: []string{
+				`level: main: history unreadable: verify: ref "main" is not a fully qualified branch ref`,
+				`level: the source chain could not be measured: verify: ref "main" is not a fully qualified branch ref`,
+			},
+		},
+		{
+			name: "a branch the repository does not have", ref: "refs/heads/trunk",
+			want: []string{"level: the source chain could not be measured: gitrepo: resolve refs/heads/trunk: "},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			swapLevelSeams(t, &levelForge{}, nil)
+			swapGitRemotes(t, map[string]*gittest.Repo{"acme/widget": r})
+
+			var stdout, stderr bytes.Buffer
+
+			code := Run([]string{"level", "source", "--repo", "acme/widget", "--ref", tt.ref, "--json"}, &stdout, &stderr)
+			if code != exitBlind {
+				t.Errorf("Run = %d, want could-not-judge", code)
+			}
+
+			for _, want := range tt.want {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("the run did not say %q:\n%s", want, stderr.String())
+				}
+			}
+		})
+	}
+}
+
 // TestLevelBuildWithoutTrustMaterial: a run that cannot obtain a trust
 // root proves nothing, and must say so rather than reporting a level.
 func TestLevelBuildWithoutTrustMaterial(t *testing.T) {

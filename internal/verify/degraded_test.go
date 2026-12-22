@@ -1,4 +1,4 @@
-// The walks over degraded evidence: a store that tears mid-run, a
+// The walks over degraded evidence: a history that cannot answer, a
 // note whose signature holds over bytes that are not a statement, a
 // ledger that names something no link occupies. Every row breaks
 // exactly one fact and names the refusal, because each of these read
@@ -16,85 +16,18 @@ import (
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// TestChainDegradedHistory walks the ways the object store itself can
-// fail a chain walk. A history read that returns nothing must never be
-// read as "no chain here".
-func TestChainDegradedHistory(t *testing.T) {
+// TestChainOffTheLine: a history that cannot say what comes before a
+// revision refuses the walk. Read as a root, it would end the chain
+// there.
+func TestChainOffTheLine(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name  string
-		build func(t *testing.T) fakeHistory
-		want  string
-	}{
-		{
-			"the parent read fails",
-			func(t *testing.T) fakeHistory {
-				t.Helper()
-				h := defaultChain(t)
-				h.readErr = map[string]error{"parent": fakeError("ancestry unreadable")}
+	h := defaultChain(t)
+	h.parentErr = fakeError("not on the line")
 
-				return h
-			},
-			"ancestry unreadable",
-		},
-		{
-			"the note listing fails",
-			func(t *testing.T) fakeHistory {
-				t.Helper()
-				h := defaultChain(t)
-				h.readErr = map[string]error{"noted": fakeError("notes ref unreadable")}
-
-				return h
-			},
-			"listing notes",
-		},
-		{
-			"a member's note cannot be read",
-			func(t *testing.T) fakeHistory {
-				t.Helper()
-				h := defaultChain(t)
-				w := chainWorld{t: t}
-				// Off the first-parent walk, so only the ledger's
-				// member census reads it.
-				h.notes[revC9] = w.note(3,
-					w.linkStmt(revC9, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false),
-					w.vsaStmt(revC9, []any{"SLSA_SOURCE_LEVEL_3"}))
-				h.noteErr = map[string]error{revC9: fakeError("blob unreadable")}
-
-				return h
-			},
-			"blob unreadable",
-		},
-		{
-			"the store tears between the coverage walk and the ledger walk",
-			func(t *testing.T) fakeHistory {
-				t.Helper()
-				h := defaultChain(t)
-				// The tip's note is read once by coverage, once by the
-				// member census, and again by the ledger step.
-				reads := 2
-				h.noteErrAfter = map[string]*int{revC2: &reads}
-
-				return h
-			},
-			"io torn re-reading",
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			_, err := runChain(t, tc.build(t))
-			if err == nil {
-				t.Fatalf("Chain accepted a history that could not answer, want %q", tc.want)
-			}
-
-			if !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("Chain = %v, want it to name %q", err, tc.want)
-			}
-		})
+	_, err := runChain(t, h)
+	if err == nil || err.Error() != "verify: parent of "+revC2+": not on the line" {
+		t.Fatalf("Chain = %v, want the parent refusal", err)
 	}
 }
 
@@ -315,27 +248,6 @@ func TestChainLedgerStepRefusals(t *testing.T) {
 	}
 }
 
-// TestChainLedgerPointerUnreadable: the pointer names a revision whose
-// note read fails outright. Distinct from "no note there" — one is a
-// fact about the chain, the other about the store.
-func TestChainLedgerPointerUnreadable(t *testing.T) {
-	t.Parallel()
-
-	h := defaultChain(t)
-	w := chainWorld{t: t}
-
-	h.notes[revC2] = w.note(3,
-		w.linkStmt(revC2, "ledgerPrev", map[string]any{
-			"revision": revC9, "noteSha256": strings.Repeat("0", 64),
-		}, []string{"ORG_SOURCE_GATED"}, false),
-		w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
-	h.noteErr = map[string]error{revC9: fakeError("blob unreadable")}
-
-	if _, err := runChain(t, h); err == nil || !strings.Contains(err.Error(), "blob unreadable") {
-		t.Fatalf("Chain = %v, want the pointer-read refusal", err)
-	}
-}
-
 // TestChainRepositoryRefusal: the walk names its subject in the identity
 // it verifies against, so a repository it cannot expand is refused
 // before any read.
@@ -344,7 +256,7 @@ func TestChainRepositoryRefusal(t *testing.T) {
 
 	h := defaultChain(t)
 
-	_, err := verify.Chain(loadPolicy(t), verify.Repository{Name: "widget"}, "refs/heads/main", h, fakeBV{}, discardLog)
+	_, err := verify.Chain(loadPolicy(t), verify.Repository{Name: "widget"}, h, fakeBV{}, discardLog)
 	if err == nil {
 		t.Fatal("Chain accepted a repository with no owner")
 	}

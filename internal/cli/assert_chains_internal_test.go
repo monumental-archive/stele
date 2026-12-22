@@ -140,6 +140,31 @@ func TestAssertChainsUnactivatedWithoutExceptionFails(t *testing.T) {
 	}
 }
 
+// TestAssertChainsWithoutTheProtectedBranchRefuses: the ledger is
+// founded and the branch the policy protects is not in the repository,
+// so there is no history to walk, and the run says which ref it wanted.
+func TestAssertChainsWithoutTheProtectedBranchRefuses(t *testing.T) {
+	lab, policy, vpolicy, root := chainsWorld(t)
+	swapChainsBV(t)
+
+	lab.Note("refs/notes/commits", lab.Git("rev-parse", "HEAD"), []byte(linkNoteJSON))
+	lab.Git("branch", "-m", "main", "trunk")
+
+	var stdout, stderr bytes.Buffer
+
+	code := Run([]string{
+		"assert", "chains", "--org", "acme", "--policy", policy, "--verify-policy", vpolicy,
+		"--trusted-root", root,
+	}, &stdout, &stderr)
+	if code != exitRefused {
+		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitRefused, stdout.String(), stderr.String())
+	}
+
+	if want := "gitrepo: resolve refs/heads/main: "; !strings.Contains(stdout.String(), want) {
+		t.Errorf("stdout = %q, want it to say %q", stdout.String(), want)
+	}
+}
+
 // TestAssertChainsFoundedButRefusedFails drives the real chainWalker
 // binding: the repository IS founded (a link-shaped note exists), so
 // the walk reaches verify.Chain over the fetched history — and the

@@ -150,7 +150,7 @@ func TestNewSourceVerdictRefusals(t *testing.T) {
 	levelless := defaultChain(t)
 	levelless.notes = map[string][]byte{revC1: cw.note(3,
 		cw.linkStmt(revC1, "ledgerPrev", nil, nil, false), cw.vsaStmt(revC1, []any{}))}
-	levelless.tips = map[string]string{"refs/heads/main": revC1}
+	levelless.start = revC1
 	empty := genesisLink(t, levelless)
 
 	tests := []struct {
@@ -316,7 +316,7 @@ func TestSourceVSARefusals(t *testing.T) {
 	lower := defaultChain(t)
 	lower.notes = map[string][]byte{revC1: cw.note(3,
 		cw.linkStmt(revC1, "ledgerPrev", nil, nil, false), cw.vsaStmt(revC1, []any{"SLSA_SOURCE_LEVEL_2"}))}
-	lower.tips = map[string]string{"refs/heads/main": revC1}
+	lower.start = revC1
 	lowLink := genesisLink(t, lower)
 
 	propertied := restatement(t, stmt, func(m map[string]any) {

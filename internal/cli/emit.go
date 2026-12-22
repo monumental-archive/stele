@@ -82,7 +82,7 @@ var (
 // emitGit curries the network coordinates onto the repository so the
 // engine only ever says fetch and push.
 type emitGit struct {
-	*gitrepo.Repo
+	walkRepo
 
 	remote, token string
 }
@@ -622,14 +622,6 @@ func signLinks(ea *emitArgs, in *emit.ChainInputs, g emit.Git, workDir string, o
 	return nil
 }
 
-// ledgerGit is the append half's view of the repository: the walk's
-// history plus the ledger write, which the emit seam's Git does not
-// carry on its own.
-type ledgerGit interface {
-	emit.Git
-	Noted() ([]string, error)
-}
-
 // runEmitChainAppend is `emit chain-append`: no signer, no workflow
 // identity — the links are judged as a stranger would judge them,
 // then appended and pushed.
@@ -647,14 +639,9 @@ func runEmitChainAppend(ea *emitArgs, out *latch) error {
 		return err
 	}
 
-	lg, ok := g.(ledgerGit)
-	if !ok {
-		return errors.New("emit: this repository cannot list its ledger — the append half cannot verify against it")
-	}
-
 	in := &emit.AppendInputs{Owner: ea.coords.Owner, Repo: ea.coords.Repo, Ref: ea.ref, Links: ea.linkFiles}
 
-	return emit.Append(ea.p, in, lg, ea.bv, out.logf)
+	return emit.Append(ea.p, in, g, ea.bv, out.logf)
 }
 
 // runEmitVSA verifies the release in full and renders the verdict

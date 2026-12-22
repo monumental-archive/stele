@@ -285,8 +285,8 @@ func TestChainExtendsAcrossAnIdentityChange(t *testing.T) {
 
 			assertNamed(t, lines, "emit: source signing identity changed at ", tt.changed)
 
-			verdict, werr := verify.Chain(p, verify.Repository{Owner: "acme", Name: "widget"}, "refs/heads/main",
-				w.g, fakeBV{}, discardLog)
+			verdict, werr := verify.Chain(p, verify.Repository{Owner: "acme", Name: "widget"},
+				w.g.history(t, "refs/heads/main"), fakeBV{}, discardLog)
 			if werr != nil {
 				t.Fatalf("verify.Chain over the extended chain = %v", werr)
 			}
@@ -316,118 +316,5 @@ func assertNamed(t *testing.T, lines []string, prefix, want string) {
 		t.Errorf("log names a change %q, want none", named)
 	case want != "" && (len(named) != 1 || named[0] != prefix+want):
 		t.Errorf("log = %q\nwant exactly one %q", lines, prefix+want)
-	}
-}
-
-// tornGit tears one revision's reads AFTER discovery has read it:
-// the order walk re-reads links discovery already passed, so a store
-// that changes between the two reads must refuse there, by name.
-type tornGit struct {
-	*fakeGit
-
-	rev   string
-	op    string // "note" or "parent"
-	after int    // successful reads of rev before the tear
-	note  []byte // what a torn note read returns; nil with err = absent
-	err   error
-	seen  int
-}
-
-func (g *tornGit) Note(rev string) ([]byte, error) {
-	if g.torn("note", rev) {
-		return g.note, g.err
-	}
-
-	return g.fakeGit.Note(rev)
-}
-
-func (g *tornGit) Parent(rev string) (string, error) {
-	if g.torn("parent", rev) {
-		return "", g.err
-	}
-
-	return g.fakeGit.Parent(rev)
-}
-
-func (g *tornGit) torn(op, rev string) bool {
-	if op != g.op || rev != g.rev {
-		return false
-	}
-
-	g.seen++
-
-	return g.seen > g.after
-}
-
-// TestChainOrderWalkDegraded: every guard in the order walk, reached
-// by a store that answers discovery and then tears.
-func TestChainOrderWalkDegraded(t *testing.T) {
-	t.Parallel()
-
-	brokenPredicate := func(t *testing.T) []byte {
-		t.Helper()
-
-		stmt := linkStatement(t, rev1, map[string]any{"repository": "acme/widget"})
-
-		return handNote(t, stmt, stmt)
-	}
-
-	tests := []struct {
-		name string
-		torn func(t *testing.T, g *fakeGit) *tornGit
-		want string
-	}{
-		{
-			name: "an older link's note cannot be re-read",
-			torn: func(t *testing.T, g *fakeGit) *tornGit {
-				t.Helper()
-
-				return &tornGit{fakeGit: g, rev: rev1, op: "note", after: 1, err: fakeError("object store torn")}
-			},
-			want: "emit: note for " + rev1 + ": object store torn",
-		},
-		{
-			name: "the parent walk cannot be re-read",
-			torn: func(t *testing.T, g *fakeGit) *tornGit {
-				t.Helper()
-
-				return &tornGit{fakeGit: g, rev: rev2, op: "parent", after: 1, err: fakeError("object store torn")}
-			},
-			want: "emit: parent of " + rev2 + ": object store torn",
-		},
-		{
-			name: "the genesis link is gone on the second read",
-			torn: func(t *testing.T, g *fakeGit) *tornGit {
-				t.Helper()
-
-				return &tornGit{fakeGit: g, rev: rev1, op: "note", after: 1}
-			},
-			want: "emit: the walk from " + rev2 + " ended before a genesis link",
-		},
-		{
-			name: "an older link's ledger is unreadable on the second read",
-			torn: func(t *testing.T, g *fakeGit) *tornGit {
-				t.Helper()
-
-				return &tornGit{fakeGit: g, rev: rev1, op: "note", after: 1, note: brokenPredicate(t)}
-			},
-			want: "emit: link at " + rev1 + ": ",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			w := newWorld(t)
-			buildSigned(t, w, []signer{leg(beforeUntil), cur()})
-
-			// until absent: the hand-signed note scripts no log instant,
-			// and the row is about the walk, not the date.
-			_, err := extend(t, w, movedPolicy(t, true, ""), tt.torn(t, w.g), 2)
-			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("Chain = %v\nwant a refusal carrying %q", err, tt.want)
-			}
-		})
 	}
 }

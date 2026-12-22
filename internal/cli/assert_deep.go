@@ -323,7 +323,7 @@ func (s *sessionHistories) History(r verify.Repository) (*sourceHistory, error) 
 		return nil, err
 	}
 
-	h := newSourceHistory(s.vp, r, g, s.bv, func(string, ...any) {})
+	h := newSourceHistory(s.vp, r, walkRepo{Repo: g}, s.bv, func(string, ...any) {})
 	s.bound[r] = h
 
 	return h, nil

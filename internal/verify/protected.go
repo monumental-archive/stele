@@ -20,7 +20,7 @@ import (
 type ProtectedChains struct {
 	p    *policy.Policy
 	repo Repository
-	h    History
+	src  HistorySource
 	bv   BundleVerifier
 	log  Logf
 	// walks is what each branch's walk returned, in the policy's
@@ -35,10 +35,13 @@ type branchWalk struct {
 	refusal error
 }
 
-// NewProtectedChains binds the chains of one repository to the history
-// they are read from. It walks nothing.
-func NewProtectedChains(p *policy.Policy, r Repository, h History, bv BundleVerifier, log Logf) *ProtectedChains {
-	return &ProtectedChains{p: p, repo: r, h: h, bv: bv, log: log}
+// NewProtectedChains binds the chains of one repository to the source
+// their histories are taken from, one per branch. It takes none and
+// walks nothing.
+func NewProtectedChains(
+	p *policy.Policy, r Repository, src HistorySource, bv BundleVerifier, log Logf,
+) *ProtectedChains {
+	return &ProtectedChains{p: p, repo: r, src: src, bv: bv, log: log}
 }
 
 // Link finds the verified chain link on one commit. A link is one note
@@ -80,7 +83,7 @@ func (c *ProtectedChains) walk(i int) branchWalk {
 	if i == len(c.walks) {
 		ref := "refs/heads/" + *c.p.Source.ProtectedBranches[i].Name
 
-		verdict, err := Chain(c.p, c.repo, ref, c.h, c.bv, c.log)
+		verdict, err := c.verify(ref)
 		if err != nil {
 			err = fmt.Errorf("%s: %w", ref, err)
 		}
@@ -89,4 +92,14 @@ func (c *ProtectedChains) walk(i int) branchWalk {
 	}
 
 	return c.walks[i]
+}
+
+// verify takes one branch's history and walks it.
+func (c *ProtectedChains) verify(ref string) (*ChainVerdict, error) {
+	h, err := c.src.HistoryAt(ref)
+	if err != nil {
+		return nil, err
+	}
+
+	return Chain(c.p, c.repo, h, c.bv, c.log)
 }

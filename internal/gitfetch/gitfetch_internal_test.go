@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -108,13 +109,13 @@ func TestFetchedHistoryAnswersAsTheSourceDoes(t *testing.T) {
 	}
 
 	same("Tip", func(r *gitrepo.Repo) (any, error) { return r.Tip("refs/heads/main") })
-	same("Noted", func(r *gitrepo.Repo) (any, error) { return r.Noted() })
+	same("Snapshot", func(r *gitrepo.Repo) (any, error) { return r.Snapshot("refs/heads/main") })
 	same("ChainNotes", func(r *gitrepo.Repo) (any, error) { return r.ChainNotes() })
 	same("TagRefs", func(r *gitrepo.Repo) (any, error) { return r.TagRefs() })
 	same("Revisions", func(r *gitrepo.Repo) (any, error) { return r.Revisions("refs/heads/main", time.Time{}) })
 
 	for _, rev := range []string{w.root, w.source, w.merge, w.tip} {
-		same("Parent "+rev, func(r *gitrepo.Repo) (any, error) { return r.Parent(rev) })
+		same("Parents "+rev, func(r *gitrepo.Repo) (any, error) { return r.Parents(rev) })
 		same("Note "+rev, func(r *gitrepo.Repo) (any, error) { return r.Note(rev) })
 		same("CommitMeta "+rev, func(r *gitrepo.Repo) (any, error) { return r.CommitMeta(rev) })
 		same("IsAncestor "+rev, func(r *gitrepo.Repo) (any, error) { return r.IsAncestor(w.root, rev) })
@@ -163,6 +164,8 @@ func equal(a, b any) bool {
 		y, ok := b.([]string)
 
 		return ok && slices.Equal(x, y)
+	case *gitrepo.Snapshot:
+		return reflect.DeepEqual(a, b)
 	default:
 		return a == b
 	}
@@ -362,7 +365,7 @@ func TestShallowWantFetchesTheTagAlone(t *testing.T) {
 		t.Fatalf("TagCommit = %s, %v", got, err)
 	}
 
-	if _, err := f.Repo.Noted(); err == nil {
+	if _, err := f.Repo.ChainNotes(); err == nil {
 		t.Fatal("a fetch with no ledger read one")
 	}
 

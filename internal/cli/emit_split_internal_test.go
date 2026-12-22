@@ -291,8 +291,13 @@ func (w *splitWorld) walk(t *testing.T, remote string) {
 		t.Fatal(err)
 	}
 
+	h, err := r.Snapshot("refs/heads/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	repo := verify.Repository{Owner: "acme", Name: "widget"}
-	if _, err := verify.Chain(p, repo, "refs/heads/main", r, digestBV{}, func(string, ...any) {}); err != nil {
+	if _, err := verify.Chain(p, repo, h, digestBV{}, func(string, ...any) {}); err != nil {
 		t.Fatalf("verify.Chain over the published ledger = %v", err)
 	}
 }
@@ -642,10 +647,6 @@ func (g *stagingGit) Note(rev string) ([]byte, error) {
 	return g.fakeEmitGit.Note(rev)
 }
 
-// onlyEmitGit hides every method beyond emit.Git — a repository the
-// append half cannot list.
-type onlyEmitGit struct{ emit.Git }
-
 // TestEmitChainSplitRefusals: every guard branch of the CLI's two
 // halves that the real-git tests cannot reach — each asserting its
 // message and its exit code.
@@ -742,19 +743,6 @@ func TestEmitChainSplitRefusals(t *testing.T) {
 				}
 			},
 			want: "is not `Name <email>`",
-		},
-		{
-			name: "the append half's repository cannot list its ledger",
-			g:    onlyEmitGit{&fakeEmitGit{notes: map[string][]byte{}}},
-			args: func(t *testing.T) []string {
-				t.Helper()
-
-				return []string{
-					"emit", "chain-append", "--repo", "acme/widget", "--policy", px.policy, "--trusted-root", px.root,
-					"--git-dir", "x", "--links", t.TempDir(),
-				}
-			},
-			want: "this repository cannot list its ledger",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

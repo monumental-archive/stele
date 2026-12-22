@@ -414,7 +414,7 @@ func (la *levelArgs) gatherSource(ev *level.Evidence, forge gh.Forge, out *latch
 		return
 	}
 
-	hist, herr := la.git.Repo(la.owner, la.name)
+	hist, herr := la.history()
 	if herr != nil {
 		out.logf("level: %s: history unreadable: %v", la.ref, herr)
 	} else {
@@ -438,6 +438,16 @@ func (la *levelArgs) gatherSource(ev *level.Evidence, forge gh.Forge, out *latch
 	la.gatherApprovals(ev, forge, out)
 }
 
+// history fetches the repository the measured branch is in, once the
+// --ref naming that branch is known to be fully qualified.
+func (la *levelArgs) history() (*gitrepo.Repo, error) {
+	if err := verify.QualifiedRef(la.ref); err != nil {
+		return nil, err
+	}
+
+	return la.git.Repo(la.owner, la.name)
+}
+
 // gatherRevisions reads the measured branch's whole first-parent line.
 func (la *levelArgs) gatherRevisions(ev *level.Evidence, hist *gitrepo.Repo, out *latch) {
 	revs, err := hist.Revisions(la.ref, time.Time{})
@@ -453,8 +463,15 @@ func (la *levelArgs) gatherRevisions(ev *level.Evidence, hist *gitrepo.Repo, out
 
 // measureChain measures the branch's source chain from its tip.
 func (la *levelArgs) measureChain(ev *level.Evidence, hist *gitrepo.Repo, measurer verify.Measurer, out *latch) {
+	h, err := hist.Snapshot(la.ref)
+	if err != nil {
+		out.logf("level: the source chain could not be measured: %v", err)
+
+		return
+	}
+
 	measured, err := verify.MeasureChain(
-		verify.Repository{Owner: la.owner, Name: la.name}, la.ref, hist, measurer, out.logf,
+		verify.Repository{Owner: la.owner, Name: la.name}, h, measurer, out.logf,
 	)
 
 	switch {

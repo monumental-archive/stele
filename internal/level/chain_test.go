@@ -22,7 +22,8 @@ package level_test
 
 import (
 	"encoding/base64"
-	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,35 +46,21 @@ const (
 	gatedProp  = "ORG_SOURCE_GATED"
 )
 
-// chainHistory is the object store the walk reads: a ref to its tip,
-// a first-parent line, and a note per revision.
+// chainHistory is the history the walk reads: the revision it starts
+// at, a first-parent line, and a note per revision.
 type chainHistory struct {
-	tips    map[string]string
+	start   string
 	parents map[string]string
 	notes   map[string][]byte
 }
 
-func (h chainHistory) Tip(ref string) (string, error) {
-	tip, ok := h.tips[ref]
-	if !ok {
-		return "", errors.New("no such ref " + ref)
-	}
-
-	return tip, nil
-}
+func (h chainHistory) Start() string { return h.start }
 
 func (h chainHistory) Parent(rev string) (string, error) { return h.parents[rev], nil }
 
-func (h chainHistory) Note(rev string) ([]byte, error) { return h.notes[rev], nil }
+func (h chainHistory) Note(rev string) []byte { return h.notes[rev] }
 
-func (h chainHistory) Noted() ([]string, error) {
-	out := make([]string, 0, len(h.notes))
-	for rev := range h.notes {
-		out = append(out, rev)
-	}
-
-	return out, nil
-}
+func (h chainHistory) Noted() []string { return slices.Collect(maps.Keys(h.notes)) }
 
 // scriptedSigner stands in for the trust boundary. It proves nothing
 // and reports a scripted identity, which is the seam's whole point:
@@ -165,7 +152,7 @@ func measured(t *testing.T, signer string, links ...linkOpts) *verify.Measured {
 	t.Helper()
 
 	h := chainHistory{
-		tips:    map[string]string{sourceRef: links[0].rev},
+		start:   links[0].rev,
 		parents: map[string]string{},
 		notes:   map[string][]byte{},
 	}
@@ -178,7 +165,7 @@ func measured(t *testing.T, signer string, links ...linkOpts) *verify.Measured {
 	}
 
 	got, err := verify.MeasureChain(
-		verify.Repository{Owner: "acme", Name: "widget"}, sourceRef, h,
+		verify.Repository{Owner: "acme", Name: "widget"}, h,
 		scriptedSigner{san: signer}, func(string, ...any) {},
 	)
 	if err != nil {
@@ -368,7 +355,7 @@ func TestSourceLadderFromADegradedChain(t *testing.T) {
 				t.Helper()
 
 				h := chainHistory{
-					tips:    map[string]string{sourceRef: revTip},
+					start:   revTip,
 					parents: map[string]string{revTip: revMiddle, revMiddle: revGenesis},
 					notes: map[string][]byte{
 						revTip: note(&linkOpts{rev: revTip, prev: revGenesis, controls: []string{gatedProp}}),
@@ -378,7 +365,7 @@ func TestSourceLadderFromADegradedChain(t *testing.T) {
 				}
 
 				m, err := verify.MeasureChain(
-					verify.Repository{Owner: "acme", Name: "widget"}, sourceRef, h,
+					verify.Repository{Owner: "acme", Name: "widget"}, h,
 					scriptedSigner{san: linkSigner}, func(string, ...any) {},
 				)
 				if err != nil {

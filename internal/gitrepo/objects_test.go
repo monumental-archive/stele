@@ -282,7 +282,6 @@ func TestObjectsOnlyRepositoryHasNoLedger(t *testing.T) {
 
 	for name, read := range map[string]func() error{
 		"Note":       func() error { _, nerr := r.Note(w.tip); return nerr },
-		"Noted":      func() error { _, nerr := r.Noted(); return nerr },
 		"ChainNotes": func() error { _, nerr := r.ChainNotes(); return nerr },
 	} {
 		if rerr := read(); rerr == nil || !strings.Contains(rerr.Error(), "opened with no notes ref") {

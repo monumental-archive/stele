@@ -41,7 +41,7 @@ func measure(t *testing.T, h fakeHistory, m verify.Measurer) (*verify.Measured, 
 	t.Helper()
 
 	return verify.MeasureChain(
-		verify.Repository{Owner: "acme", Name: "widget"}, "refs/heads/main", h, m, func(string, ...any) {},
+		verify.Repository{Owner: "acme", Name: "widget"}, h, m, func(string, ...any) {},
 	)
 }
 
@@ -81,7 +81,7 @@ func TestMeasureChainRefusals(t *testing.T) {
 		t.Parallel()
 
 		h := fakeHistory{
-			tips:    map[string]string{"refs/heads/main": revC2},
+			start:   revC2,
 			parents: map[string]string{revC2: revC1},
 			notes:   map[string][]byte{},
 		}
@@ -101,23 +101,11 @@ func TestMeasureChainRefusals(t *testing.T) {
 		}
 	})
 
-	t.Run("a malformed ref refuses before any read", func(t *testing.T) {
-		t.Parallel()
-
-		_, err := verify.MeasureChain(
-			verify.Repository{Owner: "acme", Name: "widget"}, "main", defaultChain(t),
-			fakeMeasurer{}, func(string, ...any) {},
-		)
-		if err == nil || !strings.Contains(err.Error(), "fully qualified") {
-			t.Errorf("MeasureChain = %v, want the ref refusal", err)
-		}
-	})
-
 	t.Run("implausible coordinates refuse", func(t *testing.T) {
 		t.Parallel()
 
 		_, err := verify.MeasureChain(
-			verify.Repository{}, "refs/heads/main", defaultChain(t),
+			verify.Repository{}, defaultChain(t),
 			fakeMeasurer{}, func(string, ...any) {},
 		)
 		if err == nil || !strings.Contains(err.Error(), "plausible repository") {
@@ -125,37 +113,11 @@ func TestMeasureChainRefusals(t *testing.T) {
 		}
 	})
 
-	t.Run("an unreadable tip refuses", func(t *testing.T) {
+	t.Run("a parent the history will not serve refuses", func(t *testing.T) {
 		t.Parallel()
 
 		h := defaultChain(t)
-		h.tipErr = errors.New("the ref is gone")
-
-		if _, err := measure(t, h, fakeMeasurer{}); err == nil {
-			t.Error("MeasureChain accepted a branch whose tip could not be resolved")
-		}
-	})
-
-	t.Run("a note the store will not serve refuses", func(t *testing.T) {
-		t.Parallel()
-
-		// A link that exists and cannot be read is not a chain that
-		// ends here: measuring the shorter chain would report a genesis
-		// at the revision the store happened to choke on.
-		h := defaultChain(t)
-		h.noteErr = map[string]error{revC1: errors.New("object store unavailable")}
-
-		_, err := measure(t, h, fakeMeasurer{})
-		if err == nil || !strings.Contains(err.Error(), "object store unavailable") {
-			t.Errorf("MeasureChain = %v, want the store's own failure carried through", err)
-		}
-	})
-
-	t.Run("a parent the store will not serve refuses", func(t *testing.T) {
-		t.Parallel()
-
-		h := defaultChain(t)
-		h.readErr = map[string]error{"parent": errors.New("history unavailable")}
+		h.parentErr = errors.New("history unavailable")
 
 		_, err := measure(t, h, fakeMeasurer{})
 		if err == nil || !strings.Contains(err.Error(), "history unavailable") {
@@ -248,7 +210,7 @@ func TestMeasureChainRefusesMalformedLinks(t *testing.T) {
 
 			cw := chainWorld{t: t}
 			h := fakeHistory{
-				tips:    map[string]string{"refs/heads/main": revC2},
+				start:   revC2,
 				parents: map[string]string{},
 				notes:   map[string][]byte{revC2: tt.note(cw)},
 			}
@@ -280,7 +242,7 @@ func TestMeasureChainRecordsHoles(t *testing.T) {
 
 	// revC2 sits between the two links and carries nothing.
 	h := fakeHistory{
-		tips:    map[string]string{"refs/heads/main": revC3},
+		start:   revC3,
 		parents: map[string]string{revC3: revC2, revC2: revC1},
 		notes:   map[string][]byte{revC3: tip, revC1: genesis},
 	}
@@ -322,7 +284,7 @@ func TestMeasuredChainReachesSourceLevelThree(t *testing.T) {
 		w.vsaStmt(rev, []any{"SLSA_SOURCE_LEVEL_3"}))
 
 	measured, err := measure(t, fakeHistory{
-		tips:    map[string]string{"refs/heads/main": rev},
+		start:   rev,
 		parents: map[string]string{rev: revC1},
 		notes:   map[string][]byte{rev: tip, revC1: genesis},
 	}, fakeMeasurer{})
@@ -380,7 +342,7 @@ func TestMeasuredChainDrivesTheSourceLadder(t *testing.T) {
 			w.vsaStmt(tipRev, []any{"SLSA_SOURCE_LEVEL_3"}))
 
 		got, err := measure(t, fakeHistory{
-			tips:    map[string]string{"refs/heads/main": tipRev},
+			start:   tipRev,
 			parents: parents,
 			notes:   map[string][]byte{tipRev: tip, revC1: genesis},
 		}, fakeMeasurer{})
@@ -504,7 +466,7 @@ func TestControlNamesFromAForeignControlPlane(t *testing.T) {
 		w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
 
 	measured, err := measure(t, fakeHistory{
-		tips:    map[string]string{"refs/heads/main": revC2},
+		start:   revC2,
 		parents: map[string]string{revC2: revC1},
 		notes:   map[string][]byte{revC2: tip, revC1: genesis},
 	}, fakeMeasurer{})

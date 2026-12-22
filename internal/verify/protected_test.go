@@ -1,6 +1,7 @@
 package verify_test
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -22,18 +23,29 @@ func twoBranchPolicy(t *testing.T) *policy.Policy {
 	return p
 }
 
-// tipCounter counts the walks started on each branch: a walk resolves
-// its branch's tip exactly once.
-type tipCounter struct {
+// branches serves one history per branch, all over the same line and
+// notes, and counts what is taken from each: a walk takes its branch's
+// history exactly once.
+type branches struct {
 	fakeHistory
 
-	walks map[string]int
+	tips  map[string]string
+	taken map[string]int
 }
 
-func (h tipCounter) Tip(ref string) (string, error) {
-	h.walks[ref]++
+//nolint:ireturn // the seam under test: verify.HistorySource declares it
+func (b branches) HistoryAt(ref string) (verify.History, error) {
+	b.taken[ref]++
 
-	return h.fakeHistory.Tip(ref)
+	tip, ok := b.tips[ref]
+	if !ok {
+		return nil, fakeError("no such ref " + ref)
+	}
+
+	h := b.fakeHistory
+	h.start = tip
+
+	return h, nil
 }
 
 // TestProtectedChainsLink: the first declared branch whose walk holds
@@ -47,8 +59,8 @@ func TestProtectedChainsLink(t *testing.T) {
 		stableRef = "refs/heads/stable"
 		none      = " carries no verified chain link on a declared protected branch"
 
-		bothRefused = " (walks refused: refs/heads/main: verify: refs/heads/main: no such ref refs/heads/main\n" +
-			"refs/heads/stable: verify: refs/heads/stable: no such ref refs/heads/stable)"
+		bothRefused = " (walks refused: refs/heads/main: no such ref refs/heads/main\n" +
+			"refs/heads/stable: no such ref refs/heads/stable)"
 	)
 
 	// The default chain is c2 → c1; c3 is a commit past it, linked by
@@ -97,11 +109,10 @@ func TestProtectedChainsLink(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			h := tipCounter{fakeHistory: defaultChain(t), walks: map[string]int{}}
-			h.tips = tt.tips
+			src := branches{fakeHistory: defaultChain(t), tips: tt.tips, taken: map[string]int{}}
 
 			chains := verify.NewProtectedChains(twoBranchPolicy(t),
-				verify.Repository{Owner: "acme", Name: "widget"}, h, fakeBV{}, discardLog)
+				verify.Repository{Owner: "acme", Name: "widget"}, src, fakeBV{}, discardLog)
 
 			for i, commit := range tt.lookups {
 				link, err := chains.Link(commit)
@@ -118,9 +129,8 @@ func TestProtectedChainsLink(t *testing.T) {
 				}
 			}
 
-			if len(h.walks) != len(tt.walks) || h.walks[mainRef] != tt.walks[mainRef] ||
-				h.walks[stableRef] != tt.walks[stableRef] {
-				t.Errorf("walks = %v, want %v", h.walks, tt.walks)
+			if !maps.Equal(src.taken, tt.walks) {
+				t.Errorf("histories taken = %v, want %v", src.taken, tt.walks)
 			}
 		})
 	}
@@ -135,7 +145,7 @@ func TestProtectedChainsWithoutASourceSection(t *testing.T) {
 	p.Source = nil
 
 	_, err := verify.NewProtectedChains(p, verify.Repository{Owner: "acme", Name: "widget"},
-		defaultChain(t), fakeBV{}, discardLog).Link(revC1)
+		branches{}, fakeBV{}, discardLog).Link(revC1)
 	if err == nil || !strings.Contains(err.Error(), "the verify policy declares no source section") {
 		t.Fatalf("Link = %v, want the section refusal", err)
 	}

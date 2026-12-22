@@ -73,7 +73,7 @@ func signedChain(t *testing.T, links ...signed) fakeHistory {
 	t.Helper()
 
 	h := fakeHistory{
-		tips:    map[string]string{"refs/heads/main": chainRev(len(links) - 1)},
+		start:   chainRev(len(links) - 1),
 		parents: map[string]string{},
 		notes:   map[string][]byte{},
 	}
@@ -216,7 +216,7 @@ func TestChainSourceIdentityChange(t *testing.T) {
 			logf := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
 
 			verdict, err := verify.Chain(tt.policy(t), verify.Repository{Owner: "acme", Name: "widget"},
-				"refs/heads/main", signedChain(t, tt.links...), fakeBV{}, logf)
+				signedChain(t, tt.links...), fakeBV{}, logf)
 
 			if len(tt.want) > 0 {
 				if err == nil {

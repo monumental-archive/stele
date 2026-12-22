@@ -33,10 +33,28 @@ import (
 )
 
 // sourceGit is what the source verdict reads from the local clone:
-// the chain walk's history and the tag objects.
+// the histories the chain walks read and the tag objects.
 type sourceGit interface {
-	verify.History
+	verify.HistorySource
 	sourceTags
+}
+
+// walkRepo is a repository as the walks take their histories from it:
+// one snapshot per history asked for.
+type walkRepo struct {
+	*gitrepo.Repo
+}
+
+// HistoryAt implements verify.HistorySource.
+//
+//nolint:ireturn // the walks' own seam type is the point
+func (r walkRepo) HistoryAt(ref string) (verify.History, error) {
+	s, err := r.Snapshot(ref)
+	if err != nil {
+		return nil, err
+	}
+
+	return s, nil
 }
 
 // sourceTags is the tag half of that read.
@@ -50,7 +68,12 @@ type sourceTags interface {
 //nolint:gochecknoglobals // test seams, written only by test setup
 var (
 	openSourceGit = func(dir, notesRef string) (sourceGit, error) {
-		return gitrepo.Open(dir, notesRef)
+		r, err := gitrepo.Open(dir, notesRef)
+		if err != nil {
+			return nil, err
+		}
+
+		return walkRepo{Repo: r}, nil
 	}
 
 	// verifyTagSignature proves one tag signature under the trusted
