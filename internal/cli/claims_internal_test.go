@@ -320,14 +320,27 @@ func TestTreeDirConfinesReads(t *testing.T) {
 	write(t, filepath.Join(root, "inside.toml"), "[tasks]\n")
 	write(t, filepath.Join(filepath.Dir(root), "outside.toml"), "[tasks]\n")
 
-	tree := treeDir{root: root, ref: "r"}
+	opened, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if cerr := opened.Close(); cerr != nil {
+			t.Error(cerr)
+		}
+	})
+
+	tree := treeDir{root: opened, ref: "r"}
 
 	if _, ok, err := tree.File("inside.toml"); err != nil || !ok {
 		t.Fatalf("File(inside) = %v, %v", ok, err)
 	}
 
-	if _, _, err := tree.File("../outside.toml"); err == nil {
-		t.Fatal("File(../outside.toml) = nil error, want a refusal")
+	const want = "claims: reading ../outside.toml from the reviewed tree (--canon-root): " +
+		"openat ../outside.toml: path escapes from parent"
+	if _, _, err := tree.File("../outside.toml"); err == nil || err.Error() != want {
+		t.Fatalf("File(../outside.toml) = %v, want %q", err, want)
 	}
 
 	if _, ok, err := tree.File("absent.toml"); err != nil || ok {

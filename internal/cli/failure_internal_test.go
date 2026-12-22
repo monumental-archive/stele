@@ -217,7 +217,7 @@ func TestADeriveThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 			args: []string{
 				"derive", "population", "--policy", popPolicy(t, popRoster), "--org", "acme", "--out", missing,
 			},
-			stderr: "derive population: derive: open " + missing + ": no such file or directory\n",
+			stderr: "derive population: derive: --out: open " + missing + ": no such file or directory\n",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -621,7 +621,7 @@ func interruptedEnrichment(t *testing.T, interrupt context.CancelFunc) interrupt
 	w.env.newForge = func() gh.Forge {
 		interrupt()
 
-		return gh.Snapshot{Dir: w.snap}
+		return snapshotAt(t, w.snap)
 	}
 
 	out := filepath.Join(t.TempDir(), "enrichment.json")
@@ -811,7 +811,7 @@ func TestAnUnreadableDecisionNamesTheTargetThatReadIt(t *testing.T) {
 	policy := blastSnapshot(t).policy
 
 	vex := t.TempDir()
-	if err := os.Symlink(filepath.Join(vex, "gone"), filepath.Join(vex, "acme.openvex.json")); err != nil {
+	if err := os.Symlink("gone", filepath.Join(vex, "acme.openvex.json")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -829,8 +829,8 @@ func TestAnUnreadableDecisionNamesTheTargetThatReadIt(t *testing.T) {
 
 			args := append([]string{"assert", tt.target, "--vex", vex}, tt.args...)
 			code := runIn(t, newTestEnv(t), args, &stdout, &stderr)
-			want := "stele assert " + tt.target + ": vex decisions: open " + vex +
-				"/acme.openvex.json: no such file or directory\n"
+			want := "stele assert " + tt.target + ": vex decisions (--vex): " +
+				"openat acme.openvex.json: no such file or directory\n"
 
 			if code != exitUsage || stderr.String() != want || stdout.Len() != 0 {
 				t.Fatalf("exit = %d, stdout %q, stderr %q, want %d and %q",
@@ -951,7 +951,7 @@ func TestCommandsDoNotShareState(t *testing.T) {
 	t.Run("a forge that holds the approval", func(t *testing.T) {
 		t.Parallel()
 
-		e := servedBy(t, gh.Snapshot{Dir: "testdata/base-images"})
+		e := servedBy(t, snapshotAt(t, "testdata/base-images"))
 
 		for range 20 {
 			if got := runBase(t, e, basePolicy(), args...); got.code != exitOK {

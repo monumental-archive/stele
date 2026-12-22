@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 
@@ -148,9 +147,9 @@ func (s Snapshot) Ruleset(_ context.Context, owner, repo string, id int64) ([]by
 	return s.readRaw(rulesPath(owner, repo, "rulesets", strconv.FormatInt(id, 10)+".json"))
 }
 
-// readRaw replays one recorded rules read.
+// readRaw replays one recorded read.
 func (s Snapshot) readRaw(path string) ([]byte, error) {
-	b, err := os.ReadFile(filepath.Join(s.Dir, path)) //nolint:gosec // the snapshot dir is operator-supplied by design
+	b, err := s.root.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("gh: snapshot %s: %w", path, err)
 	}
@@ -196,7 +195,7 @@ func (c Capture) captureRaw(path string, read func(RulesReader) ([]byte, error))
 //
 //nolint:ireturn // the reader seam is the point
 func (c Capture) rulesLive() RulesReader {
-	rr, ok := c.Live.(RulesReader)
+	rr, ok := c.live.(RulesReader)
 	if !ok {
 		return failingRulesReader{}
 	}

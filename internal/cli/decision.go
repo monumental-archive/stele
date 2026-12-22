@@ -145,11 +145,11 @@ func runEmitDecision(ctx context.Context, e *env, da *decisionArgs, out *latch) 
 		return err
 	}
 
-	if err := os.WriteFile(da.subjectsOut, d.Subjects, ownerRW); err != nil {
+	if err := writeDoc("--subjects-out", da.subjectsOut, ownerRW, verbatim(d.Subjects)); err != nil {
 		return fmt.Errorf("emit: writing the subjects: %w", err)
 	}
 
-	if err := os.WriteFile(da.predicateOut, d.Predicate, ownerRW); err != nil {
+	if err := writeDoc("--predicate-out", da.predicateOut, ownerRW, verbatim(d.Predicate)); err != nil {
 		_ = os.Remove(da.subjectsOut) //nolint:errcheck // best-effort: the run refuses either way
 
 		return fmt.Errorf("emit: writing the predicate: %w", err)

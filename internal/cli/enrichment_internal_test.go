@@ -16,7 +16,6 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/enrichment"
-	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
@@ -70,7 +69,7 @@ func newEnrWorld(t *testing.T) *enrWorld {
 	})
 
 	e := newTestEnv(t)
-	e.reads(gh.Snapshot{Dir: filepath.Join(dir, "snap")})
+	e.reads(snapshotAt(t, filepath.Join(dir, "snap")))
 
 	return &enrWorld{
 		env:    e,

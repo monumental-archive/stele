@@ -264,7 +264,7 @@ func readBuild(class string, registry *release.RegistryClass, path string) ([]ve
 	}
 
 	if registry == nil {
-		return digestManifest(path)
+		return digestManifest("the build's subject manifest", path)
 	}
 
 	digests, err := registry.Digests(path)

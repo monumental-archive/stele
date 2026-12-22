@@ -420,24 +420,15 @@ func joinClassLines(into *legSubjects, flagName string, files classLines) error 
 // digestManifest reads one sha256sum manifest from disk through the
 // ONE reader for the format, shared with every other leg that takes
 // one: two parsers of one format drift into a writer whose output the
-// reader refuses.
-func digestManifest(path string) ([]verify.Subject, error) {
-	raw, err := readInput(path)
+// reader refuses. What says which manifest it is, and the flag that
+// named it.
+func digestManifest(what, path string) ([]verify.Subject, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("reading %s: %w", what, err)
 	}
 
 	return parseManifest(string(raw))
-}
-
-// readInput reads a file a flag named.
-func readInput(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // the path is operator-supplied by design
-	if err != nil {
-		return nil, err //nolint:wrapcheck // the path is in the message; a prefix would say it twice
-	}
-
-	return raw, nil
 }
 
 // runEmitManifest builds, proves, and writes the manifest.

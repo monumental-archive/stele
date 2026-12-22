@@ -98,7 +98,7 @@ func deepWorld(t *testing.T, e *env, rewrite func(files map[string]string)) deep
 
 	e.proves(attestorBV{})
 	e.reverifies(passDeep{})
-	e.reads(gh.Snapshot{Dir: w.snap})
+	e.reads(snapshotAt(t, w.snap))
 
 	return w
 }
@@ -379,7 +379,7 @@ func blindBaseApproval(t *testing.T, respond http.HandlerFunc, says string) {
 	live.Base = srv.URL
 	live.Sleep = func(context.Context, time.Duration) error { return nil }
 
-	e.reads(storeThrottle{Dir: w.snap, store: live, digest: baseHex})
+	e.reads(storeThrottle{Snapshot: snapshotAt(t, w.snap), store: live, digest: baseHex})
 
 	var stdout, stderr bytes.Buffer
 

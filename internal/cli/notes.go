@@ -169,9 +169,9 @@ func splice(path, section, version, tag string, out *latch) error {
 // disagreement is exactly what a gate passing green on a tree whose
 // release leg refuses is made of.
 func spliced(path, section, version, tag string) ([]byte, error) {
-	existing, err := os.ReadFile(path) //nolint:gosec // a path the operator named
+	existing, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 	if err != nil {
-		return nil, fmt.Errorf("derive notes: reading %s: %w", path, err)
+		return nil, fmt.Errorf("derive notes: reading the changelog (--changelog): %w", err)
 	}
 
 	// Refused, not overwritten and not appended twice. A changelog with
@@ -214,8 +214,8 @@ func spliced(path, section, version, tag string) ([]byte, error) {
 
 // writeSpliced places the computed content and says so.
 func writeSpliced(path string, content []byte, version string, out *latch) error {
-	if err := os.WriteFile(path, content, ownerRW); err != nil {
-		return fmt.Errorf("derive notes: writing %s: %w", path, err)
+	if err := writeDoc("--changelog", path, ownerRW, verbatim(content)); err != nil {
+		return fmt.Errorf("derive notes: writing the changelog: %w", err)
 	}
 
 	out.logf("wrote the %s section to %s", version, path)

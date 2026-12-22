@@ -404,7 +404,7 @@ func TestDeriveInventoriesRefusals(t *testing.T) {
 				return inventoriesArgsFor(t, "rust-crate", out,
 					withPlans("rust-crate", []string{filepath.Join(out, "absent.json")})...)
 			},
-			want: "derive inventories: open ",
+			want: "derive inventories: reading a build leg's plan: open ",
 		},
 		{
 			name: "a planned entry naming no closure",
@@ -489,7 +489,7 @@ func TestDeriveInventoriesRefusals(t *testing.T) {
 				return inventoriesArgsFor(t, "rust-crate", filepath.Join(out, "absent"),
 					withPlans("rust-crate", planFiles(t, cratePlan))...)
 			},
-			want: "derive: open ",
+			want: "derive inventories: --out-dir: open ",
 		},
 	}
 

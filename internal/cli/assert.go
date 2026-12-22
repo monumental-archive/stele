@@ -83,7 +83,7 @@ func forgeToken() string {
 // closeSession removes what a walk fetched. A directory that will not
 // go is said, never swallowed: the property is that nothing is left
 // behind.
-func closeSession(s *gitfetch.Session, stderr io.Writer) {
+func closeSession(s io.Closer, stderr io.Writer) {
 	if err := s.Close(); err != nil {
 		_, _ = fmt.Fprintf(stderr, "%v\n", err) //nolint:errcheck // a warning: the run's own verdict stands
 	}
@@ -296,6 +296,9 @@ type assertRun struct {
 	// forge is what a walk reads its repositories through; nil until
 	// readThrough opens it.
 	forge gh.Forge
+	// recording is the directory forge replays or records, for close to
+	// close; nil when the walk is live.
+	recording io.Closer
 }
 
 // newAssertRun starts a target's run over subject.
@@ -371,16 +374,42 @@ func (r *recordFlags) check() error {
 }
 
 // readThrough opens the forge the run reads: live, unless the flags
-// name a recording to replay or to write.
-func (r *assertRun) readThrough(recording *recordFlags) {
-	r.forge = r.e.newForge()
-
+// name a recording to replay or to write. The run closes what it opened
+// with close.
+func (r *assertRun) readThrough(recording *recordFlags) error {
 	switch {
 	case recording.snapshotDir != "":
-		r.forge = gh.Snapshot{Dir: recording.snapshotDir}
+		s, err := openSnapshot(recording.snapshotDir)
+		if err != nil {
+			return err
+		}
+
+		r.forge, r.recording = s, s
 	case recording.captureDir != "":
-		r.forge = gh.Capture{Live: r.forge, Dir: recording.captureDir}
+		c := gh.NewCapture(r.e.newForge(), recording.captureDir)
+		r.forge, r.recording = c, c
+	default:
+		r.forge = r.e.newForge()
 	}
+
+	return nil
+}
+
+// close closes the recording the run read through, if it read one.
+func (r *assertRun) close() {
+	if r.recording != nil {
+		closeSession(r.recording, r.e.stderr)
+	}
+}
+
+// openSnapshot opens the recording --snapshot names.
+func openSnapshot(dir string) (gh.Snapshot, error) {
+	s, err := gh.OpenSnapshot(dir)
+	if err != nil {
+		return gh.Snapshot{}, fmt.Errorf("--snapshot: %w", err)
+	}
+
+	return s, nil
 }
 
 // evidenceArgs is everything the evidence target reads.
@@ -495,7 +524,11 @@ func assertEvidence(ctx context.Context, e *env, args []string) error {
 	}
 
 	run := newAssertRun(e, targetEvidence, in.scope.Subject(), in.jsonOut)
-	run.readThrough(&in.recording)
+	defer run.close()
+
+	if err = run.readThrough(&in.recording); err != nil {
+		return run.refuseToStart(ctx, err)
+	}
 
 	// One run, one root of trust: both halves that verify are handed
 	// the same document, resolved once. Re-resolving per half could
@@ -619,9 +652,9 @@ func assertPlans(ctx context.Context, e *env, args []string) error {
 	files := make([]assert.PlanFile, 0, len(in.planPaths))
 
 	for _, path := range in.planPaths {
-		content, rerr := os.ReadFile(path) //nolint:gosec // the plan paths are operator-supplied by design
+		content, rerr := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 		if rerr != nil {
-			return usageOf(name, rerr)
+			return usageOf(name, fmt.Errorf("reading a build leg's plan: %w", rerr))
 		}
 
 		files = append(files, assert.PlanFile{Name: path, Content: content})
@@ -664,13 +697,14 @@ func openJournal(path, target string) (*report.Journal, error) {
 		return report.NewJournal(), nil
 	}
 
-	content, err := os.ReadFile(path) //nolint:gosec // the debt path is operator-supplied by design
+	content, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 	if errors.Is(err, fs.ErrNotExist) {
 		return report.NewJournal(), nil
 	}
 
 	if err != nil {
-		return nil, usageOf(assertName(target), err)
+		return nil, usageOf(assertName(target),
+			fmt.Errorf("reading the debt file (--debt, or the policy's debtFile): %w", err))
 	}
 
 	debts, err := report.ParseDebt(content, path)
@@ -760,7 +794,7 @@ func assertInventory(ctx context.Context, e *env, args []string) error {
 	files := make([]assert.InventoryFile, 0, flags.NArg())
 
 	for _, path := range flags.Args() {
-		content, err := os.ReadFile(path) //nolint:gosec // the documents are operator-supplied by design
+		content, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 		files = append(files, assert.InventoryFile{Name: path, Content: content, ReadErr: err})
 	}
 
@@ -846,11 +880,10 @@ func assertAdvisories(ctx context.Context, e *env, args []string) error {
 		return usageOf(assertName(targetAdvisories), err)
 	}
 
-	scan, err := os.Open(in.scanPath)
+	scan, err := os.ReadFile(in.scanPath)
 	if err != nil {
-		return usageOf(assertName(targetAdvisories), err)
+		return usageOf(assertName(targetAdvisories), fmt.Errorf("reading the scan (--scan): %w", err))
 	}
-	defer scan.Close() //nolint:errcheck // read-only close
 
 	run := newAssertRun(e, targetAdvisories, in.subject, in.jsonOut)
 
@@ -865,7 +898,7 @@ func assertAdvisories(ctx context.Context, e *env, args []string) error {
 // judge reads the scan through the reader of the scanner that wrote it
 // and judges what it found; an error is a scan that could not be read.
 func (in *advisoriesArgs) judge(
-	scan io.Reader, decisions *vexjoin.Decisions, logf func(string, ...any),
+	scan []byte, decisions *vexjoin.Decisions, logf func(string, ...any),
 ) (*report.Report, error) {
 	if in.scanner == scannerCargoDeny {
 		found, err := cargodeny.Read(scan)
@@ -940,33 +973,56 @@ func emitJudgedSet(path string, rep *report.Report, out *latch) error {
 		return nil
 	}
 
-	return writeDoc("--out", path, func(w io.Writer) error { return jsonx.Encode(w, rep.Judged()) })
-}
-
-// writeDoc places one document at the path flagName was given. A
-// failure is an output error naming the flag: a tool whose job is
-// asserting facts must not report success after failing to write what
-// it found, and must say which of its outputs is missing. Shared by
-// every verb that puts a document beside its report — the shield a
-// README renders, the plan set a derivation leg iterates — so the
-// placement contract is stated once.
-func writeDoc(flagName, path string, encode func(io.Writer) error) error {
-	f, err := os.Create(path) //nolint:gosec // the path is an operator-supplied flag; writing where asked is the feature
-	if err != nil {
-		return asOutput(fmt.Errorf("%s: %w", flagName, err))
-	}
-
-	if err := encode(f); err != nil {
-		_ = f.Close() //nolint:errcheck // the encode error is the one that matters
-
-		return asOutput(fmt.Errorf("%s: %w", flagName, err))
-	}
-
-	if err := f.Close(); err != nil {
-		return asOutput(fmt.Errorf("%s: %w", flagName, err))
+	encode := func(w io.Writer) error { return jsonx.Encode(w, rep.Judged()) }
+	if err := writeDoc("--out", path, sharedRW, encode); err != nil {
+		return asOutput(err)
 	}
 
 	return nil
+}
+
+// sharedRW is the mode of a document the caller hands on to others: the
+// process's umask says who may read it.
+const sharedRW = 0o666
+
+// writeDoc places one document at the path flagName was given, created
+// with mode when it is not there. A failure names the flag: a tool whose
+// job is asserting facts must not report success after failing to write
+// what it found, and must say which of its outputs is missing. Every
+// document a flag names is written here, so the placement contract is
+// stated once; how the command ends over a failure is the caller's to
+// say.
+func writeDoc(flagName, path string, mode fs.FileMode, encode func(io.Writer) error) error {
+	const create = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+
+	f, err := os.OpenFile(path, create, mode) //nolint:gosec // G304: the operator named this file
+	if err != nil {
+		return fmt.Errorf("%s: %w", flagName, err)
+	}
+
+	if err := encodeInto(f, encode); err != nil {
+		return fmt.Errorf("%s: %w", flagName, err)
+	}
+
+	return nil
+}
+
+// encodeInto encodes one document into a file just created and closes
+// it. Both the encode and the close can lose bytes, so they are one
+// error.
+func encodeInto(f *os.File, encode func(io.Writer) error) error {
+	return errors.Join(encode(f), f.Close())
+}
+
+// verbatim is the encoder of a document already rendered.
+func verbatim(content []byte) func(io.Writer) error {
+	return func(w io.Writer) error {
+		if _, err := w.Write(content); err != nil {
+			return fmt.Errorf("write: %w", err)
+		}
+
+		return nil
+	}
 }
 
 // findingLine renders one finding's substance for the human stream.
@@ -1051,7 +1107,11 @@ func assertBlastRadius(ctx context.Context, e *env, args []string) error {
 	}
 
 	run := newAssertRun(e, targetBlastRadius, in.scope.Subject(), in.jsonOut)
-	run.readThrough(&in.recording)
+	defer run.close()
+
+	if err = run.readThrough(&in.recording); err != nil {
+		return run.refuseToStart(ctx, err)
+	}
 
 	pop, err := resolvePopulation(ctx, in.scope, run.forge, pol.Population)
 	if err != nil {
@@ -1076,13 +1136,28 @@ func assertBlastRadius(ctx context.Context, e *env, args []string) error {
 func readVEXDir(dir string) (*vexjoin.Decisions, error) {
 	decisions := &vexjoin.Decisions{}
 
-	entries, err := os.ReadDir(dir)
+	root, err := os.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return decisions, nil
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("vex decisions: %w", err)
+		return nil, fmt.Errorf("vex decisions (--vex): %w", err)
+	}
+
+	if err := errors.Join(parseVEXDir(root, decisions), root.Close()); err != nil {
+		return nil, err
+	}
+
+	return decisions, nil
+}
+
+// parseVEXDir parses every decision in the directory, opened, into
+// decisions.
+func parseVEXDir(root *os.Root, decisions *vexjoin.Decisions) error {
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return fmt.Errorf("vex decisions (--vex): %w", err)
 	}
 
 	for _, e := range entries {
@@ -1090,17 +1165,17 @@ func readVEXDir(dir string) (*vexjoin.Decisions, error) {
 			continue
 		}
 
-		doc, rerr := os.ReadFile(dir + "/" + e.Name()) //nolint:gosec // the vex dir is operator-supplied by design
+		doc, rerr := root.ReadFile(e.Name())
 		if rerr != nil {
-			return nil, fmt.Errorf("vex decisions: %w", rerr)
+			return fmt.Errorf("vex decisions (--vex): %w", rerr)
 		}
 
 		if perr := vexjoin.Parse(decisions, doc, e.Name()); perr != nil {
-			return nil, perr
+			return perr
 		}
 	}
 
-	return decisions, nil
+	return nil
 }
 
 // historyArgs is everything a target that walks fetched history reads:

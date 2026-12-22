@@ -255,7 +255,7 @@ func readPinFiles(scopes []*assert.BaseImageScope, overrides basePins) (map[stri
 			pinPath = override
 		}
 
-		content, perr := os.ReadFile(pinPath) //nolint:gosec // the pin path is operator-supplied by design
+		content, perr := os.ReadFile(pinPath) //nolint:gosec // G304: the operator named this file
 		switch {
 		case errors.Is(perr, fs.ErrNotExist):
 			return nil, fmt.Errorf(
@@ -263,7 +263,7 @@ func readPinFiles(scopes []*assert.BaseImageScope, overrides basePins) (map[stri
 					" — pass --base-pins %s=<path> to supply it from elsewhere", *s.Name, pinPath, *s.Name,
 			)
 		case perr != nil:
-			return nil, perr //nolint:wrapcheck // the refusal names the path already
+			return nil, fmt.Errorf("reading scope %s's pin file (--base-pins, or the policy's pinFile): %w", *s.Name, perr)
 		default:
 			pinFiles[*s.Name] = content
 		}

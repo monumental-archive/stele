@@ -154,7 +154,7 @@ func TestRulesCaptureAndReplay(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	capture := gh.Capture{Live: rulesServer(t), Dir: dir}
+	capture := newCapture(t, rulesServer(t), dir)
 
 	live, err := capture.BranchRules(t.Context(), "acme", "widget", "main")
 	if err != nil {
@@ -169,7 +169,7 @@ func TestRulesCaptureAndReplay(t *testing.T) {
 		t.Fatalf("capture Ruleset = %v", derr)
 	}
 
-	snapshot := gh.Snapshot{Dir: dir}
+	snapshot := openSnapshot(t, dir)
 
 	replayed, err := snapshot.BranchRules(t.Context(), "acme", "widget", "main")
 	if err != nil {
@@ -212,7 +212,7 @@ func TestCaptureOverANonRulesForge(t *testing.T) {
 	// A Forge and nothing more: the embedded interface satisfies Forge
 	// without carrying the rules methods, which is exactly the wiring
 	// mistake this guard exists for.
-	capture := gh.Capture{Live: forgeOnly{}, Dir: t.TempDir()}
+	capture := newCapture(t, forgeOnly{}, t.TempDir())
 
 	for _, tc := range []struct {
 		name string

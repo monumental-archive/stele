@@ -13,8 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/monumental-archive/stele/internal/gh"
 )
 
 const permissionsCLIPolicy = `{
@@ -611,7 +609,7 @@ func TestAssertPermissionsCaptureThrough(t *testing.T) {
 	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 	snap := permissionsSnapshot(t, permissionsCLIGrantingCaller)
 
-	e.reads(gh.Snapshot{Dir: snap})
+	e.reads(snapshotAt(t, snap))
 
 	capture := filepath.Join(t.TempDir(), "capture")
 
@@ -641,7 +639,7 @@ func TestAssertPermissionsLiveForge(t *testing.T) {
 	e := newTestEnv(t)
 	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
-	e.reads(gh.Snapshot{Dir: permissionsSnapshot(t, permissionsCLIGrantingCaller)})
+	e.reads(snapshotAt(t, permissionsSnapshot(t, permissionsCLIGrantingCaller)))
 
 	var stdout, stderr bytes.Buffer
 

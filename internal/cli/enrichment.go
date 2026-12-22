@@ -150,7 +150,14 @@ func emitEnrichmentCmd(ctx context.Context, e *env, args []string) error {
 	}
 
 	owner, repo, _ := strings.Cut(ea.repo, "/")
-	trees := enrichTrees{args: ea, owner: owner, repo: repo, forge: e.newForge(), urls: gh.New("")}
+
+	policyTree, err := os.OpenRoot(ea.policyTree)
+	if err != nil {
+		return usageOf(flags.Name(), fmt.Errorf("the policy tree (--policy-tree): %w", err))
+	}
+	defer closeSession(policyTree, e.stderr)
+
+	trees := enrichTrees{args: ea, policyTree: policyTree, owner: owner, repo: repo, forge: e.newForge(), urls: gh.New("")}
 
 	return e.document(ea.out, func(doc io.Writer, log *latch) error {
 		pred, err := emit.Enrichment(ctx, p.Build.Enrichment, in, trees, log.logf)
@@ -306,6 +313,7 @@ func (ea *enrichmentArgs) bindRows() error {
 // source through the forge, at the attested revision.
 type enrichTrees struct {
 	args        *enrichmentArgs
+	policyTree  *os.Root
 	owner, repo string
 	forge       gh.Forge
 	urls        *gh.Client
@@ -322,13 +330,13 @@ func (t enrichTrees) Read(ctx context.Context, tree, p string) ([]byte, bool, er
 		return content, ok, nil
 	}
 
-	content, err := os.ReadFile(filepath.Join(t.args.policyTree, filepath.FromSlash(p)))
+	content, err := t.policyTree.ReadFile(filepath.FromSlash(p))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
 
 	if err != nil {
-		return nil, false, fmt.Errorf("the policy tree: %w", err)
+		return nil, false, fmt.Errorf("the policy tree (--policy-tree): %w", err)
 	}
 
 	return content, true, nil

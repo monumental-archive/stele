@@ -241,7 +241,7 @@ func TestDeriveSubjectsRefusals(t *testing.T) {
 	}{
 		{
 			"planned legs that cannot be read", "go-binary", "", goDir,
-			"derive subjects: reading the planned legs:",
+			"derive subjects: reading the planned legs (--expected):",
 		},
 		{
 			"planned legs that are not a list", "go-binary", `{"include":[]}`, goDir,
@@ -332,7 +332,8 @@ func TestDeriveSubjectsPlacementFailures(t *testing.T) {
 			t.Errorf("exit %d, want %d", code, exitRefused)
 		}
 
-		if want := "derive subjects: writing " + bad; !strings.Contains(stderr.String(), want) {
+		want := "derive subjects: writing the lines: --subjects-out: open " + bad
+		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("stderr %q lacks %q", stderr.String(), want)
 		}
 	})

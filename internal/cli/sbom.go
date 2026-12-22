@@ -369,9 +369,9 @@ func runDeriveUnion(sa *sbomArgs, doc io.Writer, out *latch) error {
 			continue
 		}
 
-		body, err := os.ReadFile(path) //nolint:gosec // the caller names the documents to aggregate
+		body, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 		if err != nil {
-			return fmt.Errorf("derive sbom: %w", err)
+			return fmt.Errorf("derive sbom: reading a document of the view (--union): %w", err)
 		}
 
 		// A per-artifact document is admitted on the way in, whoever

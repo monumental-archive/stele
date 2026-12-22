@@ -148,8 +148,8 @@ func assertPublished(ctx context.Context, e *env, args []string) error {
 
 	if pa.out != "" && rep.Passed() {
 		judged := func(w io.Writer) error { return writeJudgedLines(w, rep.Judged()) }
-		if err := writeDoc("--out", pa.out, judged); err != nil {
-			return err
+		if err := writeDoc("--out", pa.out, sharedRW, judged); err != nil {
+			return asOutput(err)
 		}
 	}
 
@@ -203,7 +203,7 @@ func (pa *publishedArgs) load() (*assert.Policy, []published.File, []published.I
 	if pa.subjectsPath != "" {
 		text, rerr := os.ReadFile(pa.subjectsPath)
 		if rerr != nil {
-			return nil, nil, nil, fmt.Errorf("reading the subjects: %w", rerr)
+			return nil, nil, nil, fmt.Errorf("reading the subjects (--subjects): %w", rerr)
 		}
 
 		if files, err = published.ParseFiles(string(text)); err != nil {
@@ -214,7 +214,7 @@ func (pa *publishedArgs) load() (*assert.Policy, []published.File, []published.I
 	if pa.imagesPath != "" {
 		text, rerr := os.ReadFile(pa.imagesPath)
 		if rerr != nil {
-			return nil, nil, nil, fmt.Errorf("reading the images: %w", rerr)
+			return nil, nil, nil, fmt.Errorf("reading the images (--images): %w", rerr)
 		}
 
 		if images, err = published.ParseImages(string(text)); err != nil {
@@ -268,8 +268,8 @@ func (pa *publishedArgs) rehearse(files []published.File, images []published.Ima
 			text = append(text, l.String())
 		}
 
-		if err := writeDoc("--out", pa.out, func(w io.Writer) error { return writeLines(w, text) }); err != nil {
-			return err
+		if err := writeDoc("--out", pa.out, sharedRW, func(w io.Writer) error { return writeLines(w, text) }); err != nil {
+			return asOutput(err)
 		}
 	}
 

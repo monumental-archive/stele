@@ -67,7 +67,7 @@ type treeHeadDoc struct {
 // there is ErrNoCheckpoint; a file that is there and does not read is
 // an error naming it — never a reason to start over.
 func ReadCheckpoint(path string) (*Checkpoint, error) {
-	b, err := os.ReadFile(path) //nolint:gosec // the checkpoint path is operator-supplied by design
+	b, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w at %s", ErrNoCheckpoint, path)
 	}
@@ -85,7 +85,7 @@ func ReadCheckpoint(path string) (*Checkpoint, error) {
 }
 
 func decodeCheckpoint(b []byte) (*Checkpoint, error) {
-	d, err := jsonx.DecodeVersioned[checkpointDoc](bytes.NewReader(b), CheckpointSchema)
+	d, err := jsonx.DecodeVersioned[checkpointDoc](b, CheckpointSchema)
 	if err != nil {
 		return nil, err
 	}

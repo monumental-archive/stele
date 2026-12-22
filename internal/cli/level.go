@@ -180,8 +180,8 @@ func levelTrack(ctx context.Context, e *env, track string, args []string) error 
 	if la.shieldPath != "" {
 		// Rendered beside the report from the same seal, so no copy of
 		// the level can drift from another.
-		if err := writeDoc("--shield", la.shieldPath, assessment.Shield().Encode); err != nil {
-			return err
+		if err := writeDoc("--shield", la.shieldPath, sharedRW, assessment.Shield().Encode); err != nil {
+			return asOutput(err)
 		}
 	}
 

@@ -183,12 +183,12 @@ func (b Board) prune(keep []Cell, mine func(repo string) bool) ([]Cell, error) {
 // Three prior states, and only one of them permits an overwrite with
 // grey. An ABSENT shield is a cell nobody has published, so grey may
 // land. A shield saying unmeasured is the same answer as last week.
-// Anything else — a level, or a document this release cannot read —
+// Anything else — a level, or a document that opens and does not read —
 // counts as held: a board file that will not parse is one whose
 // contents are unknown, and overwriting an unknown with "could not
 // see" is the mute direction. It stays, and the caller goes red.
 func (b Board) priorMeasured(c Cell) (bool, error) {
-	f, err := os.Open(b.shieldPath(c))
+	f, err := os.OpenInRoot(b.Dir, c.shieldName())
 
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -197,14 +197,20 @@ func (b Board) priorMeasured(c Cell) (bool, error) {
 		return false, fmt.Errorf("board: reading %s: %w", c, err)
 	}
 
-	defer f.Close() //nolint:errcheck // read-only close
+	return holdsLevel(f), nil
+}
 
-	prior, derr := level.DecodeShield(f)
-	if derr != nil {
-		return true, nil
+// holdsLevel reads an opened shield, closes it, and reports whether it
+// holds a level, which one that does not read is taken to.
+func holdsLevel(f *os.File) bool {
+	raw, err := io.ReadAll(f)
+	if errors.Join(err, f.Close()) != nil {
+		return true
 	}
 
-	return prior.Measured(), nil
+	prior, err := level.DecodeShield(raw)
+
+	return err != nil || prior.Measured()
 }
 
 // write puts both documents down together. They are two renders of
@@ -369,10 +375,16 @@ func (b Board) tidy(mine func(repo string) bool) error {
 	return nil
 }
 
+// reportName and shieldName are where a cell's two documents are inside
+// a board's directory.
+func (c Cell) reportName() string { return filepath.Join(c.Repo, c.Track.Key()+reportSuffix) }
+
+func (c Cell) shieldName() string { return filepath.Join(c.Repo, c.Track.Key()+shieldSuffix) }
+
 func (b Board) reportPath(c Cell) string {
-	return filepath.Join(b.Dir, c.Repo, c.Track.Key()+reportSuffix)
+	return filepath.Join(b.Dir, c.reportName())
 }
 
 func (b Board) shieldPath(c Cell) string {
-	return filepath.Join(b.Dir, c.Repo, c.Track.Key()+shieldSuffix)
+	return filepath.Join(b.Dir, c.shieldName())
 }

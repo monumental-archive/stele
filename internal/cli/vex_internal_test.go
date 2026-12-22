@@ -1045,7 +1045,7 @@ func TestDeriveVEXReleaseViewRefusals(t *testing.T) {
 		{
 			"a view that does not exist",
 			append([]string{"--release-view", filepath.Join(invs, "gone.spdx.json")}, coords...),
-			exitRefused, "--release-view:",
+			exitRefused, "reading its inventory (--release-view): open ",
 		},
 	}
 

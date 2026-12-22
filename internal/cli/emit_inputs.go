@@ -166,7 +166,7 @@ func (v *vsaInputs) loadSigner(ea *emitArgs) error {
 		return err
 	}
 
-	files, err := readWorkflowDir(v.signerWorkflows)
+	files, err := readWorkflowDir("--signer-workflows", v.signerWorkflows)
 	if err != nil {
 		return err
 	}

@@ -32,10 +32,10 @@ var ErrTrailingData = errors.New("jsonx: trailing data after value")
 // the boundary stays whole.
 type Raw = json.RawMessage
 
-// Decode reads exactly one JSON value from r into a fresh T, rejecting
-// unknown fields and trailing data.
-func Decode[T any](r io.Reader) (*T, error) {
-	dec := json.NewDecoder(r)
+// DecodeBytes decodes exactly one JSON value from b into a fresh T,
+// rejecting unknown fields and trailing data.
+func DecodeBytes[T any](b []byte) (*T, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 
 	value := new(T)
@@ -50,19 +50,12 @@ func Decode[T any](r io.Reader) (*T, error) {
 	return value, nil
 }
 
-// DecodeBytes decodes exactly one JSON value from b under the same
-// contract as Decode — the entry point for a Raw sub-document a
-// carrier type deferred (an in-toto predicate, a ledger pointer).
-func DecodeBytes[T any](b []byte) (*T, error) {
-	return Decode[T](bytes.NewReader(b))
-}
-
 // DecodeForeign decodes one JSON value from b tolerating unknown
 // fields — for FOREIGN envelopes only: API responses whose schema
 // somebody else owns and extends (the GitHub attestations endpoint).
 // Evidence formats never come through here; an evidence decoder that
 // shrugged at unknown keys would wave through version skew and
-// forgery signals alike, which is the whole reason Decode refuses
+// forgery signals alike, which is the whole reason DecodeBytes refuses
 // them. Trailing data is still an error: one document means one
 // document.
 func DecodeForeign[T any](b []byte) (*T, error) {
@@ -81,7 +74,7 @@ func DecodeForeign[T any](b []byte) (*T, error) {
 }
 
 // DecodeForeignStream decodes a CONCATENATED stream of JSON values
-// from r, tolerating unknown fields, under DecodeForeign's contract
+// from b, tolerating unknown fields, under DecodeForeign's contract
 // for each value. It is the shape a streaming producer writes when it
 // emits one value per event with no enclosing array — govulncheck
 // -json is the case this exists for.
@@ -92,8 +85,8 @@ func DecodeForeign[T any](b []byte) (*T, error) {
 // stopped, and returning the values read so far would report a
 // partial run as a complete one. The caller gets everything or the
 // failure, never a prefix it cannot tell from the whole.
-func DecodeForeignStream[T any](r io.Reader) ([]T, error) {
-	dec := json.NewDecoder(r)
+func DecodeForeignStream[T any](b []byte) ([]T, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
 
 	var out []T
 
@@ -124,7 +117,7 @@ func DecodeForeignStream[T any](r io.Reader) ([]T, error) {
 const Epoch = 10
 
 // DecodeVersioned decodes one schema-versioned document under the
-// Decode contract, with the version gate structurally first: the
+// DecodeBytes contract, with the version gate structurally first: the
 // declared `schema` field is peeked tolerantly before the strict
 // decode, so an absent or unimplemented schema refuses with a VERSION
 // error even when the rest of the document is unreadable to this
@@ -132,12 +125,7 @@ const Epoch = 10
 // that runs after strict decoding never fires — the unknown-field
 // refusal wins the race and a version skew reports as a field typo.
 // The rule for when `want` moves is docs/versioning.md.
-func DecodeVersioned[T any](r io.Reader, want int) (*T, error) {
-	b, err := io.ReadAll(r)
-	if err != nil {
-		return nil, fmt.Errorf("jsonx: read: %w", err)
-	}
-
+func DecodeVersioned[T any](b []byte, want int) (*T, error) {
 	var peek struct {
 		Schema *int `json:"schema"`
 	}

@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/chain/chaintest"
-	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gittest"
 )
 
@@ -67,7 +66,7 @@ func chainsWorld(t *testing.T, e *env) chainsFiles {
 		}
 	}
 
-	e.reads(gh.Snapshot{Dir: filepath.Join(dir, "snap")})
+	e.reads(snapshotAt(t, filepath.Join(dir, "snap")))
 
 	lab := gittest.New(t)
 	lab.Commit("feat: the lab")
@@ -242,7 +241,7 @@ func TestAssertChainsSectionGates(t *testing.T) {
 	}
 
 	t.Run("a torn listing seals CANNOT_JUDGE", func(t *testing.T) {
-		e.reads(gh.Snapshot{Dir: t.TempDir()})
+		e.reads(snapshotAt(t, t.TempDir()))
 
 		var stdout, stderr bytes.Buffer
 

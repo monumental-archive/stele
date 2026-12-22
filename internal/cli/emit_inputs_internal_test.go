@@ -12,8 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/monumental-archive/stele/internal/gh"
 )
 
 const (
@@ -58,7 +56,7 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 		"snap/acme/torn/releases/v1.2.3/assets.json":            `["app.spdx.json"]`,
 	})
 
-	e.reads(gh.Snapshot{Dir: filepath.Join(dir, "snap")})
+	e.reads(snapshotAt(t, filepath.Join(dir, "snap")))
 
 	return &vsaInputsWorld{
 		env: e, root: px.root, subjects: subjects,
@@ -213,7 +211,7 @@ func TestEmitVSAInputRefusals(t *testing.T) {
 		},
 		{
 			"a workflows directory that cannot be read", v.without("--signer-workflows", "--signer-workflows",
-				filepath.Join(v.tree, "absent")), exitUsage, "reading the workflows: open",
+				filepath.Join(v.tree, "absent")), exitUsage, "reading the workflows (--signer-workflows): open",
 		},
 		{
 			"a tree pinning the signer twice — the #314 refusal", v.without("--signer-workflows",

@@ -8,12 +8,10 @@
 package cli
 
 import (
-	"bytes"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/monumental-archive/stele/internal/inventoryplan"
 	"github.com/monumental-archive/stele/internal/jsonx"
@@ -92,16 +90,13 @@ func runDeriveInventoryPlan(pa *inventoryPlanArgs, doc io.Writer, out *latch) er
 		return fmt.Errorf("derive inventory-plan: %w", err)
 	}
 
-	var rendered bytes.Buffer
-	if err := jsonx.EncodeIndent(&rendered, entries); err != nil {
-		return fmt.Errorf("derive inventory-plan: %w", err)
-	}
+	encode := func(w io.Writer) error { return jsonx.EncodeIndent(w, entries) }
 
 	if pa.out == "" {
 		if out.err == nil {
-			_, out.err = doc.Write(rendered.Bytes())
+			out.err = encode(doc)
 		}
-	} else if err := os.WriteFile(pa.out, rendered.Bytes(), ownerRW); err != nil {
+	} else if err := writeDoc("--out", pa.out, ownerRW, encode); err != nil {
 		return fmt.Errorf("derive inventory-plan: %w", err)
 	}
 

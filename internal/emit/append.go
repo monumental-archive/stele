@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -62,7 +63,17 @@ func WriteLinks(dir string, links []LinkFile) error {
 		return fmt.Errorf("emit: link directory %s: %w", dir, err)
 	}
 
-	entries, err := os.ReadDir(dir)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("emit: link directory %s: %w", dir, err)
+	}
+
+	return errors.Join(writeLinksIn(root, dir, links), root.Close())
+}
+
+// writeLinksIn is WriteLinks inside the directory, opened.
+func writeLinksIn(root *os.Root, dir string, links []LinkFile) error {
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return fmt.Errorf("emit: link directory %s: %w", dir, err)
 	}
@@ -73,9 +84,9 @@ func WriteLinks(dir string, links []LinkFile) error {
 	}
 
 	for i, l := range links {
-		path := filepath.Join(dir, linkName(i+1, l.Rev))
-		if err := os.WriteFile(path, l.Note, linkFileMode); err != nil {
-			return fmt.Errorf("emit: writing link %s: %w", path, err)
+		name := linkName(i+1, l.Rev)
+		if err := root.WriteFile(name, l.Note, linkFileMode); err != nil {
+			return fmt.Errorf("emit: writing link %s: %w", filepath.Join(dir, name), err)
 		}
 	}
 
@@ -87,7 +98,19 @@ func WriteLinks(dir string, links []LinkFile) error {
 // without a gap: a missing file is named as missing here, not
 // discovered later as a predecessor that does not match.
 func ReadLinks(dir string) ([]LinkFile, error) {
-	entries, err := os.ReadDir(dir)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("emit: link directory: %w", err)
+	}
+
+	links, err := readLinksIn(root)
+
+	return links, errors.Join(err, root.Close())
+}
+
+// readLinksIn is ReadLinks inside the directory, opened.
+func readLinksIn(root *os.Root) ([]LinkFile, error) {
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return nil, fmt.Errorf("emit: link directory: %w", err)
 	}
@@ -101,7 +124,7 @@ func ReadLinks(dir string) ([]LinkFile, error) {
 				ent.Name())
 		}
 
-		// os.ReadDir sorts by name, so the zero-padded sequence is
+		// fs.ReadDir sorts by name, so the zero-padded sequence is
 		// the read order; the regexp admits only digits.
 		seq, _ := strconv.Atoi(m[1]) //nolint:errcheck // four digits, matched above
 		if seq != i+1 {
@@ -109,7 +132,7 @@ func ReadLinks(dir string) ([]LinkFile, error) {
 				" missing", ent.Name(), i+1)
 		}
 
-		note, rerr := os.ReadFile(filepath.Join(dir, ent.Name())) //nolint:gosec // G304: the operator's hand-off directory
+		note, rerr := root.ReadFile(ent.Name())
 		if rerr != nil {
 			return nil, fmt.Errorf("emit: link file %s: %w", ent.Name(), rerr)
 		}
