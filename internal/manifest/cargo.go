@@ -233,7 +233,7 @@ func keyParts(it unstable.Iterator) []string {
 // alternative — the bash's — is `taplo get` in one place and version
 // regexes in another.
 //
-//nolint:gocritic // unnamedResult: the value, whether it was declared, and any error
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func CargoPackageField(root, field string) (string, bool, error) {
 	data, err := readIn(root, cargoFile)
 	if errors.Is(err, os.ErrNotExist) {

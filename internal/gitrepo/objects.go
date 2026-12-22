@@ -220,41 +220,41 @@ func (r *Repo) TagCommit(name string) (string, error) {
 }
 
 // ChainNotes reads every note on the notes ref with the revision it
-// annotates, in the order git keeps them. An absent notes ref is an
-// empty chain — an answer, not an error.
+// annotates, in the order git keeps them. found is false when the notes
+// ref does not resolve: an empty ledger — an answer, not an error.
 //
 // The blobs come out of one cat-file batch rather than one process per
 // note: a ledger is hundreds of notes, and the bytes are the same
 // bytes Note reads one at a time.
-func (r *Repo) ChainNotes() ([]ChainNote, error) {
+func (r *Repo) ChainNotes() ([]ChainNote, bool, error) {
 	if r.notesRef == "" {
-		return nil, errNoLedger
+		return nil, false, errNoLedger
 	}
 
 	if _, err := r.git("rev-parse", "--verify", "--quiet", r.notesRef); err != nil {
-		return nil, nil //nolint:nilerr // an absent notes ref is an empty ledger, judged by the engine
+		return nil, false, nil //nolint:nilerr // an absent notes ref is an empty ledger, judged by the engine
 	}
 
 	out, err := r.git("notes", "--ref", r.notesRef, "list")
 	if err != nil {
-		return nil, fmt.Errorf("gitrepo: notes list: %w", err)
+		return nil, false, fmt.Errorf("gitrepo: notes list: %w", err)
 	}
 
 	notes, blobs, err := parseNotesList(out)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	contents, err := r.blobs(blobs)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	for i := range notes {
 		notes[i].Note = contents[i]
 	}
 
-	return notes, nil
+	return notes, true, nil
 }
 
 // parseNotesList reads `notes list`, which prints one

@@ -382,9 +382,9 @@ func TestCloneOfAnUnfoundedChain(t *testing.T) {
 		t.Fatalf("SetNotesRef = %v", serr)
 	}
 
-	notes, nerr := r.ChainNotes()
-	if nerr != nil || notes != nil {
-		t.Fatalf("ChainNotes = %v, %v — want the empty ledger", notes, nerr)
+	notes, found, nerr := r.ChainNotes()
+	if nerr != nil || found || notes != nil {
+		t.Fatalf("ChainNotes = %v, %v, %v — want the empty ledger", notes, found, nerr)
 	}
 
 	// The branch fetch stays strict: a branch the remote does not

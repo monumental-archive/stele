@@ -111,7 +111,14 @@ func TestFetchedHistoryAnswersAsTheSourceDoes(t *testing.T) {
 
 	same("Tip", func(r *gitrepo.Repo) (any, error) { return r.Tip("refs/heads/main") })
 	same("Snapshot", func(r *gitrepo.Repo) (any, error) { return r.Snapshot("refs/heads/main") })
-	same("ChainNotes", func(r *gitrepo.Repo) (any, error) { return r.ChainNotes() })
+	same("ChainNotes", func(r *gitrepo.Repo) (any, error) {
+		notes, found, err := r.ChainNotes()
+		if !found {
+			t.Error("ChainNotes found no ledger")
+		}
+
+		return notes, err
+	})
 	same("TagRefs", func(r *gitrepo.Repo) (any, error) { return r.TagRefs() })
 	same("Revisions", func(r *gitrepo.Repo) (any, error) { return r.Revisions("refs/heads/main", time.Time{}) })
 
@@ -288,8 +295,8 @@ func TestFetchedReadsNeverNetwork(t *testing.T) {
 		t.Fatalf("Revisions = %v", err)
 	}
 
-	if _, err := r.ChainNotes(); err != nil {
-		t.Fatalf("ChainNotes = %v", err)
+	if _, found, err := r.ChainNotes(); err != nil || !found {
+		t.Fatalf("ChainNotes = found %v, %v", found, err)
 	}
 
 	if _, err := r.TagCommit("v1.0.0"); err != nil {
@@ -341,8 +348,8 @@ func TestAbsentRefsAreAnswers(t *testing.T) {
 		Branches: []string{"refs/heads/main", "refs/heads/release"}, NotesRef: notesRef,
 	})
 
-	if notes, err := f.Repo.ChainNotes(); err != nil || notes != nil {
-		t.Fatalf("ChainNotes = %v, %v — an absent ledger is an empty chain", notes, err)
+	if notes, found, err := f.Repo.ChainNotes(); err != nil || found || notes != nil {
+		t.Fatalf("ChainNotes = %v, %v, %v — an absent ledger is an empty chain", notes, found, err)
 	}
 
 	if _, err := f.Repo.Tip("refs/heads/release"); err == nil {
@@ -366,7 +373,7 @@ func TestShallowWantFetchesTheTagAlone(t *testing.T) {
 		t.Fatalf("TagCommit = %s, %v", got, err)
 	}
 
-	if _, err := f.Repo.ChainNotes(); err == nil {
+	if _, _, err := f.Repo.ChainNotes(); err == nil {
 		t.Fatal("a fetch with no ledger read one")
 	}
 

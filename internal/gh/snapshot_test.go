@@ -44,7 +44,7 @@ func (scriptedForge) ReleaseDate(_, _, _ string) (time.Time, error) {
 
 func (scriptedForge) Asset(_, _, _, _ string) ([]byte, error) { return []byte("digest  name\n"), nil }
 
-//nolint:gocritic // unnamedResult: the Forge interface documents the results
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (scriptedForge) FileAt(_, _, path, _ string) ([]byte, bool, error) {
 	if path == "present.yml" {
 		return []byte("jobs: {}\n"), true, nil
@@ -497,7 +497,7 @@ func (failingForge) ReleaseDate(_, _, _ string) (time.Time, error) {
 	return time.Time{}, errForgeDown
 }
 
-//nolint:gocritic // unnamedResult: the Forge interface documents the results
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (failingForge) FileAt(_, _, _, _ string) ([]byte, bool, error) { return nil, false, errForgeDown }
 
 func (failingForge) Attestations(_, _, _ string) ([]jsonx.Raw, error) { return nil, errForgeDown }

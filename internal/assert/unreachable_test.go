@@ -103,6 +103,31 @@ func TestTagsCountsNoUnreachableLink(t *testing.T) {
 	}
 }
 
+// TestTagsReadsAnAbsentLedgerAsAnEmptyOne: a repository with no notes
+// ref founds no chain, and its report still states the count.
+func TestTagsReadsAnAbsentLedgerAsAnEmptyOne(t *testing.T) {
+	t.Parallel()
+
+	f := conformantTags()
+	delete(f.notes, "widget")
+
+	rep := runTags(t, f, &fakeTagVerifier{})
+	doc := encodeReport(t, rep)
+
+	if len(doc.Excused) != 1 {
+		t.Fatalf("excused = %+v, want the one link finding the horizon excuses", doc.Excused)
+	}
+
+	want := "the ledger founds no chain, so no link on target " + linkedRev + " can be witnessed here"
+	if got := doc.Excused[0].Exception.Origin; got != want {
+		t.Fatalf("origin = %q, want %q", got, want)
+	}
+
+	if got := tagFacts(t, rep)["unreachableLinks:widget"]; got != "0" {
+		t.Fatalf("unreachableLinks:widget = %q, want 0", got)
+	}
+}
+
 // TestTagsGitFailingStillCannotJudge: only a commit the fetch does not
 // hold is skipped. git failing — on the presence read, or reading a
 // commit it holds — ends the walk, unchanged: the run could not see,

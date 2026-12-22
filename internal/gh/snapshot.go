@@ -156,7 +156,7 @@ func (s Snapshot) Asset(owner, repo, tag, name string) ([]byte, error) {
 
 // FileAt implements Forge. Absence is recorded as a missing file.
 //
-//nolint:gocritic // unnamedResult: the Forge interface documents the results
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (s Snapshot) FileAt(owner, repo, path, ref string) ([]byte, bool, error) {
 	b, rerr := os.ReadFile(filepath.Join(s.Dir, seg(owner), seg(repo), "files", seg(ref), seg(path))) //nolint:lll // the nolint itself is what passes 120 columns
 	if errors.Is(rerr, fs.ErrNotExist) {
@@ -336,7 +336,7 @@ func (c Capture) Asset(owner, repo, tag, name string) ([]byte, error) {
 // FileAt implements Forge. Only presence is recorded; replay treats a
 // missing file as the recorded absence.
 //
-//nolint:gocritic // unnamedResult: the Forge interface documents the results
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (c Capture) FileAt(owner, repo, path, ref string) ([]byte, bool, error) {
 	out, found, err := c.Live.FileAt(owner, repo, path, ref)
 	if err != nil || !found {

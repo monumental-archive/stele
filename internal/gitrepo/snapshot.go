@@ -33,9 +33,13 @@ func (r *Repo) Snapshot(ref string) (*chain.History, error) {
 		return nil, err
 	}
 
-	ledger, err := r.ChainNotes()
+	ledger, found, err := r.ChainNotes()
 	if err != nil {
 		return nil, err
+	}
+
+	if !found {
+		return chain.NewHistory(start, parents, nil)
 	}
 
 	notes := make([]chain.Noted, 0, len(ledger))

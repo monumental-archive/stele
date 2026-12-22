@@ -37,7 +37,7 @@ type approvalsForge struct {
 	partyErr error
 }
 
-//nolint:gocritic // unnamedResult: the ApprovalsReader contract
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (f *approvalsForge) Approvals(_, _, rev string) (int, bool, error) {
 	if f.partyErr != nil {
 		return 0, false, f.partyErr
