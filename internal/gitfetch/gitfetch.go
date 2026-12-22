@@ -285,22 +285,22 @@ func (f *Fetcher) fill(dir, remote, token string, want Want) (*Fetched, error) {
 			args = append(args, "--depth=1")
 		}
 
-		_, stderr, ferr := f.network(env, remote, append(append(args, "origin"), specs...)...)
+		out, ferr := f.network(env, remote, append(append(args, "origin"), specs...)...)
 		if ferr != nil {
 			return nil, ferr
 		}
 
-		fetched.FilterIgnored = filterIgnoredRE.Match(stderr)
+		fetched.FilterIgnored = filterIgnoredRE.Match(out.stderr)
 	}
 
 	if want.NotesRef != "" && present[want.NotesRef] {
 		spec := "+" + want.NotesRef + ":" + want.NotesRef
-		_, stderr, ferr := f.network(env, remote, "-C", dir, "fetch", "-q", "--no-tags", "--no-filter", "origin", spec)
+		out, ferr := f.network(env, remote, "-C", dir, "fetch", "-q", "--no-tags", "--no-filter", "origin", spec)
 		if ferr != nil {
 			return nil, ferr
 		}
 
-		fetched.FilterIgnored = fetched.FilterIgnored || filterIgnoredRE.Match(stderr)
+		fetched.FilterIgnored = fetched.FilterIgnored || filterIgnoredRE.Match(out.stderr)
 	}
 
 	if want.NotesRef == "" {
@@ -337,12 +337,12 @@ func (f *Fetcher) present(dir, remote string, env []string, want Want) (map[stri
 		return present, nil
 	}
 
-	out, _, err := f.network(env, remote, append([]string{"-C", dir, "ls-remote", "--refs", "origin"}, exact...)...)
+	out, err := f.network(env, remote, append([]string{"-C", dir, "ls-remote", "--refs", "origin"}, exact...)...)
 	if err != nil {
 		return nil, err
 	}
 
-	for line := range strings.Lines(string(out)) {
+	for line := range strings.Lines(string(out.stdout)) {
 		if _, ref, found := strings.Cut(strings.TrimSpace(line), "\t"); found {
 			present[ref] = true
 		}
@@ -391,9 +391,7 @@ func anyTag(present map[string]bool) bool {
 // network runs one command that reaches the remote, on the ladder: a
 // throttle or a failing host is retried, anything else refuses at
 // once. Every refusal names the remote and wraps ErrFetch.
-//
-//nolint:gocritic // unnamedResult: stdout, stderr, error
-func (f *Fetcher) network(env []string, remote string, args ...string) ([]byte, []byte, error) {
+func (f *Fetcher) network(env []string, remote string, args ...string) (output, error) {
 	var lastErr error
 
 	for attempt := 1; attempt <= attempts; attempt++ {
@@ -401,18 +399,18 @@ func (f *Fetcher) network(env []string, remote string, args ...string) ([]byte, 
 			f.sleep(gh.RetryWait(lastErr, time.Duration(attempt-1)*backoff))
 		}
 
-		stdout, stderr, err := f.runEnv(env, args...)
+		out, err := f.runEnv(env, args...)
 		if err == nil {
-			return stdout, stderr, nil
+			return out, nil
 		}
 
-		lastErr = classify(stderr, err)
+		lastErr = classify(out.stderr, err)
 		if !retryable(lastErr) {
-			return nil, nil, fmt.Errorf("gitfetch: %s: %w: %w", remote, ErrFetch, lastErr)
+			return output{}, fmt.Errorf("gitfetch: %s: %w: %w", remote, ErrFetch, lastErr)
 		}
 	}
 
-	return nil, nil, fmt.Errorf("gitfetch: %s: %w: after %d attempts: %w", remote, ErrFetch, attempts, lastErr)
+	return output{}, fmt.Errorf("gitfetch: %s: %w: after %d attempts: %w", remote, ErrFetch, attempts, lastErr)
 }
 
 // errTransient marks a host failing rather than refusing: retried.
@@ -426,7 +424,8 @@ func retryable(err error) bool {
 // status the HTTP standard names a throttle is one, through the same
 // shape every host's throttle takes (stele#383) — git surfaces no rate
 // headers, so they print absent. A server error is the host failing.
-// Anything else is git's own last word, kept for the person reading.
+// Anything else is git's own last word, kept for the person reading; a
+// git that printed nothing is named by the command that failed.
 func classify(stderr []byte, err error) error {
 	what := lastLine(stderr)
 
@@ -445,7 +444,7 @@ func classify(stderr []byte, err error) error {
 	}
 
 	if what == "" {
-		return fmt.Errorf("git: %w", err)
+		return err
 	}
 
 	return fmt.Errorf("git: %s", what)
@@ -469,21 +468,26 @@ func lastLine(stderr []byte) string {
 }
 
 // run is runEnv with no extra environment, for the local commands that
-// prepare the repository. Their arguments carry no credential, so the
-// refusal may name them.
+// prepare the repository.
 func (f *Fetcher) run(args ...string) error {
-	if _, stderr, err := f.runEnv(nil, args...); err != nil {
-		return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, lastLine(stderr))
+	if out, err := f.runEnv(nil, args...); err != nil {
+		return fmt.Errorf("%w: %s", err, lastLine(out.stderr))
 	}
 
 	return nil
 }
 
+// output is what one git command wrote, complete even when the command
+// failed: a refusal is classified by its stderr.
+type output struct {
+	stdout []byte
+	stderr []byte
+}
+
 // runEnv runs one git command under the hermetic environment plus the
-// extras given.
-//
-//nolint:gocritic // unnamedResult: stdout, stderr, error
-func (f *Fetcher) runEnv(extra []string, args ...string) ([]byte, []byte, error) {
+// extras given. Its failure names the command: a credential travels in
+// the environment and never in the arguments, so they may be printed.
+func (f *Fetcher) runEnv(extra []string, args ...string) (output, error) {
 	//nolint:gosec,noctx // the configured git executable, args built from validated refs; no cancellation surface
 	cmd := exec.Command(f.git(), args...)
 	cmd.Env = gitrepo.Env(extra...)
@@ -494,6 +498,9 @@ func (f *Fetcher) runEnv(extra []string, args ...string) ([]byte, []byte, error)
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
+	if err != nil {
+		err = fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
 
-	return stdout.Bytes(), stderr.Bytes(), err
+	return output{stdout: stdout.Bytes(), stderr: stderr.Bytes()}, err
 }
