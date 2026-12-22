@@ -12,10 +12,10 @@
 # leg leaves it only through a line `dropped: <leg> <why>`.
 #
 # band: 2
-# derived: v0.28.3
+# derived: v0.28.4
 # legs: go
 #
-# go measured: 96.7
+# go measured: 96.8
 go 90
 #
 # go-branches: measured off the gate and held by the Monday audit
