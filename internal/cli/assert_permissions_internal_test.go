@@ -601,7 +601,7 @@ func TestAssertPermissionsUnreadableInputs(t *testing.T) {
 }
 
 // TestAssertPermissionsCaptureThrough: the capture wrapper records
-// the walk it replays later. Bound through the forge seam, so the
+// the walk it replays later. The forge is scripted, so the
 // branch is exercised without a network.
 func TestAssertPermissionsCaptureThrough(t *testing.T) {
 	e := newTestEnv(t)
@@ -632,7 +632,7 @@ func TestAssertPermissionsCaptureThrough(t *testing.T) {
 
 // TestAssertPermissionsLiveForge: with neither --snapshot nor
 // --capture the walk reads the forge the binary builds for itself.
-// Bound through the seam, so the branch is exercised without a
+// The forge is scripted, so the branch is exercised without a
 // network.
 func TestAssertPermissionsLiveForge(t *testing.T) {
 	e := newTestEnv(t)

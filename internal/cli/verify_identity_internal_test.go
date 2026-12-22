@@ -57,9 +57,11 @@ type sanBundle struct {
 
 type sanSigner struct{ san string }
 
-func (s sanSigner) Sign([]byte) ([]byte, error) { return jsonx.Marshal(sanBundle{SAN: s.san}) }
+func (s sanSigner) Sign(context.Context, []byte) ([]byte, error) {
+	return jsonx.Marshal(sanBundle{SAN: s.san})
+}
 
-func (sanSigner) Check() error { return nil }
+func (sanSigner) Check(context.Context) error { return nil }
 
 // sanBV verifies exactly the identity a bundle names: the one fact
 // the source-signing rule classifies by.

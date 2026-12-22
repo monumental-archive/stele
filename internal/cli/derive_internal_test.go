@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// stubHistory is the derive verb's history seam. Every read can be made
+// stubHistory is the history a derive mode is handed. Every read can be made
 // to fail independently, because a guard that fires only when git is
 // unhappy is the least exercised code here.
 type stubHistory struct {

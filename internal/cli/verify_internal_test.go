@@ -1,6 +1,5 @@
-// Internal tests for the verify verb's dispatch: the effect seams
-// are swapped for scripted fakes so every guard and exit path is a
-// table row. The real constructors are proven in their own packages
+// Internal tests for the verify verb's dispatch: the environment is
+// scripted, so every guard and exit path is a table row. The real constructors are proven in their own packages
 // and in shadow mode.
 
 package cli
@@ -115,19 +114,6 @@ func (s scriptedStore) Bundles(context.Context, string, string) ([]verify.Stored
 	}
 
 	return []verify.StoredBundle{{URI: "https://store.example/a", Bundle: []byte(`{}`)}}, nil
-}
-
-// swap installs scripted seams for one test and restores them after,
-// for the commands that are not handed an env yet.
-func swap(t *testing.T, bv verify.BundleVerifier, store verify.Store) {
-	t.Helper()
-
-	origBV, origStore := newBundleVerifier, newStore
-
-	newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return bv, nil }
-	newStore = func(bool) verify.Store { return store }
-
-	t.Cleanup(func() { newBundleVerifier, newStore = origBV, origStore })
 }
 
 // paths is one run's file inputs.

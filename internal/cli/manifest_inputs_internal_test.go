@@ -86,7 +86,7 @@ func TestEmitManifestReproducesARecordedRelease(t *testing.T) {
 	}
 
 	var doc bytes.Buffer
-	if err = runEmitManifest(ma, &doc, &latch{w: io.Discard}); err != nil {
+	if err = runEmitManifest(t.Context(), ma, &doc, &latch{w: io.Discard}); err != nil {
 		t.Fatal(err)
 	}
 

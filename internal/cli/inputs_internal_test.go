@@ -20,7 +20,7 @@ import (
 
 // TestVerifyInputRefusals walks every file input of the release modes.
 // The trusted-root row runs with the REAL constructor in place, because
-// that guard is the only one a swapped seam hides.
+// that guard is the only one a scripted verifier hides.
 func TestVerifyInputRefusals(t *testing.T) {
 	px := files(t)
 
@@ -44,7 +44,7 @@ func TestVerifyInputRefusals(t *testing.T) {
 		name    string
 		args    []string
 		want    string
-		theReal bool // run without the swapped trust seam
+		theReal bool // run without the scripted verifier
 	}{
 		{
 			name: "a trusted root that is not one",
@@ -190,13 +190,14 @@ func TestEmitInputRefusals(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			if !tc.theReal {
-				swap(t, scriptedBV{}, scriptedStore{})
+				e = scriptedEnv(t, scriptedBV{}, scriptedStore{})
 			}
 
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(tc.args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, e, tc.args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
 			}
 
@@ -211,8 +212,8 @@ func TestEmitInputRefusals(t *testing.T) {
 // staging directory, so a run that cannot make one must refuse before
 // anything is signed — never sign into a path that does not exist.
 func TestEmitChainUnwritableStaging(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
-	swapEmit(t, &fakeEmitGit{notes: map[string][]byte{}}, nil)
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e.emitsChain(t, &fakeEmitGit{notes: map[string][]byte{}}, nil)
 
 	px, claims := emitFiles(t)
 
@@ -222,7 +223,7 @@ func TestEmitChainUnwritableStaging(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run(chainArgs(px, claims), &stdout, &stderr)
+	code := runIn(t, e, chainArgs(px, claims), &stdout, &stderr)
 	if code != exitRefused || !strings.Contains(stderr.String(), "staging directory") {
 		t.Fatalf("Run = %d, stderr %q — want the staging refusal", code, stderr.String())
 	}
@@ -232,32 +233,32 @@ func TestEmitChainUnwritableStaging(t *testing.T) {
 // emission, a refused one, and the usage refusals.
 func TestEmitStreamGuards(t *testing.T) {
 	t.Run("a passing chain emission", func(t *testing.T) {
-		swap(t, scriptedBV{}, scriptedStore{})
+		e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 		g := &fakeEmitGit{notes: map[string][]byte{}}
-		swapEmit(t, g, nil)
+		e.emitsChain(t, g, nil)
 
 		px, claims := emitFiles(t)
 
 		// A genesis emission appends a note, and a second genesis over
 		// the same history is refused by design — so each attempt gets
 		// a fresh history.
-		sweepWriteFailuresReseeding(t, chainArgs(px, claims), func() {
+		sweepReseeding(t, e, chainArgs(px, claims), func() {
 			g.notes = map[string][]byte{}
 		})
 	})
 
 	t.Run("a refused chain emission", func(t *testing.T) {
-		swap(t, scriptedBV{}, scriptedStore{})
-		swapEmit(t, nil, errors.New("not a repository"))
+		e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+		e.emitsChain(t, nil, errors.New("not a repository"))
 
 		px, claims := emitFiles(t)
-		sweepWriteFailures(t, chainArgs(px, claims))
+		sweepIn(t, e, chainArgs(px, claims))
 	})
 
 	t.Run("a usage refusal", func(t *testing.T) {
-		swap(t, scriptedBV{}, scriptedStore{})
-		sweepWriteFailures(t, []string{"emit", "vsa", "--repo", "solo"})
+		e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+		sweepIn(t, e, []string{"emit", "vsa", "--repo", "solo"})
 	})
 }
 
@@ -348,21 +349,20 @@ func TestNotesRenderRefusals(t *testing.T) {
 // hand-assembled link — so a format change that broke one leg and not
 // the other would fail here rather than in a ledger.
 func TestChainWalkAcceptsWhatTheEmitterWrote(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 	g := &fakeEmitGit{notes: map[string][]byte{}}
-	swapEmit(t, g, nil)
+	e.emitsChain(t, g, nil)
 
 	px, claims := emitFiles(t)
 
 	var emitOut, emitErr bytes.Buffer
 
-	if code := Run(chainArgs(px, claims), &emitOut, &emitErr); code != exitOK {
+	if code := runIn(t, e, chainArgs(px, claims), &emitOut, &emitErr); code != exitOK {
 		t.Fatalf("emitting the genesis link = %d, stderr: %s", code, emitErr.String())
 	}
 
 	// The emitter's own history is the walker's.
-	e := newTestEnv(t)
 	e.walks(g)
 
 	t.Run("chain reports the link count", func(t *testing.T) {
@@ -429,7 +429,7 @@ var errNoSuchRef = errors.New("no such ref in this clone")
 // TestVerifyWalkRefusesAfterOpening separates the two ways a walk
 // fails: the clone that cannot be opened (covered elsewhere) and the
 // clone that opens and then refuses. Both must exit as refusals, and
-// the second is the one a swapped-open seam hides.
+// the second is the one a scripted opener hides.
 func TestVerifyWalkRefusesAfterOpening(t *testing.T) {
 	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 	e.walks(refless{})
@@ -480,14 +480,14 @@ func TestVerifyChainRefusesAnUnqualifiedRef(t *testing.T) {
 // cannot say refuses rather than emitting a verdict nobody can check.
 func TestEmitVSARefusesAnUnnameablePolicy(t *testing.T) {
 	w := newReleaseWorld(t)
-	swap(t, w.bv, w.store)
+	e := scriptedEnv(t, w.bv, w.store)
 
 	px := files(t)
 	subjects, sboms := w.manifests(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"emit", "vsa",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,
@@ -544,5 +544,5 @@ func TestDeriveSBOMStreamGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sweepWriteFailures(t, []string{"derive", "sbom", notABinary})
+	sweepIn(t, newTestEnv(t), []string{"derive", "sbom", notABinary})
 }

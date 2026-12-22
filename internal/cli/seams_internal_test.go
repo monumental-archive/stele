@@ -1,8 +1,7 @@
 // What a command is handed when no test has scripted it.
 //
 // Every verb here reaches the network, the toolchain or the working
-// tree through a constructor that tests replace: a field of env, or a
-// package variable where the command is not handed an env yet. That
+// tree through a constructor that tests replace: a field of env. That
 // makes the tests hermetic and leaves exactly one thing unasserted: the
 // PRODUCTION value. A stub left behind as a default would not fail a
 // single test in this package — every one of them installs its own —
@@ -27,16 +26,16 @@ import (
 	"github.com/monumental-archive/stele/internal/pkgtime"
 )
 
-// TestSeamsDefaultToProduction: each seam, unswapped, is the real
+// TestNewEnvIsProduction: each constructor, unreplaced, is the real
 // thing rather than nil or a stand-in.
-func TestSeamsDefaultToProduction(t *testing.T) {
+func TestNewEnvIsProduction(t *testing.T) {
 	e := newEnv(io.Discard, io.Discard)
 
 	if _, ok := e.newScanner().(osv.Runner); !ok {
 		t.Errorf("newScanner = %T, want the osv-scanner binary", e.newScanner())
 	}
 
-	resolver, ok := newEnv(io.Discard, io.Discard).newPkgTime().(*pkgtime.Client)
+	resolver, ok := e.newPkgTime().(*pkgtime.Client)
 	if !ok {
 		t.Fatal("newPkgTime is not the registry client")
 	}
@@ -48,7 +47,7 @@ func TestSeamsDefaultToProduction(t *testing.T) {
 		t.Errorf("newPkgTime resolves against %q", resolver.GoProxy)
 	}
 
-	if newForge() == nil {
+	if e.newForge() == nil {
 		t.Error("newForge produced no forge client")
 	}
 }

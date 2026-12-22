@@ -307,9 +307,9 @@ type fakeSigner struct {
 	loggedAt string
 }
 
-func (s fakeSigner) Check() error { return nil }
+func (s fakeSigner) Check(context.Context) error { return nil }
 
-func (s fakeSigner) Sign(payload []byte) ([]byte, error) {
+func (s fakeSigner) Sign(_ context.Context, payload []byte) ([]byte, error) {
 	return mustJSON(s.t, fakeBundle{
 		SAN: s.san, Issuer: issuer, Digests: []string{chain.SHA256Hex(payload)}, LoggedAt: s.loggedAt,
 	}), nil
@@ -1214,9 +1214,9 @@ type checkOK struct{}
 
 type failSigner struct{}
 
-func (failSigner) Sign([]byte) ([]byte, error) { return nil, fakeError("no identity") }
+func (failSigner) Sign(context.Context, []byte) ([]byte, error) { return nil, fakeError("no identity") }
 
-func (failSigner) Check() error { return nil }
+func (failSigner) Check(context.Context) error { return nil }
 
 func TestChainDegradedStates(t *testing.T) {
 	t.Parallel()
@@ -1375,7 +1375,7 @@ func (badPushGit) DryRunPushNotes(context.Context, string) error {
 
 type badCheckSigner struct{ fakeSigner }
 
-func (badCheckSigner) Check() error { return fakeError("cosign is not usable") }
+func (badCheckSigner) Check(context.Context) error { return fakeError("cosign is not usable") }
 
 // TestChainPreflight pins the fold of preflight.sh into the engine:
 // every proof refuses by name BEFORE anything signs, the identity

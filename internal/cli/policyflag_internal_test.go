@@ -140,7 +140,8 @@ func TestEveryPolicyModeTakesTheOneFlag(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		if code := Run(append(slices.Clone(mode), flag, "/no/such/policy.json"), &stdout, &stderr); code == exitOK {
+		args := append(slices.Clone(mode), flag, "/no/such/policy.json")
+		if code := runIn(t, newTestEnv(t), args, &stdout, &stderr); code == exitOK {
 			t.Errorf("%s %s = exit 0 over a policy that does not exist", strings.Join(mode, " "), flag)
 		}
 
@@ -169,7 +170,7 @@ func TestEveryPolicyModeTakesTheOneFlag(t *testing.T) {
 // name, the section it needs and the policy does not declare. One row
 // per verb and section; none may panic, pass, or judge without it.
 func TestVerbsRefuseAnUndeclaredSection(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 	dir := t.TempDir()
 	smallest := writePolicy(t, "{"+minimalMembers+"}")
@@ -312,7 +313,7 @@ func TestVerbsRefuseAnUndeclaredSection(t *testing.T) {
 
 			args := append(append(slices.Clone(tt.mode), "--policy", smallest), tt.args...)
 
-			code := runIn(t, newTestEnv(t), args, &stdout, &stderr)
+			code := runIn(t, e, args, &stdout, &stderr)
 			if code == exitOK || !strings.Contains(stderr.String(), tt.want) {
 				t.Fatalf("Run = %d, stdout %q, stderr %q — want a refusal saying %q",
 					code, stdout.String(), stderr.String(), tt.want)

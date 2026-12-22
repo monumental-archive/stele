@@ -68,32 +68,18 @@ type sourceTags interface {
 	ResolveTag(ctx context.Context, ref gitrepo.TagRef) (string, *gitrepo.TagObject, error)
 }
 
-// The source verdict's effect seams, swapped only by tests.
-//
-//nolint:gochecknoglobals // test seams, written only by test setup
-var (
-	openSourceGit = func(dir string) (sourceGit, error) {
-		return openWalkRepo(context.TODO(), dir)
+// verifyTagSignature proves one tag signature under the trusted root:
+// the real gitsign verification.
+func verifyTagSignature(
+	ctx context.Context, rootJSON, payload, sig []byte, id trust.TagIdentity, floor trust.TagFloor,
+) (*trust.TagVerdict, error) {
+	a, err := loadTrustAdapter(rootJSON)
+	if err != nil {
+		return nil, err
 	}
 
-	// verifyTagSignature proves one tag signature under the trusted
-	// root — the real gitsign verification; tests script it.
-	verifyTagSignature = func(
-		rootJSON, payload, sig []byte, id trust.TagIdentity, floor trust.TagFloor,
-	) (*trust.TagVerdict, error) {
-		tr, err := trust.LoadRoot(rootJSON)
-		if err != nil {
-			return nil, fmt.Errorf("trusted root: %w", err)
-		}
-
-		v, err := trust.NewVerifier(tr)
-		if err != nil {
-			return nil, fmt.Errorf("verifier: %w", err)
-		}
-
-		return v.VerifyTag(context.TODO(), payload, sig, id, floor)
-	}
-)
+	return a.v.VerifyTag(ctx, payload, sig, id, floor)
+}
 
 // tagIdentity is the one reading of the tags policy's signer: the
 // declared SAN pattern under the declared issuer. The tag audit's
@@ -142,80 +128,80 @@ func registerEmitSourceVSAFlags(fs *flag.FlagSet, ea *emitArgs) {
 // envelope and the clone it is read against are required. Not owed,
 // nothing is read and the flag is refused: an envelope nobody owes is
 // a caller that misread its policy.
-func (ea *emitArgs) loadSourceVerdict(fail func(error) int) int {
+func (ea *emitArgs) loadSourceVerdict() error {
 	owed, why, err := ea.sourceVerdictOwed()
 	if err != nil {
-		return fail(err)
+		return err
 	}
 
 	if !owed {
 		if ea.sourceVerdictIn != "" {
-			return fail(fmt.Errorf("--source-verdict was given, but this release owes no source verdict: %s", why))
+			return fmt.Errorf("--source-verdict was given, but this release owes no source verdict: %s", why)
 		}
 
-		return exitOK
+		return nil
 	}
 
 	switch {
 	case ea.p.Source == nil:
-		return fail(errors.New("a source verdict is owed but the policy declares no source section"))
+		return errors.New("a source verdict is owed but the policy declares no source section")
 	case ea.gitDir == "":
-		return fail(errors.New("--git-dir is required: the policy owes a source verdict for the tag"))
+		return errors.New("--git-dir is required: the policy owes a source verdict for the tag")
 	case ea.sourceVerdictIn == "":
-		return fail(errors.New("--source-verdict is required: the policy owes a source verdict for the tag, " +
-			"and this verdict holds the published one against the release's commit"))
+		return errors.New("--source-verdict is required: the policy owes a source verdict for the tag, " +
+			"and this verdict holds the published one against the release's commit")
 	}
 
 	env, err := os.ReadFile(ea.sourceVerdictIn)
 	if err != nil {
-		return fail(fmt.Errorf("--source-verdict: %w", err))
+		return fmt.Errorf("--source-verdict: %w", err)
 	}
 
 	ea.sourceEnvelope = env
 	ea.tags = ea.declared.Tags
 
-	return exitOK
+	return nil
 }
 
 // loadSourceVSA reads `emit source-vsa`'s inputs and refuses, by name,
 // a caller asking for a verdict nobody owes.
-func (ea *emitArgs) loadSourceVSA(fail func(error) int) int {
+func (ea *emitArgs) loadSourceVSA() error {
 	switch {
 	case ea.tag == "":
-		return fail(errors.New("--tag is required"))
+		return errors.New("--tag is required")
 	case ea.gitDir == "":
-		return fail(errors.New("--git-dir is required"))
+		return errors.New("--git-dir is required")
 	case ea.out == "":
-		return fail(errors.New("--out is required"))
+		return errors.New("--out is required")
 	case ea.p.Source == nil:
-		return fail(errors.New("the policy declares no source section — a source verdict names its resource"))
+		return errors.New("the policy declares no source section — a source verdict names its resource")
 	}
 
 	if err := ea.pin.load(ea); err != nil {
-		return fail(err)
+		return err
 	}
 
 	switch ap := ea.declared; {
 	case ap.Tags == nil:
-		return fail(errors.New("the policy declares no tags section — a source verdict binds a signed " +
-			"tag, and this policy owes none"))
+		return errors.New("the policy declares no tags section — a source verdict binds a signed " +
+			"tag, and this policy owes none")
 	case ap.Evidence == nil || ap.Evidence.SourceVerdictFromVersion == nil:
-		return fail(errors.New("the policy declares no evidence.sourceVerdictFromVersion — " +
-			"nobody owes a source verdict"))
+		return errors.New("the policy declares no evidence.sourceVerdictFromVersion — " +
+			"nobody owes a source verdict")
 	}
 
 	owed, why, err := ea.sourceVerdictOwed()
 	if err != nil {
-		return fail(err)
+		return err
 	}
 
 	if !owed {
-		return fail(fmt.Errorf("%s@%s owes no source verdict: %s", ea.coords.Slug(), ea.tag, why))
+		return fmt.Errorf("%s@%s owes no source verdict: %s", ea.coords.Slug(), ea.tag, why)
 	}
 
 	ea.tags = ea.declared.Tags
 
-	return exitOK
+	return nil
 }
 
 // sourceVerdictOwed asks the one predicate the evidence walk asks
@@ -245,17 +231,22 @@ func (ea *emitArgs) sourceVerdictOwed() (bool, string, error) {
 // runEmitSourceVSA produces the source verdict for one tag and writes
 // its envelope — the mode reads no release, so it runs before one
 // exists.
-func runEmitSourceVSA(ea *emitArgs, out *latch) error {
+func runEmitSourceVSA(ctx context.Context, e *env, ea *emitArgs, out *latch) error {
 	workDir, err := os.MkdirTemp("", "stele-source-verdict-*")
 	if err != nil {
 		return fmt.Errorf("emit: staging directory: %w", err)
 	}
 	defer os.RemoveAll(workDir) //nolint:errcheck // best-effort cleanup of a temp dir
 
-	when := emitNow().UTC().Truncate(time.Second).Format(time.RFC3339)
+	when := e.clock().UTC().Truncate(time.Second).Format(time.RFC3339)
 
-	env, err := ea.sourceVerdict(when, workDir, out)
+	env, err := ea.sourceVerdict(ctx, e, when, workDir, out)
 	if err != nil {
+		return err
+	}
+
+	// An interrupted run publishes no verdict, whatever it had signed.
+	if err := interrupted(ctx); err != nil {
 		return err
 	}
 
@@ -271,13 +262,15 @@ func runEmitSourceVSA(ea *emitArgs, out *latch) error {
 // sourceVerdict proves the tag, finds the chain link at the tag's own
 // target, renders the verdict, signs it and proves the bundle with a
 // stranger's inputs — returning the envelope to write.
-func (ea *emitArgs) sourceVerdict(when, workDir string, out *latch) ([]byte, error) {
-	g, err := openSourceGit(ea.gitDir)
+func (ea *emitArgs) sourceVerdict(
+	ctx context.Context, e *env, when, workDir string, out *latch,
+) ([]byte, error) {
+	g, err := e.openSourceGit(ctx, ea.gitDir)
 	if err != nil {
 		return nil, fmt.Errorf("emit: source verdict: %w", err)
 	}
 
-	target, tagProof, err := ea.releaseTag(g)
+	target, tagProof, err := ea.releaseTag(ctx, e, g)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +280,7 @@ func (ea *emitArgs) sourceVerdict(when, workDir string, out *latch) ([]byte, err
 	// published envelope (checkPublishedSourceVerdict).
 	chains := verify.NewProtectedChains(ea.p, ea.coords.Repository(), g, ea.bv, out.logf)
 
-	link, err := chains.Link(context.TODO(), target)
+	link, err := chains.Link(ctx, target)
 	if err != nil {
 		return nil, fmt.Errorf("emit: source verdict for %s: %w", ea.coords.Tag, err)
 	}
@@ -302,12 +295,12 @@ func (ea *emitArgs) sourceVerdict(when, workDir string, out *latch) ([]byte, err
 		return nil, err
 	}
 
-	signer := newSigner(workDir)
-	if cerr := signer.Check(); cerr != nil {
+	signer := e.newSigner(workDir)
+	if cerr := signer.Check(ctx); cerr != nil {
 		return nil, fmt.Errorf("emit: source verdict: %w", cerr)
 	}
 
-	bundle, err := signer.Sign(verify.SourceVerdictPAE(stmt))
+	bundle, err := signer.Sign(ctx, verify.SourceVerdictPAE(stmt))
 	if err != nil {
 		return nil, fmt.Errorf("emit: source verdict: signing: %w", err)
 	}
@@ -321,7 +314,7 @@ func (ea *emitArgs) sourceVerdict(when, workDir string, out *latch) ([]byte, err
 	// written: an envelope `verify source-vsa` would refuse is never
 	// emitted.
 	pins := verify.Pins{Signer: ea.signerPin, Machinery: ea.machineryPin}
-	if _, perr := verify.SourceVSA(context.TODO(), ea.p, ea.coords, pins, target, chains, env, ea.bv); perr != nil {
+	if _, perr := verify.SourceVSA(ctx, ea.p, ea.coords, pins, target, chains, env, ea.bv); perr != nil {
 		return nil, fmt.Errorf("emit: the source verdict just signed does not verify as published: %w", perr)
 	}
 
@@ -335,10 +328,10 @@ func (ea *emitArgs) sourceVerdict(when, workDir string, out *latch) ([]byte, err
 // under the tags policy: annotated, minted by the declared tagger,
 // signed, and verified at the floor the policy owes for this tag.
 // Returns the commit the tag points at and the signature's verdict.
-func (ea *emitArgs) releaseTag(g sourceTags) (string, *trust.TagVerdict, error) {
+func (ea *emitArgs) releaseTag(ctx context.Context, e *env, g sourceTags) (string, *trust.TagVerdict, error) {
 	tag := ea.coords.Tag
 
-	target, obj, err := findTag(context.TODO(), g, tag)
+	target, obj, err := findTag(ctx, g, tag)
 	if err != nil {
 		return "", nil, fmt.Errorf("emit: %w", err)
 	}
@@ -360,7 +353,7 @@ func (ea *emitArgs) releaseTag(g sourceTags) (string, *trust.TagVerdict, error) 
 
 	floor := trust.TagFloor(ea.tags.ProofFloor.FloorFor(ea.coords.Repo, tag))
 
-	proof, err := verifyTagSignature(ea.rootJSON, obj.Payload, obj.Signature, id, floor)
+	proof, err := e.verifyTagSignature(ctx, ea.rootJSON, obj.Payload, obj.Signature, id, floor)
 	if err != nil {
 		return "", nil, fmt.Errorf("emit: source verdict: tag %s signature refused (floor %s): %w", tag, floor, err)
 	}
@@ -429,12 +422,14 @@ func readSourceVerdict(
 // checkPublishedSourceVerdict reads the source verdict the release
 // published through the one read `verify source-vsa` runs, and refuses
 // unless the commit it binds is the one the release was built from.
-func (ea *emitArgs) checkPublishedSourceVerdict(release string, out *latch) error {
+func (ea *emitArgs) checkPublishedSourceVerdict(
+	ctx context.Context, e *env, release string, out *latch,
+) error {
 	if ea.tags == nil {
 		return nil
 	}
 
-	g, err := openSourceGit(ea.gitDir)
+	g, err := e.openSourceGit(ctx, ea.gitDir)
 	if err != nil {
 		return fmt.Errorf("emit: published source verdict: %w", err)
 	}
@@ -443,7 +438,7 @@ func (ea *emitArgs) checkPublishedSourceVerdict(release string, out *latch) erro
 
 	history := newSourceHistory(ea.p, ea.coords.Repository(), g, ea.bv, out.logf)
 
-	sv, err := readSourceVerdict(context.TODO(), ea.p, ea.coords, pins, history, ea.sourceEnvelope, ea.bv)
+	sv, err := readSourceVerdict(ctx, ea.p, ea.coords, pins, history, ea.sourceEnvelope, ea.bv)
 	if err != nil {
 		return fmt.Errorf("emit: the published source verdict does not verify: %w", err)
 	}

@@ -273,7 +273,7 @@ func noOrgListing() *levelForge {
 
 // TestLevelBoardPerRepoNeedsNoOrgListing (stele#252) is the whole
 // first half: a repository publishes its own cells with a credential
-// over itself. The listing seam refuses throughout — so if this mode
+// over itself. The listing refuses throughout — so if this mode
 // enumerated anything at all, the run would end blind instead of
 // publishing.
 func TestLevelBoardPerRepoNeedsNoOrgListing(t *testing.T) {

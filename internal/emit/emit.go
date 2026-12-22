@@ -63,10 +63,10 @@ type GitLedger interface {
 // production implementation execs cosign under the workflow's OIDC
 // identity; the engine never holds key material or a certificate.
 type Signer interface {
-	Sign(payload []byte) ([]byte, error)
+	Sign(ctx context.Context, payload []byte) ([]byte, error)
 	// Check proves the signing tool is present and executable before
 	// the run makes any irreversible mark.
-	Check() error
+	Check(ctx context.Context) error
 }
 
 // BlobVerifier is the self-check boundary: every bundle this engine

@@ -25,6 +25,7 @@ const (
 // inputs read: the policy in its tree, a workflows directory pinning
 // the signer, and the release's assets in a forge snapshot.
 type vsaInputsWorld struct {
+	env                        *env
 	root, subjects             string
 	tree, policy, workflows    string
 	twoPins, roleTree, outside string
@@ -34,7 +35,7 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 	t.Helper()
 
 	w := newReleaseWorld(t)
-	swap(t, w.bv, w.store)
+	e := scriptedEnv(t, w.bv, w.store)
 
 	px := files(t)
 	subjects, _ := w.manifests(t)
@@ -57,10 +58,10 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 		"snap/acme/torn/releases/v1.2.3/assets.json":            `["app.spdx.json"]`,
 	})
 
-	swapForge(t, gh.Snapshot{Dir: filepath.Join(dir, "snap")})
+	e.reads(gh.Snapshot{Dir: filepath.Join(dir, "snap")})
 
 	return &vsaInputsWorld{
-		root: px.root, subjects: subjects,
+		env: e, root: px.root, subjects: subjects,
 		tree:      filepath.Join(dir, "canon"),
 		policy:    filepath.Join(dir, "canon", "slsa", "policy.json"),
 		workflows: filepath.Join(dir, "workflows"),
@@ -96,20 +97,11 @@ func (v *vsaInputsWorld) without(flag string, extra ...string) []string {
 	return append(args, extra...)
 }
 
-func swapResolveCommit(t *testing.T, sha string, ok bool, err error) {
-	t.Helper()
-
-	orig := resolveCommit
-	resolveCommit = func(_, _, _ string) (string, bool, error) { return sha, ok, err }
-
-	t.Cleanup(func() { resolveCommit = orig })
-}
-
 func TestEmitVSAResolvedInputs(t *testing.T) {
 	v := newVSAInputsWorld(t)
 
 	var stdout, stderr bytes.Buffer
-	if code := Run(v.args(), &stdout, &stderr); code != exitOK {
+	if code := runIn(t, v.env, v.args(), &stdout, &stderr); code != exitOK {
 		t.Fatalf("exit %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
@@ -152,12 +144,12 @@ func TestEmitVSAResolvesAPolicyTag(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			swapResolveCommit(t, tt.sha, tt.ok, tt.err)
+			v.env.resolves(tt.sha, tt.ok, tt.err)
 
 			args := v.without("--policy-ref", "--policy-ref", "v1.68.8")
 
 			var stdout, stderr bytes.Buffer
-			if code := Run(args, &stdout, &stderr); code != tt.code {
+			if code := runIn(t, v.env, args, &stdout, &stderr); code != tt.code {
 				t.Fatalf("exit %d, want %d\nstderr: %s", code, tt.code, stderr.String())
 			}
 
@@ -257,7 +249,7 @@ func TestEmitVSAInputRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			code := Run(tt.args, &stdout, &stderr)
+			code := runIn(t, v.env, tt.args, &stdout, &stderr)
 			if code != tt.code {
 				t.Fatalf("exit %d, want %d\nstdout: %s\nstderr: %s", code, tt.code, stdout.String(), stderr.String())
 			}
@@ -277,7 +269,7 @@ func TestEmitVSAEmptyPlanIsNoPlan(t *testing.T) {
 	for _, plan := range []string{`[]`, `[""]`} {
 		var stdout, stderr bytes.Buffer
 
-		code := Run(v.without("--inventory-plan", "--inventory-plan", plan), &stdout, &stderr)
+		code := runIn(t, v.env, v.without("--inventory-plan", "--inventory-plan", plan), &stdout, &stderr)
 		if code != exitOK {
 			t.Fatalf("plan %s: exit %d\nstderr: %s", plan, code, stderr.String())
 		}

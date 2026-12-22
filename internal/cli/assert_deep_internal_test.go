@@ -33,7 +33,7 @@ func (noPins) TagCommit(_ context.Context, _, _, _ string) (string, error) {
 }
 
 // TestLoadFullDepthHappyPath proves the wiring assembles over the
-// policy's trust identities — the crypto seam is swapped, the policy is
+// policy's trust identities — the verifier is scripted, the policy is
 // real.
 func TestLoadFullDepthHappyPath(t *testing.T) {
 	t.Parallel()
@@ -180,7 +180,7 @@ func narrowDeepSnapshot(t *testing.T, e *env) []string {
 }
 
 // TestAssertEvidenceFullDepth drives the whole CLI at --depth full
-// over a replayed forge, with the engine seam scripted to pass — the flag
+// over a replayed forge, with the engine scripted to pass — the flag
 // path, the trust-authority load and the walk's deep branch in one
 // stroke.
 func TestAssertEvidenceFullDepth(t *testing.T) {
@@ -353,7 +353,7 @@ func blindBaseApproval(t *testing.T, respond http.HandlerFunc, says string) {
 		files["policy.json"] = scoped
 	})
 
-	// The forge replays through the seam, so the one store read can be
+	// The forge replays, so the one store read can be
 	// routed live.
 	pins := filepath.Join(t.TempDir(), "base-images.toml")
 	if err := os.WriteFile(pins, []byte("images = [\n  \""+ref+"\",\n]\n"), 0o600); err != nil {

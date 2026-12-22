@@ -293,13 +293,13 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 	}
 
 	t.Run("to a named file", func(t *testing.T) {
-		swap(t, w.bv, w.store)
+		e := scriptedEnv(t, w.bv, w.store)
 
 		out := filepath.Join(t.TempDir(), "vsa.json")
 
 		var stdout, stderr bytes.Buffer
 
-		if code := Run(args("--out", out), &stdout, &stderr); code != exitOK {
+		if code := runIn(t, e, args("--out", out), &stdout, &stderr); code != exitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
@@ -322,11 +322,11 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 	})
 
 	t.Run("to the stream when unnamed", func(t *testing.T) {
-		swap(t, w.bv, w.store)
+		e := scriptedEnv(t, w.bv, w.store)
 
 		var stdout, stderr bytes.Buffer
 
-		if code := Run(args(), &stdout, &stderr); code != exitOK {
+		if code := runIn(t, e, args(), &stdout, &stderr); code != exitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
@@ -340,13 +340,13 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 	})
 
 	t.Run("an unwritable --out refuses", func(t *testing.T) {
-		swap(t, w.bv, w.store)
+		e := scriptedEnv(t, w.bv, w.store)
 
 		var stdout, stderr bytes.Buffer
 
 		out := filepath.Join(t.TempDir(), "absent", "vsa.json")
 
-		code := Run(args("--out", out), &stdout, &stderr)
+		code := runIn(t, e, args("--out", out), &stdout, &stderr)
 		if code != exitRefused || !strings.Contains(stderr.String(), "writing the predicate") {
 			t.Fatalf("Run = %d, stderr %q — want the write refusal", code, stderr.String())
 		}
@@ -478,7 +478,7 @@ func TestVerifyReleasePlanRefusals(t *testing.T) {
 // loader, no second spelling of what the denominator is.
 func TestEmitVSAWithAPlan(t *testing.T) {
 	w := newReleaseWorld(t)
-	swap(t, w.bv, w.store)
+	e := scriptedEnv(t, w.bv, w.store)
 
 	px := files(t)
 	subjects, _ := w.manifests(t)
@@ -490,7 +490,7 @@ func TestEmitVSAWithAPlan(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"emit", "vsa",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,

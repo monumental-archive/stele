@@ -15,9 +15,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/report"
+	"github.com/monumental-archive/stele/internal/standin"
+	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -157,7 +161,8 @@ func TestAnInterruptedVerifySealsNoVerdict(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	e := newEnv(&stdout, &stderr)
+	e := newTestEnv(t)
+	e.stdout, e.stderr = &stdout, &stderr
 	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return scriptedBV{}, nil }
 	e.newStore = func(bool) verify.Store { return interruptingStore{interrupt: cancel} }
 
@@ -321,78 +326,339 @@ func TestAnInterruptedDeriveWritesNoDocument(t *testing.T) {
 	}
 }
 
-// TestACommandOfTheOldForm: it answers with its own exit code, and an
-// interrupt ends the wait for one that does not.
-func TestACommandOfTheOldForm(t *testing.T) {
-	t.Parallel()
+// TestAnEmitThatCannotWriteItsOutputSaysWhy: over each way an emit mode
+// writes, lines and documents alike.
+func TestAnEmitThatCannotWriteItsOutputSaysWhy(t *testing.T) {
+	px, claims := emitFiles(t)
 
-	t.Run("it finishes", func(t *testing.T) {
-		t.Parallel()
+	chained := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	chained.emitsChain(t, &fakeEmitGit{notes: map[string][]byte{}}, nil)
 
-		c := &call{args: []string{"a"}, oldRun: func(args []string, stdout, _ io.Writer) int {
-			if _, err := io.WriteString(stdout, args[0]); err != nil {
-				return exitIO
+	enriched := newEnrWorld(t)
+
+	for _, tt := range []struct {
+		name   string
+		e      *env
+		args   []string
+		stderr string
+	}{
+		{"a chain", chained, chainArgs(px, claims), "sink closed\n"},
+		{"a decision", decisionEnv(t), newDecisionRun(t).args(), "sink closed\n"},
+		{
+			"a manifest", newTestEnv(t),
+			append([]string{verbEmit}, theRelease(t).args("go-binary", "--leg-lines", goBinaryLines(t))...),
+			"jsonx: encode: sink closed\n",
+		},
+		{
+			"an enrichment", enriched.env, enriched.args(),
+			"emit: enrichment: mise/mise.lock from the policy tree\n" +
+				"emit: enrichment: Cargo.lock from the source tree\n" +
+				"emit: enrichment: package-lock.json: the source tree carries no package-lock.json — not claimed\n" +
+				"emit: enrichment: 5 resolved dependencies\njsonx: encode: sink closed\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+
+			code := runIn(t, tt.e, tt.args, failWriterI{}, &stderr)
+			if code != exitIO || stderr.String() != tt.stderr {
+				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), exitIO, tt.stderr)
 			}
-
-			return exitRefused
-		}}
-
-		var stdout, stderr bytes.Buffer
-
-		if code := c.runOld(t.Context(), newEnv(&stdout, &stderr)); code != exitRefused || stdout.String() != "a" {
-			t.Fatalf("runOld = %d, stdout %q", code, stdout.String())
-		}
-	})
-
-	t.Run("it finishes, told its name", func(t *testing.T) {
-		t.Parallel()
-
-		c := &call{name: "ox", args: []string{"a"}, oldNamed: func(name string, args []string, stdout, _ io.Writer) int {
-			if _, err := io.WriteString(stdout, name+" "+args[0]); err != nil {
-				return exitIO
-			}
-
-			return exitRefused
-		}}
-
-		var stdout, stderr bytes.Buffer
-
-		if code := c.runOld(t.Context(), newEnv(&stdout, &stderr)); code != exitRefused || stdout.String() != "ox a" {
-			t.Fatalf("runOld = %d, stdout %q", code, stdout.String())
-		}
-	})
-
-	t.Run("it is interrupted", func(t *testing.T) {
-		t.Parallel()
-
-		ctx, cancel := context.WithCancel(t.Context())
-		release := make(chan struct{})
-
-		defer close(release)
-
-		c := &call{oldRun: func([]string, io.Writer, io.Writer) int {
-			cancel()
-			<-release
-
-			return exitOK
-		}}
-
-		var stderr bytes.Buffer
-
-		if code := c.runOld(ctx, newEnv(io.Discard, &stderr)); code != exitBlind ||
-			stderr.String() != "stele: interrupted before the run could finish\n" {
-			t.Fatalf("runOld = %d, stderr %q", code, stderr.String())
-		}
-	})
+		})
+	}
 }
 
-// flagCommands is every command that parses flags, of the verbs handed
-// an env: the verb and the name under it, or the verb alone where it
-// takes flags itself.
+// interruptingSigner signs, and the run is interrupted once it has.
+type interruptingSigner struct {
+	emit.Signer
+
+	interrupt context.CancelFunc
+	signed    *int
+}
+
+func (s interruptingSigner) Sign(ctx context.Context, payload []byte) ([]byte, error) {
+	bundle, err := s.Signer.Sign(ctx, payload)
+	if err == nil {
+		*s.signed++
+	}
+
+	s.interrupt()
+
+	return bundle, err
+}
+
+// interruptingBV accepts every bundle, and the run is interrupted once
+// it has judged one.
+type interruptingBV struct {
+	digestBV
+
+	interrupt context.CancelFunc
+}
+
+func (b interruptingBV) Blob(bundle []byte, id trust.Identity, sha string) (*trust.Verified, error) {
+	b.interrupt()
+
+	return b.digestBV.Blob(bundle, id, sha)
+}
+
+// interruptedReadout is a staged ledger the run is interrupted while
+// reading back.
+type interruptedReadout struct {
+	stagingGit
+
+	interrupt context.CancelFunc
+}
+
+func (g *interruptedReadout) Note(ctx context.Context, rev string) ([]byte, error) {
+	note, err := g.stagingGit.Note(ctx, rev)
+	if len(note) > 0 {
+		g.interrupt()
+	}
+
+	return note, err
+}
+
+// interruptedEmit is one emission the run is interrupted in.
+type interruptedEmit struct {
+	e    *env
+	args []string
+	// held says what the run must have left alone.
+	held func(t *testing.T)
+}
+
+// unwritten holds the paths given to not being there.
+func unwritten(paths ...string) func(t *testing.T) {
+	return func(t *testing.T) {
+		t.Helper()
+
+		for _, path := range paths {
+			if written(path) {
+				t.Errorf("an interrupted run wrote %s", path)
+			}
+		}
+	}
+}
+
+// stopsAtTheClock interrupts the run when it asks the time, which is
+// when what it is about to write has been judged.
+func (e *env) stopsAtTheClock(interrupt context.CancelFunc) {
+	now := e.clock
+	e.clock = func() time.Time {
+		interrupt()
+
+		return now()
+	}
+}
+
+// TestAnInterruptedEmitPublishesNothing: whatever an emission had read or
+// signed when it was interrupted, it signs nothing more, appends and
+// pushes nothing, and writes no document.
+func TestAnInterruptedEmitPublishesNothing(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		arrange func(t *testing.T, interrupt context.CancelFunc) interruptedEmit
+	}{
+		{"a chain, once its first statement is signed", interruptedChain},
+		{"a chain's links, read back to be written out", interruptedLinks},
+		{"a chain's append, its first link judged", interruptedAppend},
+		{"a source verdict, once it is signed", interruptedSourceVerdict},
+		{"a release verdict, once it is reached", interruptedReleaseVerdict},
+		{"an enrichment, before its source is read", interruptedEnrichment},
+		{"a decision, once it is made", interruptedDecision},
+		{"a manifest", interruptedManifest},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			emission := tt.arrange(t, cancel)
+
+			var stdout, stderr bytes.Buffer
+
+			in := *emission.e
+			in.stdout, in.stderr = &stdout, &stderr
+
+			code := run(ctx, &in, emission.args)
+			if code != exitBlind || stderr.String() != "stele: interrupted before the run could finish\n" {
+				t.Fatalf("run = %d, stderr %q, want %d and the one line", code, stderr.String(), exitBlind)
+			}
+
+			if strings.Contains(stdout.String(), "{") {
+				t.Errorf("an interrupted run printed a document: %q", stdout.String())
+			}
+
+			emission.held(t)
+		})
+	}
+}
+
+// signingCosign is the shipped signer over a stand-in that answers
+// sign-blob alone.
+type signingCosign struct{ cosignSigner }
+
+func (signingCosign) Check(context.Context) error { return nil }
+
+// interruptedChain signs through the shipped signer, which is what
+// refuses to sign for a run that has ended.
+func interruptedChain(t *testing.T, interrupt context.CancelFunc) interruptedEmit {
+	t.Helper()
+
+	w := newSplitWorld(t)
+	remote := w.linked(t, 2)
+	pushed := w.commit(t, "the push")
+	w.publish(t, remote)
+
+	local := clone(t, remote)
+	founded := ledger(t, remote)
+	signed := 0
+
+	dir := standin.Plant(t, "cosign", &standin.Spec{WriteAfter: "--bundle", Write: `{"stub":"bundle"}`})
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	w.env.proves(scriptedBV{})
+	w.env.signs(interruptingSigner{
+		Signer: signingCosign{cosignSigner{dir: t.TempDir()}}, interrupt: interrupt, signed: &signed,
+	})
+
+	return interruptedEmit{
+		e:    w.env,
+		args: w.chainArgs([]string{"--git-dir", local}, pushed),
+		held: func(t *testing.T) {
+			t.Helper()
+
+			if signed != 1 {
+				t.Errorf("signed %d statement(s), want the one the interrupt followed", signed)
+			}
+
+			if ledger(t, local) != founded || ledger(t, remote) != founded {
+				t.Error("an interrupted run moved a ledger")
+			}
+		},
+	}
+}
+
+func interruptedLinks(t *testing.T, interrupt context.CancelFunc) interruptedEmit {
+	t.Helper()
+
+	g := &interruptedReadout{
+		fakeEmitGit: &fakeEmitGit{notes: map[string][]byte{}}, interrupt: interrupt,
+	}
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e.emitsChain(t, g, nil)
+
+	px, claims := emitFiles(t)
+	out := filepath.Join(t.TempDir(), "links")
+
+	return interruptedEmit{
+		e: e, args: append(chainArgs(px, claims), "--no-append", "--out", out),
+		held: func(t *testing.T) {
+			t.Helper()
+			unwritten(out)(t)
+
+			if g.staged {
+				t.Error("the staging was left in place")
+			}
+		},
+	}
+}
+
+func interruptedAppend(t *testing.T, interrupt context.CancelFunc) interruptedEmit {
+	t.Helper()
+
+	w := newSplitWorld(t)
+	remote := w.linked(t, 2)
+	pushed := w.commit(t, "the push")
+	w.publish(t, remote)
+
+	local := clone(t, remote)
+	founded := ledger(t, remote)
+	links := w.sign(t, []string{"--git-dir", local}, pushed)
+
+	w.env.proves(interruptingBV{interrupt: interrupt})
+
+	return interruptedEmit{
+		e: w.env, args: w.appendArgs([]string{"--git-dir", local}, links),
+		held: func(t *testing.T) {
+			t.Helper()
+
+			if ledger(t, local) != founded || ledger(t, remote) != founded {
+				t.Error("an interrupted run appended to a ledger")
+			}
+		},
+	}
+}
+
+func interruptedSourceVerdict(t *testing.T, interrupt context.CancelFunc) interruptedEmit {
+	t.Helper()
+
+	w := newSourceWorld(t)
+	w.build(t)
+
+	signed := 0
+	w.env.signs(interruptingSigner{Signer: registeringSigner{bv: w.bv}, interrupt: interrupt, signed: &signed})
+
+	args, run := w.sourceArgs(t, sourcePolicy(t, true, signingEpochs))
+
+	return interruptedEmit{e: w.env, args: args, held: unwritten(run.source)}
+}
+
+func interruptedReleaseVerdict(t *testing.T, interrupt context.CancelFunc) interruptedEmit {
+	t.Helper()
+
+	w := newSourceWorld(t)
+	w.build(t)
+	w.env.stopsAtTheClock(interrupt)
+
+	args, run := w.vsaArgs(t, writePolicy(t, testPolicy), "")
+
+	return interruptedEmit{e: w.env, args: args, held: unwritten(run.predicate)}
+}
+
+func interruptedEnrichment(t *testing.T, interrupt context.CancelFunc) interruptedEmit {
+	t.Helper()
+
+	w := newEnrWorld(t)
+	w.env.newForge = func() gh.Forge {
+		interrupt()
+
+		return gh.Snapshot{Dir: w.snap}
+	}
+
+	out := filepath.Join(t.TempDir(), "enrichment.json")
+
+	return interruptedEmit{e: w.env, args: w.args("--out", out), held: unwritten(out)}
+}
+
+func interruptedDecision(t *testing.T, interrupt context.CancelFunc) interruptedEmit {
+	t.Helper()
+
+	r := newDecisionRun(t)
+	e := decisionEnv(t)
+	e.stopsAtTheClock(interrupt)
+
+	return interruptedEmit{e: e, args: r.args(), held: unwritten(r.predicate, r.subjects)}
+}
+
+// interruptedManifest reads files alone, so the run is interrupted before
+// it starts.
+func interruptedManifest(t *testing.T, interrupt context.CancelFunc) interruptedEmit {
+	t.Helper()
+	interrupt()
+
+	out := filepath.Join(t.TempDir(), "manifest.json")
+	args := theRelease(t).args("go-binary", "--leg-lines", goBinaryLines(t), "--out", out)
+
+	return interruptedEmit{e: newTestEnv(t), args: append([]string{verbEmit}, args...), held: unwritten(out)}
+}
+
+// flagCommands is every command that parses flags: the verb and the name
+// under it, or the verb alone where it takes flags itself.
 func flagCommands() [][]string {
 	var out [][]string
 
-	for _, verb := range []*command{verifyCommand(), deriveCommand(), assertCommand(), levelCommand()} {
+	for _, verb := range []*command{
+		verifyCommand(), deriveCommand(), assertCommand(), levelCommand(), emitCommand(),
+	} {
 		for _, name := range verb.names() {
 			out = append(out, []string{verb.name, name})
 		}
@@ -660,7 +926,8 @@ func TestAnInterruptedAssertSealsNoReport(t *testing.T) {
 
 			source := &interruptingSource{interrupt: cancel}
 
-			e := newEnv(&stdout, &stderr)
+			e := newTestEnv(t)
+			e.stdout, e.stderr = &stdout, &stderr
 			e.pulls(source)
 			e.reads(source)
 

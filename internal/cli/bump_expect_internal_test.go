@@ -1,7 +1,7 @@
 // `derive bump --check --expect / --manifest-dir` (stele#455): a stated
 // version judged against one crate's manifest, with no history read.
 // Real trees written per test, and no git repository anywhere: the
-// history seam is armed to fail, so a run that reached for history
+// history opener is armed to fail, so a run that reached for history
 // would refuse.
 
 package cli

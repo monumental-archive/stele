@@ -44,16 +44,6 @@ const (
 	modeRepro     = "repro"
 )
 
-// env's constructors for the commands that are not handed an env yet
-// (stele#592), swapped only by tests.
-//
-//nolint:gochecknoglobals // test seams, written only by test setup
-var (
-	newBundleVerifier = func(rootJSON []byte) (verify.BundleVerifier, error) { return loadTrustAdapter(rootJSON) }
-
-	newStore = func(noRetry bool) verify.Store { return newStoreClient(noRetry) }
-)
-
 // loadTrustAdapter builds the cryptographic verifier from a trusted
 // root.
 func loadTrustAdapter(rootJSON []byte) (trustAdapter, error) {

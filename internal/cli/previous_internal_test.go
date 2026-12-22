@@ -198,7 +198,7 @@ func TestDeriveVersionPreviousBlock(t *testing.T) {
 			if tc.releases != nil {
 				withReleases(t, e, tc.releases)
 			} else {
-				// No forge is named in these rows, so touching the seam
+				// No forge is named in these rows, so asking for one
 				// at all is the defect: an offline derivation that
 				// dialled out would be a different command.
 				e.newClient = func() *gh.Client {

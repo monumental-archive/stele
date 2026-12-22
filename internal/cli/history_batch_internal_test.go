@@ -2,7 +2,7 @@
 // processes one takes does not depend on how long the chain is. Real
 // git end to end, counted by a git on PATH that records each start and
 // then runs the real one, so the count is of processes and not of
-// calls to a seam.
+// calls to a scripted one.
 
 package cli
 
@@ -76,7 +76,7 @@ func TestChainReadsHistoryInBatches(t *testing.T) {
 		return gitStarts(t, func() {
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, newTestEnv(t), []string{
+			code := runIn(t, w.env, []string{
 				"verify", "chain", "--json",
 				"--policy", w.px.policy, "--trusted-root", w.px.root,
 				"--repo", "acme/widget", "--git-dir", dir,

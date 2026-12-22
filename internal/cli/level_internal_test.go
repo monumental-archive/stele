@@ -31,7 +31,7 @@ type levelForge struct {
 	files    map[string][]byte
 	released time.Time
 	err      error
-	// listErr is the listing seam refusing ALONE — the credential a
+	// listErr is the listing refusing ALONE — the credential a
 	// repository's own run holds, which can read that repository and
 	// cannot enumerate the organisation it sits in.
 	listErr error

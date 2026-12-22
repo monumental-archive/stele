@@ -1,14 +1,12 @@
 // The shared trusted-root surface: the plan the flags produce, the
 // document the resolution hands back, and the record the report
-// carries. TestMain is the structural half — the gate reaches
-// nothing, so a test that plans the TUF origin fails loudly here
-// instead of quietly depending on the live instance.
+// carries. The gate reaches nothing: a test that plans the TUF origin
+// meets noInstance, and fails loudly instead of quietly depending on the
+// live instance.
 
 package cli
 
 import (
-	"context"
-	"errors"
 	"flag"
 	"io"
 	"os"
@@ -21,25 +19,11 @@ import (
 	"github.com/monumental-archive/stele/internal/trust"
 )
 
-// TestMain fences the network out of the package's test binary. The
-// file origin resolves for real (it is just a read); the TUF origin
-// refuses, so any test that reaches it must swap this seam
-// deliberately and say what it is proving. Git fetches are fenced by
-// newTestEnv (noRemotes). It also lets the binary serve as its own
-// stand-in cosign (internal/standin, stele#320).
-func TestMain(m *testing.M) {
-	resolveTrustedRoot = func(ctx context.Context, p trust.RootPlan) ([]byte, error) {
-		if p.Origin == trust.OriginTUF {
-			return nil, errors.New("the gate does not reach the network: plan " + p.Describe())
-		}
+// TestMain lets the binary serve as its own stand-in cosign
+// (internal/standin, stele#320).
+func TestMain(m *testing.M) { os.Exit(standin.Main(m)) }
 
-		return trust.ResolveRoot(ctx, p)
-	}
-
-	os.Exit(standin.Main(m))
-}
-
-// TestTheGitSessionReachesTheForgeServer pins the shipped seam: a
+// TestTheGitSessionReachesTheForgeServer pins what ships: a
 // repository is fetched from the forge server the forge reads go to,
 // under the same credential.
 func TestTheGitSessionReachesTheForgeServer(t *testing.T) {
@@ -107,7 +91,7 @@ func TestRootFlagsResolveFile(t *testing.T) {
 		t.Fatalf("facts before resolve = %v, want none — nothing was trusted yet", got)
 	}
 
-	content, err := rf.resolve(t.Context(), resolveTrustedRoot)
+	content, err := rf.resolve(t.Context(), noInstance)
 	if err != nil {
 		t.Fatalf("resolve = %v", err)
 	}
@@ -136,7 +120,7 @@ func TestRootFlagsResolveFile(t *testing.T) {
 func TestRootFlagsDefaultsToTUF(t *testing.T) {
 	rf := parseRoot(t)
 
-	_, err := rf.resolve(t.Context(), resolveTrustedRoot)
+	_, err := rf.resolve(t.Context(), noInstance)
 	if err == nil {
 		t.Fatal("resolve reached a root with nothing named — the default must be the TUF origin")
 	}
@@ -182,7 +166,7 @@ func TestRootFlagsRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rf := parseRoot(t, tc.args...)
 
-			got, err := rf.resolve(t.Context(), resolveTrustedRoot)
+			got, err := rf.resolve(t.Context(), noInstance)
 			if err == nil {
 				t.Fatalf("resolve(%v) = %q, want refusal", tc.args, got)
 			}
