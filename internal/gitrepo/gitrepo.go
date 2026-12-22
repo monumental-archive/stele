@@ -3,9 +3,9 @@
 // repository the CALLER fetched: which refs exist locally is
 // orchestration (the workflow's fetch, the audit's clone), and this
 // package refuses to network on its own. A walk reads a chain.History,
-// taken whole by Snapshot before it starts. Note bytes come from cat-file on the note
-// blob, never from `git notes show`, because the ledger's noteSha256
-// covers the blob exactly as stored.
+// taken whole by Snapshot before it starts. Note bytes come from
+// cat-file on the note blob, never from `git notes show`, because the
+// ledger's noteSha256 covers the blob exactly as stored.
 package gitrepo
 
 import (
