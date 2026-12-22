@@ -2,8 +2,8 @@
 // out to git — the one tool that already owns the object store, in a
 // repository the CALLER fetched: which refs exist locally is
 // orchestration (the workflow's fetch, the audit's clone), and this
-// package refuses to network on its own. A walk reads a Snapshot, taken
-// whole before it starts. Note bytes come from cat-file on the note
+// package refuses to network on its own. A walk reads a chain.History,
+// taken whole by Snapshot before it starts. Note bytes come from cat-file on the note
 // blob, never from `git notes show`, because the ledger's noteSha256
 // covers the blob exactly as stored.
 package gitrepo
@@ -160,8 +160,8 @@ func (r *Repo) Tip(ref string) (string, error) {
 // exists there. The blob is read with cat-file so the bytes hashed
 // are the bytes stored — `notes show` output is close but not
 // contractually identical. It is the read of what git stores now, for
-// reading back a note just written; a walk reads its notes from a
-// Snapshot.
+// reading back a note just written; a walk reads its notes from the
+// history Snapshot took.
 func (r *Repo) Note(rev string) ([]byte, error) {
 	if r.notesRef == "" {
 		return nil, errNoLedger

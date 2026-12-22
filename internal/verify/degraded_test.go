@@ -13,6 +13,7 @@ import (
 
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -22,11 +23,10 @@ import (
 func TestChainOffTheLine(t *testing.T) {
 	t.Parallel()
 
-	h := defaultChain(t)
-	h.parentErr = fakeError("not on the line")
+	want := "verify: parent of " + revC1 + ": chain: " + revC1 + " is not on the first-parent line of " + revC2
 
-	_, err := runChain(t, h)
-	if err == nil || err.Error() != "verify: parent of "+revC2+": not on the line" {
+	_, err := runChain(t, shortLine(t))
+	if err == nil || err.Error() != want {
 		t.Fatalf("Chain = %v, want the parent refusal", err)
 	}
 }
@@ -40,19 +40,19 @@ func TestChainSignedNonsense(t *testing.T) {
 
 	tests := []struct {
 		name  string
-		build func(t *testing.T) fakeHistory
+		build func(t *testing.T) *chain.History
 		want  string
 	}{
 		{
 			"the provenance half is signed over non-JSON",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
-				h.notes[revC2] = w.noteHalves(
+				h = h.WithNote(revC2, w.noteHalves(
 					w.rawHalf([]byte("not json")),
 					w.half(w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})),
-				)
+				))
 
 				return h
 			},
@@ -60,14 +60,14 @@ func TestChainSignedNonsense(t *testing.T) {
 		},
 		{
 			"the provenance half is signed over an empty object",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
-				h.notes[revC2] = w.noteHalves(
+				h = h.WithNote(revC2, w.noteHalves(
 					w.rawHalf([]byte(`{}`)),
 					w.half(w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})),
-				)
+				))
 
 				return h
 			},
@@ -75,14 +75,14 @@ func TestChainSignedNonsense(t *testing.T) {
 		},
 		{
 			"the summary half is signed over non-JSON",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
 				prov := w.half(w.linkStmt(revC2, "ledgerPrev", map[string]any{
-					"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
+					"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
 				}, []string{"ORG_SOURCE_GATED"}, false))
-				h.notes[revC2] = w.noteHalves(prov, w.rawHalf([]byte("not json")))
+				h = h.WithNote(revC2, w.noteHalves(prov, w.rawHalf([]byte("not json"))))
 
 				return h
 			},
@@ -90,16 +90,16 @@ func TestChainSignedNonsense(t *testing.T) {
 		},
 		{
 			"the summary predicate is not an object",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
 				prov := w.half(w.linkStmt(revC2, "ledgerPrev", map[string]any{
-					"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
+					"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
 				}, []string{"ORG_SOURCE_GATED"}, false))
 				stmt := w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})
 				stmt["predicate"] = []any{}
-				h.notes[revC2] = w.noteHalves(prov, w.half(stmt))
+				h = h.WithNote(revC2, w.noteHalves(prov, w.half(stmt)))
 
 				return h
 			},
@@ -107,16 +107,16 @@ func TestChainSignedNonsense(t *testing.T) {
 		},
 		{
 			"the summary predicate says nothing",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
 				prov := w.half(w.linkStmt(revC2, "ledgerPrev", map[string]any{
-					"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
+					"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
 				}, []string{"ORG_SOURCE_GATED"}, false))
 				stmt := w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})
 				stmt["predicate"] = map[string]any{}
-				h.notes[revC2] = w.noteHalves(prov, w.half(stmt))
+				h = h.WithNote(revC2, w.noteHalves(prov, w.half(stmt)))
 
 				return h
 			},
@@ -124,16 +124,16 @@ func TestChainSignedNonsense(t *testing.T) {
 		},
 		{
 			"the ledger pointer is half-written",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
 				// A revision with no note digest beside it: absent and
 				// genesis-null are different facts, and so is half of one.
-				h.notes[revC2] = w.note(3,
+				h = h.WithNote(revC2, w.note(3,
 					w.linkStmt(revC2, "ledgerPrev", map[string]any{"revision": revC1},
 						[]string{"ORG_SOURCE_GATED"}, false),
-					w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
+					w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})))
 
 				return h
 			},
@@ -227,14 +227,14 @@ func TestChainLedgerStepRefusals(t *testing.T) {
 			w := chainWorld{t: t}
 
 			at3 := tc.atRevC3(t, w)
-			h.notes[revC3] = at3
+			h = h.WithNote(revC3, at3)
 
 			// The tip's ledger pointer now names revC3, hashed exactly.
-			h.notes[revC2] = w.note(3,
+			h = h.WithNote(revC2, w.note(3,
 				w.linkStmt(revC2, "ledgerPrev", map[string]any{
 					"revision": revC3, "noteSha256": digestHex(at3),
 				}, []string{"ORG_SOURCE_GATED"}, false),
-				w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
+				w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})))
 
 			_, err := runChain(t, h)
 			if err == nil {
@@ -275,10 +275,10 @@ func TestSourceLevelUnreadableCommitTime(t *testing.T) {
 	w := chainWorld{t: t}
 
 	stmt := w.linkStmt(revC2, "ledgerPrev", map[string]any{
-		"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
+		"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
 	}, []string{"ORG_SOURCE_GATED"}, false)
 	asMap(stmt["predicate"])["commitTime"] = "yesterday"
-	h.notes[revC2] = w.noteHalves(w.half(stmt), w.half(w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})))
+	h = h.WithNote(revC2, w.noteHalves(w.half(stmt), w.half(w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))))
 
 	verdict, err := runChain(t, h)
 	if err != nil {
@@ -334,9 +334,9 @@ func TestChainRetiredNoteFormat(t *testing.T) {
 	h := defaultChain(t)
 	w := chainWorld{t: t}
 
-	h.notes[revC9] = w.note(2,
+	h = h.WithNote(revC9, w.note(2,
 		w.linkStmt(revC9, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false),
-		w.vsaStmt(revC9, []any{"SLSA_SOURCE_LEVEL_3"}))
+		w.vsaStmt(revC9, []any{"SLSA_SOURCE_LEVEL_3"})))
 
 	verdict, err := runChain(t, h)
 	if err != nil {

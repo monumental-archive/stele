@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/ghstore"
 	"github.com/monumental-archive/stele/internal/gitrepo"
@@ -84,13 +85,13 @@ var (
 		return c
 	}
 
-	openHistory = func(dir, notesRef, ref string) (verify.History, error) {
+	openHistory = func(dir, notesRef, ref string) (*chain.History, error) {
 		r, err := gitrepo.Open(dir, notesRef)
 		if err != nil {
 			return nil, err
 		}
 
-		return walkRepo{Repo: r}.HistoryAt(ref)
+		return r.Snapshot(ref)
 	}
 )
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -69,14 +70,11 @@ func chainRev(i int) string   { return strings.Repeat(strconv.Itoa(i+1), 40) }
 // signedChain builds a linear chain, GENESIS FIRST: link i sits on
 // chainRev(i), its ledger pointer names link i-1's stored bytes, and
 // both halves are signed by links[i].
-func signedChain(t *testing.T, links ...signed) fakeHistory {
+func signedChain(t *testing.T, links ...signed) *chain.History {
 	t.Helper()
 
-	h := fakeHistory{
-		start:   chainRev(len(links) - 1),
-		parents: map[string]string{},
-		notes:   map[string][]byte{},
-	}
+	notes := map[string][]byte{}
+	revs := make([]string, 0, len(links))
 
 	for i, l := range links {
 		cw := chainWorld{t: t, san: l.san, loggedAt: l.loggedAt}
@@ -86,16 +84,18 @@ func signedChain(t *testing.T, links ...signed) fakeHistory {
 
 		if i > 0 {
 			prev := chainRev(i - 1)
-			h.parents[rev] = prev
-			pointer = map[string]any{"revision": prev, "noteSha256": digestHex(h.notes[prev])}
+			pointer = map[string]any{"revision": prev, "noteSha256": digestHex(notes[prev])}
 		}
 
-		h.notes[rev] = cw.note(3,
+		revs = append(revs, rev)
+		notes[rev] = cw.note(3,
 			cw.linkStmt(rev, "ledgerPrev", pointer, []string{"ORG_SOURCE_GATED"}, false),
 			cw.vsaStmt(rev, []any{"SLSA_SOURCE_LEVEL_3"}))
 	}
 
-	return h
+	slices.Reverse(revs)
+
+	return line(t, notes, revs[0], revs[1:]...)
 }
 
 // TestChainSourceIdentityChange holds the rule row by row: every row

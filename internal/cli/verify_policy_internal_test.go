@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -355,7 +356,7 @@ func TestVerifyPolicyReachesNothing(t *testing.T) {
 
 		return nil
 	}
-	openHistory = func(string, string, string) (verify.History, error) {
+	openHistory = func(string, string, string) (*chain.History, error) {
 		t.Error("the load-check opened a repository — it walks no history")
 
 		return nil, errSinkI

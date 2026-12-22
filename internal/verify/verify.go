@@ -7,7 +7,7 @@
 // level report) cannot hold a verdict the checks did not return.
 //
 // Org conventions enter through the policy; effects enter through
-// the Store, History and BundleVerifier interfaces so every guard
+// the Store, HistorySource and BundleVerifier interfaces so every guard
 // branch is reachable from a table test (the repo law). Spec
 // constants live in the spec packages this engine composes.
 package verify

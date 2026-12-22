@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/level"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -37,7 +38,7 @@ func (f fakeMeasurer) MeasureAttestation(b []byte, d string) (*trust.Verified, e
 	return f.MeasureBlob(b, d)
 }
 
-func measure(t *testing.T, h fakeHistory, m verify.Measurer) (*verify.Measured, error) {
+func measure(t *testing.T, h *chain.History, m verify.Measurer) (*verify.Measured, error) {
 	t.Helper()
 
 	return verify.MeasureChain(
@@ -80,13 +81,7 @@ func TestMeasureChainRefusals(t *testing.T) {
 	t.Run("a branch with no links is the no-chain sentinel", func(t *testing.T) {
 		t.Parallel()
 
-		h := fakeHistory{
-			start:   revC2,
-			parents: map[string]string{revC2: revC1},
-			notes:   map[string][]byte{},
-		}
-
-		_, err := measure(t, h, fakeMeasurer{})
+		_, err := measure(t, line(t, nil, revC2, revC1), fakeMeasurer{})
 		if !errors.Is(err, verify.ErrNoChain) {
 			t.Errorf("MeasureChain = %v, want ErrNoChain — the judge reads this as level zero, not as a fault", err)
 		}
@@ -116,11 +111,8 @@ func TestMeasureChainRefusals(t *testing.T) {
 	t.Run("a parent the history will not serve refuses", func(t *testing.T) {
 		t.Parallel()
 
-		h := defaultChain(t)
-		h.parentErr = errors.New("history unavailable")
-
-		_, err := measure(t, h, fakeMeasurer{})
-		if err == nil || !strings.Contains(err.Error(), "history unavailable") {
+		_, err := measure(t, shortLine(t), fakeMeasurer{})
+		if err == nil || !strings.Contains(err.Error(), revC1+" is not on the first-parent line of "+revC2) {
 			t.Errorf("MeasureChain = %v, want the history read's failure carried through", err)
 		}
 	})
@@ -209,11 +201,7 @@ func TestMeasureChainRefusesMalformedLinks(t *testing.T) {
 			t.Parallel()
 
 			cw := chainWorld{t: t}
-			h := fakeHistory{
-				start:   revC2,
-				parents: map[string]string{},
-				notes:   map[string][]byte{revC2: tt.note(cw)},
-			}
+			h := line(t, map[string][]byte{revC2: tt.note(cw)}, revC2)
 
 			_, err := measure(t, h, fakeMeasurer{})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -241,11 +229,7 @@ func TestMeasureChainRecordsHoles(t *testing.T) {
 		w.vsaStmt(revC3, []any{"SLSA_SOURCE_LEVEL_3"}))
 
 	// revC2 sits between the two links and carries nothing.
-	h := fakeHistory{
-		start:   revC3,
-		parents: map[string]string{revC3: revC2, revC2: revC1},
-		notes:   map[string][]byte{revC3: tip, revC1: genesis},
-	}
+	h := line(t, map[string][]byte{revC3: tip, revC1: genesis}, revC3, revC2, revC1)
 
 	got, err := measure(t, h, fakeMeasurer{})
 	if err != nil {
@@ -283,11 +267,7 @@ func TestMeasuredChainReachesSourceLevelThree(t *testing.T) {
 		}, controls, false),
 		w.vsaStmt(rev, []any{"SLSA_SOURCE_LEVEL_3"}))
 
-	measured, err := measure(t, fakeHistory{
-		start:   rev,
-		parents: map[string]string{rev: revC1},
-		notes:   map[string][]byte{rev: tip, revC1: genesis},
-	}, fakeMeasurer{})
+	measured, err := measure(t, line(t, map[string][]byte{rev: tip, revC1: genesis}, rev, revC1), fakeMeasurer{})
 	if err != nil {
 		t.Fatalf("MeasureChain = %v", err)
 	}
@@ -329,10 +309,10 @@ func TestMeasuredChainDrivesTheSourceLadder(t *testing.T) {
 			w.linkStmt(revC1, "ledgerPrev", nil, controls, false),
 			w.vsaStmt(revC1, []any{"SLSA_SOURCE_LEVEL_3"}))
 
-		tipRev, parents := revC2, map[string]string{revC2: revC1}
+		tipRev, older := revC2, []string{revC1}
 		if hole {
 			// revC2 sits between the links and carries nothing.
-			tipRev, parents = revC3, map[string]string{revC3: revC2, revC2: revC1}
+			tipRev, older = revC3, []string{revC2, revC1}
 		}
 
 		tip := w.note(3,
@@ -341,11 +321,7 @@ func TestMeasuredChainDrivesTheSourceLadder(t *testing.T) {
 			}, controls, repaired),
 			w.vsaStmt(tipRev, []any{"SLSA_SOURCE_LEVEL_3"}))
 
-		got, err := measure(t, fakeHistory{
-			start:   tipRev,
-			parents: parents,
-			notes:   map[string][]byte{tipRev: tip, revC1: genesis},
-		}, fakeMeasurer{})
+		got, err := measure(t, line(t, map[string][]byte{tipRev: tip, revC1: genesis}, tipRev, older...), fakeMeasurer{})
 		if err != nil {
 			t.Fatalf("MeasureChain = %v", err)
 		}
@@ -465,11 +441,7 @@ func TestControlNamesFromAForeignControlPlane(t *testing.T) {
 		}, foreign, false),
 		w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
 
-	measured, err := measure(t, fakeHistory{
-		start:   revC2,
-		parents: map[string]string{revC2: revC1},
-		notes:   map[string][]byte{revC2: tip, revC1: genesis},
-	}, fakeMeasurer{})
+	measured, err := measure(t, line(t, map[string][]byte{revC2: tip, revC1: genesis}, revC2, revC1), fakeMeasurer{})
 	if err != nil {
 		t.Fatalf("MeasureChain = %v", err)
 	}
