@@ -18,7 +18,6 @@ package emit
 import (
 	"fmt"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/monumental-archive/stele/internal/claims"
@@ -87,12 +86,6 @@ var (
 	refRE  = regexp.MustCompile(`^refs/.+$`)
 	nameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
-
-// expand substitutes the policy template vocabulary — the same closed
-// set the verify engine substitutes, nothing else.
-func expand(tmpl, owner, repo string) string {
-	return strings.NewReplacer("{owner}", owner, "{repo}", repo).Replace(tmpl)
-}
 
 // level computes the honest source level for one revision — the same
 // rule the verify engine applies to a tip link, shared by intent so

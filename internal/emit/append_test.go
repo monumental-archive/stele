@@ -14,6 +14,7 @@ import (
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/trust"
 )
 
 // signHalf runs the signing half against a COPY of g's ledger at rev
@@ -82,6 +83,45 @@ func TestAppendMatchesChainInOnePiece(t *testing.T) {
 	}
 
 	split.walk(t)
+}
+
+// countingBV counts the signature checks a walk makes.
+type countingBV struct {
+	fakeBV
+
+	blobs *int
+}
+
+func (c countingBV) Blob(b []byte, id trust.Identity, d string) (*trust.Verified, error) {
+	*c.blobs++
+
+	return c.fakeBV.Blob(b, id, d)
+}
+
+// TestAppendWalksTheChainOnce (stele#570): three links appended over a
+// founded chain cost the signature checks of one walk of the finished
+// chain, not one walk per link.
+func TestAppendWalksTheChainOnce(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.found(t)
+
+	links := w.signHalf(t, rev4, false, fixedNow)
+	if len(links) != 3 {
+		t.Fatalf("signing half linked %d revision(s), want 3", len(links))
+	}
+
+	appended := 0
+	if err := emit.Append(w.p, w.appendInputs(links), w.g, countingBV{blobs: &appended}, discardLog); err != nil {
+		t.Fatalf("Append = %v", err)
+	}
+
+	verdict := w.walk(t)
+	if want := 2 * verdict.Links(); verdict.Links() != 4 || appended != want {
+		t.Fatalf("Append checked %d signature(s) over a finished chain of %d link(s), want one walk's %d",
+			appended, verdict.Links(), want)
+	}
 }
 
 // TestAppendGenesis: the signing half founds, the append half writes
@@ -213,7 +253,8 @@ func TestAppendOverScaffolding(t *testing.T) {
 }
 
 // TestAppendRefusals: every guard branch, each asserting its message
-// and that nothing was pushed — the remote ledger is exactly the one
+// that nothing was pushed, and that no note was written before every
+// link had passed — the remote ledger is exactly the one
 // the founding left.
 func TestAppendRefusals(t *testing.T) {
 	t.Parallel()
@@ -224,7 +265,10 @@ func TestAppendRefusals(t *testing.T) {
 		arrange func(t *testing.T, w *world, g *appendGit) []emit.LinkFile
 		policy  func(t *testing.T) *policy.Policy
 		in      func(in *emit.AppendInputs)
-		want    string
+		// writes marks the rows refused after the first note write;
+		// every other refusal leaves the local ledger untouched too.
+		writes bool
+		want   string
 	}{
 		{
 			name: "no source section",
@@ -446,7 +490,8 @@ func TestAppendRefusals(t *testing.T) {
 
 				return links
 			},
-			want: "the chain it would extend does not verify",
+			want: "the links are refused — the verify walk refuses the chain they would extend: " +
+				"verify: listing notes: torn listing",
 		},
 		{
 			name: "a tampered link file",
@@ -458,7 +503,52 @@ func TestAppendRefusals(t *testing.T) {
 
 				return links
 			},
-			want: "the link file for " + rev2 + " is refused — the chain it would extend does not verify",
+			want: "the links are refused — the verify walk refuses the chain they would extend: " +
+				"verify: link at " + rev2 + ": provenance refused",
+		},
+		{
+			name: "a tampered link behind good ones",
+			arrange: func(t *testing.T, w *world, _ *appendGit) []emit.LinkFile {
+				t.Helper()
+
+				links := w.signHalf(t, rev4, false, fixedNow)
+				links[2].Note = tamperBundle(t, links[2].Note)
+
+				return links
+			},
+			want: "the links are refused — the verify walk refuses the chain they would extend: " +
+				"verify: link at " + rev4 + ": provenance refused",
+		},
+		{
+			// rev3's link was signed where rev2 was not in the history,
+			// so it names rev1, and the policy enumerates it as a legacy
+			// leaf: the walk from rev2 passes over it without reading
+			// its signature, which does not verify.
+			name: "a link the one walk does not verify",
+			arrange: func(t *testing.T, w *world, g *appendGit) []emit.LinkFile {
+				t.Helper()
+
+				older := w.signHalf(t, rev2, false, fixedNow)
+
+				g.order = []string{rev1, rev3}
+				side := w.signHalf(t, rev3, false, fixedNow)
+				side[0].Note = tamperBundle(t, side[0].Note)
+				g.order = []string{rev1, rev2, rev3, rev4}
+
+				return append(side, older...)
+			},
+			policy: func(t *testing.T) *policy.Policy {
+				t.Helper()
+
+				p, err := policy.Load(strings.NewReader(strings.Replace(policyJSON, `"legacyLeaves": []`,
+					`"legacyLeaves": [{"repository": "acme/widget", "revision": "`+rev3+`", "reason": "a known fork"}]`, 1)))
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				return p
+			},
+			want: "the link file for " + rev3 + " is refused — it is not on the first-parent line of " + rev2,
 		},
 		{
 			name: "the note write fails",
@@ -470,7 +560,8 @@ func TestAppendRefusals(t *testing.T) {
 
 				return links
 			},
-			want: "store full",
+			writes: true,
+			want:   "store full",
 		},
 		{
 			name: "the read-back tears",
@@ -482,7 +573,8 @@ func TestAppendRefusals(t *testing.T) {
 
 				return links
 			},
-			want: "reading back the note for " + rev2 + ": read-back torn",
+			writes: true,
+			want:   "reading back the note for " + rev2 + ": read-back torn",
 		},
 		{
 			name: "git stores other bytes than the file carries",
@@ -494,7 +586,8 @@ func TestAppendRefusals(t *testing.T) {
 
 				return links
 			},
-			want: "git stored the link for " + rev2 + " as different bytes than the file carries",
+			writes: true,
+			want:   "git stored the link for " + rev2 + " as different bytes than the file carries",
 		},
 		{
 			name: "the push is rejected",
@@ -506,7 +599,8 @@ func TestAppendRefusals(t *testing.T) {
 
 				return links
 			},
-			want: "notes push rejected — the ledger moved under this run; re-run it from the signing job",
+			writes: true,
+			want:   "notes push rejected — the ledger moved under this run; re-run it from the signing job",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -537,6 +631,10 @@ func TestAppendRefusals(t *testing.T) {
 
 			if !maps.EqualFunc(g.remote, remote, bytes.Equal) {
 				t.Fatal("a refused append changed the published ledger")
+			}
+
+			if g.added != tt.writes {
+				t.Fatalf("a note was written = %v, want %v", g.added, tt.writes)
 			}
 
 			if tt.name != "the push is rejected" && g.pushes != pushes {

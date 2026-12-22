@@ -36,6 +36,11 @@ import (
 // the chain walk's history and the tag objects.
 type sourceGit interface {
 	verify.History
+	sourceTags
+}
+
+// sourceTags is the tag half of that read.
+type sourceTags interface {
 	TagRefs() ([]gitrepo.TagRef, error)
 	ResolveTag(ref gitrepo.TagRef) (string, *gitrepo.TagObject, error)
 }
@@ -276,9 +281,9 @@ func (ea *emitArgs) sourceVerdict(when, workDir string, out *latch) ([]byte, err
 	// No release exists yet, so the only commit is the tag's own: the
 	// comparison with the release's commit is `emit vsa`'s, made on the
 	// published envelope (checkPublishedSourceVerdict).
-	link, err := protectedLink(ea.p, ea.coords, g, target, ea.bv, out.logf)
+	link, err := verify.NewProtectedChains(ea.p, ea.coords.Repository(), g, ea.bv, out.logf).Link(target)
 	if err != nil {
-		return nil, fmt.Errorf("emit: %w", err)
+		return nil, fmt.Errorf("emit: source verdict for %s: %w", ea.coords.Tag, err)
 	}
 
 	verdict, err := verify.NewSourceVerdict(ea.coords, target, target, tagProof, link)
@@ -324,7 +329,7 @@ func (ea *emitArgs) sourceVerdict(when, workDir string, out *latch) ([]byte, err
 // under the tags policy: annotated, minted by the declared tagger,
 // signed, and verified at the floor the policy owes for this tag.
 // Returns the commit the tag points at and the signature's verdict.
-func (ea *emitArgs) releaseTag(g sourceGit) (string, *trust.TagVerdict, error) {
+func (ea *emitArgs) releaseTag(g sourceTags) (string, *trust.TagVerdict, error) {
 	tag := ea.coords.Tag
 
 	target, obj, err := findTag(g, tag)
@@ -360,7 +365,7 @@ func (ea *emitArgs) releaseTag(g sourceGit) (string, *trust.TagVerdict, error) {
 // findTag reads one tag out of the clone: the commit it points at and
 // its tag object (nil for a lightweight tag) — through gitrepo's one
 // resolution, the same the tag audit reads.
-func findTag(g sourceGit, tag string) (string, *gitrepo.TagObject, error) {
+func findTag(g sourceTags, tag string) (string, *gitrepo.TagObject, error) {
 	refs, err := g.TagRefs()
 	if err != nil {
 		return "", nil, fmt.Errorf("source verdict: %w", err)
@@ -382,65 +387,38 @@ func findTag(g sourceGit, tag string) (string, *gitrepo.TagObject, error) {
 	return "", nil, fmt.Errorf("source verdict: tag %s is not in the clone — fetch it", tag)
 }
 
-// protectedLink finds the verified chain link on the commit in the
-// walk of a branch the verify policy protects. A link is one note per
-// commit, so any declared branch whose walk holds it gives the same
-// facts; a branch whose walk fails is named only when no branch holds
-// the link. The emitter and every read share it, so they cannot
-// disagree about which link a verdict copies.
-func protectedLink(
-	vp *policy.Policy, c verify.Coords, g sourceGit, commit string, bv verify.BundleVerifier, log verify.Logf,
-) (*verify.TipFacts, error) {
-	var walkErrs []error
+// sourceHistory is one repository's clone and the verified chains of
+// its protected branches, bound together so a source verdict is held
+// against the tag and the link of the same history.
+type sourceHistory struct {
+	tags   sourceTags
+	chains *verify.ProtectedChains
+}
 
-	for _, b := range vp.Source.ProtectedBranches {
-		ref := "refs/heads/" + *b.Name
-
-		chain, err := verify.Chain(vp, c, ref, g, bv, log)
-		if err != nil {
-			walkErrs = append(walkErrs, fmt.Errorf("%s: %w", ref, err))
-
-			continue
-		}
-
-		if link, ok := chain.Link(commit); ok {
-			return link, nil
-		}
-	}
-
-	refusal := fmt.Errorf(
-		"source verdict for %s: commit %s carries no verified chain link on a declared protected branch",
-		c.Tag, commit,
-	)
-	if len(walkErrs) > 0 {
-		return nil, fmt.Errorf("%w (walks refused: %w)", refusal, errors.Join(walkErrs...))
-	}
-
-	return nil, refusal
+// newSourceHistory binds a clone to the chains read from it. It walks
+// nothing: a chain is walked on the first link asked of it.
+func newSourceHistory(
+	vp *policy.Policy, r verify.Repository, g sourceGit, bv verify.BundleVerifier, log verify.Logf,
+) *sourceHistory {
+	return &sourceHistory{tags: g, chains: verify.NewProtectedChains(vp, r, g, bv, log)}
 }
 
 // readSourceVerdict is the one read of a published source verdict —
-// `verify source-vsa` and the corpus walk's full depth both run it:
-// the tag resolved to its commit in the clone, that commit's link
-// found on a protected branch as it stands now, and the envelope held
-// against both.
+// `verify source-vsa`, `emit vsa` and the corpus walk's full depth all
+// run it: the tag resolved to its commit in the clone, that commit's
+// link found on a protected branch as it stands now, and the envelope
+// held against both.
 func readSourceVerdict(
-	vp *policy.Policy, c verify.Coords, pins verify.Pins, g sourceGit, envelope []byte,
-	bv verify.BundleVerifier, log verify.Logf,
+	vp *policy.Policy, c verify.Coords, pins verify.Pins, h *sourceHistory, envelope []byte, bv verify.BundleVerifier,
 ) (*verify.SourceVSAVerdict, error) {
-	if vp.Source == nil {
-		return nil, errors.New("verify: the verify policy declares no source section — " +
-			"a source verdict names its resource")
-	}
-
-	commit, _, err := findTag(g, c.Tag)
+	commit, _, err := findTag(h.tags, c.Tag)
 	if err != nil {
 		return nil, fmt.Errorf("verify: %w", err)
 	}
 
-	link, err := protectedLink(vp, c, g, commit, bv, log)
+	link, err := h.chains.Link(commit)
 	if err != nil {
-		return nil, fmt.Errorf("verify: %w", err)
+		return nil, fmt.Errorf("verify: source verdict for %s: %w", c.Tag, err)
 	}
 
 	return verify.SourceVSA(vp, c, pins, commit, link, envelope, bv)
@@ -461,7 +439,9 @@ func (ea *emitArgs) checkPublishedSourceVerdict(release string, out *latch) erro
 
 	pins := verify.Pins{Signer: ea.signerPin, Machinery: ea.machineryPin}
 
-	sv, err := readSourceVerdict(ea.p, ea.coords, pins, g, ea.sourceEnvelope, ea.bv, out.logf)
+	history := newSourceHistory(ea.p, ea.coords.Repository(), g, ea.bv, out.logf)
+
+	sv, err := readSourceVerdict(ea.p, ea.coords, pins, history, ea.sourceEnvelope, ea.bv)
 	if err != nil {
 		return fmt.Errorf("emit: the published source verdict does not verify: %w", err)
 	}

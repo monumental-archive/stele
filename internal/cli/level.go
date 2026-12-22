@@ -454,7 +454,7 @@ func (la *levelArgs) gatherRevisions(ev *level.Evidence, hist *gitrepo.Repo, out
 // measureChain measures the branch's source chain from its tip.
 func (la *levelArgs) measureChain(ev *level.Evidence, hist *gitrepo.Repo, measurer verify.Measurer, out *latch) {
 	measured, err := verify.MeasureChain(
-		verify.Coords{Owner: la.owner, Repo: la.name}, la.ref, hist, measurer, out.logf,
+		verify.Repository{Owner: la.owner, Name: la.name}, la.ref, hist, measurer, out.logf,
 	)
 
 	switch {

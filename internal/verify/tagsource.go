@@ -51,7 +51,7 @@ type SourceVerdict struct {
 // name — the caller found none — and so does a tag pointing anywhere
 // but the commit the release was built from.
 func NewSourceVerdict(c Coords, release, target string, tag *trust.TagVerdict, link *TipFacts) (*SourceVerdict, error) {
-	if err := validateCoords(c, true); err != nil {
+	if err := validateCoords(c); err != nil {
 		return nil, err
 	}
 
@@ -113,7 +113,7 @@ func (v *SourceVerdict) Statement(
 	pred, err := vsa.New(
 		serverURL+"/"+expandWorkflow(*p.Trust.Verdict.VerifierWorkflow, c),
 		timeVerified,
-		expand(*p.Source.ResourceURI, c),
+		c.Repository().Expand(*p.Source.ResourceURI),
 		policyURI, machineryDigest,
 		vsa.ResultPassed,
 		v.levels,
@@ -205,7 +205,7 @@ func (v *SourceVSAVerdict) Levels() []string { return slices.Clone(v.levels) }
 func SourceVSA(
 	p *policy.Policy, c Coords, pins Pins, commit string, link *TipFacts, envelope []byte, bv BundleVerifier,
 ) (*SourceVSAVerdict, error) {
-	if err := validateCoords(c, true); err != nil {
+	if err := validateCoords(c); err != nil {
 		return nil, err
 	}
 
@@ -365,7 +365,7 @@ func judgeSourcePredicate(p *policy.Policy, c Coords, pins Pins, pred *vsa.Predi
 			c.Tag, *pred.Verifier.ID, root.uri)
 	}
 
-	if want := expand(*p.Source.ResourceURI, c); *pred.ResourceURI != want {
+	if want := c.Repository().Expand(*p.Source.ResourceURI); *pred.ResourceURI != want {
 		return fmt.Errorf("verify: source verdict for %s: names resource %q, expected %q", c.Tag, *pred.ResourceURI, want)
 	}
 

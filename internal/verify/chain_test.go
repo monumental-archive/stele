@@ -226,9 +226,9 @@ func defaultChain(t *testing.T) fakeHistory {
 func runChain(t *testing.T, h fakeHistory) (*verify.ChainVerdict, error) {
 	t.Helper()
 
-	c := verify.Coords{Owner: "acme", Repo: "widget"}
+	r := verify.Repository{Owner: "acme", Name: "widget"}
 
-	return verify.Chain(loadPolicy(t), c, "refs/heads/main", h, fakeBV{}, discardLog)
+	return verify.Chain(loadPolicy(t), r, "refs/heads/main", h, fakeBV{}, discardLog)
 }
 
 func TestChain(t *testing.T) {
@@ -595,8 +595,8 @@ func TestChainInputRefusals(t *testing.T) {
 	t.Run("unqualified ref", func(t *testing.T) {
 		t.Parallel()
 
-		c := verify.Coords{Owner: "acme", Repo: "widget"}
-		if _, err := verify.Chain(loadPolicy(t), c, "main", h, fakeBV{}, discardLog); err == nil ||
+		r := verify.Repository{Owner: "acme", Name: "widget"}
+		if _, err := verify.Chain(loadPolicy(t), r, "main", h, fakeBV{}, discardLog); err == nil ||
 			!strings.Contains(err.Error(), "fully qualified") {
 			t.Errorf("Chain = %v, want the unqualified-ref refusal", err)
 		}

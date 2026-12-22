@@ -41,7 +41,7 @@ func measure(t *testing.T, h fakeHistory, m verify.Measurer) (*verify.Measured, 
 	t.Helper()
 
 	return verify.MeasureChain(
-		verify.Coords{Owner: "acme", Repo: "widget"}, "refs/heads/main", h, m, func(string, ...any) {},
+		verify.Repository{Owner: "acme", Name: "widget"}, "refs/heads/main", h, m, func(string, ...any) {},
 	)
 }
 
@@ -105,7 +105,7 @@ func TestMeasureChainRefusals(t *testing.T) {
 		t.Parallel()
 
 		_, err := verify.MeasureChain(
-			verify.Coords{Owner: "acme", Repo: "widget"}, "main", defaultChain(t),
+			verify.Repository{Owner: "acme", Name: "widget"}, "main", defaultChain(t),
 			fakeMeasurer{}, func(string, ...any) {},
 		)
 		if err == nil || !strings.Contains(err.Error(), "fully qualified") {
@@ -117,7 +117,7 @@ func TestMeasureChainRefusals(t *testing.T) {
 		t.Parallel()
 
 		_, err := verify.MeasureChain(
-			verify.Coords{Owner: "", Repo: ""}, "refs/heads/main", defaultChain(t),
+			verify.Repository{}, "refs/heads/main", defaultChain(t),
 			fakeMeasurer{}, func(string, ...any) {},
 		)
 		if err == nil || !strings.Contains(err.Error(), "plausible repository") {
