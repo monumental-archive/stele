@@ -33,7 +33,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -116,13 +115,13 @@ func Detect(root string) (*Set, error) {
 	files := make(map[string][]byte)
 
 	for _, name := range []string{cargoFile, citationFile} {
-		data, err := os.ReadFile(filepath.Join(root, name)) //nolint:gosec // a tree the operator named
+		data, err := readIn(root, name)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 
 		if err != nil {
-			return nil, fmt.Errorf("manifest: reading %s: %w", name, err)
+			return nil, fmt.Errorf("manifest: %w", err)
 		}
 
 		files[name] = data

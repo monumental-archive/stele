@@ -7,16 +7,13 @@
 package manifest
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
-	"path/filepath"
+	"slices"
 	"sort"
 )
-
-// ownerRW matches the permissions a checkout gives the files this
-// package rewrites.
-const ownerRW = 0o644
 
 // Rewrite sets every version site to next and the citation date site,
 // when there is one, to date. Nothing is written unless every file's
@@ -39,32 +36,51 @@ func (s *Set) Rewrite(next, date string) ([]string, error) {
 		perFile[s.DateSite.Path] = append(perFile[s.DateSite.Path], edit{site: *s.DateSite, to: date})
 	}
 
-	changed := make([]string, 0, len(perFile))
+	changed := slices.Sorted(maps.Keys(perFile))
 
-	for path, edits := range perFile {
-		out, err := splice(rewritten[path], edits)
+	for _, path := range changed {
+		out, err := splice(rewritten[path], perFile[path])
 		if err != nil {
 			return nil, fmt.Errorf("manifest: %s: %w", path, err)
 		}
 
 		rewritten[path] = out
-
-		changed = append(changed, path)
 	}
 
 	if err := s.verify(rewritten, next, date); err != nil {
 		return nil, err
 	}
 
+	tree, err := openTree(s.root)
+	if err != nil {
+		return nil, fmt.Errorf("manifest: writing: %w", err)
+	}
+	defer tree.Close() //nolint:errcheck // each file's own close is the one that can lose a write
+
 	for _, path := range changed {
-		if err := os.WriteFile(s.rooted(path), rewritten[path], ownerRW); err != nil {
-			return nil, fmt.Errorf("manifest: writing %s: %w", path, err)
+		if err := overwrite(tree, path, rewritten[path]); err != nil {
+			return nil, fmt.Errorf("manifest: %w", err)
 		}
 	}
 
-	sort.Strings(changed)
-
 	return changed, nil
+}
+
+// overwrite replaces the contents of a file the tree already holds. It
+// never creates one: a manifest that vanished since it was read is a
+// refusal, and the mode of the file it replaces is not its business.
+func overwrite(tree *os.Root, path string, data []byte) error {
+	f, err := tree.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		return fmt.Errorf("writing %s: %w", path, err)
+	}
+
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return fmt.Errorf("writing %s: %w", path, err)
+	}
+
+	return nil
 }
 
 // verify re-reads the rewritten bytes through the shared reader and
@@ -148,13 +164,4 @@ func splice(data []byte, edits []edit) ([]byte, error) {
 	}
 
 	return out, nil
-}
-
-// rooted resolves a relative manifest path against the tree root.
-func (s *Set) rooted(path string) string {
-	if s.root == "" {
-		return path
-	}
-
-	return filepath.Join(s.root, path)
 }

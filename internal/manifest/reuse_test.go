@@ -9,17 +9,6 @@ import (
 	"github.com/monumental-archive/stele/internal/manifest"
 )
 
-func reuseTree(t *testing.T, body string) string {
-	t.Helper()
-
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "REUSE.toml"), []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	return dir
-}
-
 // The shape the org's image repositories carry: one aggregate
 // annotation over the whole tree.
 const reuseAggregate = `version = 1
@@ -72,7 +61,7 @@ func TestReuseLicence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, ok, err := manifest.ReuseLicence(reuseTree(t, tc.body))
+			got, ok, err := manifest.ReuseLicence(tree(t, map[string]string{"REUSE.toml": tc.body}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -121,7 +110,7 @@ func TestReuseLicenceRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, ok, err := manifest.ReuseLicence(reuseTree(t, tc.body))
+			_, ok, err := manifest.ReuseLicence(tree(t, map[string]string{"REUSE.toml": tc.body}))
 			if err == nil || ok {
 				t.Fatalf("ReuseLicence accepted it (ok=%t, err=%v)", ok, err)
 			}

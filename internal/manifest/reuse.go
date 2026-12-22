@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/pelletier/go-toml/v2"
@@ -47,13 +46,13 @@ const (
 //
 //nolint:gocritic // unnamedResult: the value, whether one was declared, and any error
 func ReuseLicence(root string) (string, bool, error) {
-	data, err := os.ReadFile(filepath.Join(root, reuseFile)) //nolint:gosec // a tree the operator named
+	data, err := readIn(root, reuseFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", false, nil
 	}
 
 	if err != nil {
-		return "", false, fmt.Errorf("manifest: reading %s: %w", reuseFile, err)
+		return "", false, fmt.Errorf("manifest: %w", err)
 	}
 
 	var doc map[string]any
