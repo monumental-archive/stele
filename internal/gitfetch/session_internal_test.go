@@ -62,8 +62,9 @@ func TestSessionFetchesEachRepositoryOnce(t *testing.T) {
 		t.Fatalf("TagCommit = %s, %v", got, err)
 	}
 
-	if notes, err := s.ChainNotes(t.Context(), "acme", "widget", notesRef); err != nil || len(notes) != 2 {
-		t.Fatalf("ChainNotes = %v, %v", notes, err)
+	if notes, found, err := s.ChainNotes(t.Context(), "acme", "widget", notesRef); err != nil || !found ||
+		len(notes) != 2 {
+		t.Fatalf("ChainNotes = %v, %v, %v", notes, found, err)
 	}
 
 	if meta, err := s.CommitMeta(t.Context(), "acme", "widget", w.merge); err != nil || len(meta.Parents) != 2 {
@@ -108,7 +109,7 @@ func TestSessionRemembersAFailedFetch(t *testing.T) {
 		"TagRefs":    func() error { _, err := s.TagRefs(t.Context(), "acme", "gone"); return err },
 		"ResolveTag": func() error { _, _, err := s.ResolveTag(t.Context(), "acme", "gone", ref); return err },
 		"TagCommit":  func() error { _, err := s.TagCommit(t.Context(), "acme", "gone", "v1.0.0"); return err },
-		"ChainNotes": func() error { _, err := s.ChainNotes(t.Context(), "acme", "gone", notesRef); return err },
+		"ChainNotes": func() error { _, _, err := s.ChainNotes(t.Context(), "acme", "gone", notesRef); return err },
 		"CommitMeta": func() error { _, err := s.CommitMeta(t.Context(), "acme", "gone", w.tip); return err },
 		"IsAncestor": func() error { _, err := s.IsAncestor(t.Context(), "acme", "gone", w.root, w.tip); return err },
 	} {
@@ -135,7 +136,7 @@ func TestSessionRefusals(t *testing.T) {
 
 	s, fetches, _ := counting(t, &w, everything)
 
-	_, err = s.ChainNotes(t.Context(), "acme", "widget", "refs/notes/other")
+	_, _, err = s.ChainNotes(t.Context(), "acme", "widget", "refs/notes/other")
 	if err == nil ||
 		!strings.Contains(err.Error(), `asked for refs/notes/other, but this session fetched "refs/notes/commits"`) {
 		t.Fatalf("ChainNotes(other ref) = %v", err)

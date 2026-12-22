@@ -55,11 +55,11 @@ type pullReview struct {
 // pushed directly: the forge's record of who agreed to it is exactly
 // one person, which is an answer, not an absence.
 //
-//nolint:gocritic // unnamedResult: parties, found, error — the ApprovalsReader contract
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (c *Client) Approvals(ctx context.Context, owner, repo, rev string) (int, bool, error) {
 	base := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
 
-	body, _, ok, err := c.get(ctx, base+"/commits/"+url.PathEscape(rev)+"/pulls", ghJSON)
+	answer, ok, err := c.get(ctx, base+"/commits/"+url.PathEscape(rev)+"/pulls", ghJSON)
 	if err != nil {
 		return 0, false, err
 	}
@@ -68,7 +68,7 @@ func (c *Client) Approvals(ctx context.Context, owner, repo, rev string) (int, b
 		return 0, false, nil
 	}
 
-	pulls, err := jsonx.DecodeForeign[[]associatedPull](body)
+	pulls, err := jsonx.DecodeForeign[[]associatedPull](answer.body)
 	if err != nil {
 		return 0, false, fmt.Errorf("gh: pulls for %s: %w", rev, err)
 	}
@@ -108,7 +108,7 @@ func findProducingPull(pulls []associatedPull, rev string) *associatedPull {
 // agreed: the author, plus each distinct approving reviewer who is
 // not the author.
 //
-//nolint:gocritic // unnamedResult: parties, found, error — the ApprovalsReader contract
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (c *Client) countParties(ctx context.Context, base string, number int, author string) (int, bool, error) {
 	pages, err := c.paged(ctx, fmt.Sprintf("%s/pulls/%d/reviews", base, number))
 	if err != nil {

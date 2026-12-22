@@ -791,7 +791,7 @@ type fileForge struct {
 	files map[string][]byte
 }
 
-//nolint:gocritic // unnamedResult: content, found, error — the Forge contract
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (f *fileForge) FileAt(_ context.Context, _, _, path, _ string) ([]byte, bool, error) {
 	if f.files == nil {
 		return nil, false, errors.New("the forge is unreachable")

@@ -112,12 +112,17 @@ func TestFetchedHistoryAnswersAsTheSourceDoes(t *testing.T) {
 
 	same("Tip", func(r *gitrepo.Repo) (any, error) { return r.Tip(t.Context(), "refs/heads/main") })
 	same("Snapshot", func(r *gitrepo.Repo) (any, error) { return r.Snapshot(t.Context(), "refs/heads/main") })
-	same("ChainNotes", func(r *gitrepo.Repo) (any, error) { return r.ChainNotes(t.Context()) })
+	same("ChainNotes", func(r *gitrepo.Repo) (any, error) {
+		notes, found, err := r.ChainNotes(t.Context())
+		if !found {
+			t.Error("ChainNotes found no ledger")
+		}
+
+		return notes, err
+	})
 	same("TagRefs", func(r *gitrepo.Repo) (any, error) { return r.TagRefs(t.Context()) })
 	same("Revisions", func(r *gitrepo.Repo) (any, error) {
-		return r.Revisions(
-			t.Context(), "refs/heads/main", time.Time{},
-		)
+		return r.Revisions(t.Context(), "refs/heads/main", time.Time{})
 	})
 
 	for _, rev := range []string{w.root, w.source, w.merge, w.tip} {
@@ -294,8 +299,8 @@ func TestFetchedReadsNeverNetwork(t *testing.T) {
 		t.Fatalf("Revisions = %v", err)
 	}
 
-	if _, err := r.ChainNotes(t.Context()); err != nil {
-		t.Fatalf("ChainNotes = %v", err)
+	if _, found, err := r.ChainNotes(t.Context()); err != nil || !found {
+		t.Fatalf("ChainNotes = found %v, %v", found, err)
 	}
 
 	if _, err := r.TagCommit(t.Context(), "v1.0.0"); err != nil {
@@ -347,8 +352,8 @@ func TestAbsentRefsAreAnswers(t *testing.T) {
 		Branches: []string{"refs/heads/main", "refs/heads/release"}, NotesRef: notesRef,
 	})
 
-	if notes, err := f.Repo.ChainNotes(t.Context()); err != nil || notes != nil {
-		t.Fatalf("ChainNotes = %v, %v — an absent ledger is an empty chain", notes, err)
+	if notes, found, err := f.Repo.ChainNotes(t.Context()); err != nil || found || notes != nil {
+		t.Fatalf("ChainNotes = %v, %v, %v — an absent ledger is an empty chain", notes, found, err)
 	}
 
 	if _, err := f.Repo.Tip(t.Context(), "refs/heads/release"); err == nil {
@@ -372,7 +377,7 @@ func TestShallowWantFetchesTheTagAlone(t *testing.T) {
 		t.Fatalf("TagCommit = %s, %v", got, err)
 	}
 
-	if _, err := f.Repo.ChainNotes(t.Context()); err == nil {
+	if _, _, err := f.Repo.ChainNotes(t.Context()); err == nil {
 		t.Fatal("a fetch with no ledger read one")
 	}
 

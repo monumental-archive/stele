@@ -255,7 +255,7 @@ func (f *fakeForge) TagCommit(_ context.Context, _, _, tag string) (string, erro
 	return f.tagCommits[tag], nil
 }
 
-//nolint:gocritic // unnamedResult: the Forge interface documents the results
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (f *fakeForge) FileAt(_ context.Context, _, repo, path, ref string) ([]byte, bool, error) {
 	f.fileReads = append(f.fileReads, repo+":"+ref+":"+path)
 

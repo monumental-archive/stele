@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -221,41 +222,62 @@ func (r *Repo) TagCommit(ctx context.Context, name string) (string, error) {
 }
 
 // ChainNotes reads every note on the notes ref with the revision it
-// annotates, in the order git keeps them. An absent notes ref is an
-// empty chain — an answer, not an error.
+// annotates, in the order git keeps them. found is false when the notes
+// ref does not exist: an empty ledger — an answer, not an error. A ref
+// that is there and cannot be read is an error, never an empty ledger.
 //
 // The blobs come out of one cat-file batch rather than one process per
 // note: a ledger is hundreds of notes, and the bytes are the same
 // bytes Note reads one at a time.
-func (r *Repo) ChainNotes(ctx context.Context) ([]ChainNote, error) {
+func (r *Repo) ChainNotes(ctx context.Context) ([]ChainNote, bool, error) {
 	if r.notesRef == "" {
-		return nil, errNoLedger
+		return nil, false, errNoLedger
 	}
 
-	if _, err := r.git(ctx, "rev-parse", "--verify", "--quiet", r.notesRef); err != nil {
-		return nil, nil //nolint:nilerr // an absent notes ref is an empty ledger, judged by the engine
+	found, err := r.refExists(ctx, r.notesRef)
+	if err != nil || !found {
+		return nil, false, err
 	}
 
 	out, err := r.git(ctx, "notes", "--ref", r.notesRef, "list")
 	if err != nil {
-		return nil, fmt.Errorf("gitrepo: notes list: %w", err)
+		return nil, false, fmt.Errorf("gitrepo: notes list: %w", err)
 	}
 
 	notes, blobs, err := parseNotesList(out)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	contents, err := r.blobs(ctx, blobs)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	for i := range notes {
 		notes[i].Note = contents[i]
 	}
 
-	return notes, nil
+	return notes, true, nil
+}
+
+// refExists reports whether a fully qualified ref exists. git's exit
+// status 2 is the false answer; any other failure is a real error — a
+// ref that is broken, or a repository git cannot read.
+func (r *Repo) refExists(ctx context.Context, ref string) (bool, error) {
+	_, err := r.git(ctx, "show-ref", "--exists", ref)
+	if err == nil {
+		return true, nil
+	}
+
+	const refMissing = 2
+
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == refMissing {
+		return false, nil
+	}
+
+	return false, fmt.Errorf("gitrepo: looking up %s: %w", ref, err)
 }
 
 // parseNotesList reads `notes list`, which prints one

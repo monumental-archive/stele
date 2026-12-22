@@ -59,7 +59,7 @@ type Reader interface {
 // Ref names that tree, so the evidence says which reviewed code
 // defined the control.
 type TreeReader interface {
-	File(path string) (content []byte, ok bool, err error)
+	File(path string) (content []byte, found bool, err error)
 	Ref() string
 }
 
@@ -167,12 +167,12 @@ func (d *Deriver) Derive(ctx context.Context, t *Table, owner, repo, branch stri
 			continue
 		}
 
-		ctl, gerr := d.claimGated(p, claimed)
+		ctl, found, gerr := d.claimGated(p, claimed)
 		if gerr != nil {
 			return nil, gerr
 		}
 
-		if ctl == nil {
+		if !found {
 			continue
 		}
 
@@ -374,47 +374,48 @@ type gatedEvidence struct {
 
 // claimGated derives one belt-carried property. It is reachable only
 // with the rules-derived claim set in hand, so a gated claim without
-// its gate is unrepresentable.
-func (d *Deriver) claimGated(p *Property, claimed map[string]bool) (*chain.Control, error) {
+// its gate is unrepresentable. found is false when the control is
+// absent, which is an answer and never a failure.
+func (d *Deriver) claimGated(p *Property, claimed map[string]bool) (*chain.Control, bool, error) {
 	if !claimed[*p.RequiresProperty] {
 		d.logf("claims: %s absent: %s is not live, so the gate carries nothing", *p.Name, *p.RequiresProperty)
 
-		return nil, nil //nolint:nilnil // absent control, not an error — the three-outcome rule
+		return nil, false, nil
 	}
 
 	content, ok, err := d.Tree.File(*p.File)
 	if err != nil {
-		return nil, fmt.Errorf("claims: %s: reading %s: %w", *p.Name, *p.File, err)
+		return nil, false, fmt.Errorf("claims: %s: reading %s: %w", *p.Name, *p.File, err)
 	}
 
 	if !ok {
 		d.logf("claims: %s absent: %s is not in the reviewed tree", *p.Name, *p.File)
 
-		return nil, nil //nolint:nilnil // absent control, not an error
+		return nil, false, nil
 	}
 
 	present, err := tomlTableExists(content, p.TablePath)
 	if err != nil {
-		return nil, fmt.Errorf("claims: %s: %s: %w", *p.Name, *p.File, err)
+		return nil, false, fmt.Errorf("claims: %s: %s: %w", *p.Name, *p.File, err)
 	}
 
 	if !present {
 		d.logf("claims: %s absent: %s declares no %v", *p.Name, *p.File, p.TablePath)
 
-		return nil, nil //nolint:nilnil // absent control, not an error
+		return nil, false, nil
 	}
 
 	evidence, err := jsonx.Marshal(gatedEvidence{
 		Via: *p.RequiresProperty, Tree: d.Tree.Ref(), File: *p.File, TablePath: p.TablePath,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("claims: %s evidence: %w", *p.Name, err)
+		return nil, false, fmt.Errorf("claims: %s evidence: %w", *p.Name, err)
 	}
 
 	name := *p.Name
 	d.logf("claims: %s live", name)
 
-	return &chain.Control{Property: &name, Evidence: evidence}, nil
+	return &chain.Control{Property: &name, Evidence: evidence}, true, nil
 }
 
 // tomlTableExists parses the file and walks the declared path. A
@@ -519,7 +520,7 @@ func activeTagIDs(listing []byte) ([]int64, error) {
 // numberField reads one integral field: the value, whether the key
 // was present, and any error reading it.
 //
-//nolint:gocritic // unnamedResult: value, present, error
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func numberField(obj map[string]any, key string) (int64, bool, error) {
 	raw, present := obj[key]
 	if !present {

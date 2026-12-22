@@ -126,7 +126,7 @@ func (s *fakeStore) Attestations(_ context.Context, owner, repo, digest string) 
 	return s.answers[digest], nil
 }
 
-//nolint:gocritic // unnamedResult: the forge's own DefaultBranch shape
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (s *fakeStore) DefaultBranch(context.Context, string, string) (string, bool, error) {
 	s.controlled++
 

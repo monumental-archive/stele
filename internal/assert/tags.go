@@ -372,7 +372,9 @@ func (h chainHorizon) unwitnessed(target string) string {
 // horizon derives the linked-revision set and the chain genesis — every
 // link of the oldest commit time whose first parent carries no link.
 func (w *tagsWalk) horizon(ctx context.Context, repo string) (chainHorizon, error) {
-	notes, err := w.git.ChainNotes(ctx, w.org, repo, *w.pol.NotesRef)
+	// An absent ledger is read as an empty one, all the way down: it
+	// links nothing, and the report still counts its unreachable links.
+	notes, _, err := w.git.ChainNotes(ctx, w.org, repo, *w.pol.NotesRef)
 	if err != nil {
 		return chainHorizon{}, fmt.Errorf("assert: chain notes of %s/%s: %w", w.org, repo, err)
 	}

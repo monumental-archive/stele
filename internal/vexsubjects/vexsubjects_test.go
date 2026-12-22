@@ -105,7 +105,7 @@ func (f *fakeForge) ReleaseDate(_ context.Context, _, _, _ string) (time.Time, e
 	return time.Time{}, errors.New("this fixture serves no release date")
 }
 
-//nolint:gocritic // unnamedResult: the Forge interface documents the results
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (f *fakeForge) FileAt(_ context.Context, _, _, _, _ string) ([]byte, bool, error) {
 	return nil, false, nil
 }

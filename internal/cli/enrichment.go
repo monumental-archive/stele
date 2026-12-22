@@ -312,7 +312,7 @@ type enrichTrees struct {
 	urls        *gh.Client
 }
 
-//nolint:gocritic // unnamedResult: the emit.Trees interface documents the results
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (t enrichTrees) Read(ctx context.Context, tree, p string) ([]byte, bool, error) {
 	if tree == emit.TreeSource {
 		content, ok, err := t.forge.FileAt(ctx, t.owner, t.repo, p, t.args.source)

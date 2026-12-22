@@ -25,9 +25,10 @@ type GitReader interface {
 	// through its object, which is returned beside it; a lightweight
 	// one directly, with a nil object.
 	ResolveTag(ctx context.Context, owner, repo string, ref gitrepo.TagRef) (string, *gitrepo.TagObject, error)
-	// ChainNotes reads every note blob on the given notes ref. An
-	// absent ref is an empty chain — an answer, not an error.
-	ChainNotes(ctx context.Context, owner, repo, notesRef string) ([]gitrepo.ChainNote, error)
+	// ChainNotes reads every note blob on the given notes ref. found is
+	// false when the ref is absent: an empty ledger — an answer, not an
+	// error.
+	ChainNotes(ctx context.Context, owner, repo, notesRef string) (notes []gitrepo.ChainNote, found bool, err error)
 	// CommitMeta reads one commit's parents and committer time.
 	CommitMeta(ctx context.Context, owner, repo, rev string) (*gitrepo.CommitMeta, error)
 	// IsAncestor reports whether base is an ancestor of (or is) head.

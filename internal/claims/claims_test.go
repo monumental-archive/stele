@@ -169,7 +169,7 @@ type fakeTree struct {
 	err   error
 }
 
-//nolint:gocritic // unnamedResult: content, found, error — the TreeReader shape
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (f fakeTree) File(path string) ([]byte, bool, error) {
 	if f.err != nil {
 		return nil, false, f.err

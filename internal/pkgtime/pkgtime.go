@@ -70,7 +70,7 @@ type goInfo struct {
 
 // Published implements Resolver.
 //
-//nolint:gocritic // unnamedResult: when, ok, err — named on the interface
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (c *Client) Published(ctx context.Context, purl string) (time.Time, bool, error) {
 	module, version, ok := parseGoPurl(purl)
 	if !ok {

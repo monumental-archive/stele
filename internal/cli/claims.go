@@ -72,7 +72,7 @@ type treeDir struct {
 	ref  string
 }
 
-//nolint:gocritic // unnamedResult: content, found, error — the TreeReader shape
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (t treeDir) File(path string) ([]byte, bool, error) {
 	full := filepath.Join(t.root, filepath.FromSlash(path))
 

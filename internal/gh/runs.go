@@ -69,12 +69,12 @@ func (c *Client) WorkflowRun(ctx context.Context, owner, repo string, id uint64)
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) +
 		"/actions/runs/" + strconv.FormatUint(id, 10)
 
-	body, _, ok, err := c.get(ctx, path, ghJSON)
+	answer, ok, err := c.get(ctx, path, ghJSON)
 	if err != nil || !ok {
 		return nil, false, err
 	}
 
-	e, err := jsonx.DecodeForeign[runEntry](body)
+	e, err := jsonx.DecodeForeign[runEntry](answer.body)
 	if err != nil {
 		return nil, false, fmt.Errorf("gh: %s: %w", path, err)
 	}
@@ -113,16 +113,16 @@ type defaultBranchEntry struct {
 // the forge's 404: the repository is absent, or this credential cannot
 // see it — the forge answers both the same way.
 //
-//nolint:gocritic // unnamedResult: FileAt's shape — the answer, whether the forge had one, a read that failed
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (c *Client) DefaultBranch(ctx context.Context, owner, repo string) (string, bool, error) {
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
 
-	body, _, ok, err := c.get(ctx, path, ghJSON)
+	answer, ok, err := c.get(ctx, path, ghJSON)
 	if err != nil || !ok {
 		return "", false, err
 	}
 
-	e, err := jsonx.DecodeForeign[defaultBranchEntry](body)
+	e, err := jsonx.DecodeForeign[defaultBranchEntry](answer.body)
 	if err != nil {
 		return "", false, fmt.Errorf("gh: %s: %w", path, err)
 	}

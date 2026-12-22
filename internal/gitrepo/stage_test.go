@@ -94,8 +94,38 @@ func stageOnce(t *testing.T, withLedger bool) {
 	}
 }
 
+// TestStageNotesOfABrokenRef: a ledger git cannot look up is an error
+// naming the ref, never staged as a chain not yet founded, and no
+// scratch ref is left behind.
+func TestStageNotesOfABrokenRef(t *testing.T) {
+	t.Parallel()
+
+	for name, file := range brokenLedgers {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			g := gittest.New(t)
+			g.Note(notesRef, g.Commit("one"), []byte("founding"))
+			r := openAt(t, g.Dir)
+			breakLedger(t, g, file)
+
+			release, err := r.StageNotes(t.Context())
+			if err == nil || !strings.HasPrefix(err.Error(), "gitrepo: looking up "+notesRef+": ") || release != nil {
+				t.Fatalf("StageNotes = %v, want an error naming %s", err, notesRef)
+			}
+
+			// Read as files: git lists no ref past a corrupt packed-refs.
+			left, err := filepath.Glob(filepath.Join(g.Dir, ".git", "refs", "notes", "stele-staging-*"))
+			if err != nil || len(left) != 0 {
+				t.Fatalf("scratch refs left behind: %q, %v", left, err)
+			}
+		})
+	}
+}
+
 // TestStageNotesRefusals: every guard branch — no ledger to stage, a
-// scratch ref git cannot create, a scratch ref git cannot delete.
+// ledger that names no commit, a scratch ref git cannot create, a
+// scratch ref git cannot delete.
 func TestStageNotesRefusals(t *testing.T) {
 	t.Parallel()
 
@@ -112,6 +142,19 @@ func TestStageNotesRefusals(t *testing.T) {
 
 		if _, err := r.StageNotes(t.Context()); err == nil || !strings.Contains(err.Error(), "no notes ref") {
 			t.Fatalf("StageNotes = %v, want the no-ledger refusal", err)
+		}
+	})
+
+	t.Run("the ledger names a ref that is gone", func(t *testing.T) {
+		t.Parallel()
+
+		g := gittest.New(t)
+		g.Commit("one")
+		g.Git("symbolic-ref", notesRef, "refs/notes/gone")
+
+		_, err := openAt(t, g.Dir).StageNotes(t.Context())
+		if err == nil || !strings.Contains(err.Error(), " from "+notesRef+": ") {
+			t.Fatalf("StageNotes = %v, want the seeding refusal naming the ledger", err)
 		}
 	})
 

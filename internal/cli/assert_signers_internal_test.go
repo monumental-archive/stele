@@ -258,7 +258,7 @@ func (s *signerForgeStub) WorkflowRun(_ context.Context, owner, repo string, id 
 	return nil, false, nil
 }
 
-//nolint:gocritic // unnamedResult: assert.SignerForge's shape, which a fake implements as declared
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (s *signerForgeStub) FileAt(_ context.Context, owner, repo, path, ref string) ([]byte, bool, error) {
 	s.ask("file " + owner + "/" + repo + "/" + path + "@" + ref)
 

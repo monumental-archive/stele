@@ -34,7 +34,8 @@ func (r *Repo) Snapshot(ctx context.Context, ref string) (*chain.History, error)
 		return nil, err
 	}
 
-	ledger, err := r.ChainNotes(ctx)
+	// An absent ledger is a history with no notes.
+	ledger, _, err := r.ChainNotes(ctx)
 	if err != nil {
 		return nil, err
 	}
