@@ -48,12 +48,13 @@ type bumpRun struct {
 func runBump(t *testing.T, dir string, h deriveHistory, extra ...string) bumpRun {
 	t.Helper()
 
-	withHistory(t, h, nil)
+	e := newTestEnv(t)
+	withHistory(e, h, nil)
 
 	var outBuf, errBuf bytes.Buffer
 
 	args := append([]string{"bump", "--git-dir", dir}, extra...)
-	code := runVerb(verbDerive, args, &outBuf, &errBuf)
+	code := runDeriveIn(t, e, args, &outBuf, &errBuf)
 
 	return bumpRun{code: code, stdout: outBuf.String(), stderr: errBuf.String()}
 }

@@ -235,7 +235,7 @@ func permissionCallers(
 		return callersDir, sets, err
 	}
 
-	pop, err := resolvePopulation(scope, forge, pol.Population)
+	pop, err := resolvePopulation(context.TODO(), scope, forge, pol.Population)
 	if err != nil {
 		return scope.Subject(), nil, err
 	}

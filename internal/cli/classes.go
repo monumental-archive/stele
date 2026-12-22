@@ -6,6 +6,8 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -48,42 +50,34 @@ func (g givenFlag) Set(v string) error {
 }
 
 // deriveClassesCmd runs `stele derive classes`.
-func deriveClassesCmd(args []string, stdout, stderr io.Writer) int {
-	ca, code := parseClassesArgs(args, stderr)
-	if code != exitOK {
-		return code
+func deriveClassesCmd(_ context.Context, e *env, args []string) error {
+	ca, err := parseClassesArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	return runDeriveMode("", stdout, stderr,
-		func(doc io.Writer, log *latch) error { return runDeriveClasses(ca, doc, log) })
+	return e.document("", func(doc io.Writer, log *latch) error { return runDeriveClasses(ca, doc, log) })
 }
 
 // parseClassesArgs parses and validates the flags.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseClassesArgs(args []string, stderr io.Writer) (*classesArgs, int) {
+func parseClassesArgs(e *env, args []string) (*classesArgs, error) {
 	ca := &classesArgs{given: givenFlag{}}
 
 	flags := flag.NewFlagSet("stele derive classes", flag.ContinueOnError)
-	flags.SetOutput(stderr)
 	ca.policy.register(flags, ", whose evidence.classes is the vocabulary (required)")
 	flags.StringVar(&ca.classes, "classes", "", "the requested classes, comma-separated (required)")
 	flags.Var(ca.given, "given",
 		"a request input an expansion turns on, as name=value; repeatable, and an empty value is not given")
 
-	if err := flags.Parse(args); err != nil {
-		return nil, exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return nil, err
 	}
 
 	if ca.policy.path == "" {
-		if _, err := fmt.Fprintln(stderr, "stele derive classes: --policy is required"); err != nil {
-			return nil, exitIO
-		}
-
-		return nil, exitUsage
+		return nil, usageOf(flags.Name(), errors.New("--policy is required"))
 	}
 
-	return ca, exitOK
+	return ca, nil
 }
 
 // runDeriveClasses validates the request and prints the declaration

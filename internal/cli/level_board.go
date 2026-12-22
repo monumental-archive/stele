@@ -253,7 +253,7 @@ func (opts *boardArgs) plan(forge gh.Forge, out *latch) (plan, int) {
 		declared = doc.Population
 	}
 
-	pop, err := resolvePopulation(population.Scope{Org: opts.org, Repo: opts.repo}, forge, declared)
+	pop, err := resolvePopulation(context.TODO(), population.Scope{Org: opts.org, Repo: opts.repo}, forge, declared)
 	if err != nil {
 		out.logf("level: the population could not be enumerated: %v", err)
 

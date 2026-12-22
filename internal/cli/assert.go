@@ -452,7 +452,7 @@ func assertEvidence(args []string, stdout, stderr io.Writer) int {
 
 	scope := population.Scope{Org: org, Repo: repo}
 
-	pop, perr := resolvePopulation(scope, forge, pol.Population)
+	pop, perr := resolvePopulation(context.TODO(), scope, forge, pol.Population)
 	if perr != nil {
 		return refuseToStart(targetEvidence, scope.Subject(), perr, jsonOut, stdout, stderr)
 	}
@@ -640,17 +640,17 @@ func debtPathFor(pol *assert.Policy, override string) string {
 // scope, and saying so by name beats a walk that quietly covers
 // nothing.
 func resolvePopulation(
-	scope population.Scope, forge gh.Forge, d *population.Declaration,
+	ctx context.Context, scope population.Scope, forge gh.Forge, d *population.Declaration,
 ) (*population.Set, error) {
 	lister, ok := forge.(gh.RepoLister)
 	if !ok {
 		// Not an error here: a single-repository scope needs no
 		// listing at all, and the population says so by name when one
 		// is actually required.
-		return scope.Resolve(context.TODO(), nil, d)
+		return scope.Resolve(ctx, nil, d)
 	}
 
-	return scope.Resolve(context.TODO(), lister, d)
+	return scope.Resolve(ctx, lister, d)
 }
 
 // refuseToStart seals and emits the report a walk that never learned
@@ -1043,7 +1043,7 @@ func assertBlastRadius(args []string, stdout, stderr io.Writer) int {
 
 	scope := population.Scope{Org: org, Repo: repo}
 
-	pop, perr := resolvePopulation(scope, forge, pol.Population)
+	pop, perr := resolvePopulation(context.TODO(), scope, forge, pol.Population)
 	if perr != nil {
 		return refuseToStart(targetBlastRadius, scope.Subject(), perr, jsonOut, stdout, stderr)
 	}
@@ -1207,7 +1207,7 @@ func assertTags(args []string, stdout, stderr io.Writer) int {
 	forge := newForge()
 	scope := population.Scope{Org: org, Repo: repo}
 
-	pop, perr := resolvePopulation(scope, forge, pol.Population)
+	pop, perr := resolvePopulation(context.TODO(), scope, forge, pol.Population)
 	if perr != nil {
 		return refuseToStart(targetTags, scope.Subject(), perr, jsonOut, stdout, stderr)
 	}
@@ -1325,7 +1325,7 @@ func assertChains(args []string, stdout, stderr io.Writer) int {
 	cv := chainWalker{vpol: vpol, git: git, bv: bv, log: out.logf}
 	scope := population.Scope{Org: org, Repo: repo}
 
-	pop, perr := resolvePopulation(scope, forge, pol.Population)
+	pop, perr := resolvePopulation(context.TODO(), scope, forge, pol.Population)
 	if perr != nil {
 		return refuseToStart(targetChains, scope.Subject(), perr, jsonOut, stdout, stderr)
 	}

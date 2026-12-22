@@ -51,7 +51,7 @@ func TestDeriveSubjectsFileClass(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runVerb(verbDerive, []string{
+	code := runDeriveIn(t, newTestEnv(t), []string{
 		"subjects", "--policy", subjectsPolicy, "--class", "go-binary",
 		"--expected", filepath.Join(subjectsFixtures, "go", "expected.json"),
 		"--dir", filepath.Join(subjectsFixtures, "go", "assets"),
@@ -85,7 +85,7 @@ func TestDeriveSubjectsPgrxClass(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runVerb(verbDerive, []string{
+	code := runDeriveIn(t, newTestEnv(t), []string{
 		"subjects", "--policy", subjectsPolicy, "--class", "pgrx-extension",
 		"--expected", filepath.Join(subjectsFixtures, "pgrx", "expected.json"),
 		"--dir", filepath.Join(subjectsFixtures, "pgrx", "assets"),
@@ -116,7 +116,7 @@ func TestDeriveSubjectsRegistryClass(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runVerb(verbDerive, []string{
+	code := runDeriveIn(t, newTestEnv(t), []string{
 		"subjects", "--policy", subjectsPolicy, "--class", "pgrx-extension-image",
 		"--expected", filepath.Join(subjectsFixtures, "images", "expected.json"),
 		"--dir", filepath.Join(subjectsFixtures, "images", "digests"),
@@ -213,7 +213,8 @@ func TestDeriveSubjectsUsage(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if code := runVerb(verbDerive, append([]string{"subjects"}, tc.args...), &stdout, &stderr); code != exitUsage {
+			args := append([]string{"subjects"}, tc.args...)
+			if code := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitUsage {
 				t.Errorf("exit %d, want %d (stderr: %s)", code, exitUsage, stderr.String())
 			}
 
@@ -291,7 +292,7 @@ func TestDeriveSubjectsRefusals(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if code := runVerb(verbDerive, args, &stdout, &stderr); code != exitRefused {
+			if code := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitRefused {
 				t.Errorf("exit %d, want %d (stderr: %s)", code, exitRefused, stderr.String())
 			}
 
@@ -326,7 +327,7 @@ func TestDeriveSubjectsPlacementFailures(t *testing.T) {
 
 		bad := filepath.Join(t.TempDir(), "missing", "subjects")
 
-		code := runVerb(verbDerive, append(append([]string{}, goArgs...), "--subjects-out", bad), &stdout, &stderr)
+		code := runDeriveIn(t, newTestEnv(t), append(append([]string{}, goArgs...), "--subjects-out", bad), &stdout, &stderr)
 		if code != exitRefused {
 			t.Errorf("exit %d, want %d", code, exitRefused)
 		}
@@ -341,7 +342,7 @@ func TestDeriveSubjectsPlacementFailures(t *testing.T) {
 
 		var stderr bytes.Buffer
 
-		if code := runVerb(verbDerive, goArgs, failWriterI{}, &stderr); code != exitIO {
+		if code := runDeriveIn(t, newTestEnv(t), goArgs, failWriterI{}, &stderr); code != exitIO {
 			t.Errorf("exit %d, want %d (stderr: %s)", code, exitIO, stderr.String())
 		}
 	})

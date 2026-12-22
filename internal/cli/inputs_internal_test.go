@@ -267,11 +267,12 @@ func TestEmitStreamGuards(t *testing.T) {
 func TestDeriveVersionPrereleaseBase(t *testing.T) {
 	hist := releaseHistory()
 	hist.tags = []string{"v1.0.0-rc.1"}
-	withHistory(t, hist, nil)
+	e := newTestEnv(t)
+	withHistory(e, hist, nil)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runVerb(verbDerive, []string{"version", "--git-dir", "."}, &stdout, &stderr)
+	code := runDeriveIn(t, e, []string{"version", "--git-dir", "."}, &stdout, &stderr)
 	if code != exitRefused || !strings.Contains(stderr.String(), "prerelease") {
 		t.Fatalf("derive = %d, stderr %q — want the prerelease refusal", code, stderr.String())
 	}
@@ -284,25 +285,29 @@ func TestDeriveStreamGuardsOverAFailingHistory(t *testing.T) {
 	t.Run("version", func(t *testing.T) {
 		hist := releaseHistory()
 		hist.tagsErr = errors.New("git said no")
-		withHistory(t, hist, nil)
-		sweepWriteFailures(t, []string{"derive", "version", "--git-dir", "."})
+		e := newTestEnv(t)
+		withHistory(e, hist, nil)
+		sweepIn(t, e, []string{"derive", "version", "--git-dir", "."})
 	})
 
 	t.Run("notes", func(t *testing.T) {
 		hist := releaseHistory()
 		hist.tagsErr = errors.New("git said no")
-		withHistory(t, hist, nil)
-		sweepWriteFailures(t, []string{"derive", "notes", "--git-dir", "."})
+		e := newTestEnv(t)
+		withHistory(e, hist, nil)
+		sweepIn(t, e, []string{"derive", "notes", "--git-dir", "."})
 	})
 
 	t.Run("a passing notes render", func(t *testing.T) {
-		withHistory(t, releaseHistory(), nil)
-		sweepWriteFailures(t, []string{"derive", "notes", "--git-dir", "."})
+		e := newTestEnv(t)
+		withHistory(e, releaseHistory(), nil)
+		sweepIn(t, e, []string{"derive", "notes", "--git-dir", "."})
 	})
 
 	t.Run("a passing version derivation", func(t *testing.T) {
-		withHistory(t, releaseHistory(), nil)
-		sweepWriteFailures(t, []string{"derive", "version", "--git-dir", "."})
+		e := newTestEnv(t)
+		withHistory(e, releaseHistory(), nil)
+		sweepIn(t, e, []string{"derive", "version", "--git-dir", "."})
 	})
 }
 

@@ -347,7 +347,7 @@ func (la *levelArgs) members(forge gh.Forge) (*enumerated, error) {
 		declared = doc.Population
 	}
 
-	pop, err := resolvePopulation(population.Scope{Org: la.org}, forge, declared)
+	pop, err := resolvePopulation(context.TODO(), population.Scope{Org: la.org}, forge, declared)
 	if err != nil {
 		return nil, err
 	}

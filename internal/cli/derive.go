@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -18,45 +17,16 @@ import (
 
 	"github.com/monumental-archive/stele/internal/convcommit"
 	"github.com/monumental-archive/stele/internal/derive"
-	"github.com/monumental-archive/stele/internal/gh"
-	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
 // deriveVersion is the mode's name in the dispatch vocabulary.
 const deriveVersion = "version"
 
-// The derive-side effect seam, swapped only by tests — the same pattern
-// as the verify and emit seams.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var openDeriveGit = func(dir string) (deriveHistory, error) {
-	return gitrepo.Open(context.TODO(), dir)
-}
-
-// The forge seam for the ONE question this verb asks a network:
-// which release hangs on the previous tag. Asked only when the caller
-// names a repository, so an unflagged run stays the offline
-// derivation it has always been.
-//
-// Concrete, like the claims and facts seams: tests point it at their
-// own server, which exercises the real decode and the real
-// absent-release answer rather than a stub's opinion of them.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var newReleaseClient = func() *gh.Client {
-	token := os.Getenv("GITHUB_TOKEN")
-	if token == "" {
-		token = os.Getenv("GH_TOKEN")
-	}
-
-	return gh.New(token)
-}
-
 // deriveHistory is the history a version decision reads. Narrow on
 // purpose: the decision never writes, never networks, and never
-// touches the ledger, and a seam that could is a seam that will. The
-// one forge read this verb can make is a separate seam above, so no
+// touches the ledger, and an interface that could is one that will. The
+// one forge read this verb can make goes through env.newClient, so no
 // history read can grow into one by accident.
 type deriveHistory interface {
 	Tags(ctx context.Context, ref string) ([]string, error)
@@ -91,8 +61,8 @@ type derived struct {
 // characters dates the release a day later than the rest of the world
 // saw it. Measured against a published changelog, which is how it was
 // found. One instant, one date, wherever it was authored.
-func (d *derived) date() (string, error) {
-	stamp, err := d.history.CommitTime(context.TODO(), d.ref)
+func (d *derived) date(ctx context.Context) (string, error) {
+	stamp, err := d.history.CommitTime(ctx, d.ref)
 	if err != nil {
 		return "", err
 	}
@@ -105,7 +75,7 @@ func (d *derived) date() (string, error) {
 	return at.UTC().Format(time.DateOnly), nil
 }
 
-// deriveArgs is everything `derive version` reads.
+// deriveArgs is everything the modes that read a history take.
 type deriveArgs struct {
 	gitDir    string
 	ref       string
@@ -116,6 +86,12 @@ type deriveArgs struct {
 	releaseAs string
 	repo      string
 	zeroX     bool
+
+	// What one mode reads beyond the flags above; the others leave theirs
+	// empty.
+	notes notesArgs
+	bump  bumpArgs
+	plan  planArgs
 }
 
 // deriveCommand declares `stele derive <mode>`. Four modes read a git
@@ -123,7 +99,9 @@ type deriveArgs struct {
 // inputs, and shares nothing with them but the verb.
 func deriveCommand() *command {
 	shared := func(mode, about string) *command {
-		return &command{name: mode, about: about, oldNamed: deriveMode}
+		return &command{name: mode, about: about, run: func(ctx context.Context, e *env, args []string) error {
+			return deriveMode(ctx, e, mode, args)
+		}}
 	}
 
 	return &command{
@@ -145,58 +123,58 @@ executor runs: the version, the notes, the commit's
 contents, the branch it lands on and the tag that
 follows — safe to compute twice, and --prepare writes
 the tree it names`),
-			{name: deriveSBOM, oldRun: deriveSBOMCmd, about: `an artifact's inventory (SPDX 2.3), from one of three
+			{name: deriveSBOM, run: deriveSBOMCmd, about: `an artifact's inventory (SPDX 2.3), from one of three
 sources: the shipped binaries' embedded module lists
 (stamped with the released commit, --expect-revision),
 a Cargo package's own resolved closure scoped to the
 target it was built for, or an aggregation of
 per-artifact documents into the release view — which is
 folded from them, never derived a second time`},
-			{name: deriveFacts, oldRun: deriveFactsCmd, about: `the OCI image metadata one release asserts on its
+			{name: deriveFacts, run: deriveFactsCmd, about: `the OCI image metadata one release asserts on its
 images: provenance from the released commit and the
 forge, editorial with derived defaults, licence
 validated as an SPDX expression and shipped canonical`},
-			{name: deriveVEX, oldRun: deriveVEXCmd, about: `this release's coverage document: every shipped
+			{name: deriveVEX, run: deriveVEXCmd, about: `this release's coverage document: every shipped
 inventory scanned, every finding joined to the recorded
 decisions by exact (advisory, package, version), and a
 refusal when a gate-class finding has no decision; the
 base-layer ecosystems and the author are the assert
 policy's, and --inventories finds the documents itself`},
-			{name: deriveClaims, oldRun: deriveClaimsCmd, about: `the control claims for one branch, matched by RULE
+			{name: deriveClaims, run: deriveClaimsCmd, about: `the control claims for one branch, matched by RULE
 CONTENT against the forge's live enforcement state
 through the policy's declared table; a lapsed control
 is absent, an unreadable one refuses`},
-			{name: deriveVEXSubjects, oldRun: deriveVEXSubjectsCmd, about: `the signing plan for VEX decisions: per decision,
+			{name: deriveVEXSubjects, run: deriveVEXSubjectsCmd, about: `the signing plan for VEX decisions: per decision,
 which published releases it reaches and the subjects
 a claim about it is signed over — the assert engine's
 own inventory walk and join, read from the other
 direction — or why it is refused; with
 --unsigned-only, the decisions the store already holds
 are omitted (exit 4 when the store cannot be read)`},
-			{name: deriveSignerDigest, oldRun: deriveSignerDigestCmd, about: `the one commit a workflow tree pins its trusted
+			{name: deriveSignerDigest, run: deriveSignerDigestCmd, about: `the one commit a workflow tree pins its trusted
 signer at, read from the job-level uses: lines the
 platform runs; the signer is the policy's, a tree
 pinning none or two refuses`},
-			{name: deriveSubjects, oldRun: deriveSubjectsCmd, about: `the digests a build's provenance names: every asset
+			{name: deriveSubjects, run: deriveSubjectsCmd, about: `the digests a build's provenance names: every asset
 the class's planned legs must produce, present exactly
 once and nothing unplanned, as sha256 lines flat and
 grouped by leg — or a registry class's image digests`},
-			{name: deriveInventories, oldRun: deriveInventoriesCmd, about: `a release's every inventory in one call: the plans
+			{name: deriveInventories, run: deriveInventoriesCmd, about: `a release's every inventory in one call: the plans
 judged as assert plans judges them, one document per
 judged entry and the release view folded from them, or
 the shipped binaries' own, or the forge's dependency
 graph for a tree tracking no manifest — and the list of
 documents the release decision covers on stdout`},
-			{name: deriveInventoryPlan, oldRun: deriveInventoryPlanCmd, about: `a build leg's inventory plan, the document
+			{name: deriveInventoryPlan, run: deriveInventoryPlanCmd, about: `a build leg's inventory plan, the document
 assert plans judges, by the kind the class declares in
 the policy: one entry per packaged crate, or one
 per variant cell, named under the class's planned prefix`},
-			{name: derivePopulation, oldRun: derivePopulationCmd, about: `the population every assert target walks, printed:
+			{name: derivePopulation, run: derivePopulationCmd, about: `the population every assert target walks, printed:
 each member's resolved tracks and the reconciliation
 by name; exit 1 when roster and listing disagree, 4
 when the listing cannot be read. With --repo and
 --tracks: is it a member, and do the tracks match`},
-			{name: deriveClasses, oldRun: deriveClassesCmd, about: `the evidence classes a release request declares: each
+			{name: deriveClasses, run: deriveClassesCmd, about: `the evidence classes a release request declares: each
 requested class validated against the policy's
 evidence.classes and expanded as its declares say,
 printed as classes=<list> and each declared output`},
@@ -205,153 +183,185 @@ printed as classes=<list> and each declared output`},
 }
 
 // deriveMode runs one of the modes deriveArgs serves.
-func deriveMode(mode string, args []string, stdout, stderr io.Writer) int {
-	da, na, bump, plan, code := parseDeriveArgs(mode, args, stderr)
-	if code != exitOK {
-		return code
+func deriveMode(ctx context.Context, e *env, mode string, args []string) error {
+	da, err := parseDeriveArgs(e, mode, args)
+	if err != nil {
+		return err
 	}
 
-	// The plan writes a document, so it owns stdout the way every other
-	// document mode does: the payload alone when no --out is named.
-	if mode == deriveReleasePlan {
-		return runDeriveMode(plan.out, stdout, stderr,
-			func(doc io.Writer, log *latch) error { return runDeriveReleasePlan(da, na, plan, doc, log) })
+	switch mode {
+	case deriveReleasePlan:
+		// The plan writes a document, so it owns stdout the way every
+		// other document mode does: the payload alone when no --out is
+		// named.
+		return e.document(da.plan.out,
+			func(doc io.Writer, log *latch) error { return runDeriveReleasePlan(ctx, e, da, doc, log) })
+	case deriveNotes:
+		return e.lines(func(out *latch) error { return runDeriveNotes(ctx, e, da, out) })
+	case deriveBump:
+		return e.lines(func(out *latch) error { return runDeriveBump(ctx, e, da, out) })
+	default:
+		return e.lines(func(out *latch) error { return runDeriveVersion(ctx, e, da, out) })
 	}
-
-	out := &latch{w: stdout}
-
-	return finishDerive(runDerive(mode, da, na, bump, out), out, stderr)
 }
 
 // deriveSBOMCmd runs `stele derive sbom`: it reads binaries, not a git
 // history.
-func deriveSBOMCmd(args []string, stdout, stderr io.Writer) int {
-	sa, code := parseSBOMArgs(args, stderr)
-	if code != exitOK {
-		return code
+func deriveSBOMCmd(ctx context.Context, e *env, args []string) error {
+	sa, err := parseSBOMArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	return runDeriveMode(sa.out, stdout, stderr,
-		func(doc io.Writer, log *latch) error { return runDeriveSBOM(sa, doc, log) })
+	return e.document(sa.out,
+		func(doc io.Writer, log *latch) error { return runDeriveSBOM(ctx, e, sa, doc, log) })
 }
 
 // deriveFactsCmd runs `stele derive facts`: it reads a named checkout
 // and the forge, and reports key=value lines rather than a document.
-func deriveFactsCmd(args []string, stdout, stderr io.Writer) int {
-	fa, code := parseFactsArgs(args, stderr)
-	if code != exitOK {
-		return code
+func deriveFactsCmd(ctx context.Context, e *env, args []string) error {
+	fa, err := parseFactsArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	out := &latch{w: stdout}
-
-	return finishDerive(runDeriveFacts(fa, out), out, stderr)
+	return e.lines(func(out *latch) error { return runDeriveFacts(ctx, e, fa, out) })
 }
 
 // deriveVEXCmd runs `stele derive vex`: it scans inventories and renders
 // a document.
-func deriveVEXCmd(args []string, stdout, stderr io.Writer) int {
-	va, code := parseVEXArgs(args, stderr)
-	if code != exitOK {
-		return code
+func deriveVEXCmd(ctx context.Context, e *env, args []string) error {
+	va, err := parseVEXArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	return runDeriveMode(va.out, stdout, stderr,
-		func(doc io.Writer, log *latch) error { return runDeriveVEX(va, doc, log) })
+	return e.document(va.out,
+		func(doc io.Writer, log *latch) error { return runDeriveVEX(ctx, e, va, doc, log) })
 }
 
 // deriveClaimsCmd runs `stele derive claims`: it reads the forge, not a
 // git history — no --git-dir and no range.
-func deriveClaimsCmd(args []string, stdout, stderr io.Writer) int {
-	ca, code := parseClaimsArgs(args, stderr)
-	if code != exitOK {
-		return code
+func deriveClaimsCmd(ctx context.Context, e *env, args []string) error {
+	ca, err := parseClaimsArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	return runDeriveMode(ca.out, stdout, stderr,
-		func(doc io.Writer, log *latch) error { return runDeriveClaims(ca, doc, log) })
+	return e.document(ca.out,
+		func(doc io.Writer, log *latch) error { return runDeriveClaims(ctx, e, ca, doc, log) })
 }
 
 // deriveVEXSubjectsCmd runs `stele derive vex-subjects`. It walks the
 // org's published inventories rather than local ones: which releases a
 // decision reaches is a fact about what is published, so it shares the
 // assert engine's walk.
-func deriveVEXSubjectsCmd(args []string, stdout, stderr io.Writer) int {
-	va, code := parseVEXSubjectsArgs(args, stderr)
-	if code != exitOK {
-		return code
+func deriveVEXSubjectsCmd(ctx context.Context, e *env, args []string) error {
+	va, err := parseVEXSubjectsArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	return runVEXSubjectsCmd(va, stdout, stderr)
+	return e.document(va.out,
+		func(doc io.Writer, log *latch) error { return runDeriveVEXSubjects(ctx, e, va, doc, log) })
 }
 
 // deriveSignerDigestCmd runs `stele derive signer-digest`: it reads a
 // workflow tree, not a history — the one commit the tree pins its
 // trusted signer at.
-func deriveSignerDigestCmd(args []string, stdout, stderr io.Writer) int {
-	sa, code := parseSignerDigestArgs(args, stderr)
-	if code != exitOK {
-		return code
+func deriveSignerDigestCmd(_ context.Context, e *env, args []string) error {
+	sa, err := parseSignerDigestArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	return runDeriveMode("", stdout, stderr,
-		func(doc io.Writer, log *latch) error { return runDeriveSignerDigest(sa, doc, log) })
+	return e.document("", func(doc io.Writer, log *latch) error { return runDeriveSignerDigest(sa, doc, log) })
 }
 
 // deriveSubjectsCmd runs `stele derive subjects`: it reads a directory
 // of built assets against the planned legs — no history, no forge, no
 // document, lines.
-func deriveSubjectsCmd(args []string, stdout, stderr io.Writer) int {
-	sa, code := parseSubjectsArgs(args, stderr)
-	if code != exitOK {
-		return code
+func deriveSubjectsCmd(_ context.Context, e *env, args []string) error {
+	sa, err := parseSubjectsArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	out := &latch{w: stdout}
-
-	return finishDerive(runDeriveSubjects(sa, out), out, stderr)
+	return e.lines(func(out *latch) error { return runDeriveSubjects(sa, out) })
 }
 
 // deriveInventoriesCmd runs `stele derive inventories`: a release's
 // every inventory in one call.
-func deriveInventoriesCmd(args []string, stdout, stderr io.Writer) int {
-	ia, code := parseReleaseInventoriesArgs(args, stderr)
-	if code != exitOK {
-		return code
+func deriveInventoriesCmd(ctx context.Context, e *env, args []string) error {
+	ia, err := parseReleaseInventoriesArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	return runDeriveMode("", stdout, stderr,
-		func(doc io.Writer, log *latch) error { return runDeriveInventories(ia, doc, log) })
+	return e.document("",
+		func(doc io.Writer, log *latch) error { return runDeriveInventories(ctx, e, ia, doc, log) })
 }
 
 // deriveInventoryPlanCmd runs `stele derive inventory-plan`: it reads a
 // build leg's own outputs and the class's planned prefix, and writes the
 // plan `assert plans` judges.
-func deriveInventoryPlanCmd(args []string, stdout, stderr io.Writer) int {
-	pa, code := parseInventoryPlanArgs(args, stderr)
-	if code != exitOK {
-		return code
+func deriveInventoryPlanCmd(_ context.Context, e *env, args []string) error {
+	pa, err := parseInventoryPlanArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	return runDeriveMode(pa.out, stdout, stderr,
+	return e.document(pa.out,
 		func(doc io.Writer, log *latch) error { return runDeriveInventoryPlan(pa, doc, log) })
 }
 
 // derivePopulationCmd runs `stele derive population`: it prints the set
 // every assert target enumerates through, with its own exit codes: 1
 // disagreement, 4 blind.
-func derivePopulationCmd(args []string, stdout, stderr io.Writer) int {
-	pa, code := parsePopulationArgs(args, stderr)
-	if code != exitOK {
-		return code
+func derivePopulationCmd(ctx context.Context, e *env, args []string) error {
+	pa, err := parsePopulationArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	return runDerivePopulation(pa, stdout, stderr)
+	return runDerivePopulation(ctx, e, pa)
 }
 
-// finishDerive maps one mode's outcome onto its exit code: a broken
-// stream is exitIO, a refusal is exitRefused. Shared so a new mode
-// cannot invent a third mapping.
+// lines runs one mode that reports key=value lines, or the text it was
+// asked for, on stdout.
+func (e *env) lines(run func(out *latch) error) error {
+	out := &latch{w: e.stdout}
+
+	return out.outcome(run(out))
+}
+
+// document runs one mode that writes its own document, and decides who
+// owns stdout. When the document is going there (no --out), progress
+// moves to stderr: a caller piping the payload into a job output must
+// receive the payload and nothing else, and a progress line in the
+// middle of a JSON document is a corruption that only shows up in
+// production. When the document has a file of its own, progress keeps
+// stdout.
+func (e *env) document(docPath string, run func(doc io.Writer, log *latch) error) error {
+	out := e.progress(docPath == "")
+
+	return out.outcome(run(e.stdout, out))
+}
+
+// outcome is how a mode that wrote through l and returned err ended: a
+// broken stream is an output failure whatever else happened, because
+// what the mode had to say was not all said.
+func (l *latch) outcome(err error) error {
+	if l.err != nil {
+		return asOutput(l.err)
+	}
+
+	return err
+}
+
+// finishDerive is latch.outcome for a command of the old form: it writes
+// the failure and returns the exit code. The emit modes that have not
+// moved are its callers, and it goes with them (stele#592).
 func finishDerive(err error, out *latch, stderr io.Writer) int {
 	if out.err != nil {
 		return exitIO
@@ -369,13 +379,10 @@ func finishDerive(err error, out *latch, stderr io.Writer) int {
 }
 
 // parseDeriveArgs reads the flag surface.
-func parseDeriveArgs(
-	mode string, args []string, stderr io.Writer,
-) (*deriveArgs, *notesArgs, *bumpArgs, *planArgs, int) {
-	da, na, bump, plan := &deriveArgs{}, &notesArgs{}, &bumpArgs{}, &planArgs{}
+func parseDeriveArgs(e *env, mode string, args []string) (*deriveArgs, error) {
+	da := &deriveArgs{}
 
 	fs := flag.NewFlagSet("stele derive "+mode, flag.ContinueOnError)
-	fs.SetOutput(stderr)
 	fs.StringVar(&da.gitDir, "git-dir", "", "local clone with full history and tags fetched (required)")
 	fs.StringVar(&da.ref, "ref", "HEAD", "revision the release would be cut from")
 	fs.StringVar(&da.prefix, "tag-prefix", derive.DefaultTagPrefix,
@@ -400,86 +407,72 @@ func parseDeriveArgs(
 	}
 
 	if mode == deriveNotes || mode == deriveReleasePlan {
-		fs.StringVar(&na.groups, "groups", "feat=Added,fix=Fixed,perf=Changed,docs=Documentation",
+		fs.StringVar(&da.notes.groups, "groups", "feat=Added,fix=Fixed,perf=Changed,docs=Documentation",
 			"comma-separated type=Heading pairs, scoped keys like chore(deps)=Deps win over the bare type;"+
 				" a type with no heading writes no entry, and an explicit empty heading (chore(canon)=)"+
 				" declares silence for exactly that key while the bare type keeps its heading")
-		fs.StringVar(&na.order, "group-order", "Breaking,Added,Changed,Fixed,Documentation",
+		fs.StringVar(&da.notes.order, "group-order", "Breaking,Added,Changed,Fixed,Documentation",
 			"headings in the order they render; rendering never depends on map order")
-		fs.StringVar(&na.breaking, "breaking-group", "Breaking",
+		fs.StringVar(&da.notes.breaking, "breaking-group", "Breaking",
 			"heading breaking changes are lifted into; empty leaves them in their type's group")
-		fs.StringVar(&na.compareURL, "compare-url", "",
+		fs.StringVar(&da.notes.compareURL, "compare-url", "",
 			"URL prefix a <previous>...<version> range appends to; empty renders plain text")
-		fs.StringVar(&na.releaseURL, "release-url", "",
+		fs.StringVar(&da.notes.releaseURL, "release-url", "",
 			"URL prefix a lone tag appends to, used for a first release")
-		fs.StringVar(&na.pullURL, "pull-url", "", "URL prefix a pull request number appends to")
-		fs.StringVar(&na.date, "date", "",
+		fs.StringVar(&da.notes.pullURL, "pull-url", "", "URL prefix a pull request number appends to")
+		fs.StringVar(&da.notes.date, "date", "",
 			"release date; defaults to the committer date of --ref, never a wall clock")
-		fs.StringVar(&na.changelog, "changelog", "",
+		fs.StringVar(&da.notes.changelog, "changelog", "",
 			"changelog to splice the section into, above its newest section; empty prints instead")
 	}
 
 	if mode == deriveReleasePlan {
-		registerPlanFlags(fs, plan)
+		registerPlanFlags(fs, &da.plan)
 	}
 
 	if mode == deriveBump {
-		fs.BoolVar(&bump.check, "check", false,
+		fs.BoolVar(&da.bump.check, "check", false,
 			"assert every mirror carries the version last released, rewriting nothing; "+
 				"the drift gate a CI run holds between releases. Mirrors carrying exactly "+
 				"the version this range derives are the release being cut (check=pending), "+
 				"not drift")
-		fs.StringVar(&bump.date, "date", "",
+		fs.StringVar(&da.bump.date, "date", "",
 			"release date for CITATION.cff's date-released; defaults to the committer date of --ref, never a wall clock")
-		fs.StringVar(&bump.expect, "expect", "",
+		fs.StringVar(&da.bump.expect, "expect", "",
 			"with --check: hold the mirrors against this stated version instead of the last release; history "+
 				"is not read, so --git-dir need only be the tree")
-		fs.StringVar(&bump.manifestDir, "manifest-dir", "",
+		fs.StringVar(&da.bump.manifestDir, "manifest-dir", "",
 			"with --check: judge the Cargo package at this directory (relative to --git-dir), its version "+
 				"resolved by Cargo's inheritance rule; the root's mirrors are still held to agree")
 	}
 
-	if err := fs.Parse(args); err != nil {
-		return da, na, bump, plan, exitUsage
+	if err := e.parse(fs, args); err != nil {
+		return nil, err
 	}
 
+	if err := da.check(); err != nil {
+		return nil, usageOf(fs.Name(), err)
+	}
+
+	return da, nil
+}
+
+// check refuses a run that does not state its inputs, or states two
+// that contradict each other.
+func (da *deriveArgs) check() error {
 	if da.gitDir == "" {
-		if _, err := fmt.Fprintf(stderr, "stele derive %s: --git-dir is required\n", mode); err != nil {
-			return da, na, bump, plan, exitIO
-		}
-
-		return da, na, bump, plan, exitUsage
+		return errors.New("--git-dir is required")
 	}
 
-	if msg := bump.refusal(); msg != "" {
-		if _, err := fmt.Fprintf(stderr, "stele derive %s: %s\n", mode, msg); err != nil {
-			return da, na, bump, plan, exitIO
-		}
-
-		return da, na, bump, plan, exitUsage
+	if err := da.bump.refusal(); err != nil {
+		return err
 	}
 
 	if da.repo != "" && !strings.Contains(da.repo, "/") {
-		if _, err := fmt.Fprintf(stderr, "stele derive %s: --repo must be owner/name\n", mode); err != nil {
-			return da, na, bump, plan, exitIO
-		}
-
-		return da, na, bump, plan, exitUsage
+		return errors.New("--repo must be owner/name")
 	}
 
-	return da, na, bump, plan, exitOK
-}
-
-// runDerive dispatches the mode onto the shared derivation.
-func runDerive(mode string, da *deriveArgs, na *notesArgs, bump *bumpArgs, out *latch) error {
-	switch mode {
-	case deriveNotes:
-		return runDeriveNotes(da, na, out)
-	case deriveBump:
-		return runDeriveBump(da, bump, out)
-	default:
-		return runDeriveVersion(da, out)
-	}
+	return nil
 }
 
 // splitTypes reads a comma-separated type list, dropping the empty
@@ -498,18 +491,18 @@ func splitTypes(s string) []string {
 
 // deriveRelease is the whole derivation: find the namespace's latest
 // release, read the commits since it, and decide what they call for.
-func deriveRelease(da *deriveArgs, out *latch) (*derived, error) {
+func deriveRelease(ctx context.Context, e *env, da *deriveArgs, out *latch) (*derived, error) {
 	rules, err := derive.NewRules(splitTypes(da.minor), splitTypes(da.silent), da.zeroX)
 	if err != nil {
 		return nil, err
 	}
 
-	history, err := openDeriveGit(da.gitDir)
+	history, err := e.openDeriveGit(ctx, da.gitDir)
 	if err != nil {
 		return nil, err
 	}
 
-	tags, err := history.Tags(context.TODO(), da.ref)
+	tags, err := history.Tags(ctx, da.ref)
 	if err != nil {
 		return nil, err
 	}
@@ -528,7 +521,7 @@ func deriveRelease(da *deriveArgs, out *latch) (*derived, error) {
 		from = derive.Tag(da.prefix, base.Version)
 	}
 
-	commits, unconventional, err := readRange(history, from, da.ref, splitTypes(da.paths))
+	commits, unconventional, err := readRange(ctx, history, from, da.ref, splitTypes(da.paths))
 	if err != nil {
 		return nil, err
 	}
@@ -559,7 +552,7 @@ func deriveRelease(da *deriveArgs, out *latch) (*derived, error) {
 	out.logf("base %s, %d commit(s) in range", start, len(commits))
 
 	if da.releaseAs != "" {
-		if decision, err = declare(da, history, decision, out); err != nil {
+		if decision, err = declare(ctx, da, history, decision, out); err != nil {
 			return nil, err
 		}
 	}
@@ -572,13 +565,15 @@ func deriveRelease(da *deriveArgs, out *latch) (*derived, error) {
 // from the ones this ref descends from: reachability is the right
 // question for measuring a range and the wrong one for minting a name
 // (gitrepo.AllTags).
-func declare(da *deriveArgs, history deriveHistory, decision derive.Decision, out *latch) (derive.Decision, error) {
+func declare(
+	ctx context.Context, da *deriveArgs, history deriveHistory, decision derive.Decision, out *latch,
+) (derive.Decision, error) {
 	version, err := semver.StrictNewVersion(da.releaseAs)
 	if err != nil {
 		return derive.Decision{}, fmt.Errorf("derive: --release-as %q: %w", da.releaseAs, err)
 	}
 
-	all, err := history.AllTags(context.TODO())
+	all, err := history.AllTags(ctx)
 	if err != nil {
 		return derive.Decision{}, err
 	}
@@ -603,13 +598,13 @@ func declare(da *deriveArgs, history deriveHistory, decision derive.Decision, ou
 }
 
 // runDeriveVersion reports the decision.
-func runDeriveVersion(da *deriveArgs, out *latch) error {
-	d, err := deriveRelease(da, out)
+func runDeriveVersion(ctx context.Context, e *env, da *deriveArgs, out *latch) error {
+	d, err := deriveRelease(ctx, e, da, out)
 	if err != nil {
 		return err
 	}
 
-	previous, err := resolvePrevious(da, d.base, out)
+	previous, err := resolvePrevious(ctx, e, da, d.base, out)
 	if err != nil {
 		return err
 	}
@@ -631,7 +626,9 @@ func runDeriveVersion(da *deriveArgs, out *latch) error {
 // reporting no release. The caller asked; a run that swallowed the
 // failure would publish "there is no previous release" as a derived
 // fact when what happened was that nobody could see.
-func resolvePrevious(da *deriveArgs, base derive.Base, out *latch) (*derive.Previous, error) {
+func resolvePrevious(
+	ctx context.Context, e *env, da *deriveArgs, base derive.Base, out *latch,
+) (*derive.Previous, error) {
 	previous := derive.PreviousOf(base)
 
 	if !previous.Exists || da.repo == "" {
@@ -640,7 +637,7 @@ func resolvePrevious(da *deriveArgs, base derive.Base, out *latch) (*derive.Prev
 
 	owner, name, _ := strings.Cut(da.repo, "/")
 
-	release, found, err := newReleaseClient().ReleaseByTag(context.TODO(), owner, name, previous.Tag)
+	release, found, err := e.newClient().ReleaseByTag(ctx, owner, name, previous.Tag)
 	if err != nil {
 		return nil, fmt.Errorf("derive version: the release on %s: %w", previous.Tag, err)
 	}
@@ -668,8 +665,10 @@ func resolvePrevious(da *deriveArgs, base derive.Base, out *latch) (*derive.Prev
 
 // readRange lists the commits a release would cover and parses each
 // message, counting the ones that say nothing about versioning.
-func readRange(history deriveHistory, from, to string, paths []string) ([]convcommit.Commit, int, error) {
-	revs, err := history.Commits(context.TODO(), from, to, paths...)
+func readRange(
+	ctx context.Context, history deriveHistory, from, to string, paths []string,
+) ([]convcommit.Commit, int, error) {
+	revs, err := history.Commits(ctx, from, to, paths...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -678,7 +677,7 @@ func readRange(history deriveHistory, from, to string, paths []string) ([]convco
 	unconventional := 0
 
 	for _, rev := range revs {
-		message, msgErr := history.Message(context.TODO(), rev)
+		message, msgErr := history.Message(ctx, rev)
 		if msgErr != nil {
 			return nil, 0, msgErr
 		}
@@ -763,17 +762,8 @@ func reportPrevious(previous *derive.Previous, out *latch) error {
 	return nil
 }
 
-// runDeriveMode runs one mode that writes its own document, mapping
-// the two failure kinds onto their exit codes: a broken stream is
-// exitIO, a refusal is exitRefused. Shared so a new mode cannot
-// invent a third mapping.
-//
-// It also decides who owns stdout. When the document is going there
-// (no --out), progress moves to stderr: a caller piping the payload
-// into a job output must receive the payload and nothing else, and a
-// progress line in the middle of a JSON document is a corruption that
-// only shows up in production. When the document has a file of its
-// own, progress keeps stdout.
+// runDeriveMode is env.document for a command of the old form, with
+// finishDerive's callers and its end (stele#592).
 func runDeriveMode(docPath string, stdout, stderr io.Writer, run func(io.Writer, *latch) error) int {
 	logTo := stdout
 	if docPath == "" {
