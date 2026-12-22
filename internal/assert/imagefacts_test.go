@@ -8,6 +8,7 @@
 package assert_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -38,9 +39,9 @@ type fakeRegistry struct {
 // and never a tag. It exists so this fake still satisfies the reader
 // interface — a registry seam that can answer "what does this tag name
 // now" is what the continuous publish surface reads (stele#249).
-func (fakeRegistry) Resolve(_, _ string) (string, error) { return "", nil }
+func (fakeRegistry) Resolve(_ context.Context, _, _ string) (string, error) { return "", nil }
 
-func (f fakeRegistry) Index(_, _ string) ([]byte, error) {
+func (f fakeRegistry) Index(_ context.Context, _, _ string) ([]byte, error) {
 	if f.indexErr != nil {
 		return nil, f.indexErr
 	}
@@ -48,7 +49,7 @@ func (f fakeRegistry) Index(_, _ string) ([]byte, error) {
 	return []byte(f.index), nil
 }
 
-func (f fakeRegistry) ConfigLabels(_, digest string) (map[string]string, error) {
+func (f fakeRegistry) ConfigLabels(_ context.Context, _, digest string) (map[string]string, error) {
 	if f.labelsErr != nil {
 		return nil, f.labelsErr
 	}
@@ -188,7 +189,9 @@ func TestImageFactsVerdicts(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			rep, err := assert.ImageFacts(testImage, testDigest, []byte(tt.facts), tt.reg, report.NewJournal(), discard)
+			rep, err := assert.ImageFacts(
+				t.Context(), testImage, testDigest, []byte(tt.facts), tt.reg, report.NewJournal(), discard,
+			)
 			if err != nil {
 				t.Fatalf("ImageFacts: %v", err)
 			}
@@ -256,7 +259,7 @@ func TestImageFactsRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := assert.ImageFacts(tt.image, tt.digest, []byte(tt.facts), tt.reg, report.NewJournal(), discard)
+			_, err := assert.ImageFacts(t.Context(), tt.image, tt.digest, []byte(tt.facts), tt.reg, report.NewJournal(), discard)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("error = %v, want substring %q", err, tt.want)
 			}

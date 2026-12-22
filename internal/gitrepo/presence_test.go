@@ -29,7 +29,7 @@ func commitsOnly(t *testing.T, src *gittest.Repo) string {
 			"+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*",
 		},
 	} {
-		cmd := exec.Command("git", args...) //nolint:gosec,noctx // fixed executable, test-owned args
+		cmd := exec.CommandContext(t.Context(), "git", args...) //nolint:gosec // fixed executable, test-owned args
 		cmd.Env = gitrepo.Env()
 
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -56,12 +56,13 @@ func TestHasCommit(t *testing.T) {
 
 	dir := commitsOnly(t, src)
 
-	r, err := gitrepo.Open(dir)
+	r, err := gitrepo.Open(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command("git", "-C", dir, "hash-object", "-w", "--stdin") //nolint:gosec,noctx // test-owned args
+	//nolint:gosec // test-owned args
+	cmd := exec.CommandContext(t.Context(), "git", "-C", dir, "hash-object", "-w", "--stdin")
 	cmd.Env = gitrepo.Env()
 	cmd.Stdin = bytes.NewReader([]byte("a blob\n"))
 
@@ -98,7 +99,7 @@ func TestHasCommit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := r.HasCommit(tc.oid)
+			got, err := r.HasCommit(t.Context(), tc.oid)
 
 			switch {
 			case tc.want == "" && err != nil:
@@ -123,7 +124,7 @@ func TestHasCommitOnAStoreGitCannotRead(t *testing.T) {
 	held := src.Commit("feat: on main")
 	dir := commitsOnly(t, src)
 
-	r, err := gitrepo.Open(dir)
+	r, err := gitrepo.Open(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func TestHasCommitOnAStoreGitCannotRead(t *testing.T) {
 		t.Fatal(rerr)
 	}
 
-	got, err := r.HasCommit(held)
+	got, err := r.HasCommit(t.Context(), held)
 	if got || err == nil || !strings.Contains(err.Error(), "gitrepo: is "+held+" held: git cat-file -e: exit status 128") {
 		t.Fatalf("HasCommit = %v, %v; want the failure named, never an absence", got, err)
 	}

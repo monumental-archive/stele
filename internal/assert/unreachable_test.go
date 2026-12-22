@@ -139,7 +139,7 @@ func TestTagsGitFailingStillCannotJudge(t *testing.T) {
 
 	want := "assert: commit " + genesisRev + " of acme/widget: " + failing.Error()
 
-	_, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
+	_, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
 		f, &fakeTagVerifier{}, mainOnly, report.NewJournal(), func(string, ...any) {})
 	if err == nil || err.Error() != want {
 		t.Fatalf("Tags = %v, want %q", err, want)

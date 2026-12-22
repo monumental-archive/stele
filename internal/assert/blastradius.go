@@ -38,6 +38,7 @@
 package assert
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -199,6 +200,7 @@ func (b *BlastRadiusPolicy) validate() error {
 
 // BlastRadius walks one org's SBOMs and seals the triage verdict.
 func BlastRadius(
+	ctx context.Context,
 	pol *Policy, pop *population.Set, forge gh.Forge, scanner osv.Scanner, decisions *vexjoin.Decisions,
 	j *report.Journal, log Logf,
 ) (*report.Report, error) {
@@ -254,7 +256,7 @@ func BlastRadius(
 		Org: org, SBOMSuffix: *ev.SBOMSuffix, Forge: forge, Scanner: scanner,
 	}
 
-	if err := walk.Releases(repos, w.inventory); err != nil {
+	if err := walk.Releases(ctx, repos, w.inventory); err != nil {
 		return nil, err
 	}
 

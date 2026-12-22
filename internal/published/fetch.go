@@ -22,6 +22,7 @@
 package published
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -68,7 +69,7 @@ type Fetcher struct {
 	UserAgent string
 	// Sleep spends a nap. Injected, so the schedule is asserted
 	// without a test taking the ten minutes it describes.
-	Sleep func(time.Duration)
+	Sleep func(context.Context, time.Duration) error
 	// Log receives each retry's account of itself; nil discards it.
 	Log func(format string, args ...any)
 	// MaxBytes bounds one download; zero means the package's MaxBytes.
@@ -80,7 +81,7 @@ func New(userAgent string) *Fetcher {
 	return &Fetcher{
 		HTTP:      &http.Client{Timeout: httpTimeout},
 		UserAgent: userAgent,
-		Sleep:     time.Sleep,
+		Sleep:     gh.Sleep,
 	}
 }
 
@@ -99,7 +100,7 @@ var errTooLarge = errors.New("larger than a released artifact may be")
 //
 //	<name>: not served after 10 minutes
 //	<name>: failed with HTTP 503
-func (f *Fetcher) Fetch(name, url string) (string, error) {
+func (f *Fetcher) Fetch(ctx context.Context, name, url string) (string, error) {
 	var (
 		attempt, failures int
 		waited            time.Duration
@@ -108,14 +109,14 @@ func (f *Fetcher) Fetch(name, url string) (string, error) {
 	for {
 		attempt++
 
-		digest, err := f.once(url)
+		digest, err := f.once(ctx, url)
 
 		var nap time.Duration
 
 		switch {
 		case err == nil:
 			return digest, nil
-		case errors.Is(err, errTooLarge):
+		case ctx.Err() != nil, errors.Is(err, errTooLarge):
 			return "", fmt.Errorf("%s: %w", name, err)
 		case errors.Is(err, errNotServed):
 			if waited >= NotServedBudget {
@@ -136,16 +137,18 @@ func (f *Fetcher) Fetch(name, url string) (string, error) {
 			f.logf("%s: failed with %v (try %d of %d), retrying in %s", name, err, failures, FailureTries, nap)
 		}
 
-		f.Sleep(nap)
+		if err := f.Sleep(ctx, nap); err != nil {
+			return "", fmt.Errorf("%s: %w", name, err)
+		}
+
 		waited += nap
 	}
 }
 
 // once is one request, classified: the digest of a served file, the
 // not-yet-served 404, or a failure that names its status.
-func (f *Fetcher) once(url string) (string, error) {
-	//nolint:noctx // the CLI has no cancellation surface; the client carries the timeout
-	req, err := http.NewRequest(http.MethodGet, url, http.NoBody)
+func (f *Fetcher) once(ctx context.Context, url string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
 		return "", fmt.Errorf("no HTTP status (%w)", err)
 	}

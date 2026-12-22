@@ -155,7 +155,9 @@ func (w *releaseWorld) run(t *testing.T) (*verify.ReleaseVerdict, error) {
 func (w *releaseWorld) release(t *testing.T) (*verify.ReleaseVerdict, error) {
 	t.Helper()
 
-	return verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store.view(), fakeBV{}, discardLog)
+	return verify.Release(
+		t.Context(), loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store.view(), fakeBV{}, discardLog,
+	)
 }
 
 // mutate reaches into the provenance statement by path — the rows
@@ -210,7 +212,7 @@ func TestReleaseRunnerEnvironmentIsDeclared(t *testing.T) {
 	w.build(t)
 
 	if _, err := verify.Release(
-		declared.Verify(), coords, w.subjects, w.plan(), pins, w.store.view(), fakeBV{}, discardLog,
+		t.Context(), declared.Verify(), coords, w.subjects, w.plan(), pins, w.store.view(), fakeBV{}, discardLog,
 	); err != nil {
 		t.Fatalf("Release = %v — a runner environment the policy lists must verify", err)
 	}
@@ -233,7 +235,9 @@ func TestReleaseWithoutDecisionPolicy(t *testing.T) {
 	p := loadPolicy(t)
 	p.Trust.Decision = nil
 
-	verdict, err := verify.Release(p, coords, w.subjects, verify.SBOMs{}, pins, w.store.view(), fakeBV{}, discardLog)
+	verdict, err := verify.Release(
+		t.Context(), p, coords, w.subjects, verify.SBOMs{}, pins, w.store.view(), fakeBV{}, discardLog,
+	)
 	if err != nil {
 		t.Fatalf("Release without a decision policy = %v", err)
 	}
@@ -252,7 +256,9 @@ func TestReleaseProvenance(t *testing.T) {
 	w := newReleaseWorld()
 	w.build(t)
 
-	verdict, err := verify.ReleaseProvenance(loadPolicy(t), coords, w.subjects, pins, w.store.view(), fakeBV{}, discardLog)
+	verdict, err := verify.ReleaseProvenance(
+		t.Context(), loadPolicy(t), coords, w.subjects, pins, w.store.view(), fakeBV{}, discardLog,
+	)
 	if err != nil {
 		t.Fatalf("ReleaseProvenance = %v", err)
 	}
@@ -268,7 +274,7 @@ func TestReleaseProvenance(t *testing.T) {
 	}
 
 	if _, perr := verify.ReleaseProvenance(
-		loadPolicy(t), coords, nil, pins, w.store.view(), fakeBV{}, discardLog,
+		t.Context(), loadPolicy(t), coords, nil, pins, w.store.view(), fakeBV{}, discardLog,
 	); perr == nil {
 		t.Error("ReleaseProvenance verified an empty subject manifest")
 	}
@@ -506,7 +512,7 @@ func TestReleaseInputRefusals(t *testing.T) {
 			t.Parallel()
 
 			_, err := verify.Release(
-				loadPolicy(t), tt.coords, tt.subjects, w.plan(), tt.pins, w.store.view(), fakeBV{}, discardLog,
+				t.Context(), loadPolicy(t), tt.coords, tt.subjects, w.plan(), tt.pins, w.store.view(), fakeBV{}, discardLog,
 			)
 			if err == nil {
 				t.Fatal("Release accepted what it must refuse")
@@ -584,7 +590,9 @@ func TestReleaseStoreAndBundleFailures(t *testing.T) {
 			w.sbomSHA: w2.store.bundles[w.sbomSHA],
 		}}
 
-		_, err := verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, store.view(), fakeBV{}, discardLog)
+		_, err := verify.Release(
+			t.Context(), loadPolicy(t), coords, w.subjects, w.plan(), pins, store.view(), fakeBV{}, discardLog,
+		)
 		if err == nil || !strings.Contains(err.Error(), "disagrees on the source revision") {
 			t.Errorf("Release error = %v, want the revision-fold refusal", err)
 		}

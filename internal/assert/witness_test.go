@@ -92,7 +92,7 @@ func TestTagsWithNoProtectedBranch(t *testing.T) {
 
 	tv := &fakeTagVerifier{}
 
-	rep, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
+	rep, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
 		conformantTags(), tv, nil, report.NewJournal(), func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Tags = %v", err)

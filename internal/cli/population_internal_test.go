@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -27,7 +28,7 @@ type popForge struct {
 	listErr error
 }
 
-func (f *popForge) ListRepos(string) ([]gh.Repo, error) { return f.repos, f.listErr }
+func (f *popForge) ListRepos(context.Context, string) ([]gh.Repo, error) { return f.repos, f.listErr }
 
 // popOrg is three live repositories, an archive and a fork.
 func popOrg() *popForge {

@@ -13,6 +13,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -38,7 +39,7 @@ func throttlingForge(t *testing.T, respond func(http.ResponseWriter)) *gh.Client
 	c := gh.New("test-token")
 	c.Base = srv.URL
 	c.Download = srv.URL
-	c.Sleep = func(time.Duration) {} // no wall time in tests
+	c.Sleep = func(context.Context, time.Duration) error { return nil } // no wall time in tests
 
 	return c
 }
@@ -144,7 +145,7 @@ func TestAThrottledFetchCannotJudge(t *testing.T) {
 	orig := newGitSession
 	newGitSession = func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
 		return &gitfetch.Session{
-			Fetcher: &gitfetch.Fetcher{Sleep: func(time.Duration) {}},
+			Fetcher: &gitfetch.Fetcher{Sleep: func(context.Context, time.Duration) error { return nil }},
 			Remote:  func(owner, repo string) string { return srv.URL + "/" + owner + "/" + repo + ".git" },
 			Want:    want,
 			Log:     log,

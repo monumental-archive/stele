@@ -6,6 +6,7 @@ package assert_test
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 
@@ -57,7 +58,7 @@ type fakeScanner struct {
 	err error
 }
 
-func (f fakeScanner) Scan([]byte) ([]byte, error) {
+func (f fakeScanner) Scan(context.Context, []byte) ([]byte, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -119,7 +120,7 @@ func runBlast(t *testing.T, f *fakeForge, scanner osv.Scanner, d *vexjoin.Decisi
 
 	pol := loadBlastPolicy(t)
 
-	rep, err := assert.BlastRadius(pol, orgPop(t, f, nil), f, scanner, d,
+	rep, err := assert.BlastRadius(t.Context(), pol, orgPop(t, f, nil), f, scanner, d,
 		report.NewJournal(), func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("BlastRadius: %v", err)
@@ -353,8 +354,11 @@ func TestBlastRadiusPolicyRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := assert.BlastRadius(noSection, orgPop(t, blastForge(), nil), blastForge(), fakeScanner{out: "{}"},
-		&vexjoin.Decisions{}, report.NewJournal(), func(string, ...any) {}); err == nil {
+	_, err = assert.BlastRadius(
+		t.Context(), noSection, orgPop(t, blastForge(), nil), blastForge(), fakeScanner{out: "{}"},
+		&vexjoin.Decisions{}, report.NewJournal(), func(string, ...any) {},
+	)
+	if err == nil {
 		t.Fatal("a policy with no blastRadius section did not refuse")
 	}
 }

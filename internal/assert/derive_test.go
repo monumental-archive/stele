@@ -5,6 +5,7 @@
 package assert_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -25,7 +26,7 @@ type scriptedContract struct {
 	err error
 }
 
-func (s scriptedContract) Contract(*assert.ReleaseView) (*assert.Contract, bool, error) {
+func (s scriptedContract) Contract(context.Context, *assert.ReleaseView) (*assert.Contract, bool, error) {
 	return s.c, s.c != nil, s.err
 }
 
@@ -43,7 +44,7 @@ func deriveOne(
 
 	var logs []string
 
-	in, err := loadTestPolicy(t).Evidence.DeriveRelease(viewOf(f, "widget"), src,
+	in, err := loadTestPolicy(t).Evidence.DeriveRelease(t.Context(), viewOf(f, "widget"), src,
 		func(format string, _ ...any) { logs = append(logs, format) })
 
 	return in, logs, err
@@ -95,7 +96,7 @@ func TestDeriveReleaseIsTheWalksReading(t *testing.T) {
 
 	roots.Publish = loadTestPolicy(t).Evidence.Publish
 
-	pins, err := roots.Resolve(viewOf(deepForge(), "widget"))
+	pins, err := roots.Resolve(t.Context(), viewOf(deepForge(), "widget"))
 	if err != nil || pins != deep.releasePins[0] {
 		t.Errorf("pins = %+v, %v; the walk verified %+v", pins, err, deep.releasePins[0])
 	}
@@ -311,7 +312,7 @@ func TestNewPinRoots(t *testing.T) {
 
 		roots.Publish = loadTestPolicy(t).Evidence.Publish
 
-		pins, rerr := roots.Resolve(viewOf(deepForge(), "widget"))
+		pins, rerr := roots.Resolve(t.Context(), viewOf(deepForge(), "widget"))
 		if rerr != nil || pins != (verify.Pins{Machinery: machineryPin40, Signer: signerPin40}) {
 			t.Fatalf("Resolve = %+v, %v; want the pins the declared stub names", pins, rerr)
 		}
@@ -331,7 +332,7 @@ func TestNewPinRoots(t *testing.T) {
 
 		roots.Publish = loadTestPolicy(t).Evidence.Publish
 
-		pins, rerr := roots.Resolve(viewOf(deepForge(), "widget"))
+		pins, rerr := roots.Resolve(t.Context(), viewOf(deepForge(), "widget"))
 		if rerr != nil || pins != (verify.Pins{Machinery: machineryPin40, Signer: signerPin40}) {
 			t.Fatalf("Resolve = %+v, %v; want the pins the declared stub names", pins, rerr)
 		}
@@ -350,7 +351,7 @@ func TestNewPinRoots(t *testing.T) {
 			t.Fatalf("roots = %+v, %v", roots, err)
 		}
 
-		pins, err := roots.Resolve(viewOf(f, "widget"))
+		pins, err := roots.Resolve(t.Context(), viewOf(f, "widget"))
 		if err != nil || pins != (verify.Pins{Signer: tagSHA40, Machinery: tagSHA40}) {
 			t.Fatalf("Resolve = %+v, %v; want both pins at the tag's commit", pins, err)
 		}

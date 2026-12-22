@@ -6,6 +6,7 @@
 package assert_test
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"slices"
@@ -166,7 +167,7 @@ func reads(made []string, of string) int {
 	return len(slices.DeleteFunc(slices.Clone(made), func(r string) bool { return r != of }))
 }
 
-func (f *fakeForge) ListRepos(string) ([]gh.Repo, error) {
+func (f *fakeForge) ListRepos(context.Context, string) ([]gh.Repo, error) {
 	if f.reposErr != nil {
 		return nil, f.reposErr
 	}
@@ -189,7 +190,7 @@ const testOrg = "acme"
 func orgPop(t *testing.T, lister gh.RepoLister, d *population.Declaration) *population.Set {
 	t.Helper()
 
-	set, err := population.Scope{Org: testOrg}.Resolve(lister, d)
+	set, err := population.Scope{Org: testOrg}.Resolve(t.Context(), lister, d)
 	if err != nil {
 		t.Fatalf("resolving the %s population: %v", testOrg, err)
 	}
@@ -201,7 +202,7 @@ func orgPop(t *testing.T, lister gh.RepoLister, d *population.Declaration) *popu
 func repoPop(t *testing.T, repo string) *population.Set {
 	t.Helper()
 
-	set, err := population.Scope{Repo: repo}.Resolve(nil, nil)
+	set, err := population.Scope{Repo: repo}.Resolve(t.Context(), nil, nil)
 	if err != nil {
 		t.Fatalf("resolving the %s population: %v", repo, err)
 	}
@@ -209,21 +210,21 @@ func repoPop(t *testing.T, repo string) *population.Set {
 	return set
 }
 
-func (f *fakeForge) ReleaseTags(_, repo string) ([]string, error) {
+func (f *fakeForge) ReleaseTags(_ context.Context, _, repo string) ([]string, error) {
 	return f.tags[repo], f.tear("ReleaseTags")
 }
 
-func (f *fakeForge) ReleaseDate(_, _, _ string) (time.Time, error) {
+func (f *fakeForge) ReleaseDate(_ context.Context, _, _, _ string) (time.Time, error) {
 	return time.Time{}, errors.New("this fixture serves no release date")
 }
 
-func (f *fakeForge) ReleaseAssets(_, repo, tag string) ([]string, error) {
+func (f *fakeForge) ReleaseAssets(_ context.Context, _, repo, tag string) ([]string, error) {
 	f.listReads = append(f.listReads, repo+"@"+tag)
 
 	return f.assets[repo+"@"+tag], f.tear("ReleaseAssets")
 }
 
-func (f *fakeForge) Asset(_, repo, tag, name string) ([]byte, error) {
+func (f *fakeForge) Asset(_ context.Context, _, repo, tag, name string) ([]byte, error) {
 	f.assetReads = append(f.assetReads, repo+"@"+tag+"/"+name)
 
 	if err := f.tear("Asset"); err != nil {
@@ -242,7 +243,7 @@ func (f *fakeForge) Asset(_, repo, tag, name string) ([]byte, error) {
 	return []byte(content), nil
 }
 
-func (f *fakeForge) TagCommit(_, _, tag string) (string, error) {
+func (f *fakeForge) TagCommit(_ context.Context, _, _, tag string) (string, error) {
 	if err := f.tear("TagCommit"); err != nil {
 		return "", err
 	}
@@ -255,7 +256,7 @@ func (f *fakeForge) TagCommit(_, _, tag string) (string, error) {
 }
 
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (f *fakeForge) FileAt(_, repo, path, ref string) ([]byte, bool, error) {
+func (f *fakeForge) FileAt(_ context.Context, _, repo, path, ref string) ([]byte, bool, error) {
 	f.fileReads = append(f.fileReads, repo+":"+ref+":"+path)
 
 	if err := f.tear("FileAt"); err != nil {
@@ -271,7 +272,7 @@ func (f *fakeForge) FileAt(_, repo, path, ref string) ([]byte, bool, error) {
 	return []byte(content), ok, nil
 }
 
-func (f *fakeForge) Attestations(_, _, digest string) ([]jsonx.Raw, error) {
+func (f *fakeForge) Attestations(_ context.Context, _, _, digest string) ([]jsonx.Raw, error) {
 	f.storeReads = append(f.storeReads, digest)
 
 	if err := f.tear("Attestations"); err != nil {
@@ -286,15 +287,15 @@ func (f *fakeForge) Attestations(_, _, digest string) ([]jsonx.Raw, error) {
 	return out, nil
 }
 
-func (f *fakeForge) PackageVersionDigest(_, pkg, _ string) (string, error) {
+func (f *fakeForge) PackageVersionDigest(_ context.Context, _, pkg, _ string) (string, error) {
 	return f.pkgDigest[pkg], f.tear("PackageVersionDigest")
 }
 
-func (f *fakeForge) Workflows(_, repo string) ([]workflow.File, error) {
+func (f *fakeForge) Workflows(_ context.Context, _, repo string) ([]workflow.File, error) {
 	return f.workflows[repo], f.tear("Workflows")
 }
 
-func (f *fakeForge) FailedRuns(_, repo, branch string) ([]string, error) {
+func (f *fakeForge) FailedRuns(_ context.Context, _, repo, branch string) ([]string, error) {
 	return f.failedRuns[repo+"@"+branch], f.tear("FailedRuns")
 }
 
@@ -342,7 +343,7 @@ type fakeAttestor struct {
 }
 
 func (a *fakeAttestor) Verify(
-	owner, repo, digest string, candidates []assert.Candidate, predicateType string,
+	_ context.Context, owner, repo, digest string, candidates []assert.Candidate, predicateType string,
 ) error {
 	a.seen = append(a.seen, digest)
 	a.candidates = append(a.candidates, candidates...)
@@ -371,7 +372,7 @@ func runEvidenceWith(t *testing.T, f *fakeForge, debt []report.Exception, policy
 		assert.WorkflowSource{Policy: pol.Evidence},
 	}
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 		report.NewJournal(debt...), nil, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence: %v", err)
@@ -539,7 +540,7 @@ func TestEvidenceBurnedIsNarrow(t *testing.T) {
 	pol.Evidence.PublishWorkflows = []string{"publish", "self-publish"}
 	src4 := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	rep4, err := assert.Evidence(pol, orgPop(t, f4, nil), f4, src4, &fakeAttestor{},
+	rep4, err := assert.Evidence(t.Context(), pol, orgPop(t, f4, nil), f4, src4, &fakeAttestor{},
 		report.NewJournal(), nil, nil,
 		func(string, ...any) {})
 	if err != nil {
@@ -556,7 +557,7 @@ func TestEvidenceBurnedIsNarrow(t *testing.T) {
 	f5.failedRuns = map[string][]string{"widget@v1.0.0": {"scorecard", "publish"}}
 	src5 := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	rep5, err := assert.Evidence(pol, orgPop(t, f5, nil), f5, src5, &fakeAttestor{},
+	rep5, err := assert.Evidence(t.Context(), pol, orgPop(t, f5, nil), f5, src5, &fakeAttestor{},
 		report.NewJournal(), nil, nil,
 		func(string, ...any) {})
 	if err != nil {
@@ -648,7 +649,7 @@ func TestEvidenceSingleRepoPopulation(t *testing.T) {
 		assert.WorkflowSource{Policy: pol.Evidence},
 	}
 
-	rep, err := assert.Evidence(pol, repoPop(t, "acme/widget"), f, src,
+	rep, err := assert.Evidence(t.Context(), pol, repoPop(t, "acme/widget"), f, src,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence: %v", err)
@@ -679,7 +680,7 @@ func TestEvidenceOutsideItsTrack(t *testing.T) {
 	// Over the organisation and over the one repository alike: what
 	// owes nothing on this track has nothing for this walk to judge,
 	// and the walk says which track rather than sealing a verdict.
-	set, serr := population.Scope{Repo: "acme/widget"}.Resolve(nil, sourceOnly)
+	set, serr := population.Scope{Repo: "acme/widget"}.Resolve(t.Context(), nil, sourceOnly)
 	if serr != nil {
 		t.Fatalf("resolving the single-repository population: %v", serr)
 	}
@@ -688,7 +689,7 @@ func TestEvidenceOutsideItsTrack(t *testing.T) {
 		"organisation": orgPop(t, f, sourceOnly),
 		"repository":   set,
 	} {
-		_, err := assert.Evidence(pol, pop, f, src, &fakeAttestor{}, report.NewJournal(), nil, nil, silent)
+		_, err := assert.Evidence(t.Context(), pol, pop, f, src, &fakeAttestor{}, report.NewJournal(), nil, nil, silent)
 		if err == nil || !strings.Contains(err.Error(), "outside the build track") {
 			t.Fatalf("%s scope: error = %v, want the track contradiction", name, err)
 		}

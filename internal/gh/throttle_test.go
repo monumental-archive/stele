@@ -12,6 +12,7 @@
 package gh_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -225,7 +226,11 @@ func newProbe(t *testing.T, refuse int, respond func(http.ResponseWriter)) *prob
 	c.Download = srv.URL
 	// The clock is the assertion, not wall time: a ladder that honours
 	// the host's wait and one that ignores it differ only here.
-	c.Sleep = func(d time.Duration) { p.waits = append(p.waits, d) }
+	c.Sleep = func(_ context.Context, d time.Duration) error {
+		p.waits = append(p.waits, d)
+
+		return nil
+	}
 	p.client = c
 
 	return p
@@ -327,7 +332,7 @@ func TestThrottleJoinsTheLadder(t *testing.T) {
 
 			p := newProbe(t, tc.refuse, tc.respond)
 
-			repos, err := p.client.ListRepos("acme")
+			repos, err := p.client.ListRepos(t.Context(), "acme")
 
 			switch {
 			case tc.found && (err != nil || len(repos) != 1):
@@ -445,7 +450,7 @@ func TestRateLimitWaitComesFromTheResponse(t *testing.T) {
 
 			p := newProbe(t, tc.refuse, tc.respond)
 
-			repos, err := p.client.ListRepos("acme")
+			repos, err := p.client.ListRepos(t.Context(), "acme")
 
 			switch {
 			case tc.found && (err != nil || len(repos) != 1):
@@ -511,9 +516,13 @@ func TestAssetRateLimitHonoursTheNamedWait(t *testing.T) {
 	ownTransport(c, srv)
 	c.Base = srv.URL
 	c.Download = srv.URL
-	c.Sleep = func(d time.Duration) { waits = append(waits, d) }
+	c.Sleep = func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
 
-	body, err := c.Asset("acme", "widget", "v1.0.0", "app.bin")
+		return nil
+	}
+
+	body, err := c.Asset(t.Context(), "acme", "widget", "v1.0.0", "app.bin")
 	if err != nil || string(body) != "asset bytes" {
 		t.Fatalf("Asset = %q, %v — a rate-limited download must not end the walk", body, err)
 	}
@@ -546,7 +555,7 @@ func TestThrottleIsNotTheForbiddenSentinel(t *testing.T) {
 
 			p := newProbe(t, 99, tc.respond)
 
-			_, err := p.client.ListRepos("acme")
+			_, err := p.client.ListRepos(t.Context(), "acme")
 
 			if got := errors.Is(err, gh.ErrForbidden); got != tc.forbidden {
 				t.Fatalf("errors.Is(%v, ErrForbidden) = %v, want %v", err, got, tc.forbidden)
@@ -570,7 +579,7 @@ func TestThrottledCaptureRecordsNothing(t *testing.T) {
 	p := newProbe(t, 99, secondaryLimit403)
 	into := filepath.Join(t.TempDir(), "capture")
 
-	_, err := (gh.Capture{Live: p.client, Dir: into}).ListRepos("acme")
+	_, err := (gh.Capture{Live: p.client, Dir: into}).ListRepos(t.Context(), "acme")
 	if err == nil || !strings.Contains(err.Error(), "throttled this walk") {
 		t.Fatalf("ListRepos = %v, want the throttle refusal", err)
 	}
@@ -609,9 +618,13 @@ func TestAssetThrottleIsRetried(t *testing.T) {
 	ownTransport(c, srv)
 	c.Base = srv.URL
 	c.Download = srv.URL
-	c.Sleep = func(d time.Duration) { waits = append(waits, d) }
+	c.Sleep = func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
 
-	body, err := c.Asset("acme", "widget", "v1.0.0", "app.bin")
+		return nil
+	}
+
+	body, err := c.Asset(t.Context(), "acme", "widget", "v1.0.0", "app.bin")
 	if err != nil || string(body) != "asset bytes" {
 		t.Fatalf("Asset = %q, %v — a throttled download must not end the walk", body, err)
 	}
@@ -708,9 +721,9 @@ func TestAttestationStoreThrottleIsTyped(t *testing.T) {
 			c := gh.New("")
 			c.HTTP = srv.Client()
 			c.Base = srv.URL
-			c.Sleep = func(time.Duration) {}
+			c.Sleep = noWait
 
-			_, err := c.Attestations("acme", "widget", strings.Repeat("8", 64))
+			_, err := c.Attestations(t.Context(), "acme", "widget", strings.Repeat("8", 64))
 			if err == nil {
 				t.Fatal("Attestations answered where the store refused")
 			}
@@ -826,7 +839,7 @@ func TestThrottleRefusalPrintsItsEvidence(t *testing.T) {
 				writeBody(w, []byte(tc.body))
 			})
 
-			_, err := p.client.ListRepos("acme")
+			_, err := p.client.ListRepos(t.Context(), "acme")
 			if err == nil {
 				t.Fatal("ListRepos answered where the forge throttled")
 			}
@@ -859,7 +872,7 @@ func TestThrottleRefusalNeverPrintsACredential(t *testing.T) {
 		w.WriteHeader(http.StatusForbidden)
 	})
 
-	_, err := p.client.ListRepos("acme")
+	_, err := p.client.ListRepos(t.Context(), "acme")
 	if err == nil || !errors.Is(err, gh.ErrThrottled) {
 		t.Fatalf("ListRepos = %v, want the throttle refusal", err)
 	}

@@ -7,6 +7,7 @@
 package vexsubjects_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -73,13 +74,15 @@ type fakeForge struct {
 
 func (f *fakeForge) Repos(string) ([]string, error) { return []string{"widget"}, nil }
 
-func (f *fakeForge) ReleaseTags(_, repo string) ([]string, error) { return f.tags[repo], nil }
+func (f *fakeForge) ReleaseTags(_ context.Context, _, repo string) ([]string, error) {
+	return f.tags[repo], nil
+}
 
-func (f *fakeForge) ReleaseAssets(_, repo, tag string) ([]string, error) {
+func (f *fakeForge) ReleaseAssets(_ context.Context, _, repo, tag string) ([]string, error) {
 	return f.assets[repo+"@"+tag], nil
 }
 
-func (f *fakeForge) Asset(_, repo, tag, name string) ([]byte, error) {
+func (f *fakeForge) Asset(_ context.Context, _, repo, tag, name string) ([]byte, error) {
 	key := repo + "@" + tag + "/" + name
 
 	content, ok := f.bytes[key]
@@ -90,7 +93,7 @@ func (f *fakeForge) Asset(_, repo, tag, name string) ([]byte, error) {
 	return []byte(content), nil
 }
 
-func (f *fakeForge) Attestations(_, _, digest string) ([]jsonx.Raw, error) {
+func (f *fakeForge) Attestations(_ context.Context, _, _, digest string) ([]jsonx.Raw, error) {
 	if f.unstored[digest] {
 		return nil, nil
 	}
@@ -98,26 +101,32 @@ func (f *fakeForge) Attestations(_, _, digest string) ([]jsonx.Raw, error) {
 	return []jsonx.Raw{jsonx.Raw(`{"bundle": true}`)}, nil
 }
 
-func (f *fakeForge) ReleaseDate(_, _, _ string) (time.Time, error) {
+func (f *fakeForge) ReleaseDate(_ context.Context, _, _, _ string) (time.Time, error) {
 	return time.Time{}, errors.New("this fixture serves no release date")
 }
 
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (f *fakeForge) FileAt(_, _, _, _ string) ([]byte, bool, error) { return nil, false, nil }
+func (f *fakeForge) FileAt(_ context.Context, _, _, _, _ string) ([]byte, bool, error) {
+	return nil, false, nil
+}
 
-func (f *fakeForge) PackageVersionDigest(_, _, _ string) (string, error) { return "", nil }
+func (f *fakeForge) PackageVersionDigest(_ context.Context, _, _, _ string) (string, error) {
+	return "", nil
+}
 
 func (f *fakeForge) WorkflowContents(_, _ string) ([][]byte, error) { return nil, nil }
 
-func (f *fakeForge) Workflows(_, _ string) ([]workflow.File, error) { return nil, nil }
+func (f *fakeForge) Workflows(_ context.Context, _, _ string) ([]workflow.File, error) {
+	return nil, nil
+}
 
-func (f *fakeForge) FailedRuns(_, _, _ string) ([]string, error) { return nil, nil }
+func (f *fakeForge) FailedRuns(_ context.Context, _, _, _ string) ([]string, error) { return nil, nil }
 
 // scanner answers per SBOM CONTENT, so a fixture can ship one release
 // whose inventory names the package and another whose does not.
 type scanner struct{ f *fakeForge }
 
-func (s scanner) Scan(sbom []byte) ([]byte, error) {
+func (s scanner) Scan(_ context.Context, sbom []byte) ([]byte, error) {
 	if s.f.scanZero[string(sbom)] {
 		return nil, osv.ErrZeroPackages
 	}
@@ -172,7 +181,7 @@ func TestAffected(t *testing.T) {
 
 	f := twoReleases()
 
-	doc, err := deriverOver(f).Affected([]string{"widget"}, decided(t, decisionDoc(pkgVer)),
+	doc, err := deriverOver(f).Affected(t.Context(), []string{"widget"}, decided(t, decisionDoc(pkgVer)),
 		"security/vex/"+advisory+".openvex.json")
 	if err != nil {
 		t.Fatalf("Affected = %v", err)
@@ -210,7 +219,7 @@ func TestAffectedJoinsOnTheExactTriple(t *testing.T) {
 
 	f := twoReleases()
 
-	_, err := deriverOver(f).Affected([]string{"widget"}, decided(t, decisionDoc("0.11.1")),
+	_, err := deriverOver(f).Affected(t.Context(), []string{"widget"}, decided(t, decisionDoc("0.11.1")),
 		"security/vex/"+advisory+".openvex.json")
 	if err == nil || !strings.Contains(err.Error(), "no published release ships a package") {
 		t.Fatalf("error = %v, want the bound-to-nothing refusal", err)
@@ -228,7 +237,7 @@ func TestAffectedOneReleaseManyInventories(t *testing.T) {
 	f.bytes["widget@v1.0.0/sbom-npm-app.spdx.json"] = "second inventory with serde_cbor"
 	f.scanFor["second inventory with serde_cbor"] = scanResult(pkgName, pkgVer)
 
-	doc, err := deriverOver(f).Affected([]string{"widget"}, decided(t, decisionDoc(pkgVer)),
+	doc, err := deriverOver(f).Affected(t.Context(), []string{"widget"}, decided(t, decisionDoc(pkgVer)),
 		"security/vex/"+advisory+".openvex.json")
 	if err != nil {
 		t.Fatalf("Affected = %v", err)
@@ -309,7 +318,7 @@ func TestAffectedRefusals(t *testing.T) {
 				decisions = tt.decisions(t)
 			}
 
-			_, err := deriverOver(f).Affected([]string{"widget"}, decisions, "security/vex/d.openvex.json")
+			_, err := deriverOver(f).Affected(t.Context(), []string{"widget"}, decisions, "security/vex/d.openvex.json")
 			if err == nil {
 				t.Fatal("the derivation accepted what it must refuse")
 			}
@@ -331,7 +340,7 @@ func TestAffectedWithoutChecksumsDeclared(t *testing.T) {
 	d := deriverOver(twoReleases())
 	d.Checksums = ""
 
-	_, err := d.Affected([]string{"widget"}, decided(t, decisionDoc(pkgVer)), "security/vex/d.openvex.json")
+	_, err := d.Affected(t.Context(), []string{"widget"}, decided(t, decisionDoc(pkgVer)), "security/vex/d.openvex.json")
 	if err == nil || !strings.Contains(err.Error(), "no checksum manifest declared") {
 		t.Fatalf("error = %v, want the undeclared-manifest refusal", err)
 	}
@@ -347,7 +356,7 @@ func TestAffectedSkipsReleasesWithoutInventories(t *testing.T) {
 	f := twoReleases()
 	f.assets["widget@v0.9.0"] = []string{"widget-0.9.0.tar.gz"}
 
-	doc, err := deriverOver(f).Affected([]string{"widget"}, decided(t, decisionDoc(pkgVer)),
+	doc, err := deriverOver(f).Affected(t.Context(), []string{"widget"}, decided(t, decisionDoc(pkgVer)),
 		"security/vex/d.openvex.json")
 	if err != nil {
 		t.Fatalf("Affected = %v", err)
@@ -372,7 +381,7 @@ func TestAffectedLogsProgress(t *testing.T) {
 		_ = args
 	}
 
-	if _, err := d.Affected([]string{"widget"}, decided(t, decisionDoc(pkgVer)),
+	if _, err := d.Affected(t.Context(), []string{"widget"}, decided(t, decisionDoc(pkgVer)),
 		"security/vex/d.openvex.json"); err != nil {
 		t.Fatalf("Affected = %v", err)
 	}

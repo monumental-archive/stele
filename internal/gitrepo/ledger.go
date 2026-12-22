@@ -6,6 +6,7 @@
 package gitrepo
 
 import (
+	"context"
 	"fmt"
 	"strings"
 )
@@ -35,8 +36,8 @@ func (r *Repo) Ledger(notesRef string) (*Ledger, error) {
 // contractually identical. It is the read of what git stores now, for
 // reading back a note just written; a walk reads its notes from the
 // history Snapshot took.
-func (l *Ledger) Note(rev string) ([]byte, error) {
-	out, err := l.repo.git("notes", "--ref", l.ref, "list", rev)
+func (l *Ledger) Note(ctx context.Context, rev string) ([]byte, error) {
+	out, err := l.repo.git(ctx, "notes", "--ref", l.ref, "list", rev)
 	if err != nil {
 		// `notes list <obj>` exits 1 with "no note found" — absence,
 		// not failure. Anything else is a real error.
@@ -52,7 +53,7 @@ func (l *Ledger) Note(rev string) ([]byte, error) {
 		return nil, fmt.Errorf("gitrepo: notes list %s returned %q, not a blob id", rev, blob)
 	}
 
-	note, err := l.repo.git("cat-file", "blob", blob)
+	note, err := l.repo.git(ctx, "cat-file", "blob", blob)
 	if err != nil {
 		return nil, fmt.Errorf("gitrepo: cat-file %s: %w", blob, err)
 	}
@@ -68,8 +69,8 @@ func (l *Ledger) Note(rev string) ([]byte, error) {
 // committer identity comes from the repository's local config: who
 // signs the ledger commit is the caller's storage contract, not this
 // package's.
-func (l *Ledger) AddNote(rev string, note []byte) error {
-	if _, err := l.repo.gitIn(note, "notes", "--ref", l.ref, "add", "-f", "-F", "-", rev); err != nil {
+func (l *Ledger) AddNote(ctx context.Context, rev string, note []byte) error {
+	if _, err := l.repo.gitIn(ctx, note, "notes", "--ref", l.ref, "add", "-f", "-F", "-", rev); err != nil {
 		return fmt.Errorf("gitrepo: notes add %s: %w", rev, err)
 	}
 
@@ -83,20 +84,22 @@ func (l *Ledger) AddNote(rev string, note []byte) error {
 // code path AddNote uses), the advanced ref is dry-run pushed
 // (exercising auth and fast-forward server-side), and the ref is
 // restored. --dry-run never updates the remote.
-func (l *Ledger) DryRunPushNotes(remote, token, rev string) error {
-	orig, err := l.repo.git("rev-parse", l.ref)
+func (l *Ledger) DryRunPushNotes(ctx context.Context, remote, token, rev string) error {
+	orig, err := l.repo.git(ctx, "rev-parse", l.ref)
 	if err != nil {
 		return fmt.Errorf("gitrepo: %s is absent — nothing to prove a push against: %w", l.ref, err)
 	}
 
-	if _, err := l.repo.gitIn([]byte("stele preflight — never pushed"),
+	if _, err := l.repo.gitIn(ctx, []byte("stele preflight — never pushed"),
 		"notes", "--ref", l.ref, "add", "-f", "-F", "-", rev); err != nil {
 		return fmt.Errorf("gitrepo: could not annotate %s for the push proof: %w", rev, err)
 	}
 
-	_, pushErr := l.repo.gitAuth(remote, token, "push", "-q", "--dry-run", remote, l.ref+":"+l.ref)
+	_, pushErr := l.repo.gitAuth(ctx, remote, token, "push", "-q", "--dry-run", remote, l.ref+":"+l.ref)
 
-	if _, rerr := l.repo.git("update-ref", l.ref, strings.TrimSpace(string(orig))); rerr != nil {
+	// The ledger ref is put back even when the run was interrupted.
+	_, rerr := l.repo.git(context.WithoutCancel(ctx), "update-ref", l.ref, strings.TrimSpace(string(orig)))
+	if rerr != nil {
 		return fmt.Errorf("gitrepo: restoring %s after the push proof: %w", l.ref, rerr)
 	}
 
@@ -110,8 +113,8 @@ func (l *Ledger) DryRunPushNotes(remote, token, rev string) error {
 
 // FetchNotes force-updates the local notes ref from the remote — the
 // refetch half of the append's compare-and-swap loop.
-func (l *Ledger) FetchNotes(remote, token string) error {
-	if _, err := l.repo.gitAuth(remote, token, "fetch", "-q", remote, "+"+l.ref+":"+l.ref); err != nil {
+func (l *Ledger) FetchNotes(ctx context.Context, remote, token string) error {
+	if _, err := l.repo.gitAuth(ctx, remote, token, "fetch", "-q", remote, "+"+l.ref+":"+l.ref); err != nil {
 		return fmt.Errorf("gitrepo: fetch %s: %w", l.ref, err)
 	}
 
@@ -121,8 +124,8 @@ func (l *Ledger) FetchNotes(remote, token string) error {
 // PushNotes pushes the local notes ref to the remote WITHOUT force —
 // the fast-forward requirement is the compare-and-swap: a push that
 // lands proves the predecessor this run hashed was still the tail.
-func (l *Ledger) PushNotes(remote, token string) error {
-	if _, err := l.repo.gitAuth(remote, token, "push", "-q", remote, l.ref+":"+l.ref); err != nil {
+func (l *Ledger) PushNotes(ctx context.Context, remote, token string) error {
+	if _, err := l.repo.gitAuth(ctx, remote, token, "push", "-q", remote, l.ref+":"+l.ref); err != nil {
 		return fmt.Errorf("gitrepo: push %s: %w", l.ref, err)
 	}
 

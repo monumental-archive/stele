@@ -2,6 +2,7 @@ package emit_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"maps"
 	"os"
@@ -32,7 +33,7 @@ func (w *world) signHalf(t *testing.T, rev string, genesis bool, now func() time
 	in := w.in
 	in.Rev, in.Genesis = rev, genesis
 
-	revs, err := emit.ChainLinks(w.p, &in, &signer, w.s, fakeBV{}, now, discardLog)
+	revs, err := emit.ChainLinks(t.Context(), w.p, &in, &signer, w.s, fakeBV{}, now, discardLog)
 	if err != nil {
 		t.Fatalf("ChainLinks = %v", err)
 	}
@@ -75,7 +76,7 @@ func TestAppendMatchesChainInOnePiece(t *testing.T) {
 		t.Fatal("the signing half wrote to the append half's ledger")
 	}
 
-	if err := emit.Append(split.p, split.appendInputs(links), split.g, fakeBV{}, discardLog); err != nil {
+	if err := emit.Append(t.Context(), split.p, split.appendInputs(links), split.g, fakeBV{}, discardLog); err != nil {
 		t.Fatalf("Append = %v", err)
 	}
 
@@ -114,7 +115,8 @@ func TestAppendWalksTheChainOnce(t *testing.T) {
 	}
 
 	appended := 0
-	if err := emit.Append(w.p, w.appendInputs(links), w.g, countingBV{blobs: &appended}, discardLog); err != nil {
+	err := emit.Append(t.Context(), w.p, w.appendInputs(links), w.g, countingBV{blobs: &appended}, discardLog)
+	if err != nil {
 		t.Fatalf("Append = %v", err)
 	}
 
@@ -133,7 +135,7 @@ func TestAppendGenesis(t *testing.T) {
 	w := newWorld(t)
 	links := w.signHalf(t, rev1, true, fixedNow)
 
-	if err := emit.Append(w.p, w.appendInputs(links), w.g, fakeBV{}, discardLog); err != nil {
+	if err := emit.Append(t.Context(), w.p, w.appendInputs(links), w.g, fakeBV{}, discardLog); err != nil {
 		t.Fatalf("Append = %v", err)
 	}
 
@@ -150,7 +152,7 @@ func TestAppendNothingToAppend(t *testing.T) {
 	w := newWorld(t)
 	w.found(t)
 
-	if err := emit.Append(w.p, w.appendInputs(nil), w.g, fakeBV{}, discardLog); err != nil {
+	if err := emit.Append(t.Context(), w.p, w.appendInputs(nil), w.g, fakeBV{}, discardLog); err != nil {
 		t.Fatalf("Append = %v", err)
 	}
 
@@ -172,32 +174,32 @@ type appendGit struct {
 	added     bool
 }
 
-func (g *appendGit) HistoryAt(b *policy.ProtectedBranch, ref string) (*chain.History, error) {
+func (g *appendGit) HistoryAt(ctx context.Context, b *policy.ProtectedBranch, ref string) (*chain.History, error) {
 	if g.shortOf != "" {
 		return chain.NewHistory(ref, map[string]string{ref: g.shortOf}, nil)
 	}
 
-	return g.fakeGit.HistoryAt(b, ref)
+	return g.fakeGit.HistoryAt(ctx, b, ref)
 }
 
-func (g *appendGit) IsAncestor(rev, ref string) (bool, error) {
-	on, err := g.fakeGit.IsAncestor(rev, ref)
+func (g *appendGit) IsAncestor(ctx context.Context, rev, ref string) (bool, error) {
+	on, err := g.fakeGit.IsAncestor(ctx, rev, ref)
 
 	return on && rev != g.offBranch, err
 }
 
-func (g *appendGit) AddNote(rev string, note []byte) error {
+func (g *appendGit) AddNote(ctx context.Context, rev string, note []byte) error {
 	g.added = true
 
-	return g.fakeGit.AddNote(rev, note)
+	return g.fakeGit.AddNote(ctx, rev, note)
 }
 
-func (g *appendGit) Note(rev string) ([]byte, error) {
+func (g *appendGit) Note(ctx context.Context, rev string) ([]byte, error) {
 	if g.tornRead && g.added {
 		return nil, fakeError("read-back torn")
 	}
 
-	return g.fakeGit.Note(rev)
+	return g.fakeGit.Note(ctx, rev)
 }
 
 // tamperBundle swaps the provenance half's bundle for one covering a
@@ -252,7 +254,7 @@ func TestAppendOverScaffolding(t *testing.T) {
 	links := w.signHalf(t, rev2, false, fixedNow)
 	w.g.notes[rev2] = []byte("scaffolding\n")
 
-	if err := emit.Append(w.p, w.appendInputs(links), w.g, fakeBV{}, discardLog); err != nil {
+	if err := emit.Append(t.Context(), w.p, w.appendInputs(links), w.g, fakeBV{}, discardLog); err != nil {
 		t.Fatalf("Append = %v", err)
 	}
 
@@ -460,7 +462,8 @@ func TestAppendRefusals(t *testing.T) {
 				in := refounded.in
 				in.Rev, in.Genesis = rev1, true
 
-				if err := emit.Chain(refounded.p, &in, refounded.g, refounded.s, fakeBV{}, later, discardLog); err != nil {
+				err := emit.Chain(t.Context(), refounded.p, &in, refounded.g, refounded.s, fakeBV{}, later, discardLog)
+				if err != nil {
 					t.Fatal(err)
 				}
 
@@ -664,7 +667,7 @@ func TestAppendRefusals(t *testing.T) {
 				tt.in(in)
 			}
 
-			err := emit.Append(p, in, g, fakeBV{}, discardLog)
+			err := emit.Append(t.Context(), p, in, g, fakeBV{}, discardLog)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Append = %v, want it to mention %q", err, tt.want)
 			}

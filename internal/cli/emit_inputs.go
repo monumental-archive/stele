@@ -22,6 +22,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -39,7 +40,7 @@ import (
 //
 //nolint:gochecknoglobals // test seam, written only by test setup
 var resolveCommit = func(owner, repo, ref string) (string, bool, error) {
-	return gh.New(forgeToken()).CommitSHA(owner, repo, ref)
+	return gh.New(forgeToken()).CommitSHA(context.TODO(), owner, repo, ref)
 }
 
 // policyPin is the policy pin's alternative form: the ref the caller
@@ -266,7 +267,7 @@ func (p *policyPin) resolve(ea *emitArgs, log func(format string, args ...any)) 
 func (v *vsaInputs) resolveSBOMs(ea *emitArgs, log func(format string, args ...any)) error {
 	forge := newForge()
 
-	names, err := forge.ReleaseAssets(ea.coords.Owner, ea.coords.Repo, ea.tag)
+	names, err := forge.ReleaseAssets(context.TODO(), ea.coords.Owner, ea.coords.Repo, ea.tag)
 	if err != nil {
 		return fmt.Errorf("emit: listing the release's assets: %w", err)
 	}
@@ -278,7 +279,7 @@ func (v *vsaInputs) resolveSBOMs(ea *emitArgs, log func(format string, args ...a
 			continue
 		}
 
-		content, err := forge.Asset(ea.coords.Owner, ea.coords.Repo, ea.tag, name)
+		content, err := forge.Asset(context.TODO(), ea.coords.Owner, ea.coords.Repo, ea.tag, name)
 		if err != nil {
 			return fmt.Errorf("emit: downloading %s: %w", name, err)
 		}

@@ -14,6 +14,7 @@
 package gh
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -64,11 +65,11 @@ type referencedEntry struct {
 }
 
 // WorkflowRun reads one workflow run. found=false is the forge's 404.
-func (c *Client) WorkflowRun(owner, repo string, id uint64) (*WorkflowRun, bool, error) {
+func (c *Client) WorkflowRun(ctx context.Context, owner, repo string, id uint64) (*WorkflowRun, bool, error) {
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) +
 		"/actions/runs/" + strconv.FormatUint(id, 10)
 
-	answer, ok, err := c.get(path, ghJSON)
+	answer, ok, err := c.get(ctx, path, ghJSON)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -113,10 +114,10 @@ type defaultBranchEntry struct {
 // see it — the forge answers both the same way.
 //
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (c *Client) DefaultBranch(owner, repo string) (string, bool, error) {
+func (c *Client) DefaultBranch(ctx context.Context, owner, repo string) (string, bool, error) {
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
 
-	answer, ok, err := c.get(path, ghJSON)
+	answer, ok, err := c.get(ctx, path, ghJSON)
 	if err != nil || !ok {
 		return "", false, err
 	}

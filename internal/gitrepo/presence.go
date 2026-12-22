@@ -22,11 +22,14 @@ package gitrepo
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
 	"strings"
+
+	"github.com/monumental-archive/stele/internal/proc"
 )
 
 // objectIDRE is a full object id in either of git's object formats:
@@ -45,17 +48,17 @@ const notHeld = 1
 // The id must already be a full object id: a ref name or an
 // abbreviation would be resolved by git, and a question about a commit
 // must not become a question about whatever a name points at today.
-func (r *Repo) HasCommit(oid string) (bool, error) {
+func (r *Repo) HasCommit(ctx context.Context, oid string) (bool, error) {
 	if !objectIDRE.MatchString(oid) {
 		return false, fmt.Errorf("gitrepo: %q is not a full hex object id — a commit is asked about by its id", oid)
 	}
 
-	held, err := r.holds(oid)
+	held, err := r.holds(ctx, oid)
 	if err != nil || !held {
 		return false, err
 	}
 
-	out, err := r.git("cat-file", "-t", oid)
+	out, err := r.git(ctx, "cat-file", "-t", oid)
 	if err != nil {
 		return false, fmt.Errorf("gitrepo: type of %s: %w", oid, err)
 	}
@@ -71,18 +74,18 @@ func (r *Repo) HasCommit(oid string) (bool, error) {
 // status and stderr apart, which the package's runner folds into one
 // error: the measured "not held" is exit 1 with nothing on stderr, and
 // it is the only status typed as an answer.
-func (r *Repo) holds(oid string) (bool, error) {
+func (r *Repo) holds(ctx context.Context, oid string) (bool, error) {
 	// The hermetic environment is the package's one definition (Env);
 	// the id is validated hex.
-	//nolint:gosec,noctx // fixed executable, a validated object id; local read, no cancellation surface
-	cmd := exec.Command("git", "-C", r.dir, "cat-file", "-e", oid)
+	//nolint:gosec // fixed executable, a validated object id
+	cmd := exec.CommandContext(ctx, "git", "-C", r.dir, "cat-file", "-e", oid)
 	cmd.Env = Env()
 
 	var stderr bytes.Buffer
 
 	cmd.Stderr = &stderr
 
-	err := cmd.Run()
+	err := proc.Run(ctx, cmd)
 	if err == nil {
 		return true, nil
 	}

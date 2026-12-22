@@ -26,6 +26,7 @@
 package assert
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
@@ -43,7 +44,7 @@ import (
 type ChainVerifier interface {
 	// Verify walks and cryptographically verifies one protected
 	// branch's chain, returning the number of links it proved.
-	Verify(owner, repo string, b *policy.ProtectedBranch) (int, error)
+	Verify(ctx context.Context, owner, repo string, b *policy.ProtectedBranch) (int, error)
 }
 
 // assertionUnactivated is the one assertion a declared chains
@@ -61,7 +62,7 @@ const assertionChains = "chains"
 // runFacts are the caller's facts about the run itself — the trust
 // material it held, which the walk cannot know.
 func Chains(
-	pol *Policy, pop *population.Set, git GitReader, cv ChainVerifier,
+	ctx context.Context, pol *Policy, pop *population.Set, git GitReader, cv ChainVerifier,
 	branches []policy.ProtectedBranch, j *report.Journal, log Logf, runFacts ...report.Fact,
 ) (*report.Report, error) {
 	cp := pol.Chains
@@ -93,7 +94,7 @@ func Chains(
 	w := &chainsWalk{org: org, git: git, cv: cv, branches: branches, j: j, log: log}
 
 	for _, repo := range repos {
-		if err := w.repo(repo); err != nil {
+		if err := w.repo(ctx, repo); err != nil {
 			return nil, err
 		}
 	}
@@ -118,18 +119,18 @@ type chainsWalk struct {
 	links    int
 }
 
-func (w *chainsWalk) repo(repo string) error {
+func (w *chainsWalk) repo(ctx context.Context, repo string) error {
 	for i := range w.branches {
 		b := &w.branches[i]
 
 		// An absent ledger and one with no link on it found a chain alike:
 		// neither does.
-		notes, _, err := w.git.ChainNotes(w.org, repo, *b.NotesRef)
+		notes, _, err := w.git.ChainNotes(ctx, w.org, repo, *b.NotesRef)
 		if err != nil {
 			return fmt.Errorf("assert: chain notes of %s/%s: %w", w.org, repo, err)
 		}
 
-		w.branch(repo, b, notes)
+		w.branch(ctx, repo, b, notes)
 	}
 
 	return nil
@@ -138,7 +139,7 @@ func (w *chainsWalk) repo(repo string) error {
 // branch judges one repository's chain on one protected branch, against
 // that branch's own ledger. Whatever it finds is a verdict on the
 // repository, never a walk that could not run.
-func (w *chainsWalk) branch(repo string, b *policy.ProtectedBranch, notes []gitrepo.ChainNote) {
+func (w *chainsWalk) branch(ctx context.Context, repo string, b *policy.ProtectedBranch, notes []gitrepo.ChainNote) {
 	subject := w.org + "/" + repo
 
 	isFounded, err := founded(notes)
@@ -154,7 +155,7 @@ func (w *chainsWalk) branch(repo string, b *policy.ProtectedBranch, notes []gitr
 		return
 	}
 
-	links, err := w.cv.Verify(w.org, repo, b)
+	links, err := w.cv.Verify(ctx, w.org, repo, b)
 	if c := w.j.Check(subject, assertionChains); err != nil {
 		c.Diverged(b.Ref() + ": " + err.Error())
 

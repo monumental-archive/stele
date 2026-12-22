@@ -11,6 +11,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/monumental-archive/stele/internal/assert"
@@ -38,16 +39,16 @@ type checkedTags struct {
 	checked bool
 }
 
-func (c *checkedTags) TagCommit(owner, repo, tag string) (string, error) {
+func (c *checkedTags) TagCommit(ctx context.Context, owner, repo, tag string) (string, error) {
 	if !c.checked {
-		if err := c.s.Check(); err != nil {
+		if err := c.s.Check(ctx); err != nil {
 			return "", err
 		}
 
 		c.checked = true
 	}
 
-	return c.s.TagCommit(owner, repo, tag)
+	return c.s.TagCommit(ctx, owner, repo, tag)
 }
 
 // contractSources is the one composition of where a release's
@@ -85,7 +86,7 @@ func (va *verifyArgs) derive(out *latch) error {
 
 	logf := func(format string, args ...any) { out.logf("verify: "+format, args...) }
 
-	in, err := va.evidence.DeriveRelease(rel, contractSources(va.evidence), logf)
+	in, err := va.evidence.DeriveRelease(context.TODO(), rel, contractSources(va.evidence), logf)
 	if err != nil {
 		return fmt.Errorf("verify: what %s shipped: %w", rel, err)
 	}
@@ -144,7 +145,7 @@ func (va *verifyArgs) derivePins(rel *assert.ReleaseView, out *latch) error {
 		roots.Publish = va.evidence.Publish
 	}
 
-	pins, err := roots.Resolve(rel)
+	pins, err := roots.Resolve(context.TODO(), rel)
 	if err != nil {
 		return err
 	}

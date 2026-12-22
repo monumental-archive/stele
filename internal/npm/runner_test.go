@@ -15,6 +15,8 @@
 package npm_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,7 +66,7 @@ func TestTreeResolvesFromTheLockfileAlone(t *testing.T) {
 	dir := stubNPM(t, canned, "", 0)
 	pkg := t.TempDir()
 
-	out, err := (npm.Runner{Bin: filepath.Join(dir, "npm")}).Tree(pkg)
+	out, err := (npm.Runner{Bin: filepath.Join(dir, "npm")}).Tree(t.Context(), pkg)
 	if err != nil {
 		t.Fatalf("Tree = %v", err)
 	}
@@ -94,7 +96,7 @@ func TestTreeCarriesNpmsOwnDiagnosis(t *testing.T) {
 
 	dir := stubNPM(t, "", complaint+"\n", 1)
 
-	_, err := (npm.Runner{Bin: filepath.Join(dir, "npm")}).Tree(t.TempDir())
+	_, err := (npm.Runner{Bin: filepath.Join(dir, "npm")}).Tree(t.Context(), t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "missing: left-pad@1.3.0") {
 		t.Fatalf("Tree = %v, want npm's own stderr carried through", err)
 	}
@@ -108,7 +110,7 @@ func TestTreeRefusesAnAbsentBinary(t *testing.T) {
 
 	pkg := t.TempDir()
 
-	_, err := (npm.Runner{Bin: "/no/such/npm"}).Tree(pkg)
+	_, err := (npm.Runner{Bin: "/no/such/npm"}).Tree(t.Context(), pkg)
 	if err == nil || !strings.Contains(err.Error(), pkg) {
 		t.Fatalf("Tree = %v, want a refusal naming %q", err, pkg)
 	}
@@ -122,8 +124,23 @@ func TestRunnerDefaultsToPATH(t *testing.T) {
 	dir := stubNPM(t, `{"name": "x", "version": "1.0.0"}`, "", 0)
 	t.Setenv("PATH", dir)
 
-	out, err := (npm.Runner{}).Tree(t.TempDir())
+	out, err := (npm.Runner{}).Tree(t.Context(), t.TempDir())
 	if err != nil || len(out) == 0 {
 		t.Fatalf("Tree = %q, %v — an unset Bin must resolve npm from PATH", out, err)
+	}
+}
+
+// TestAnInterruptedTreeIsTheContextsError: nothing npm said or exited
+// with stands in for the interrupt.
+func TestAnInterruptedTreeIsTheContextsError(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	bin := filepath.Join(standin.Plant(t, "npm", &standin.Spec{Stdout: "{}"}), "npm")
+
+	if _, err := (npm.Runner{Bin: bin}).Tree(ctx, t.TempDir()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Tree = %v, want the context's error", err)
 	}
 }

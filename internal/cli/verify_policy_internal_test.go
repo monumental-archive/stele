@@ -10,6 +10,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -303,7 +304,7 @@ func TestVerifyPolicyReachesNothing(t *testing.T) {
 
 		return nil, errSinkI
 	}
-	resolveTrustedRoot = func(trust.RootPlan) ([]byte, error) {
+	resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) {
 		t.Error("the load-check resolved a trusted root — TUF is a network reach")
 
 		return nil, errSinkI

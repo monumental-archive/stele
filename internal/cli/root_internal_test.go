@@ -7,6 +7,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"io"
@@ -29,12 +30,12 @@ import (
 // also lets the binary serve as its own stand-in cosign
 // (internal/standin, stele#320).
 func TestMain(m *testing.M) {
-	resolveTrustedRoot = func(p trust.RootPlan) ([]byte, error) {
+	resolveTrustedRoot = func(ctx context.Context, p trust.RootPlan) ([]byte, error) {
 		if p.Origin == trust.OriginTUF {
 			return nil, errors.New("the gate does not reach the network: plan " + p.Describe())
 		}
 
-		return trust.ResolveRoot(p)
+		return trust.ResolveRoot(ctx, p)
 	}
 
 	productionGitSession = newGitSession

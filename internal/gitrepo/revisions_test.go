@@ -35,7 +35,7 @@ func gitAt(t *testing.T, dir string) func(when string, args ...string) string {
 	return func(when string, args ...string) string {
 		t.Helper()
 
-		cmd := exec.Command("git", //nolint:gosec,noctx // fixed executable, test-owned args
+		cmd := exec.CommandContext(t.Context(), "git", //nolint:gosec // fixed executable, test-owned args
 			append([]string{"-C", dir}, args...)...)
 		cmd.Env = gitrepo.Env(
 			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
@@ -110,7 +110,7 @@ func TestRevisionsWalksTheBranchesOwnLine(t *testing.T) {
 
 	dir := mergedRepo(t)
 
-	got, err := openHistory(t, dir).Revisions("HEAD", time.Time{})
+	got, err := openHistory(t, dir).Revisions(t.Context(), "HEAD", time.Time{})
 	if err != nil {
 		t.Fatalf("Revisions = %v", err)
 	}
@@ -142,7 +142,7 @@ func TestRevisionsCountsEveryParent(t *testing.T) {
 
 	dir := mergedRepo(t)
 
-	got, err := openHistory(t, dir).Revisions("HEAD", time.Time{})
+	got, err := openHistory(t, dir).Revisions(t.Context(), "HEAD", time.Time{})
 	if err != nil {
 		t.Fatalf("Revisions = %v", err)
 	}
@@ -199,7 +199,7 @@ func TestRevisionsStopsAtTheCutoff(t *testing.T) {
 				t.Fatal(perr)
 			}
 
-			got, err := r.Revisions("HEAD", since)
+			got, err := r.Revisions(t.Context(), "HEAD", since)
 			if err != nil {
 				t.Fatalf("Revisions = %v", err)
 			}
@@ -253,7 +253,7 @@ func TestRevisionsRefusesAnUnreadableCommitTime(t *testing.T) {
 	rev := git("", "hash-object", "-w", "-t", "commit", "--literally", object)
 	git("", "update-ref", "refs/heads/main", rev)
 
-	_, err := openHistory(t, dir).Revisions("refs/heads/main", time.Time{})
+	_, err := openHistory(t, dir).Revisions(t.Context(), "refs/heads/main", time.Time{})
 	if err == nil || !strings.Contains(err.Error(), "commit time") {
 		t.Fatalf("Revisions = %v, want a refusal naming the commit time it could not read", err)
 	}
@@ -269,7 +269,7 @@ func TestRevisionsRefusesARefThatIsNotThere(t *testing.T) {
 
 	r := openHistory(t, mergedRepo(t))
 
-	got, err := r.Revisions("refs/heads/no-such-branch", time.Time{})
+	got, err := r.Revisions(t.Context(), "refs/heads/no-such-branch", time.Time{})
 	if err == nil {
 		t.Fatalf("Revisions = %v, want a refusal naming the ref", subjects(got))
 	}
@@ -294,7 +294,7 @@ func TestRevisionsRefusesAShallowClone(t *testing.T) {
 
 	shallow := openHistory(t, shallowDir)
 
-	got, err := shallow.Revisions("HEAD", time.Time{})
+	got, err := shallow.Revisions(t.Context(), "HEAD", time.Time{})
 	if err == nil {
 		t.Fatalf("Revisions = %v on a shallow clone, want a refusal", subjects(got))
 	}
@@ -307,7 +307,7 @@ func TestRevisionsRefusesAShallowClone(t *testing.T) {
 	// AllTags is the third read through the same guard, and the one the
 	// version derivation depends on: a shallow clone has no tags, which
 	// reads as a repository that has never released.
-	if _, terr := shallow.AllTags(); !errors.As(terr, &shallowErr) {
+	if _, terr := shallow.AllTags(t.Context()); !errors.As(terr, &shallowErr) {
 		t.Errorf("AllTags error = %v, want a ShallowError", terr)
 	}
 }
@@ -325,7 +325,7 @@ func TestRevisionSubjectIsTheFirstLine(t *testing.T) {
 	r.Commit("fix: one line\n\nwith a body")
 	r.Commit("chore: no body at all")
 
-	revs, err := openHistory(t, r.Dir).Revisions("refs/heads/main", time.Time{})
+	revs, err := openHistory(t, r.Dir).Revisions(t.Context(), "refs/heads/main", time.Time{})
 	if err != nil {
 		t.Fatalf("Revisions = %v", err)
 	}

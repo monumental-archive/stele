@@ -3,6 +3,7 @@ package gitrepo
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -61,8 +62,8 @@ var signatureRE = regexp.MustCompile(`^-----BEGIN (?:PGP SIGNATURE|PGP MESSAGE|S
 
 // TagRefs lists every tag ref, in ref-name order — the order git
 // itself keeps them in.
-func (r *Repo) TagRefs() ([]TagRef, error) {
-	out, err := r.git("for-each-ref", "--format=%(objecttype) %(objectname) %(refname)", "refs/tags")
+func (r *Repo) TagRefs(ctx context.Context) ([]TagRef, error) {
+	out, err := r.git(ctx, "for-each-ref", "--format=%(objecttype) %(objectname) %(refname)", "refs/tags")
 	if err != nil {
 		return nil, fmt.Errorf("gitrepo: listing tags: %w", err)
 	}
@@ -101,12 +102,12 @@ func parseTagRefs(out []byte) ([]TagRef, error) {
 // signature covers. Measured against the forge's own reading of the
 // same tag (stele#384): the payload and signature it served were
 // byte-identical to this split, and an unsigned tag served neither.
-func (r *Repo) TagObject(sha string) (*TagObject, error) {
+func (r *Repo) TagObject(ctx context.Context, sha string) (*TagObject, error) {
 	if !revRE.MatchString(sha) {
 		return nil, fmt.Errorf("gitrepo: tag object %q is not a full object id", sha)
 	}
 
-	raw, err := r.git("cat-file", "tag", sha)
+	raw, err := r.git(ctx, "cat-file", "tag", sha)
 	if err != nil {
 		return nil, fmt.Errorf("gitrepo: tag object %s: %w", sha, err)
 	}
@@ -176,12 +177,12 @@ func signatureStart(raw []byte) int {
 // every tag through it, and TagCommit — the pin the full-depth leg
 // verifies identities against — asks it too, so the two cannot come to
 // disagree about what a tag points at.
-func (r *Repo) ResolveTag(ref TagRef) (string, *TagObject, error) {
+func (r *Repo) ResolveTag(ctx context.Context, ref TagRef) (string, *TagObject, error) {
 	if !ref.Annotated {
 		return ref.ObjectSHA, nil, nil
 	}
 
-	obj, err := r.TagObject(ref.ObjectSHA)
+	obj, err := r.TagObject(ctx, ref.ObjectSHA)
 	if err != nil {
 		return "", nil, err
 	}
@@ -191,8 +192,8 @@ func (r *Repo) ResolveTag(ref TagRef) (string, *TagObject, error) {
 
 // TagCommit resolves one tag, by name, to the object it targets —
 // through ResolveTag, the one resolution.
-func (r *Repo) TagCommit(name string) (string, error) {
-	refs, err := r.TagRefs()
+func (r *Repo) TagCommit(ctx context.Context, name string) (string, error) {
+	refs, err := r.TagRefs(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -202,7 +203,7 @@ func (r *Repo) TagCommit(name string) (string, error) {
 			continue
 		}
 
-		target, _, err := r.ResolveTag(ref)
+		target, _, err := r.ResolveTag(ctx, ref)
 
 		return target, err
 	}
@@ -218,18 +219,18 @@ func (r *Repo) TagCommit(name string) (string, error) {
 // The blobs come out of one cat-file batch rather than one process per
 // note: a ledger is hundreds of notes, and the bytes are the same
 // bytes Ledger.Note reads one at a time.
-func (r *Repo) ChainNotes(notesRef string) ([]ChainNote, bool, error) {
+func (r *Repo) ChainNotes(ctx context.Context, notesRef string) ([]ChainNote, bool, error) {
 	ledger, err := r.Ledger(notesRef)
 	if err != nil {
 		return nil, false, err
 	}
 
-	found, err := r.refExists(ledger.ref)
+	found, err := r.refExists(ctx, ledger.ref)
 	if err != nil || !found {
 		return nil, false, err
 	}
 
-	out, err := r.git("notes", "--ref", ledger.ref, "list")
+	out, err := r.git(ctx, "notes", "--ref", ledger.ref, "list")
 	if err != nil {
 		return nil, false, fmt.Errorf("gitrepo: notes list: %w", err)
 	}
@@ -239,7 +240,7 @@ func (r *Repo) ChainNotes(notesRef string) ([]ChainNote, bool, error) {
 		return nil, false, err
 	}
 
-	contents, err := r.blobs(blobs)
+	contents, err := r.blobs(ctx, blobs)
 	if err != nil {
 		return nil, false, err
 	}
@@ -254,8 +255,8 @@ func (r *Repo) ChainNotes(notesRef string) ([]ChainNote, bool, error) {
 // refExists reports whether a fully qualified ref exists. git's exit
 // status 2 is the false answer; any other failure is a real error — a
 // ref that is broken, or a repository git cannot read.
-func (r *Repo) refExists(ref string) (bool, error) {
-	_, err := r.git("show-ref", "--exists", ref)
+func (r *Repo) refExists(ctx context.Context, ref string) (bool, error) {
+	_, err := r.git(ctx, "show-ref", "--exists", ref)
 	if err == nil {
 		return true, nil
 	}
@@ -298,12 +299,12 @@ func parseNotesList(out []byte) ([]ChainNote, []string, error) {
 // blobs reads many blobs through one `cat-file --batch`, in the order
 // asked. A missing object, or one that is not a blob, refuses the
 // whole read: a ledger read with a hole in it is not a ledger.
-func (r *Repo) blobs(oids []string) ([][]byte, error) {
+func (r *Repo) blobs(ctx context.Context, oids []string) ([][]byte, error) {
 	if len(oids) == 0 {
 		return nil, nil
 	}
 
-	out, err := r.gitIn([]byte(strings.Join(oids, "\n")+"\n"), "cat-file", "--batch")
+	out, err := r.gitIn(ctx, []byte(strings.Join(oids, "\n")+"\n"), "cat-file", "--batch")
 	if err != nil {
 		return nil, fmt.Errorf("gitrepo: reading note blobs: %w", err)
 	}

@@ -30,8 +30,10 @@ func encodedToken() string {
 func TestAFailedCloneNeverPrintsTheToken(t *testing.T) {
 	t.Parallel()
 
-	_, err := gitrepo.Clone(filepath.Join(t.TempDir(), "scratch"), "file:///nonexistent/remote.git", tokenUnderTest,
-		"n", "e@example.com", "refs/heads/main", "refs/notes/commits")
+	_, err := gitrepo.Clone(
+		t.Context(), filepath.Join(t.TempDir(), "scratch"), "file:///nonexistent/remote.git", tokenUnderTest,
+		"n", "e@example.com", "refs/heads/main", "refs/notes/commits",
+	)
 	if err == nil {
 		t.Fatal("Clone fetched from a remote that is not there")
 	}
@@ -129,7 +131,7 @@ func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
 	remote, tip := emitWorld(t)
 	recorded := standInGit(t)
 
-	r, err := gitrepo.Clone(filepath.Join(t.TempDir(), "scratch"), remote, tokenUnderTest,
+	r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "scratch"), remote, tokenUnderTest,
 		"n", "e@example.com", "refs/heads/main", notesRef)
 	if err != nil {
 		t.Fatalf("Clone = %v", err)
@@ -141,19 +143,19 @@ func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
 		t.Fatalf("Ledger = %v", err)
 	}
 
-	if err := l.FetchNotes(remote, tokenUnderTest); err != nil {
+	if err := l.FetchNotes(t.Context(), remote, tokenUnderTest); err != nil {
 		t.Fatalf("FetchNotes = %v", err)
 	}
 
-	if err := l.DryRunPushNotes(remote, tokenUnderTest, tip); err != nil {
+	if err := l.DryRunPushNotes(t.Context(), remote, tokenUnderTest, tip); err != nil {
 		t.Fatalf("DryRunPushNotes = %v", err)
 	}
 
-	if err := l.AddNote(tip, []byte("a note to push")); err != nil {
+	if err := l.AddNote(t.Context(), tip, []byte("a note to push")); err != nil {
 		t.Fatalf("AddNote = %v", err)
 	}
 
-	if err := l.PushNotes(remote, tokenUnderTest); err != nil {
+	if err := l.PushNotes(t.Context(), remote, tokenUnderTest); err != nil {
 		t.Fatalf("PushNotes = %v", err)
 	}
 
@@ -198,7 +200,7 @@ func TestAnAnonymousCallSetsNoCredentialConfig(t *testing.T) {
 	remote, tip := emitWorld(t)
 	recorded := standInGit(t)
 
-	r, err := gitrepo.Clone(filepath.Join(t.TempDir(), "scratch"), remote, "",
+	r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "scratch"), remote, "",
 		"n", "e@example.com", "refs/heads/main", notesRef)
 	if err != nil {
 		t.Fatalf("Clone = %v", err)
@@ -209,15 +211,15 @@ func TestAnAnonymousCallSetsNoCredentialConfig(t *testing.T) {
 		t.Fatalf("Ledger = %v", err)
 	}
 
-	if err := l.FetchNotes(remote, ""); err != nil {
+	if err := l.FetchNotes(t.Context(), remote, ""); err != nil {
 		t.Fatalf("FetchNotes = %v", err)
 	}
 
-	if err := l.DryRunPushNotes(remote, "", tip); err != nil {
+	if err := l.DryRunPushNotes(t.Context(), remote, "", tip); err != nil {
 		t.Fatalf("DryRunPushNotes = %v", err)
 	}
 
-	if err := l.PushNotes(remote, ""); err != nil {
+	if err := l.PushNotes(t.Context(), remote, ""); err != nil {
 		t.Fatalf("PushNotes = %v", err)
 	}
 
@@ -341,7 +343,7 @@ func TestGitsOwnTraceCannotPrintTheToken(t *testing.T) {
 
 	fx := repo(t)
 
-	err := ledgerAt(t, fx.dir).FetchNotes(srv.URL+"/acme/widget.git", tokenUnderTest)
+	err := ledgerAt(t, fx.dir).FetchNotes(t.Context(), srv.URL+"/acme/widget.git", tokenUnderTest)
 	if err == nil {
 		t.Fatal("FetchNotes fetched from a server that refuses everything")
 	}

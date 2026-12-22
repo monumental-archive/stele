@@ -1,6 +1,8 @@
 package pkgtime_test
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,7 +31,7 @@ func TestPublished(t *testing.T) {
 
 	c := serve(t, http.StatusOK, `{"Version":"v1.2.3","Time":"2026-01-02T03:04:05Z"}`)
 
-	when, ok, err := c.Published("pkg:golang/example.com/mod@v1.2.3")
+	when, ok, err := c.Published(t.Context(), "pkg:golang/example.com/mod@v1.2.3")
 	if err != nil || !ok {
 		t.Fatalf("Published = %v, %v, %v", when, ok, err)
 	}
@@ -52,7 +54,7 @@ func TestAnotherEcosystemIsNotAnError(t *testing.T) {
 		"not-a-purl",
 		"pkg:golang/example.com/mod", // no version
 	} {
-		when, ok, err := c.Published(purl)
+		when, ok, err := c.Published(t.Context(), purl)
 		if ok || err != nil || !when.IsZero() {
 			t.Errorf("Published(%q) = %v, %v, %v — want a clean unknown", purl, when, ok, err)
 		}
@@ -77,7 +79,7 @@ func TestModuleCaseEncoding(t *testing.T) {
 
 	c := &pkgtime.Client{GoProxy: srv.URL, HTTP: srv.Client()}
 
-	if _, _, err := c.Published("pkg:golang/github.com/Masterminds/semver@v1.0.0"); err != nil {
+	if _, _, err := c.Published(t.Context(), "pkg:golang/github.com/Masterminds/semver@v1.0.0"); err != nil {
 		t.Fatalf("Published = %v", err)
 	}
 
@@ -101,7 +103,7 @@ func TestPublishedRefusals(t *testing.T) {
 	} {
 		c := serve(t, tt.status, tt.body)
 
-		if _, ok, err := c.Published("pkg:golang/example.com/mod@v1.0.0"); err == nil || ok {
+		if _, ok, err := c.Published(t.Context(), "pkg:golang/example.com/mod@v1.0.0"); err == nil || ok {
 			t.Errorf("%s: Published = %v, %v — want a refusal", tt.name, ok, err)
 		}
 	}
@@ -114,7 +116,7 @@ func TestNonASCIIModuleRefuses(t *testing.T) {
 
 	c := serve(t, http.StatusOK, `{}`)
 
-	if _, _, err := c.Published("pkg:golang/example.com/m%C3%B6d@v1.0.0"); err == nil {
+	if _, _, err := c.Published(t.Context(), "pkg:golang/example.com/m%C3%B6d@v1.0.0"); err == nil {
 		t.Error("a non-ASCII module path did not refuse")
 	}
 }
@@ -150,7 +152,7 @@ func TestUnreadableProxyBaseRefuses(t *testing.T) {
 
 	c := &pkgtime.Client{GoProxy: "http://proxy\x7f.invalid", HTTP: http.DefaultClient}
 
-	_, ok, err := c.Published("pkg:golang/example.com/mod@v1.0.0")
+	_, ok, err := c.Published(t.Context(), "pkg:golang/example.com/mod@v1.0.0")
 	if err == nil || ok {
 		t.Fatalf("Published = %v, %v — an unusable proxy base must refuse", ok, err)
 	}
@@ -167,7 +169,7 @@ func TestUnreachableProxyRefuses(t *testing.T) {
 	c := &pkgtime.Client{GoProxy: srv.URL, HTTP: srv.Client()}
 	srv.Close()
 
-	when, ok, err := c.Published("pkg:golang/example.com/mod@v1.0.0")
+	when, ok, err := c.Published(t.Context(), "pkg:golang/example.com/mod@v1.0.0")
 	if err == nil || ok || !when.IsZero() {
 		t.Fatalf("Published = %v, %v, %v — an unreachable proxy must refuse", when, ok, err)
 	}
@@ -192,7 +194,7 @@ func TestTruncatedProxyResponseRefuses(t *testing.T) {
 
 	c := &pkgtime.Client{GoProxy: srv.URL, HTTP: srv.Client()}
 
-	_, ok, err := c.Published("pkg:golang/example.com/mod@v1.0.0")
+	_, ok, err := c.Published(t.Context(), "pkg:golang/example.com/mod@v1.0.0")
 	if err == nil || ok {
 		t.Fatalf("Published = %v, %v — a truncated body must refuse", ok, err)
 	}
@@ -209,8 +211,28 @@ func TestUndecodableModulePathIsAnotherEcosystem(t *testing.T) {
 
 	c := serve(t, http.StatusOK, `{}`)
 
-	when, ok, err := c.Published("pkg:golang/example.com/m%zzd@v1.0.0")
+	when, ok, err := c.Published(t.Context(), "pkg:golang/example.com/m%zzd@v1.0.0")
 	if ok || err != nil || !when.IsZero() {
 		t.Fatalf("Published = %v, %v, %v — want a clean unknown", when, ok, err)
+	}
+}
+
+// TestInterruptEndsTheRead: a proxy that never answers holds no read
+// past the context.
+func TestInterruptEndsTheRead(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		cancel()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+
+	c := &pkgtime.Client{GoProxy: srv.URL, HTTP: srv.Client()}
+
+	if _, _, err := c.Published(ctx, "pkg:golang/example.com/a@v1.0.0"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Published = %v, want the context's error", err)
 	}
 }

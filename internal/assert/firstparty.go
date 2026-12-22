@@ -7,6 +7,7 @@
 package assert
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strings"
@@ -50,12 +51,14 @@ func (a Approval) String() string {
 // prefix; a reference outside it is another judgment's, or none. A
 // pin-file scope judges no single reference: its subjects are its pin
 // file's, read whole by the walk.
-func (s *BaseImageScope) JudgeBase(ref string, att Attestor, diverge func(string)) (Approval, error) {
+func (s *BaseImageScope) JudgeBase(
+	ctx context.Context, ref string, att Attestor, diverge func(string),
+) (Approval, error) {
 	switch *s.Mechanism {
 	case MechanismProvenanceVerified:
-		return s.judgeProvenance(ref, att, diverge)
+		return s.judgeProvenance(ctx, ref, att, diverge)
 	case MechanismSharedSigner:
-		return s.judgeSharedSigner(ref, att, diverge)
+		return s.judgeSharedSigner(ctx, ref, att, diverge)
 	case MechanismPinFile:
 	}
 
@@ -70,7 +73,9 @@ func (s *BaseImageScope) JudgeBase(ref string, att Attestor, diverge func(string
 // the owner's store: a package's name is not its repository's, and
 // which repository signed is the identity's to say, not where the
 // attestation was found (stele#458).
-func (s *BaseImageScope) judgeProvenance(ref string, att Attestor, diverge func(string)) (Approval, error) {
+func (s *BaseImageScope) judgeProvenance(
+	ctx context.Context, ref string, att Attestor, diverge func(string),
+) (Approval, error) {
 	// Compiled here rather than assumed: policy load already refused
 	// an unparsable pattern, and a walk that PANICS on one instead of
 	// refusing would be the wrong failure at the wrong altitude.
@@ -98,7 +103,7 @@ func (s *BaseImageScope) judgeProvenance(ref string, att Attestor, diverge func(
 	}
 
 	if verr := att.Verify(
-		publisherOwner(*s.RegistryPrefix), "", refDigest(ref), []Candidate{{Identity: identity}}, *s.PredicateType,
+		ctx, publisherOwner(*s.RegistryPrefix), "", refDigest(ref), []Candidate{{Identity: identity}}, *s.PredicateType,
 	); verr != nil {
 		if unseen(verr) {
 			return Approval{}, blind(scopeAssertion(s), ref, "provenance attestations", verr)
@@ -117,7 +122,9 @@ func (s *BaseImageScope) judgeProvenance(ref string, att Attestor, diverge func(
 // derived from the tag by the scope's rules, and the provenance
 // verified under the scope's signer workflow at that ref, from the
 // owner the prefix names, on the runner environment the scope declares.
-func (s *BaseImageScope) judgeSharedSigner(ref string, att Attestor, diverge func(string)) (Approval, error) {
+func (s *BaseImageScope) judgeSharedSigner(
+	ctx context.Context, ref string, att Attestor, diverge func(string),
+) (Approval, error) {
 	rules, err := s.RefRules()
 	if err != nil {
 		return Approval{}, fmt.Errorf("assert: base scope %s %w", *s.Name, err)
@@ -148,7 +155,7 @@ func (s *BaseImageScope) judgeSharedSigner(ref string, att Attestor, diverge fun
 	// The owner's whole store: an image is not named after the
 	// repository that built it, and the candidate anchors the owner
 	// and the ref rather than trusting a name to say whose it is.
-	verr := att.Verify(owner, "", pin.Digest, []Candidate{candidate}, *s.PredicateType)
+	verr := att.Verify(ctx, owner, "", pin.Digest, []Candidate{candidate}, *s.PredicateType)
 
 	switch {
 	case verr == nil:

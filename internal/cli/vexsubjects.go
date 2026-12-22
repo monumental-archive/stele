@@ -7,6 +7,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -203,7 +204,7 @@ func runDeriveVEXSubjects(va *vexSubjectsArgs, doc io.Writer, out *latch) (*vexs
 
 	pl := &vexsubjects.Planner{
 		Derive: func(decisions *vexjoin.Decisions, origin string) (*vexsubjects.Document, error) {
-			return d.Affected(repos, decisions, origin)
+			return d.Affected(context.TODO(), repos, decisions, origin)
 		},
 		UnsignedOnly: va.unsignedOnly,
 		Log:          out.logf,
@@ -220,7 +221,7 @@ func runDeriveVEXSubjects(va *vexSubjectsArgs, doc io.Writer, out *latch) (*vexs
 		pl.StoreOwner, pl.StoreRepo, _ = strings.Cut(va.store, "/")
 	}
 
-	plan, err := pl.Plan(readDecisionFiles(va.decisions))
+	plan, err := pl.Plan(context.TODO(), readDecisionFiles(va.decisions))
 	if err != nil {
 		return nil, fmt.Errorf("derive vex-subjects: %w", err)
 	}

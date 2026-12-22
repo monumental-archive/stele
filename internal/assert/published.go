@@ -21,6 +21,7 @@
 package assert
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -334,13 +335,13 @@ type PublishedFile struct {
 // was served — internal/published's Fetcher, which owns the waiting
 // rule; every refusal it returns is a store that would not answer.
 type BytesFetcher interface {
-	Fetch(name, url string) (string, error)
+	Fetch(ctx context.Context, name, url string) (string, error)
 }
 
 // ImageResolver asks a registry which digest a tag names now: "" when
 // it names none. oci.Reader's Resolve is the production one.
 type ImageResolver interface {
-	Resolve(image, tag string) (string, error)
+	Resolve(ctx context.Context, image, tag string) (string, error)
 }
 
 // Published judges one release's declared subjects against the stores
@@ -357,7 +358,7 @@ type ImageResolver interface {
 // caller writes out for the signer: the set that passed judgment, never
 // a second reading of the inputs.
 func Published(
-	subject string, files []PublishedFile, images []published.Image,
+	ctx context.Context, subject string, files []PublishedFile, images []published.Image,
 	fetch BytesFetcher, registry ImageResolver, j *report.Journal, log Logf,
 ) *report.Report {
 	total := len(files) + len(images)
@@ -378,7 +379,7 @@ func Published(
 	}
 
 	for _, f := range files {
-		served, err := fetch.Fetch(f.Name, f.URL)
+		served, err := fetch.Fetch(ctx, f.Name, f.URL)
 		if err != nil {
 			j.Check(f.Name, assertPublishedRead).Diverged(err.Error())
 
@@ -400,7 +401,7 @@ func Published(
 	for _, img := range images {
 		ref := img.Image + ":" + img.Tag
 
-		resolved, err := registry.Resolve(img.Image, img.Tag)
+		resolved, err := registry.Resolve(ctx, img.Image, img.Tag)
 		if err != nil {
 			j.Check(ref, assertPublishedRead).Diverged(err.Error())
 

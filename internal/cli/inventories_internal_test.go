@@ -9,6 +9,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -84,7 +85,9 @@ type stubGraph struct {
 	err  error
 }
 
-func (s stubGraph) DependencyGraphSBOM(string, string) ([]byte, error) { return s.body, s.err }
+func (s stubGraph) DependencyGraphSBOM(context.Context, string, string) ([]byte, error) {
+	return s.body, s.err
+}
 
 // inventoriesWorld swaps every seam the mode reads: the cargo
 // resolver, the tracked-manifest read and the forge.

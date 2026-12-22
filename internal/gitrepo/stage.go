@@ -6,6 +6,7 @@
 package gitrepo
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
 	"strings"
@@ -26,10 +27,10 @@ type StagedLedger struct {
 // to the copy is stored by git exactly as the ledger would store it,
 // while the ledger ref itself never moves. Discard the copy once the
 // staged notes have been read out.
-func (l *Ledger) Stage() (*StagedLedger, error) {
+func (l *Ledger) Stage(ctx context.Context) (*StagedLedger, error) {
 	staging := stagingPrefix + strings.ToLower(rand.Text())
 
-	found, err := l.repo.refExists(l.ref)
+	found, err := l.repo.refExists(ctx, l.ref)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +38,7 @@ func (l *Ledger) Stage() (*StagedLedger, error) {
 	// An absent ledger (a chain not yet founded) stages as an absent
 	// scratch ref: the first note written creates it.
 	if found {
-		if _, err := l.repo.git("update-ref", staging, l.ref); err != nil {
+		if _, err := l.repo.git(ctx, "update-ref", staging, l.ref); err != nil {
 			return nil, fmt.Errorf("gitrepo: seeding %s from %s: %w", staging, l.ref, err)
 		}
 	}
@@ -46,8 +47,9 @@ func (l *Ledger) Stage() (*StagedLedger, error) {
 }
 
 // Discard deletes the scratch ref.
-func (s *StagedLedger) Discard() error {
-	if _, err := s.repo.git("update-ref", "-d", s.ref); err != nil {
+func (s *StagedLedger) Discard(ctx context.Context) error {
+	// The scratch ref goes even when the run was interrupted.
+	if _, err := s.repo.git(context.WithoutCancel(ctx), "update-ref", "-d", s.ref); err != nil {
 		return fmt.Errorf("gitrepo: deleting %s: %w", s.ref, err)
 	}
 

@@ -10,12 +10,15 @@ package gitrepo
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
 	"strings"
+
+	"github.com/monumental-archive/stele/internal/proc"
 )
 
 // repoLocal are the environment variables git itself names as
@@ -110,9 +113,9 @@ var revRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // Open validates that dir is a git repository. It refuses a directory
 // git does not recognise — a walk over nothing must not report an empty
 // chain.
-func Open(dir string) (*Repo, error) {
+func Open(ctx context.Context, dir string) (*Repo, error) {
 	r := &Repo{dir: dir}
-	if _, err := r.git("rev-parse", "--git-dir"); err != nil {
+	if _, err := r.git(ctx, "rev-parse", "--git-dir"); err != nil {
 		return nil, fmt.Errorf("gitrepo: %s is not a git repository: %w", dir, err)
 	}
 
@@ -120,8 +123,8 @@ func Open(dir string) (*Repo, error) {
 }
 
 // Tip resolves a fully qualified ref to its commit.
-func (r *Repo) Tip(ref string) (string, error) {
-	out, err := r.git("rev-parse", "--verify", ref+"^{commit}")
+func (r *Repo) Tip(ctx context.Context, ref string) (string, error) {
+	out, err := r.git(ctx, "rev-parse", "--verify", ref+"^{commit}")
 	if err != nil {
 		return "", fmt.Errorf("gitrepo: resolve %s: %w", ref, err)
 	}
@@ -138,8 +141,8 @@ func (r *Repo) Tip(ref string) (string, error) {
 // commit ref names. git's exit status 1 is the false answer; any
 // other failure is a real error, kept distinct so an object-store
 // problem can never read as "not on the branch".
-func (r *Repo) IsAncestor(rev, ref string) (bool, error) {
-	_, err := r.git("merge-base", "--is-ancestor", rev, ref)
+func (r *Repo) IsAncestor(ctx context.Context, rev, ref string) (bool, error) {
+	_, err := r.git(ctx, "merge-base", "--is-ancestor", rev, ref)
 	if err == nil {
 		return true, nil
 	}
@@ -154,8 +157,8 @@ func (r *Repo) IsAncestor(rev, ref string) (bool, error) {
 
 // Parents returns every parent of rev, first-parent first — the
 // provenance predicate records full ancestry, not just the walk edge.
-func (r *Repo) Parents(rev string) ([]string, error) {
-	out, err := r.git("rev-list", "--parents", "-n1", rev)
+func (r *Repo) Parents(ctx context.Context, rev string) ([]string, error) {
+	out, err := r.git(ctx, "rev-list", "--parents", "-n1", rev)
 	if err != nil {
 		return nil, fmt.Errorf("gitrepo: parents of %s: %w", rev, err)
 	}
@@ -170,8 +173,8 @@ func (r *Repo) Parents(rev string) ([]string, error) {
 
 // CommitTime returns rev's committer time in strict ISO 8601 — the
 // contemporaneity fact the provenance records.
-func (r *Repo) CommitTime(rev string) (string, error) {
-	out, err := r.git("show", "-s", "--format=%cI", rev+"^{commit}")
+func (r *Repo) CommitTime(ctx context.Context, rev string) (string, error) {
+	out, err := r.git(ctx, "show", "-s", "--format=%cI", rev+"^{commit}")
 	if err != nil {
 		return "", fmt.Errorf("gitrepo: commit time of %s: %w", rev, err)
 	}
@@ -182,8 +185,8 @@ func (r *Repo) CommitTime(rev string) (string, error) {
 // CommitterIdent proves a usable committer identity exists in the
 // repository's local config — the storage contract chain links are
 // committed under. Named refusal, not a bare exit 128 downstream.
-func (r *Repo) CommitterIdent() error {
-	if _, err := r.git("var", "GIT_COMMITTER_IDENT"); err != nil {
+func (r *Repo) CommitterIdent(ctx context.Context) error {
+	if _, err := r.git(ctx, "var", "GIT_COMMITTER_IDENT"); err != nil {
 		return fmt.Errorf("gitrepo: no usable committer identity in the repository config: %w", err)
 	}
 
@@ -217,7 +220,7 @@ func (r *Repo) CommitterIdent() error {
 //
 // Networking is never implicit: this is the one entry point that
 // reaches a remote, and a run that does not call it does not network.
-func Clone(dir, remote, token, name, email, branch, notesRef string) (*Repo, error) {
+func Clone(ctx context.Context, dir, remote, token, name, email, branch, notesRef string) (*Repo, error) {
 	switch {
 	case remote == "":
 		return nil, errors.New("gitrepo: a remote is required to clone")
@@ -247,12 +250,12 @@ func Clone(dir, remote, token, name, email, branch, notesRef string) (*Repo, err
 	}
 
 	r := &Repo{dir: dir}
-	if _, err := r.git("init", "-q", "--bare", dir); err != nil {
+	if _, err := r.git(ctx, "init", "-q", "--bare", dir); err != nil {
 		return nil, fmt.Errorf("gitrepo: init %s: %w", dir, err)
 	}
 
 	for _, cfg := range [][2]string{{"user.name", name}, {"user.email", email}} {
-		if _, err := r.git("config", cfg[0], cfg[1]); err != nil {
+		if _, err := r.git(ctx, "config", cfg[0], cfg[1]); err != nil {
 			return nil, fmt.Errorf("gitrepo: config %s: %w", cfg[0], err)
 		}
 	}
@@ -261,7 +264,7 @@ func Clone(dir, remote, token, name, email, branch, notesRef string) (*Repo, err
 	// would not fast-forward is not a conflict to resolve but a stale
 	// local ref to overwrite. The branch fetch is strict — a branch
 	// the remote does not have is an error in its own right.
-	if _, err := r.gitAuth(remote, token, "fetch", "-q", remote, "+"+branch+":"+branch); err != nil {
+	if _, err := r.gitAuth(ctx, remote, token, "fetch", "-q", remote, "+"+branch+":"+branch); err != nil {
 		return nil, fmt.Errorf("gitrepo: fetching %s from %s: %w", branch, remote, err)
 	}
 
@@ -270,13 +273,13 @@ func Clone(dir, remote, token, name, email, branch, notesRef string) (*Repo, err
 	// engine — never a fetch failure. The probe is ls-remote, asked
 	// deterministically (empty output IS the answer), not a parse of
 	// the strict fetch's error text.
-	hasLedger, err := r.remoteHasRef(remote, token, notesRef)
+	hasLedger, err := r.remoteHasRef(ctx, remote, token, notesRef)
 	if err != nil {
 		return nil, err
 	}
 
 	if hasLedger {
-		if _, err := r.gitAuth(remote, token, "fetch", "-q", remote, "+"+notesRef+":"+notesRef); err != nil {
+		if _, err := r.gitAuth(ctx, remote, token, "fetch", "-q", remote, "+"+notesRef+":"+notesRef); err != nil {
 			return nil, fmt.Errorf("gitrepo: fetching %s from %s: %w", notesRef, remote, err)
 		}
 	}
@@ -286,8 +289,8 @@ func Clone(dir, remote, token, name, email, branch, notesRef string) (*Repo, err
 
 // remoteHasRef reports whether the remote currently has the exact
 // ref, via ls-remote — zero matching lines means absent.
-func (r *Repo) remoteHasRef(remote, token, ref string) (bool, error) {
-	out, err := r.gitAuth(remote, token, "ls-remote", "--refs", remote, ref)
+func (r *Repo) remoteHasRef(ctx context.Context, remote, token, ref string) (bool, error) {
+	out, err := r.gitAuth(ctx, remote, token, "ls-remote", "--refs", remote, ref)
 	if err != nil {
 		return false, fmt.Errorf("gitrepo: probing %s on %s: %w", ref, remote, err)
 	}
@@ -300,41 +303,41 @@ func (r *Repo) remoteHasRef(remote, token, ref string) (bool, error) {
 // configuration, never an argument, so the arguments a failed command
 // prints carry none (stele#395). Anonymous (file-protocol remotes,
 // tests) the command runs exactly as any other.
-func (r *Repo) gitAuth(remote, token string, args ...string) ([]byte, error) {
+func (r *Repo) gitAuth(ctx context.Context, remote, token string, args ...string) ([]byte, error) {
 	if token == "" {
-		return r.git(args...)
+		return r.git(ctx, args...)
 	}
 
-	return r.run(AuthEnv(remote, token), nil, args...)
+	return r.run(ctx, AuthEnv(remote, token), nil, args...)
 }
 
 // git runs one subcommand against the repository with a hermetic
 // environment: no user config, no system config — a verifier's read
 // of the object store must not vary with the operator's dotfiles.
-func (r *Repo) git(args ...string) ([]byte, error) {
-	return r.gitIn(nil, args...)
+func (r *Repo) git(ctx context.Context, args ...string) ([]byte, error) {
+	return r.gitIn(ctx, nil, args...)
 }
 
 // gitIn is git with bytes on stdin — how note content reaches
 // `notes add -F -` without ever transiting a string variable that
 // could normalise it.
-func (r *Repo) gitIn(stdin []byte, args ...string) ([]byte, error) {
-	return r.run(nil, stdin, args...)
+func (r *Repo) gitIn(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	return r.run(ctx, nil, stdin, args...)
 }
 
 // run is the one spawn: git in the repository, under the hermetic
 // environment plus extra, with stdin when given. A failure names the
 // arguments — they are what makes it diagnosable, and no argument
 // carries a credential — then git's own words.
-func (r *Repo) run(extra []string, stdin []byte, args ...string) ([]byte, error) {
+func (r *Repo) run(ctx context.Context, extra []string, stdin []byte, args ...string) ([]byte, error) {
 	full := append([]string{"-C", r.dir}, args...)
 
 	// The argument vector is built from validated inputs and this
 	// package's own literals; git is the fixed executable. gosec's
 	// G204 fires on any variable argv — the rule is doing its job,
 	// and this is the reviewed exception.
-	//nolint:gosec,noctx // fixed executable, validated args; local read, no cancellation surface
-	cmd := exec.Command("git", full...)
+	//nolint:gosec // fixed executable, validated args
+	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Env = Env(extra...)
 
 	var stdout, stderr bytes.Buffer
@@ -346,7 +349,7 @@ func (r *Repo) run(extra []string, stdin []byte, args ...string) ([]byte, error)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	if err := cmd.Run(); err != nil {
+	if err := proc.Run(ctx, cmd); err != nil {
 		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 

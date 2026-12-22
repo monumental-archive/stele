@@ -152,7 +152,7 @@ func TestVerifyTag(t *testing.T) {
 
 	w := newTagWorld(t)
 
-	verdict, err := w.verifier.VerifyTag(w.payload, w.sigPEM, tagID(), trust.TagFloorCertificateTransparency)
+	verdict, err := w.verifier.VerifyTag(t.Context(), w.payload, w.sigPEM, tagID(), trust.TagFloorCertificateTransparency)
 	if err != nil {
 		t.Fatalf("VerifyTag = %v", err)
 	}
@@ -187,7 +187,8 @@ func TestVerifyTagObserverFloorWithoutReceipts(t *testing.T) {
 
 	w := newTagWorld(t)
 
-	if _, err := w.verifier.VerifyTag(w.payload, w.sigPEM, tagID(), trust.TagFloorObserverTimestamp); err == nil ||
+	_, err := w.verifier.VerifyTag(t.Context(), w.payload, w.sigPEM, tagID(), trust.TagFloorObserverTimestamp)
+	if err == nil ||
 		!strings.Contains(err.Error(), "the declared floor requires one") {
 		t.Fatalf("error = %v, want the unmet-floor refusal", err)
 	}
@@ -201,7 +202,8 @@ func TestVerifyTagUnknownFloor(t *testing.T) {
 
 	w := newTagWorld(t)
 
-	if _, err := w.verifier.VerifyTag(w.payload, w.sigPEM, tagID(), trust.TagFloor("everything")); err == nil ||
+	_, err := w.verifier.VerifyTag(t.Context(), w.payload, w.sigPEM, tagID(), trust.TagFloor("everything"))
+	if err == nil ||
 		!strings.Contains(err.Error(), "unknown tag proof floor") {
 		t.Fatalf("error = %v, want the unknown-floor refusal", err)
 	}
@@ -224,7 +226,8 @@ func TestVerifyTagWithoutSCT(t *testing.T) {
 
 	sig := signCMS(t, w.payload, leaf, key)
 
-	if _, err := w.verifier.VerifyTag(w.payload, sig, tagID(), trust.TagFloorCertificateTransparency); err == nil ||
+	_, err := w.verifier.VerifyTag(t.Context(), w.payload, sig, tagID(), trust.TagFloorCertificateTransparency)
+	if err == nil ||
 		!strings.Contains(err.Error(), "no signed certificate timestamp") {
 		t.Fatalf("error = %v, want the missing-SCT refusal", err)
 	}
@@ -246,7 +249,8 @@ func TestVerifyTagWithoutACTLog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, verr := v.VerifyTag(w.payload, w.sigPEM, tagID(), trust.TagFloorCertificateTransparency); verr == nil ||
+	_, verr := v.VerifyTag(t.Context(), w.payload, w.sigPEM, tagID(), trust.TagFloorCertificateTransparency)
+	if verr == nil ||
 		!strings.Contains(verr.Error(), "names no certificate transparency log") {
 		t.Fatalf("error = %v, want the empty-CT-root refusal", verr)
 	}
@@ -300,7 +304,7 @@ func TestVerifyTagRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if _, err := w.verifier.VerifyTag(tt.payload, tt.sig, tt.id,
+			if _, err := w.verifier.VerifyTag(t.Context(), tt.payload, tt.sig, tt.id,
 				trust.TagFloorCertificateTransparency); err == nil ||
 				!strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("error = %v, want substring %q", err, tt.want)
@@ -318,7 +322,7 @@ func TestVerifyTagUntrustedCA(t *testing.T) {
 	rogue := newTagWorld(t)
 
 	// rogue's signature against w's trust: same shape, wrong root.
-	if _, err := w.verifier.VerifyTag(rogue.payload, rogue.sigPEM, tagID(),
+	if _, err := w.verifier.VerifyTag(t.Context(), rogue.payload, rogue.sigPEM, tagID(),
 		trust.TagFloorCertificateTransparency); err == nil ||
 		!strings.Contains(err.Error(), "countersigns") {
 		t.Fatalf("error = %v, want the foreign-world refusal", err)
@@ -351,7 +355,8 @@ func TestVerifyTagCertificateAuthorityGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, verr := v.VerifyTag(w.payload, w.sigPEM, tagID(), trust.TagFloorCertificateTransparency); verr == nil ||
+	_, verr := v.VerifyTag(t.Context(), w.payload, w.sigPEM, tagID(), trust.TagFloorCertificateTransparency)
+	if verr == nil ||
 		!strings.Contains(verr.Error(), "chains to no trusted authority") {
 		t.Fatalf("error = %v, want the authority-generation refusal", verr)
 	}
@@ -388,7 +393,7 @@ func TestVerifyTagTaggerWindow(t *testing.T) {
 			w := newTagWorld(t)
 			payload := tagPayload(tt.tagger)
 
-			_, err := w.verifier.VerifyTag(payload, signCMS(t, payload, w.leaf, w.leafKey), tagID(),
+			_, err := w.verifier.VerifyTag(t.Context(), payload, signCMS(t, payload, w.leaf, w.leafKey), tagID(),
 				trust.TagFloorCertificateTransparency)
 
 			if tt.want == "" {
@@ -416,7 +421,8 @@ func TestVerifyTagWithoutSigningTime(t *testing.T) {
 	w := newTagWorld(t)
 	sig := signCMSWithoutAttributes(t, w.payload, w.leaf, w.leafKey)
 
-	if _, err := w.verifier.VerifyTag(w.payload, sig, tagID(), trust.TagFloorCertificateTransparency); err == nil ||
+	_, err := w.verifier.VerifyTag(t.Context(), w.payload, sig, tagID(), trust.TagFloorCertificateTransparency)
+	if err == nil ||
 		!strings.Contains(err.Error(), "declares no signing time") {
 		t.Fatalf("error = %v, want the absent-signing-time refusal", err)
 	}
@@ -458,7 +464,7 @@ func TestVerifyTagTaggerLineShapes(t *testing.T) {
 
 			sig := signCMS(t, tc.payload, w.leaf, w.leafKey)
 
-			if _, err := w.verifier.VerifyTag(tc.payload, sig, tagID(),
+			if _, err := w.verifier.VerifyTag(t.Context(), tc.payload, sig, tagID(),
 				trust.TagFloorCertificateTransparency); err == nil ||
 				!strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want substring %q", err, tc.want)
@@ -483,7 +489,8 @@ func TestVerifyTagWithoutACertificateAuthority(t *testing.T) {
 		t.Fatalf("NewVerifier = %v", err)
 	}
 
-	if _, err := empty.VerifyTag(w.payload, w.sigPEM, tagID(), trust.TagFloorCertificateTransparency); err == nil ||
+	_, err = empty.VerifyTag(t.Context(), w.payload, w.sigPEM, tagID(), trust.TagFloorCertificateTransparency)
+	if err == nil ||
 		!strings.Contains(err.Error(), "names no certificate authority") {
 		t.Fatalf("error = %v, want the empty-root refusal", err)
 	}
@@ -501,7 +508,7 @@ func TestVerifyTagWithReceipt(t *testing.T) {
 	sig := attachReceipt(t, &w, w.sigPEM, false)
 
 	for _, floor := range []trust.TagFloor{trust.TagFloorCertificateTransparency, trust.TagFloorObserverTimestamp} {
-		verdict, err := w.verifier.VerifyTag(w.payload, sig, tagID(), floor)
+		verdict, err := w.verifier.VerifyTag(t.Context(), w.payload, sig, tagID(), floor)
 		if err != nil {
 			t.Fatalf("VerifyTag(floor %s) = %v", floor, err)
 		}
@@ -534,7 +541,8 @@ func TestVerifyTagWithMismatchedReceipt(t *testing.T) {
 	w := newTagWorld(t)
 	sig := attachReceipt(t, &w, w.sigPEM, true)
 
-	if _, err := w.verifier.VerifyTag(w.payload, sig, tagID(), trust.TagFloorCertificateTransparency); err == nil ||
+	_, err := w.verifier.VerifyTag(t.Context(), w.payload, sig, tagID(), trust.TagFloorCertificateTransparency)
+	if err == nil ||
 		!strings.Contains(err.Error(), "countersignatures do not verify") {
 		t.Fatalf("error = %v, want the mismatched-receipt refusal", err)
 	}
@@ -549,7 +557,8 @@ func TestVerifyTagWithMalformedReceipt(t *testing.T) {
 	w := newTagWorld(t)
 	sig := attachRawReceipt(t, w.sigPEM, []byte("not a protobuf entry at all, definitely not"))
 
-	if _, err := w.verifier.VerifyTag(w.payload, sig, tagID(), trust.TagFloorCertificateTransparency); err == nil ||
+	_, err := w.verifier.VerifyTag(t.Context(), w.payload, sig, tagID(), trust.TagFloorCertificateTransparency)
+	if err == nil ||
 		!strings.Contains(err.Error(), "does not decode") {
 		t.Fatalf("error = %v, want the malformed-receipt refusal", err)
 	}
@@ -582,7 +591,7 @@ func TestVerifyTagWithOfflineReceipt(t *testing.T) {
 			for _, floor := range []trust.TagFloor{
 				trust.TagFloorCertificateTransparency, trust.TagFloorObserverTimestamp,
 			} {
-				verdict, err := w.verifier.VerifyTag(w.payload, sig, tagID(), floor)
+				verdict, err := w.verifier.VerifyTag(t.Context(), w.payload, sig, tagID(), floor)
 				if err != nil {
 					t.Fatalf("VerifyTag(floor %s) = %v", floor, err)
 				}
@@ -642,7 +651,7 @@ func TestVerifyTagWithOfflineReceiptOverOtherBytes(t *testing.T) {
 			w := newTagWorld(t)
 			sig := attachOfflineReceipt(t, &w, tc.receipt)
 
-			_, err := w.verifier.VerifyTag(w.payload, sig, tagID(), trust.TagFloorCertificateTransparency)
+			_, err := w.verifier.VerifyTag(t.Context(), w.payload, sig, tagID(), trust.TagFloorCertificateTransparency)
 			if err == nil {
 				t.Fatal("VerifyTag accepted a receipt drawn over other bytes")
 			}
@@ -723,7 +732,7 @@ func TestVerifyTagWithUnusableReceipt(t *testing.T) {
 			w := newTagWorld(t)
 			sig := attachOfflineReceipt(t, &w, offlineReceipt{mutate: tc.mutate})
 
-			_, err := w.verifier.VerifyTag(w.payload, sig, tagID(), trust.TagFloorCertificateTransparency)
+			_, err := w.verifier.VerifyTag(t.Context(), w.payload, sig, tagID(), trust.TagFloorCertificateTransparency)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want substring %q", err, tc.want)
 			}
@@ -753,7 +762,7 @@ func TestVerifyTagRebuildRefusesMaterialThatDoesNotSign(t *testing.T) {
 	// the CMS, and refuses before the entry is held against anything.
 	sig := attachOfflineReceipt(t, &w, offlineReceipt{loggedBlob: []byte("whatever the log happened to record")})
 
-	_, err := w.verifier.VerifyTag(w.payload, sig, tagID(), trust.TagFloorCertificateTransparency)
+	_, err := w.verifier.VerifyTag(t.Context(), w.payload, sig, tagID(), trust.TagFloorCertificateTransparency)
 	if err == nil || !strings.Contains(err.Error(), "rebuilding the hashedrekord/0.0.1 transparency-log entry body") {
 		t.Fatalf("error = %v, want the rebuild refusal", err)
 	}

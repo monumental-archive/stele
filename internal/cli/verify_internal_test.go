@@ -7,6 +7,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -111,7 +112,7 @@ type scriptedStore struct {
 	err error
 }
 
-func (s scriptedStore) Bundles(string, string) ([]verify.StoredBundle, error) {
+func (s scriptedStore) Bundles(context.Context, string, string) ([]verify.StoredBundle, error) {
 	if s.err != nil {
 		return nil, s.err
 	}

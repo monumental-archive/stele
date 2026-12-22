@@ -5,6 +5,7 @@
 package assert
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -24,7 +25,7 @@ type attestationForge struct {
 	err     error
 }
 
-func (f attestationForge) Attestations(string, string, string) ([]jsonx.Raw, error) {
+func (f attestationForge) Attestations(context.Context, string, string, string) ([]jsonx.Raw, error) {
 	return f.bundles, f.err
 }
 
@@ -36,7 +37,7 @@ func TestForgeStore(t *testing.T) {
 	t.Run("a slug that is not owner/repo refuses", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := forgeStore{forge: attestationForge{}}.Bundles("solo", digest)
+		_, err := forgeStore{forge: attestationForge{}}.Bundles(t.Context(), "solo", digest)
 		if err == nil || !strings.Contains(err.Error(), `store slug "solo" is not owner/repo`) {
 			t.Fatalf("Bundles = %v, want the slug refused by name", err)
 		}
@@ -47,7 +48,7 @@ func TestForgeStore(t *testing.T) {
 
 		f := attestationForge{bundles: []jsonx.Raw{jsonx.Raw(`{"a":1}`), jsonx.Raw(`{"b":2}`)}}
 
-		out, err := forgeStore{forge: f}.Bundles("acme/widget", digest)
+		out, err := forgeStore{forge: f}.Bundles(t.Context(), "acme/widget", digest)
 		if err != nil || len(out) != 2 {
 			t.Fatalf("Bundles = %d, %v", len(out), err)
 		}
@@ -65,7 +66,8 @@ func TestForgeStore(t *testing.T) {
 
 		torn := errors.New("store torn")
 
-		if _, err := (forgeStore{forge: attestationForge{err: torn}}).Bundles("acme/widget", digest); !errors.Is(err, torn) {
+		_, err := (forgeStore{forge: attestationForge{err: torn}}).Bundles(t.Context(), "acme/widget", digest)
+		if !errors.Is(err, torn) {
 			t.Fatalf("Bundles = %v, want the forge's own refusal", err)
 		}
 	})
@@ -79,18 +81,20 @@ type tallyForge struct {
 	asked []string
 }
 
-func (f *tallyForge) ReleaseAssets(string, string, string) ([]string, error) {
+func (f *tallyForge) ReleaseAssets(context.Context, string, string, string) ([]string, error) {
 	_, err := f.answer("listing")
 
 	return nil, err
 }
 
-func (f *tallyForge) Asset(_, _, _, name string) ([]byte, error) { return f.answer(name) }
+func (f *tallyForge) Asset(_ context.Context, _, _, _, name string) ([]byte, error) {
+	return f.answer(name)
+}
 
 // FileAt answers a 404 for "absent": an answer, and remembered as one.
 //
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (f *tallyForge) FileAt(_, _, path, ref string) ([]byte, bool, error) {
+func (f *tallyForge) FileAt(_ context.Context, _, _, path, ref string) ([]byte, bool, error) {
 	if path == "absent" {
 		f.asked = append(f.asked, path)
 
@@ -102,7 +106,7 @@ func (f *tallyForge) FileAt(_, _, path, ref string) ([]byte, bool, error) {
 	return append(content, "@"+ref...), err == nil, err
 }
 
-func (f *tallyForge) TagCommit(string, string, string) (string, error) {
+func (f *tallyForge) TagCommit(context.Context, string, string, string) (string, error) {
 	_, err := f.answer("tag")
 
 	return "", err
@@ -125,7 +129,7 @@ func TestClassBundles(t *testing.T) {
 
 	f := &tallyForge{}
 	got := NewReleaseView(f, NewCommitFiles(f), "acme", "widget", "v1.0.0").
-		classBundles([]string{"held", "lost", "held", "lost"})
+		classBundles(t.Context(), []string{"held", "lost", "held", "lost"})
 
 	if !slices.Equal(f.asked, []string{"held", "lost"}) {
 		t.Errorf("read %v, want each asset once", f.asked)
@@ -164,7 +168,7 @@ func TestReleaseViewRemembersRefusals(t *testing.T) {
 		{
 			name: "the asset listing",
 			read: func(rel *ReleaseView, _ *PinRoots) error {
-				_, err := rel.Assets()
+				_, err := rel.Assets(t.Context())
 
 				return err
 			},
@@ -173,7 +177,7 @@ func TestReleaseViewRemembersRefusals(t *testing.T) {
 		{
 			name: "an asset",
 			read: func(rel *ReleaseView, _ *PinRoots) error {
-				_, err := rel.Asset("lost")
+				_, err := rel.Asset(t.Context(), "lost")
 
 				return err
 			},
@@ -182,7 +186,7 @@ func TestReleaseViewRemembersRefusals(t *testing.T) {
 		{
 			name: "a file at the tag",
 			read: func(rel *ReleaseView, _ *PinRoots) error {
-				_, _, err := rel.FileAtTag("lost")
+				_, _, err := rel.FileAtTag(t.Context(), "lost")
 
 				return err
 			},
@@ -191,7 +195,7 @@ func TestReleaseViewRemembersRefusals(t *testing.T) {
 		{
 			name: "the signing pins",
 			read: func(rel *ReleaseView, roots *PinRoots) error {
-				_, err := rel.signingPins(roots)
+				_, err := rel.signingPins(t.Context(), roots)
 
 				return err
 			},
@@ -255,7 +259,7 @@ func TestCommitFiles(t *testing.T) {
 			files := NewCommitFiles(f)
 
 			for range 2 {
-				content, found, err := files.FileAt("acme", "canon", tc.path, tc.sha)
+				content, found, err := files.FileAt(t.Context(), "acme", "canon", tc.path, tc.sha)
 
 				var refusal string
 				if err != nil {
@@ -290,7 +294,7 @@ func TestCommitFiles(t *testing.T) {
 			{"acme", "canon", "absent", sha1},
 			{"acme", "canon", "held", sha256},
 		} {
-			if _, _, err := files.FileAt(q[0], q[1], q[2], q[3]); err != nil {
+			if _, _, err := files.FileAt(t.Context(), q[0], q[1], q[2], q[3]); err != nil {
 				t.Fatalf("FileAt(%v) = %v", q, err)
 			}
 		}

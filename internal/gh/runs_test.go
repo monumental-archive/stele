@@ -12,7 +12,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/monumental-archive/stele/internal/gh"
 )
@@ -33,7 +32,7 @@ func scriptedClient(t *testing.T, path string, status int, body string) *gh.Clie
 
 	c := gh.New("")
 	c.Base = srv.URL
-	c.Sleep = func(time.Duration) {}
+	c.Sleep = noWait
 	ownTransport(c, srv)
 
 	return c
@@ -133,7 +132,7 @@ func TestWorkflowRun(t *testing.T) {
 
 			c := scriptedClient(t, runPath, tc.status, tc.body)
 
-			run, found, err := c.WorkflowRun("acme", "widget", 43671235061)
+			run, found, err := c.WorkflowRun(t.Context(), "acme", "widget", 43671235061)
 
 			switch {
 			case tc.want == "" && err != nil:
@@ -193,7 +192,7 @@ func TestDefaultBranch(t *testing.T) {
 
 			c := scriptedClient(t, repoPath, tc.status, tc.body)
 
-			branch, found, err := c.DefaultBranch("acme", "widget")
+			branch, found, err := c.DefaultBranch(t.Context(), "acme", "widget")
 
 			switch {
 			case tc.want == "" && err != nil:

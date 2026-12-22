@@ -7,6 +7,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"os"
@@ -31,7 +32,7 @@ type vexStoreForge struct {
 }
 
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (f vexStoreForge) DefaultBranch(owner, repo string) (string, bool, error) {
+func (f vexStoreForge) DefaultBranch(_ context.Context, owner, repo string) (string, bool, error) {
 	if owner != "acme" || repo != "canon" {
 		return "", false, nil
 	}
@@ -43,12 +44,12 @@ func (f vexStoreForge) DefaultBranch(owner, repo string) (string, bool, error) {
 	return "main", !f.missing, nil
 }
 
-func (f vexStoreForge) Attestations(owner, repo, digest string) ([]jsonx.Raw, error) {
+func (f vexStoreForge) Attestations(ctx context.Context, owner, repo, digest string) ([]jsonx.Raw, error) {
 	if owner == "acme" && repo == "canon" && f.probeErr != nil {
 		return nil, f.probeErr
 	}
 
-	return f.Snapshot.Attestations(owner, repo, digest)
+	return f.Snapshot.Attestations(ctx, owner, repo, digest)
 }
 
 func swapVEXStoreForge(t *testing.T, f vexStoreForge) {

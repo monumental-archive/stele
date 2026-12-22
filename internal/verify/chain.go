@@ -11,6 +11,7 @@ package verify
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -40,7 +41,7 @@ type HistorySource interface {
 	// the line that starts at a ref or a full revision, and the ledger
 	// the branch declares. It takes the branch entry, so a history
 	// cannot be taken with another branch's ledger.
-	HistoryAt(b *policy.ProtectedBranch, start string) (*chain.History, error)
+	HistoryAt(ctx context.Context, b *policy.ProtectedBranch, start string) (*chain.History, error)
 }
 
 // ChainVerdict proves one branch's chain walked clean: coverage from

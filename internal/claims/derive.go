@@ -25,6 +25,7 @@
 package claims
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -43,15 +44,15 @@ import (
 type Reader interface {
 	// BranchRules returns the effective rules for one branch — every
 	// contributing ruleset already merged by the forge.
-	BranchRules(owner, repo, branch string) ([]byte, error)
+	BranchRules(ctx context.Context, owner, repo, branch string) ([]byte, error)
 	// Rulesets lists the repository's rulesets, inherited ones
 	// included.
-	Rulesets(owner, repo string) ([]byte, error)
+	Rulesets(ctx context.Context, owner, repo string) ([]byte, error)
 	// Ruleset returns one ruleset's full detail. Listed-but-unreadable
 	// is an error and never an absence: it means the credential cannot
 	// see org-level ruleset content, and a derivation that shrugged
 	// would drop exactly the controls it could not read.
-	Ruleset(owner, repo string, id int64) ([]byte, error)
+	Ruleset(ctx context.Context, owner, repo string, id int64) ([]byte, error)
 }
 
 // TreeReader reads the reviewed org tree a gatedTask claim rests on.
@@ -130,12 +131,12 @@ func (rs *ruleSet) claim(p *Property) (jsonx.Raw, error) {
 func anyElems(e []any) any { return e }
 
 // Derive reads the enforcement state and builds the payload.
-func (d *Deriver) Derive(t *Table, owner, repo, branch string) (*Payload, error) {
+func (d *Deriver) Derive(ctx context.Context, t *Table, owner, repo, branch string) (*Payload, error) {
 	if err := t.Validate(); err != nil {
 		return nil, err
 	}
 
-	state, err := d.read(t, owner, repo, branch)
+	state, err := d.read(ctx, t, owner, repo, branch)
 	if err != nil {
 		return nil, err
 	}
@@ -194,17 +195,17 @@ type state struct {
 // property names is never fetched: a derivation that read what it
 // does not use would invent a blindness guard for a scope nobody
 // declared anything against.
-func (d *Deriver) read(t *Table, owner, repo, branch string) (*state, error) {
+func (d *Deriver) read(ctx context.Context, t *Table, owner, repo, branch string) (*state, error) {
 	st := &state{updatedAt: []int64{}}
 
 	if t.reads(ScopeBranchRules) {
-		if err := d.readBranch(st, owner, repo, branch); err != nil {
+		if err := d.readBranch(ctx, st, owner, repo, branch); err != nil {
 			return nil, err
 		}
 	}
 
 	if t.reads(ScopeTagRulesets) {
-		if err := d.readTags(st, owner, repo); err != nil {
+		if err := d.readTags(ctx, st, owner, repo); err != nil {
 			return nil, err
 		}
 	}
@@ -216,8 +217,8 @@ func (d *Deriver) read(t *Table, owner, repo, branch string) (*state, error) {
 // every ruleset behind them — the continuity horizon a healed link is
 // level-guarded against. An unreadable contributor fails the run: a
 // healed link guarded against a partial horizon would over-claim.
-func (d *Deriver) readBranch(st *state, owner, repo, branch string) error {
-	raw, err := d.Rules.BranchRules(owner, repo, branch)
+func (d *Deriver) readBranch(ctx context.Context, st *state, owner, repo, branch string) error {
+	raw, err := d.Rules.BranchRules(ctx, owner, repo, branch)
 	if err != nil {
 		return fmt.Errorf("claims: reading the effective rules for %s: %w", branch, err)
 	}
@@ -235,7 +236,7 @@ func (d *Deriver) readBranch(st *state, owner, repo, branch string) error {
 	}
 
 	for _, id := range ids {
-		detail, derr := d.Rules.Ruleset(owner, repo, id)
+		detail, derr := d.Rules.Ruleset(ctx, owner, repo, id)
 		if derr != nil {
 			return fmt.Errorf("claims: ruleset %d contributes to %s but its detail is unreadable — the"+
 				" credential cannot see ruleset content: %w", id, branch, derr)
@@ -254,8 +255,8 @@ func (d *Deriver) readBranch(st *state, owner, repo, branch string) error {
 // readTags fetches every active tag ruleset in full. Effective
 // per-ref rules exist only for branches, so tag properties match
 // ruleset content and the content has to be fetched one by one.
-func (d *Deriver) readTags(st *state, owner, repo string) error {
-	listing, err := d.Rules.Rulesets(owner, repo)
+func (d *Deriver) readTags(ctx context.Context, st *state, owner, repo string) error {
+	listing, err := d.Rules.Rulesets(ctx, owner, repo)
 	if err != nil {
 		return fmt.Errorf("claims: listing rulesets: %w", err)
 	}
@@ -268,7 +269,7 @@ func (d *Deriver) readTags(st *state, owner, repo string) error {
 	details := make([]any, 0, len(ids))
 
 	for _, id := range ids {
-		raw, derr := d.Rules.Ruleset(owner, repo, id)
+		raw, derr := d.Rules.Ruleset(ctx, owner, repo, id)
 		if derr != nil {
 			return fmt.Errorf("claims: tag ruleset %d is listed but its detail is unreadable — the credential"+
 				" cannot see ruleset content: %w", id, derr)

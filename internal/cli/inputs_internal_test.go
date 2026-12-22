@@ -7,6 +7,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -342,7 +343,9 @@ func swapHistory(t *testing.T, src verify.HistorySource) {
 	t.Helper()
 
 	orig := openHistory
-	openHistory = func(_ string, b *policy.ProtectedBranch) (*chain.History, error) { return src.HistoryAt(b, b.Ref()) }
+	openHistory = func(_ string, b *policy.ProtectedBranch) (*chain.History, error) {
+		return src.HistoryAt(t.Context(), b, b.Ref())
+	}
 
 	t.Cleanup(func() { openHistory = orig })
 }
@@ -425,7 +428,7 @@ func factOf(doc *jsonReportDoc, name string) string {
 // opened, the walk cannot start.
 type refless struct{}
 
-func (refless) HistoryAt(*policy.ProtectedBranch, string) (*chain.History, error) {
+func (refless) HistoryAt(context.Context, *policy.ProtectedBranch, string) (*chain.History, error) {
 	return nil, errNoSuchRef
 }
 

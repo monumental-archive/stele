@@ -10,6 +10,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -157,7 +158,7 @@ func emitEnrichmentCmd(args []string, stdout, stderr io.Writer) int {
 	trees := enrichTrees{args: ea, owner: owner, repo: repo, forge: newForge(), urls: gh.New("")}
 
 	return runDeriveMode(ea.out, stdout, stderr, func(doc io.Writer, log *latch) error {
-		pred, err := emit.Enrichment(p.Build.Enrichment, in, trees, log.logf)
+		pred, err := emit.Enrichment(context.TODO(), p.Build.Enrichment, in, trees, log.logf)
 		if err != nil {
 			return err
 		}
@@ -312,9 +313,9 @@ type enrichTrees struct {
 }
 
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (t enrichTrees) Read(tree, p string) ([]byte, bool, error) {
+func (t enrichTrees) Read(ctx context.Context, tree, p string) ([]byte, bool, error) {
 	if tree == emit.TreeSource {
-		content, ok, err := t.forge.FileAt(t.owner, t.repo, p, t.args.source)
+		content, ok, err := t.forge.FileAt(ctx, t.owner, t.repo, p, t.args.source)
 		if err != nil {
 			return nil, false, fmt.Errorf("the forge: %w", err)
 		}

@@ -9,6 +9,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -286,7 +287,7 @@ type recordingAttestor struct {
 	candidates []assert.Candidate
 }
 
-func (a *recordingAttestor) Verify(_, _, _ string, candidates []assert.Candidate, _ string) error {
+func (a *recordingAttestor) Verify(_ context.Context, _, _, _ string, candidates []assert.Candidate, _ string) error {
 	a.candidates = append(a.candidates, candidates...)
 
 	return nil
@@ -578,7 +579,7 @@ type scriptedStatements struct {
 	err       error
 }
 
-func (s scriptedStatements) Statements(_, _, _ string) ([]oci.PlatformStatements, error) {
+func (s scriptedStatements) Statements(_ context.Context, _, _, _ string) ([]oci.PlatformStatements, error) {
 	return s.platforms, s.err
 }
 

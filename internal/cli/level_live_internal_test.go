@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -22,11 +23,17 @@ type rulesForge struct {
 	rulesErr error
 }
 
-func (f *rulesForge) BranchRules(_, _, _ string) ([]byte, error) { return f.rules, f.rulesErr }
+func (f *rulesForge) BranchRules(_ context.Context, _, _, _ string) ([]byte, error) {
+	return f.rules, f.rulesErr
+}
 
-func (f *rulesForge) Rulesets(_, _ string) ([]byte, error) { return nil, errors.New("unused") }
+func (f *rulesForge) Rulesets(_ context.Context, _, _ string) ([]byte, error) {
+	return nil, errors.New("unused")
+}
 
-func (f *rulesForge) Ruleset(_, _ string, _ int64) ([]byte, error) { return nil, errors.New("unused") }
+func (f *rulesForge) Ruleset(_ context.Context, _, _ string, _ int64) ([]byte, error) {
+	return nil, errors.New("unused")
+}
 
 // approvalsForge scripts the review-history answer on top of rules.
 type approvalsForge struct {
@@ -38,7 +45,7 @@ type approvalsForge struct {
 }
 
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (f *approvalsForge) Approvals(_, _, rev string) (int, bool, error) {
+func (f *approvalsForge) Approvals(_ context.Context, _, _, rev string) (int, bool, error) {
 	if f.partyErr != nil {
 		return 0, false, f.partyErr
 	}

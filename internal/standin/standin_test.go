@@ -2,7 +2,6 @@ package standin_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"os"
@@ -38,7 +37,7 @@ func TestPlantedStandInActsItsSpec(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	//nolint:gosec // the stand-in this test just planted
-	cmd := exec.CommandContext(context.Background(), filepath.Join(dir, "tool"), "sign", "--bundle", bundle, "a b")
+	cmd := exec.CommandContext(t.Context(), filepath.Join(dir, "tool"), "sign", "--bundle", bundle, "a b")
 	cmd.Dir = work
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

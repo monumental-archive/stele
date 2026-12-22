@@ -10,6 +10,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -52,7 +53,7 @@ func runSourceVSA(va *verifyArgs, out *latch) (*verifyOutcome, error) {
 			"a source verdict names its resource")
 	}
 
-	envelope, err := newForge().Asset(va.coords.Owner, va.coords.Repo, va.tag, va.sourceAsset)
+	envelope, err := newForge().Asset(context.TODO(), va.coords.Owner, va.coords.Repo, va.tag, va.sourceAsset)
 	if err != nil {
 		return nil, fmt.Errorf("verify: source verdict asset %s of %s@%s: %w",
 			va.sourceAsset, va.coords.Slug(), va.tag, err)
@@ -67,7 +68,7 @@ func runSourceVSA(va *verifyArgs, out *latch) (*verifyOutcome, error) {
 
 	history := newSourceHistory(va.p, va.coords.Repository(), g, va.bv, out.logf)
 
-	verdict, err := readSourceVerdict(va.p, va.coords, pins, history, envelope, va.bv)
+	verdict, err := readSourceVerdict(context.TODO(), va.p, va.coords, pins, history, envelope, va.bv)
 	if err != nil {
 		return nil, err
 	}

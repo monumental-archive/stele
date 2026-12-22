@@ -9,6 +9,7 @@
 package published_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -117,7 +118,11 @@ func fetcher(srv *httptest.Server) (*published.Fetcher, *[]time.Duration, *[]str
 		f.HTTP.Transport = srv.Client().Transport
 	}
 
-	f.Sleep = func(d time.Duration) { naps = append(naps, d) }
+	f.Sleep = func(_ context.Context, d time.Duration) error {
+		naps = append(naps, d)
+
+		return nil
+	}
 	f.Log = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
 
 	return f, &naps, &logs
@@ -261,7 +266,7 @@ func TestFetchSchedule(t *testing.T) {
 
 			f, naps, logs := fetcher(srv)
 
-			digest, err := f.Fetch(subject, srv.URL+"/pkg/-/pkg-1.0.0.tgz")
+			digest, err := f.Fetch(t.Context(), subject, srv.URL+"/pkg/-/pkg-1.0.0.tgz")
 			checkOutcome(t, digest, err, tt.refusal)
 
 			if s.requests != tt.requests {
@@ -321,7 +326,7 @@ func TestFetchScheduleSumsToTheBudget(t *testing.T) {
 
 	f, naps, _ := fetcher(srv)
 
-	if _, err := f.Fetch(subject, srv.URL); err == nil {
+	if _, err := f.Fetch(t.Context(), subject, srv.URL); err == nil {
 		t.Fatal("a never-served file was served")
 	}
 
@@ -353,7 +358,7 @@ func TestFetchRefusedConnection(t *testing.T) {
 
 	f, naps, _ := fetcher(nil)
 
-	_, err = f.Fetch(subject, "http://"+addr+"/pkg-1.0.0.tgz")
+	_, err = f.Fetch(t.Context(), subject, "http://"+addr+"/pkg-1.0.0.tgz")
 	if err == nil {
 		t.Fatal("a refused connection was served")
 	}
@@ -389,7 +394,7 @@ func TestFetchBrokenBody(t *testing.T) {
 
 			want := fmt.Sprintf("%s: failed with HTTP %d, and the body broke off (", subject, status)
 
-			_, err := f.Fetch(subject, srv.URL)
+			_, err := f.Fetch(t.Context(), subject, srv.URL)
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("Fetch = %v, want %q", err, want)
 			}
@@ -408,7 +413,7 @@ func TestFetchMalformedURL(t *testing.T) {
 
 	f, _, _ := fetcher(nil)
 
-	_, err := f.Fetch(subject, "http://[::1]:namedport/x")
+	_, err := f.Fetch(t.Context(), subject, "http://[::1]:namedport/x")
 	if err == nil || !strings.Contains(err.Error(), subject+": failed with no HTTP status (") {
 		t.Fatalf("Fetch = %v, want a failure with no HTTP status", err)
 	}
@@ -426,7 +431,7 @@ func TestFetchTooLarge(t *testing.T) {
 	f, naps, _ := fetcher(srv)
 	f.MaxBytes = int64(len(body) - 1)
 
-	_, err := f.Fetch(subject, srv.URL)
+	_, err := f.Fetch(t.Context(), subject, srv.URL)
 	if err == nil || !strings.Contains(err.Error(), "larger than a released artifact may be") {
 		t.Fatalf("Fetch = %v, want the size refusal", err)
 	}

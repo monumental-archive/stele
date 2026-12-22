@@ -14,6 +14,7 @@
 package cli
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -171,7 +172,7 @@ func planInputs(
 		}
 	}
 
-	all, err := d.history.AllTags()
+	all, err := d.history.AllTags(context.TODO())
 	if err != nil {
 		return nil, err
 	}

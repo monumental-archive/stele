@@ -25,7 +25,7 @@ func TestManifestSource(t *testing.T) {
 	f := completeRelease()
 	src := assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}
 
-	c, ok, err := src.Contract(viewOf(f, "widget"))
+	c, ok, err := src.Contract(t.Context(), viewOf(f, "widget"))
 	if err != nil || !ok {
 		t.Fatalf("Contract: ok=%v err=%v", ok, err)
 	}
@@ -39,7 +39,7 @@ func TestManifestSource(t *testing.T) {
 	f2.assets["widget@v1.0.0"] = drop(f2.assets["widget@v1.0.0"], "evidence-manifest.json")
 
 	if _, ok, err := (assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}).
-		Contract(viewOf(f2, "widget")); ok || err != nil {
+		Contract(t.Context(), viewOf(f2, "widget")); ok || err != nil {
 		t.Fatalf("absent manifest: ok=%v err=%v, want false/nil", ok, err)
 	}
 
@@ -71,7 +71,7 @@ func TestManifestSource(t *testing.T) {
 		f3.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = doc
 
 		if _, _, err := (assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}).
-			Contract(viewOf(f3, "widget")); err == nil {
+			Contract(t.Context(), viewOf(f3, "widget")); err == nil {
 			t.Fatalf("%s did not refuse", name)
 		}
 	}
@@ -117,7 +117,7 @@ func TestManifestSourceEpochs(t *testing.T) {
 				manifestEntry("widget-x86_64.tar.gz", "build-subject", "oci-image", "linux-amd64") + `]}`
 
 			c, ok, err := (assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}).
-				Contract(viewOf(f, "widget"))
+				Contract(t.Context(), viewOf(f, "widget"))
 			if err != nil || !ok {
 				t.Fatalf("Contract: ok=%v err=%v", ok, err)
 			}
@@ -146,7 +146,7 @@ func TestWorkflowSourceEnrichmentEpoch(t *testing.T) {
 	)
 	src := assert.WorkflowSource{Policy: pol.Evidence}
 
-	c, ok, err := src.Contract(viewOf(f, "widget"))
+	c, ok, err := src.Contract(t.Context(), viewOf(f, "widget"))
 	if err != nil || !ok {
 		t.Fatalf("Contract: ok=%v err=%v", ok, err)
 	}
@@ -239,7 +239,7 @@ func TestWorkflowSource(t *testing.T) {
 
 			src := assert.WorkflowSource{Policy: pol.Evidence}
 
-			c, ok, err := src.Contract(viewOf(tt.forge, "widget"))
+			c, ok, err := src.Contract(t.Context(), viewOf(tt.forge, "widget"))
 			if err != nil {
 				t.Fatalf("Contract: %v", err)
 			}
@@ -272,7 +272,7 @@ func TestWorkflowSourceLocalReferenceVersion(t *testing.T) {
 	)
 	src := assert.WorkflowSource{Policy: loadTestPolicy(t).Evidence}
 
-	c, ok, err := src.Contract(viewOf(f, "widget"))
+	c, ok, err := src.Contract(t.Context(), viewOf(f, "widget"))
 	if err != nil || !ok {
 		t.Fatalf("Contract: ok=%v err=%v", ok, err)
 	}
@@ -300,7 +300,7 @@ func TestSourcesOrder(t *testing.T) {
 		assert.WorkflowSource{Policy: pol.Evidence},
 	}
 
-	c, ok, err := src.Contract(viewOf(f, "widget"))
+	c, ok, err := src.Contract(t.Context(), viewOf(f, "widget"))
 	if err != nil || !ok {
 		t.Fatalf("Contract: ok=%v err=%v", ok, err)
 	}
@@ -496,7 +496,7 @@ func TestManifestSchemaEpoch(t *testing.T) {
 			f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = fmt.Sprintf(tt.doc, tt.machinery)
 
 			c, ok, err := (assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}).
-				Contract(viewOf(f, "widget"))
+				Contract(t.Context(), viewOf(f, "widget"))
 
 			if tt.wantRefuse {
 				if err == nil {

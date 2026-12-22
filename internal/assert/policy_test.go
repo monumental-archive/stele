@@ -227,12 +227,12 @@ func TestUndeclaredEvidenceRefusesAtUse(t *testing.T) {
 
 	for name, use := range map[string]func() error{
 		"the evidence walk": func() error {
-			_, uerr := assert.Evidence(pol, nil, nil, nil, nil, nil, nil, nil, nil)
+			_, uerr := assert.Evidence(t.Context(), pol, nil, nil, nil, nil, nil, nil, nil, nil)
 
 			return uerr
 		},
 		"the blast-radius walk": func() error {
-			_, uerr := assert.BlastRadius(pol, nil, nil, nil, nil, nil, nil)
+			_, uerr := assert.BlastRadius(t.Context(), pol, nil, nil, nil, nil, nil, nil)
 
 			return uerr
 		},

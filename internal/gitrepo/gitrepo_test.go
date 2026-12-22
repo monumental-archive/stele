@@ -34,7 +34,7 @@ func repo(t *testing.T) fixture {
 	git := func(args ...string) string {
 		t.Helper()
 
-		cmd := exec.Command("git", //nolint:gosec,noctx // fixed executable, test-owned args
+		cmd := exec.CommandContext(t.Context(), "git", //nolint:gosec // fixed executable, test-owned args
 			append([]string{"-C", dir}, args...)...)
 		cmd.Env = gitrepo.Env(
 			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
@@ -102,7 +102,7 @@ func TestNoteDigestKnownAnswer(t *testing.T) {
 
 	l := ledgerAt(t, fx.dir)
 
-	note, err := l.Note(fx.tip)
+	note, err := l.Note(t.Context(), fx.tip)
 	if err != nil {
 		t.Fatalf("Note = %v", err)
 	}
@@ -124,24 +124,24 @@ func TestRepo(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(fx.dir)
+	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
 
 	l := ledgerAt(t, fx.dir)
 
-	got, err := r.Tip("refs/heads/main")
+	got, err := r.Tip(t.Context(), "refs/heads/main")
 	if err != nil || got != fx.tip {
 		t.Errorf("Tip = %q, %v — want %q", got, err, fx.tip)
 	}
 
-	note, err := l.Note(fx.tip)
+	note, err := l.Note(t.Context(), fx.tip)
 	if err != nil || string(note) != `{"the":"note"}`+"\n" {
 		t.Errorf("Note(tip) = %q, %v — want the raw blob bytes", note, err)
 	}
 
-	absent, err := l.Note(fx.root)
+	absent, err := l.Note(t.Context(), fx.root)
 	if err != nil || absent != nil {
 		t.Errorf("Note(root) = %q, %v — want nil for an unannotated commit", absent, err)
 	}
@@ -152,7 +152,7 @@ func TestRepoRefusals(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(fx.dir)
+	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
@@ -160,7 +160,7 @@ func TestRepoRefusals(t *testing.T) {
 	t.Run("open on a non-repository", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := gitrepo.Open(t.TempDir()); err == nil {
+		if _, err := gitrepo.Open(t.Context(), t.TempDir()); err == nil {
 			t.Error("Open accepted a directory git does not recognise")
 		}
 	})
@@ -176,7 +176,8 @@ func TestRepoRefusals(t *testing.T) {
 
 		// Read as given it would be a ref that does not exist: an empty
 		// ledger, where the caller named a real one badly.
-		if notes, found, err := r.ChainNotes("commits"); err == nil || found || notes != nil || err.Error() != want {
+		notes, found, err := r.ChainNotes(t.Context(), "commits")
+		if err == nil || found || notes != nil || err.Error() != want {
 			t.Errorf("ChainNotes = %v, %v, %v, want %q", notes, found, err, want)
 		}
 	})
@@ -184,7 +185,7 @@ func TestRepoRefusals(t *testing.T) {
 	t.Run("tip of a missing ref", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := r.Tip("refs/heads/absent"); err == nil {
+		if _, err := r.Tip(t.Context(), "refs/heads/absent"); err == nil {
 			t.Error("Tip resolved a ref that does not exist")
 		}
 	})
@@ -192,7 +193,7 @@ func TestRepoRefusals(t *testing.T) {
 	t.Run("note for a garbage revision", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := ledgerAt(t, fx.dir).Note("not-a-revision"); err == nil {
+		if _, err := ledgerAt(t, fx.dir).Note(t.Context(), "not-a-revision"); err == nil {
 			t.Error("Note accepted an implausible revision")
 		}
 	})
@@ -209,26 +210,26 @@ func TestEmitSurface(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(fx.dir)
+	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
 
-	parents, err := r.Parents(fx.tip)
+	parents, err := r.Parents(t.Context(), fx.tip)
 	if err != nil || len(parents) != 1 || parents[0] != fx.root {
 		t.Errorf("Parents(tip) = %v, %v — want exactly the root", parents, err)
 	}
 
-	rootParents, err := r.Parents(fx.root)
+	rootParents, err := r.Parents(t.Context(), fx.root)
 	if err != nil || len(rootParents) != 0 {
 		t.Errorf("Parents(root) = %v, %v — want none", rootParents, err)
 	}
 
-	if _, perr := r.Parents("0000000000000000000000000000000000000000"); perr == nil {
+	if _, perr := r.Parents(t.Context(), "0000000000000000000000000000000000000000"); perr == nil {
 		t.Error("Parents accepted a revision the object store does not hold")
 	}
 
-	ct, err := r.CommitTime(fx.tip)
+	ct, err := r.CommitTime(t.Context(), fx.tip)
 	if err != nil {
 		t.Fatalf("CommitTime = %v", err)
 	}
@@ -237,11 +238,11 @@ func TestEmitSurface(t *testing.T) {
 		t.Errorf("CommitTime = %q, not strict ISO 8601: %v", ct, perr)
 	}
 
-	if _, cerr := r.CommitTime("not-a-revision"); cerr == nil {
+	if _, cerr := r.CommitTime(t.Context(), "not-a-revision"); cerr == nil {
 		t.Error("CommitTime accepted an implausible revision")
 	}
 
-	ancestor, err := r.IsAncestor(fx.root, "refs/heads/main")
+	ancestor, err := r.IsAncestor(t.Context(), fx.root, "refs/heads/main")
 	if err != nil || !ancestor {
 		t.Errorf("IsAncestor(root, main) = %v, %v — want true", ancestor, err)
 	}
@@ -252,7 +253,7 @@ func TestIsAncestorFalseAndError(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(fx.dir)
+	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
@@ -269,12 +270,12 @@ func TestIsAncestorFalseAndError(t *testing.T) {
 	git("commit", "-q", "-m", "side")
 	side := git("rev-parse", "HEAD")
 
-	ancestor, err := r.IsAncestor(side, "refs/heads/main")
+	ancestor, err := r.IsAncestor(t.Context(), side, "refs/heads/main")
 	if err != nil || ancestor {
 		t.Errorf("IsAncestor(side, main) = %v, %v — want false without error", ancestor, err)
 	}
 
-	if _, aerr := r.IsAncestor("0000000000000000000000000000000000000000", "refs/heads/main"); aerr == nil {
+	if _, aerr := r.IsAncestor(t.Context(), "0000000000000000000000000000000000000000", "refs/heads/main"); aerr == nil {
 		t.Error("IsAncestor accepted a revision the object store does not hold")
 	}
 }
@@ -291,11 +292,11 @@ func TestAddNoteStoresStripspaced(t *testing.T) {
 
 	l := ledgerAt(t, fx.dir)
 
-	if aerr := l.AddNote(fx.root, []byte(`{"the":"note"}`)); aerr != nil { // no trailing newline on purpose
+	if aerr := l.AddNote(t.Context(), fx.root, []byte(`{"the":"note"}`)); aerr != nil { // no trailing newline on purpose
 		t.Fatalf("AddNote = %v", aerr)
 	}
 
-	stored, err := l.Note(fx.root)
+	stored, err := l.Note(t.Context(), fx.root)
 	if err != nil {
 		t.Fatalf("Note = %v", err)
 	}
@@ -308,7 +309,7 @@ func TestAddNoteStoresStripspaced(t *testing.T) {
 		t.Errorf("stored digest = %s, want the raw known answer %s", got, noteRawSHA256)
 	}
 
-	if aerr := l.AddNote("not-a-revision", []byte("x")); aerr == nil {
+	if aerr := l.AddNote(t.Context(), "not-a-revision", []byte("x")); aerr == nil {
 		t.Error("AddNote accepted an implausible revision")
 	}
 }
@@ -336,7 +337,7 @@ func TestCloneMaterializesTheScratchTree(t *testing.T) {
 	// The scratch path does not exist — not even its parent.
 	scratch := filepath.Join(t.TempDir(), "work", "repo")
 
-	if _, err := gitrepo.Clone(scratch, remoteDir, "",
+	if _, err := gitrepo.Clone(t.Context(), scratch, remoteDir, "",
 		"source-attest", "source-attest@example.invalid",
 		"refs/heads/main", notesRef); err != nil {
 		t.Fatalf("Clone into a nonexistent path = %v", err)
@@ -370,21 +371,21 @@ func TestCloneOfAnUnfoundedChain(t *testing.T) {
 
 	scratch := filepath.Join(t.TempDir(), "repo")
 
-	r, err := gitrepo.Clone(scratch, remoteDir, "",
+	r, err := gitrepo.Clone(t.Context(), scratch, remoteDir, "",
 		"source-attest", "source-attest@example.invalid",
 		"refs/heads/main", notesRef)
 	if err != nil {
 		t.Fatalf("Clone of an unfounded chain = %v, want the empty-ledger success", err)
 	}
 
-	notes, found, nerr := r.ChainNotes(notesRef)
+	notes, found, nerr := r.ChainNotes(t.Context(), notesRef)
 	if nerr != nil || found || notes != nil {
 		t.Fatalf("ChainNotes = %v, %v, %v — want the empty ledger", notes, found, nerr)
 	}
 
 	// The branch fetch stays strict: a branch the remote does not
 	// have is an error in its own right, never an empty anything.
-	if _, err := gitrepo.Clone(filepath.Join(t.TempDir(), "repo"), remoteDir, "",
+	if _, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "repo"), remoteDir, "",
 		"source-attest", "source-attest@example.invalid",
 		"refs/heads/absent", notesRef); err == nil {
 		t.Fatal("Clone fetched a branch the remote does not have")
@@ -409,7 +410,7 @@ func TestCloneRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := gitrepo.Clone(filepath.Join(t.TempDir(), "repo"),
+			_, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "repo"),
 				tc.remote, "", tc.committer, tc.email, tc.branch, tc.notes)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Clone = %v, want %q", err, tc.want)
@@ -435,7 +436,7 @@ func TestCloneRefusalsThatNeedARemote(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		_, err := gitrepo.Clone(filepath.Join(blocked, "repo"),
+		_, err := gitrepo.Clone(t.Context(), filepath.Join(blocked, "repo"),
 			"file:///nowhere", "", "n", "e@x", "refs/heads/main", "refs/notes/commits")
 		if err == nil || !strings.Contains(err.Error(), "scratch dir") {
 			t.Fatalf("Clone = %v, want the scratch-dir refusal", err)
@@ -445,7 +446,7 @@ func TestCloneRefusalsThatNeedARemote(t *testing.T) {
 	t.Run("a remote that is not there", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := gitrepo.Clone(filepath.Join(t.TempDir(), "repo"),
+		_, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "repo"),
 			"file://"+filepath.Join(t.TempDir(), "absent"), "", "n", "e@x",
 			"refs/heads/main", "refs/notes/commits")
 		if err == nil || !strings.Contains(err.Error(), "fetching refs/heads/main") {
@@ -462,7 +463,7 @@ func TestCloneRefusalsThatNeedARemote(t *testing.T) {
 		git := gitCmd(t, remote)
 		git("init", "-q", "--bare")
 
-		_, err := gitrepo.Clone(filepath.Join(t.TempDir(), "repo"),
+		_, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "repo"),
 			"file://"+remote, "", "n", "e@x", "refs/heads/absent", "refs/notes/commits")
 		if err == nil || !strings.Contains(err.Error(), "fetching refs/heads/absent") {
 			t.Fatalf("Clone = %v, want a refusal naming the branch", err)
@@ -484,7 +485,7 @@ func TestNotesPushAndFetch(t *testing.T) {
 
 	l := ledgerAt(t, fx.dir)
 
-	if err := l.PushNotes("origin", ""); err != nil {
+	if err := l.PushNotes(t.Context(), "origin", ""); err != nil {
 		t.Fatalf("PushNotes = %v", err)
 	}
 
@@ -498,23 +499,23 @@ func TestNotesPushAndFetch(t *testing.T) {
 	other("notes", "add", "-f", "-m", `{"other":"note"}`, "HEAD~1")
 	other("push", "-q", "origin", notesRef+":"+notesRef)
 
-	if err := l.AddNote(fx.tip, []byte(`{"mine":"note"}`)); err != nil {
+	if err := l.AddNote(t.Context(), fx.tip, []byte(`{"mine":"note"}`)); err != nil {
 		t.Fatalf("AddNote = %v", err)
 	}
 
-	if err := l.PushNotes("origin", ""); err == nil {
+	if err := l.PushNotes(t.Context(), "origin", ""); err == nil {
 		t.Fatal("PushNotes fast-forwarded over a moved remote — the compare-and-swap is gone")
 	}
 
-	if err := l.FetchNotes("origin", ""); err != nil {
+	if err := l.FetchNotes(t.Context(), "origin", ""); err != nil {
 		t.Fatalf("FetchNotes = %v", err)
 	}
 
-	if err := l.AddNote(fx.tip, []byte(`{"mine":"note"}`)); err != nil {
+	if err := l.AddNote(t.Context(), fx.tip, []byte(`{"mine":"note"}`)); err != nil {
 		t.Fatalf("AddNote after fetch = %v", err)
 	}
 
-	if err := l.PushNotes("origin", ""); err != nil {
+	if err := l.PushNotes(t.Context(), "origin", ""); err != nil {
 		t.Fatalf("PushNotes after fetch = %v", err)
 	}
 }
@@ -538,7 +539,7 @@ func gitCmd(t *testing.T, dir string) func(args ...string) string {
 	return func(args ...string) string {
 		t.Helper()
 
-		cmd := exec.Command("git", //nolint:gosec,noctx // fixed executable, test-owned args
+		cmd := exec.CommandContext(t.Context(), "git", //nolint:gosec // fixed executable, test-owned args
 			append([]string{"-C", dir}, args...)...)
 		cmd.Env = gitrepo.Env(
 			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
@@ -575,28 +576,28 @@ func TestPreflightProofs(t *testing.T) {
 	local("remote", "add", "origin", remoteDir)
 	local("push", "-q", "origin", "main")
 
-	r, err := gitrepo.Open(fx.dir)
+	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
 
 	l := ledgerAt(t, fx.dir)
 
-	if cerr := r.CommitterIdent(); cerr != nil {
+	if cerr := r.CommitterIdent(t.Context()); cerr != nil {
 		t.Fatalf("CommitterIdent = %v", cerr)
 	}
 
-	if aerr := l.AddNote(fx.root, []byte(`{"seed":"note"}`)); aerr != nil {
+	if aerr := l.AddNote(t.Context(), fx.root, []byte(`{"seed":"note"}`)); aerr != nil {
 		t.Fatalf("AddNote = %v", aerr)
 	}
 
-	if perr := l.PushNotes("origin", ""); perr != nil {
+	if perr := l.PushNotes(t.Context(), "origin", ""); perr != nil {
 		t.Fatalf("PushNotes = %v", perr)
 	}
 
 	before := local("rev-parse", notesRef)
 
-	if derr := l.DryRunPushNotes("origin", "", fx.tip); derr != nil {
+	if derr := l.DryRunPushNotes(t.Context(), "origin", "", fx.tip); derr != nil {
 		t.Fatalf("DryRunPushNotes = %v", derr)
 	}
 
@@ -618,7 +619,7 @@ func TestPreflightProofs(t *testing.T) {
 	other("notes", "add", "-f", "-m", `{"other":"note"}`, "HEAD~1")
 	other("push", "-q", "origin", notesRef+":"+notesRef)
 
-	if derr := l.DryRunPushNotes("origin", "", fx.tip); derr == nil {
+	if derr := l.DryRunPushNotes(t.Context(), "origin", "", fx.tip); derr == nil {
 		t.Fatal("the push proof fast-forwarded over a moved remote")
 	}
 }
@@ -634,8 +635,7 @@ func TestPreflightProofs(t *testing.T) {
 // config variable carries configuration past the /dev/null pins
 // (stele#426). A git release that adds a local variable reds this.
 func TestEnvScrubsEveryLocalEnvVar(t *testing.T) {
-	//nolint:noctx // local probe, no cancellation surface
-	out, err := exec.Command("git", "rev-parse", "--local-env-vars").Output()
+	out, err := exec.CommandContext(t.Context(), "git", "rev-parse", "--local-env-vars").Output()
 	if err != nil {
 		t.Fatalf("git rev-parse --local-env-vars: %v", err)
 	}

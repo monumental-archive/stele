@@ -1,6 +1,7 @@
 package gitrepo
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,13 +15,13 @@ import (
 // All of it is read here, so a walk costs the same few processes
 // however long the chain is, and a caller that wrote a note and wants
 // it in the history takes a new one.
-func (r *Repo) Snapshot(ref, notesRef string) (*chain.History, error) {
-	start, err := r.Tip(ref)
+func (r *Repo) Snapshot(ctx context.Context, ref, notesRef string) (*chain.History, error) {
+	start, err := r.Tip(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
 
-	out, err := r.git("rev-list", "--first-parent", "--parents", start)
+	out, err := r.git(ctx, "rev-list", "--first-parent", "--parents", start)
 	if err != nil {
 		return nil, fmt.Errorf("gitrepo: first-parent line of %s: %w", start, err)
 	}
@@ -31,7 +32,7 @@ func (r *Repo) Snapshot(ref, notesRef string) (*chain.History, error) {
 	}
 
 	// An absent ledger is a history with no notes.
-	ledger, _, err := r.ChainNotes(notesRef)
+	ledger, _, err := r.ChainNotes(ctx, notesRef)
 	if err != nil {
 		return nil, err
 	}

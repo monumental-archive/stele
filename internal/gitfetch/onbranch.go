@@ -1,6 +1,7 @@
 package gitfetch
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -26,7 +27,7 @@ var errNotWholeHistory = errors.New(
 // session that fetched less refuses by name rather than turn "not
 // fetched" into "not on the branch". IsAncestor is unchanged: it asks
 // about commits a walk already holds.
-func (s *Session) OnBranch(owner, repo, commit, branch string) (bool, error) {
+func (s *Session) OnBranch(ctx context.Context, owner, repo, commit, branch string) (bool, error) {
 	if !s.Want.Heads || s.Want.Shallow {
 		return false, errNotWholeHistory
 	}
@@ -36,15 +37,15 @@ func (s *Session) OnBranch(owner, repo, commit, branch string) (bool, error) {
 			branch)
 	}
 
-	r, err := s.Repo(owner, repo)
+	r, err := s.Repo(ctx, owner, repo)
 	if err != nil {
 		return false, err
 	}
 
-	held, err := r.HasCommit(commit)
+	held, err := r.HasCommit(ctx, commit)
 	if err != nil || !held {
 		return false, err
 	}
 
-	return r.IsAncestor(commit, branch)
+	return r.IsAncestor(ctx, commit, branch)
 }

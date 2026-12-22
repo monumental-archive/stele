@@ -26,6 +26,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -109,7 +110,7 @@ func levelBoard(args []string, stdout, stderr io.Writer) int {
 	// before it measures anything.
 	git := newGitSession(gitfetch.Want{Branches: []string{opts.ref}, NotesRefs: []string{opts.notesRef}}, out.logf)
 	if p.hasSource() {
-		if err := git.Check(); err != nil {
+		if err := git.Check(context.TODO()); err != nil {
 			if _, werr := fmt.Fprintf(stderr, "stele level: %v\n", err); werr != nil {
 				return exitIO
 			}

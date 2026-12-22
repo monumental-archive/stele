@@ -47,30 +47,31 @@ func TestSessionFetchesEachRepositoryOnce(t *testing.T) {
 	w := newWorld(t)
 	s, fetches, _ := counting(t, &w, everything)
 
-	refs, err := s.TagRefs("acme", "widget")
+	refs, err := s.TagRefs(t.Context(), "acme", "widget")
 	if err != nil || len(refs) != 3 {
 		t.Fatalf("TagRefs = %v, %v", refs, err)
 	}
 
 	for _, ref := range refs {
-		if _, _, err := s.ResolveTag("acme", "widget", ref); err != nil {
+		if _, _, err := s.ResolveTag(t.Context(), "acme", "widget", ref); err != nil {
 			t.Fatalf("ResolveTag(%s) = %v", ref.Name, err)
 		}
 	}
 
-	if got, err := s.TagCommit("acme", "widget", "v1.0.0"); err != nil || got != w.merge {
+	if got, err := s.TagCommit(t.Context(), "acme", "widget", "v1.0.0"); err != nil || got != w.merge {
 		t.Fatalf("TagCommit = %s, %v", got, err)
 	}
 
-	if notes, found, err := s.ChainNotes("acme", "widget", notesRef); err != nil || !found || len(notes) != 2 {
+	if notes, found, err := s.ChainNotes(t.Context(), "acme", "widget", notesRef); err != nil || !found ||
+		len(notes) != 2 {
 		t.Fatalf("ChainNotes = %v, %v, %v", notes, found, err)
 	}
 
-	if h, err := s.Snapshot("acme", "widget", "refs/heads/main", notesRef); err != nil || h.Start() != w.tip {
+	if h, err := s.Snapshot(t.Context(), "acme", "widget", "refs/heads/main", notesRef); err != nil || h.Start() != w.tip {
 		t.Fatalf("Snapshot = %+v, %v", h, err)
 	}
 
-	if ok, err := s.IsAncestor("acme", "widget", w.root, w.tip); err != nil || !ok {
+	if ok, err := s.IsAncestor(t.Context(), "acme", "widget", w.root, w.tip); err != nil || !ok {
 		t.Fatalf("IsAncestor = %v, %v", ok, err)
 	}
 
@@ -105,12 +106,15 @@ func TestSessionRemembersAFailedFetch(t *testing.T) {
 	ref := gitrepo.TagRef{Name: "v1.0.0", ObjectSHA: w.signedSHA, Annotated: true}
 
 	for name, read := range map[string]func() error{
-		"TagRefs":    func() error { _, err := s.TagRefs("acme", "gone"); return err },
-		"ResolveTag": func() error { _, _, err := s.ResolveTag("acme", "gone", ref); return err },
-		"TagCommit":  func() error { _, err := s.TagCommit("acme", "gone", "v1.0.0"); return err },
-		"ChainNotes": func() error { _, _, err := s.ChainNotes("acme", "gone", notesRef); return err },
-		"Snapshot":   func() error { _, err := s.Snapshot("acme", "gone", "refs/heads/main", notesRef); return err },
-		"IsAncestor": func() error { _, err := s.IsAncestor("acme", "gone", w.root, w.tip); return err },
+		"TagRefs":    func() error { _, err := s.TagRefs(t.Context(), "acme", "gone"); return err },
+		"ResolveTag": func() error { _, _, err := s.ResolveTag(t.Context(), "acme", "gone", ref); return err },
+		"TagCommit":  func() error { _, err := s.TagCommit(t.Context(), "acme", "gone", "v1.0.0"); return err },
+		"ChainNotes": func() error { _, _, err := s.ChainNotes(t.Context(), "acme", "gone", notesRef); return err },
+		"Snapshot": func() error {
+			_, err := s.Snapshot(t.Context(), "acme", "gone", "refs/heads/main", notesRef)
+			return err
+		},
+		"IsAncestor": func() error { _, err := s.IsAncestor(t.Context(), "acme", "gone", w.root, w.tip); return err },
 	} {
 		if err := read(); err == nil || !errors.Is(err, ErrFetch) {
 			t.Errorf("%s = %v, want the failed fetch", name, err)
@@ -127,7 +131,7 @@ func TestSessionRefusals(t *testing.T) {
 
 	w := newWorld(t)
 
-	_, err := (&Session{Want: everything}).Repo("acme", "widget")
+	_, err := (&Session{Want: everything}).Repo(t.Context(), "acme", "widget")
 	if err == nil ||
 		!strings.Contains(err.Error(), "names no remote") {
 		t.Fatalf("Repo without a remote = %v", err)
@@ -139,13 +143,13 @@ func TestSessionRefusals(t *testing.T) {
 	// founded, where the truth is that nobody fetched it.
 	const unfetched = `gitfetch: the walk asked for refs/notes/other, but this session fetched ["refs/notes/commits"]`
 
-	_, _, err = s.ChainNotes("acme", "widget", "refs/notes/other")
+	_, _, err = s.ChainNotes(t.Context(), "acme", "widget", "refs/notes/other")
 	if err == nil || err.Error() != unfetched {
 		t.Fatalf("ChainNotes(other ref) = %v, want %q", err, unfetched)
 	}
 
-	if h, err := s.Snapshot("acme", "widget", "refs/heads/main", "refs/notes/other"); err == nil || h != nil ||
-		err.Error() != unfetched {
+	h, err := s.Snapshot(t.Context(), "acme", "widget", "refs/heads/main", "refs/notes/other")
+	if err == nil || h != nil || err.Error() != unfetched {
 		t.Fatalf("Snapshot(other ref) = %v, %v, want %q", h, err, unfetched)
 	}
 
@@ -153,11 +157,12 @@ func TestSessionRefusals(t *testing.T) {
 		t.Fatal("a refused read fetched anyway")
 	}
 
-	if err := (&Session{Fetcher: &Fetcher{Git: filepath.Join(t.TempDir(), "no-git")}}).Check(); !errors.Is(err, ErrGit) {
+	err = (&Session{Fetcher: &Fetcher{Git: filepath.Join(t.TempDir(), "no-git")}}).Check(t.Context())
+	if !errors.Is(err, ErrGit) {
 		t.Fatalf("Check = %v, want the git refusal", err)
 	}
 
-	if err := (&Session{}).Check(); err != nil {
+	if err := (&Session{}).Check(t.Context()); err != nil {
 		t.Fatalf("Check = %v on a machine whose git runs this suite", err)
 	}
 }
@@ -172,7 +177,7 @@ func TestSessionCountsAndSaysAnIgnoredFilter(t *testing.T) {
 
 	s, _, logged := counting(t, &w, everything)
 
-	if _, err := s.Repo("acme", "widget"); err != nil {
+	if _, err := s.Repo(t.Context(), "acme", "widget"); err != nil {
 		t.Fatalf("Repo = %v", err)
 	}
 

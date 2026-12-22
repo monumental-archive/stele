@@ -15,6 +15,8 @@
 package cargo_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,7 +81,7 @@ func TestMetadataAsksForALockedResolution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := (cargo.Runner{Bin: filepath.Join(dir, "cargo")}).Metadata(work, sel)
+	out, err := (cargo.Runner{Bin: filepath.Join(dir, "cargo")}).Metadata(t.Context(), work, sel)
 	if err != nil {
 		t.Fatalf("Metadata = %v", err)
 	}
@@ -117,7 +119,7 @@ func TestMetadataCarriesCargosOwnDiagnosis(t *testing.T) {
 
 	dir := stubCargo(t, "", complaint+"\n", 101)
 
-	_, err := (cargo.Runner{Bin: filepath.Join(dir, "cargo")}).Metadata(t.TempDir(), cargo.Selection{})
+	_, err := (cargo.Runner{Bin: filepath.Join(dir, "cargo")}).Metadata(t.Context(), t.TempDir(), cargo.Selection{})
 	if err == nil || !strings.Contains(err.Error(), complaint) {
 		t.Fatalf("Metadata = %v, want cargo's own stderr carried through", err)
 	}
@@ -131,7 +133,7 @@ func TestMetadataRefusesAnAbsentBinary(t *testing.T) {
 
 	work := t.TempDir()
 
-	_, err := (cargo.Runner{Bin: "/no/such/cargo"}).Metadata(work, cargo.Selection{})
+	_, err := (cargo.Runner{Bin: "/no/such/cargo"}).Metadata(t.Context(), work, cargo.Selection{})
 	if err == nil || !strings.Contains(err.Error(), work) {
 		t.Fatalf("Metadata = %v, want a refusal naming %q", err, work)
 	}
@@ -145,7 +147,7 @@ func TestRunnerDefaultsToPATH(t *testing.T) {
 	dir := stubCargo(t, metadataJSON, "", 0)
 	t.Setenv("PATH", dir)
 
-	out, err := (cargo.Runner{}).Metadata(t.TempDir(), cargo.Selection{})
+	out, err := (cargo.Runner{}).Metadata(t.Context(), t.TempDir(), cargo.Selection{})
 	if err != nil || len(out) == 0 {
 		t.Fatalf("Metadata = %q, %v — an unset Bin must resolve cargo from PATH", out, err)
 	}
@@ -240,5 +242,21 @@ func TestSelectionArgs(t *testing.T) {
 				t.Errorf("Args = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestAnInterruptedMetadataIsTheContextsError: nothing cargo said or
+// exited with stands in for the interrupt.
+func TestAnInterruptedMetadataIsTheContextsError(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	bin := filepath.Join(stubCargo(t, metadataJSON, "", 0), "cargo")
+
+	_, err := (cargo.Runner{Bin: bin}).Metadata(ctx, t.TempDir(), cargo.Selection{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Metadata = %v, want the context's error", err)
 	}
 }

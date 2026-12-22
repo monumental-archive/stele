@@ -6,6 +6,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -44,7 +45,7 @@ type scriptedOCI struct {
 	resolveErr error
 }
 
-func (s scriptedOCI) Resolve(_, _ string) (string, error) {
+func (s scriptedOCI) Resolve(_ context.Context, _, _ string) (string, error) {
 	if s.resolveErr != nil {
 		return "", s.resolveErr
 	}
@@ -52,7 +53,7 @@ func (s scriptedOCI) Resolve(_, _ string) (string, error) {
 	return s.resolved, nil
 }
 
-func (s scriptedOCI) Index(_, _ string) ([]byte, error) {
+func (s scriptedOCI) Index(_ context.Context, _, _ string) ([]byte, error) {
 	if s.indexErr != nil {
 		return nil, s.indexErr
 	}
@@ -60,7 +61,7 @@ func (s scriptedOCI) Index(_, _ string) ([]byte, error) {
 	return []byte(s.index), nil
 }
 
-func (s scriptedOCI) ConfigLabels(_, _ string) (map[string]string, error) {
+func (s scriptedOCI) ConfigLabels(_ context.Context, _, _ string) (map[string]string, error) {
 	return s.labels, nil
 }
 
@@ -469,7 +470,7 @@ func blastSnapshot(t *testing.T) (string, string, string) {
 // cliScanner scripts the scanner seam for CLI tests.
 type cliScanner struct{ out string }
 
-func (s cliScanner) Scan([]byte) ([]byte, error) { return []byte(s.out), nil }
+func (s cliScanner) Scan(context.Context, []byte) ([]byte, error) { return []byte(s.out), nil }
 
 func swapScanner(t *testing.T, s osv.Scanner) {
 	t.Helper()
@@ -566,23 +567,39 @@ type storeForge struct {
 	err     error
 }
 
-func (s *storeForge) Attestations(_, _, _ string) ([]jsonx.Raw, error) { return s.bundles, s.err }
-func (s *storeForge) Repos(string) ([]string, error)                   { return nil, nil }
-func (s *storeForge) ReleaseTags(_, _ string) ([]string, error)        { return nil, nil }
+func (s *storeForge) Attestations(_ context.Context, _, _, _ string) ([]jsonx.Raw, error) {
+	return s.bundles, s.err
+}
+
+func (s *storeForge) Repos(string) ([]string, error) { return nil, nil }
+
+func (s *storeForge) ReleaseTags(_ context.Context, _, _ string) ([]string, error) { return nil, nil }
 
 var errNoReleaseDate = errors.New("this fixture serves no release date")
 
-func (s *storeForge) ReleaseAssets(_, _, _ string) ([]string, error) { return nil, nil }
-func (s *storeForge) ReleaseDate(_, _, _ string) (time.Time, error) {
+func (s *storeForge) ReleaseAssets(_ context.Context, _, _, _ string) ([]string, error) {
+	return nil, nil
+}
+
+func (s *storeForge) ReleaseDate(_ context.Context, _, _, _ string) (time.Time, error) {
 	return time.Time{}, errNoReleaseDate
 }
-func (s *storeForge) Asset(_, _, _, _ string) ([]byte, error) { return nil, nil }
+func (s *storeForge) Asset(_ context.Context, _, _, _, _ string) ([]byte, error) { return nil, nil }
 
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (s *storeForge) FileAt(_, _, _, _ string) ([]byte, bool, error)      { return nil, false, nil }
-func (s *storeForge) PackageVersionDigest(_, _, _ string) (string, error) { return "", nil }
-func (s *storeForge) Workflows(_, _ string) ([]workflow.File, error)      { return nil, nil }
-func (s *storeForge) FailedRuns(_, _, _ string) ([]string, error)         { return nil, nil }
+func (s *storeForge) FileAt(_ context.Context, _, _, _, _ string) ([]byte, bool, error) {
+	return nil, false, nil
+}
+
+func (s *storeForge) PackageVersionDigest(_ context.Context, _, _, _ string) (string, error) {
+	return "", nil
+}
+
+func (s *storeForge) Workflows(_ context.Context, _, _ string) ([]workflow.File, error) {
+	return nil, nil
+}
+
+func (s *storeForge) FailedRuns(_ context.Context, _, _, _ string) ([]string, error) { return nil, nil }
 
 // attestorBV scripts the cryptographic boundary.
 type attestorBV struct {
@@ -712,7 +729,7 @@ func TestStoreAttestor(t *testing.T) {
 				}
 			}
 
-			err := a.Verify("acme", "widget", "sha256:"+strings.Repeat("c", 64), candidates, tt.predicate)
+			err := a.Verify(t.Context(), "acme", "widget", "sha256:"+strings.Repeat("c", 64), candidates, tt.predicate)
 
 			switch {
 			case tt.wantErr == "" && err != nil:
@@ -824,7 +841,7 @@ func TestStoreAttestorWorkflow(t *testing.T) {
 
 			a := storeAttestor{forge: &storeForge{bundles: one}, bv: tt.bv(&asked), issuer: issuer}
 
-			err := a.Verify("acme", "", "sha256:"+strings.Repeat("c", 64),
+			err := a.Verify(t.Context(), "acme", "", "sha256:"+strings.Repeat("c", 64),
 				[]assert.Candidate{{Workflow: &candidate}}, tt.predicate)
 
 			switch {
@@ -1059,7 +1076,7 @@ func tagsPolicy(t *testing.T) string {
 // proven in internal/trust; the cli layer under test only routes.
 type scriptedTagVerifier struct{ err error }
 
-func (s scriptedTagVerifier) Verify(_, _ []byte, _ string) (assert.TagProof, error) {
+func (s scriptedTagVerifier) Verify(_ context.Context, _, _ []byte, _ string) (assert.TagProof, error) {
 	return assert.TagProof{
 		SAN:      "https://github.com/acme/widget/x",
 		Depth:    "certificate-transparency",
@@ -1192,7 +1209,7 @@ func TestNewTagVerifier(t *testing.T) {
 		t.Fatalf("newTagVerifier: %v", err)
 	}
 
-	if _, verr := tv.Verify([]byte("payload"), []byte("junk"), "certificate-transparency"); verr == nil {
+	if _, verr := tv.Verify(t.Context(), []byte("payload"), []byte("junk"), "certificate-transparency"); verr == nil {
 		t.Fatal("a junk signature verified")
 	}
 

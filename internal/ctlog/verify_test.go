@@ -277,7 +277,7 @@ func TestVerifyConsistency(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := ctlog.VerifyConsistency(context.Background(), tc.prev, tc.next, tc.read)
+			err := ctlog.VerifyConsistency(t.Context(), tc.prev, tc.next, tc.read)
 
 			switch {
 			case tc.want == "" && err != nil:
@@ -299,7 +299,7 @@ func TestVerifyConsistency(t *testing.T) {
 
 		prev, next := signedHead(t, key, honest, 7), signedHead(t, key, honest, 20)
 
-		err := ctlog.VerifyConsistency(context.Background(), prev, next, read)
+		err := ctlog.VerifyConsistency(t.Context(), prev, next, read)
 		if err == nil || errors.Is(err, ctlog.ErrInconsistent) || err.Error() != "HTTP 400" {
 			t.Fatalf("err = %v", err)
 		}

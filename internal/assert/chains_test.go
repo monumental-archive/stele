@@ -6,6 +6,7 @@
 package assert_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -52,7 +53,7 @@ type fakeChainVerifier struct {
 	calls  []string
 }
 
-func (v *fakeChainVerifier) Verify(_, repo string, b *policy.ProtectedBranch) (int, error) {
+func (v *fakeChainVerifier) Verify(_ context.Context, _, repo string, b *policy.ProtectedBranch) (int, error) {
 	v.calls = append(v.calls, repo+" "+b.Ref())
 
 	if err := v.broken[repo]; err != nil {
@@ -81,7 +82,7 @@ func runChains(
 ) (*report.Report, error) {
 	t.Helper()
 
-	return assert.Chains(pol, pop, tags, cv, mainOnly,
+	return assert.Chains(t.Context(), pol, pop, tags, cv, mainOnly,
 		report.NewJournal(), func(string, ...any) {})
 }
 
@@ -227,7 +228,7 @@ func TestChainsRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, rerr := assert.Chains(tc.pol, orgPop(t, oneRepo(), nil),
+			_, rerr := assert.Chains(t.Context(), tc.pol, orgPop(t, oneRepo(), nil),
 				&fakeTags{}, &fakeChainVerifier{}, tc.branches, report.NewJournal(), func(string, ...any) {})
 			if rerr == nil || !strings.Contains(rerr.Error(), tc.want) {
 				t.Fatalf("Chains = %v, want a refusal naming %q", rerr, tc.want)
@@ -241,7 +242,7 @@ func TestChainsNotesTearRefusesTheWalk(t *testing.T) {
 
 	tags := &fakeTags{torn: map[string]error{"ChainNotes": errTorn}}
 
-	_, err := assert.Chains(loadChainsPolicy(t), orgPop(t, oneRepo(), nil),
+	_, err := assert.Chains(t.Context(), loadChainsPolicy(t), orgPop(t, oneRepo(), nil),
 		tags, &fakeChainVerifier{}, mainOnly, report.NewJournal(), func(string, ...any) {})
 	if err == nil || !errors.Is(err, errTorn) {
 		t.Fatalf("Chains = %v, want the tear carried out — partial sight is never a verdict", err)
@@ -295,7 +296,7 @@ func TestChainsJudgesEachBranchByItsOwnLedger(t *testing.T) {
 
 			cv := &fakeChainVerifier{links: map[string]int{"widget": 1}}
 
-			rep, err := assert.Chains(loadChainsPolicy(t), orgPop(t, oneRepo(), nil), tags, cv, withStable,
+			rep, err := assert.Chains(t.Context(), loadChainsPolicy(t), orgPop(t, oneRepo(), nil), tags, cv, withStable,
 				report.NewJournal(), func(string, ...any) {})
 			if err != nil {
 				t.Fatalf("Chains = %v", err)

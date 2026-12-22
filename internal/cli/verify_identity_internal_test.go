@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,15 +34,15 @@ const (
 // twoRevGit is emitRev (root) then tipRev, both on the branch.
 type twoRevGit struct{ fakeEmitGit }
 
-func (g *twoRevGit) HistoryAt(b *policy.ProtectedBranch, ref string) (*chain.History, error) {
+func (g *twoRevGit) HistoryAt(ctx context.Context, b *policy.ProtectedBranch, ref string) (*chain.History, error) {
 	if ref == emitRev {
-		return g.fakeEmitGit.HistoryAt(b, ref)
+		return g.fakeEmitGit.HistoryAt(ctx, b, ref)
 	}
 
 	return chaintest.Line(g.notes, tipRev, emitRev)
 }
 
-func (g *twoRevGit) Parents(rev string) ([]string, error) {
+func (g *twoRevGit) Parents(_ context.Context, rev string) ([]string, error) {
 	if rev == tipRev {
 		return []string{emitRev}, nil
 	}
@@ -137,7 +138,8 @@ func emitSigned(t *testing.T, g emit.Git, doc, rev, san string, genesis bool) {
 
 	now := func() time.Time { return time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC) }
 
-	if err := emit.Chain(d.Verify(), in, g, sanSigner{san: san}, sanBV{}, now, func(string, ...any) {}); err != nil {
+	err = emit.Chain(t.Context(), d.Verify(), in, g, sanSigner{san: san}, sanBV{}, now, func(string, ...any) {})
+	if err != nil {
 		t.Fatalf("emitting %s signed by %s = %v", rev[:7], san, err)
 	}
 }
