@@ -13,15 +13,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
-	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -37,12 +36,12 @@ func (noPins) TagCommit(_ context.Context, _, _, _ string) (string, error) {
 // policy's trust identities — the crypto seam is swapped, the policy is
 // real.
 func TestLoadFullDepthHappyPath(t *testing.T) {
-	orig := newBundleVerifier
-	newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return attestorBV{}, nil }
+	t.Parallel()
 
-	t.Cleanup(func() { newBundleVerifier = orig })
+	e := newTestEnv(t)
+	e.proves(attestorBV{})
 
-	full, _, err := loadFullDepth(loadTestPolicy(t), []byte(`{"any": "bytes"}`), noPins{}, false, nil)
+	full, _, err := loadFullDepth(e, loadTestPolicy(t), []byte(`{"any": "bytes"}`), noPins{}, false, nil)
 	if err != nil {
 		t.Fatalf("loadFullDepth = %v", err)
 	}
@@ -75,24 +74,40 @@ func (passDeep) SourceVSA(context.Context, verify.Coords, []byte, verify.Pins) e
 
 // deepSnapshot stages the whole --depth full world and returns the
 // argument list one Run needs.
-func deepSnapshot(t *testing.T, rewrite func(files map[string]string)) []string {
+func deepSnapshot(t *testing.T, e *env, rewrite func(files map[string]string)) []string {
 	t.Helper()
 
-	args, _ := deepWorld(t, rewrite)
-
-	return args
+	return deepWorld(t, e, rewrite).args
 }
 
-// deepWorld stages the whole --depth full world: the evidence snapshot
-// plus what the deep branch reads — the checksum manifest and the two
-// pin trees — with the engine seam scripted to pass. The forge reads
-// replay through the forge seam, never --snapshot, which full depth
-// refuses: its pins are git objects (stele#384). It returns the
-// argument list one Run needs and the snapshot directory. rewrite,
-// when set, shapes the fixture files before they are written.
-//
-//nolint:gocritic // unnamedResult: the arguments, then the snapshot directory
-func deepWorld(t *testing.T, rewrite func(files map[string]string)) ([]string, string) {
+// deepFiles is the deep world on disk: the argument list one run over it
+// needs, and the snapshot directory its forge reads replay from.
+type deepFiles struct {
+	args []string
+	snap string
+}
+
+// deepWorld stages the whole --depth full world and hands it to e, with
+// the engine scripted to pass. The forge reads replay through the
+// environment's forge, never --snapshot, which full depth refuses: its
+// pins are git objects (stele#384).
+func deepWorld(t *testing.T, e *env, rewrite func(files map[string]string)) deepFiles {
+	t.Helper()
+
+	w := stageDeep(t, rewrite)
+
+	e.proves(attestorBV{})
+	e.reverifies(passDeep{})
+	e.reads(gh.Snapshot{Dir: w.snap})
+
+	return w
+}
+
+// stageDeep writes the deep world's files: the evidence snapshot plus
+// what the deep branch reads — the checksum manifest and the two pin
+// trees. rewrite, when set, shapes the fixture files before they are
+// written.
+func stageDeep(t *testing.T, rewrite func(files map[string]string)) deepFiles {
 	t.Helper()
 
 	snap, policyPath := evidenceSnapshotWith(t, rewrite)
@@ -129,23 +144,10 @@ func deepWorld(t *testing.T, rewrite func(files map[string]string)) ([]string, s
 		t.Fatal(err)
 	}
 
-	origBV, origDeep := newBundleVerifier, newDeepVerifier
-	newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return attestorBV{}, nil }
-	newDeepVerifier = func(
-		vp *policy.Policy, tags assert.TagResolver, _ verify.BundleVerifier, _ sourceHistories,
-	) (*assert.FullDepth, error) {
-		return assert.NewFullDepth(passDeep{}, tags, *vp.Trust.Verdict.VerifierWorkflow,
-			*vp.Trust.Provenance.SignerWorkflow)
-	}
-
-	t.Cleanup(func() { newBundleVerifier, newDeepVerifier = origBV, origDeep })
-
-	swapForgeSnapshot(t, snap)
-
-	return []string{
+	return deepFiles{snap: snap, args: []string{
 		"assert", "evidence", "--org", "acme", "--policy", policyPath,
 		"--trusted-root", root, "--depth", "full",
-	}, snap
+	}}
 }
 
 // narrowDeepSnapshot is deepSnapshot with the release's manifest rolled
@@ -154,14 +156,14 @@ func deepWorld(t *testing.T, rewrite func(files map[string]string)) ([]string, s
 // must excuse, loudly (stele#206). The schema epoch moves past the
 // fixture's machinery version so the old manifest reads as the history
 // it is instead of refusing.
-func narrowDeepSnapshot(t *testing.T) []string {
+func narrowDeepSnapshot(t *testing.T, e *env) []string {
 	t.Helper()
 
 	classless := `{"schema": 2, "classes": ["oci-image"], "storeVsa": true, "machineryVersion": "9.9.9",` +
 		` "entries": [{"name": "app.tar.gz", "sha256": "` + strings.Repeat("5", 64) +
 		`", "type": "build-subject"}]}`
 
-	return deepSnapshot(t, func(files map[string]string) {
+	return deepSnapshot(t, e, func(files map[string]string) {
 		files["snap/acme/widget/releases/v1.0.0/assets/evidence-manifest.json"] = classless
 
 		narrowed := strings.Replace(files["policy.json"],
@@ -182,9 +184,10 @@ func narrowDeepSnapshot(t *testing.T) []string {
 // path, the trust-authority load and the walk's deep branch in one
 // stroke.
 func TestAssertEvidenceFullDepth(t *testing.T) {
+	e := newTestEnv(t)
 	var stdout, stderr bytes.Buffer
 
-	code := Run(deepSnapshot(t, nil), &stdout, &stderr)
+	code := runIn(t, e, deepSnapshot(t, e, nil), &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
@@ -202,9 +205,10 @@ func TestAssertEvidenceFullDepth(t *testing.T) {
 // accident.
 func TestAssertEvidenceExcusalIsWritten(t *testing.T) {
 	t.Run("the narrowing is stated, naming the artifact and what it excused", func(t *testing.T) {
+		e := newTestEnv(t)
 		var stdout, stderr bytes.Buffer
 
-		code := Run(narrowDeepSnapshot(t), &stdout, &stderr)
+		code := runIn(t, e, narrowDeepSnapshot(t, e), &stdout, &stderr)
 		if code != exitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
@@ -216,9 +220,10 @@ func TestAssertEvidenceExcusalIsWritten(t *testing.T) {
 	})
 
 	t.Run("a writer that fails while stating it fails the run", func(t *testing.T) {
+		e := newTestEnv(t)
 		var stderr bytes.Buffer
 
-		if code := Run(narrowDeepSnapshot(t), failWriterI{}, &stderr); code != exitIO {
+		if code := runIn(t, e, narrowDeepSnapshot(t, e), failWriterI{}, &stderr); code != exitIO {
 			t.Fatalf("Run = %d, want %d — the excusal must ride the reported stream", code, exitIO)
 		}
 	})
@@ -327,10 +332,12 @@ func TestAssertEvidenceThrottledBaseApproval(t *testing.T) {
 func blindBaseApproval(t *testing.T, respond http.HandlerFunc, says string) {
 	t.Helper()
 
+	e := newTestEnv(t)
+
 	baseHex := strings.Repeat("8", 64)
 	ref := "docker.io/library/debian:trixie@sha256:" + baseHex
 
-	args, snap := deepWorld(t, func(files map[string]string) {
+	w := deepWorld(t, e, func(files map[string]string) {
 		scoped := strings.Replace(files["policy.json"],
 			`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}}`,
 			`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}, `+
@@ -353,7 +360,7 @@ func blindBaseApproval(t *testing.T, respond http.HandlerFunc, says string) {
 		t.Fatal(err)
 	}
 
-	args = append(args, "--base-pins", "pgrx-bases="+pins, "--json")
+	args := slices.Concat(w.args, []string{"--base-pins", "pgrx-bases=" + pins, "--json"})
 
 	var reads atomic.Int32
 
@@ -372,16 +379,11 @@ func blindBaseApproval(t *testing.T, respond http.HandlerFunc, says string) {
 	live.Base = srv.URL
 	live.Sleep = func(context.Context, time.Duration) error { return nil }
 
-	orig := newForge
-	newForge = func() gh.Forge {
-		return storeThrottle{Dir: snap, store: live, digest: baseHex}
-	}
-
-	t.Cleanup(func() { newForge = orig })
+	e.reads(storeThrottle{Dir: w.snap, store: live, digest: baseHex})
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run(args, &stdout, &stderr)
+	code := runIn(t, e, args, &stdout, &stderr)
 	if code != exitBlind {
 		t.Fatalf("Run = %d, want %d (CANNOT_JUDGE)\nstdout: %s\nstderr: %s",
 			code, exitBlind, stdout.String(), stderr.String())

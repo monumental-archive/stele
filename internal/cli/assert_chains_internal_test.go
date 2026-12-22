@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gittest"
-	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // chainsWorld writes a policy (a chains section with one declared
@@ -24,7 +24,7 @@ import (
 // ledger, so it is unactivated.
 //
 //nolint:gocritic // unnamedResult: the repository, policy, root
-func chainsWorld(t *testing.T) (*gittest.Repo, string, string) {
+func chainsWorld(t *testing.T, e *env) (*gittest.Repo, string, string) {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -61,35 +61,28 @@ func chainsWorld(t *testing.T) (*gittest.Repo, string, string) {
 		}
 	}
 
-	swapForgeSnapshot(t, filepath.Join(dir, "snap"))
+	e.reads(gh.Snapshot{Dir: filepath.Join(dir, "snap")})
 
 	lab := gittest.New(t)
 	lab.Commit("feat: the lab")
-	swapGitRemotes(t, map[string]*gittest.Repo{"acme/lab": lab})
+	e.fetches(t, map[string]*gittest.Repo{"acme/lab": lab})
 
 	return lab, filepath.Join(dir, "policy.json"), filepath.Join(dir, "root.json")
 }
 
-// swapChainsBV installs a bundle-verifier seam that never verifies —
-// these tests exercise routing; the trust boundary is proven in
-// internal/trust and internal/verify.
-func swapChainsBV(t *testing.T) {
-	t.Helper()
-
-	orig := newBundleVerifier
-
-	newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return attestorBV{payload: okStatement}, nil }
-
-	t.Cleanup(func() { newBundleVerifier = orig })
-}
+// unprovenChains installs a bundle verifier that never verifies — these
+// tests exercise routing; the trust boundary is proven in internal/trust
+// and internal/verify.
+func unprovenChains(e *env) { e.proves(attestorBV{payload: okStatement}) }
 
 func TestAssertChainsDeclaredExceptionPasses(t *testing.T) {
-	_, policy, root := chainsWorld(t)
-	swapChainsBV(t)
+	e := newTestEnv(t)
+	_, policy, root := chainsWorld(t, e)
+	unprovenChains(e)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "chains", "--org", "acme", "--policy", policy,
 		"--trusted-root", root,
 	}, &stdout, &stderr)
@@ -103,8 +96,9 @@ func TestAssertChainsDeclaredExceptionPasses(t *testing.T) {
 }
 
 func TestAssertChainsUnactivatedWithoutExceptionFails(t *testing.T) {
-	_, policy, root := chainsWorld(t)
-	swapChainsBV(t)
+	e := newTestEnv(t)
+	_, policy, root := chainsWorld(t, e)
+	unprovenChains(e)
 
 	// Rewrite the policy with no exceptions: the same unactivated
 	// repository is now a finding.
@@ -123,7 +117,7 @@ func TestAssertChainsUnactivatedWithoutExceptionFails(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "chains", "--org", "acme", "--policy", bare,
 		"--trusted-root", root, "--json",
 	}, &stdout, &stderr)
@@ -141,15 +135,16 @@ func TestAssertChainsUnactivatedWithoutExceptionFails(t *testing.T) {
 // founded and the branch the policy protects is not in the repository,
 // so there is no history to walk, and the run says which ref it wanted.
 func TestAssertChainsWithoutTheProtectedBranchRefuses(t *testing.T) {
-	lab, policy, root := chainsWorld(t)
-	swapChainsBV(t)
+	e := newTestEnv(t)
+	lab, policy, root := chainsWorld(t, e)
+	unprovenChains(e)
 
 	lab.Note("refs/notes/commits", lab.Git("rev-parse", "HEAD"), []byte(linkNoteJSON))
 	lab.Git("branch", "-m", "main", "trunk")
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "chains", "--org", "acme", "--policy", policy,
 		"--trusted-root", root,
 	}, &stdout, &stderr)
@@ -169,14 +164,15 @@ func TestAssertChainsWithoutTheProtectedBranchRefuses(t *testing.T) {
 // The declared opt-out matches the subject and must not excuse the
 // defect.
 func TestAssertChainsFoundedButRefusedFails(t *testing.T) {
-	lab, policy, root := chainsWorld(t)
-	swapChainsBV(t)
+	e := newTestEnv(t)
+	lab, policy, root := chainsWorld(t, e)
+	unprovenChains(e)
 
 	lab.Note("refs/notes/commits", lab.Git("rev-parse", "HEAD"), []byte(linkNoteJSON))
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "chains", "--org", "acme", "--policy", policy,
 		"--trusted-root", root, "--json",
 	}, &stdout, &stderr)
@@ -191,7 +187,8 @@ func TestAssertChainsFoundedButRefusedFails(t *testing.T) {
 }
 
 func TestAssertChainsUsageRefusals(t *testing.T) {
-	_, policy, root := chainsWorld(t)
+	e := newTestEnv(t)
+	_, policy, root := chainsWorld(t, e)
 
 	rows := [][]string{
 		{"assert", "chains", "--policy", policy, "--trusted-root", root},
@@ -207,7 +204,7 @@ func TestAssertChainsUsageRefusals(t *testing.T) {
 		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, e, args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d; stderr: %s", code, exitUsage, stderr.String())
 			}
 		})
@@ -215,8 +212,9 @@ func TestAssertChainsUsageRefusals(t *testing.T) {
 }
 
 func TestAssertChainsSectionGates(t *testing.T) {
-	_, policy, root := chainsWorld(t)
-	swapChainsBV(t)
+	e := newTestEnv(t)
+	_, policy, root := chainsWorld(t, e)
+	unprovenChains(e)
 
 	for section, want := range map[string]string{
 		"chains": "the policy declares no chains section",
@@ -225,7 +223,7 @@ func TestAssertChainsSectionGates(t *testing.T) {
 		t.Run("no "+section+" section", func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"assert", "chains", "--org", "acme", "--policy", withoutSection(t, policy, section),
 				"--trusted-root", root,
 			}, &stdout, &stderr)
@@ -236,11 +234,11 @@ func TestAssertChainsSectionGates(t *testing.T) {
 	}
 
 	t.Run("a torn listing seals CANNOT_JUDGE", func(t *testing.T) {
-		swapForgeSnapshot(t, t.TempDir())
+		e.reads(gh.Snapshot{Dir: t.TempDir()})
 
 		var stdout, stderr bytes.Buffer
 
-		code := Run([]string{
+		code := runIn(t, e, []string{
 			"assert", "chains", "--org", "acme", "--policy", policy,
 			"--trusted-root", root,
 		}, &stdout, &stderr)

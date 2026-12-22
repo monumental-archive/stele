@@ -11,12 +11,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/cargo"
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/ctlog"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gitrepo"
@@ -24,6 +26,8 @@ import (
 	"github.com/monumental-archive/stele/internal/oci"
 	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/pkgtime"
+	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/published"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -62,6 +66,22 @@ type env struct {
 	// newStatementReader builds the registry read of an index's
 	// per-platform provenance.
 	newStatementReader func() oci.StatementReader
+	// newTagVerifier builds the verifier of release-tag signatures.
+	newTagVerifier func(rootJSON []byte, sanPattern, issuer string) (assert.TagVerifier, error)
+	// newDeepVerifier builds the evidence walk's full-depth options.
+	newDeepVerifier func(
+		vp *policy.Policy, tags assert.TagResolver, bv verify.BundleVerifier, history sourceHistories,
+	) (*assert.FullDepth, error)
+	// newPublishedFetcher builds the read of the stores that serve a
+	// release's files.
+	newPublishedFetcher func() assert.BytesFetcher
+	// newLogHTTP and newLogClock are the certificate log's transport and
+	// the clock its reads are bounded by.
+	newLogHTTP  func() ctlog.Doer
+	newLogClock func() ctlog.Clock
+	// newSignerForge builds the forge a logged certificate is reconciled
+	// through, and the web origin certificates name that forge by.
+	newSignerForge func(forge gh.Forge, git *gitfetch.Session) (assert.SignerForge, string, error)
 	// newScanner builds the advisory scanner.
 	newScanner func() osv.Scanner
 	// newGitSession builds the session a walk reads git objects through.
@@ -121,8 +141,18 @@ func newEnv(stdout, stderr io.Writer) *env {
 			return &checkedTags{s: s}, s.Close
 		},
 		newStatementReader: func() oci.StatementReader { return oci.Client{} },
-		newScanner:         func() osv.Scanner { return osv.Runner{} },
-		newGitSession:      openGitSession,
+		newTagVerifier: func(rootJSON []byte, sanPattern, issuer string) (assert.TagVerifier, error) {
+			return loadTagTrust(rootJSON, sanPattern, issuer)
+		},
+		newDeepVerifier:     engineFullDepth,
+		newPublishedFetcher: func() assert.BytesFetcher { return published.New(assertName(targetPublished)) },
+		newLogHTTP:          func() ctlog.Doer { return &http.Client{} },
+		newLogClock:         func() ctlog.Clock { return ctlog.WallClock{} },
+		newSignerForge: func(forge gh.Forge, git *gitfetch.Session) (assert.SignerForge, string, error) {
+			return signerForgeOf(forge, git)
+		},
+		newScanner:    func() osv.Scanner { return osv.Runner{} },
+		newGitSession: openGitSession,
 
 		openDeriveGit: func(ctx context.Context, dir string) (deriveHistory, error) {
 			return gitrepo.Open(ctx, dir, notesRefUnused)

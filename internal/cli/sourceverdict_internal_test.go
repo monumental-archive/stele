@@ -981,24 +981,22 @@ func sourcePins() verify.Pins {
 func deepSource(t *testing.T, bv verify.BundleVerifier, repos map[string]*gittest.Repo) *engineVerifier {
 	t.Helper()
 
-	swap(t, bv, scriptedStore{})
-	swapGitRemotes(t, repos)
+	e := newTestEnv(t)
+	e.proves(bv)
+	e.fetches(t, repos)
 
 	var ev *engineVerifier
 
-	orig := newDeepVerifier
-	newDeepVerifier = func(
+	e.newDeepVerifier = func(
 		vp *policy.Policy, tags assert.TagResolver, bv verify.BundleVerifier, history sourceHistories,
 	) (*assert.FullDepth, error) {
 		ev = &engineVerifier{vp: vp, bv: bv, history: history}
 
-		return orig(vp, tags, bv, history)
+		return engineFullDepth(vp, tags, bv, history)
 	}
 
-	t.Cleanup(func() { newDeepVerifier = orig })
-
 	_, session, err := loadFullDepth(
-		loadTestPolicy(t), []byte(`{"any": "bytes"}`), noPins{}, true, func(string, ...any) {},
+		e, loadTestPolicy(t), []byte(`{"any": "bytes"}`), noPins{}, true, func(string, ...any) {},
 	)
 	if err != nil {
 		t.Fatalf("loadFullDepth = %v", err)
@@ -1154,11 +1152,14 @@ func TestEngineVerifierSourceVSAWalksTheChainOnce(t *testing.T) {
 // history session over the declared protected branches and the
 // ledger; one whose policy declares no source section refuses.
 func TestLoadFullDepthSourceHistory(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	t.Parallel()
+
+	e := newTestEnv(t)
+	e.proves(scriptedBV{})
 
 	vp := loadTestPolicy(t)
 
-	_, history, err := loadFullDepth(vp, []byte(`{"any": "bytes"}`), noPins{}, true, nil)
+	_, history, err := loadFullDepth(e, vp, []byte(`{"any": "bytes"}`), noPins{}, true, nil)
 	if err != nil {
 		t.Fatalf("loadFullDepth = %v", err)
 	}
@@ -1168,14 +1169,14 @@ func TestLoadFullDepthSourceHistory(t *testing.T) {
 		t.Fatalf("history session = %+v, want the protected branches, the ledger and the tags, unshallow", history)
 	}
 
-	_, history, err = loadFullDepth(vp, []byte(`{"any": "bytes"}`), noPins{}, false, nil)
+	_, history, err = loadFullDepth(e, vp, []byte(`{"any": "bytes"}`), noPins{}, false, nil)
 	if err != nil || history != nil {
 		t.Fatalf("loadFullDepth owing nothing = %v, %v — want no history session", history, err)
 	}
 
 	vp.Source = nil
 
-	if _, _, err := loadFullDepth(vp, nil, noPins{}, true, nil); err == nil ||
+	if _, _, err := loadFullDepth(e, vp, nil, noPins{}, true, nil); err == nil ||
 		!strings.Contains(err.Error(), "the policy owes source verdicts but declares no source section") {
 		t.Fatalf("loadFullDepth = %v, want the undeclared history refused by name", err)
 	}

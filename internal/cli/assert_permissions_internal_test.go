@@ -135,11 +135,12 @@ func TestAssertPermissionsExitCodes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			policyPath, root := permissionsCheckout(t, tt.caller)
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"assert", "permissions", "--policy", policyPath, "--tree", root, "--callers", root,
 			}, &stdout, &stderr)
 			if code != tt.want {
@@ -158,11 +159,12 @@ func TestAssertPermissionsExitCodes(t *testing.T) {
 // --callers path and a genuinely workflow-free tree look identical
 // from here, and the first must never exit like a pass.
 func TestAssertPermissionsEmptyCheckoutCannotJudge(t *testing.T) {
+	e := newTestEnv(t)
 	policyPath, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "permissions", "--policy", policyPath, "--tree", root, "--callers", t.TempDir(),
 	}, &stdout, &stderr)
 	if code != exitBlind {
@@ -173,11 +175,12 @@ func TestAssertPermissionsEmptyCheckoutCannotJudge(t *testing.T) {
 // TestAssertPermissionsJSON: the document a gate consumes, with the
 // facts that separate "nothing to find" from "nothing was looked at".
 func TestAssertPermissionsJSON(t *testing.T) {
+	e := newTestEnv(t)
 	policyPath, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "permissions", "--policy", policyPath, "--tree", root, "--callers", root, "--json",
 	}, &stdout, &stderr)
 	if code != exitOK {
@@ -242,9 +245,10 @@ func TestAssertPermissionsUsageRefusals(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			var stdout, stderr bytes.Buffer
 
-			code := Run(append([]string{"assert", "permissions"}, tt.args...), &stdout, &stderr)
+			code := runIn(t, e, append([]string{"assert", "permissions"}, tt.args...), &stdout, &stderr)
 			if code != exitUsage {
 				t.Fatalf("Run = %d, want %d (usage)\nstderr: %s", code, exitUsage, stderr.String())
 			}
@@ -260,6 +264,7 @@ func TestAssertPermissionsUsageRefusals(t *testing.T) {
 // permissions section is refused rather than judged — a run asked for
 // nothing must not report finding nothing.
 func TestAssertPermissionsWithoutSection(t *testing.T) {
+	e := newTestEnv(t)
 	root := t.TempDir()
 
 	policyPath := filepath.Join(root, "policy.json")
@@ -275,7 +280,7 @@ func TestAssertPermissionsWithoutSection(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{"assert", "permissions", "--policy", policyPath, "--tree", root}, &stdout, &stderr)
+	code := runIn(t, e, []string{"assert", "permissions", "--policy", policyPath, "--tree", root}, &stdout, &stderr)
 	if code != exitUsage {
 		t.Fatalf("Run = %d, want %d (usage)\nstderr: %s", code, exitUsage, stderr.String())
 	}
@@ -329,12 +334,13 @@ func TestAssertPermissionsPopulationWalk(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			policyPath, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
 			snap := permissionsSnapshot(t, tt.caller)
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"assert", "permissions", "--policy", policyPath, "--tree", root,
 				"--org", "acme", "--snapshot", snap,
 			}, &stdout, &stderr)
@@ -365,6 +371,7 @@ func TestAssertPermissionsReadsPastEveryExclusion(t *testing.T) {
 		{"no evidence at all, like a product site", `[]`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			policyPath, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
 			if err := os.WriteFile(policyPath,
 				fmt.Appendf(nil, permissionsCLIExcludedPolicy, tt.tracks), 0o600); err != nil {
@@ -375,7 +382,7 @@ func TestAssertPermissionsReadsPastEveryExclusion(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"assert", "permissions", "--policy", policyPath, "--tree", root,
 				"--org", "acme", "--snapshot", snap,
 			}, &stdout, &stderr)
@@ -395,11 +402,12 @@ func TestAssertPermissionsReadsPastEveryExclusion(t *testing.T) {
 // cannot read is blindness, and blindness exits 4 — never 0, and
 // never 1.
 func TestAssertPermissionsUnreadablePopulation(t *testing.T) {
+	e := newTestEnv(t)
 	policyPath, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "permissions", "--policy", policyPath, "--tree", root,
 		"--org", "acme", "--snapshot", t.TempDir(),
 	}, &stdout, &stderr)
@@ -427,11 +435,12 @@ func emptyTreeCheckout(t *testing.T) string {
 // TestAssertPermissionsEmptyDeclaredTree: the guard above, as a
 // verdict. Blindness exits 4 and says which tree was empty.
 func TestAssertPermissionsEmptyDeclaredTree(t *testing.T) {
+	e := newTestEnv(t)
 	policyPath, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "permissions", "--policy", policyPath, "--tree", emptyTreeCheckout(t), "--callers", root,
 	}, &stdout, &stderr)
 	if code != exitBlind {
@@ -447,6 +456,7 @@ func TestAssertPermissionsEmptyDeclaredTree(t *testing.T) {
 // so no tree is read and the join covers the checkout's own calls.
 // The universality claim, exercised through the command surface.
 func TestAssertPermissionsLocalOnlyAdopter(t *testing.T) {
+	e := newTestEnv(t)
 	root := t.TempDir()
 
 	policyPath := filepath.Join(root, "policy.json")
@@ -478,7 +488,7 @@ func TestAssertPermissionsLocalOnlyAdopter(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{"assert", "permissions", "--policy", policyPath}, &stdout, &stderr)
+	code := runIn(t, e, []string{"assert", "permissions", "--policy", policyPath}, &stdout, &stderr)
 	if code != exitRefused {
 		t.Fatalf("Run = %d, want %d — the local caller grants nothing\nstdout: %s", code, exitRefused, stdout.String())
 	}
@@ -579,9 +589,10 @@ func TestAssertPermissionsUnreadableInputs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			var stdout, stderr bytes.Buffer
 
-			code := Run(append([]string{"assert", "permissions"}, tt.build(t)...), &stdout, &stderr)
+			code := runIn(t, e, append([]string{"assert", "permissions"}, tt.build(t)...), &stdout, &stderr)
 			if code != tt.want {
 				t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, tt.want, stdout.String(), stderr.String())
 			}
@@ -593,16 +604,17 @@ func TestAssertPermissionsUnreadableInputs(t *testing.T) {
 // the walk it replays later. Bound through the forge seam, so the
 // branch is exercised without a network.
 func TestAssertPermissionsCaptureThrough(t *testing.T) {
+	e := newTestEnv(t)
 	policyPath, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
 	snap := permissionsSnapshot(t, permissionsCLIGrantingCaller)
 
-	swapForge(t, gh.Snapshot{Dir: snap})
+	e.reads(gh.Snapshot{Dir: snap})
 
 	capture := filepath.Join(t.TempDir(), "capture")
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "permissions", "--policy", policyPath, "--tree", root,
 		"--repo", "acme/widget", "--capture", capture,
 	}, &stdout, &stderr)
@@ -623,13 +635,14 @@ func TestAssertPermissionsCaptureThrough(t *testing.T) {
 // Bound through the seam, so the branch is exercised without a
 // network.
 func TestAssertPermissionsLiveForge(t *testing.T) {
+	e := newTestEnv(t)
 	policyPath, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
-	swapForge(t, gh.Snapshot{Dir: permissionsSnapshot(t, permissionsCLIGrantingCaller)})
+	e.reads(gh.Snapshot{Dir: permissionsSnapshot(t, permissionsCLIGrantingCaller)})
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "permissions", "--policy", policyPath, "--tree", root, "--org", "acme",
 	}, &stdout, &stderr)
 	if code != exitOK {
@@ -642,6 +655,7 @@ func TestAssertPermissionsLiveForge(t *testing.T) {
 // the whole walk, not a shorter one — a member skipped in silence is
 // a member reported clean.
 func TestAssertPermissionsUnreadableMember(t *testing.T) {
+	e := newTestEnv(t)
 	policyPath, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
 	snap := t.TempDir()
@@ -660,7 +674,7 @@ func TestAssertPermissionsUnreadableMember(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "permissions", "--policy", policyPath, "--tree", root,
 		"--org", "acme", "--snapshot", snap,
 	}, &stdout, &stderr)
@@ -673,6 +687,7 @@ func TestAssertPermissionsUnreadableMember(t *testing.T) {
 // walk must read and cannot. The run refuses rather than judging the
 // files it managed to open.
 func TestAssertPermissionsUnreadableWorkflowFile(t *testing.T) {
+	e := newTestEnv(t)
 	policyPath, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
 	// A dangling symlink reads as a file to the directory listing and
@@ -685,7 +700,7 @@ func TestAssertPermissionsUnreadableWorkflowFile(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "permissions", "--policy", policyPath, "--tree", root, "--callers", root,
 	}, &stdout, &stderr)
 	if code != exitUsage {

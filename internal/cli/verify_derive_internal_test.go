@@ -17,8 +17,8 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
-	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -76,6 +76,7 @@ func (w *derivedWorld) env(t *testing.T, bv verify.BundleVerifier) *env {
 	t.Helper()
 
 	e := scriptedEnv(t, bv, scriptedStore{})
+	e.reads(gh.Snapshot{Dir: w.snap})
 	e.newPinTags = func(func(string, ...any)) (assert.TagResolver, func() error) {
 		return w.tags, func() error { return w.closeErr }
 	}
@@ -86,10 +87,10 @@ func (w *derivedWorld) env(t *testing.T, bv verify.BundleVerifier) *env {
 func stageDerived(t *testing.T, tags assert.TagResolver, closeErr error) *derivedWorld {
 	t.Helper()
 
-	args, snap := deepWorld(t, nil)
+	w := stageDeep(t, nil)
 
 	return &derivedWorld{
-		policy: argValue(t, args, "--policy"), root: argValue(t, args, "--trusted-root"), snap: snap,
+		policy: argValue(t, w.args, "--policy"), root: argValue(t, w.args, "--trusted-root"), snap: w.snap,
 		tags: tags, closeErr: closeErr,
 	}
 }
@@ -229,18 +230,12 @@ func TestVerifyAndTheDeepWalkDeriveTheSame(t *testing.T) {
 		appSHA+"  app.tar.gz\n"+strings.Repeat("6", 64)+"  app.spdx.json\n")
 
 	deep := &recordingDeep{}
-	orig := newDeepVerifier
-	newDeepVerifier = func(
-		vp *policy.Policy, tags assert.TagResolver, _ verify.BundleVerifier, _ sourceHistories,
-	) (*assert.FullDepth, error) {
-		return assert.NewFullDepth(deep, tags, *vp.Trust.Verdict.VerifierWorkflow, *vp.Trust.Provenance.SignerWorkflow)
-	}
-
-	t.Cleanup(func() { newDeepVerifier = orig })
+	e := w.env(t, attestorBV{})
+	e.reverifies(deep)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "evidence", "--org", "acme", "--policy", w.policy,
 		"--trusted-root", w.root, "--depth", "full",
 	}, &stdout, &stderr)
@@ -248,8 +243,6 @@ func TestVerifyAndTheDeepWalkDeriveTheSame(t *testing.T) {
 		t.Fatalf("walk Run = %d, %d release(s) re-verified\nstdout: %s\nstderr: %s",
 			code, deep.calls, stdout.String(), stderr.String())
 	}
-
-	e := w.env(t, attestorBV{})
 
 	va, err := parseVerifyArgs(t.Context(), e, modeRelease, []string{
 		"--policy", w.policy, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",

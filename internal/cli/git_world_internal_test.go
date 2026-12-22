@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gittest"
 )
@@ -37,29 +36,6 @@ func gitRemotes(
 	}
 }
 
-// swapGitRemotes points every git fetch of a command that is not handed
-// an env yet at gitRemotes.
-func swapGitRemotes(t *testing.T, repos map[string]*gittest.Repo) {
-	t.Helper()
-
-	orig := newGitSession
-	newGitSession = gitRemotes(t, repos)
-
-	t.Cleanup(func() { newGitSession = orig })
-}
-
-// swapForgeSnapshot replays a forge snapshot for the reads that are
-// still the forge's — the population listing — while git objects come
-// from swapGitRemotes.
-func swapForgeSnapshot(t *testing.T, dir string) {
-	t.Helper()
-
-	orig := newForge
-	newForge = func() gh.Forge { return gh.Snapshot{Dir: dir} }
-
-	t.Cleanup(func() { newForge = orig })
-}
-
 // TestTheSnapshotFlagsAreGoneFromTheGitWalks (stele#384): the tag and
 // chain audits read git objects through one fetch, and a forge
 // snapshot has none of them to replay — so the flags are refused by
@@ -72,9 +48,10 @@ func TestTheSnapshotFlagsAreGoneFromTheGitWalks(t *testing.T) {
 		{"assert", "chains", "--repo", "acme/lab", "--policy", "p.json", "--capture", "s"},
 	} {
 		t.Run(strings.Join(args[1:2], "")+" "+args[len(args)-2], func(t *testing.T) {
+			e := newTestEnv(t)
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, e, args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d", code, exitUsage)
 			}
 

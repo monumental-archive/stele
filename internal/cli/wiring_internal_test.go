@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/sigstore/sigstore-go/pkg/testing/data"
 
+	"github.com/monumental-archive/stele/internal/ctlog"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/ghstore"
 	"github.com/monumental-archive/stele/internal/gitrepo"
@@ -357,12 +359,22 @@ func TestNewForge(t *testing.T) {
 func TestDefaultSeamsAreTheLiveImplementations(t *testing.T) {
 	t.Parallel()
 
-	if _, ok := newOCIReader().(oci.Client); !ok {
-		t.Errorf("newOCIReader = %T, want the live registry client", newOCIReader())
+	e := newEnv(io.Discard, io.Discard)
+
+	if _, ok := e.newOCIReader().(oci.Client); !ok {
+		t.Errorf("env.newOCIReader = %T, want the live registry client", e.newOCIReader())
 	}
 
-	if _, ok := newScanner().(osv.Runner); !ok {
-		t.Errorf("newScanner = %T, want the osv-scanner runner", newScanner())
+	if _, ok := e.newScanner().(osv.Runner); !ok {
+		t.Errorf("env.newScanner = %T, want the osv-scanner runner", e.newScanner())
+	}
+
+	if _, ok := e.newLogHTTP().(*http.Client); !ok {
+		t.Errorf("env.newLogHTTP = %T, want the live client", e.newLogHTTP())
+	}
+
+	if _, ok := e.newLogClock().(ctlog.WallClock); !ok {
+		t.Errorf("env.newLogClock = %T, want the wall clock", e.newLogClock())
 	}
 }
 
