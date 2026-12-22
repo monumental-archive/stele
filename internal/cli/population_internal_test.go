@@ -461,3 +461,32 @@ func TestDerivePopulationOneRepositoryFetchesNothing(t *testing.T) {
 		t.Fatalf("member = %+v — the single-repository answer reads no listing and no tag", m)
 	}
 }
+
+// TestDerivePopulationTagPatternThatDoesNotCompile: the loader refuses
+// such a policy first, so the guard is met directly.
+func TestDerivePopulationTagPatternThatDoesNotCompile(t *testing.T) {
+	err := markReleaseTags(t.Context(), popEnv(t, popVisibleOrg()), &population.Document{}, "(")
+
+	var usage usageError
+	if !errors.As(err, &usage) || !strings.HasPrefix(err.Error(), "derive population: tags.tagPattern: ") {
+		t.Fatalf("markReleaseTags = %v, want a usage error naming the pattern", err)
+	}
+}
+
+// TestDerivePopulationStreamGuards sweeps the writes of the two runs
+// that say something on stderr: a refusal after the document, and a
+// member whose tags cannot be read.
+func TestDerivePopulationStreamGuards(t *testing.T) {
+	t.Run("a disagreement", func(t *testing.T) {
+		e := popEnv(t, &popForge{repos: []gh.Repo{{Name: "canon"}}})
+		sweepIn(t, e, []string{"derive", "population", "--policy", popPolicy(t, popRoster), "--org", "acme"})
+	})
+
+	t.Run("unreadable tags", func(t *testing.T) {
+		e := popEnv(t, popVisibleOrg())
+		e.newGitSession = gitRemotes(t, nil)
+		sweepIn(t, e, []string{
+			"derive", "population", "--policy", popPolicy(t, popTagsSection+popRoster), "--org", "acme",
+		})
+	})
+}

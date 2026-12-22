@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
@@ -639,5 +640,28 @@ func TestDeriveInventoriesForAStranger(t *testing.T) {
 	code, _, stderr = runInventories(t, e, inventoriesArgsFor(t, "firmware,lua-module", t.TempDir()))
 	if code != exitRefused || !strings.Contains(stderr, "firmware cannot yet ship beside lua-module") {
 		t.Fatalf("derive = %d, stderr %q; want the binaries-beside-a-plan refusal", code, stderr)
+	}
+}
+
+// TestTrackedManifestsReadsARealIndex: the manifests git tracks at any
+// depth, and a directory git does not recognise is a failed read, never
+// "tracks nothing".
+func TestTrackedManifestsReadsARealIndex(t *testing.T) {
+	t.Parallel()
+
+	r := gittest.New(t)
+	r.File("go.mod", "module m\n", "feat: a module")
+	r.File("crates/a/Cargo.lock", "version = 4\n", "feat: a crate")
+	r.File("README.md", "# m\n", "docs: say so")
+
+	e := newTestEnv(t)
+
+	got, err := e.trackedManifests(t.Context(), r.Dir)
+	if want := []string{"crates/a/Cargo.lock", "go.mod"}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("trackedManifests = %v, %v, want %v", got, err, want)
+	}
+
+	if got, err := e.trackedManifests(t.Context(), t.TempDir()); err == nil {
+		t.Fatalf("trackedManifests = %v over a directory that is no repository", got)
 	}
 }

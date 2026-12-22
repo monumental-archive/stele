@@ -12,12 +12,16 @@ package cli
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/claims"
+	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
@@ -268,6 +272,43 @@ func TestDeriveClaimsBlindReadRefuses(t *testing.T) {
 
 	if stdout.Len() != 0 {
 		t.Fatalf("a refused derivation still wrote a payload: %q", stdout.String())
+	}
+}
+
+// With no snapshot named, the rules are the live forge's, through a
+// capture or not: a forge that will not answer refuses the run.
+func TestDeriveClaimsReadsTheLiveForge(t *testing.T) {
+	f := newClaimsFixture(t)
+	asked := 0
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(srv.Close)
+
+	e := newTestEnv(t)
+	e.newClient = func() *gh.Client { return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client()} }
+
+	args := []string{
+		"claims", "--policy", f.policy, "--repo", "acme/widget", "--branch", "main",
+		"--canon-root", f.canon, "--canon-digest", "canonref",
+	}
+
+	for name, extra := range map[string][]string{
+		"live": nil, "captured": {"--capture", t.TempDir()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asked = 0
+
+			var stdout, stderr bytes.Buffer
+
+			code := runDeriveIn(t, e, append(slices.Clone(args), extra...), &stdout, &stderr)
+			if code != exitRefused || asked == 0 || !strings.Contains(stderr.String(), "403") {
+				t.Fatalf("derive = %d after %d request(s), stderr %q", code, asked, stderr.String())
+			}
+		})
 	}
 }
 
