@@ -421,9 +421,9 @@ func (w *world) found(t *testing.T) {
 func (w *world) walk(t *testing.T) *verify.ChainVerdict {
 	t.Helper()
 
-	coords := verify.Coords{Owner: "acme", Repo: "widget"}
+	repo := verify.Repository{Owner: "acme", Name: "widget"}
 
-	verdict, err := verify.Chain(w.p, coords, "refs/heads/main", w.g, fakeBV{}, discardLog)
+	verdict, err := verify.Chain(w.p, repo, "refs/heads/main", w.g, fakeBV{}, discardLog)
 	if err != nil {
 		t.Fatalf("verify.Chain over the emitted chain = %v", err)
 	}

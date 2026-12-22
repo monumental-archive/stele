@@ -57,7 +57,7 @@ func TestEngineRefusesUndeclaredSections(t *testing.T) {
 		t.Errorf("VSA without verdict = %v, want the section refusal", err)
 	}
 
-	if _, err := Chain(p, c, "refs/heads/main", nil, nil, silent); err == nil ||
+	if _, err := Chain(p, c.Repository(), "refs/heads/main", nil, nil, silent); err == nil ||
 		!strings.Contains(err.Error(), "no source section") {
 		t.Errorf("Chain without source = %v, want the section refusal", err)
 	}

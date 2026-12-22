@@ -140,16 +140,18 @@ type AppendInputs struct {
 	Links       []LinkFile
 }
 
-// Append is the push half (stele#390). For each link, in order, it
-// trusts nothing because of where the bytes came from: the link must
-// sit on a revision of the branch that carries no link yet; the
-// predecessor it names must be the current ledger tip for that
-// revision's chain (genesis: there must be none); the chain as it
-// would stand with the link appended must pass the verify walk
-// exactly as `stele verify chain` runs it; and git must store the
-// bytes unchanged. Then the notes ref is pushed by the same
-// compare-and-swap Chain uses — and a rejection is a refusal, never a
-// rebuild, because the half that could re-sign is another job.
+// Append is the push half (stele#390). It trusts nothing because of
+// where the bytes came from, and it writes nothing until every link
+// has passed. Each link, oldest first, must sit on a revision of the
+// branch that carries no link yet and name as its predecessor the tip
+// of that revision's chain, the links before it counted in (genesis:
+// there must be none). The chain as it would stand with all of them
+// must then pass the verify walk exactly as `stele verify chain` runs
+// it, once, and that walk must have verified each link itself. Then
+// git must store each one's bytes unchanged, and the notes ref is
+// pushed by the same compare-and-swap Chain uses — and a rejection is
+// a refusal, never a rebuild, because the half that could re-sign is
+// another job.
 func Append(p *policy.Policy, in *AppendInputs, g LedgerGit, bv verify.BundleVerifier, log Logf) error {
 	if p.Source == nil {
 		return errors.New("emit: the policy declares no source section — the chain append needs one")
@@ -168,11 +170,18 @@ func Append(p *policy.Policy, in *AppendInputs, g LedgerGit, bv verify.BundleVer
 		return nil
 	}
 
-	coords := verify.Coords{Owner: in.Owner, Repo: in.Repo}
+	pending, err := layLinks(in, g)
+	if err != nil {
+		return err
+	}
+
+	if verr := verifyPending(p, in, pending, bv, log); verr != nil {
+		return verr
+	}
 
 	for _, l := range in.Links {
-		if err := appendOne(p, coords, in.Ref, l, g, bv, log); err != nil {
-			return err
+		if serr := storeLink(l, g, log); serr != nil {
+			return serr
 		}
 	}
 
@@ -188,41 +197,72 @@ func Append(p *policy.Policy, in *AppendInputs, g LedgerGit, bv verify.BundleVer
 	return nil
 }
 
-// appendOne judges one link and writes it to the local ledger.
-func appendOne(
-	p *policy.Policy, c verify.Coords, ref string, l LinkFile, g LedgerGit, bv verify.BundleVerifier, log Logf,
+// layLinks lays the links over the ledger, oldest first, each judged
+// against the ledger as it stands with the ones before it. No
+// signature is checked here: that is the walk's.
+func layLinks(in *AppendInputs, g LedgerGit) (*pendingLedger, error) {
+	pending := &pendingLedger{History: g, notes: make(map[string][]byte, len(in.Links))}
+
+	for _, l := range in.Links {
+		link, isLink := decodeLink(l.Note)
+		if !isLink {
+			return nil, fmt.Errorf("emit: the link file for %s is not a chain link", l.Rev)
+		}
+
+		ptr, genesis, err := linkLedger(link, l.Rev)
+		if err != nil {
+			return nil, fmt.Errorf("emit: the link file for %s: %w", l.Rev, err)
+		}
+
+		onBranch, err := g.IsAncestor(l.Rev, in.Ref)
+		if err != nil {
+			return nil, err
+		}
+
+		if !onBranch {
+			return nil, fmt.Errorf("emit: the link file for %s names a revision not on %s", l.Rev, in.Ref)
+		}
+
+		if perr := requirePredecessor(pending, l.Rev, ptr, genesis); perr != nil {
+			return nil, perr
+		}
+
+		pending.lay(l)
+	}
+
+	return pending, nil
+}
+
+// verifyPending runs the one verify walk over the ledger as the append
+// would leave it, and requires every link to be among those the walk
+// verified. A link off the newest one's first-parent line is reached
+// by the walk only as a ledger member, where its hash can be checked
+// and its signature is not, so a walk that passed says nothing of it.
+func verifyPending(
+	p *policy.Policy, in *AppendInputs, pending *pendingLedger, bv verify.BundleVerifier, log Logf,
 ) error {
-	link, isLink := decodeLink(l.Note)
-	if !isLink {
-		return fmt.Errorf("emit: the link file for %s is not a chain link", l.Rev)
+	repo := verify.Repository{Owner: in.Owner, Name: in.Repo}
+
+	verdict, err := verify.Chain(p, repo, in.Ref, pending, bv, verify.Logf(log))
+	if err != nil {
+		return fmt.Errorf("emit: the links are refused — the verify walk refuses the chain they would extend: %w", err)
 	}
 
-	ptr, genesis, err := linkLedger(link, l.Rev)
-	if err != nil {
-		return fmt.Errorf("emit: the link file for %s: %w", l.Rev, err)
+	for _, l := range in.Links {
+		if _, ok := verdict.Link(l.Rev); !ok {
+			return fmt.Errorf("emit: the link file for %s is refused — it is not on the first-parent line of %s, the"+
+				" newest link, so the walk verified no signature on it", l.Rev, pending.newest)
+		}
 	}
 
-	onBranch, err := g.IsAncestor(l.Rev, ref)
-	if err != nil {
+	return nil
+}
+
+// storeLink writes one verified link to the local ledger and requires
+// git to have stored its bytes unchanged.
+func storeLink(l LinkFile, g LedgerGit, log Logf) error {
+	if err := g.AddNote(l.Rev, l.Note); err != nil {
 		return err
-	}
-
-	if !onBranch {
-		return fmt.Errorf("emit: the link file for %s names a revision not on %s", l.Rev, ref)
-	}
-
-	if perr := requirePredecessor(g, l.Rev, ptr, genesis); perr != nil {
-		return perr
-	}
-
-	pending := &pendingLink{History: g, rev: l.Rev, note: l.Note}
-	if _, verr := verify.Chain(p, c, ref, pending, bv, verify.Logf(log)); verr != nil {
-		return fmt.Errorf("emit: the link file for %s is refused — the chain it would extend does not verify: %w",
-			l.Rev, verr)
-	}
-
-	if aerr := g.AddNote(l.Rev, l.Note); aerr != nil {
-		return aerr
 	}
 
 	stored, err := g.Note(l.Rev)
@@ -267,13 +307,14 @@ func linkLedger(link *chain.Note, rev string) (*chain.Pointer, bool, error) {
 }
 
 // requirePredecessor proves the link was signed against the ledger as
-// it stands NOW: the revision carries no link yet, and the nearest
-// linked first-parent ancestor — the tip of that revision's chain —
-// is the predecessor the link names, by revision and by the hash of
-// its stored note. A genesis link requires there be no link at all on
-// its history. Anything else means the ledger moved after the signing
-// half read it, and only a fresh signing run can answer that.
-func requirePredecessor(g LedgerGit, rev string, ptr *chain.Pointer, genesis bool) error {
+// it stands NOW, with the links before it in this run laid over it:
+// the revision carries no link yet, and the nearest linked
+// first-parent ancestor — the tip of that revision's chain — is the
+// predecessor the link names, by revision and by the hash of its
+// stored note. A genesis link requires there be no link at all on its
+// history. Anything else means the ledger moved after the signing half
+// read it, and only a fresh signing run can answer that.
+func requirePredecessor(g verify.History, rev string, ptr *chain.Pointer, genesis bool) error {
 	own, err := g.Note(rev)
 	if err != nil {
 		return fmt.Errorf("emit: note for %s: %w", rev, err)
@@ -317,7 +358,7 @@ func requirePredecessor(g LedgerGit, rev string, ptr *chain.Pointer, genesis boo
 // when the history carries none.
 //
 //nolint:gocritic // unnamedResult: the revision, its stored note, and the refusal
-func ledgerTip(g LedgerGit, rev string) (string, []byte, error) {
+func ledgerTip(g verify.History, rev string) (string, []byte, error) {
 	c, err := g.Parent(rev)
 	if err != nil {
 		return "", nil, fmt.Errorf("emit: parent of %s: %w", rev, err)
@@ -344,41 +385,49 @@ func ledgerTip(g LedgerGit, rev string) (string, []byte, error) {
 	return "", nil, nil
 }
 
-// pendingLink is the ledger as it would stand with one more link: the
-// verify walk reads it exactly as it reads a repository, from the
-// revision being appended as the branch's tip. Nothing is written
-// until the walk has passed over it.
-type pendingLink struct {
+// pendingLedger is the ledger as it would stand with the links laid
+// over it: the verify walk reads it exactly as it reads a repository,
+// from the newest link's revision as the branch's tip. Nothing is
+// written until the walk has passed over it.
+type pendingLedger struct {
 	verify.History
 
-	rev  string
-	note []byte
+	notes  map[string][]byte
+	newest string
 }
 
-// Tip answers the one ref this walk is asked about with the revision
-// being appended: the walk judges the chain the append would leave,
+// Tip answers the one ref this walk is asked about with the newest
+// link's revision: the walk judges the chain the append would leave,
 // whether or not the branch has moved past it since.
-func (h *pendingLink) Tip(string) (string, error) {
-	return h.rev, nil
+func (h *pendingLedger) Tip(string) (string, error) {
+	return h.newest, nil
 }
 
-func (h *pendingLink) Note(rev string) ([]byte, error) {
-	if rev == h.rev {
-		return h.note, nil
+func (h *pendingLedger) Note(rev string) ([]byte, error) {
+	if note, ok := h.notes[rev]; ok {
+		return note, nil
 	}
 
 	return h.History.Note(rev)
 }
 
-func (h *pendingLink) Noted() ([]string, error) {
+func (h *pendingLedger) Noted() ([]string, error) {
 	noted, err := h.History.Noted()
 	if err != nil {
 		return nil, err
 	}
 
-	if slices.Contains(noted, h.rev) {
-		return noted, nil
+	for rev := range h.notes {
+		if !slices.Contains(noted, rev) {
+			noted = append(noted, rev)
+		}
 	}
 
-	return append(noted, h.rev), nil
+	return noted, nil
+}
+
+// lay adds one link, which becomes the newest.
+func (h *pendingLedger) lay(l LinkFile) {
+	h.notes[l.Rev] = l.Note
+	h.newest = l.Rev
 }

@@ -265,7 +265,7 @@ func releaseProvenance(
 }
 
 func validateInputs(c Coords, subjects []Subject, pins Pins) error {
-	if err := validateCoords(c, true); err != nil {
+	if err := validateCoords(c); err != nil {
 		return err
 	}
 

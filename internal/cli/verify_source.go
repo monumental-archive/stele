@@ -95,7 +95,9 @@ func runSourceVSA(va *verifyArgs, out *latch) (*verifyOutcome, error) {
 
 	pins := verify.Pins{Machinery: va.machineryPin}
 
-	verdict, err := readSourceVerdict(va.p, va.coords, pins, g, envelope, va.bv, out.logf)
+	history := newSourceHistory(va.p, va.coords.Repository(), g, va.bv, out.logf)
+
+	verdict, err := readSourceVerdict(va.p, va.coords, pins, history, envelope, va.bv)
 	if err != nil {
 		return nil, err
 	}

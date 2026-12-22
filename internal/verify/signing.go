@@ -44,14 +44,14 @@ type SourceSigning struct {
 // NewSourceSigning expands the policy's identities for one
 // repository. The policy must carry a source section; Load proved
 // every field the rule reads.
-func NewSourceSigning(p *policy.Policy, c Coords, sigs Signatures) *SourceSigning {
+func NewSourceSigning(p *policy.Policy, r Repository, sigs Signatures) *SourceSigning {
 	s := &SourceSigning{
-		current: trust.Identity{SAN: expand(*p.Source.Identity, c), Issuer: *p.Issuer},
+		current: trust.Identity{SAN: r.Expand(*p.Source.Identity), Issuer: *p.Issuer},
 		sigs:    sigs,
 	}
 
 	if l := p.Source.LegacyIdentity; l != nil {
-		s.legacy = &trust.Identity{SAN: expand(*l.Identity, c), Issuer: *p.Issuer}
+		s.legacy = &trust.Identity{SAN: r.Expand(*l.Identity), Issuer: *p.Issuer}
 		s.until, s.dated = l.UntilTime()
 	}
 

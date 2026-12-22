@@ -1278,7 +1278,7 @@ func runWalk(va *verifyArgs, out *latch) (*verifyOutcome, error) {
 		return nil, err
 	}
 
-	verdict, err := verify.Chain(va.p, va.coords, va.ref, h, va.bv, out.logf)
+	verdict, err := verify.Chain(va.p, va.coords.Repository(), va.ref, h, va.bv, out.logf)
 	if err != nil {
 		return nil, err
 	}

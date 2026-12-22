@@ -291,8 +291,8 @@ func (w *splitWorld) walk(t *testing.T, remote string) {
 		t.Fatal(err)
 	}
 
-	coords := verify.Coords{Owner: "acme", Repo: "widget"}
-	if _, err := verify.Chain(p, coords, "refs/heads/main", r, digestBV{}, func(string, ...any) {}); err != nil {
+	repo := verify.Repository{Owner: "acme", Name: "widget"}
+	if _, err := verify.Chain(p, repo, "refs/heads/main", r, digestBV{}, func(string, ...any) {}); err != nil {
 		t.Fatalf("verify.Chain over the published ledger = %v", err)
 	}
 }
@@ -482,7 +482,8 @@ func TestEmitChainAppendRefusals(t *testing.T) {
 
 				return links, cloneFlags(remote)
 			},
-			want: "the link file for %s is refused — the chain it would extend does not verify",
+			want: "the links are refused — the verify walk refuses the chain they would extend: " +
+				"verify: link at %s: provenance refused",
 		},
 		{
 			name: "the ledger moved before the append read it",

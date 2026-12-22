@@ -19,7 +19,6 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
-	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -107,10 +106,7 @@ func loadFullDepth(
 		return nil, nil, perr
 	}
 
-	var (
-		history *gitfetch.Session
-		served  sourceHistories
-	)
+	var history *gitfetch.Session
 
 	if owesSource {
 		if vp.Source == nil {
@@ -124,12 +120,18 @@ func loadFullDepth(
 		}
 
 		history = newGitSession(gitfetch.Want{Branches: refs, NotesRef: *vp.Source.NotesRef, Tags: true}, log)
-		served = history
 	}
 
 	bv, berr := newBundleVerifier(rootJSON)
 	if berr != nil {
 		return nil, nil, berr
+	}
+
+	// Left nil when the walk owes none: engineVerifier refuses a read
+	// it was handed no history for.
+	var served sourceHistories
+	if history != nil {
+		served = newSessionHistories(history, vp, bv)
 	}
 
 	fd, ferr := newDeepVerifier(vp, tags, bv, served)
@@ -281,15 +283,48 @@ func readPinFiles(scopes []*assert.BaseImageScope, overrides basePins) (map[stri
 type engineVerifier struct {
 	vp *policy.Policy
 	bv verify.BundleVerifier
-	// history serves the clone a source verdict is read against; nil
-	// when the walk owes none.
+	// history serves what a source verdict is read against; nil when
+	// the walk owes none.
 	history sourceHistories
 }
 
-// sourceHistories is one fetched clone per repository —
-// gitfetch.Session's own read.
+// sourceHistories serves, per repository, the fetched clone and its
+// verified chains together.
 type sourceHistories interface {
-	Repo(owner, repo string) (*gitrepo.Repo, error)
+	History(r verify.Repository) (*sourceHistory, error)
+}
+
+// sessionHistories is sourceHistories over the walk's git session. The
+// session fetches each repository once; this binds its chains once,
+// on the first read, so every later release of the repository is
+// looked up in chains already verified (stele#570).
+type sessionHistories struct {
+	session *gitfetch.Session
+	vp      *policy.Policy
+	bv      verify.BundleVerifier
+	bound   map[verify.Repository]*sourceHistory
+}
+
+func newSessionHistories(s *gitfetch.Session, vp *policy.Policy, bv verify.BundleVerifier) *sessionHistories {
+	return &sessionHistories{session: s, vp: vp, bv: bv, bound: map[verify.Repository]*sourceHistory{}}
+}
+
+// History implements sourceHistories. A fetch that failed is the
+// session's to remember.
+func (s *sessionHistories) History(r verify.Repository) (*sourceHistory, error) {
+	if h, ok := s.bound[r]; ok {
+		return h, nil
+	}
+
+	g, err := s.session.Repo(r.Owner, r.Name)
+	if err != nil {
+		return nil, err
+	}
+
+	h := newSourceHistory(s.vp, r, g, s.bv, func(string, ...any) {})
+	s.bound[r] = h
+
+	return h, nil
 }
 
 // SourceVSA implements assert.DeepVerifier: the one read of a source
@@ -299,12 +334,12 @@ func (e *engineVerifier) SourceVSA(c verify.Coords, envelope []byte, pins verify
 		return errors.New("no history was fetched for source verdicts — the walk owes none")
 	}
 
-	g, err := e.history.Repo(c.Owner, c.Repo)
+	h, err := e.history.History(c.Repository())
 	if err != nil {
 		return err
 	}
 
-	_, err = readSourceVerdict(e.vp, c, pins, g, envelope, e.bv, func(string, ...any) {})
+	_, err = readSourceVerdict(e.vp, c, pins, h, envelope, e.bv)
 
 	return err
 }

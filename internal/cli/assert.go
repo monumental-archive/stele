@@ -1416,7 +1416,7 @@ func (c chainWalker) Verify(owner, repo, ref string) (int, error) {
 		return 0, err
 	}
 
-	verdict, err := verify.Chain(c.vpol, verify.Coords{Owner: owner, Repo: repo}, ref, h, c.bv, c.log)
+	verdict, err := verify.Chain(c.vpol, verify.Repository{Owner: owner, Name: repo}, ref, h, c.bv, c.log)
 	if err != nil {
 		return 0, err
 	}
