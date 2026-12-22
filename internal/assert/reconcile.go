@@ -602,7 +602,7 @@ func callsSigner(content []byte, s *signer, digest string) (bool, error) {
 
 // fileAt reads a file at a commit once per run.
 //
-//nolint:gocritic // unnamedResult: the forge seam's own shape (SignerForge.FileAt), and nonamedreturns forbids names
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (r *reconciler) fileAt(owner, repo, path, sha string) ([]byte, bool, error) {
 	key := owner + "/" + repo + "/" + path + "@" + sha
 

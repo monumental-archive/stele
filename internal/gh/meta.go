@@ -53,14 +53,14 @@ func unusableLicence(id string) bool {
 // Licence implements MetaReader: the id, whether one was detected,
 // and any error reading.
 //
-//nolint:gocritic // unnamedResult: named results are refused by nonamedreturns
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (c *Client) Licence(owner, repo, ref string) (string, bool, error) {
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/license"
 	if ref != "" {
 		path += "?ref=" + url.QueryEscape(ref)
 	}
 
-	body, _, ok, err := c.get(path, ghJSON)
+	answer, ok, err := c.get(path, ghJSON)
 	if err != nil {
 		return "", false, err
 	}
@@ -73,7 +73,7 @@ func (c *Client) Licence(owner, repo, ref string) (string, bool, error) {
 	// server-side filter: the CLI this replaces printed the error body
 	// to stdout on an HTTP error, so a failed request could be parsed
 	// as a licence.
-	doc, err := jsonx.DecodeForeign[licenceDoc](body)
+	doc, err := jsonx.DecodeForeign[licenceDoc](answer.body)
 	if err != nil {
 		return "", false, fmt.Errorf("gh: %s: %w", path, err)
 	}
@@ -94,7 +94,7 @@ type repoDoc struct {
 func (c *Client) Description(owner, repo string) (string, error) {
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
 
-	body, _, ok, err := c.get(path, ghJSON)
+	answer, ok, err := c.get(path, ghJSON)
 	if err != nil {
 		return "", err
 	}
@@ -103,7 +103,7 @@ func (c *Client) Description(owner, repo string) (string, error) {
 		return "", nil
 	}
 
-	doc, err := jsonx.DecodeForeign[repoDoc](body)
+	doc, err := jsonx.DecodeForeign[repoDoc](answer.body)
 	if err != nil {
 		return "", fmt.Errorf("gh: %s: %w", path, err)
 	}

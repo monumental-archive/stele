@@ -81,7 +81,7 @@ func (c *Client) Rulesets(owner, repo string) ([]byte, error) {
 func (c *Client) Ruleset(owner, repo string, id int64) ([]byte, error) {
 	path := rulesBase(owner, repo) + "/rulesets/" + strconv.FormatInt(id, 10)
 
-	body, _, ok, err := c.get(path, ghJSON)
+	answer, ok, err := c.get(path, ghJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (c *Client) Ruleset(owner, repo string, id int64) ([]byte, error) {
 		return nil, fmt.Errorf("gh: %s: not found", path)
 	}
 
-	return body, nil
+	return answer.body, nil
 }
 
 // mergeArrays folds a paginated listing into one JSON array. The

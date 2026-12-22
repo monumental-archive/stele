@@ -39,7 +39,7 @@ type fakeTrees struct {
 	fail  map[string]bool
 }
 
-//nolint:gocritic // unnamedResult: the Trees interface documents the results
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (f fakeTrees) Read(tree, path string) ([]byte, bool, error) {
 	if f.fail[tree+":"+path] {
 		return nil, false, errors.New("HTTP 503")

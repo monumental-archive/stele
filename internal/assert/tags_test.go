@@ -116,8 +116,10 @@ func (f *fakeTags) ResolveTag(_, _ string, ref gitrepo.TagRef) (string, *gitrepo
 	return obj.Target, obj, nil
 }
 
-func (f *fakeTags) ChainNotes(_, repo, _ string) ([]gitrepo.ChainNote, error) {
-	return f.notes[repo], f.tear("ChainNotes")
+func (f *fakeTags) ChainNotes(_, repo, _ string) ([]gitrepo.ChainNote, bool, error) {
+	notes, found := f.notes[repo]
+
+	return notes, found, f.tear("ChainNotes")
 }
 
 func (f *fakeTags) CommitMeta(_, _, rev string) (*gitrepo.CommitMeta, error) {

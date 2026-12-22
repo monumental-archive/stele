@@ -30,7 +30,7 @@ type vexStoreForge struct {
 	probeErr   error
 }
 
-//nolint:gocritic // unnamedResult: the forge's own DefaultBranch shape
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (f vexStoreForge) DefaultBranch(owner, repo string) (string, bool, error) {
 	if owner != "acme" || repo != "canon" {
 		return "", false, nil

@@ -577,7 +577,7 @@ func (s *storeForge) ReleaseDate(_, _, _ string) (time.Time, error) {
 }
 func (s *storeForge) Asset(_, _, _, _ string) ([]byte, error) { return nil, nil }
 
-//nolint:gocritic // unnamedResult: the Forge interface documents the results
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (s *storeForge) FileAt(_, _, _, _ string) ([]byte, bool, error)      { return nil, false, nil }
 func (s *storeForge) PackageVersionDigest(_, _, _ string) (string, error) { return "", nil }
 func (s *storeForge) Workflows(_, _ string) ([]workflow.File, error)      { return nil, nil }

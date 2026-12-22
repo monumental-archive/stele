@@ -229,7 +229,9 @@ copied into this repository.
 - **`encoding/json` only inside `internal/jsonx`** (depguard-enforced).
   The stdlib decoder turns absent into zero silently; evidence code
   must distinguish them, so decode types use pointer fields and
-  validation rejects nil explicitly.
+  validation rejects nil explicitly. A function whose answer can be
+  "not there" returns it as `(value, found bool, err error)`, in that
+  order and no other way.
 
 - **Pinned build**: `CGO_ENABLED=0`, `GOTOOLCHAIN=local`, `-trimpath`.
   Dependencies are pinned by `go.sum` (byte-identical modules or a

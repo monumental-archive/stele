@@ -2,6 +2,8 @@ package gitrepo_test
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -194,9 +196,9 @@ func TestChainNotesReadsTheLedgerWhole(t *testing.T) {
 	w := newTagWorld(t)
 	r := openAt(t, w.repo.Dir)
 
-	got, err := r.ChainNotes()
-	if err != nil {
-		t.Fatalf("ChainNotes = %v", err)
+	got, found, err := r.ChainNotes()
+	if err != nil || !found {
+		t.Fatalf("ChainNotes = found %v, %v", found, err)
 	}
 
 	byRev := map[string][]byte{}
@@ -221,15 +223,62 @@ func TestChainNotesReadsTheLedgerWhole(t *testing.T) {
 	}
 }
 
-func TestChainNotesWithoutALedgerIsEmpty(t *testing.T) {
+// TestChainNotesOfAMissingRef: a notes ref that does not exist is an
+// answer — not found, no notes, no error.
+func TestChainNotesOfAMissingRef(t *testing.T) {
 	t.Parallel()
 
 	r := gittest.New(t)
 	r.Commit("feat: one")
 
-	got, err := openAt(t, r.Dir).ChainNotes()
-	if err != nil || got != nil {
-		t.Fatalf("ChainNotes = %v, %v — an absent notes ref is an empty chain", got, err)
+	got, found, err := openAt(t, r.Dir).ChainNotes()
+	if err != nil || found || got != nil {
+		t.Fatalf("ChainNotes = %v, %v, %v — an absent notes ref is an empty chain", got, found, err)
+	}
+}
+
+// brokenLedgers are the files that, holding garbage, leave the notes
+// ref there and unreadable.
+var brokenLedgers = map[string]string{
+	"garbage in the ref's file": notesRef,
+	"a corrupt packed-refs":     "packed-refs",
+}
+
+// breakLedger writes garbage over one of a repository's ref files. The
+// refs are packed first, so looking one up has to read packed-refs.
+func breakLedger(t *testing.T, g *gittest.Repo, file string) {
+	t.Helper()
+
+	g.Git("pack-refs", "--all")
+
+	broken := filepath.Join(g.Dir, ".git", file)
+	if err := os.MkdirAll(filepath.Dir(broken), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(broken, []byte("garbage\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestChainNotesOfABrokenRef: a ledger git cannot look up is an error
+// naming the ref, never an absent one.
+func TestChainNotesOfABrokenRef(t *testing.T) {
+	t.Parallel()
+
+	for name, file := range brokenLedgers {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newTagWorld(t)
+			r := openAt(t, w.repo.Dir)
+			breakLedger(t, w.repo, file)
+
+			got, found, err := r.ChainNotes()
+			if err == nil || !strings.HasPrefix(err.Error(), "gitrepo: looking up "+notesRef+": ") || found || got != nil {
+				t.Fatalf("ChainNotes = %v, %v, %v, want an error naming %s", got, found, err, notesRef)
+			}
+		})
 	}
 }
 
@@ -282,7 +331,7 @@ func TestObjectsOnlyRepositoryHasNoLedger(t *testing.T) {
 
 	for name, read := range map[string]func() error{
 		"Note":       func() error { _, nerr := r.Note(w.tip); return nerr },
-		"ChainNotes": func() error { _, nerr := r.ChainNotes(); return nerr },
+		"ChainNotes": func() error { _, _, nerr := r.ChainNotes(); return nerr },
 	} {
 		if rerr := read(); rerr == nil || !strings.Contains(rerr.Error(), "opened with no notes ref") {
 			t.Errorf("%s = %v, want the missing ledger named", name, rerr)

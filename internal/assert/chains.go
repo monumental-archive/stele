@@ -146,8 +146,8 @@ func (w *chainsWalk) repo(repo string) error {
 // link-shaped note — the same shape test the tag audit applies, so
 // scaffolding notes never count as a founded chain.
 func (w *chainsWalk) founded(repo string) (bool, error) {
-	notes, err := w.git.ChainNotes(w.org, repo, w.notesRef)
-	if err != nil {
+	notes, found, err := w.git.ChainNotes(w.org, repo, w.notesRef)
+	if err != nil || !found {
 		return false, err
 	}
 

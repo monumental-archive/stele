@@ -169,15 +169,18 @@ func (s *Session) TagCommit(owner, repo, tag string) (string, error) {
 
 // ChainNotes reads one repository's ledger. The notes ref is the one
 // the session fetched: asked for another, it refuses rather than read
-// a ledger it never brought down.
-func (s *Session) ChainNotes(owner, repo, notesRef string) ([]gitrepo.ChainNote, error) {
+// a ledger it never brought down. found is false when the repository
+// has no such ref.
+func (s *Session) ChainNotes(owner, repo, notesRef string) ([]gitrepo.ChainNote, bool, error) {
 	if notesRef != s.Want.NotesRef {
-		return nil, fmt.Errorf("gitfetch: the walk asked for %s, but this session fetched %q", notesRef, s.Want.NotesRef)
+		return nil, false, fmt.Errorf(
+			"gitfetch: the walk asked for %s, but this session fetched %q", notesRef, s.Want.NotesRef,
+		)
 	}
 
 	r, err := s.Repo(owner, repo)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	return r.ChainNotes()

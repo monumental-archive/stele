@@ -158,7 +158,7 @@ func (f *captureForge) WorkflowRun(owner, repo string, id uint64) (*gh.WorkflowR
 	return out, true, nil
 }
 
-//nolint:gocritic // unnamedResult: assert.SignerForge's shape, which a fake implements as declared
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (f *captureForge) FileAt(owner, repo, path, ref string) ([]byte, bool, error) {
 	key := fileKey(owner+"/"+repo, path, ref)
 	if err := f.read(key); err != nil {
