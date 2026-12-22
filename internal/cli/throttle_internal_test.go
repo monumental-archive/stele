@@ -86,10 +86,11 @@ func TestThrottledWalkCannotJudge(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			policy := tagsPolicy(t)
-			swapTagVerifier(t, scriptedTagVerifier{})
-			swapForge(t, throttlingForge(t, tc.respond))
-			swapGitRemotes(t, nil)
+			e.provesTags(scriptedTagVerifier{})
+			e.reads(throttlingForge(t, tc.respond))
+			e.fetches(t, nil)
 
 			root := filepath.Join(t.TempDir(), "root.json")
 			if err := os.WriteFile(root, []byte(`{}`), 0o600); err != nil {
@@ -100,7 +101,7 @@ func TestThrottledWalkCannotJudge(t *testing.T) {
 
 			// The organisation's listing is the forge read the tag audit
 			// still makes: its tags are git objects (stele#384).
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"assert", "tags", "--org", "acme", "--policy", policy, "--trusted-root", root,
 			}, &stdout, &stderr)
 			if code != exitBlind {
@@ -134,16 +135,16 @@ func TestThrottledWalkCannotJudge(t *testing.T) {
 // host's throttle takes (stele#383) — never a judgment about the tags
 // it could not see.
 func TestAThrottledFetchCannotJudge(t *testing.T) {
+	e := newTestEnv(t)
 	policy := tagsPolicy(t)
-	swapTagVerifier(t, scriptedTagVerifier{})
+	e.provesTags(scriptedTagVerifier{})
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	t.Cleanup(srv.Close)
 
-	orig := newGitSession
-	newGitSession = func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
+	e.newGitSession = func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
 		return &gitfetch.Session{
 			Fetcher: &gitfetch.Fetcher{Sleep: func(context.Context, time.Duration) error { return nil }},
 			Remote:  func(owner, repo string) string { return srv.URL + "/" + owner + "/" + repo + ".git" },
@@ -152,8 +153,6 @@ func TestAThrottledFetchCannotJudge(t *testing.T) {
 		}
 	}
 
-	t.Cleanup(func() { newGitSession = orig })
-
 	root := filepath.Join(t.TempDir(), "root.json")
 	if err := os.WriteFile(root, []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -161,7 +160,7 @@ func TestAThrottledFetchCannotJudge(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "tags", "--repo", "acme/widget", "--policy", policy, "--trusted-root", root,
 	}, &stdout, &stderr)
 	if code != exitBlind {

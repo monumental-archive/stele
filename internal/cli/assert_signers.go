@@ -13,8 +13,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -30,25 +28,6 @@ import (
 
 // defaultSignerBudget bounds a run that names no budget (stele#387).
 const defaultSignerBudget = 20 * time.Minute
-
-// The signer target's seams, swapped only by tests: the log's
-// transport and clock, and the reconciliation's forge.
-//
-//nolint:gochecknoglobals // test seams, written only by test setup
-var (
-	newLogHTTP = func() ctlog.Doer { return &http.Client{} }
-
-	newLogClock = func() ctlog.Clock { return ctlog.WallClock{} }
-
-	newSignerForge = func(forge gh.Forge, git *gitfetch.Session) (assert.SignerForge, string, error) {
-		f, server, err := signerForgeOf(forge, git)
-		if err != nil {
-			return nil, "", err
-		}
-
-		return f, server, nil
-	}
-)
 
 // startAtFlag is --start-at: a tree size, and whether one was given —
 // zero is a real place to start, so "unset" cannot be spelled as zero.
@@ -78,21 +57,21 @@ func (s *startAtFlag) Set(v string) error {
 
 // signerArgs is everything the target reads, parsed in one place.
 type signerArgs struct {
-	jsonOut             bool
-	policy              policyFlag
-	cpPath              string
-	org, repo, debtPath string
-	budget              time.Duration
-	startAt             startAtFlag
-	root                rootFlags
+	jsonOut  bool
+	policy   policyFlag
+	cpPath   string
+	scope    population.Scope
+	debtPath string
+	budget   time.Duration
+	startAt  startAtFlag
+	root     rootFlags
 }
 
-// assertSignerCertificates runs the signer-certificate watch.
-func assertSignerCertificates(args []string, stdout, stderr io.Writer) int {
-	var a signerArgs
+// parseSignerArgs parses the target's flags.
+func parseSignerArgs(e *env, args []string) (*signerArgs, error) {
+	a := &signerArgs{}
 
-	flags := flag.NewFlagSet("stele assert signer-certificates", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags := flag.NewFlagSet(assertName(targetSignerCertificates), flag.ContinueOnError)
 	a.policy.register(flags, " (required)")
 	flags.StringVar(&a.cpPath, "checkpoint", "",
 		"the checkpoint file this run resumes from and rewrites after every done chunk (required)")
@@ -100,105 +79,107 @@ func assertSignerCertificates(args []string, stdout, stderr io.Writer) int {
 		"found a new checkpoint at this tree size — refused when the checkpoint file exists")
 	flags.DurationVar(&a.budget, "budget", defaultSignerBudget,
 		"how long the run may read; it stops at its last done chunk when this ends")
-	flags.StringVar(&a.org, "org", "", "organisation whose population ran the signings (this or --repo)")
-	flags.StringVar(&a.repo, "repo", "",
+	flags.StringVar(&a.scope.Org, "org", "", "organisation whose population ran the signings (this or --repo)")
+	flags.StringVar(&a.scope.Repo, "repo", "",
 		"owner/name — the single-repository population (this or --org)")
 	debtFlag(flags, &a.debtPath)
 	a.root.register(flags)
 	flags.BoolVar(&a.jsonOut, "json", false,
 		"emit the verdict as one JSON report document on stdout (progress moves to stderr)")
 
-	if err := flags.Parse(args); err != nil {
-		return exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return nil, err
 	}
 
-	usageFail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele assert signer-certificates: %s\n", msg); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	if err := a.check(flags.NArg()); err != nil {
+		return nil, usageOf(flags.Name(), err)
 	}
 
-	if msg := a.refusal(flags.NArg()); msg != "" {
-		return usageFail(msg)
-	}
-
-	pol, cp, msg := a.load()
-	if msg != "" {
-		return usageFail(msg)
-	}
-
-	verifier, err := a.verifier(pol)
-	if err != nil {
-		return usageFail(err.Error())
-	}
-
-	return a.run(pol, cp, verifier, stdout, stderr)
+	return a, nil
 }
 
-// refusal names the first thing wrong with the invocation itself, ""
-// when nothing is.
-func (a *signerArgs) refusal(extra int) string {
-	switch {
-	case a.policy.path == "":
-		return "--policy is required"
-	case a.cpPath == "":
-		return "--checkpoint is required: where the judged prefix is kept is the caller's to say"
-	case a.org == "" && a.repo == "":
-		return "--org or --repo is required: a certificate's run must be in the population, and the population has an owner"
-	case a.org != "" && a.repo != "":
-		return "--org and --repo are exclusive: one population, named once"
-	case a.repo != "" && !strings.Contains(a.repo, "/"):
-		return "--repo must be owner/name"
-	case a.budget <= 0:
-		return "--budget must be a positive duration"
-	case extra > 0:
-		return "the log and its signers come from --policy; extra arguments name nothing"
+// assertSignerCertificates runs the signer-certificate watch.
+func assertSignerCertificates(ctx context.Context, e *env, args []string) error {
+	a, err := parseSignerArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	return ""
+	pol, cp, err := a.load()
+	if err != nil {
+		return usageOf(assertName(targetSignerCertificates), err)
+	}
+
+	verifier, err := a.verifier(ctx, e, pol)
+	if err != nil {
+		return usageOf(assertName(targetSignerCertificates), err)
+	}
+
+	return a.run(ctx, e, pol, cp, verifier)
+}
+
+// check names the first thing wrong with the invocation itself.
+func (a *signerArgs) check(extra int) error {
+	switch {
+	case a.policy.path == "":
+		return errors.New("--policy is required")
+	case a.cpPath == "":
+		return errors.New("--checkpoint is required: where the judged prefix is kept is the caller's to say")
+	case a.scope.Org == "" && a.scope.Repo == "":
+		return errors.New("--org or --repo is required: a certificate's run must be in the population," +
+			" and the population has an owner")
+	case a.scope.Org != "" && a.scope.Repo != "":
+		return errors.New("--org and --repo are exclusive: one population, named once")
+	case a.scope.Repo != "" && !strings.Contains(a.scope.Repo, "/"):
+		return errors.New("--repo must be owner/name")
+	case a.budget <= 0:
+		return errors.New("--budget must be a positive duration")
+	case extra > 0:
+		return errors.New("the log and its signers come from --policy; extra arguments name nothing")
+	}
+
+	return nil
 }
 
 // load reads the policy and the checkpoint, and refuses every way the
 // two disagree with what this run was asked to do.
-func (a *signerArgs) load() (*assert.Policy, *ctlog.Checkpoint, string) {
+func (a *signerArgs) load() (*assert.Policy, *ctlog.Checkpoint, error) {
 	doc, err := a.policy.load()
 	if err != nil {
-		return nil, nil, err.Error()
+		return nil, nil, err
 	}
 
 	pol := doc.Assert()
 
 	if pol.SignerCertificates == nil {
-		return nil, nil, "the policy declares no signerCertificates section"
+		return nil, nil, errors.New("the policy declares no signerCertificates section")
 	}
 
 	cp, err := ctlog.ReadCheckpoint(a.cpPath)
 
 	switch {
 	case errors.Is(err, ctlog.ErrNoCheckpoint) && !a.startAt.set:
-		return nil, nil, fmt.Sprintf("no checkpoint at %s and no --start-at: starting is a decision a person makes, "+
+		return nil, nil, fmt.Errorf("no checkpoint at %s and no --start-at: starting is a decision a person makes, "+
 			"never one a missing file makes — pass --start-at <tree size> to found one", a.cpPath)
 	case errors.Is(err, ctlog.ErrNoCheckpoint):
-		return pol, nil, ""
+		return pol, nil, nil
 	case err != nil:
-		return nil, nil, err.Error()
+		return nil, nil, err
 	case a.startAt.set:
-		return nil, nil, fmt.Sprintf("--start-at founds a new checkpoint and %s already holds one "+
+		return nil, nil, fmt.Errorf("--start-at founds a new checkpoint and %s already holds one "+
 			"(next %d): resume without --start-at, or remove the file knowingly", a.cpPath, cp.Next)
 	case cp.Log != *pol.SignerCertificates.Log:
-		return nil, nil, fmt.Sprintf("the checkpoint at %s is %s's and the policy reads %s",
+		return nil, nil, fmt.Errorf("the checkpoint at %s is %s's and the policy reads %s",
 			a.cpPath, cp.Log, *pol.SignerCertificates.Log)
 	}
 
-	return pol, cp, ""
+	return pol, cp, nil
 }
 
 // verifier resolves the trusted root and takes its keys for the
 // policy's log.
-func (a *signerArgs) verifier(pol *assert.Policy) (*ctlog.Verifier, error) {
-	rootJSON, err := a.root.resolve(context.TODO(), resolveTrustedRoot)
+func (a *signerArgs) verifier(ctx context.Context, e *env, pol *assert.Policy) (*ctlog.Verifier, error) {
+	rootJSON, err := a.root.resolve(ctx, e.resolveTrustedRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -213,46 +194,38 @@ func (a *signerArgs) verifier(pol *assert.Policy) (*ctlog.Verifier, error) {
 
 // run resolves the population and the forge, and runs the watch.
 func (a *signerArgs) run(
-	pol *assert.Policy, cp *ctlog.Checkpoint, verifier *ctlog.Verifier, stdout, stderr io.Writer,
-) int {
-	out := &latch{w: stdout}
-	if a.jsonOut {
-		out = &latch{w: stderr}
-	}
+	ctx context.Context, e *env, pol *assert.Policy, cp *ctlog.Checkpoint, verifier *ctlog.Verifier,
+) error {
+	run := newAssertRun(e, targetSignerCertificates, a.scope.Subject(), a.jsonOut)
 
 	// Whether a commit is on its repository's default branch is read
 	// from the fetched history (stele#384): every branch, commits-only,
 	// one fetch per repository a match names — none for a range that
 	// holds no match.
-	git := newGitSession(gitfetch.Want{Heads: true}, out.logf)
-	if cerr := git.Check(context.TODO()); cerr != nil {
-		if _, werr := fmt.Fprintf(stderr, "stele assert signer-certificates: %v\n", cerr); werr != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	git := e.newGitSession(gitfetch.Want{Heads: true}, run.out.logf)
+	if err := git.Check(ctx); err != nil {
+		return usageOf(assertName(targetSignerCertificates), err)
 	}
-	defer closeSession(git, stderr)
+	defer closeSession(git, e.stderr)
 
-	forge := newForge()
-	scope := population.Scope{Org: a.org, Repo: a.repo}
+	forge := e.newForge()
 
-	pop, err := resolvePopulation(context.TODO(), scope, forge, pol.Population)
+	pop, err := resolvePopulation(ctx, a.scope, forge, pol.Population)
 	if err != nil {
-		return refuseToStart(targetSignerCertificates, scope.Subject(), err, a.jsonOut, stdout, stderr)
+		return run.refuseToStart(ctx, err)
 	}
 
-	sforge, server, err := newSignerForge(forge, git)
+	sforge, server, err := e.newSignerForge(forge, git)
 	if err != nil {
-		return refuseToStart(targetSignerCertificates, scope.Subject(), err, a.jsonOut, stdout, stderr)
+		return run.refuseToStart(ctx, err)
 	}
 
-	j, code := openJournal(debtPathFor(pol, a.debtPath), targetSignerCertificates, stderr)
-	if code != exitOK {
-		return code
+	j, err := openJournal(debtPathFor(pol, a.debtPath), targetSignerCertificates)
+	if err != nil {
+		return err
 	}
 
-	clock := newLogClock()
+	clock := e.newLogClock()
 	path := a.cpPath
 
 	w := &assert.SignerWatch{
@@ -261,34 +234,26 @@ func (a *signerArgs) run(
 		Server:     server,
 		Log: &ctlog.Client{
 			URL:       *pol.SignerCertificates.Log,
-			HTTP:      newLogHTTP(),
+			HTTP:      e.newLogHTTP(),
 			Clock:     clock,
 			Deadline:  clock.Now().Add(a.budget),
-			UserAgent: "stele assert signer-certificates",
+			UserAgent: assertName(targetSignerCertificates),
 		},
 		Verifier:   verifier,
 		Forge:      sforge,
 		Checkpoint: cp,
 		StartAt:    a.startAt.size,
 		Save:       func(next *ctlog.Checkpoint) error { return ctlog.WriteCheckpoint(path, next) },
-		Progress:   out.logf,
+		Progress:   run.out.logf,
 	}
 
-	rep, err := assert.SignerCertificates(context.TODO(), w, j)
-	if out.err != nil {
-		return exitIO
-	}
+	rep, err := assert.SignerCertificates(ctx, w, j)
 
-	if err != nil {
-		if _, werr := fmt.Fprintf(stderr, "%v\n", err); werr != nil {
-			return exitIO
-		}
+	// A log whose head did not verify is what could not be judged, not
+	// the population.
+	run.subject = *pol.SignerCertificates.Log
 
-		rep = refusal(targetSignerCertificates, *pol.SignerCertificates.Log, err.Error(),
-			report.PopulationFromEvidence(0, "the log's tree head was not verified"))
-	}
-
-	return emitReport(rep, a.jsonOut, stdout, stderr)
+	return run.finish(ctx, rep, err, report.PopulationFromEvidence(0, "the log's tree head was not verified"))
 }
 
 // liveSignerForge is the reconciliation's forge: the run and the file

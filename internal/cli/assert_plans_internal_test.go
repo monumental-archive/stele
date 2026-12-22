@@ -66,11 +66,12 @@ func TestAssertPlansExitCodes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			policyPath, planPath := writePlansFixtures(t, tt.plan)
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"assert", "plans", "--policy", policyPath,
 				"--classes", "wasm-npm", "--machinery-version", "1.43.0", planPath,
 			}, &stdout, &stderr)
@@ -124,9 +125,10 @@ func TestAssertPlansUsageRefusals(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			var stdout, stderr bytes.Buffer
 
-			code := Run(append([]string{"assert", "plans"}, tt.args...), &stdout, &stderr)
+			code := runIn(t, e, append([]string{"assert", "plans"}, tt.args...), &stdout, &stderr)
 			if code != exitUsage {
 				t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
 			}
@@ -141,12 +143,13 @@ func TestAssertPlansUsageRefusals(t *testing.T) {
 // TestAssertPlansJSON pins the --json contract: one document on
 // stdout, progress on stderr, the verdict mapped to the exit code.
 func TestAssertPlansJSON(t *testing.T) {
+	e := newTestEnv(t)
 	policyPath, planPath := writePlansFixtures(t,
 		`[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "plans", "--json", "--policy", policyPath,
 		"--classes", "wasm-npm", "--machinery-version", "1.43.0", planPath,
 	}, &stdout, &stderr)
@@ -165,13 +168,14 @@ func TestAssertPlansJSON(t *testing.T) {
 // canon's `jq -s 'add | unique'` — a second derivation of the same
 // bytes — has nothing left to disagree with.
 func TestAssertPlansOutSet(t *testing.T) {
+	e := newTestEnv(t)
 	policyPath, planPath := writePlansFixtures(t,
 		`[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm", "params": {"b": 2, "a": 1}}]`)
 	setPath := filepath.Join(t.TempDir(), "plan-set.json")
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "plans", "--json", "--policy", policyPath, "--out", setPath,
 		"--classes", "wasm-npm", "--machinery-version", "1.43.0", planPath,
 	}, &stdout, &stderr)
@@ -201,12 +205,13 @@ func TestAssertPlansOutSet(t *testing.T) {
 // file regardless of the exit code must find nothing rather than a
 // plan the guard refused.
 func TestAssertPlansOutRefusedVerdict(t *testing.T) {
+	e := newTestEnv(t)
 	policyPath, planPath := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-cargo-lab-wasm"}]`)
 	setPath := filepath.Join(t.TempDir(), "plan-set.json")
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "plans", "--policy", policyPath, "--out", setPath,
 		"--classes", "wasm-npm", "--machinery-version", "1.43.0", planPath,
 	}, &stdout, &stderr)
@@ -244,9 +249,10 @@ func TestAssertPlansOutWriteFailure(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"assert", "plans", "--policy", policyPath, "--out", tt.path,
 				"--classes", "wasm-npm", "--machinery-version", "1.43.0", planPath,
 			}, &stdout, &stderr)

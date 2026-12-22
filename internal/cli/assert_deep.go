@@ -27,11 +27,9 @@ import (
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// newDeepVerifier builds the full-depth options from the policy's
-// trust identities. Swappable in tests.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var newDeepVerifier = func(
+// engineFullDepth builds the full-depth options from the policy's trust
+// identities.
+func engineFullDepth(
 	vp *policy.Policy, tags assert.TagResolver, bv verify.BundleVerifier, history sourceHistories,
 ) (*assert.FullDepth, error) {
 	ev := &engineVerifier{
@@ -63,14 +61,14 @@ var newDeepVerifier = func(
 // whole (commits-only), the ledger and the tags. Fetched only on a
 // repository's first source-verdict read, and only for that walk.
 func openFullDepth(
-	vp *policy.Policy, rootJSON []byte, owesSource bool, log func(string, ...any),
+	ctx context.Context, e *env, vp *policy.Policy, rootJSON []byte, owesSource bool, log func(string, ...any),
 ) (*assert.FullDepth, func(io.Writer), error) {
-	pins := newGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
-	if err := pins.Check(context.TODO()); err != nil {
+	pins := e.newGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
+	if err := pins.Check(ctx); err != nil {
 		return nil, nil, err
 	}
 
-	fd, history, err := loadFullDepth(vp, rootJSON, pins, owesSource, log)
+	fd, history, err := loadFullDepth(e, vp, rootJSON, pins, owesSource, log)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -95,7 +93,7 @@ func openFullDepth(
 // are read against, built from the protected branches the policy's
 // source section declares; nil otherwise.
 func loadFullDepth(
-	vp *policy.Policy, rootJSON []byte, tags assert.TagResolver,
+	e *env, vp *policy.Policy, rootJSON []byte, tags assert.TagResolver,
 	owesSource bool, log func(string, ...any),
 ) (*assert.FullDepth, *gitfetch.Session, error) {
 	var history *gitfetch.Session
@@ -106,12 +104,12 @@ func loadFullDepth(
 				"the history they are read against is undeclared")
 		}
 
-		history = newGitSession(gitfetch.Want{
+		history = e.newGitSession(gitfetch.Want{
 			Branches: protectedRefs(vp.Source), NotesRefs: ledgerRefs(vp.Source), Tags: true,
 		}, log)
 	}
 
-	bv, berr := newBundleVerifier(rootJSON)
+	bv, berr := e.newBundleVerifier(rootJSON)
 	if berr != nil {
 		return nil, nil, berr
 	}
@@ -123,7 +121,7 @@ func loadFullDepth(
 		served = newSessionHistories(history, vp, bv)
 	}
 
-	fd, ferr := newDeepVerifier(vp, tags, bv, served)
+	fd, ferr := e.newDeepVerifier(vp, tags, bv, served)
 	if ferr != nil {
 		return nil, nil, ferr
 	}
@@ -179,25 +177,32 @@ func (b *basePins) Set(v string) error {
 	return nil
 }
 
+// storeInputs is what the store halves of the walk need.
+type storeInputs struct {
+	// attestor proves store-resident attestations; nil where the policy
+	// declares no half that reads one.
+	attestor assert.Attestor
+	// pinFiles is each pin-file scope's committed file, by scope.
+	pinFiles map[string][]byte
+}
+
 // loadStoreInputs builds what the store halves need: the attestor
-// over the trust boundary, and each pin-file scope's committed file,
-// keyed by scope. A declared pin file absent from the checkout is a
-// usage refusal: the far likelier cause is the wrong working
-// directory, and proceeding would judge nothing while looking green.
-//
-//nolint:ireturn // the walk's own parameter type — the seam is the point
+// over the trust boundary, and each pin-file scope's committed file. A
+// declared pin file absent from the checkout is a usage refusal: the
+// far likelier cause is the wrong working directory, and proceeding
+// would judge nothing while looking green.
 func loadStoreInputs(
-	pol *assert.Policy, forge gh.Forge, rootJSON []byte, overrides basePins,
-) (assert.Attestor, map[string][]byte, error) {
-	var attestor assert.Attestor
+	e *env, pol *assert.Policy, forge gh.Forge, rootJSON []byte, overrides basePins,
+) (*storeInputs, error) {
+	in := &storeInputs{}
 
 	if storeHalvesDeclared(pol) {
-		bv, berr := newBundleVerifier(rootJSON)
-		if berr != nil {
-			return nil, nil, berr
+		bv, err := e.newBundleVerifier(rootJSON)
+		if err != nil {
+			return nil, err
 		}
 
-		attestor = newAttestor(forge, bv, *pol.Issuer)
+		in.attestor = e.newAttestor(forge, bv, *pol.Issuer)
 	}
 
 	scopes := pinFileScopes(pol)
@@ -207,18 +212,18 @@ func loadStoreInputs(
 	// that took effect.
 	for _, name := range slices.Sorted(maps.Keys(overrides)) {
 		if !slices.ContainsFunc(scopes, func(s *assert.BaseImageScope) bool { return *s.Name == name }) {
-			return nil, nil, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"--base-pins names scope %q, which this policy declares no pin-file scope for", name,
 			)
 		}
 	}
 
-	pinFiles, err := readPinFiles(scopes, overrides)
-	if err != nil {
-		return nil, nil, err
+	var err error
+	if in.pinFiles, err = readPinFiles(scopes, overrides); err != nil {
+		return nil, err
 	}
 
-	return attestor, pinFiles, nil
+	return in, nil
 }
 
 // pinFileScopes is the declared scopes whose mechanism reads a

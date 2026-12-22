@@ -54,9 +54,10 @@ func TestAssertInventoryExitCodes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			var stdout, stderr bytes.Buffer
 
-			code := Run(append([]string{"assert", "inventory"}, tt.args...), &stdout, &stderr)
+			code := runIn(t, e, append([]string{"assert", "inventory"}, tt.args...), &stdout, &stderr)
 			if code != tt.code {
 				t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, tt.code, stdout.String(), stderr.String())
 			}
@@ -69,11 +70,12 @@ func TestAssertInventoryExitCodes(t *testing.T) {
 }
 
 func TestAssertInventoryJSON(t *testing.T) {
+	e := newTestEnv(t)
 	bare := writeInventoryDoc(t, "arm64.spdx.json", versionlessImage)
 
 	var stdout, stderr bytes.Buffer
 
-	if code := Run([]string{"assert", "inventory", "--json", bare}, &stdout, &stderr); code != exitRefused {
+	if code := runIn(t, e, []string{"assert", "inventory", "--json", bare}, &stdout, &stderr); code != exitRefused {
 		t.Fatalf("Run = %d, want %d (stderr: %s)", code, exitRefused, stderr.String())
 	}
 
@@ -107,9 +109,10 @@ func TestAssertInventoryRefusals(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(append([]string{"assert", "inventory"}, tt.args...), &stdout, &stderr); code != tt.code {
+			if code := runIn(t, e, append([]string{"assert", "inventory"}, tt.args...), &stdout, &stderr); code != tt.code {
 				t.Fatalf("Run = %d, want %d (stderr: %s)", code, tt.code, stderr.String())
 			}
 
@@ -120,25 +123,28 @@ func TestAssertInventoryRefusals(t *testing.T) {
 	}
 
 	t.Run("a failing stdout", func(t *testing.T) {
+		e := newTestEnv(t)
 		var stderr bytes.Buffer
 
-		if code := Run([]string{"assert", "inventory", good}, failWriterI{}, &stderr); code != exitIO {
+		if code := runIn(t, e, []string{"assert", "inventory", good}, failWriterI{}, &stderr); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})
 
 	t.Run("a failing stderr under --json", func(t *testing.T) {
+		e := newTestEnv(t)
 		var stdout bytes.Buffer
 
-		if code := Run([]string{"assert", "inventory", "--json", good}, &stdout, failWriterI{}); code != exitIO {
+		if code := runIn(t, e, []string{"assert", "inventory", "--json", good}, &stdout, failWriterI{}); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})
 
 	t.Run("a failing stderr on the empty-list refusal", func(t *testing.T) {
+		e := newTestEnv(t)
 		var stdout bytes.Buffer
 
-		if code := Run([]string{"assert", "inventory"}, &stdout, failWriterI{}); code != exitIO {
+		if code := runIn(t, e, []string{"assert", "inventory"}, &stdout, failWriterI{}); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})

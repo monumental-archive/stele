@@ -18,6 +18,7 @@ import (
 // ancestor of no tag target and witnesses nothing: it is counted and
 // named, and the tag is judged by the ledger's genesis.
 func TestAssertTagsJudgesPastAnUnreachableLink(t *testing.T) {
+	e := newTestEnv(t)
 	r := gittest.New(t)
 	r.Commit("feat: c1")
 	r.Git("checkout", "-q", "-b", "gone")
@@ -36,8 +37,8 @@ func TestAssertTagsJudgesPastAnUnreachableLink(t *testing.T) {
 	r.Annotated("v1.0.0", c3, "release-mint[bot]", true)
 	r.Git("branch", "-D", "gone")
 
-	swapGitRemotes(t, map[string]*gittest.Repo{"acme/widget": r})
-	swapTagVerifier(t, scriptedTagVerifier{})
+	e.fetches(t, map[string]*gittest.Repo{"acme/widget": r})
+	e.provesTags(scriptedTagVerifier{})
 
 	policy := tagsPolicy(t)
 	root := filepath.Join(t.TempDir(), "root.json")
@@ -48,7 +49,7 @@ func TestAssertTagsJudgesPastAnUnreachableLink(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "tags", "--repo", "acme/widget", "--policy", policy, "--trusted-root", root, "--json",
 	}, &stdout, &stderr)
 	if code != exitOK {
