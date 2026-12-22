@@ -228,19 +228,24 @@ func isForbidden(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "cannot read this")
 }
 
+// flakyForge is a client of a server that fails before it answers, and
+// how many attempts that server has seen.
+type flakyForge struct {
+	client *gh.Client
+	seen   int
+}
+
 // flakyServer answers with `fails` transient statuses before serving
-// the real body, counting attempts. Returns the client and a pointer to the attempt count.
-//
-//nolint:gocritic // unnamedResult: client, attempt counter
-func flakyServer(t *testing.T, status, fails int) (*gh.Client, *int) {
+// the real body, counting attempts.
+func flakyServer(t *testing.T, status, fails int) *flakyForge {
 	t.Helper()
 
-	seen := 0
+	forge := &flakyForge{client: gh.New("test-token")}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/orgs/acme/repos", func(w http.ResponseWriter, _ *http.Request) {
-		seen++
-		if seen <= fails {
+		forge.seen++
+		if forge.seen <= fails {
 			w.WriteHeader(status)
 
 			return
@@ -250,8 +255,8 @@ func flakyServer(t *testing.T, status, fails int) (*gh.Client, *int) {
 	})
 
 	mux.HandleFunc("/acme/widget/releases/download/v1.0.0/app.bin", func(w http.ResponseWriter, _ *http.Request) {
-		seen++
-		if seen <= fails {
+		forge.seen++
+		if forge.seen <= fails {
 			w.WriteHeader(status)
 
 			return
@@ -263,13 +268,12 @@ func flakyServer(t *testing.T, status, fails int) (*gh.Client, *int) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	c := gh.New("test-token")
-	ownTransport(c, srv)
-	c.Base = srv.URL
-	c.Download = srv.URL
-	c.Sleep = noWait // no wall time in tests
+	ownTransport(forge.client, srv)
+	forge.client.Base = srv.URL
+	forge.client.Download = srv.URL
+	forge.client.Sleep = noWait // no wall time in tests
 
-	return c, &seen
+	return forge
 }
 
 // TestTransientRetry pins the ladder: a status that says nothing
@@ -285,17 +289,17 @@ func TestTransientRetry(t *testing.T) {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			t.Parallel()
 
-			c, seen := flakyServer(t, status, 2)
+			forge := flakyServer(t, status, 2)
 
-			repos, err := c.ListRepos(t.Context(), "acme")
+			repos, err := forge.client.ListRepos(t.Context(), "acme")
 			if err != nil || len(repos) != 1 {
 				t.Fatalf("ListRepos = %v, %v — a transient status must not end the walk", repos, err)
 			}
 
 			// Two transient attempts and the answering page: that page
 			// links no next one, which ends the walk (#322).
-			if *seen != 3 {
-				t.Fatalf("attempts = %d, want 3 (two transient, one answering page)", *seen)
+			if forge.seen != 3 {
+				t.Fatalf("attempts = %d, want 3 (two transient, one answering page)", forge.seen)
 			}
 		})
 	}
@@ -306,14 +310,15 @@ func TestTransientRetry(t *testing.T) {
 func TestTransientExhausted(t *testing.T) {
 	t.Parallel()
 
-	c, seen := flakyServer(t, http.StatusServiceUnavailable, 99)
+	forge := flakyServer(t, http.StatusServiceUnavailable, 99)
 
-	if _, err := c.ListRepos(t.Context(), "acme"); err == nil || !strings.Contains(err.Error(), "after 4 attempts") {
+	if _, err := forge.client.ListRepos(t.Context(), "acme"); err == nil ||
+		!strings.Contains(err.Error(), "after 4 attempts") {
 		t.Fatalf("err = %v, want the bounded refusal", err)
 	}
 
-	if *seen != 4 {
-		t.Fatalf("attempts = %d, want the 4-attempt bound", *seen)
+	if forge.seen != 4 {
+		t.Fatalf("attempts = %d, want the 4-attempt bound", forge.seen)
 	}
 }
 
@@ -369,15 +374,15 @@ func TestAnswersAreNotRetried(t *testing.T) {
 func TestAssetTransientRetry(t *testing.T) {
 	t.Parallel()
 
-	c, seen := flakyServer(t, http.StatusTooManyRequests, 1)
+	forge := flakyServer(t, http.StatusTooManyRequests, 1)
 
-	body, err := c.Asset(t.Context(), "acme", "widget", "v1.0.0", "app.bin")
+	body, err := forge.client.Asset(t.Context(), "acme", "widget", "v1.0.0", "app.bin")
 	if err != nil || string(body) != "asset bytes" {
 		t.Fatalf("Asset = %q, %v", body, err)
 	}
 
-	if *seen != 2 {
-		t.Fatalf("attempts = %d, want 2", *seen)
+	if forge.seen != 2 {
+		t.Fatalf("attempts = %d, want 2", forge.seen)
 	}
 }
 

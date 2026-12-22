@@ -48,7 +48,7 @@ func TestHasCommit(t *testing.T) {
 
 	src := gittest.New(t)
 	held := src.Commit("feat: on main")
-	_, tagSHA := src.Annotated("v1.0.0", held, "release-mint[bot]", false)
+	tagSHA := src.Annotated("v1.0.0", held, "release-mint[bot]", false).SHA
 	src.Git("checkout", "-q", "-b", "gone")
 	gone := src.Commit("feat: on a branch deleted before the fetch")
 	src.Git("checkout", "-q", "main")

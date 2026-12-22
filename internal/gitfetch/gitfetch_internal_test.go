@@ -53,8 +53,8 @@ func newWorld(t *testing.T) world {
 	w.merge = r.Git("rev-parse", "HEAD")
 	w.tip = r.Commit("docs: the tip")
 
-	_, w.signedSHA = r.Annotated("v1.0.0", w.merge, "tag-mint[bot]", true)
-	_, w.unsignedSHA = r.Annotated("v0.9.0", w.root, "someone", false)
+	w.signedSHA = r.Annotated("v1.0.0", w.merge, "tag-mint[bot]", true).SHA
+	w.unsignedSHA = r.Annotated("v0.9.0", w.root, "someone", false).SHA
 	r.Lightweight("v0.1.0", w.root)
 
 	w.link = []byte(`{"version": 3, "provenance": {"bundle": {}}}`)

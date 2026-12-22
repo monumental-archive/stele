@@ -789,21 +789,21 @@ type offlineReceipt struct {
 func attachOfflineReceipt(t *testing.T, w *tagWorld, r offlineReceipt) []byte {
 	t.Helper()
 
-	logged, loggedSig := cmsSignedPieces(t, w.sigPEM)
+	logged := cmsSignedPieces(t, w.sigPEM)
 
 	if r.loggedBlob != nil {
-		logged = r.loggedBlob
-		digest := sha256.Sum256(logged)
+		logged.blob = r.loggedBlob
+		digest := sha256.Sum256(logged.blob)
 
 		var err error
 
-		loggedSig, err = ecdsa.SignASN1(rand.Reader, w.leafKey, digest[:])
+		logged.signature, err = ecdsa.SignASN1(rand.Reader, w.leafKey, digest[:])
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	body := w.world.rekorBody(t, hashedrekord.KIND, logged, loggedSig, w.leaf, time.Unix(worldEpoch, 0))
+	body := w.world.rekorBody(t, hashedrekord.KIND, logged.blob, logged.signature, w.leaf, time.Unix(worldEpoch, 0))
 	pb := w.world.rekorOfflineProto(t, body, time.Unix(worldEpoch, 0))
 
 	if r.withProof {
@@ -830,22 +830,22 @@ func attachOfflineReceipt(t *testing.T, w *tagWorld, r offlineReceipt) []byte {
 func attachReceipt(t *testing.T, w *tagWorld, sigPEM []byte, mismatch bool) []byte {
 	t.Helper()
 
-	blob, sig := cmsSignedPieces(t, sigPEM)
+	logged := cmsSignedPieces(t, sigPEM)
 
 	if mismatch {
-		blob = append([]byte("tampered"), blob...)
+		logged.blob = append([]byte("tampered"), logged.blob...)
 
-		digest := sha256.Sum256(blob)
+		digest := sha256.Sum256(logged.blob)
 
 		var err error
 
-		sig, err = ecdsa.SignASN1(rand.Reader, w.leafKey, digest[:])
+		logged.signature, err = ecdsa.SignASN1(rand.Reader, w.leafKey, digest[:])
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	body := w.world.rekorBody(t, hashedrekord.KIND, blob, sig, w.leaf, time.Unix(worldEpoch, 0))
+	body := w.world.rekorBody(t, hashedrekord.KIND, logged.blob, logged.signature, w.leaf, time.Unix(worldEpoch, 0))
 
 	pb, err := proto.Marshal(w.world.rekorProto(t, body, time.Unix(worldEpoch, 0)))
 	if err != nil {
@@ -886,25 +886,36 @@ type rawAttribute struct {
 	Values asn1.RawValue `asn1:"set"`
 }
 
-// cmsSignedPieces reads the signed-attribute blob (SET-retagged, the
-// bytes the signature covers and a gitsign mint logs) and the
-// signature out of a PEM CMS.
-//
-//nolint:gocritic // unnamedResult: the blob, then the signature
-func cmsSignedPieces(t *testing.T, sigPEM []byte) ([]byte, []byte) {
+// signedPieces is what a signature entry logs: the signed-attribute
+// blob (SET-retagged, the bytes the signature covers and a gitsign mint
+// logs), and the signature over it.
+type signedPieces struct {
+	blob      []byte
+	signature []byte
+}
+
+// cmsSignedPieces reads the signed pieces out of a PEM CMS.
+func cmsSignedPieces(t *testing.T, sigPEM []byte) signedPieces {
 	t.Helper()
 
-	sd, _ := parseRawCMS(t, sigPEM)
-	si := sd.SignerInfos[0]
+	si := parseRawCMS(t, sigPEM).signed.SignerInfos[0]
 
 	blob := make([]byte, len(si.SignedAttrs.FullBytes))
 	copy(blob, si.SignedAttrs.FullBytes)
 	blob[0] = 0x31
 
-	return blob, si.Signature
+	return signedPieces{blob: blob, signature: si.Signature}
 }
 
-func parseRawCMS(t *testing.T, sigPEM []byte) (rawSignedData, asn1.ObjectIdentifier) {
+// rawCMS is a PEM CMS opened: the content type its envelope names, and
+// the signed data inside.
+type rawCMS struct {
+	contentType asn1.ObjectIdentifier
+	signed      rawSignedData
+}
+
+// parseRawCMS opens a PEM CMS that carries exactly one signer.
+func parseRawCMS(t *testing.T, sigPEM []byte) rawCMS {
 	t.Helper()
 
 	block, _ := pem.Decode(sigPEM)
@@ -926,7 +937,7 @@ func parseRawCMS(t *testing.T, sigPEM []byte) (rawSignedData, asn1.ObjectIdentif
 		t.Fatalf("test CMS carries %d signers", len(sd.SignerInfos))
 	}
 
-	return sd, ci.ContentType
+	return rawCMS{contentType: ci.ContentType, signed: sd}
 }
 
 // attachRawReceipt splices the given bytes into the CMS as the
@@ -936,7 +947,7 @@ func parseRawCMS(t *testing.T, sigPEM []byte) (rawSignedData, asn1.ObjectIdentif
 func attachRawReceipt(t *testing.T, sigPEM, receipt []byte) []byte {
 	t.Helper()
 
-	sd, contentType := parseRawCMS(t, sigPEM)
+	cms := parseRawCMS(t, sigPEM)
 
 	attrs, err := asn1.MarshalWithParams([]rawAttribute{{
 		Type:   asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 3, 1},
@@ -949,15 +960,15 @@ func attachRawReceipt(t *testing.T, sigPEM, receipt []byte) []byte {
 	// SET OF → [1] IMPLICIT, the tag UnsignedAttrs carries in a
 	// SignerInfo.
 	attrs[0] = 0xA1
-	sd.SignerInfos[0].UnsignedAttrs = asn1.RawValue{FullBytes: attrs}
+	cms.signed.SignerInfos[0].UnsignedAttrs = asn1.RawValue{FullBytes: attrs}
 
-	sdDER, err := asn1.Marshal(sd)
+	sdDER, err := asn1.Marshal(cms.signed)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	ciDER, err := asn1.Marshal(rawContentInfo{
-		ContentType: contentType,
+		ContentType: cms.contentType,
 		Content:     asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: sdDER},
 	})
 	if err != nil {

@@ -12,18 +12,23 @@ import (
 	"github.com/monumental-archive/stele/internal/gitrepo"
 )
 
+// countedSession is a session, how many times it has fetched, and the
+// lines it has logged.
+type countedSession struct {
+	*Session
+
+	fetches int
+	logged  []string
+}
+
 // counting is a session over one world whose fetches are counted.
-//
-//nolint:gocritic // unnamedResult: the session, its fetch count, its log
-func counting(t *testing.T, w *world, want Want) (*Session, *int, *[]string) {
+func counting(t *testing.T, w *world, want Want) *countedSession {
 	t.Helper()
 
-	fetches := 0
-	logged := []string{}
-
-	s := &Session{
+	s := &countedSession{}
+	s.Session = &Session{
 		Remote: func(owner, repo string) string {
-			fetches++
+			s.fetches++
 
 			if owner != "acme" || repo != "widget" {
 				return "file://" + filepath.Join(t.TempDir(), "nothing-here")
@@ -32,11 +37,11 @@ func counting(t *testing.T, w *world, want Want) (*Session, *int, *[]string) {
 			return w.src.URL()
 		},
 		Want: want,
-		Log:  func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) },
+		Log:  func(format string, args ...any) { s.logged = append(s.logged, fmt.Sprintf(format, args...)) },
 	}
 	t.Cleanup(func() { _ = s.Close() }) //nolint:errcheck // the test's own scratch
 
-	return s, &fetches, &logged
+	return s
 }
 
 // TestSessionFetchesEachRepositoryOnce: a walk reads one repository
@@ -45,7 +50,7 @@ func TestSessionFetchesEachRepositoryOnce(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
-	s, fetches, _ := counting(t, &w, everything)
+	s := counting(t, &w, everything)
 
 	refs, err := s.TagRefs(t.Context(), "acme", "widget")
 	if err != nil || len(refs) != 3 {
@@ -75,8 +80,8 @@ func TestSessionFetchesEachRepositoryOnce(t *testing.T) {
 		t.Fatalf("IsAncestor = %v, %v", ok, err)
 	}
 
-	if *fetches != 1 {
-		t.Fatalf("fetched %d times, want once", *fetches)
+	if s.fetches != 1 {
+		t.Fatalf("fetched %d times, want once", s.fetches)
 	}
 
 	if s.IgnoredFilter("acme", "widget") || s.FilterIgnored() != 0 {
@@ -101,7 +106,7 @@ func TestSessionRemembersAFailedFetch(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
-	s, fetches, _ := counting(t, &w, everything)
+	s := counting(t, &w, everything)
 
 	ref := gitrepo.TagRef{Name: "v1.0.0", ObjectSHA: w.signedSHA, Annotated: true}
 
@@ -121,8 +126,8 @@ func TestSessionRemembersAFailedFetch(t *testing.T) {
 		}
 	}
 
-	if *fetches != 1 {
-		t.Fatalf("fetched %d times, want once", *fetches)
+	if s.fetches != 1 {
+		t.Fatalf("fetched %d times, want once", s.fetches)
 	}
 }
 
@@ -137,7 +142,7 @@ func TestSessionRefusals(t *testing.T) {
 		t.Fatalf("Repo without a remote = %v", err)
 	}
 
-	s, fetches, _ := counting(t, &w, everything)
+	s := counting(t, &w, everything)
 
 	// Read from the store it would be an empty ledger: a chain nobody
 	// founded, where the truth is that nobody fetched it.
@@ -153,7 +158,7 @@ func TestSessionRefusals(t *testing.T) {
 		t.Fatalf("Snapshot(other ref) = %v, %v, want %q", h, err, unfetched)
 	}
 
-	if *fetches != 0 {
+	if s.fetches != 0 {
 		t.Fatal("a refused read fetched anyway")
 	}
 
@@ -175,7 +180,7 @@ func TestSessionCountsAndSaysAnIgnoredFilter(t *testing.T) {
 	w := newWorld(t)
 	w.src.Git("config", "uploadpack.allowFilter", "false")
 
-	s, _, logged := counting(t, &w, everything)
+	s := counting(t, &w, everything)
 
 	if _, err := s.Repo(t.Context(), "acme", "widget"); err != nil {
 		t.Fatalf("Repo = %v", err)
@@ -188,9 +193,9 @@ func TestSessionCountsAndSaysAnIgnoredFilter(t *testing.T) {
 	const said = "gitfetch: acme/widget ignored the commits-only filter — the walk is still correct," +
 		" the download was larger"
 
-	if s.FilterIgnored() != 1 || len(*logged) != 2 ||
-		!strings.HasPrefix((*logged)[0], "gitfetch: acme/widget fetched in ") || (*logged)[1] != said {
-		t.Fatalf("FilterIgnored = %d, logged %q", s.FilterIgnored(), *logged)
+	if s.FilterIgnored() != 1 || len(s.logged) != 2 ||
+		!strings.HasPrefix(s.logged[0], "gitfetch: acme/widget fetched in ") || s.logged[1] != said {
+		t.Fatalf("FilterIgnored = %d, logged %q", s.FilterIgnored(), s.logged)
 	}
 }
 

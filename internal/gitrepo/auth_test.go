@@ -107,11 +107,15 @@ func standInGit(t *testing.T) func() []invocation {
 	}
 }
 
-// emitWorld is a remote holding a branch and a ledger, and the commit
-// a note is written on.
-//
-//nolint:gocritic // unnamedResult: the remote, then the commit
-func emitWorld(t *testing.T) (string, string) {
+// emitRemote is a remote holding a branch and a ledger: its URL, and
+// the commit a note is written on.
+type emitRemote struct {
+	url string
+	tip string
+}
+
+// emitWorld builds the remote an emit run clones and pushes to.
+func emitWorld(t *testing.T) emitRemote {
 	t.Helper()
 
 	fx := repo(t)
@@ -119,7 +123,7 @@ func emitWorld(t *testing.T) (string, string) {
 	gitCmd(t, fx.dir)("clone", "-q", "--bare", fx.dir, remote)
 	gitCmd(t, remote)("fetch", "-q", fx.dir, "+refs/notes/*:refs/notes/*")
 
-	return "file://" + remote, fx.tip
+	return emitRemote{url: "file://" + remote, tip: fx.tip}
 }
 
 // TestTheTokenReachesGitOnlyThroughItsEnvironment (stele#395): every
@@ -128,10 +132,10 @@ func emitWorld(t *testing.T) (string, string) {
 // credential as one environment pair and nowhere else: never an
 // argument. With no token, no credential configuration is set at all.
 func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
-	remote, tip := emitWorld(t)
+	remote := emitWorld(t)
 	recorded := standInGit(t)
 
-	r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "scratch"), remote, tokenUnderTest,
+	r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "scratch"), remote.url, tokenUnderTest,
 		"n", "e@example.com", "refs/heads/main", notesRef)
 	if err != nil {
 		t.Fatalf("Clone = %v", err)
@@ -143,19 +147,19 @@ func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
 		t.Fatalf("Ledger = %v", err)
 	}
 
-	if err := l.FetchNotes(t.Context(), remote, tokenUnderTest); err != nil {
+	if err := l.FetchNotes(t.Context(), remote.url, tokenUnderTest); err != nil {
 		t.Fatalf("FetchNotes = %v", err)
 	}
 
-	if err := l.DryRunPushNotes(t.Context(), remote, tokenUnderTest, tip); err != nil {
+	if err := l.DryRunPushNotes(t.Context(), remote.url, tokenUnderTest, remote.tip); err != nil {
 		t.Fatalf("DryRunPushNotes = %v", err)
 	}
 
-	if err := l.AddNote(t.Context(), tip, []byte("a note to push")); err != nil {
+	if err := l.AddNote(t.Context(), remote.tip, []byte("a note to push")); err != nil {
 		t.Fatalf("AddNote = %v", err)
 	}
 
-	if err := l.PushNotes(t.Context(), remote, tokenUnderTest); err != nil {
+	if err := l.PushNotes(t.Context(), remote.url, tokenUnderTest); err != nil {
 		t.Fatalf("PushNotes = %v", err)
 	}
 
@@ -197,10 +201,10 @@ func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
 // TestAnAnonymousCallSetsNoCredentialConfig: an empty token — a
 // file:// remote, a test — leaves the command exactly as it was.
 func TestAnAnonymousCallSetsNoCredentialConfig(t *testing.T) {
-	remote, tip := emitWorld(t)
+	remote := emitWorld(t)
 	recorded := standInGit(t)
 
-	r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "scratch"), remote, "",
+	r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "scratch"), remote.url, "",
 		"n", "e@example.com", "refs/heads/main", notesRef)
 	if err != nil {
 		t.Fatalf("Clone = %v", err)
@@ -211,15 +215,15 @@ func TestAnAnonymousCallSetsNoCredentialConfig(t *testing.T) {
 		t.Fatalf("Ledger = %v", err)
 	}
 
-	if err := l.FetchNotes(t.Context(), remote, ""); err != nil {
+	if err := l.FetchNotes(t.Context(), remote.url, ""); err != nil {
 		t.Fatalf("FetchNotes = %v", err)
 	}
 
-	if err := l.DryRunPushNotes(t.Context(), remote, "", tip); err != nil {
+	if err := l.DryRunPushNotes(t.Context(), remote.url, "", remote.tip); err != nil {
 		t.Fatalf("DryRunPushNotes = %v", err)
 	}
 
-	if err := l.PushNotes(t.Context(), remote, ""); err != nil {
+	if err := l.PushNotes(t.Context(), remote.url, ""); err != nil {
 		t.Fatalf("PushNotes = %v", err)
 	}
 
