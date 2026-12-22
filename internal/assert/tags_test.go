@@ -448,17 +448,20 @@ func TestTagsUnraisedRepositoryStaysBelow(t *testing.T) {
 func runTags(t *testing.T, f *fakeTags, tv assert.TagVerifier) *report.Report {
 	t.Helper()
 
-	rep, _ := runTagsLogged(t, f, tv)
+	return runTagsLogged(t, f, tv).rep
+}
 
-	return rep
+// tagsRun is one tags walk: the sealed report, and the lines the run
+// printed.
+type tagsRun struct {
+	rep   *report.Report
+	lines []string
 }
 
 // runTagsLogged runs the walk and keeps what it said. The lines are
 // evidence: stele#208's defect was invisible precisely because the
 // run's own output named neither the bound nor the tags it dropped.
-//
-//nolint:gocritic // unnamedResult: the sealed report, then the lines the run printed
-func runTagsLogged(t *testing.T, f *fakeTags, tv assert.TagVerifier) (*report.Report, []string) {
+func runTagsLogged(t *testing.T, f *fakeTags, tv assert.TagVerifier) tagsRun {
 	t.Helper()
 
 	var lines []string
@@ -469,7 +472,7 @@ func runTagsLogged(t *testing.T, f *fakeTags, tv assert.TagVerifier) (*report.Re
 		t.Fatalf("Tags: %v", err)
 	}
 
-	return rep, lines
+	return tagsRun{rep: rep, lines: lines}
 }
 
 // TestTagsReconciliation is stele#208's subject: the run states the
@@ -480,13 +483,13 @@ func runTagsLogged(t *testing.T, f *fakeTags, tv assert.TagVerifier) (*report.Re
 func TestTagsReconciliation(t *testing.T) {
 	t.Parallel()
 
-	rep, lines := runTagsLogged(t, mixedTags(), &fakeTagVerifier{})
+	run := runTagsLogged(t, mixedTags(), &fakeTagVerifier{})
 
-	if rep.Verdict() != report.VerdictPass {
-		t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
+	if run.rep.Verdict() != report.VerdictPass {
+		t.Fatalf("verdict = %s, findings: %+v", run.rep.Verdict(), run.rep.Findings())
 	}
 
-	facts := tagFacts(t, rep)
+	facts := tagFacts(t, run.rep)
 	for name, want := range map[string]string{
 		"tagsListed:widget":      "3",
 		"tagsExcluded:widget":    "1",
@@ -503,15 +506,15 @@ func TestTagsReconciliation(t *testing.T) {
 		"widget@v1.2.0: tag:link unjudgeable — the ledger's founded genesis " + genesisRev,
 		"3 tag(s) listed, 1 excluded before a declared epoch, 2 in population: 1 judged, 1 unjudgeable",
 	} {
-		if !slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, want) }) {
-			t.Errorf("no line carries %q — the run said:\n%s", want, strings.Join(lines, "\n"))
+		if !slices.ContainsFunc(run.lines, func(l string) bool { return strings.Contains(l, want) }) {
+			t.Errorf("no line carries %q — the run said:\n%s", want, strings.Join(run.lines, "\n"))
 		}
 	}
 
 	// The other half of the law: an exclusion produces NOTHING. Not a
 	// finding, not a count, and not a line — the excluded tag is absent
 	// from the run's output entirely.
-	for _, line := range lines {
+	for _, line := range run.lines {
 		if strings.Contains(line, "v1.0.0") {
 			t.Errorf("the excluded tag reached the output: %q", line)
 		}

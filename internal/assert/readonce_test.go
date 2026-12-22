@@ -239,7 +239,7 @@ func TestWorkflowContractReadsTheStubOnce(t *testing.T) {
 
 	pol, deep := loadTestPolicy(t), &fakeDeep{}
 
-	rep, _ := runDeepDemandSource(t, f, deep, pol, assert.WorkflowSource{Policy: pol.Evidence})
+	rep := runDeepDemandSource(t, f, deep, pol, assert.WorkflowSource{Policy: pol.Evidence}).rep
 	if rep.Verdict() != report.VerdictPass || len(deep.releasePins) != 1 {
 		t.Fatalf("verdict = %s, %d releases re-verified, want the one, findings: %+v",
 			rep.Verdict(), len(deep.releasePins), rep.Findings())

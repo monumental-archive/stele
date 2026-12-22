@@ -37,7 +37,8 @@ func TestTagsGenesisIsTheOldestReachableLink(t *testing.T) {
 	f.meta[unreachableRev] = &gitrepo.CommitMeta{CommitEpoch: 50}
 	f.unheld = map[string]bool{unreachableRev: true}
 
-	rep, lines := runTagsLogged(t, f, &fakeTagVerifier{})
+	run := runTagsLogged(t, f, &fakeTagVerifier{})
+	rep, lines := run.rep, run.lines
 	doc := encodeReport(t, rep)
 
 	if len(doc.Excused) != 1 {
@@ -68,7 +69,8 @@ func TestTagsEveryLinkUnreachableFoundsNoChain(t *testing.T) {
 	f := preGenesisTags()
 	f.unheld = map[string]bool{genesisRev: true, linkedRev: true}
 
-	rep, lines := runTagsLogged(t, f, &fakeTagVerifier{})
+	run := runTagsLogged(t, f, &fakeTagVerifier{})
+	rep, lines := run.rep, run.lines
 	doc := encodeReport(t, rep)
 
 	if len(doc.Excused) != 1 {
