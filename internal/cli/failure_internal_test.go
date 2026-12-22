@@ -387,13 +387,18 @@ func TestACommandOfTheOldForm(t *testing.T) {
 }
 
 // flagCommands is every command that parses flags, of the verbs handed
-// an env: the verb and the name under it.
+// an env: the verb and the name under it, or the verb alone where it
+// takes flags itself.
 func flagCommands() [][]string {
 	var out [][]string
 
-	for _, verb := range []*command{verifyCommand(), deriveCommand(), assertCommand()} {
+	for _, verb := range []*command{verifyCommand(), deriveCommand(), assertCommand(), levelCommand()} {
 		for _, name := range verb.names() {
 			out = append(out, []string{verb.name, name})
+		}
+
+		if verb.flags != nil {
+			out = append(out, []string{verb.name})
 		}
 	}
 
@@ -489,8 +494,6 @@ func TestAnAssertThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 // TestFailedOutputWriteSaysWhy: a document that could not be placed is
 // an output failure naming the flag and the path it was given.
 func TestFailedOutputWriteSaysWhy(t *testing.T) {
-	swapLevelSeams(t, &levelForge{}, nil)
-
 	policy, plan := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
 	pub := newPubFixture(t)
 	path := filepath.Join(t.TempDir(), "no-such-dir", "document.json")
@@ -513,7 +516,7 @@ func TestFailedOutputWriteSaysWhy(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := levelEnv(t, &levelForge{}, nil)
 			liveStores().serve(e)
 
 			args := append(slices.Clone(tt.args), tt.flag, path)

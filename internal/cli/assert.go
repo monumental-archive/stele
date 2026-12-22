@@ -27,8 +27,6 @@ import (
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/govulncheck"
 	"github.com/monumental-archive/stele/internal/jsonx"
-	"github.com/monumental-archive/stele/internal/oci"
-	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/report"
@@ -63,19 +61,11 @@ const (
 	targetSignerCertificates = "signer-certificates"
 )
 
-// env's constructors for the commands that are not handed an env yet
-// (stele#592), swapped only by tests.
+// newForge is env.newForge for the emit commands, which are not handed an
+// env yet (stele#592). Swapped only by tests.
 //
-//nolint:gochecknoglobals // test seams, written only by test setup
-var (
-	newOCIReader = func() oci.Reader { return oci.Client{} }
-
-	newScanner = func() osv.Scanner { return osv.Runner{} }
-
-	newForge = func() gh.Forge { return gh.New(forgeToken()) }
-
-	newGitSession = openGitSession
-)
+//nolint:gochecknoglobals // test seam, written only by test setup
+var newForge = func() gh.Forge { return gh.New(forgeToken()) }
 
 // openGitSession builds the session a walk reads git objects through
 // (stele#384): every repository fetched once, from the same forge
@@ -938,14 +928,6 @@ func assertImageFacts(ctx context.Context, e *env, args []string) error {
 	rep, err := assert.ImageFacts(ctx, image, digest, []byte(facts), e.newOCIReader(), j, run.out.logf)
 
 	return run.finish(ctx, rep, err, report.PopulationFromEvidence(0, "registry read incomplete"))
-}
-
-// emitReport is env.emitReport for a command of the old form: it writes
-// the failure itself and returns the exit code.
-func emitReport(rep *report.Report, jsonOut bool, stdout, stderr io.Writer) int {
-	e := &env{stdout: stdout, stderr: stderr}
-
-	return conclude(context.TODO(), stderr, e.emitReport(context.TODO(), rep, jsonOut))
 }
 
 // emitJudgedSet places the collapsed entry set the judgment judged,

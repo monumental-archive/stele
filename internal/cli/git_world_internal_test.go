@@ -36,17 +36,6 @@ func gitRemotes(
 	}
 }
 
-// swapGitRemotes is env.fetches for the commands that are not handed an
-// env yet (stele#592).
-func swapGitRemotes(t *testing.T, repos map[string]*gittest.Repo) {
-	t.Helper()
-
-	orig := newGitSession
-	newGitSession = gitRemotes(t, repos)
-
-	t.Cleanup(func() { newGitSession = orig })
-}
-
 // TestTheSnapshotFlagsAreGoneFromTheGitWalks (stele#384): the tag and
 // chain audits read git objects through one fetch, and a forge
 // snapshot has none of them to replay — so the flags are refused by

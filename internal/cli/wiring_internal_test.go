@@ -23,7 +23,6 @@ import (
 	"github.com/monumental-archive/stele/internal/ctlog"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/ghstore"
-	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/oci"
 	"github.com/monumental-archive/stele/internal/osv"
@@ -360,14 +359,6 @@ func TestNewForge(t *testing.T) {
 func TestDefaultSeamsAreTheLiveImplementations(t *testing.T) {
 	t.Parallel()
 
-	if _, ok := newOCIReader().(oci.Client); !ok {
-		t.Errorf("newOCIReader = %T, want the live registry client", newOCIReader())
-	}
-
-	if _, ok := newScanner().(osv.Runner); !ok {
-		t.Errorf("newScanner = %T, want the osv-scanner runner", newScanner())
-	}
-
 	e := newEnv(io.Discard, io.Discard)
 
 	if _, ok := e.newOCIReader().(oci.Client); !ok {
@@ -384,10 +375,6 @@ func TestDefaultSeamsAreTheLiveImplementations(t *testing.T) {
 
 	if _, ok := e.newLogClock().(ctlog.WallClock); !ok {
 		t.Errorf("env.newLogClock = %T, want the wall clock", e.newLogClock())
-	}
-
-	if got := e.newGitSession(gitfetch.Want{}, nil).Remote("acme", "widget"); got != "https://github.com/acme/widget.git" {
-		t.Errorf("env.newGitSession fetches from %s, want the forge server", got)
 	}
 }
 

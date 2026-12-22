@@ -19,8 +19,8 @@ import (
 )
 
 // newTestEnv is an environment that reaches no network: the trusted
-// root and the git fetches are the ones TestMain fences. A test sets
-// the fields its command is to be handed.
+// root is the one TestMain fences, and no git fetch finds a remote. A
+// test sets the fields its command is to be handed.
 //
 // Where a constructor is still a package variable too, the environment
 // takes what the variable holds now, so a fixture shared with a command
@@ -35,19 +35,30 @@ func newTestEnv(t *testing.T) *env {
 	e.newBundleVerifier = newBundleVerifier
 	e.newStore = newStore
 	e.newForge = newForge
-	e.newGitSession = newGitSession
-	e.newOCIReader = newOCIReader
-	e.newScanner = newScanner
+	e.newGitSession = noRemotes
 	e.openSourceGit = func(_ context.Context, dir, notesRef string) (sourceGit, error) {
 		return openSourceGit(dir, notesRef)
 	}
 	e.newPinTags = func(log func(string, ...any)) (assert.TagResolver, func() error) {
-		s := newGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
+		s := noRemotes(gitfetch.Want{Tags: true, Shallow: true}, log)
 
 		return &checkedTags{s: s}, s.Close
 	}
 
 	return e
+}
+
+// noRemotes is a git session whose every remote is a path that is not
+// there, so a test that fetches must build its repositories and say so
+// (gitRemotes).
+func noRemotes(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
+	return &gitfetch.Session{
+		Remote: func(owner, repo string) string {
+			return "file:///the-gate-does-not-reach-the-network/" + owner + "/" + repo
+		},
+		Want: want,
+		Log:  log,
+	}
 }
 
 // scriptedEnv is newTestEnv with the cryptographic verifier and the

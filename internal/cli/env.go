@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/cargo"
@@ -24,6 +25,7 @@ import (
 	"github.com/monumental-archive/stele/internal/npm"
 	"github.com/monumental-archive/stele/internal/oci"
 	"github.com/monumental-archive/stele/internal/osv"
+	"github.com/monumental-archive/stele/internal/pkgtime"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/published"
 	"github.com/monumental-archive/stele/internal/report"
@@ -52,14 +54,18 @@ type env struct {
 	// newAttestor builds the store attestor a first-party base is
 	// proved through.
 	newAttestor func(forge gh.Forge, bv verify.BundleVerifier, issuer string) assert.Attestor
+	// newOCIReader builds the registry read of a published image.
+	newOCIReader func() oci.Reader
+	// clock is the instant a measurement is stamped with.
+	clock func() time.Time
+	// newPkgTime builds the resolver of a dependency's publication time.
+	newPkgTime func() pkgtime.Resolver
 	// newPinTags builds the tag resolver the signing pins resolve
 	// through; the func it returns removes what the resolver fetched.
 	newPinTags func(log func(string, ...any)) (assert.TagResolver, func() error)
 	// newStatementReader builds the registry read of an index's
 	// per-platform provenance.
 	newStatementReader func() oci.StatementReader
-	// newOCIReader builds the registry client.
-	newOCIReader func() oci.Reader
 	// newTagVerifier builds the verifier of release-tag signatures.
 	newTagVerifier func(rootJSON []byte, sanPattern, issuer string) (assert.TagVerifier, error)
 	// newDeepVerifier builds the evidence walk's full-depth options.
@@ -126,13 +132,15 @@ func newEnv(stdout, stderr io.Writer) *env {
 		newAttestor: func(forge gh.Forge, bv verify.BundleVerifier, issuer string) assert.Attestor {
 			return storeAttestor{forge: forge, bv: bv, issuer: issuer}
 		},
+		newOCIReader: func() oci.Reader { return oci.Client{} },
+		clock:        time.Now,
+		newPkgTime:   func() pkgtime.Resolver { return pkgtime.New() },
 		newPinTags: func(log func(string, ...any)) (assert.TagResolver, func() error) {
 			s := openGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
 
 			return &checkedTags{s: s}, s.Close
 		},
 		newStatementReader: func() oci.StatementReader { return oci.Client{} },
-		newOCIReader:       func() oci.Reader { return oci.Client{} },
 		newTagVerifier: func(rootJSON []byte, sanPattern, issuer string) (assert.TagVerifier, error) {
 			return loadTagTrust(rootJSON, sanPattern, issuer)
 		},

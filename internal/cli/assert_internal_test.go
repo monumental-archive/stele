@@ -23,7 +23,6 @@ import (
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
-	"github.com/monumental-archive/stele/internal/oci"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/workflow"
@@ -61,15 +60,6 @@ func (s scriptedOCI) Index(_ context.Context, _, _ string) ([]byte, error) {
 
 func (s scriptedOCI) ConfigLabels(_ context.Context, _, _ string) (map[string]string, error) {
 	return s.labels, nil
-}
-
-func swapOCI(t *testing.T, r oci.Reader) {
-	t.Helper()
-
-	orig := newOCIReader
-	newOCIReader = func() oci.Reader { return r }
-
-	t.Cleanup(func() { newOCIReader = orig })
 }
 
 func cleanOCI() scriptedOCI {

@@ -12,7 +12,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io/fs"
 	"maps"
@@ -85,12 +84,12 @@ type buildRun struct {
 
 // buildReport gathers the build track over the given surfaces and
 // renders the judged report.
-func buildReport(t *testing.T, la *levelArgs, forge gh.Forge) buildRun {
+func buildReport(t *testing.T, e *env, la *levelArgs, forge gh.Forge) buildRun {
 	t.Helper()
 
 	var log bytes.Buffer
 
-	ev := la.gather(forge, &latch{w: &log})
+	ev := la.gather(t.Context(), e, forge, &latch{w: &log})
 
 	var doc bytes.Buffer
 	if err := level.Assess(level.TrackBuild, ev).Report().Encode(&doc); err != nil {
@@ -282,13 +281,10 @@ func TestBuildOverAStream(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			forge := &storeForgeStream{bundles: tt.bundles, attErr: tt.attErr}
-			swapStreamSeams(t, forge, tt.reader, proven)
+			e := streamEnv(t, forge, tt.reader, proven)
 
 			if tt.noTrust {
-				orig := resolveTrustedRoot
-				resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return nil, errors.New("no root") }
-
-				t.Cleanup(func() { resolveTrustedRoot = orig })
+				e.withoutTrust()
 			}
 
 			surface := dbSurface()
@@ -301,7 +297,7 @@ func TestBuildOverAStream(t *testing.T) {
 				repo: "monumental-archive/monumental-archive-db", surfaces: []population.Surface{surface},
 			}
 
-			checkBuildRun(t, buildReport(t, la, forge), tt.subjects, tt.want, tt.blind)
+			checkBuildRun(t, buildReport(t, e, la, forge), tt.subjects, tt.want, tt.blind)
 		})
 	}
 }
@@ -323,7 +319,7 @@ func TestBuildNeverAnswersOneSurfaceWithAnother(t *testing.T) {
 		"widget":        []byte("\x7fELF binary bytes"),
 	}
 
-	swapStreamSeams(t, forge, scriptedOCI{resolveErr: errors.New("registry refused")}, map[string]*trust.Verified{
+	e := streamEnv(t, forge, scriptedOCI{resolveErr: errors.New("registry refused")}, map[string]*trust.Verified{
 		"release provenance": {SAN: dbSAN, Payload: []byte(provenanceFor(t, "sha256:"+artifact))},
 	})
 
@@ -334,7 +330,7 @@ func TestBuildNeverAnswersOneSurfaceWithAnother(t *testing.T) {
 		surfaces: []population.Surface{{Kind: &release}, dbSurface()},
 	}
 
-	run := buildReport(t, la, forge)
+	run := buildReport(t, e, la, forge)
 	doc := run.doc
 
 	if len(run.ev.Subjects) != 1 || !run.ev.Subjects[0].Verified {
@@ -383,18 +379,15 @@ func TestBuildReleaseSurfaceReportsItsAbsence(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			swapStreamSeams(t, tt.forge, scriptedOCI{}, nil)
+			e := streamEnv(t, tt.forge, scriptedOCI{}, nil)
 
 			if tt.noTrust {
-				orig := resolveTrustedRoot
-				resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return nil, errors.New("no root") }
-
-				t.Cleanup(func() { resolveTrustedRoot = orig })
+				e.withoutTrust()
 			}
 
 			la := &levelArgs{track: trackBuild, owner: "acme", name: "widget", repo: "acme/widget"}
 
-			doc := buildReport(t, la, tt.forge).doc
+			doc := buildReport(t, e, la, tt.forge).doc
 
 			for _, id := range buildDetectors() {
 				want := `"` + id + `","value":"UNDETERMINED: 1 of the 1 surface(s)`
