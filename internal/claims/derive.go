@@ -58,7 +58,7 @@ type Reader interface {
 // Ref names that tree, so the evidence says which reviewed code
 // defined the control.
 type TreeReader interface {
-	File(path string) (content []byte, ok bool, err error)
+	File(path string) (content []byte, found bool, err error)
 	Ref() string
 }
 
