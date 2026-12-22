@@ -307,12 +307,13 @@ func linkLedger(link *chain.Note, rev string) (*chain.Pointer, bool, error) {
 }
 
 // requirePredecessor proves the link was signed against the ledger as
-// it stands NOW, with the links before it in this run laid over it: the revision carries no link yet, and the nearest
-// linked first-parent ancestor — the tip of that revision's chain —
-// is the predecessor the link names, by revision and by the hash of
-// its stored note. A genesis link requires there be no link at all on
-// its history. Anything else means the ledger moved after the signing
-// half read it, and only a fresh signing run can answer that.
+// it stands NOW, with the links before it in this run laid over it:
+// the revision carries no link yet, and the nearest linked
+// first-parent ancestor — the tip of that revision's chain — is the
+// predecessor the link names, by revision and by the hash of its
+// stored note. A genesis link requires there be no link at all on its
+// history. Anything else means the ledger moved after the signing half
+// read it, and only a fresh signing run can answer that.
 func requirePredecessor(g verify.History, rev string, ptr *chain.Pointer, genesis bool) error {
 	own, err := g.Note(rev)
 	if err != nil {

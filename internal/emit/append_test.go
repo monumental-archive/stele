@@ -252,10 +252,10 @@ func TestAppendOverScaffolding(t *testing.T) {
 	}
 }
 
-// TestAppendRefusals: every guard branch, each asserting its message
-// that nothing was pushed, and that no note was written before every
-// link had passed — the remote ledger is exactly the one
-// the founding left.
+// TestAppendRefusals: every guard branch, each asserting three things:
+// its message; that nothing was pushed, so the remote ledger is exactly
+// the one the founding left; and that no note was written before every
+// link had passed, except in the rows marked writes.
 func TestAppendRefusals(t *testing.T) {
 	t.Parallel()
 
