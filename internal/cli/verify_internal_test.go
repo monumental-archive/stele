@@ -7,6 +7,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -16,7 +17,6 @@ import (
 
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
-	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -110,7 +110,7 @@ type scriptedStore struct {
 	err error
 }
 
-func (s scriptedStore) Bundles(string, string) ([]verify.StoredBundle, error) {
+func (s scriptedStore) Bundles(context.Context, string, string) ([]verify.StoredBundle, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -118,21 +118,17 @@ func (s scriptedStore) Bundles(string, string) ([]verify.StoredBundle, error) {
 	return []verify.StoredBundle{{URI: "https://store.example/a", Bundle: []byte(`{}`)}}, nil
 }
 
-// swap installs scripted seams for one test and restores them after.
+// swap installs scripted seams for one test and restores them after,
+// for the commands that are not handed an env yet.
 func swap(t *testing.T, bv verify.BundleVerifier, store verify.Store) {
 	t.Helper()
 
-	origBV, origStore, origHist := newBundleVerifier, newStore, openHistory
+	origBV, origStore := newBundleVerifier, newStore
 
 	newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return bv, nil }
 	newStore = func(bool) verify.Store { return store }
-	openHistory = func(string, string, string) (*chain.History, error) {
-		return nil, errors.New("no history in this test")
-	}
 
-	t.Cleanup(func() {
-		newBundleVerifier, newStore, openHistory = origBV, origStore, origHist
-	})
+	t.Cleanup(func() { newBundleVerifier, newStore = origBV, origStore })
 }
 
 // paths is one run's file inputs.
@@ -166,13 +162,13 @@ func files(t *testing.T) paths {
 }
 
 func TestVerifyVSAPasses(t *testing.T) {
-	swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "vsa",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
@@ -189,13 +185,13 @@ func TestVerifyVSAPasses(t *testing.T) {
 }
 
 func TestVerifyRefusalExitsOne(t *testing.T) {
-	swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{err: errors.New("store torn")})
+	e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{err: errors.New("store torn")})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "release",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects, "--sboms", px.subjects,
@@ -212,13 +208,13 @@ func TestVerifyRefusalExitsOne(t *testing.T) {
 }
 
 func TestVerifyChainHistoryFailure(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "chain",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--git-dir", t.TempDir(),
@@ -230,7 +226,7 @@ func TestVerifyChainHistoryFailure(t *testing.T) {
 }
 
 func TestVerifyUsageRefusals(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 	px := files(t)
 
@@ -294,7 +290,7 @@ func TestVerifyUsageRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(tt.args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, e, tt.args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d (stderr: %s)", code, exitUsage, stderr.String())
 			}
 
@@ -306,7 +302,7 @@ func TestVerifyUsageRefusals(t *testing.T) {
 }
 
 func TestVerifyManifestRefusals(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 	px := files(t)
 	bad := filepath.Join(t.TempDir(), "bad.sha256")
@@ -317,7 +313,7 @@ func TestVerifyManifestRefusals(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "vsa",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", bad,
@@ -330,7 +326,7 @@ func TestVerifyManifestRefusals(t *testing.T) {
 }
 
 func TestVerifyOutputFailures(t *testing.T) {
-	swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+	passing := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
 
 	px := files(t)
 
@@ -344,27 +340,27 @@ func TestVerifyOutputFailures(t *testing.T) {
 	t.Run("dead stdout during a passing run", func(t *testing.T) {
 		var stderr bytes.Buffer
 
-		if code := Run(args, failWriterI{}, &stderr); code != exitIO {
+		if code := runIn(t, passing, args, failWriterI{}, &stderr); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})
 
 	t.Run("dead stderr during a refusal", func(t *testing.T) {
-		swap(t, scriptedBV{}, scriptedStore{err: errors.New("store torn")})
+		e := scriptedEnv(t, scriptedBV{}, scriptedStore{err: errors.New("store torn")})
 
 		var stdout bytes.Buffer
 
-		if code := Run(args, &stdout, failWriterI{}); code != exitIO {
+		if code := runIn(t, e, args, &stdout, failWriterI{}); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})
 
 	t.Run("dead stderr on a usage error", func(t *testing.T) {
-		if code := Run([]string{"verify"}, failWriterI{}, failWriterI{}); code != exitIO {
+		if code := runIn(t, passing, []string{"verify"}, failWriterI{}, failWriterI{}); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 
-		if code := Run([]string{"verify", "conjure"}, failWriterI{}, failWriterI{}); code != exitIO {
+		if code := runIn(t, passing, []string{"verify", "conjure"}, failWriterI{}, failWriterI{}); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})
@@ -413,13 +409,13 @@ func decodeReport(t *testing.T, stdout *bytes.Buffer) *jsonReportDoc {
 // stdout carries exactly one PASS document with the population and the
 // levels fact, and the progress lines moved to stderr.
 func TestVerifyVSAJSONPasses(t *testing.T) {
-	swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "vsa", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
@@ -454,13 +450,13 @@ func TestVerifyVSAJSONPasses(t *testing.T) {
 // code stays 1, and stdout still carries one document — a FAIL whose
 // finding is the engine's message, over the declared population.
 func TestVerifyJSONRefusal(t *testing.T) {
-	swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{err: errors.New("store torn")})
+	e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{err: errors.New("store torn")})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "vsa", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
@@ -486,13 +482,13 @@ func TestVerifyJSONRefusal(t *testing.T) {
 // TestVerifyJSONDeadStdout pins the stream contract under --json: a
 // report that cannot be written is exit 3, never a silent success.
 func TestVerifyJSONDeadStdout(t *testing.T) {
-	swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
 
 	px := files(t)
 
 	var stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "vsa", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,

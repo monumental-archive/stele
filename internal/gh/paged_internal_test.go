@@ -43,7 +43,7 @@ func TestPagedRefusesAPathCarryingItsOwnQuery(t *testing.T) {
 
 			c := &Client{Base: "http://127.0.0.1:1"}
 
-			_, err := c.paged(tt.path)
+			_, err := c.paged(t.Context(), tt.path)
 			if err == nil {
 				t.Fatal("paged = nil error, want the contract refusal")
 			}
@@ -65,7 +65,7 @@ func TestPagedRefusesBeforeRequesting(t *testing.T) {
 	// connection failure instead of the contract message.
 	c := &Client{Base: "http://127.0.0.1:1"}
 
-	_, err := c.paged("/repos/acme/widget/rulesets?includes_parents=true")
+	_, err := c.paged(t.Context(), "/repos/acme/widget/rulesets?includes_parents=true")
 	if err == nil || !strings.Contains(err.Error(), "carries its own query") {
 		t.Fatalf("paged = %v, want the contract refusal rather than a transport error", err)
 	}
@@ -91,7 +91,7 @@ func TestPagedBuildsOneQueryStringWithFilters(t *testing.T) {
 
 	c := &Client{Base: srv.URL, HTTP: srv.Client()}
 
-	if _, err := c.paged("/repos/acme/widget/rulesets", "includes_parents=true"); err != nil {
+	if _, err := c.paged(t.Context(), "/repos/acme/widget/rulesets", "includes_parents=true"); err != nil {
 		t.Fatalf("paged = %v", err)
 	}
 
@@ -135,7 +135,7 @@ func TestPagedJoinsEveryFilter(t *testing.T) {
 
 	c := &Client{Base: srv.URL, HTTP: srv.Client()}
 
-	if _, err := c.paged("/x", "a=1", "b=2"); err != nil {
+	if _, err := c.paged(t.Context(), "/x", "a=1", "b=2"); err != nil {
 		t.Fatalf("paged = %v", err)
 	}
 
@@ -299,7 +299,7 @@ func TestPagedFollowsTheLinkHeader(t *testing.T) {
 
 			c := &Client{Base: fake.srv.URL, HTTP: fake.srv.Client()}
 
-			pages, err := c.paged("/x")
+			pages, err := c.paged(t.Context(), "/x")
 
 			if len(tt.wantErr) == 0 && err != nil {
 				t.Fatalf("paged = %v, want a completed walk", err)
@@ -349,7 +349,7 @@ func TestPagedUsesTheNextURLVerbatim(t *testing.T) {
 
 	c := &Client{Base: srv.URL, HTTP: srv.Client()}
 
-	if _, err := c.paged("/x", "includes_parents=true"); err != nil {
+	if _, err := c.paged(t.Context(), "/x", "includes_parents=true"); err != nil {
 		t.Fatalf("paged = %v", err)
 	}
 

@@ -90,7 +90,7 @@ reports a blind run as a clean one.
 | `1` | refused — a judgment that found divergence (FAIL), or a derivation that will not stand |
 | `2` | usage error — the invocation was wrong |
 | `3` | output-stream failure — the work was done and could not be reported, which is never a success |
-| `4` | CANNOT_JUDGE — the run could not see enough to judge |
+| `4` | CANNOT_JUDGE — the run could not see enough to judge, or was interrupted before it could |
 
 ## Machine-readable stdout
 

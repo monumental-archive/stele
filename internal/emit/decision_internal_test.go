@@ -4,14 +4,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/placeholder/placeholdertest"
 	"github.com/monumental-archive/stele/internal/policy"
 )
 
 // decisionPolicy is a policy declaring only the decision gate —
 // built, not loaded, so no schema number is restated here.
-func decisionPolicy() *policy.Policy {
+func decisionPolicy(t *testing.T) *policy.Policy {
+	t.Helper()
+
 	pt := "https://acme.example/attestations/release-decision/v1"
-	sw := "acme/canon/.github/workflows/publish.yml"
+	sw := placeholdertest.Repository(t, "acme/canon/.github/workflows/publish.yml")
 	open := "OPEN"
 
 	return &policy.Policy{Trust: &policy.Trust{Decision: &policy.DecisionTrust{
@@ -27,7 +30,7 @@ func decisionPolicy() *policy.Policy {
 func TestReadBackRefuses(t *testing.T) {
 	t.Parallel()
 
-	p := decisionPolicy()
+	p := decisionPolicy(t)
 
 	line := strings.Repeat("a", 64) + "  w.spdx.json"
 

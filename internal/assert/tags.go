@@ -37,6 +37,7 @@
 package assert
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -64,7 +65,7 @@ type TagVerifier interface {
 	// and the tags before that point are not defective. A run-wide
 	// floor could only be the lowest any tag can meet, which is a
 	// floor nothing rises above.
-	Verify(payload, signature []byte, floor string) (TagProof, error)
+	Verify(ctx context.Context, payload, signature []byte, floor string) (TagProof, error)
 }
 
 // TagProof is one verified tag signature's verdict: who signed, the
@@ -104,7 +105,7 @@ type linkNote struct {
 // runFacts are the caller's facts about the run itself — the trust
 // material it held, which the walk cannot know.
 func Tags(
-	pol *Policy, pop *population.Set, git GitReader, tv TagVerifier, j *report.Journal, log Logf,
+	ctx context.Context, pol *Policy, pop *population.Set, git GitReader, tv TagVerifier, j *report.Journal, log Logf,
 	runFacts ...report.Fact,
 ) (*report.Report, error) {
 	tp := pol.Tags
@@ -123,7 +124,7 @@ func Tags(
 	}
 
 	for _, repo := range repos {
-		if err := w.repo(repo); err != nil {
+		if err := w.repo(ctx, repo); err != nil {
 			return nil, err
 		}
 	}
@@ -251,8 +252,8 @@ func (w *tagsWalk) reconciliation() []report.Fact {
 	return facts
 }
 
-func (w *tagsWalk) repo(repo string) error {
-	refs, err := w.git.TagRefs(w.org, repo)
+func (w *tagsWalk) repo(ctx context.Context, repo string) error {
+	refs, err := w.git.TagRefs(ctx, w.org, repo)
 	if err != nil {
 		return fmt.Errorf("assert: tags of %s/%s: %w", w.org, repo, err)
 	}
@@ -278,7 +279,7 @@ func (w *tagsWalk) repo(repo string) error {
 		return nil
 	}
 
-	count, err := w.split(repo, epoch, listed)
+	count, err := w.split(ctx, repo, epoch, listed)
 	if err != nil {
 		return err
 	}
@@ -295,7 +296,7 @@ func (w *tagsWalk) repo(repo string) error {
 // judges the population half. The ledger is read only when there is a
 // member to judge — a repository whose whole listing predates its
 // epoch owes nothing and is asked nothing.
-func (w *tagsWalk) split(repo, epoch string, listed []gitrepo.TagRef) (tagCount, error) {
+func (w *tagsWalk) split(ctx context.Context, repo, epoch string, listed []gitrepo.TagRef) (tagCount, error) {
 	count := tagCount{repo: repo, epoch: epoch, listed: len(listed)}
 
 	admitted := make([]gitrepo.TagRef, 0, len(listed))
@@ -314,13 +315,13 @@ func (w *tagsWalk) split(repo, epoch string, listed []gitrepo.TagRef) (tagCount,
 		return count, nil
 	}
 
-	horizon, err := w.horizon(repo)
+	horizon, err := w.horizon(ctx, repo)
 	if err != nil {
 		return count, err
 	}
 
 	for _, ref := range admitted {
-		judged, terr := w.tag(repo, ref, epoch, horizon)
+		judged, terr := w.tag(ctx, repo, ref, epoch, horizon)
 		if terr != nil {
 			return count, terr
 		}
@@ -370,8 +371,10 @@ func (h chainHorizon) unwitnessed(target string) string {
 
 // horizon derives the linked-revision set and the chain genesis — every
 // link of the oldest commit time whose first parent carries no link.
-func (w *tagsWalk) horizon(repo string) (chainHorizon, error) {
-	notes, err := w.git.ChainNotes(w.org, repo, *w.pol.NotesRef)
+func (w *tagsWalk) horizon(ctx context.Context, repo string) (chainHorizon, error) {
+	// An absent ledger is read as an empty one, all the way down: it
+	// links nothing, and the report still counts its unreachable links.
+	notes, _, err := w.git.ChainNotes(ctx, w.org, repo, *w.pol.NotesRef)
 	if err != nil {
 		return chainHorizon{}, fmt.Errorf("assert: chain notes of %s/%s: %w", w.org, repo, err)
 	}
@@ -403,7 +406,7 @@ func (w *tagsWalk) horizon(repo string) (chainHorizon, error) {
 		// it is at least that strict. Asked through the typed presence
 		// read, so git failing is still an error and the walk still
 		// cannot judge.
-		reachable, rerr := w.git.Reachable(w.org, repo, rev)
+		reachable, rerr := w.git.Reachable(ctx, w.org, repo, rev)
 		if rerr != nil {
 			return chainHorizon{}, fmt.Errorf("assert: commit %s of %s/%s: %w", rev, w.org, repo, rerr)
 		}
@@ -414,7 +417,7 @@ func (w *tagsWalk) horizon(repo string) (chainHorizon, error) {
 			continue
 		}
 
-		meta, merr := w.git.CommitMeta(w.org, repo, rev)
+		meta, merr := w.git.CommitMeta(ctx, w.org, repo, rev)
 		if merr != nil {
 			return chainHorizon{}, fmt.Errorf("assert: commit %s of %s/%s: %w", rev, w.org, repo, merr)
 		}
@@ -472,9 +475,9 @@ func sortedRevs(set map[string]bool) []string {
 // that absence is `assert chains`' finding (#266), and judging it
 // again here would redden every tag of a repository for one missing
 // ledger.
-func (w *tagsWalk) witnesses(repo, subject, target string, h chainHorizon) (bool, error) {
+func (w *tagsWalk) witnesses(ctx context.Context, repo, subject, target string, h chainHorizon) (bool, error) {
 	for _, genesis := range h.genesis {
-		within, err := w.git.IsAncestor(w.org, repo, genesis, target)
+		within, err := w.git.IsAncestor(ctx, w.org, repo, genesis, target)
 		if err != nil {
 			return false, fmt.Errorf("assert: ancestry of %s: %w", subject, err)
 		}
@@ -490,10 +493,12 @@ func (w *tagsWalk) witnesses(repo, subject, target string, h chainHorizon) (bool
 // tag judges one member of the population and reports whether every
 // obligation it owes reached a verdict. False is the loud case, never
 // the quiet one: the tag is named, counted and excused, never dropped.
-func (w *tagsWalk) tag(repo string, ref gitrepo.TagRef, epoch string, h chainHorizon) (bool, error) {
+func (w *tagsWalk) tag(
+	ctx context.Context, repo string, ref gitrepo.TagRef, epoch string, h chainHorizon,
+) (bool, error) {
 	subject := repo + "@" + ref.Name
 
-	target, obj, err := w.resolveTarget(repo, ref)
+	target, obj, err := w.resolveTarget(ctx, repo, ref)
 	if err != nil {
 		return false, err
 	}
@@ -517,10 +522,10 @@ func (w *tagsWalk) tag(repo string, ref gitrepo.TagRef, epoch string, h chainHor
 	// "owes a signature" cannot drift apart (they did, and the drift is
 	// stele#208).
 	if epoch != EpochPending {
-		w.signature(subject, obj, w.pol.ProofFloor.FloorFor(repo, ref.Name))
+		w.signature(ctx, subject, obj, w.pol.ProofFloor.FloorFor(repo, ref.Name))
 	}
 
-	judged, err := w.link(repo, subject, target, h)
+	judged, err := w.link(ctx, repo, subject, target, h)
 	if err != nil {
 		return false, err
 	}
@@ -540,7 +545,7 @@ func (w *tagsWalk) tag(repo string, ref gitrepo.TagRef, epoch string, h chainHor
 // from. That is the assert-chains shape: what excuses a finding is
 // recorded beside it, never a decision to drop it. The tag stays
 // visible, stays counted, and never reddens.
-func (w *tagsWalk) link(repo, subject, target string, h chainHorizon) (bool, error) {
+func (w *tagsWalk) link(ctx context.Context, repo, subject, target string, h chainHorizon) (bool, error) {
 	c := w.j.Check(subject, assertTagLink)
 	if h.noted[target] {
 		return true, nil
@@ -548,7 +553,7 @@ func (w *tagsWalk) link(repo, subject, target string, h chainHorizon) (bool, err
 
 	c.Diverged(fmt.Sprintf("target %s carries no source chain link", target))
 
-	within, err := w.witnesses(repo, subject, target, h)
+	within, err := w.witnesses(ctx, repo, subject, target, h)
 	if err != nil {
 		return false, err
 	}
@@ -567,8 +572,10 @@ func (w *tagsWalk) link(repo, subject, target string, h chainHorizon) (bool, err
 // resolveTarget dereferences the ref through the one resolution
 // (gitrepo.ResolveTag): an annotated tag through its object, a
 // lightweight tag directly (obj nil marks lightweight).
-func (w *tagsWalk) resolveTarget(repo string, ref gitrepo.TagRef) (string, *gitrepo.TagObject, error) {
-	target, obj, err := w.git.ResolveTag(w.org, repo, ref)
+func (w *tagsWalk) resolveTarget(
+	ctx context.Context, repo string, ref gitrepo.TagRef,
+) (string, *gitrepo.TagObject, error) {
+	target, obj, err := w.git.ResolveTag(ctx, w.org, repo, ref)
 	if err != nil {
 		return "", nil, fmt.Errorf("assert: tag object of %s/%s@%s: %w", w.org, repo, ref.Name, err)
 	}
@@ -578,7 +585,7 @@ func (w *tagsWalk) resolveTarget(repo string, ref gitrepo.TagRef) (string, *gitr
 
 // signature judges the signing obligation on one annotated tag,
 // against the floor that tag owes.
-func (w *tagsWalk) signature(subject string, obj *gitrepo.TagObject, floor string) {
+func (w *tagsWalk) signature(ctx context.Context, subject string, obj *gitrepo.TagObject, floor string) {
 	c := w.j.Check(subject, assertTagSignature)
 
 	if len(obj.Signature) == 0 {
@@ -592,7 +599,7 @@ func (w *tagsWalk) signature(subject string, obj *gitrepo.TagObject, floor strin
 	// signing time and the identity, and a prefix that picks one of
 	// them misreports the others (stele#167, where a clock
 	// disagreement surfaced as an untrusted chain).
-	proof, err := w.tv.Verify(obj.Payload, obj.Signature, floor)
+	proof, err := w.tv.Verify(ctx, obj.Payload, obj.Signature, floor)
 	if err != nil {
 		c.Diverged("signature refused: " + err.Error())
 

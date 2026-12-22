@@ -111,9 +111,9 @@ func (v *SourceVerdict) Statement(
 	}
 
 	pred, err := vsa.New(
-		serverURL+"/"+expandWorkflow(*p.Trust.Verdict.VerifierWorkflow, c),
+		serverURL+"/"+p.Trust.Verdict.VerifierWorkflow.For(c.Owner, c.Repo),
 		timeVerified,
-		c.Repository().Expand(*p.Source.ResourceURI),
+		p.Source.ResourceURI.For(c.Owner, c.Repo),
 		policyURI, machineryDigest,
 		vsa.ResultPassed,
 		v.levels,
@@ -253,7 +253,7 @@ func SourceVSA(
 // source verdict, and a source verdict signed by a legacy root is not
 // one this tool ever emitted.
 func sourceVerdictRoot(p *policy.Policy, c Coords, pins Pins) verdictRoot {
-	workflow := expandWorkflow(*p.Trust.Verdict.VerifierWorkflow, c)
+	workflow := p.Trust.Verdict.VerifierWorkflow.For(c.Owner, c.Repo)
 
 	return verdictRoot{
 		id:  trust.Identity{SAN: workflowSAN(workflow, identityRef(workflow, c, pins.Machinery)), Issuer: *p.Issuer},
@@ -365,7 +365,7 @@ func judgeSourcePredicate(p *policy.Policy, c Coords, pins Pins, pred *vsa.Predi
 			c.Tag, *pred.Verifier.ID, root.uri)
 	}
 
-	if want := c.Repository().Expand(*p.Source.ResourceURI); *pred.ResourceURI != want {
+	if want := p.Source.ResourceURI.For(c.Owner, c.Repo); *pred.ResourceURI != want {
 		return fmt.Errorf("verify: source verdict for %s: names resource %q, expected %q", c.Tag, *pred.ResourceURI, want)
 	}
 

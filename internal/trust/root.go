@@ -10,6 +10,7 @@
 package trust
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -117,7 +118,7 @@ func PlanRoot(file, anchor, mirror string) (RootPlan, error) {
 // plan. Both origins return the document itself — never a
 // re-encoding, never an already-parsed type — which is what lets
 // LoadRoot stay the single place the bytes become trust material.
-func ResolveRoot(p RootPlan) ([]byte, error) {
+func ResolveRoot(ctx context.Context, p RootPlan) ([]byte, error) {
 	switch p.Origin {
 	case OriginFile:
 		content, err := os.ReadFile(p.File)
@@ -128,7 +129,7 @@ func ResolveRoot(p RootPlan) ([]byte, error) {
 		return content, nil
 
 	case OriginTUF:
-		return fetchTUF(p)
+		return fetchTUF(ctx, p)
 
 	default:
 		return nil, fmt.Errorf("trust: unplanned root origin %q — the plan did not come from PlanRoot", p.Origin)
@@ -138,8 +139,8 @@ func ResolveRoot(p RootPlan) ([]byte, error) {
 // fetchTUF walks the TUF metadata chain from the plan's anchor and
 // returns the trusted-root target's bytes.
 //
-// Coverage note, deliberate: the network boundary begins at tuf.New
-// below. Everything above it is a local read of the caller's own
+// Coverage note, deliberate: the network boundary begins at tuf.New,
+// in fetchTarget. Everything above it is a local read of the caller's own
 // anchor, and its refusal IS table-tested — an anchor that is not
 // there must say so rather than fall through to the built-in one and
 // resolve against trust material nobody asked for.
@@ -151,7 +152,7 @@ func ResolveRoot(p RootPlan) ([]byte, error) {
 // can honestly be proven: in shadow mode against the real instance
 // before cutover. The DECISION that reaches it (PlanRoot) is
 // table-tested whole.
-func fetchTUF(p RootPlan) ([]byte, error) {
+func fetchTUF(ctx context.Context, p RootPlan) ([]byte, error) {
 	opts := tuf.DefaultOptions()
 	opts.RepositoryBaseURL = p.Mirror
 
@@ -164,15 +165,39 @@ func fetchTUF(p RootPlan) ([]byte, error) {
 		opts.Root = anchor
 	}
 
+	// Both the client's construction and the target read fetch, and
+	// neither takes a context, so an interrupted run returns without
+	// waiting for them: what is left of the fetch ends with the process.
+	fetched := make(chan rootFetch, 1)
+
+	go func() { fetched <- fetchTarget(opts, p.Mirror) }()
+
+	select {
+	case got := <-fetched:
+		return got.content, got.err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("trust: fetch %s from %s: interrupted: %w", TrustedRootTarget, p.Mirror, context.Cause(ctx))
+	}
+}
+
+// rootFetch is how one fetch of the trusted-root target ended.
+type rootFetch struct {
+	content []byte
+	err     error
+}
+
+// fetchTarget reads the trusted-root target through the library's
+// client.
+func fetchTarget(opts *tuf.Options, mirror string) rootFetch {
 	client, err := tuf.New(opts)
 	if err != nil {
-		return nil, fmt.Errorf("trust: TUF client for %s: %w", p.Mirror, err)
+		return rootFetch{err: fmt.Errorf("trust: TUF client for %s: %w", mirror, err)}
 	}
 
 	content, err := client.GetTarget(TrustedRootTarget)
 	if err != nil {
-		return nil, fmt.Errorf("trust: fetch %s from %s: %w", TrustedRootTarget, p.Mirror, err)
+		return rootFetch{err: fmt.Errorf("trust: fetch %s from %s: %w", TrustedRootTarget, mirror, err)}
 	}
 
-	return content, nil
+	return rootFetch{content: content}
 }

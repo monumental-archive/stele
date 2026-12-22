@@ -5,11 +5,11 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"strings"
 )
 
 // classedError is what the four classes share: the error they classify,
@@ -50,30 +50,32 @@ func asOutput(err error) error { return outputError{classedError{err}} }
 // is the check's own finding, so nothing is written beside it.
 var errReported = errors.New("the report states the verdict")
 
-// parseFlags parses one command's flags. A refusal is a usage error
-// carrying everything the flag set says about it, so it is written
-// once, where every failure is.
-func parseFlags(fs *flag.FlagSet, args []string) error {
-	var said strings.Builder
-
-	fs.SetOutput(&said)
-
-	if err := fs.Parse(args); err != nil {
-		return asUsage(errors.New(strings.TrimSuffix(said.String(), "\n")))
+// interrupted is the failure of a run whose context has ended, nil
+// while it has not. Such a run is blind: whatever it had read, it was
+// stopped before it could judge.
+func interrupted(ctx context.Context) error {
+	if ctx.Err() == nil {
+		return nil
 	}
 
-	return nil
+	return asBlind(errors.New("stele: interrupted before the run could finish"))
 }
 
-// conclude writes a command's failure to stderr and returns the exit code
-// of its class. An error of no class is a refusal. A failure that
-// cannot be written is an output failure whatever else it was.
-func conclude(stderr io.Writer, err error) int {
-	if err == nil {
+// conclude writes a command's failure to stderr and returns the exit
+// code of its class. An error of no class is a refusal. Whatever an
+// interrupted run failed with, the interrupt is why. A failure that
+// cannot be written is an output failure whatever else it was. A
+// command asked for its flags has answered (flag.ErrHelp).
+func conclude(ctx context.Context, stderr io.Writer, err error) int {
+	if err == nil || errors.Is(err, flag.ErrHelp) {
 		return exitOK
 	}
 
 	if !errors.Is(err, errReported) {
+		if cut := interrupted(ctx); cut != nil {
+			err = cut
+		}
+
 		if _, werr := fmt.Fprintln(stderr, err); werr != nil {
 			return exitIO
 		}

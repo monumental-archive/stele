@@ -6,6 +6,7 @@
 package population_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strconv"
@@ -24,7 +25,7 @@ type lister struct {
 	err   error
 }
 
-func (l lister) ListRepos(string) ([]gh.Repo, error) {
+func (l lister) ListRepos(context.Context, string) ([]gh.Repo, error) {
 	if l.err != nil {
 		return nil, l.err
 	}
@@ -163,7 +164,7 @@ func TestScopeSubject(t *testing.T) {
 func TestDefaultPredicate(t *testing.T) {
 	t.Parallel()
 
-	set, err := population.Scope{Org: "acme"}.Resolve(theOrg(), nil)
+	set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), theOrg(), nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -205,7 +206,7 @@ func TestPerTrackMembership(t *testing.T) {
 		},
 	}}
 
-	set, err := population.Scope{Org: "acme"}.Resolve(theOrg(), decl)
+	set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), theOrg(), decl)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -261,7 +262,7 @@ func TestDeclaredOutEntirely(t *testing.T) {
 		{Repo: new("www"), Tracks: &[]string{}, Reason: new("the product site; it bears no evidence")},
 	}}
 
-	set, err := population.Scope{Org: "acme"}.Resolve(l, decl)
+	set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), l, decl)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -337,7 +338,7 @@ func TestRoster(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			set, err := population.Scope{Org: "acme"}.Resolve(tc.l, tc.decl)
+			set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), tc.l, tc.decl)
 			if err != nil {
 				t.Fatalf("Resolve: %v", err)
 			}
@@ -355,7 +356,7 @@ func TestRoster(t *testing.T) {
 	t.Run("the single-repository roster is the repository named", func(t *testing.T) {
 		t.Parallel()
 
-		set, err := population.Scope{Repo: "acme/www"}.Resolve(nil,
+		set, err := population.Scope{Repo: "acme/www"}.Resolve(t.Context(), nil,
 			&population.Declaration{Repositories: []population.Entry{
 				{Repo: new("www"), Tracks: &[]string{}, Reason: new("the product site; it bears no evidence")},
 			}})
@@ -418,7 +419,7 @@ func TestReconciliation(t *testing.T) {
 			t.Parallel()
 
 			set, err := population.Scope{Org: "acme"}.Resolve(
-				lister{repos: tc.repos}, &population.Declaration{Repositories: tc.decl},
+				t.Context(), lister{repos: tc.repos}, &population.Declaration{Repositories: tc.decl},
 			)
 
 			if len(tc.want) == 0 {
@@ -451,7 +452,7 @@ func TestArchivedOverrideIsJudged(t *testing.T) {
 	t.Parallel()
 
 	set, err := population.Scope{Org: "acme"}.Resolve(
-		lister{repos: []gh.Repo{{Name: "canon"}, {Name: "attic", Archived: true}}},
+		t.Context(), lister{repos: []gh.Repo{{Name: "canon"}, {Name: "attic", Archived: true}}},
 		&population.Declaration{Repositories: []population.Entry{
 			{Repo: new("canon")}, {Repo: new("attic")},
 		}},
@@ -480,7 +481,7 @@ func TestOrgResolveRefusals(t *testing.T) {
 	t.Run("a torn listing is carried out, never flattened into an empty organisation", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := population.Scope{Org: "acme"}.Resolve(lister{err: torn}, nil)
+		_, err := population.Scope{Org: "acme"}.Resolve(t.Context(), lister{err: torn}, nil)
 		if err == nil || !errors.Is(err, torn) {
 			t.Fatalf("Resolve = %v, want the tear carried out", err)
 		}
@@ -489,7 +490,7 @@ func TestOrgResolveRefusals(t *testing.T) {
 	t.Run("a forge with no listing seam says so by name", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := population.Scope{Org: "acme"}.Resolve(nil, nil)
+		_, err := population.Scope{Org: "acme"}.Resolve(t.Context(), nil, nil)
 		if err == nil || !strings.Contains(err.Error(), "cannot list acme") {
 			t.Fatalf("Resolve = %v, want the missing-seam refusal", err)
 		}
@@ -498,7 +499,7 @@ func TestOrgResolveRefusals(t *testing.T) {
 	t.Run("no scope at all", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := population.Scope{}.Resolve(theOrg(), nil)
+		_, err := population.Scope{}.Resolve(t.Context(), theOrg(), nil)
 		if err == nil || !strings.Contains(err.Error(), "neither an organisation nor a repository") {
 			t.Fatalf("Resolve = %v, want the empty-scope refusal", err)
 		}
@@ -507,7 +508,7 @@ func TestOrgResolveRefusals(t *testing.T) {
 	t.Run("a declaration that does not validate never reaches a listing", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := population.Scope{Org: "acme"}.Resolve(lister{err: torn}, &population.Declaration{})
+		_, err := population.Scope{Org: "acme"}.Resolve(t.Context(), lister{err: torn}, &population.Declaration{})
 		if err == nil || !strings.Contains(err.Error(), "population.repositories is empty") {
 			t.Fatalf("Resolve = %v, want the validation refusal before the read", err)
 		}
@@ -527,7 +528,7 @@ func TestSingleRepository(t *testing.T) {
 	t.Run("a repository the declaration does not name is walked as the caller asked", func(t *testing.T) {
 		t.Parallel()
 
-		set, err := population.Scope{Repo: "other/thing"}.Resolve(nil, decl)
+		set, err := population.Scope{Repo: "other/thing"}.Resolve(t.Context(), nil, decl)
 		if err != nil {
 			t.Fatalf("Resolve: %v", err)
 		}
@@ -546,7 +547,7 @@ func TestSingleRepository(t *testing.T) {
 	t.Run("the track it is declared on is walked", func(t *testing.T) {
 		t.Parallel()
 
-		set, err := population.Scope{Repo: "acme/signer"}.Resolve(nil, decl)
+		set, err := population.Scope{Repo: "acme/signer"}.Resolve(t.Context(), nil, decl)
 		if err != nil {
 			t.Fatalf("Resolve: %v", err)
 		}
@@ -560,7 +561,7 @@ func TestSingleRepository(t *testing.T) {
 	t.Run("a track it is declared outside of is a contradiction, reported not answered", func(t *testing.T) {
 		t.Parallel()
 
-		set, err := population.Scope{Repo: "acme/signer"}.Resolve(nil, decl)
+		set, err := population.Scope{Repo: "acme/signer"}.Resolve(t.Context(), nil, decl)
 		if err != nil {
 			t.Fatalf("Resolve: %v", err)
 		}
@@ -585,7 +586,7 @@ func TestSingleRepository(t *testing.T) {
 				scope = population.Scope{Repo: " "}
 			}
 
-			if _, err := scope.Resolve(nil, nil); err == nil {
+			if _, err := scope.Resolve(t.Context(), nil, nil); err == nil {
 				t.Fatalf("Resolve accepted %q", bad)
 			}
 		})
@@ -601,7 +602,7 @@ func TestSingleRepository(t *testing.T) {
 func TestSingleRepositoryWithNoDeclarationAtAll(t *testing.T) {
 	t.Parallel()
 
-	set, err := population.Scope{Repo: "stranger/tool"}.Resolve(nil, nil)
+	set, err := population.Scope{Repo: "stranger/tool"}.Resolve(t.Context(), nil, nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -642,7 +643,7 @@ func TestGrid(t *testing.T) {
 		{Repo: new("lab")},
 	}}
 
-	set, err := population.Scope{Org: "acme"}.Resolve(withSite, decl)
+	set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), withSite, decl)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -678,7 +679,7 @@ func TestEmptyPopulation(t *testing.T) {
 		t.Parallel()
 
 		set, err := population.Scope{Org: "acme"}.Resolve(
-			lister{repos: []gh.Repo{{Name: "www"}}},
+			t.Context(), lister{repos: []gh.Repo{{Name: "www"}}},
 			&population.Declaration{Repositories: []population.Entry{
 				{Repo: new("www"), Tracks: &[]string{}, Reason: new("bears no evidence")},
 			}},
@@ -696,7 +697,7 @@ func TestEmptyPopulation(t *testing.T) {
 	t.Run("a listing that came back empty stays CANNOT_JUDGE", func(t *testing.T) {
 		t.Parallel()
 
-		set, err := population.Scope{Org: "acme"}.Resolve(lister{}, nil)
+		set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), lister{}, nil)
 		if err != nil {
 			t.Fatalf("Resolve: %v", err)
 		}
@@ -900,7 +901,7 @@ func TestDeclaredEnumerationCoverage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			set, err := population.Scope{Org: "acme"}.Resolve(lister{repos: tc.repos}, tc.decl)
+			set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), lister{repos: tc.repos}, tc.decl)
 
 			if len(tc.refuses) > 0 {
 				if err == nil {
@@ -991,7 +992,7 @@ func TestUnexercisedDoors(t *testing.T) {
 			t.Parallel()
 
 			set, err := population.Scope{Org: "acme"}.Resolve(
-				lister{repos: []gh.Repo{{Name: "canon"}}},
+				t.Context(), lister{repos: []gh.Repo{{Name: "canon"}}},
 				publicOnly(population.Entry{Repo: new("canon")}, tc.entry),
 			)
 			if err != nil {
@@ -1051,7 +1052,7 @@ func TestUnexercisedSealsCannotJudge(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			set, err := population.Scope{Org: "acme"}.Resolve(lister{repos: []gh.Repo{{Name: "canon"}}}, tc.decl)
+			set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), lister{repos: []gh.Repo{{Name: "canon"}}}, tc.decl)
 			if err != nil {
 				t.Fatalf("Resolve = %v, want a reconciled population", err)
 			}
@@ -1075,7 +1076,7 @@ func TestCoverageAbsentChangesNothing(t *testing.T) {
 	roster := []population.Entry{{Repo: new("canon")}, {Repo: new("lab")}}
 
 	set, err := population.Scope{Org: "acme"}.Resolve(
-		lister{repos: []gh.Repo{{Name: "canon"}, {Name: "lab"}}},
+		t.Context(), lister{repos: []gh.Repo{{Name: "canon"}, {Name: "lab"}}},
 		&population.Declaration{Repositories: roster},
 	)
 	if err != nil {
@@ -1090,7 +1091,7 @@ func TestCoverageAbsentChangesNothing(t *testing.T) {
 		t.Errorf("sealed population = %s, want the declared count unchanged", got)
 	}
 
-	single, err := population.Scope{Repo: "acme/vault"}.Resolve(nil, publicOnly(
+	single, err := population.Scope{Repo: "acme/vault"}.Resolve(t.Context(), nil, publicOnly(
 		population.Entry{Repo: new("canon")},
 		population.Entry{Repo: new("vault"), Visibility: new("private")},
 	))

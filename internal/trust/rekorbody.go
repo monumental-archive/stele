@@ -82,7 +82,9 @@ const pkiFormatX509 = "x509"
 // and an entry Rekor's own constructor accepted cannot then fail to
 // unmarshal or canonicalize. Inducing them would mean faking the
 // library, and a fake there proves nothing.
-func rebuildRekorBody(kv *protorekor.KindVersion, leaf *x509.Certificate, pieces *cmsPieces) ([]byte, error) {
+func rebuildRekorBody(
+	ctx context.Context, kv *protorekor.KindVersion, leaf *x509.Certificate, pieces *cmsPieces,
+) ([]byte, error) {
 	kind, version := kv.GetKind(), kv.GetVersion()
 
 	if kind != hashedrekord.KIND || version != hashedrekordv001.APIVERSION {
@@ -105,7 +107,7 @@ func rebuildRekorBody(kv *protorekor.KindVersion, leaf *x509.Certificate, pieces
 	// a rebuild from material that does not sign is refused here,
 	// before anything is held against the log.
 	proposed, err := hashedrekordv001.V001Entry{}.CreateFromArtifactProperties(
-		context.Background(), types.ArtifactProperties{
+		ctx, types.ArtifactProperties{
 			PKIFormat:      pkiFormatX509,
 			PublicKeyBytes: [][]byte{leafPEM},
 			ArtifactHash:   hex.EncodeToString(digest[:]),
@@ -127,7 +129,7 @@ func rebuildRekorBody(kv *protorekor.KindVersion, leaf *x509.Certificate, pieces
 		return nil, fmt.Errorf("trust: rebuilt %s/%s transparency-log entry body: %w", kind, version, uerr)
 	}
 
-	body, err := types.CanonicalizeEntry(context.Background(), impl)
+	body, err := types.CanonicalizeEntry(ctx, impl)
 	if err != nil {
 		return nil, fmt.Errorf("trust: canonicalizing the rebuilt %s/%s transparency-log entry body: %w", kind, version, err)
 	}

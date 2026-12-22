@@ -198,7 +198,7 @@ func (a *signerArgs) load() (*assert.Policy, *ctlog.Checkpoint, string) {
 // verifier resolves the trusted root and takes its keys for the
 // policy's log.
 func (a *signerArgs) verifier(pol *assert.Policy) (*ctlog.Verifier, error) {
-	rootJSON, err := a.root.resolve(resolveTrustedRoot)
+	rootJSON, err := a.root.resolve(context.TODO(), resolveTrustedRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,7 @@ func (a *signerArgs) run(
 	// one fetch per repository a match names — none for a range that
 	// holds no match.
 	git := newGitSession(gitfetch.Want{Heads: true}, out.logf)
-	if cerr := git.Check(); cerr != nil {
+	if cerr := git.Check(context.TODO()); cerr != nil {
 		if _, werr := fmt.Fprintf(stderr, "stele assert signer-certificates: %v\n", cerr); werr != nil {
 			return exitIO
 		}
@@ -274,7 +274,7 @@ func (a *signerArgs) run(
 		Progress:   out.logf,
 	}
 
-	rep, err := assert.SignerCertificates(context.Background(), w, j)
+	rep, err := assert.SignerCertificates(context.TODO(), w, j)
 	if out.err != nil {
 		return exitIO
 	}
@@ -308,8 +308,8 @@ type liveSignerForge struct {
 // forge answers 404 for is a read that could not complete — absent and
 // invisible to this credential are one answer — never a commit judged
 // off its branch. So is a fetch or a git read that fails.
-func (f liveSignerForge) OnDefaultBranch(owner, repo, sha string) (bool, error) {
-	branch, found, err := f.DefaultBranch(owner, repo)
+func (f liveSignerForge) OnDefaultBranch(ctx context.Context, owner, repo, sha string) (bool, error) {
+	branch, found, err := f.DefaultBranch(ctx, owner, repo)
 	if err != nil {
 		return false, err
 	}
@@ -318,7 +318,7 @@ func (f liveSignerForge) OnDefaultBranch(owner, repo, sha string) (bool, error) 
 		return false, fmt.Errorf("the forge answers 404 for %s/%s: absent, or not visible to this credential", owner, repo)
 	}
 
-	return f.git.OnBranch(owner, repo, sha, "refs/heads/"+branch)
+	return f.git.OnBranch(ctx, owner, repo, sha, "refs/heads/"+branch)
 }
 
 // signerForgeOf is the live reconciliation forge over the run's forge

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -35,7 +36,7 @@ type levelForge struct {
 	listErr error
 }
 
-func (f *levelForge) ListRepos(string) ([]gh.Repo, error) {
+func (f *levelForge) ListRepos(context.Context, string) ([]gh.Repo, error) {
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
@@ -48,11 +49,15 @@ func (f *levelForge) ListRepos(string) ([]gh.Repo, error) {
 	return out, f.err
 }
 
-func (f *levelForge) ReleaseTags(_, _ string) ([]string, error) { return f.tags, f.err }
+func (f *levelForge) ReleaseTags(_ context.Context, _, _ string) ([]string, error) {
+	return f.tags, f.err
+}
 
-func (f *levelForge) ReleaseAssets(_, _, _ string) ([]string, error) { return f.assets, f.err }
+func (f *levelForge) ReleaseAssets(_ context.Context, _, _, _ string) ([]string, error) {
+	return f.assets, f.err
+}
 
-func (f *levelForge) ReleaseDate(_, _, _ string) (time.Time, error) {
+func (f *levelForge) ReleaseDate(_ context.Context, _, _, _ string) (time.Time, error) {
 	if f.released.IsZero() {
 		return time.Time{}, errNoReleaseDate
 	}
@@ -60,7 +65,7 @@ func (f *levelForge) ReleaseDate(_, _, _ string) (time.Time, error) {
 	return f.released, nil
 }
 
-func (f *levelForge) Asset(_, _, _, name string) ([]byte, error) {
+func (f *levelForge) Asset(_ context.Context, _, _, _, name string) ([]byte, error) {
 	if got, ok := f.files[name]; ok {
 		return got, nil
 	}
@@ -68,14 +73,16 @@ func (f *levelForge) Asset(_, _, _, name string) ([]byte, error) {
 	return nil, errors.New("no such asset")
 }
 
-func (f *levelForge) Attestations(_, _, _ string) ([]jsonx.Raw, error) { return nil, nil }
+func (f *levelForge) Attestations(_ context.Context, _, _, _ string) ([]jsonx.Raw, error) {
+	return nil, nil
+}
 
 // scriptedPkgTime answers publication times without a network.
 type scriptedPkgTime struct {
 	when map[string]time.Time
 }
 
-func (s scriptedPkgTime) Published(purl string) (time.Time, bool, error) {
+func (s scriptedPkgTime) Published(_ context.Context, purl string) (time.Time, bool, error) {
 	got, ok := s.when[purl]
 
 	return got, ok, nil
@@ -84,7 +91,7 @@ func (s scriptedPkgTime) Published(purl string) (time.Time, bool, error) {
 // scriptedScanner reports one finding against the inventory's package.
 type scriptedScanner struct{}
 
-func (scriptedScanner) Scan([]byte) ([]byte, error) {
+func (scriptedScanner) Scan(context.Context, []byte) ([]byte, error) {
 	return []byte(`{"results":[{"packages":[{` +
 		`"package":{"name":"example.com/dep","version":"v1.0.0"},` +
 		`"vulnerabilities":[{"id":"GHSA-xxxx"}]}]}]}`), nil
@@ -118,7 +125,7 @@ func swapLevelSeams(t *testing.T, f gh.Forge, times map[string]time.Time) {
 	clock = func() time.Time { return time.Unix(0, 0).UTC() }
 	newPkgTime = func() pkgtime.Resolver { return scriptedPkgTime{when: times} }
 	newScanner = func() osv.Scanner { return scriptedScanner{} }
-	resolveTrustedRoot = func(trust.RootPlan) ([]byte, error) { return []byte("{}"), nil }
+	resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return []byte("{}"), nil }
 	newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return scriptedVerifier{}, nil }
 
 	t.Cleanup(func() {
@@ -784,8 +791,8 @@ type fileForge struct {
 	files map[string][]byte
 }
 
-//nolint:gocritic // unnamedResult: content, found, error — the Forge contract
-func (f *fileForge) FileAt(_, _, path, _ string) ([]byte, bool, error) {
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (f *fileForge) FileAt(_ context.Context, _, _, path, _ string) ([]byte, bool, error) {
 	if f.files == nil {
 		return nil, false, errors.New("the forge is unreachable")
 	}
@@ -868,7 +875,7 @@ func TestLevelBuildWithoutTrustMaterial(t *testing.T) {
 	swapLevelSeams(t, &levelForge{tags: []string{"v1.0.0"}}, nil)
 
 	orig := resolveTrustedRoot
-	resolveTrustedRoot = func(trust.RootPlan) ([]byte, error) {
+	resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) {
 		return nil, errors.New("no trust material is reachable")
 	}
 

@@ -37,7 +37,8 @@ func TestTagsGenesisIsTheOldestReachableLink(t *testing.T) {
 	f.meta[unreachableRev] = &gitrepo.CommitMeta{CommitEpoch: 50}
 	f.unheld = map[string]bool{unreachableRev: true}
 
-	rep, lines := runTagsLogged(t, f, &fakeTagVerifier{})
+	run := runTagsLogged(t, f, &fakeTagVerifier{})
+	rep, lines := run.rep, run.lines
 	doc := encodeReport(t, rep)
 
 	if len(doc.Excused) != 1 {
@@ -68,7 +69,8 @@ func TestTagsEveryLinkUnreachableFoundsNoChain(t *testing.T) {
 	f := preGenesisTags()
 	f.unheld = map[string]bool{genesisRev: true, linkedRev: true}
 
-	rep, lines := runTagsLogged(t, f, &fakeTagVerifier{})
+	run := runTagsLogged(t, f, &fakeTagVerifier{})
+	rep, lines := run.rep, run.lines
 	doc := encodeReport(t, rep)
 
 	if len(doc.Excused) != 1 {
@@ -100,6 +102,31 @@ func TestTagsCountsNoUnreachableLink(t *testing.T) {
 
 	if got := tagFacts(t, rep)["unreachableLinks:widget"]; got != "0" {
 		t.Fatalf("unreachableLinks:widget = %q, want 0 — the count is stated when the ledger was read", got)
+	}
+}
+
+// TestTagsReadsAnAbsentLedgerAsAnEmptyOne: a repository with no notes
+// ref founds no chain, and its report still states the count.
+func TestTagsReadsAnAbsentLedgerAsAnEmptyOne(t *testing.T) {
+	t.Parallel()
+
+	f := conformantTags()
+	delete(f.notes, "widget")
+
+	rep := runTags(t, f, &fakeTagVerifier{})
+	doc := encodeReport(t, rep)
+
+	if len(doc.Excused) != 1 {
+		t.Fatalf("excused = %+v, want the one link finding the horizon excuses", doc.Excused)
+	}
+
+	want := "the ledger founds no chain, so no link on target " + linkedRev + " can be witnessed here"
+	if got := doc.Excused[0].Exception.Origin; got != want {
+		t.Fatalf("origin = %q, want %q", got, want)
+	}
+
+	if got := tagFacts(t, rep)["unreachableLinks:widget"]; got != "0" {
+		t.Fatalf("unreachableLinks:widget = %q, want 0", got)
 	}
 }
 
@@ -137,7 +164,7 @@ func TestTagsGitFailingStillCannotJudge(t *testing.T) {
 			f := conformantTags()
 			tc.tamper(f)
 
-			_, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
+			_, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
 				f, &fakeTagVerifier{}, report.NewJournal(), func(string, ...any) {})
 			if err == nil || !slices.Contains(tc.want, err.Error()) {
 				t.Fatalf("Tags = %v, want one of %s", err, fmt.Sprintf("%q", tc.want))

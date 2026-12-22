@@ -36,6 +36,7 @@ package assert
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
@@ -66,9 +67,9 @@ const (
 // complete. The run is the forge's own decoding (gh.WorkflowRun): one
 // definition of what a run is, whichever reader holds it.
 type SignerForge interface {
-	WorkflowRun(owner, repo string, id uint64) (run *gh.WorkflowRun, found bool, err error)
-	FileAt(owner, repo, path, ref string) (content []byte, found bool, err error)
-	OnDefaultBranch(owner, repo, sha string) (bool, error)
+	WorkflowRun(ctx context.Context, owner, repo string, id uint64) (run *gh.WorkflowRun, found bool, err error)
+	FileAt(ctx context.Context, owner, repo, path, ref string) (content []byte, found bool, err error)
+	OnDefaultBranch(ctx context.Context, owner, repo, sha string) (bool, error)
 }
 
 // commitRE is a full git commit id, in either of git's object formats:
@@ -298,7 +299,7 @@ func (v *signerVerdict) line() string {
 
 // reconcile judges one match. An error is a forge read that did not
 // complete, and leaves the match unjudged.
-func (r *reconciler) reconcile(m *signerMatch) (*signerVerdict, error) {
+func (r *reconciler) reconcile(ctx context.Context, m *signerMatch) (*signerVerdict, error) {
 	v := &signerVerdict{index: m.index, claims: renderClaims(m)}
 
 	if m.unreadable != "" {
@@ -314,7 +315,7 @@ func (r *reconciler) reconcile(m *signerMatch) (*signerVerdict, error) {
 		return v, nil
 	}
 
-	run, found, err := r.readRun(v, m)
+	run, found, err := r.readRun(ctx, v, m)
 	if err != nil {
 		return nil, err
 	}
@@ -322,18 +323,18 @@ func (r *reconciler) reconcile(m *signerMatch) (*signerVerdict, error) {
 	if found {
 		candidates := r.candidates(v, run, m.signer, digest)
 
-		if derr := r.direct(v, run, m.signer); derr != nil {
+		if derr := r.direct(ctx, v, run, m.signer); derr != nil {
 			return nil, derr
 		}
 
-		if cerr := r.chain(v, candidates, m.signer, digest); cerr != nil {
+		if cerr := r.chain(ctx, v, candidates, m.signer, digest); cerr != nil {
 			return nil, cerr
 		}
 	}
 
 	owner, repo, _ := strings.Cut(m.signer.repo, "/")
 
-	onBranch, err := r.onDefaultBranch(owner, repo, digest)
+	onBranch, err := r.onDefaultBranch(ctx, owner, repo, digest)
 	if err != nil {
 		return nil, err
 	}
@@ -355,7 +356,7 @@ func (r *reconciler) reconcile(m *signerMatch) (*signerVerdict, error) {
 
 // readRun reads the run the certificate names, judging `run`. found
 // is false when `run` failed — a finding, recorded on the verdict.
-func (r *reconciler) readRun(v *signerVerdict, m *signerMatch) (*gh.WorkflowRun, bool, error) {
+func (r *reconciler) readRun(ctx context.Context, v *signerVerdict, m *signerMatch) (*gh.WorkflowRun, bool, error) {
 	uri := m.ext.RunInvocationURI
 
 	path, ok := strings.CutPrefix(uri, r.server)
@@ -387,7 +388,7 @@ func (r *reconciler) readRun(v *signerVerdict, m *signerMatch) (*gh.WorkflowRun,
 
 	read, seen := r.runs[key]
 	if !seen {
-		got, exists, rerr := r.forge.WorkflowRun(owner, name, id)
+		got, exists, rerr := r.forge.WorkflowRun(ctx, owner, name, id)
 		if rerr != nil {
 			return nil, false, fmt.Errorf("reading run %d in %s: %w", id, repo, rerr)
 		}
@@ -472,7 +473,7 @@ func (r *reconciler) candidates(v *signerVerdict, run *gh.WorkflowRun, s *signer
 // direct judges `direct`: outside the callers, the run's own workflow
 // must not call the signer — a repository reaches the signer only
 // through a callers repository's workflow.
-func (r *reconciler) direct(v *signerVerdict, run *gh.WorkflowRun, s *signer) error {
+func (r *reconciler) direct(ctx context.Context, v *signerVerdict, run *gh.WorkflowRun, s *signer) error {
 	if s.callers[run.Repository] {
 		return nil
 	}
@@ -481,7 +482,7 @@ func (r *reconciler) direct(v *signerVerdict, run *gh.WorkflowRun, s *signer) er
 
 	owner, name, _ := strings.Cut(run.Repository, "/")
 
-	content, found, err := r.fileAt(owner, name, run.Path, run.HeadSHA)
+	content, found, err := r.fileAt(ctx, owner, name, run.Path, run.HeadSHA)
 	if err != nil {
 		return err
 	}
@@ -511,7 +512,7 @@ func (r *reconciler) direct(v *signerVerdict, run *gh.WorkflowRun, s *signer) er
 
 // chain judges `caller-branch` over every candidate and `chain` over
 // the first that pins the signer at the certificate's digest.
-func (r *reconciler) chain(v *signerVerdict, cands []candidate, s *signer, digest string) error {
+func (r *reconciler) chain(ctx context.Context, v *signerVerdict, cands []candidate, s *signer, digest string) error {
 	v.check(assertSignerChain)
 
 	if len(cands) > 0 {
@@ -521,7 +522,7 @@ func (r *reconciler) chain(v *signerVerdict, cands []candidate, s *signer, diges
 	for _, c := range cands {
 		owner, name, _ := strings.Cut(c.repo, "/")
 
-		on, err := r.onDefaultBranch(owner, name, c.sha)
+		on, err := r.onDefaultBranch(ctx, owner, name, c.sha)
 		if err != nil {
 			return err
 		}
@@ -536,7 +537,7 @@ func (r *reconciler) chain(v *signerVerdict, cands []candidate, s *signer, diges
 	for _, c := range cands {
 		owner, name, _ := strings.Cut(c.repo, "/")
 
-		content, found, err := r.fileAt(owner, name, c.path, c.sha)
+		content, found, err := r.fileAt(ctx, owner, name, c.path, c.sha)
 		if err != nil {
 			return err
 		}
@@ -602,15 +603,15 @@ func callsSigner(content []byte, s *signer, digest string) (bool, error) {
 
 // fileAt reads a file at a commit once per run.
 //
-//nolint:gocritic // unnamedResult: the forge seam's own shape (SignerForge.FileAt), and nonamedreturns forbids names
-func (r *reconciler) fileAt(owner, repo, path, sha string) ([]byte, bool, error) {
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (r *reconciler) fileAt(ctx context.Context, owner, repo, path, sha string) ([]byte, bool, error) {
 	key := owner + "/" + repo + "/" + path + "@" + sha
 
 	if read, ok := r.files[key]; ok {
 		return read.content, read.found, nil
 	}
 
-	content, found, err := r.forge.FileAt(owner, repo, path, sha)
+	content, found, err := r.forge.FileAt(ctx, owner, repo, path, sha)
 	if err != nil {
 		return nil, false, fmt.Errorf("reading %s: %w", key, err)
 	}
@@ -620,14 +621,14 @@ func (r *reconciler) fileAt(owner, repo, path, sha string) ([]byte, bool, error)
 	return content, found, nil
 }
 
-func (r *reconciler) onDefaultBranch(owner, repo, sha string) (bool, error) {
+func (r *reconciler) onDefaultBranch(ctx context.Context, owner, repo, sha string) (bool, error) {
 	key := owner + "/" + repo + "@" + sha
 
 	if on, ok := r.branches[key]; ok {
 		return on, nil
 	}
 
-	on, err := r.forge.OnDefaultBranch(owner, repo, sha)
+	on, err := r.forge.OnDefaultBranch(ctx, owner, repo, sha)
 	if err != nil {
 		return false, fmt.Errorf("asking whether %s is on its default branch: %w", key, err)
 	}

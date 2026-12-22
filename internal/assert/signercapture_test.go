@@ -1,6 +1,7 @@
 package assert_test
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"net/http"
@@ -132,7 +133,7 @@ func newCaptureForge(t *testing.T) *captureForge {
 	return f
 }
 
-func (f *captureForge) WorkflowRun(owner, repo string, id uint64) (*gh.WorkflowRun, bool, error) {
+func (f *captureForge) WorkflowRun(_ context.Context, owner, repo string, id uint64) (*gh.WorkflowRun, bool, error) {
 	key := runKey(owner+"/"+repo, strconv.FormatUint(id, 10))
 	if err := f.read(key); err != nil {
 		return nil, false, err
@@ -158,8 +159,8 @@ func (f *captureForge) WorkflowRun(owner, repo string, id uint64) (*gh.WorkflowR
 	return out, true, nil
 }
 
-//nolint:gocritic // unnamedResult: assert.SignerForge's shape, which a fake implements as declared
-func (f *captureForge) FileAt(owner, repo, path, ref string) ([]byte, bool, error) {
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (f *captureForge) FileAt(_ context.Context, owner, repo, path, ref string) ([]byte, bool, error) {
 	key := fileKey(owner+"/"+repo, path, ref)
 	if err := f.read(key); err != nil {
 		return nil, false, err
@@ -179,7 +180,7 @@ func (f *captureForge) FileAt(owner, repo, path, ref string) ([]byte, bool, erro
 	return []byte(text), true, nil
 }
 
-func (f *captureForge) OnDefaultBranch(owner, repo, sha string) (bool, error) {
+func (f *captureForge) OnDefaultBranch(_ context.Context, owner, repo, sha string) (bool, error) {
 	full := owner + "/" + repo
 	if err := f.read("/repos/" + full + "@" + sha); err != nil {
 		return false, err

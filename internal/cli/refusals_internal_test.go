@@ -479,7 +479,7 @@ func TestStoreAttestorWithoutCandidates(t *testing.T) {
 		issuer: "https://token.example.com",
 	}
 
-	err := a.Verify("acme", "widget", assertDigest, nil, "")
+	err := a.Verify(t.Context(), "acme", "widget", assertDigest, nil, "")
 	if !errors.Is(err, errNoAttestation) {
 		t.Fatalf("Verify = %v, want errNoAttestation", err)
 	}

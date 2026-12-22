@@ -13,6 +13,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,7 +57,7 @@ type capturedResolver struct {
 	index []capturedSelection
 }
 
-func (r capturedResolver) Metadata(_ string, sel cargo.Selection) ([]byte, error) {
+func (r capturedResolver) Metadata(_ context.Context, _ string, sel cargo.Selection) ([]byte, error) {
 	key := strings.Join(sel.Args(), " ")
 
 	i := slices.IndexFunc(r.index, func(c capturedSelection) bool { return c.Flags == key })

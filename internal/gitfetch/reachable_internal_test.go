@@ -38,7 +38,7 @@ func TestReachableAnswersFromEveryBranchAndTag(t *testing.T) {
 		{name: "a tagged commit", rev: tagged, want: true},
 		{name: "a commit no branch or tag reaches", rev: deleted, want: false},
 	} {
-		got, err := s.Reachable("acme", "widget", tc.rev)
+		got, err := s.Reachable(t.Context(), "acme", "widget", tc.rev)
 		if err != nil || got != tc.want {
 			t.Fatalf("%s: Reachable = %v, %v; want %v", tc.name, got, err, tc.want)
 		}
@@ -46,7 +46,7 @@ func TestReachableAnswersFromEveryBranchAndTag(t *testing.T) {
 
 	// An id that is not a full object id is git's presence read
 	// refusing, by name — never a false.
-	if _, err := s.Reachable("acme", "widget", deleted[:12]); err == nil ||
+	if _, err := s.Reachable(t.Context(), "acme", "widget", deleted[:12]); err == nil ||
 		!strings.Contains(err.Error(), "is not a full hex object id") {
 		t.Fatalf("Reachable(short id) = %v, want the presence read's refusal", err)
 	}
@@ -75,7 +75,7 @@ func TestReachableRefusesANarrowerFetch(t *testing.T) {
 
 			s := &Session{Remote: func(_, _ string) string { return "file:///nowhere" }, Want: tc.want}
 
-			_, err := s.Reachable("acme", "widget", strings.Repeat("a", 40))
+			_, err := s.Reachable(t.Context(), "acme", "widget", strings.Repeat("a", 40))
 			if err == nil || err.Error() != want {
 				t.Fatalf("Reachable = %v, want %q", err, want)
 			}
@@ -93,7 +93,7 @@ func TestReachableCarriesAFailedFetch(t *testing.T) {
 		Want:   Want{Heads: true, Tags: true},
 	}
 
-	if _, err := s.Reachable("acme", "widget", strings.Repeat("a", 40)); !errors.Is(err, ErrFetch) {
+	if _, err := s.Reachable(t.Context(), "acme", "widget", strings.Repeat("a", 40)); !errors.Is(err, ErrFetch) {
 		t.Fatalf("Reachable = %v, want the failed fetch", err)
 	}
 }

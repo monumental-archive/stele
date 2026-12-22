@@ -5,6 +5,7 @@
 package osv_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -43,21 +44,21 @@ func TestRunnerExitContract(t *testing.T) {
 	t.Parallel()
 
 	for _, exit := range []int{0, 1} {
-		out, err := scriptScanner(t, exit).Scan([]byte("{}"))
+		out, err := scriptScanner(t, exit).Scan(t.Context(), []byte("{}"))
 		if err != nil || len(out) == 0 {
 			t.Fatalf("exit %d: out=%q err=%v — an answer, not an error", exit, out, err)
 		}
 	}
 
-	if _, err := scriptScanner(t, 128).Scan([]byte("{}")); !errors.Is(err, osv.ErrZeroPackages) {
+	if _, err := scriptScanner(t, 128).Scan(t.Context(), []byte("{}")); !errors.Is(err, osv.ErrZeroPackages) {
 		t.Fatalf("exit 128: err=%v, want ErrZeroPackages", err)
 	}
 
-	if _, err := scriptScanner(t, 2).Scan([]byte("{}")); err == nil || errors.Is(err, osv.ErrZeroPackages) {
+	if _, err := scriptScanner(t, 2).Scan(t.Context(), []byte("{}")); err == nil || errors.Is(err, osv.ErrZeroPackages) {
 		t.Fatalf("exit 2: err=%v, want a scanner failure", err)
 	}
 
-	if _, err := (osv.Runner{Bin: "/no/such/scanner"}).Scan([]byte("{}")); err == nil {
+	if _, err := (osv.Runner{Bin: "/no/such/scanner"}).Scan(t.Context(), []byte("{}")); err == nil {
 		t.Fatal("a missing binary did not refuse")
 	}
 }
@@ -68,7 +69,7 @@ func TestRunnerExitContract(t *testing.T) {
 func TestRunnerDefaultsToPATH(t *testing.T) {
 	t.Setenv("PATH", scannerDir(t, 0))
 
-	out, err := (osv.Runner{}).Scan([]byte("{}"))
+	out, err := (osv.Runner{}).Scan(t.Context(), []byte("{}"))
 	if err != nil || len(out) == 0 {
 		t.Fatalf("Scan = %q, %v — an unset Bin must resolve osv-scanner from PATH", out, err)
 	}
@@ -81,8 +82,23 @@ func TestRunnerRefusesUnwritableScratch(t *testing.T) {
 	scanner := scriptScanner(t, 0)
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "absent"))
 
-	_, err := scanner.Scan([]byte("{}"))
+	_, err := scanner.Scan(t.Context(), []byte("{}"))
 	if err == nil || !strings.Contains(err.Error(), "scratch file") {
 		t.Fatalf("Scan = %v, want the scratch-file refusal", err)
+	}
+}
+
+// TestAnInterruptedScanIsTheContextsError: a scan cut short is neither
+// a clean one nor one with findings.
+func TestAnInterruptedScanIsTheContextsError(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	bin := filepath.Join(standin.Plant(t, "osv-scanner", &standin.Spec{Stdout: "{}", Exit: 1}), "osv-scanner")
+
+	if _, err := (osv.Runner{Bin: bin}).Scan(ctx, []byte("{}")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Scan = %v, want the context's error", err)
 	}
 }

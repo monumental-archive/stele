@@ -7,6 +7,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"io"
@@ -29,12 +30,12 @@ import (
 // also lets the binary serve as its own stand-in cosign
 // (internal/standin, stele#320).
 func TestMain(m *testing.M) {
-	resolveTrustedRoot = func(p trust.RootPlan) ([]byte, error) {
+	resolveTrustedRoot = func(ctx context.Context, p trust.RootPlan) ([]byte, error) {
 		if p.Origin == trust.OriginTUF {
 			return nil, errors.New("the gate does not reach the network: plan " + p.Describe())
 		}
 
-		return trust.ResolveRoot(p)
+		return trust.ResolveRoot(ctx, p)
 	}
 
 	productionGitSession = newGitSession
@@ -122,7 +123,7 @@ func TestRootFlagsResolveFile(t *testing.T) {
 		t.Fatalf("facts before resolve = %v, want none — nothing was trusted yet", got)
 	}
 
-	content, err := rf.resolve()
+	content, err := rf.resolve(t.Context(), resolveTrustedRoot)
 	if err != nil {
 		t.Fatalf("resolve = %v", err)
 	}
@@ -151,7 +152,7 @@ func TestRootFlagsResolveFile(t *testing.T) {
 func TestRootFlagsDefaultsToTUF(t *testing.T) {
 	rf := parseRoot(t)
 
-	_, err := rf.resolve()
+	_, err := rf.resolve(t.Context(), resolveTrustedRoot)
 	if err == nil {
 		t.Fatal("resolve reached a root with nothing named — the default must be the TUF origin")
 	}
@@ -197,7 +198,7 @@ func TestRootFlagsRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rf := parseRoot(t, tc.args...)
 
-			got, err := rf.resolve()
+			got, err := rf.resolve(t.Context(), resolveTrustedRoot)
 			if err == nil {
 				t.Fatalf("resolve(%v) = %q, want refusal", tc.args, got)
 			}

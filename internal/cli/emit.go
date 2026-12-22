@@ -11,6 +11,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -52,7 +53,7 @@ var (
 	}
 
 	openEmitGit = func(dir, notesRef, remote, token string) (emit.Git, error) {
-		r, err := gitrepo.Open(dir, notesRef)
+		r, err := gitrepo.Open(context.TODO(), dir, notesRef)
 		if err != nil {
 			return nil, err
 		}
@@ -65,7 +66,7 @@ var (
 	// POLICY names. Separate seam from openEmitGit because it is the
 	// one that networks, and a run that does not ask for it does not.
 	cloneEmitGit = func(dir, notesRef, remote, token, branch, name, email string) (emit.Git, error) {
-		r, err := gitrepo.Clone(dir, remote, token, name, email, branch, notesRef)
+		r, err := gitrepo.Clone(context.TODO(), dir, remote, token, name, email, branch, notesRef)
 		if err != nil {
 			return nil, err
 		}
@@ -88,12 +89,17 @@ type emitGit struct {
 	remote, token string
 }
 
-func (g emitGit) FetchNotes() error { return g.Repo.FetchNotes(g.remote, g.token) }
-
-func (g emitGit) DryRunPushNotes(rev string) error {
-	return g.Repo.DryRunPushNotes(g.remote, g.token, rev)
+func (g emitGit) FetchNotes(ctx context.Context) error {
+	return g.Repo.FetchNotes(ctx, g.remote, g.token)
 }
-func (g emitGit) PushNotes() error { return g.Repo.PushNotes(g.remote, g.token) }
+
+func (g emitGit) DryRunPushNotes(ctx context.Context, rev string) error {
+	return g.Repo.DryRunPushNotes(ctx, g.remote, g.token, rev)
+}
+
+func (g emitGit) PushNotes(ctx context.Context) error {
+	return g.Repo.PushNotes(ctx, g.remote, g.token)
+}
 
 // cosignSigner signs by exec'ing cosign sign-blob: the signature and
 // its certificate come from the ambient workflow identity, which is
@@ -364,7 +370,7 @@ func (ea *emitArgs) load(stderr io.Writer) int {
 
 	ea.p, ea.declared, ea.issuer = doc.Verify(), doc.Assert(), *doc.Issuer
 
-	rootJSON, err := ea.root.resolve(resolveTrustedRoot)
+	rootJSON, err := ea.root.resolve(context.TODO(), resolveTrustedRoot)
 	if err != nil {
 		return fail(err)
 	}
@@ -588,14 +594,14 @@ func runEmitChain(ea *emitArgs, out *latch) error {
 		return signLinks(ea, in, g, workDir, out)
 	}
 
-	return emit.Chain(ea.p, in, g, newSigner(workDir), ea.bv, emitNow, out.logf)
+	return emit.Chain(context.TODO(), ea.p, in, g, newSigner(workDir), ea.bv, emitNow, out.logf)
 }
 
 // notesStager is the repository surface the signing half alone needs:
 // a scratch ledger to write into, so git stores every link exactly as
 // it would in the ledger while the ledger itself never moves.
 type notesStager interface {
-	StageNotes() (func() error, error)
+	StageNotes(ctx context.Context) (func(context.Context) error, error)
 }
 
 // signLinks is `emit chain --no-append`: the signing half against a
@@ -607,18 +613,18 @@ func signLinks(ea *emitArgs, in *emit.ChainInputs, g emit.Git, workDir string, o
 		return errors.New("emit: this repository cannot stage a ledger — --no-append has nowhere to sign against")
 	}
 
-	release, err := st.StageNotes()
+	release, err := st.StageNotes(context.TODO())
 	if err != nil {
 		return err
 	}
 
 	defer func() {
-		if rerr := release(); rerr != nil && err == nil {
+		if rerr := release(context.TODO()); rerr != nil && err == nil {
 			err = rerr
 		}
 	}()
 
-	revs, err := emit.ChainLinks(ea.p, in, g, newSigner(workDir), ea.bv, emitNow, out.logf)
+	revs, err := emit.ChainLinks(context.TODO(), ea.p, in, g, newSigner(workDir), ea.bv, emitNow, out.logf)
 	if err != nil {
 		return err
 	}
@@ -626,7 +632,7 @@ func signLinks(ea *emitArgs, in *emit.ChainInputs, g emit.Git, workDir string, o
 	links := make([]emit.LinkFile, 0, len(revs))
 
 	for _, rev := range revs {
-		note, nerr := g.Note(rev)
+		note, nerr := g.Note(context.TODO(), rev)
 		if nerr != nil {
 			return fmt.Errorf("emit: reading the staged note for %s: %w", rev, nerr)
 		}
@@ -662,7 +668,7 @@ func runEmitChainAppend(ea *emitArgs, out *latch) error {
 
 	in := &emit.AppendInputs{Owner: ea.coords.Owner, Repo: ea.coords.Repo, Ref: ea.ref, Links: ea.linkFiles}
 
-	return emit.Append(ea.p, in, g, ea.bv, out.logf)
+	return emit.Append(context.TODO(), ea.p, in, g, ea.bv, out.logf)
 }
 
 // runEmitVSA verifies the release in full and renders the verdict
@@ -673,7 +679,7 @@ func runEmitVSA(ea *emitArgs, out *latch) error {
 	sboms := verify.SBOMs{Assets: ea.sbomList, Planned: ea.inventoryList}
 
 	verdict, err := verify.Release(
-		ea.p, ea.coords, ea.subjectList, sboms, pins, verify.NewStoreView(newStore(false)), ea.bv, out.logf,
+		context.TODO(), ea.p, ea.coords, ea.subjectList, sboms, pins, verify.NewStoreView(newStore(false)), ea.bv, out.logf,
 	)
 	if err != nil {
 		return err

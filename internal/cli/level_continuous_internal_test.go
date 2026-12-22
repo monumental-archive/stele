@@ -15,6 +15,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -101,7 +102,7 @@ type storeForgeStream struct {
 	attErr  error
 }
 
-func (f *storeForgeStream) Attestations(_, _, hex string) ([]jsonx.Raw, error) {
+func (f *storeForgeStream) Attestations(_ context.Context, _, _, hex string) ([]jsonx.Raw, error) {
 	if f.attErr != nil {
 		return nil, f.attErr
 	}
@@ -147,7 +148,7 @@ func signedBy(name, statement string) (jsonx.Raw, *trust.Verified) {
 // so a decision over it can be joined.
 type streamScanner struct{}
 
-func (streamScanner) Scan([]byte) ([]byte, error) {
+func (streamScanner) Scan(context.Context, []byte) ([]byte, error) {
 	return []byte(`{"results":[{"packages":[{` +
 		`"package":{"name":"loom-core","version":"0.1.0","ecosystem":"cargo"},` +
 		`"vulnerabilities":[{"id":"GHSA-loom"}]}]}]}`), nil
@@ -496,7 +497,7 @@ func TestContinuousWithoutTrustMaterial(t *testing.T) {
 	swapStreamSeams(t, forge, scriptedOCI{resolved: indexDigest, index: twoArchIndex}, nil)
 
 	orig := resolveTrustedRoot
-	resolveTrustedRoot = func(trust.RootPlan) ([]byte, error) { return nil, errors.New("no root") }
+	resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return nil, errors.New("no root") }
 
 	t.Cleanup(func() { resolveTrustedRoot = orig })
 
@@ -709,7 +710,7 @@ func TestStrangerDeclaresItsOwnSurface(t *testing.T) {
 // the decode the gather runs is the one a clean live publish meets.
 type cleanStreamScanner struct{}
 
-func (cleanStreamScanner) Scan([]byte) ([]byte, error) {
+func (cleanStreamScanner) Scan(context.Context, []byte) ([]byte, error) {
 	return []byte(`{"results":[],"experimental_config":{"licenses":{"summary":false,"allowlist":null}}}`), nil
 }
 
@@ -718,13 +719,13 @@ func (cleanStreamScanner) Scan([]byte) ([]byte, error) {
 // the publish, the smallest set a decision could be owed for.
 type oneFindingScanner struct{ calls *int }
 
-func (s oneFindingScanner) Scan(sbom []byte) ([]byte, error) {
+func (s oneFindingScanner) Scan(ctx context.Context, sbom []byte) ([]byte, error) {
 	*s.calls++
 	if *s.calls > 1 {
-		return cleanStreamScanner{}.Scan(sbom)
+		return cleanStreamScanner{}.Scan(ctx, sbom)
 	}
 
-	return streamScanner{}.Scan(sbom)
+	return streamScanner{}.Scan(ctx, sbom)
 }
 
 // TestContinuousPublishWithoutDecisionDocument is stele#362: a stream

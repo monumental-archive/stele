@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -47,29 +48,55 @@ const (
 // tool whose job is asserting facts must not report success after
 // failing to write its output.
 func Run(args []string, stdout, stderr io.Writer) int {
-	return run(newEnv(stdout, stderr), args)
+	return RunContext(context.Background(), args, stdout, stderr)
 }
 
-// run is Run in an environment the caller built.
-func run(e *env, args []string) int {
+// RunContext is Run for a caller that may interrupt it: when ctx ends,
+// what the run started ends with it, and the run could not judge.
+func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return run(ctx, newEnv(stdout, stderr), args)
+}
+
+// run is RunContext in an environment the caller built.
+func run(ctx context.Context, e *env, args []string) int {
 	c, err := find(args)
 	if err != nil {
-		return conclude(e.stderr, err)
+		return conclude(ctx, e.stderr, err)
 	}
 
 	if c.oldRun != nil {
-		return c.oldRun(c.args, e.stdout, e.stderr)
+		return c.runOld(ctx, e)
 	}
 
-	return conclude(e.stderr, c.run(e, c.args))
+	return conclude(ctx, e.stderr, c.run(ctx, e, c.args))
 }
 
 // call is the code a command line names and the arguments left for it:
 // run, or oldRun where the command has not moved to that form yet.
 type call struct {
-	run    func(e *env, args []string) error
+	run    func(ctx context.Context, e *env, args []string) error
 	oldRun func(args []string, stdout, stderr io.Writer) int
 	args   []string
+}
+
+// runOld runs a command of the old form, which is not handed the
+// context: when ctx ends, the run stops waiting for it, and what it
+// started ends or not as it did before there was a context.
+func (c *call) runOld(ctx context.Context, e *env) int {
+	code := make(chan int, 1)
+
+	go func() {
+		defer close(code)
+
+		code <- c.oldRun(c.args, e.stdout, e.stderr)
+	}()
+
+	select {
+	case got := <-code:
+		return got
+	case <-ctx.Done():
+		return conclude(ctx, e.stderr, context.Cause(ctx))
+	}
 }
 
 // find walks the tree to the command args name.
@@ -222,7 +249,7 @@ func usage(w io.Writer) error {
 }
 
 // runHelp is `stele help`.
-func runHelp(e *env, _ []string) error {
+func runHelp(_ context.Context, e *env, _ []string) error {
 	if err := usage(e.stdout); err != nil {
 		return asOutput(err)
 	}
@@ -231,7 +258,7 @@ func runHelp(e *env, _ []string) error {
 }
 
 // runVersion is `stele version`.
-func runVersion(e *env, _ []string) error {
+func runVersion(_ context.Context, e *env, _ []string) error {
 	if err := version(e.stdout); err != nil {
 		return asOutput(err)
 	}

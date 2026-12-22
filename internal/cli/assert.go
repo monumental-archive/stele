@@ -12,6 +12,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -196,11 +197,11 @@ type storeAttestor struct {
 // verifies under the identity AND was signed from an expected pin
 // (when pins are given) AND carries the required predicate type.
 func (a storeAttestor) Verify(
-	owner, repo, subjectDigest string, candidates []assert.Candidate, predicateType string,
+	ctx context.Context, owner, repo, subjectDigest string, candidates []assert.Candidate, predicateType string,
 ) error {
 	hex := strings.TrimPrefix(subjectDigest, "sha256:")
 
-	bundles, err := a.forge.Attestations(owner, repo, hex)
+	bundles, err := a.forge.Attestations(ctx, owner, repo, hex)
 	if err != nil {
 		return fmt.Errorf("store read: %w", err)
 	}
@@ -417,7 +418,7 @@ func assertEvidence(args []string, stdout, stderr io.Writer) int {
 
 	if depth == depthFull || storeHalvesDeclared(pol) {
 		var rerr error
-		if rootJSON, rerr = root.resolve(resolveTrustedRoot); rerr != nil {
+		if rootJSON, rerr = root.resolve(context.TODO(), resolveTrustedRoot); rerr != nil {
 			return usageFail(rerr.Error())
 		}
 	}
@@ -456,7 +457,9 @@ func assertEvidence(args []string, stdout, stderr io.Writer) int {
 		return refuseToStart(targetEvidence, scope.Subject(), perr, jsonOut, stdout, stderr)
 	}
 
-	rep, err := assert.Evidence(pol, pop, forge, src, attestor, j, pinFiles, full, out.logf, root.facts()...)
+	rep, err := assert.Evidence(
+		context.TODO(), pol, pop, forge, src, attestor, j, pinFiles, full, out.logf, root.facts()...,
+	)
 	if out.err != nil {
 		return exitIO
 	}
@@ -644,10 +647,10 @@ func resolvePopulation(
 		// Not an error here: a single-repository scope needs no
 		// listing at all, and the population says so by name when one
 		// is actually required.
-		return scope.Resolve(nil, d)
+		return scope.Resolve(context.TODO(), nil, d)
 	}
 
-	return scope.Resolve(lister, d)
+	return scope.Resolve(context.TODO(), lister, d)
 }
 
 // refuseToStart seals and emits the report a walk that never learned
@@ -882,7 +885,7 @@ func assertImageFacts(args []string, stdout, stderr io.Writer) int {
 		out = &latch{w: stderr}
 	}
 
-	rep, err := assert.ImageFacts(image, digest, []byte(facts), newOCIReader(), j, out.logf)
+	rep, err := assert.ImageFacts(context.TODO(), image, digest, []byte(facts), newOCIReader(), j, out.logf)
 	if out.err != nil {
 		return exitIO
 	}
@@ -907,7 +910,7 @@ func assertImageFacts(args []string, stdout, stderr io.Writer) int {
 func emitReport(rep *report.Report, jsonOut bool, stdout, stderr io.Writer) int {
 	e := &env{stdout: stdout, stderr: stderr}
 
-	return conclude(stderr, e.emitReport(rep, jsonOut))
+	return conclude(context.TODO(), stderr, e.emitReport(context.TODO(), rep, jsonOut))
 }
 
 // emitJudgedSet places the collapsed entry set the judgment judged,
@@ -1050,7 +1053,7 @@ func assertBlastRadius(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 
-	rep, err := assert.BlastRadius(pol, pop, forge, newScanner(), decisions, j, out.logf)
+	rep, err := assert.BlastRadius(context.TODO(), pol, pop, forge, newScanner(), decisions, j, out.logf)
 	if out.err != nil {
 		return exitIO
 	}
@@ -1189,7 +1192,7 @@ func assertTags(args []string, stdout, stderr io.Writer) int {
 	// notes: the ledger annotates branch commits a tag may not reach,
 	// and the policy names no branch to narrow it to (stele#384).
 	git := newGitSession(gitfetch.Want{Heads: true, NotesRef: *pol.Tags.NotesRef, Tags: true}, out.logf)
-	if cerr := git.Check(); cerr != nil {
+	if cerr := git.Check(context.TODO()); cerr != nil {
 		return usageFail(cerr.Error())
 	}
 	defer closeSession(git, stderr)
@@ -1207,7 +1210,7 @@ func assertTags(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 
-	rep, err := assert.Tags(pol, pop, git, tv, j, out.logf, root.facts()...)
+	rep, err := assert.Tags(context.TODO(), pol, pop, git, tv, j, out.logf, root.facts()...)
 	if out.err != nil {
 		return exitIO
 	}
@@ -1288,7 +1291,7 @@ func assertChains(args []string, stdout, stderr io.Writer) int {
 
 	notesRef, refs := *vpol.Source.NotesRef, protectedRefs(vpol.Source)
 
-	rootJSON, err := root.resolve(resolveTrustedRoot)
+	rootJSON, err := root.resolve(context.TODO(), resolveTrustedRoot)
 	if err != nil {
 		return usageFail(err.Error())
 	}
@@ -1306,7 +1309,7 @@ func assertChains(args []string, stdout, stderr io.Writer) int {
 	// Each protected branch commits-only and the ledger whole, one
 	// fetch per repository (stele#384).
 	git := newGitSession(gitfetch.Want{Branches: refs, NotesRef: notesRef}, out.logf)
-	if cerr := git.Check(); cerr != nil {
+	if cerr := git.Check(context.TODO()); cerr != nil {
 		return usageFail(cerr.Error())
 	}
 	defer closeSession(git, stderr)
@@ -1325,7 +1328,7 @@ func assertChains(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 
-	rep, err := assert.Chains(pol, pop, git, cv, notesRef, refs, j, out.logf, root.facts()...)
+	rep, err := assert.Chains(context.TODO(), pol, pop, git, cv, notesRef, refs, j, out.logf, root.facts()...)
 	if out.err != nil {
 		return exitIO
 	}
@@ -1365,13 +1368,13 @@ type chainWalker struct {
 }
 
 // Verify implements assert.ChainVerifier.
-func (c chainWalker) Verify(owner, repo, ref string) (int, error) {
-	r, err := c.git.Repo(owner, repo)
+func (c chainWalker) Verify(ctx context.Context, owner, repo, ref string) (int, error) {
+	r, err := c.git.Repo(ctx, owner, repo)
 	if err != nil {
 		return 0, err
 	}
 
-	h, err := r.Snapshot(ref)
+	h, err := r.Snapshot(ctx, ref)
 	if err != nil {
 		return 0, err
 	}
@@ -1412,7 +1415,7 @@ func loadTagVerifier(pol *assert.Policy, root *rootFlags, stderr io.Writer) (ass
 		return nil, exitUsage
 	}
 
-	rootJSON, err := root.resolve(resolveTrustedRoot)
+	rootJSON, err := root.resolve(context.TODO(), resolveTrustedRoot)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -1456,8 +1459,8 @@ type tagTrust struct {
 	id trust.TagIdentity
 }
 
-func (t tagTrust) Verify(payload, signature []byte, floor string) (assert.TagProof, error) {
-	verdict, err := t.v.VerifyTag(payload, signature, t.id, trust.TagFloor(floor))
+func (t tagTrust) Verify(ctx context.Context, payload, signature []byte, floor string) (assert.TagProof, error) {
+	verdict, err := t.v.VerifyTag(ctx, payload, signature, t.id, trust.TagFloor(floor))
 	if err != nil {
 		return assert.TagProof{}, err
 	}

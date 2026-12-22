@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/trust"
 )
 
 const (
@@ -283,5 +284,62 @@ func TestDeriveSignerDigestBrokenStream(t *testing.T) {
 
 	if code := Run(args, &bytes.Buffer{}, failWriterI{}); code != exitIO {
 		t.Fatalf("a broken log stream exited %d, want %d", code, exitIO)
+	}
+}
+
+// identityBV is truthfulBV that keeps the identity each verification
+// asked for.
+type identityBV struct {
+	truthfulBV
+
+	asked *[]string
+}
+
+func (b identityBV) Attestation(raw []byte, id trust.Identity, sha256Hex string) (*trust.Verified, error) {
+	*b.asked = append(*b.asked, id.SAN)
+
+	return b.truthfulBV.Attestation(raw, id, sha256Hex)
+}
+
+// TestSignerDigestAndVerifyExpandOneWay: the pin `derive signer-digest`
+// derives and the identity `verify release` expects are two readings of
+// one policy field, so a templated signer must name one path to both.
+func TestSignerDigestAndVerifyExpandOneWay(t *testing.T) {
+	const (
+		template = "{owner}/signer/.github/workflows/sign-{repo}.yml"
+		filled   = "acme/signer/.github/workflows/sign-widget.yml"
+	)
+
+	w := newReleaseWorld(t)
+	subjects, sboms := w.manifests(t)
+	px := files(t)
+	policy := writePolicy(t, strings.Replace(testPolicy, relSignerWF, template, 1))
+
+	tree := t.TempDir()
+	writeTree(t, tree, map[string]string{"publish.yml": signerCall(filled + "@" + signerPinA)})
+
+	var stdout, stderr bytes.Buffer
+
+	code := Run([]string{
+		"derive", "signer-digest", "--policy", policy, "--workflows", tree, "--repo", "acme/widget",
+	}, &stdout, &stderr)
+	if want := "pins " + filled + " at " + signerPinA; code != exitOK || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("derive signer-digest = %d, %q; want %q", code, stderr.String(), want)
+	}
+
+	var asked []string
+
+	e := scriptedEnv(t, identityBV{truthfulBV: w.bv, asked: &asked}, w.store)
+
+	// The release was signed by the literal signer, so the run refuses:
+	// what it asked for is the subject.
+	runIn(t, e, []string{
+		"verify", "release", "--policy", policy, "--trusted-root", px.root,
+		"--repo", "acme/widget", "--tag", relTag, "--subjects", subjects, "--sboms", sboms,
+		"--signer-digest", strings.TrimSpace(stdout.String()), "--machinery-digest", strings.Repeat("b", 40),
+	}, &stdout, &stderr)
+
+	if want := "https://github.com/" + filled + "@" + signerPinA; len(asked) != 1 || asked[0] != want {
+		t.Fatalf("verify release expected the identities %q, want exactly %q", asked, want)
 	}
 }

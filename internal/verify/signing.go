@@ -46,12 +46,12 @@ type SourceSigning struct {
 // every field the rule reads.
 func NewSourceSigning(p *policy.Policy, r Repository, sigs Signatures) *SourceSigning {
 	s := &SourceSigning{
-		current: trust.Identity{SAN: r.Expand(*p.Source.Identity), Issuer: *p.Issuer},
+		current: trust.Identity{SAN: p.Source.Identity.For(r.Owner, r.Name), Issuer: *p.Issuer},
 		sigs:    sigs,
 	}
 
 	if l := p.Source.LegacyIdentity; l != nil {
-		s.legacy = &trust.Identity{SAN: r.Expand(*l.Identity), Issuer: *p.Issuer}
+		s.legacy = &trust.Identity{SAN: l.Identity.For(r.Owner, r.Name), Issuer: *p.Issuer}
 		s.until, s.dated = l.UntilTime()
 	}
 

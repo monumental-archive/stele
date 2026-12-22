@@ -6,6 +6,7 @@
 package assert_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -136,6 +137,17 @@ func TestPublishedPolicyRefusals(t *testing.T) {
 			reg(`{"extension": ".crate", "url": "https://x.example/{name}/{file}"}`),
 			"published.registries[0].url uses {name}, which needs a coordinate",
 		},
+		// Two faults: the one the template states first is named.
+		{
+			"a coordinate placeholder before an unknown one",
+			reg(`{"extension": ".crate", "url": "https://x.example/{version}/{name}/{owner}"}`),
+			"published.registries[0].url uses {version}, which needs a coordinate",
+		},
+		{
+			"an unknown placeholder before a coordinate one",
+			reg(`{"extension": ".crate", "url": "https://x.example/{file}/{owner}/{name}"}`),
+			"published.registries[0].url carries placeholder {owner} — the vocabulary is",
+		},
 		{
 			"a template that is no URL around its placeholders",
 			reg(`{"extension": ".crate", "url": "https:///{file}"}`),
@@ -214,7 +226,8 @@ func TestPublishedLocateRefusals(t *testing.T) {
 	t.Parallel()
 
 	pol := loadPublished(t, `{"registries": [`+crates+`, `+npm+`,
-	  {"extension": ".bin", "coordinate": "declared", "url": "https://files.example/{name}/{file}"}]}`)
+	  {"extension": ".bin", "coordinate": "declared", "url": "https://files.example/{name}/{file}"},
+	  {"extension": ".whl", "coordinate": "declared", "url": "https://files.example/{version}/{name}/{file}"}]}`)
 
 	tests := []struct {
 		name, file string
@@ -261,6 +274,12 @@ func TestPublishedLocateRefusals(t *testing.T) {
 			packages: map[string]assert.Package{".tgz": {Name: "w", Version: ".."}},
 			want:     `acme-w.tgz: {version} ".." cannot stand in a URL path`,
 		},
+		{
+			name:     "a name and a version that both walk the path, named in the template's order",
+			file:     "w.whl",
+			packages: map[string]assert.Package{".whl": {Name: "..", Version: "."}},
+			want:     `w.whl: {version} "." cannot stand in a URL path`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -288,7 +307,7 @@ type pubWorld struct {
 	asked    []string
 }
 
-func (w *pubWorld) Fetch(name, url string) (string, error) {
+func (w *pubWorld) Fetch(_ context.Context, name, url string) (string, error) {
 	w.asked = append(w.asked, url)
 
 	if d, ok := w.served[url]; ok {
@@ -298,7 +317,7 @@ func (w *pubWorld) Fetch(name, url string) (string, error) {
 	return "", fmt.Errorf("%s: not served after 10 minutes", name)
 }
 
-func (w *pubWorld) Resolve(image, tag string) (string, error) {
+func (w *pubWorld) Resolve(_ context.Context, image, tag string) (string, error) {
 	w.asked = append(w.asked, image+":"+tag)
 
 	if d, ok := w.resolved[image+":"+tag]; ok {
@@ -432,7 +451,7 @@ func TestPublishedJudgment(t *testing.T) {
 
 			var logs []string
 
-			rep := assert.Published("acme/app@v1.0.0", tt.files, tt.images, &w, &w, report.NewJournal(),
+			rep := assert.Published(t.Context(), "acme/app@v1.0.0", tt.files, tt.images, &w, &w, report.NewJournal(),
 				func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) })
 
 			if rep.Verdict() != tt.verdict {

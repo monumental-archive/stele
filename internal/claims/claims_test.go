@@ -15,6 +15,7 @@
 package claims_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -131,7 +132,7 @@ type fakeRules struct {
 	fetched    []int64
 }
 
-func (f *fakeRules) BranchRules(_, _, _ string) ([]byte, error) {
+func (f *fakeRules) BranchRules(_ context.Context, _, _, _ string) ([]byte, error) {
 	if f.branchErr != nil {
 		return nil, f.branchErr
 	}
@@ -139,7 +140,7 @@ func (f *fakeRules) BranchRules(_, _, _ string) ([]byte, error) {
 	return []byte(f.branch), nil
 }
 
-func (f *fakeRules) Rulesets(_, _ string) ([]byte, error) {
+func (f *fakeRules) Rulesets(_ context.Context, _, _ string) ([]byte, error) {
 	if f.listingErr != nil {
 		return nil, f.listingErr
 	}
@@ -147,7 +148,7 @@ func (f *fakeRules) Rulesets(_, _ string) ([]byte, error) {
 	return []byte(f.listing), nil
 }
 
-func (f *fakeRules) Ruleset(_, _ string, id int64) ([]byte, error) {
+func (f *fakeRules) Ruleset(_ context.Context, _, _ string, id int64) ([]byte, error) {
 	f.fetched = append(f.fetched, id)
 
 	if err := f.rulesetErr[id]; err != nil {
@@ -168,7 +169,7 @@ type fakeTree struct {
 	err   error
 }
 
-//nolint:gocritic // unnamedResult: content, found, error — the TreeReader shape
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (f fakeTree) File(path string) ([]byte, bool, error) {
 	if f.err != nil {
 		return nil, false, f.err
@@ -246,7 +247,7 @@ func mutate(t *testing.T, doc string, fn func(map[string]any)) string {
 func TestDeriveTheWholeClaimSet(t *testing.T) {
 	t.Parallel()
 
-	payload, err := deriver(liveRules(), liveTree()).Derive(orgTable(t), "acme", "widget", "main")
+	payload, err := deriver(liveRules(), liveTree()).Derive(t.Context(), orgTable(t), "acme", "widget", "main")
 	if err != nil {
 		t.Fatalf("Derive = %v", err)
 	}
@@ -291,7 +292,7 @@ func TestDeriveTheWholeClaimSet(t *testing.T) {
 func TestEvidenceIsTheWitness(t *testing.T) {
 	t.Parallel()
 
-	payload, err := deriver(liveRules(), liveTree()).Derive(orgTable(t), "acme", "widget", "main")
+	payload, err := deriver(liveRules(), liveTree()).Derive(t.Context(), orgTable(t), "acme", "widget", "main")
 	if err != nil {
 		t.Fatalf("Derive = %v", err)
 	}
@@ -382,7 +383,7 @@ func TestReadRefusals(t *testing.T) {
 			rules := liveRules()
 			tt.degrade(rules)
 
-			_, err := deriver(rules, liveTree()).Derive(orgTable(t), "acme", "widget", "main")
+			_, err := deriver(rules, liveTree()).Derive(t.Context(), orgTable(t), "acme", "widget", "main")
 			if err == nil {
 				t.Fatal("Derive = nil error, want a refusal")
 			}
@@ -471,7 +472,7 @@ func TestLapseDropsExactlyItsOwnProperty(t *testing.T) {
 			rules := liveRules()
 			tt.degrade(t, rules)
 
-			payload, err := deriver(rules, liveTree()).Derive(orgTable(t), "acme", "widget", "main")
+			payload, err := deriver(rules, liveTree()).Derive(t.Context(), orgTable(t), "acme", "widget", "main")
 			if err != nil {
 				t.Fatalf("Derive = %v, want a lapse to under-claim rather than fail", err)
 			}
@@ -543,7 +544,7 @@ func TestGatedClaims(t *testing.T) {
 				tt.rules(rules)
 			}
 
-			payload, err := deriver(rules, tt.tree).Derive(orgTable(t), "acme", "widget", "main")
+			payload, err := deriver(rules, tt.tree).Derive(t.Context(), orgTable(t), "acme", "widget", "main")
 
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
@@ -583,7 +584,7 @@ func TestUnreadScopesAreNeverFetched(t *testing.T) {
 	rules.listing = `[]`
 	rules.listingErr = errors.New("403")
 
-	payload, err := deriver(rules, liveTree()).Derive(table, "acme", "widget", "main")
+	payload, err := deriver(rules, liveTree()).Derive(t.Context(), table, "acme", "widget", "main")
 	if err != nil {
 		t.Fatalf("Derive = %v, want the tag scope to be untouched", err)
 	}
@@ -650,7 +651,7 @@ func TestHorizonFallbacks(t *testing.T) {
 			rules := liveRules()
 			rules.rulesets[101] = tt.ruleset(t)
 
-			payload, err := deriver(rules, liveTree()).Derive(orgTable(t), "acme", "widget", "main")
+			payload, err := deriver(rules, liveTree()).Derive(t.Context(), orgTable(t), "acme", "widget", "main")
 
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
@@ -985,7 +986,7 @@ func TestMalformedForgeAnswers(t *testing.T) {
 			rules := liveRules()
 			tt.degrade(rules)
 
-			_, err := deriver(rules, liveTree()).Derive(orgTable(t), "acme", "widget", "main")
+			_, err := deriver(rules, liveTree()).Derive(t.Context(), orgTable(t), "acme", "widget", "main")
 			if err == nil {
 				t.Fatal("Derive = nil error, want a named failure")
 			}
@@ -1009,7 +1010,7 @@ func TestDeriveValidatesTheTable(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := deriver(liveRules(), liveTree()).Derive(broken, "acme", "widget", "main"); err == nil {
+	if _, err := deriver(liveRules(), liveTree()).Derive(t.Context(), broken, "acme", "widget", "main"); err == nil {
 		t.Fatal("Derive = nil error, want the table refusal")
 	}
 }

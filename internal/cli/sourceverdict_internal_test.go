@@ -9,6 +9,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"os"
@@ -338,12 +339,12 @@ func TestEmitSourceVSAWritesTheEnvelopeWithoutARelease(t *testing.T) {
 
 	vp := loadTestPolicy(t)
 
-	r, err := gitrepo.Open(w.repo.Dir, "refs/notes/commits")
+	r, err := gitrepo.Open(t.Context(), w.repo.Dir, "refs/notes/commits")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	h, err := r.Snapshot("refs/heads/main")
+	h, err := r.Snapshot(t.Context(), "refs/heads/main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -798,7 +799,7 @@ type assetForge struct {
 	assets map[string][]byte // repo@tag/name
 }
 
-func (f assetForge) Asset(_, repo, tag, name string) ([]byte, error) {
+func (f assetForge) Asset(_ context.Context, _, repo, tag, name string) ([]byte, error) {
 	b, ok := f.assets[repo+"@"+tag+"/"+name]
 	if !ok {
 		return nil, errors.New("no such asset")
@@ -847,7 +848,7 @@ func (w *sourceWorld) verifySource(t *testing.T, policyPath, tag string, extra .
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run(args, &stdout, &stderr)
+	code := runIn(t, newTestEnv(t), args, &stdout, &stderr)
 
 	return sourceRun{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
@@ -1020,7 +1021,7 @@ func TestEngineVerifierSourceVSA(t *testing.T) {
 
 	w.publishedVerdict(t, relTag)
 
-	env, err := newForge().Asset("acme", "widget", relTag, "source-verdict.json")
+	env, err := newForge().Asset(t.Context(), "acme", "widget", relTag, "source-verdict.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1043,7 +1044,7 @@ func TestEngineVerifierSourceVSA(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tt.ev.SourceVSA(verify.Coords{Owner: "acme", Repo: "widget", Tag: relTag}, env, sourcePins())
+			err := tt.ev.SourceVSA(t.Context(), verify.Coords{Owner: "acme", Repo: "widget", Tag: relTag}, env, sourcePins())
 			if tt.want == "" {
 				if err != nil {
 					t.Fatalf("SourceVSA = %v", err)
@@ -1129,7 +1130,9 @@ func TestEngineVerifierSourceVSAWalksTheChainOnce(t *testing.T) {
 				map[string]*gittest.Repo{"acme/widget": w.repo})
 
 			for _, tag := range []string{relTag, nextTag} {
-				err := ev.SourceVSA(verify.Coords{Owner: "acme", Repo: "widget", Tag: tag}, envelopes[tag], sourcePins())
+				err := ev.SourceVSA(
+					t.Context(), verify.Coords{Owner: "acme", Repo: "widget", Tag: tag}, envelopes[tag], sourcePins(),
+				)
 
 				switch {
 				case tt.want == "" && err != nil:

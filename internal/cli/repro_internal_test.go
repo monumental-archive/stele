@@ -125,7 +125,7 @@ func TestVerifyReproPass(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
 		"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t), "--json",
 	}, &stdout, &stderr)
@@ -154,7 +154,7 @@ func TestVerifyReproTakesTheReleasedManifestWhole(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.44.1",
 		"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t), "--json",
 	}, &stdout, &stderr)
@@ -187,7 +187,7 @@ func TestVerifyReproReadsTheManifestTyping(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
 		"--released", sub, "--rebuilt", reb, "--json",
 	}, &stdout, &stderr)
@@ -211,7 +211,7 @@ func TestVerifyReproRefusesAManifestItCannotRead(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
 		"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t),
 	}, &stdout, &stderr)
@@ -230,7 +230,7 @@ func TestVerifyReproDivergenceFails(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
 		"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t),
 	}, &stdout, &stderr)
@@ -265,7 +265,7 @@ func TestVerifyReproEmptySubjectPopulationCannotJudge(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, newTestEnv(t), []string{
 				"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
 				"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t),
 			}, &stdout, &stderr)
@@ -326,7 +326,7 @@ func TestVerifyReproUsageRefusals(t *testing.T) {
 		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d; stderr: %s", code, exitUsage, stderr.String())
 			}
 		})
@@ -378,7 +378,7 @@ func TestVerifyReproScopesToTheClassUnderRebuild(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.25.3",
 		"--released", sub, "--rebuilt", reb, "--class", "pgrx-extension", "--json",
 	}, &stdout, &stderr)
@@ -418,7 +418,7 @@ func TestVerifyReproScopeStaysLoudInsideItsClass(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.25.3",
 		"--released", sub, "--rebuilt", reb, "--class", "rust-binary", "--json",
 	}, &stdout, &stderr)
@@ -498,7 +498,7 @@ func TestVerifyReproStatesWhatItCovered(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(args, &stdout, &stderr); code != exitOK {
+			if code := runIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitOK {
 				t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 			}
 
@@ -543,7 +543,7 @@ func TestVerifyReproRefusesAClassTheReleaseNeverShipped(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
 		"--released", sub, "--rebuilt", reb, "--class", "go-binaries",
 	}, &stdout, &stderr)
@@ -567,7 +567,7 @@ func TestVerifyReproScopedToAClassThatShipsNoAssets(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
 		"--released", sub, "--rebuilt", reb, "--class", "oci-image", "--json",
 	}, &stdout, &stderr)
@@ -613,7 +613,7 @@ func TestVerifyReproScopesToTheDeclaredTargets(t *testing.T) {
 	t.Run("declaring no target judges the whole class, as it did", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		if code := Run(base, &stdout, &stderr); code != exitRefused {
+		if code := runIn(t, newTestEnv(t), base, &stdout, &stderr); code != exitRefused {
 			t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitRefused, stdout.String())
 		}
 
@@ -625,7 +625,7 @@ func TestVerifyReproScopesToTheDeclaredTargets(t *testing.T) {
 	t.Run("declaring the target under test judges that target", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		if code := Run(append(base, "--targets", muslX86), &stdout, &stderr); code != exitOK {
+		if code := runIn(t, newTestEnv(t), append(base, "--targets", muslX86), &stdout, &stderr); code != exitOK {
 			t.Fatalf("Run = %d — artifacts nobody rebuilt were judged\nstdout: %s\nstderr: %s",
 				code, stdout.String(), stderr.String())
 		}
@@ -701,7 +701,7 @@ func TestVerifyReproDeclaredTargetStaysLoud(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, newTestEnv(t), []string{
 				"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
 				"--released", sub, "--rebuilt", reb, "--class", "rust-binary", "--targets", muslX86, "--json",
 			}, &stdout, &stderr)
@@ -764,7 +764,7 @@ func TestVerifyReproDeclaredTargetTheReleaseCannotPlace(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, newTestEnv(t), []string{
 				"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
 				"--released", sub, "--rebuilt", reb, "--policy", reproPolicy(t),
 				"--targets", tt.targets, "--json",
@@ -806,7 +806,7 @@ func TestVerifyReproPartlyPlaceableDeclarationCannotJudge(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0", "--released", sub, "--rebuilt", reb,
 		"--targets", muslX86 + ",riscv64gc-unknown-linux-gnu", "--json",
 	}, &stdout, &stderr)
@@ -841,7 +841,7 @@ func TestVerifyReproUndeclaredTargetProducesNothing(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
 		"--released", sub, "--rebuilt", reb, "--targets", muslX86, "--json",
 	}, &stdout, &stderr)
@@ -873,7 +873,7 @@ func TestVerifyReproRefusesADeclarationWithAHole(t *testing.T) {
 		t.Run(targets, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, newTestEnv(t), []string{
 				"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
 				"--released", sub, "--rebuilt", reb, "--targets", targets,
 			}, &stdout, &stderr)
@@ -897,7 +897,7 @@ func TestVerifyReproUnmetClassSaysWhatTheTargetsBecame(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0", "--released", sub, "--rebuilt", reb,
 		"--class", "go-binary", "--targets", muslX86, "--json",
 	}, &stdout, &stderr)
@@ -947,7 +947,7 @@ func TestVerifyReproRefusesAnEmptyTargetDeclaration(t *testing.T) {
 			}
 
 			var stdout, stderr bytes.Buffer
-			if code := Run(args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
 			}
 

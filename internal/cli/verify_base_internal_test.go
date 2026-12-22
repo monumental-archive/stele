@@ -9,6 +9,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -82,37 +83,40 @@ func publicGood(t *testing.T) string {
 	return tempFile(t, "root.json", string(upstreamRoot(t, "public-good.json")))
 }
 
-// swapBaseForge serves the attestation store from forge.
-func swapBaseForge(t *testing.T, forge gh.Forge) {
+// recordedForge is an environment over the recorded attestation store.
+func recordedForge(t *testing.T) *env {
 	t.Helper()
 
-	orig := newForge
-	newForge = func() gh.Forge { return forge }
-
-	t.Cleanup(func() { newForge = orig })
+	return servedBy(t, gh.Snapshot{Dir: "testdata/base-images"})
 }
 
-// swapStatements serves the registry's provenance read from reader.
-func swapStatements(t *testing.T, reader oci.StatementReader) {
+// servedBy is an environment whose attestation store is forge's.
+func servedBy(t *testing.T, forge gh.Forge) *env {
 	t.Helper()
 
-	orig := newStatementReader
-	newStatementReader = func() oci.StatementReader { return reader }
+	e := newTestEnv(t)
+	e.newForge = func() gh.Forge { return forge }
 
-	t.Cleanup(func() { newStatementReader = orig })
+	return e
 }
 
-// runBase runs `stele verify base` with the policy and the arguments.
+// states serves the registry's provenance read from reader.
+func (e *env) states(reader oci.StatementReader) {
+	e.newStatementReader = func() oci.StatementReader { return reader }
+}
+
+// runBase runs `stele verify base` in e with the policy and the
+// arguments.
 //
 //nolint:gocritic // unnamedResult: code, stdout, stderr — the order Run's own signature implies
-func runBase(t *testing.T, policyDoc string, args ...string) (int, string, string) {
+func runBase(t *testing.T, e *env, policyDoc string, args ...string) (int, string, string) {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
 
 	argv := append([]string{"verify", "base", "--policy", tempFile(t, "policy.json", policyDoc)},
 		args...)
-	code := Run(argv, &stdout, &stderr)
+	code := runIn(t, e, argv, &stdout, &stderr)
 
 	return code, stdout.String(), stderr.String()
 }
@@ -128,9 +132,9 @@ func refArgs(refs ...string) []string {
 }
 
 // TestVerifyBaseRecorded is the issue's done-when, on the recorded
-// store. Not parallel: it swaps the forge seam.
+// store.
 func TestVerifyBaseRecorded(t *testing.T) {
-	swapBaseForge(t, gh.Snapshot{Dir: "testdata/base-images"})
+	e := recordedForge(t)
 
 	root := publicGood(t)
 
@@ -249,7 +253,7 @@ func TestVerifyBaseRecorded(t *testing.T) {
 				runner = tt.runner
 			}
 
-			code, stdout, stderr := runBase(t, scopedPolicy(signer, runner), append(refArgs(tt.refs...),
+			code, stdout, stderr := runBase(t, e, scopedPolicy(signer, runner), append(refArgs(tt.refs...),
 				"--trusted-root", root)...)
 			if code != tt.code {
 				t.Fatalf("code = %d, want %d\nstdout: %s\nstderr: %s", code, tt.code, stdout, stderr)
@@ -286,7 +290,7 @@ type recordingAttestor struct {
 	candidates []assert.Candidate
 }
 
-func (a *recordingAttestor) Verify(_, _, _ string, candidates []assert.Candidate, _ string) error {
+func (a *recordingAttestor) Verify(_ context.Context, _, _, _ string, candidates []assert.Candidate, _ string) error {
 	a.candidates = append(a.candidates, candidates...)
 
 	return nil
@@ -294,8 +298,7 @@ func (a *recordingAttestor) Verify(_, _, _ string, candidates []assert.Candidate
 
 // TestVerifyBaseProvenanceVerified: a reference under a
 // provenance-verified scope is judged by that kind's own judgment, the
-// one the corpus walk applies — the identity its pin implies. Not
-// parallel: it swaps the forge and attestor seams.
+// one the corpus walk applies — the identity its pin implies.
 func TestVerifyBaseProvenanceVerified(t *testing.T) {
 	root := publicGood(t)
 
@@ -304,12 +307,10 @@ func TestVerifyBaseProvenanceVerified(t *testing.T) {
 	t.Run("the identity the pin implies, approved", func(t *testing.T) {
 		att := &recordingAttestor{}
 
-		orig := newAttestor
-		newAttestor = func(gh.Forge, verify.BundleVerifier, string) assert.Attestor { return att }
+		e := newTestEnv(t)
+		e.newAttestor = func(gh.Forge, verify.BundleVerifier, string) assert.Attestor { return att }
 
-		t.Cleanup(func() { newAttestor = orig })
-
-		code, stdout, stderr := runBase(t, documentedPolicy(), append(refArgs(labPgRef), "--trusted-root", root)...)
+		code, stdout, stderr := runBase(t, e, documentedPolicy(), append(refArgs(labPgRef), "--trusted-root", root)...)
 		if code != exitOK || !strings.Contains(stdout,
 			"verify base: approved first-party base: "+labPgRef+" (under "+documented+")") {
 			t.Fatalf("code %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
@@ -325,7 +326,7 @@ func TestVerifyBaseProvenanceVerified(t *testing.T) {
 	// though no repository is named lab-pg — the guessed repository's
 	// store would have been empty.
 	t.Run("an exact identity, verified from the owner's store", func(t *testing.T) {
-		swapBaseForge(t, gh.Snapshot{Dir: "testdata/base-images"})
+		e := recordedForge(t)
 
 		const signedBy = "https://github.com/monumental-archive/signer/.github/workflows/sign.yml@" +
 			"0d6c6e297684c8ba401fb9c212532628fe552148"
@@ -334,7 +335,7 @@ func TestVerifyBaseProvenanceVerified(t *testing.T) {
 			`"https://github.com/monumental-archive/${repo}/.github/workflows/publish.yml@refs/tags/v${version}"`,
 			`"`+signedBy+`"`, 1)
 
-		code, stdout, stderr := runBase(t, doc, append(refArgs(labPgRef), "--trusted-root", root)...)
+		code, stdout, stderr := runBase(t, e, doc, append(refArgs(labPgRef), "--trusted-root", root)...)
 		if code != exitOK || !strings.Contains(stdout,
 			"verify base: approved first-party base: "+labPgRef+" (under "+signedBy+")") {
 			t.Fatalf("code %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
@@ -346,9 +347,9 @@ func TestVerifyBaseProvenanceVerified(t *testing.T) {
 	// bases carry the shared signer's identity — so that form could
 	// never approve one, which is why shared-signer exists.
 	t.Run("the documented example, over the org's real store", func(t *testing.T) {
-		swapBaseForge(t, gh.Snapshot{Dir: "testdata/base-images"})
+		e := recordedForge(t)
 
-		code, stdout, _ := runBase(t, documentedPolicy(), append(refArgs(labPgRef), "--trusted-root", root)...)
+		code, stdout, _ := runBase(t, e, documentedPolicy(), append(refArgs(labPgRef), "--trusted-root", root)...)
 		if code != exitRefused || !strings.Contains(stdout,
 			"no https://slsa.dev/provenance/v1 attestation verifies for this base under "+documented) {
 			t.Fatalf("code %d\nstdout: %s", code, stdout)
@@ -373,9 +374,9 @@ type baseReport struct {
 // report, over the claimed references alone — the base nothing claims
 // is named on the progress stream and counted nowhere.
 func TestVerifyBaseJSON(t *testing.T) {
-	swapBaseForge(t, gh.Snapshot{Dir: "testdata/base-images"})
+	e := recordedForge(t)
 
-	code, stdout, stderr := runBase(t, basePolicy(),
+	code, stdout, stderr := runBase(t, e, basePolicy(),
 		append(refArgs(debianRef, labPgRef, labPgRef), "--trusted-root", publicGood(t), "--json")...)
 	if code != exitOK {
 		t.Fatalf("code = %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
@@ -430,7 +431,7 @@ func TestVerifyBaseNothingToJudge(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			code, stdout, stderr := runBase(t, basePolicy(), tt.args...)
+			code, stdout, stderr := runBase(t, newTestEnv(t), basePolicy(), tt.args...)
 			if code != exitOK || stdout != tt.wantStdout || stderr != tt.wantStderr {
 				t.Fatalf("code = %d\nstdout: %q, want %q\nstderr: %q, want %q",
 					code, stdout, tt.wantStdout, stderr, tt.wantStderr)
@@ -442,6 +443,8 @@ func TestVerifyBaseNothingToJudge(t *testing.T) {
 // TestVerifyBaseUsage holds every refusal the mode makes before it
 // judges anything, each by its message.
 func TestVerifyBaseUsage(t *testing.T) {
+	e := newTestEnv(t)
+
 	t.Parallel()
 
 	const noSection = `{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
@@ -492,7 +495,7 @@ func TestVerifyBaseUsage(t *testing.T) {
 				doc = basePolicy()
 			}
 
-			code, stdout, stderr := runBase(t, doc, tt.args...)
+			code, stdout, stderr := runBase(t, e, doc, tt.args...)
 			if code != exitUsage || stdout != "" || !strings.Contains(stderr, tt.want) {
 				t.Fatalf("code = %d, stdout %q\nstderr: %s\nwant the refusal %q", code, stdout, stderr, tt.want)
 			}
@@ -501,14 +504,14 @@ func TestVerifyBaseUsage(t *testing.T) {
 
 	var stderr bytes.Buffer
 
-	if code := Run([]string{"verify", "base"}, &bytes.Buffer{}, &stderr); code != exitUsage ||
+	if code := runIn(t, newTestEnv(t), []string{"verify", "base"}, &bytes.Buffer{}, &stderr); code != exitUsage ||
 		stderr.String() != "stele verify base: --policy is required\n" {
 		t.Fatalf("no policy: code %d, stderr %q", code, stderr.String())
 	}
 
 	stderr.Reset()
 
-	if code := Run([]string{"verify", "base", "--policy", filepath.Join(t.TempDir(), "absent.json")},
+	if code := runIn(t, newTestEnv(t), []string{"verify", "base", "--policy", filepath.Join(t.TempDir(), "absent.json")},
 		&bytes.Buffer{}, &stderr); code != exitUsage || !strings.Contains(stderr.String(), "absent.json") {
 		t.Fatalf("an absent policy: code %d, stderr %q", code, stderr.String())
 	}
@@ -516,17 +519,17 @@ func TestVerifyBaseUsage(t *testing.T) {
 
 // TestVerifyBaseTrustGuards: a first-party reference owes trust
 // material, and a root that cannot be read, or that builds no
-// verifier, refuses before anything is judged. Not parallel: the
-// second row swaps nothing, but the first resolves a root from disk
-// beside tests that swap the verifier seam.
+// verifier, refuses before anything is judged.
 func TestVerifyBaseTrustGuards(t *testing.T) {
-	code, _, stderr := runBase(t, basePolicy(),
+	e := newTestEnv(t)
+
+	code, _, stderr := runBase(t, e, basePolicy(),
 		append(refArgs(latestRef), "--trusted-root", "/no/such/root.json")...)
 	if code != exitUsage || !strings.Contains(stderr, "/no/such/root.json") {
 		t.Fatalf("an unreadable root: code %d, stderr %q", code, stderr)
 	}
 
-	code, _, stderr = runBase(t, basePolicy(),
+	code, _, stderr = runBase(t, e, basePolicy(),
 		append(refArgs(latestRef), "--trusted-root", tempFile(t, "root.json", "not a root"))...)
 	if code != exitUsage || !strings.Contains(stderr, "stele verify base: trusted root:") {
 		t.Fatalf("a root that builds no verifier: code %d, stderr %q", code, stderr)
@@ -534,37 +537,33 @@ func TestVerifyBaseTrustGuards(t *testing.T) {
 
 	// An upstream reference alone owes none: its provenance is
 	// unsigned, so no root is read and a bad one is never noticed.
-	swapStatements(t, statementsFor(upstreamPlatforms(pgUpstreamURI)))
+	e.states(statementsFor(upstreamPlatforms(pgUpstreamURI)))
 
-	if code, stdout, stderr := runBase(t, basePolicy(),
+	if code, stdout, stderr := runBase(t, e, basePolicy(),
 		append(refArgs(pgBaseRef), "--trusted-root", "/no/such/root.json")...); code != exitOK {
 		t.Fatalf("an upstream reference read a root: code %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
 	}
 }
 
 // TestVerifyBaseBlind: a store or registry the run could not read is
-// CANNOT_JUDGE, never a finding about the base. Not parallel: it swaps
-// the forge and the registry seams.
+// CANNOT_JUDGE, never a finding about the base.
 func TestVerifyBaseBlind(t *testing.T) {
-	swapBaseForge(t, &storeForge{err: gh.ErrForbidden})
+	e := servedBy(t, &storeForge{err: gh.ErrForbidden})
 
-	orig := newBundleVerifier
-	newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return attestorBV{}, nil }
-
-	t.Cleanup(func() { newBundleVerifier = orig })
+	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return attestorBV{}, nil }
 
 	root := tempFile(t, "root.json", `{"any": "bytes — the seam swallows them"}`)
 
-	code, stdout, stderr := runBase(t, basePolicy(), append(refArgs(latestRef), "--trusted-root", root)...)
+	code, stdout, stderr := runBase(t, e, basePolicy(), append(refArgs(latestRef), "--trusted-root", root)...)
 	if code != exitBlind || !strings.Contains(stdout, "the credential cannot read "+latestRef) ||
 		!strings.Contains(stdout, "verify: CANNOT_JUDGE") ||
 		!strings.Contains(stderr, "the run could not see enough to judge") {
 		t.Fatalf("an unreadable store: code %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
 	}
 
-	swapStatements(t, statementsFor(nil, errors.New("connection refused")))
+	e.states(statementsFor(nil, errors.New("connection refused")))
 
-	code, stdout, _ = runBase(t, basePolicy(), refArgs(pgBaseRef)...)
+	code, stdout, _ = runBase(t, e, basePolicy(), refArgs(pgBaseRef)...)
 	if code != exitBlind || !strings.Contains(stdout, "verify: reading "+pgBaseRef+"'s provenance: connection refused") {
 		t.Fatalf("an unreadable registry: code %d\nstdout: %s", code, stdout)
 	}
@@ -578,7 +577,7 @@ type scriptedStatements struct {
 	err       error
 }
 
-func (s scriptedStatements) Statements(_, _, _ string) ([]oci.PlatformStatements, error) {
+func (s scriptedStatements) Statements(_ context.Context, _, _, _ string) ([]oci.PlatformStatements, error) {
 	return s.platforms, s.err
 }
 
@@ -604,15 +603,15 @@ func upstreamPlatforms(uri string) []oci.PlatformStatements {
 
 // TestVerifyBaseUpstream drives the upstream half the base-approval
 // run calls: the caller's binding held, every platform judged (#212),
-// and the facts written only for a verified image. Not parallel: it
-// swaps the registry seam.
+// and the facts written only for a verified image.
 func TestVerifyBaseUpstream(t *testing.T) {
 	t.Run("verified, the facts written", func(t *testing.T) {
-		swapStatements(t, statementsFor(upstreamPlatforms(pgUpstreamURI)))
+		e := newTestEnv(t)
+		e.states(statementsFor(upstreamPlatforms(pgUpstreamURI)))
 
 		facts := filepath.Join(t.TempDir(), "upstream.json")
 
-		code, stdout, stderr := runBase(t, basePolicy(),
+		code, stdout, stderr := runBase(t, e, basePolicy(),
 			append(refArgs(pgBaseRef), "--bind", "major=14", "--facts-out", facts)...)
 		if code != exitOK || !strings.Contains(stdout,
 			"verify base: "+pgBaseRef+": upstream provenance verified across 2 platform(s)") {
@@ -635,11 +634,12 @@ func TestVerifyBaseUpstream(t *testing.T) {
 		platforms := upstreamPlatforms(pgUpstreamURI)
 		platforms[1].Statements = upstreamPlatforms(strings.Replace(pgUpstreamURI, "bookworm", "bullseye", 1))[1].
 			Statements
-		swapStatements(t, statementsFor(platforms))
+		e := newTestEnv(t)
+		e.states(statementsFor(platforms))
 
 		facts := filepath.Join(t.TempDir(), "upstream.json")
 
-		code, stdout, _ := runBase(t, basePolicy(), append(refArgs(pgBaseRef), "--facts-out", facts)...)
+		code, stdout, _ := runBase(t, e, basePolicy(), append(refArgs(pgBaseRef), "--facts-out", facts)...)
 		if code != exitRefused || !strings.Contains(stdout, "linux/arm64/v8's provenance names") {
 			t.Fatalf("code %d\nstdout: %s", code, stdout)
 		}
@@ -650,18 +650,20 @@ func TestVerifyBaseUpstream(t *testing.T) {
 	})
 
 	t.Run("a binding the tag disagrees with", func(t *testing.T) {
-		swapStatements(t, statementsFor(upstreamPlatforms(pgUpstreamURI)))
+		e := newTestEnv(t)
+		e.states(statementsFor(upstreamPlatforms(pgUpstreamURI)))
 
-		code, stdout, _ := runBase(t, basePolicy(), append(refArgs(pgBaseRef), "--bind", "major=15")...)
+		code, stdout, _ := runBase(t, e, basePolicy(), append(refArgs(pgBaseRef), "--bind", "major=15")...)
 		if code != exitRefused || !strings.Contains(stdout, `the tag's major is "14", the caller bound "15"`) {
 			t.Fatalf("code %d\nstdout: %s", code, stdout)
 		}
 	})
 
 	t.Run("facts that cannot be written", func(t *testing.T) {
-		swapStatements(t, statementsFor(upstreamPlatforms(pgUpstreamURI)))
+		e := newTestEnv(t)
+		e.states(statementsFor(upstreamPlatforms(pgUpstreamURI)))
 
-		code, _, stderr := runBase(t, basePolicy(),
+		code, _, stderr := runBase(t, e, basePolicy(),
 			append(refArgs(pgBaseRef), "--facts-out", t.TempDir())...)
 		if code != exitIO || !strings.Contains(stderr, "stele verify base: --facts-out:") {
 			t.Fatalf("code %d\nstderr: %s", code, stderr)
@@ -672,8 +674,8 @@ func TestVerifyBaseUpstream(t *testing.T) {
 // TestVerifyBaseWriteFailures sweeps every write each path makes: the
 // gate must not exit 0 after failing to say what it judged.
 func TestVerifyBaseWriteFailures(t *testing.T) {
-	swapBaseForge(t, gh.Snapshot{Dir: "testdata/base-images"})
-	swapStatements(t, statementsFor(upstreamPlatforms(pgUpstreamURI)))
+	e := recordedForge(t)
+	e.states(statementsFor(upstreamPlatforms(pgUpstreamURI)))
 
 	policy := tempFile(t, "policy.json", basePolicy())
 	root := publicGood(t)
@@ -687,7 +689,7 @@ func TestVerifyBaseWriteFailures(t *testing.T) {
 		append(refArgs(pgBaseRef), "--facts-out", filepath.Join(t.TempDir(), "facts.json")),
 		append(refArgs(latestRef), "--facts-out", "facts.json"),
 	} {
-		sweepWriteFailures(t, append([]string{"verify", "base", "--policy", policy, "--trusted-root", root},
+		sweepIn(t, e, append([]string{"verify", "base", "--policy", policy, "--trusted-root", root},
 			args...))
 	}
 }

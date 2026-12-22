@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -23,13 +24,13 @@ type stubHistory struct {
 	commitTime string
 }
 
-func (s *stubHistory) Tags(string) ([]string, error) { return s.tags, s.tagsErr }
+func (s *stubHistory) Tags(context.Context, string) ([]string, error) { return s.tags, s.tagsErr }
 
 // AllTags answers the names-taken question. It defaults to the
 // reachable set: a stub whose two answers differ is stating a
 // maintenance branch, and every test that does not say so means the
 // ordinary repository where they agree.
-func (s *stubHistory) AllTags() ([]string, error) {
+func (s *stubHistory) AllTags(context.Context) ([]string, error) {
 	if s.allTagsErr != nil {
 		return nil, s.allTagsErr
 	}
@@ -41,11 +42,11 @@ func (s *stubHistory) AllTags() ([]string, error) {
 	return s.tags, nil
 }
 
-func (s *stubHistory) Commits(_, _ string, _ ...string) ([]string, error) {
+func (s *stubHistory) Commits(_ context.Context, _, _ string, _ ...string) ([]string, error) {
 	return s.commits, s.revsErr
 }
 
-func (s *stubHistory) CommitTime(string) (string, error) {
+func (s *stubHistory) CommitTime(context.Context, string) (string, error) {
 	if s.timeErr != nil {
 		return "", s.timeErr
 	}
@@ -53,7 +54,7 @@ func (s *stubHistory) CommitTime(string) (string, error) {
 	return s.commitTime, nil
 }
 
-func (s *stubHistory) Message(rev string) (string, error) {
+func (s *stubHistory) Message(_ context.Context, rev string) (string, error) {
 	if s.msgErr != nil {
 		return "", s.msgErr
 	}

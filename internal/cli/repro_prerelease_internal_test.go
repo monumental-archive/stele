@@ -130,7 +130,7 @@ func (b *builds) run(t *testing.T, code int, extra ...string) *jsonReportDoc {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
-	if got := Run(append(append(b.args, extra...), "--json"), &stdout, &stderr); got != code {
+	if got := runIn(t, newTestEnv(t), append(append(b.args, extra...), "--json"), &stdout, &stderr); got != code {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", got, code, stderr.String())
 	}
 
@@ -142,7 +142,7 @@ func (b *builds) refused(t *testing.T, code int, extra ...string) string {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
-	if got := Run(append(b.args, extra...), &stdout, &stderr); got != code {
+	if got := runIn(t, newTestEnv(t), append(b.args, extra...), &stdout, &stderr); got != code {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", got, code, stderr.String())
 	}
 
@@ -549,7 +549,7 @@ func TestPostReleaseReproRefusesThePreReleaseFlags(t *testing.T) {
 			}, flagArgs...)
 
 			var stdout, stderr bytes.Buffer
-			if code := Run(args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d", code, exitUsage)
 			}
 
@@ -573,7 +573,7 @@ func TestPreReleaseReproBrokenStreams(t *testing.T) {
 		b := newBuilds(t, "go-binary").manifests(t, "go-binary", preDigestA+"  w.tar.gz\n", preDigestA+"  w.tar.gz\n")
 
 		var stderr bytes.Buffer
-		if code := Run(b.args, failWriterI{}, &stderr); code != exitIO {
+		if code := runIn(t, newTestEnv(t), b.args, failWriterI{}, &stderr); code != exitIO {
 			t.Errorf("Run = %d, want %d", code, exitIO)
 		}
 	})
@@ -584,7 +584,7 @@ func TestPreReleaseReproBrokenStreams(t *testing.T) {
 		b := newBuilds(t, "go-binary")
 
 		var stdout bytes.Buffer
-		if code := Run(b.args, &stdout, failWriterI{}); code != exitIO {
+		if code := runIn(t, newTestEnv(t), b.args, &stdout, failWriterI{}); code != exitIO {
 			t.Errorf("Run = %d, want %d", code, exitIO)
 		}
 	})

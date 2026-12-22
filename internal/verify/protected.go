@@ -7,6 +7,7 @@
 package verify
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -48,7 +49,7 @@ func NewProtectedChains(
 // per commit, so any protected branch whose walk holds it gives the
 // same facts, and the first in the policy's order answers. A branch
 // whose walk refused is named only when no branch holds the link.
-func (c *ProtectedChains) Link(commit string) (*TipFacts, error) {
+func (c *ProtectedChains) Link(ctx context.Context, commit string) (*TipFacts, error) {
 	if c.p.Source == nil {
 		return nil, errors.New("the policy declares no source section — it protects no branch to find a link on")
 	}
@@ -56,7 +57,7 @@ func (c *ProtectedChains) Link(commit string) (*TipFacts, error) {
 	var refused []error
 
 	for i := range c.p.Source.ProtectedBranches {
-		walk := c.walk(i)
+		walk := c.walk(ctx, i)
 		if walk.refusal != nil {
 			refused = append(refused, walk.refusal)
 
@@ -79,11 +80,11 @@ func (c *ProtectedChains) Link(commit string) (*TipFacts, error) {
 // walk returns the i-th protected branch's walk, running it on the
 // first call for that branch. Link asks in the policy's order, so
 // every earlier branch has been walked.
-func (c *ProtectedChains) walk(i int) branchWalk {
+func (c *ProtectedChains) walk(ctx context.Context, i int) branchWalk {
 	if i == len(c.walks) {
 		ref := "refs/heads/" + *c.p.Source.ProtectedBranches[i].Name
 
-		verdict, err := c.verify(ref)
+		verdict, err := c.verify(ctx, ref)
 		if err != nil {
 			err = fmt.Errorf("%s: %w", ref, err)
 		}
@@ -95,8 +96,8 @@ func (c *ProtectedChains) walk(i int) branchWalk {
 }
 
 // verify takes one branch's history and walks it.
-func (c *ProtectedChains) verify(ref string) (*ChainVerdict, error) {
-	h, err := c.src.HistoryAt(ref)
+func (c *ProtectedChains) verify(ctx context.Context, ref string) (*ChainVerdict, error) {
+	h, err := c.src.HistoryAt(ctx, ref)
 	if err != nil {
 		return nil, err
 	}

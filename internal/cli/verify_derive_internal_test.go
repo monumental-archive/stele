@@ -7,6 +7,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/url"
 	"os"
@@ -66,25 +67,31 @@ func (b pinBV) Attestation(raw []byte, id trust.Identity, sha string) (*trust.Ve
 // snapshot.
 type derivedWorld struct {
 	policy, root, snap string
+	tags               assert.TagResolver
+	closeErr           error
 }
 
-func stageDerived(t *testing.T, tags assert.TagResolver, closeErr error) derivedWorld {
+// env is an environment over the world, judging with bv.
+func (w *derivedWorld) env(t *testing.T, bv verify.BundleVerifier) *env {
+	t.Helper()
+
+	e := scriptedEnv(t, bv, scriptedStore{})
+	e.newPinTags = func(func(string, ...any)) (assert.TagResolver, func() error) {
+		return w.tags, func() error { return w.closeErr }
+	}
+
+	return e
+}
+
+func stageDerived(t *testing.T, tags assert.TagResolver, closeErr error) *derivedWorld {
 	t.Helper()
 
 	args, snap := deepWorld(t, nil)
 
-	w := derivedWorld{
+	return &derivedWorld{
 		policy: argValue(t, args, "--policy"), root: argValue(t, args, "--trusted-root"), snap: snap,
+		tags: tags, closeErr: closeErr,
 	}
-
-	orig := newPinTags
-	newPinTags = func(func(string, ...any)) (assert.TagResolver, func() error) {
-		return tags, func() error { return closeErr }
-	}
-
-	t.Cleanup(func() { newPinTags = orig })
-
-	return w
 }
 
 // newPinBV is the verifier pinned at want, serving the deep world's
@@ -123,7 +130,7 @@ func stageFile(t *testing.T, path, content string) string {
 	return path
 }
 
-func (w derivedWorld) vsa(extra ...string) []string {
+func (w *derivedWorld) vsa(extra ...string) []string {
 	return append([]string{
 		"verify", "vsa", "--policy", w.policy, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",
 	}, extra...)
@@ -137,12 +144,12 @@ func (w derivedWorld) vsa(extra ...string) []string {
 func TestVerifyDerivesItsPins(t *testing.T) {
 	t.Run("no digest flags: both pins derived and verified against", func(t *testing.T) {
 		w := stageDerived(t, noPins{}, nil)
-		swap(t, newPinBV(machineryA), scriptedStore{})
+		e := w.env(t, newPinBV(machineryA))
 
 		subjects := stageFile(t, filepath.Join(t.TempDir(), "subjects"), appSHA+"  app.tar.gz\n")
 
 		var stdout, stderr bytes.Buffer
-		if code := Run(w.vsa("--subjects", subjects), &stdout, &stderr); code != exitOK {
+		if code := runIn(t, e, w.vsa("--subjects", subjects), &stdout, &stderr); code != exitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
@@ -155,10 +162,10 @@ func TestVerifyDerivesItsPins(t *testing.T) {
 
 	t.Run("no digest flags and no subjects: everything read from the release", func(t *testing.T) {
 		w := stageDerived(t, noPins{}, nil)
-		swap(t, newPinBV(machineryA), scriptedStore{})
+		e := w.env(t, newPinBV(machineryA))
 
 		var stdout, stderr bytes.Buffer
-		if code := Run(w.vsa(), &stdout, &stderr); code != exitOK {
+		if code := runIn(t, e, w.vsa(), &stdout, &stderr); code != exitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
@@ -169,13 +176,13 @@ func TestVerifyDerivesItsPins(t *testing.T) {
 
 	t.Run("a wrong explicit digest still refuses, and is not replaced", func(t *testing.T) {
 		w := stageDerived(t, noPins{}, nil)
-		swap(t, newPinBV(machineryA), scriptedStore{})
+		e := w.env(t, newPinBV(machineryA))
 
 		subjects := stageFile(t, filepath.Join(t.TempDir(), "subjects"), appSHA+"  app.tar.gz\n")
 
 		var stdout, stderr bytes.Buffer
 
-		code := Run(w.vsa("--subjects", subjects, "--machinery-digest", tagC), &stdout, &stderr)
+		code := runIn(t, e, w.vsa("--subjects", subjects, "--machinery-digest", tagC), &stdout, &stderr)
 		if code != exitRefused {
 			t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitRefused, stderr.String())
 		}
@@ -201,7 +208,7 @@ type recordingDeep struct {
 }
 
 func (r *recordingDeep) Release(
-	_ verify.Coords, s []verify.Subject, sb verify.SBOMs, p verify.Pins, _ *verify.StoreView, _ bool,
+	_ context.Context, _ verify.Coords, s []verify.Subject, sb verify.SBOMs, p verify.Pins, _ *verify.StoreView, _ bool,
 ) error {
 	r.subjects, r.sboms, r.pins = s, sb, p
 	r.calls++
@@ -242,14 +249,16 @@ func TestVerifyAndTheDeepWalkDeriveTheSame(t *testing.T) {
 			code, deep.calls, stdout.String(), stderr.String())
 	}
 
-	va, pcode := parseVerifyArgs(modeRelease, []string{
+	e := w.env(t, attestorBV{})
+
+	va, err := parseVerifyArgs(t.Context(), e, modeRelease, []string{
 		"--policy", w.policy, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",
-	}, &stderr)
-	if pcode != exitOK {
-		t.Fatalf("parseVerifyArgs = %d: %s", pcode, stderr.String())
+	})
+	if err != nil {
+		t.Fatalf("parseVerifyArgs = %v", err)
 	}
 
-	if err := va.derive(&latch{w: &stdout}); err != nil {
+	if err := va.derive(t.Context(), e, &latch{w: &stdout}); err != nil {
 		t.Fatalf("derive = %v", err)
 	}
 
@@ -276,11 +285,13 @@ type fixedTags struct {
 	err error
 }
 
-func (f fixedTags) TagCommit(string, string, string) (string, error) { return f.sha, f.err }
+func (f fixedTags) TagCommit(context.Context, string, string, string) (string, error) {
+	return f.sha, f.err
+}
 
 // selfAttesting is the world's policy with the signer identity
 // templated — every repository signs for itself.
-func (w derivedWorld) selfAttesting(t *testing.T) string {
+func (w *derivedWorld) selfAttesting(t *testing.T) string {
 	t.Helper()
 
 	return writePolicy(t, strings.Replace(mustRead(t, w.policy),
@@ -293,17 +304,17 @@ func (w derivedWorld) selfAttesting(t *testing.T) string {
 func TestVerifyDerivationUsageRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		args func(w derivedWorld) []string
+		args func(w *derivedWorld) []string
 		want string
 	}{
 		{
 			name: "no --subjects, and no evidence section to derive them from",
-			args: func(w derivedWorld) []string { return w.vsa("--policy", writePolicy(t, testPolicy)) },
+			args: func(w *derivedWorld) []string { return w.vsa("--policy", writePolicy(t, testPolicy)) },
 			want: "--subjects is required: the policy declares no evidence section",
 		},
 		{
 			name: "release mode: no --sboms, and no evidence section to derive them from",
-			args: func(w derivedWorld) []string {
+			args: func(w *derivedWorld) []string {
 				subjects := stageFile(t, filepath.Join(t.TempDir(), "subjects"), appSHA+"  app.tar.gz\n")
 
 				return []string{
@@ -315,7 +326,7 @@ func TestVerifyDerivationUsageRefusals(t *testing.T) {
 		},
 		{
 			name: "an unreadable policy",
-			args: func(w derivedWorld) []string { return w.vsa("--policy", "/no/such/policy.json") },
+			args: func(w *derivedWorld) []string { return w.vsa("--policy", "/no/such/policy.json") },
 			want: "reading the policy (--policy): open /no/such/policy.json",
 		},
 	} {
@@ -323,7 +334,7 @@ func TestVerifyDerivationUsageRefusals(t *testing.T) {
 			w := stageDerived(t, noPins{}, nil)
 
 			var stdout, stderr bytes.Buffer
-			if code := Run(tc.args(w), &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, w.env(t, attestorBV{}), tc.args(w), &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d (stderr %s)", code, exitUsage, stderr.String())
 			}
 
@@ -341,13 +352,13 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		tags  assert.TagResolver
-		shape func(t *testing.T, w derivedWorld) []string
+		shape func(t *testing.T, w *derivedWorld) []string
 		want  []string
 	}{
 		{
 			name: "a publish stub calling the machinery at a moving ref",
 			tags: noPins{},
-			shape: func(t *testing.T, w derivedWorld) []string {
+			shape: func(t *testing.T, w *derivedWorld) []string {
 				t.Helper()
 				stageFile(t, snapPath(w.snap, "files", "v1.0.0", url.PathEscape(".github/workflows/publish.yml")),
 					"jobs:\n  publish:\n    uses: acme/canon/.github/workflows/publish.yml@v1\n")
@@ -362,7 +373,7 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 		{
 			name: "a release whose publish stub is absent at the tag",
 			tags: noPins{},
-			shape: func(t *testing.T, w derivedWorld) []string {
+			shape: func(t *testing.T, w *derivedWorld) []string {
 				t.Helper()
 
 				if err := os.Remove(snapPath(w.snap, "files", "v1.0.0",
@@ -380,7 +391,7 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 		{
 			name: "pins derived with no release workflow declared",
 			tags: noPins{},
-			shape: func(t *testing.T, w derivedWorld) []string {
+			shape: func(t *testing.T, w *derivedWorld) []string {
 				t.Helper()
 
 				return w.vsa("--policy", writePolicy(t, testPolicy),
@@ -394,7 +405,7 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 		{
 			name: "a tag the resolver cannot read",
 			tags: fixedTags{err: errors.New("no such tag v1.0.0")},
-			shape: func(t *testing.T, w derivedWorld) []string {
+			shape: func(t *testing.T, w *derivedWorld) []string {
 				t.Helper()
 
 				return []string{
@@ -407,7 +418,7 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 		{
 			name: "what the release shipped cannot be read",
 			tags: noPins{},
-			shape: func(t *testing.T, w derivedWorld) []string {
+			shape: func(t *testing.T, w *derivedWorld) []string {
 				t.Helper()
 
 				if err := os.Remove(snapPath(w.snap, "releases", "v1.0.0", "assets", "checksums.txt")); err != nil {
@@ -421,10 +432,10 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := stageDerived(t, tc.tags, nil)
-			swap(t, newPinBV(machineryA), scriptedStore{})
+			e := w.env(t, newPinBV(machineryA))
 
 			var stdout, stderr bytes.Buffer
-			if code := Run(tc.shape(t, w), &stdout, &stderr); code != exitRefused {
+			if code := runIn(t, e, tc.shape(t, w), &stdout, &stderr); code != exitRefused {
 				t.Fatalf("Run = %d, want %d (stderr %s)", code, exitRefused, stderr.String())
 			}
 
@@ -442,11 +453,11 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 // the tag resolver.
 func TestVerifyDerivesSelfAttestingPins(t *testing.T) {
 	w := stageDerived(t, fixedTags{sha: tagC}, nil)
-	swap(t, newPinBV(tagC), scriptedStore{})
+	e := w.env(t, newPinBV(tagC))
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "vsa", "--policy", w.selfAttesting(t), "--trusted-root", w.root, "--repo", "acme/widget",
 		"--tag", "v1.0.0",
 	}, &stdout, &stderr)
@@ -465,10 +476,10 @@ func TestVerifyDerivesSelfAttestingPins(t *testing.T) {
 // is said, and the verdict it did not affect stands.
 func TestVerifyDerivationCloseFailure(t *testing.T) {
 	w := stageDerived(t, noPins{}, errors.New("fetched directory stuck"))
-	swap(t, newPinBV(machineryA), scriptedStore{})
+	e := w.env(t, newPinBV(machineryA))
 
 	var stdout, stderr bytes.Buffer
-	if code := Run(w.vsa(), &stdout, &stderr); code != exitOK {
+	if code := runIn(t, e, w.vsa(), &stdout, &stderr); code != exitOK {
 		t.Fatalf("Run = %d, stderr %s", code, stderr.String())
 	}
 
@@ -483,19 +494,19 @@ func TestVerifyDerivationKeepsExplicitPlan(t *testing.T) {
 	w := stageDerived(t, noPins{}, nil)
 	plan := stageFile(t, filepath.Join(t.TempDir(), "plan"), strings.Repeat("7", 64)+"  planned.spdx.json\n")
 
-	var stderr bytes.Buffer
+	e := w.env(t, attestorBV{})
 
-	va, code := parseVerifyArgs(modeRelease, []string{
+	va, err := parseVerifyArgs(t.Context(), e, modeRelease, []string{
 		"--policy", w.policy, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",
 		"--inventories", plan,
 		"--signer-digest", signerB, "--machinery-digest", machineryA,
-	}, &stderr)
-	if code != exitOK {
-		t.Fatalf("parseVerifyArgs = %d: %s", code, stderr.String())
+	})
+	if err != nil {
+		t.Fatalf("parseVerifyArgs = %v", err)
 	}
 
 	var out bytes.Buffer
-	if err := va.derive(&latch{w: &out}); err != nil {
+	if err := va.derive(t.Context(), e, &latch{w: &out}); err != nil {
 		t.Fatalf("derive = %v", err)
 	}
 
@@ -513,7 +524,7 @@ func TestVerifyDerivationKeepsExplicitPlan(t *testing.T) {
 func TestCheckedTagsRefusesAnUnusableGit(t *testing.T) {
 	ct := &checkedTags{s: &gitfetch.Session{Fetcher: &gitfetch.Fetcher{Git: filepath.Join(t.TempDir(), "no-git")}}}
 
-	if _, err := ct.TagCommit("acme", "widget", "v1.0.0"); err == nil {
+	if _, err := ct.TagCommit(t.Context(), "acme", "widget", "v1.0.0"); err == nil {
 		t.Fatal("TagCommit read through a git that does not exist")
 	}
 

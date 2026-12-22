@@ -229,7 +229,7 @@ func Parse(content []byte) (*Doc, error) {
 		return nil, errors.New("workflow: on: is a YAML alias, and the platform does not accept anchors")
 	}
 
-	grant, err := parseGrant(&f.Permissions)
+	grant, found, err := parseGrant(&f.Permissions)
 	if err != nil {
 		return nil, fmt.Errorf("workflow: permissions: %w", err)
 	}
@@ -239,7 +239,12 @@ func Parse(content []byte) (*Doc, error) {
 		return nil, fmt.Errorf("workflow: %w", err)
 	}
 
-	return &Doc{Reusable: declaresWorkflowCall(&f.On), Grant: grant, Jobs: jobs}, nil
+	doc := &Doc{Reusable: declaresWorkflowCall(&f.On), Jobs: jobs}
+	if found {
+		doc.Grant = grant
+	}
+
+	return doc, nil
 }
 
 // workflowCall is the trigger name that makes a workflow callable.
@@ -277,12 +282,25 @@ const (
 	writeAll = "write-all"
 )
 
-// parseGrant reads one `permissions:` value. An absent key is nil —
-// "no block", which the caller distinguishes from an empty one.
-func parseGrant(n *yaml.Node) (*Grant, error) {
+// parseGrant reads the `permissions:` value of a key that may be
+// absent. found is false when it is — "no block", which the caller
+// distinguishes from an empty one.
+func parseGrant(n *yaml.Node) (*Grant, bool, error) {
+	if n.Kind == 0 {
+		return nil, false, nil
+	}
+
+	grant, err := declaredGrant(n)
+	if err != nil {
+		return nil, false, err
+	}
+
+	return grant, true, nil
+}
+
+// declaredGrant reads the `permissions:` value of a key that is there.
+func declaredGrant(n *yaml.Node) (*Grant, error) {
 	switch n.Kind {
-	case 0:
-		return nil, nil //nolint:nilnil // nil grant, no error: an absent block IS the answer
 	case yaml.ScalarNode:
 		return blanketGrant(n)
 	case yaml.MappingNode:
@@ -378,7 +396,7 @@ func parseJob(key, body *yaml.Node) (Job, error) {
 
 		switch k.Value {
 		case "permissions":
-			grant, err := parseGrant(v)
+			grant, err := declaredGrant(v)
 			if err != nil {
 				return job, fmt.Errorf("jobs.%s.permissions: %w", job.Name, err)
 			}

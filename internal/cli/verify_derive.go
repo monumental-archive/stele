@@ -11,10 +11,12 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gitfetch"
+	"github.com/monumental-archive/stele/internal/placeholder"
 )
 
 // checkedTags is the tag resolver pins resolve through: the same git
@@ -26,16 +28,16 @@ type checkedTags struct {
 	checked bool
 }
 
-func (c *checkedTags) TagCommit(owner, repo, tag string) (string, error) {
+func (c *checkedTags) TagCommit(ctx context.Context, owner, repo, tag string) (string, error) {
 	if !c.checked {
-		if err := c.s.Check(); err != nil {
+		if err := c.s.Check(ctx); err != nil {
 			return "", err
 		}
 
 		c.checked = true
 	}
 
-	return c.s.TagCommit(owner, repo, tag)
+	return c.s.TagCommit(ctx, owner, repo, tag)
 }
 
 // contractSources is the one composition of where a release's
@@ -55,14 +57,14 @@ func (va *verifyArgs) sbomsDerived() bool { return va.mode == modeRelease && va.
 
 // derive fills every absent input of a release or vsa run from the
 // release itself, printing each value it derived.
-func (va *verifyArgs) derive(e *env, out *latch) error {
+func (va *verifyArgs) derive(ctx context.Context, e *env, out *latch) error {
 	// One view of the release for both derivations, so what the pins
 	// read the contract does not read again (stele#579).
 	forge := e.newForge()
 	rel := assert.NewReleaseView(forge, assert.NewCommitFiles(forge), va.coords.Owner, va.coords.Repo, va.tag)
 
 	if va.signerPin == "" || va.machineryPin == "" {
-		if err := va.derivePins(e, rel, out); err != nil {
+		if err := va.derivePins(ctx, e, rel, out); err != nil {
 			return fmt.Errorf("verify: the signing pins of %s: %w", rel, err)
 		}
 	}
@@ -73,7 +75,7 @@ func (va *verifyArgs) derive(e *env, out *latch) error {
 
 	logf := func(format string, args ...any) { out.logf("verify: "+format, args...) }
 
-	in, err := va.evidence.DeriveRelease(rel, contractSources(va.evidence), logf)
+	in, err := va.evidence.DeriveRelease(ctx, rel, contractSources(va.evidence), logf)
 	if err != nil {
 		return fmt.Errorf("verify: what %s shipped: %w", rel, err)
 	}
@@ -105,8 +107,8 @@ func (va *verifyArgs) derive(e *env, out *latch) error {
 }
 
 // derivePins resolves the absent pins through the walk's resolution.
-func (va *verifyArgs) derivePins(e *env, rel *assert.ReleaseView, out *latch) error {
-	verifierWorkflow := ""
+func (va *verifyArgs) derivePins(ctx context.Context, e *env, rel *assert.ReleaseView, out *latch) error {
+	var verifierWorkflow placeholder.Repository
 	if va.p.Trust.Verdict != nil {
 		verifierWorkflow = *va.p.Trust.Verdict.VerifierWorkflow
 	}
@@ -132,7 +134,7 @@ func (va *verifyArgs) derivePins(e *env, rel *assert.ReleaseView, out *latch) er
 		roots.Publish = va.evidence.Publish
 	}
 
-	pins, err := roots.Resolve(rel)
+	pins, err := roots.Resolve(ctx, rel)
 	if err != nil {
 		return err
 	}

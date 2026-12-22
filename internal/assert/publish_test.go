@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/placeholder/placeholdertest"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -38,7 +39,9 @@ func publishOf(stubPath, stubUses, selfStubPath string) *assert.PublishPolicy {
 func strangerRoots(t *testing.T, f *fakeForge) assert.PinRoots {
 	t.Helper()
 
-	roots, err := assert.NewPinRoots(f, "other/machinery/flows/verify.yml", "acme/signer/.github/workflows/sign.yml")
+	roots, err := assert.NewPinRoots(f,
+		placeholdertest.Repository(t, "other/machinery/flows/verify.yml"),
+		placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +74,7 @@ func TestResolvePinsFromADeclaredStub(t *testing.T) {
 	f := strangerForge(strangerStub)
 	declared := strangerRoots(t, f)
 
-	pins, err := declared.Resolve(viewOf(f, "widget"))
+	pins, err := declared.Resolve(t.Context(), viewOf(f, "widget"))
 	if err != nil || pins != (verify.Pins{Machinery: machineryPin40, Signer: signerPin40}) {
 		t.Fatalf("Resolve = %+v, %v; want the pins the declared stub names", pins, err)
 	}
@@ -79,7 +82,7 @@ func TestResolvePinsFromADeclaredStub(t *testing.T) {
 	roots := strangerRoots(t, f)
 	roots.Publish = publishOf(".github/workflows/publish.yml", "other/machinery/flows/", "")
 
-	if _, err := roots.Resolve(viewOf(f, "widget")); err == nil ||
+	if _, err := roots.Resolve(t.Context(), viewOf(f, "widget")); err == nil ||
 		!strings.Contains(err.Error(), ".github/workflows/publish.yml is absent at v1.0.0") {
 		t.Fatalf("Resolve = %v, want the undeclared stub's absence named", err)
 	}
@@ -94,7 +97,7 @@ func TestResolvePinsIgnoresACommentedPin(t *testing.T) {
 	f := strangerForge(stub)
 	roots := strangerRoots(t, f)
 
-	pins, err := roots.Resolve(viewOf(f, "widget"))
+	pins, err := roots.Resolve(t.Context(), viewOf(f, "widget"))
 	if err != nil || pins.Machinery != machineryPin40 {
 		t.Fatalf("Resolve = %+v, %v; want the job's pin %s, not the comment's", pins, err, machineryPin40)
 	}
@@ -180,7 +183,7 @@ func TestResolvePinsRefusals(t *testing.T) {
 				tc.shape(f, &roots)
 			}
 
-			pins, err := roots.Resolve(viewOf(f, "widget"))
+			pins, err := roots.Resolve(t.Context(), viewOf(f, "widget"))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Resolve = %+v, %v; want a refusal naming %q", pins, err, tc.want)
 			}
@@ -212,15 +215,16 @@ func TestResolvePinsOwnMachinery(t *testing.T) {
 	resolve := func(t *testing.T, f *fakeForge, selfStub string) (verify.Pins, error) {
 		t.Helper()
 
-		roots, err := assert.NewPinRoots(f, "acme/canon/.github/workflows/verify-release.yml",
-			"acme/signer/.github/workflows/sign.yml")
+		roots, err := assert.NewPinRoots(f,
+			placeholdertest.Repository(t, "acme/canon/.github/workflows/verify-release.yml"),
+			placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		roots.Publish = publishOf(".github/workflows/publish.yml", "acme/canon/", selfStub)
 
-		return roots.Resolve(viewOf(f, "canon"))
+		return roots.Resolve(t.Context(), viewOf(f, "canon"))
 	}
 
 	const selfStub = ".github/workflows/self-publish.yml"
@@ -302,7 +306,7 @@ func TestWorkflowContractReadsTheDeclaredStub(t *testing.T) {
 
 		f := &fakeForge{files: map[string]string{stubKey: stub}}
 
-		c, ok, err := assert.WorkflowSource{Policy: pol.Evidence}.Contract(viewOf(f, "widget"))
+		c, ok, err := assert.WorkflowSource{Policy: pol.Evidence}.Contract(t.Context(), viewOf(f, "widget"))
 		if err != nil {
 			t.Fatalf("Contract = %v", err)
 		}

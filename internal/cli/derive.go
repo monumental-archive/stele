@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -34,7 +35,7 @@ const notesRefUnused = "refs/notes/commits"
 //
 //nolint:gochecknoglobals // test seam, written only by test setup
 var openDeriveGit = func(dir string) (deriveHistory, error) {
-	return gitrepo.Open(dir, notesRefUnused)
+	return gitrepo.Open(context.TODO(), dir, notesRefUnused)
 }
 
 // The forge seam for the ONE question this verb asks a network:
@@ -62,11 +63,11 @@ var newReleaseClient = func() *gh.Client {
 // one forge read this verb can make is a separate seam above, so no
 // history read can grow into one by accident.
 type deriveHistory interface {
-	Tags(ref string) ([]string, error)
-	AllTags() ([]string, error)
-	Commits(from, to string, paths ...string) ([]string, error)
-	Message(rev string) (string, error)
-	CommitTime(rev string) (string, error)
+	Tags(ctx context.Context, ref string) ([]string, error)
+	AllTags(ctx context.Context) ([]string, error)
+	Commits(ctx context.Context, from, to string, paths ...string) ([]string, error)
+	Message(ctx context.Context, rev string) (string, error)
+	CommitTime(ctx context.Context, rev string) (string, error)
 }
 
 // derived is one reading of a history: the base, the range, and the
@@ -95,7 +96,7 @@ type derived struct {
 // saw it. Measured against a published changelog, which is how it was
 // found. One instant, one date, wherever it was authored.
 func (d *derived) date() (string, error) {
-	stamp, err := d.history.CommitTime(d.ref)
+	stamp, err := d.history.CommitTime(context.TODO(), d.ref)
 	if err != nil {
 		return "", err
 	}
@@ -514,7 +515,7 @@ func deriveRelease(da *deriveArgs, out *latch) (*derived, error) {
 		return nil, err
 	}
 
-	tags, err := history.Tags(da.ref)
+	tags, err := history.Tags(context.TODO(), da.ref)
 	if err != nil {
 		return nil, err
 	}
@@ -583,7 +584,7 @@ func declare(da *deriveArgs, history deriveHistory, decision derive.Decision, ou
 		return derive.Decision{}, fmt.Errorf("derive: --release-as %q: %w", da.releaseAs, err)
 	}
 
-	all, err := history.AllTags()
+	all, err := history.AllTags(context.TODO())
 	if err != nil {
 		return derive.Decision{}, err
 	}
@@ -645,7 +646,7 @@ func resolvePrevious(da *deriveArgs, base derive.Base, out *latch) (*derive.Prev
 
 	owner, name, _ := strings.Cut(da.repo, "/")
 
-	release, found, err := newReleaseClient().ReleaseByTag(owner, name, previous.Tag)
+	release, found, err := newReleaseClient().ReleaseByTag(context.TODO(), owner, name, previous.Tag)
 	if err != nil {
 		return nil, fmt.Errorf("derive version: the release on %s: %w", previous.Tag, err)
 	}
@@ -674,7 +675,7 @@ func resolvePrevious(da *deriveArgs, base derive.Base, out *latch) (*derive.Prev
 // readRange lists the commits a release would cover and parses each
 // message, counting the ones that say nothing about versioning.
 func readRange(history deriveHistory, from, to string, paths []string) ([]convcommit.Commit, int, error) {
-	revs, err := history.Commits(from, to, paths...)
+	revs, err := history.Commits(context.TODO(), from, to, paths...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -683,7 +684,7 @@ func readRange(history deriveHistory, from, to string, paths []string) ([]convco
 	unconventional := 0
 
 	for _, rev := range revs {
-		message, msgErr := history.Message(rev)
+		message, msgErr := history.Message(context.TODO(), rev)
 		if msgErr != nil {
 			return nil, 0, msgErr
 		}

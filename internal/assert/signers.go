@@ -260,7 +260,7 @@ func (w *SignerWatch) chunk(ctx context.Context, rec *reconciler, start, end uin
 	verdicts := make([]*signerVerdict, 0, len(found))
 
 	for _, m := range found {
-		v, err := rec.reconcile(m)
+		v, err := rec.reconcile(ctx, m)
 		if err != nil {
 			return nil, fmt.Errorf("reconciling CT index %d: %w", m.index, err)
 		}

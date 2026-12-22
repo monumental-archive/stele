@@ -310,7 +310,9 @@ func TestVerbsRefuseAnUndeclaredSection(t *testing.T) {
 		t.Run(strings.Join(tt.mode, " "), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			code := Run(append(append(slices.Clone(tt.mode), "--policy", smallest), tt.args...), &stdout, &stderr)
+			args := append(append(slices.Clone(tt.mode), "--policy", smallest), tt.args...)
+
+			code := runIn(t, newTestEnv(t), args, &stdout, &stderr)
 			if code == exitOK || !strings.Contains(stderr.String(), tt.want) {
 				t.Fatalf("Run = %d, stdout %q, stderr %q — want a refusal saying %q",
 					code, stdout.String(), stderr.String(), tt.want)

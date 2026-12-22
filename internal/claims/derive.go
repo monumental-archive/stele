@@ -25,6 +25,7 @@
 package claims
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -43,22 +44,22 @@ import (
 type Reader interface {
 	// BranchRules returns the effective rules for one branch — every
 	// contributing ruleset already merged by the forge.
-	BranchRules(owner, repo, branch string) ([]byte, error)
+	BranchRules(ctx context.Context, owner, repo, branch string) ([]byte, error)
 	// Rulesets lists the repository's rulesets, inherited ones
 	// included.
-	Rulesets(owner, repo string) ([]byte, error)
+	Rulesets(ctx context.Context, owner, repo string) ([]byte, error)
 	// Ruleset returns one ruleset's full detail. Listed-but-unreadable
 	// is an error and never an absence: it means the credential cannot
 	// see org-level ruleset content, and a derivation that shrugged
 	// would drop exactly the controls it could not read.
-	Ruleset(owner, repo string, id int64) ([]byte, error)
+	Ruleset(ctx context.Context, owner, repo string, id int64) ([]byte, error)
 }
 
 // TreeReader reads the reviewed org tree a gatedTask claim rests on.
 // Ref names that tree, so the evidence says which reviewed code
 // defined the control.
 type TreeReader interface {
-	File(path string) (content []byte, ok bool, err error)
+	File(path string) (content []byte, found bool, err error)
 	Ref() string
 }
 
@@ -130,12 +131,12 @@ func (rs *ruleSet) claim(p *Property) (jsonx.Raw, error) {
 func anyElems(e []any) any { return e }
 
 // Derive reads the enforcement state and builds the payload.
-func (d *Deriver) Derive(t *Table, owner, repo, branch string) (*Payload, error) {
+func (d *Deriver) Derive(ctx context.Context, t *Table, owner, repo, branch string) (*Payload, error) {
 	if err := t.Validate(); err != nil {
 		return nil, err
 	}
 
-	state, err := d.read(t, owner, repo, branch)
+	state, err := d.read(ctx, t, owner, repo, branch)
 	if err != nil {
 		return nil, err
 	}
@@ -166,12 +167,12 @@ func (d *Deriver) Derive(t *Table, owner, repo, branch string) (*Payload, error)
 			continue
 		}
 
-		ctl, gerr := d.claimGated(p, claimed)
+		ctl, found, gerr := d.claimGated(p, claimed)
 		if gerr != nil {
 			return nil, gerr
 		}
 
-		if ctl == nil {
+		if !found {
 			continue
 		}
 
@@ -194,17 +195,17 @@ type state struct {
 // property names is never fetched: a derivation that read what it
 // does not use would invent a blindness guard for a scope nobody
 // declared anything against.
-func (d *Deriver) read(t *Table, owner, repo, branch string) (*state, error) {
+func (d *Deriver) read(ctx context.Context, t *Table, owner, repo, branch string) (*state, error) {
 	st := &state{updatedAt: []int64{}}
 
 	if t.reads(ScopeBranchRules) {
-		if err := d.readBranch(st, owner, repo, branch); err != nil {
+		if err := d.readBranch(ctx, st, owner, repo, branch); err != nil {
 			return nil, err
 		}
 	}
 
 	if t.reads(ScopeTagRulesets) {
-		if err := d.readTags(st, owner, repo); err != nil {
+		if err := d.readTags(ctx, st, owner, repo); err != nil {
 			return nil, err
 		}
 	}
@@ -216,8 +217,8 @@ func (d *Deriver) read(t *Table, owner, repo, branch string) (*state, error) {
 // every ruleset behind them — the continuity horizon a healed link is
 // level-guarded against. An unreadable contributor fails the run: a
 // healed link guarded against a partial horizon would over-claim.
-func (d *Deriver) readBranch(st *state, owner, repo, branch string) error {
-	raw, err := d.Rules.BranchRules(owner, repo, branch)
+func (d *Deriver) readBranch(ctx context.Context, st *state, owner, repo, branch string) error {
+	raw, err := d.Rules.BranchRules(ctx, owner, repo, branch)
 	if err != nil {
 		return fmt.Errorf("claims: reading the effective rules for %s: %w", branch, err)
 	}
@@ -235,7 +236,7 @@ func (d *Deriver) readBranch(st *state, owner, repo, branch string) error {
 	}
 
 	for _, id := range ids {
-		detail, derr := d.Rules.Ruleset(owner, repo, id)
+		detail, derr := d.Rules.Ruleset(ctx, owner, repo, id)
 		if derr != nil {
 			return fmt.Errorf("claims: ruleset %d contributes to %s but its detail is unreadable — the"+
 				" credential cannot see ruleset content: %w", id, branch, derr)
@@ -254,8 +255,8 @@ func (d *Deriver) readBranch(st *state, owner, repo, branch string) error {
 // readTags fetches every active tag ruleset in full. Effective
 // per-ref rules exist only for branches, so tag properties match
 // ruleset content and the content has to be fetched one by one.
-func (d *Deriver) readTags(st *state, owner, repo string) error {
-	listing, err := d.Rules.Rulesets(owner, repo)
+func (d *Deriver) readTags(ctx context.Context, st *state, owner, repo string) error {
+	listing, err := d.Rules.Rulesets(ctx, owner, repo)
 	if err != nil {
 		return fmt.Errorf("claims: listing rulesets: %w", err)
 	}
@@ -268,7 +269,7 @@ func (d *Deriver) readTags(st *state, owner, repo string) error {
 	details := make([]any, 0, len(ids))
 
 	for _, id := range ids {
-		raw, derr := d.Rules.Ruleset(owner, repo, id)
+		raw, derr := d.Rules.Ruleset(ctx, owner, repo, id)
 		if derr != nil {
 			return fmt.Errorf("claims: tag ruleset %d is listed but its detail is unreadable — the credential"+
 				" cannot see ruleset content: %w", id, derr)
@@ -373,47 +374,48 @@ type gatedEvidence struct {
 
 // claimGated derives one belt-carried property. It is reachable only
 // with the rules-derived claim set in hand, so a gated claim without
-// its gate is unrepresentable.
-func (d *Deriver) claimGated(p *Property, claimed map[string]bool) (*chain.Control, error) {
+// its gate is unrepresentable. found is false when the control is
+// absent, which is an answer and never a failure.
+func (d *Deriver) claimGated(p *Property, claimed map[string]bool) (*chain.Control, bool, error) {
 	if !claimed[*p.RequiresProperty] {
 		d.logf("claims: %s absent: %s is not live, so the gate carries nothing", *p.Name, *p.RequiresProperty)
 
-		return nil, nil //nolint:nilnil // absent control, not an error — the three-outcome rule
+		return nil, false, nil
 	}
 
 	content, ok, err := d.Tree.File(*p.File)
 	if err != nil {
-		return nil, fmt.Errorf("claims: %s: reading %s: %w", *p.Name, *p.File, err)
+		return nil, false, fmt.Errorf("claims: %s: reading %s: %w", *p.Name, *p.File, err)
 	}
 
 	if !ok {
 		d.logf("claims: %s absent: %s is not in the reviewed tree", *p.Name, *p.File)
 
-		return nil, nil //nolint:nilnil // absent control, not an error
+		return nil, false, nil
 	}
 
 	present, err := tomlTableExists(content, p.TablePath)
 	if err != nil {
-		return nil, fmt.Errorf("claims: %s: %s: %w", *p.Name, *p.File, err)
+		return nil, false, fmt.Errorf("claims: %s: %s: %w", *p.Name, *p.File, err)
 	}
 
 	if !present {
 		d.logf("claims: %s absent: %s declares no %v", *p.Name, *p.File, p.TablePath)
 
-		return nil, nil //nolint:nilnil // absent control, not an error
+		return nil, false, nil
 	}
 
 	evidence, err := jsonx.Marshal(gatedEvidence{
 		Via: *p.RequiresProperty, Tree: d.Tree.Ref(), File: *p.File, TablePath: p.TablePath,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("claims: %s evidence: %w", *p.Name, err)
+		return nil, false, fmt.Errorf("claims: %s evidence: %w", *p.Name, err)
 	}
 
 	name := *p.Name
 	d.logf("claims: %s live", name)
 
-	return &chain.Control{Property: &name, Evidence: evidence}, nil
+	return &chain.Control{Property: &name, Evidence: evidence}, true, nil
 }
 
 // tomlTableExists parses the file and walks the declared path. A
@@ -518,7 +520,7 @@ func activeTagIDs(listing []byte) ([]int64, error) {
 // numberField reads one integral field: the value, whether the key
 // was present, and any error reading it.
 //
-//nolint:gocritic // unnamedResult: value, present, error
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func numberField(obj map[string]any, key string) (int64, bool, error) {
 	raw, present := obj[key]
 	if !present {

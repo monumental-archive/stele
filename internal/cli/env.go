@@ -5,6 +5,9 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"strings"
@@ -25,16 +28,16 @@ type env struct {
 
 	// resolveTrustedRoot obtains the planned root's bytes; one of its
 	// two origins reaches the network.
-	resolveTrustedRoot func(trust.RootPlan) ([]byte, error)
+	resolveTrustedRoot func(context.Context, trust.RootPlan) ([]byte, error)
 	// newBundleVerifier builds the cryptographic verifier from a
 	// trusted root.
 	newBundleVerifier func(rootJSON []byte) (verify.BundleVerifier, error)
 	// newStore builds the attestation store; noRetry fails fast.
 	newStore func(noRetry bool) verify.Store
 	// openHistory reads the chain history at ref from a local clone.
-	openHistory func(dir, notesRef, ref string) (*chain.History, error)
+	openHistory func(ctx context.Context, dir, notesRef, ref string) (*chain.History, error)
 	// openSourceGit opens the clone a source verdict is held against.
-	openSourceGit func(dir, notesRef string) (sourceGit, error)
+	openSourceGit func(ctx context.Context, dir, notesRef string) (sourceGit, error)
 	// newForge builds the forge client.
 	newForge func() gh.Forge
 	// newAttestor builds the store attestor a first-party base is
@@ -58,8 +61,10 @@ func newEnv(stdout, stderr io.Writer) *env {
 		newBundleVerifier:  func(rootJSON []byte) (verify.BundleVerifier, error) { return loadTrustAdapter(rootJSON) },
 		newStore:           func(noRetry bool) verify.Store { return newStoreClient(noRetry) },
 		openHistory:        openCloneHistory,
-		openSourceGit:      func(dir, notesRef string) (sourceGit, error) { return openWalkRepo(dir, notesRef) },
-		newForge:           func() gh.Forge { return gh.New(forgeToken()) },
+		openSourceGit: func(ctx context.Context, dir, notesRef string) (sourceGit, error) {
+			return openWalkRepo(ctx, dir, notesRef)
+		},
+		newForge: func() gh.Forge { return gh.New(forgeToken()) },
 		newAttestor: func(forge gh.Forge, bv verify.BundleVerifier, issuer string) assert.Attestor {
 			return storeAttestor{forge: forge, bv: bv, issuer: issuer}
 		},
@@ -70,6 +75,34 @@ func newEnv(stdout, stderr io.Writer) *env {
 		},
 		newStatementReader: func() oci.StatementReader { return oci.Client{} },
 	}
+}
+
+// parse parses one command's flags. A refusal is a usage error, so it is
+// written once, where every failure is. Asked for the flags (-h), it
+// prints them to stdout and returns flag.ErrHelp, which ends the
+// command as answered.
+func (e *env) parse(fs *flag.FlagSet, args []string) error {
+	fs.SetOutput(io.Discard)
+
+	err := fs.Parse(args)
+	if err == nil {
+		return nil
+	}
+
+	if !errors.Is(err, flag.ErrHelp) {
+		return usageOf(fs.Name(), err)
+	}
+
+	var text strings.Builder
+
+	fs.SetOutput(&text)
+	fs.Usage()
+
+	if _, werr := io.WriteString(e.stdout, text.String()); werr != nil {
+		return asOutput(fmt.Errorf("write the flags: %w", werr))
+	}
+
+	return flag.ErrHelp
 }
 
 // progress is where a run says what it is doing. With --json, stdout
@@ -85,7 +118,12 @@ func (e *env) progress(jsonOut bool) *latch {
 
 // emitReport writes the sealed report (JSON or the human lines) and
 // returns its verdict: nil for a PASS, else the failure of its class.
-func (e *env) emitReport(rep *report.Report, jsonOut bool) error {
+// An interrupted run has no verdict, so it writes none.
+func (e *env) emitReport(ctx context.Context, rep *report.Report, jsonOut bool) error {
+	if err := interrupted(ctx); err != nil {
+		return err
+	}
+
 	// The report names the verb that sealed it, so a line in a log
 	// says which run it came from. Taking it from the document
 	// rather than from a literal is what keeps a second caller from
@@ -110,12 +148,14 @@ func (e *env) emitReport(rep *report.Report, jsonOut bool) error {
 		}
 	}
 
-	switch rep.Verdict() {
-	case report.VerdictPass:
+	if rep.Passed() {
 		return nil
-	case report.VerdictFail:
-		return asRefused(errReported)
-	default: // CANNOT_JUDGE — Seal admits no fourth verdict.
-		return asBlind(fmt.Errorf("stele %s: the run could not see enough to judge", verb))
 	}
+
+	if rep.Verdict() == report.VerdictFail {
+		return asRefused(errReported)
+	}
+
+	// CANNOT_JUDGE — Seal admits no fourth verdict.
+	return asBlind(fmt.Errorf("stele %s: the run could not see enough to judge", verb))
 }

@@ -8,6 +8,7 @@
 package cli
 
 import (
+	"context"
 	"flag"
 
 	"github.com/monumental-archive/stele/internal/chain"
@@ -59,13 +60,15 @@ func (rf *rootFlags) register(fs *flag.FlagSet) {
 // Called at most once per invocation by design: the org's audit walks
 // many repositories in one run, and a root re-resolved per subject
 // could differ between them — one run, one root of trust.
-func (rf *rootFlags) resolve(obtain func(trust.RootPlan) ([]byte, error)) ([]byte, error) {
+func (rf *rootFlags) resolve(
+	ctx context.Context, obtain func(context.Context, trust.RootPlan) ([]byte, error),
+) ([]byte, error) {
 	plan, err := trust.PlanRoot(rf.file, rf.anchor, rf.mirror)
 	if err != nil {
 		return nil, err
 	}
 
-	content, err := obtain(plan)
+	content, err := obtain(ctx, plan)
 	if err != nil {
 		return nil, err
 	}

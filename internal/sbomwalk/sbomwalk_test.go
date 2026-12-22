@@ -6,6 +6,7 @@
 package sbomwalk_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -32,15 +33,15 @@ type fakeForge struct {
 
 func (f *fakeForge) Repos(string) ([]string, error) { return nil, f.torn["Repos"] }
 
-func (f *fakeForge) ReleaseTags(_, repo string) ([]string, error) {
+func (f *fakeForge) ReleaseTags(_ context.Context, _, repo string) ([]string, error) {
 	return f.tags[repo], f.torn["ReleaseTags"]
 }
 
-func (f *fakeForge) ReleaseAssets(_, repo, tag string) ([]string, error) {
+func (f *fakeForge) ReleaseAssets(_ context.Context, _, repo, tag string) ([]string, error) {
 	return f.assets[repo+"@"+tag], f.torn["ReleaseAssets"]
 }
 
-func (f *fakeForge) Asset(_, repo, tag, name string) ([]byte, error) {
+func (f *fakeForge) Asset(_ context.Context, _, repo, tag, name string) ([]byte, error) {
 	if err := f.torn["Asset"]; err != nil {
 		return nil, err
 	}
@@ -48,7 +49,7 @@ func (f *fakeForge) Asset(_, repo, tag, name string) ([]byte, error) {
 	return []byte(f.bytes[repo+"@"+tag+"/"+name]), nil
 }
 
-func (f *fakeForge) Attestations(_, _, digest string) ([]jsonx.Raw, error) {
+func (f *fakeForge) Attestations(_ context.Context, _, _, digest string) ([]jsonx.Raw, error) {
 	if err := f.torn["Attestations"]; err != nil {
 		return nil, err
 	}
@@ -60,20 +61,26 @@ func (f *fakeForge) Attestations(_, _, digest string) ([]jsonx.Raw, error) {
 	return []jsonx.Raw{jsonx.Raw(`{"bundle": true}`)}, nil
 }
 
-func (f *fakeForge) ReleaseDate(_, _, _ string) (time.Time, error) {
+func (f *fakeForge) ReleaseDate(_ context.Context, _, _, _ string) (time.Time, error) {
 	return time.Time{}, errors.New("this fixture serves no release date")
 }
 
-//nolint:gocritic // unnamedResult: the Forge interface documents the results
-func (f *fakeForge) FileAt(_, _, _, _ string) ([]byte, bool, error) { return nil, false, nil }
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (f *fakeForge) FileAt(_ context.Context, _, _, _, _ string) ([]byte, bool, error) {
+	return nil, false, nil
+}
 
-func (f *fakeForge) PackageVersionDigest(_, _, _ string) (string, error) { return "", nil }
+func (f *fakeForge) PackageVersionDigest(_ context.Context, _, _, _ string) (string, error) {
+	return "", nil
+}
 
 func (f *fakeForge) WorkflowContents(_, _ string) ([][]byte, error) { return nil, nil }
 
-func (f *fakeForge) Workflows(_, _ string) ([]workflow.File, error) { return nil, nil }
+func (f *fakeForge) Workflows(_ context.Context, _, _ string) ([]workflow.File, error) {
+	return nil, nil
+}
 
-func (f *fakeForge) FailedRuns(_, _, _ string) ([]string, error) { return nil, nil }
+func (f *fakeForge) FailedRuns(_ context.Context, _, _, _ string) ([]string, error) { return nil, nil }
 
 // fakeScanner answers every scan the same way — the walk does not
 // read the report, so its content is only ever passed through.
@@ -82,7 +89,7 @@ type fakeScanner struct {
 	err error
 }
 
-func (s fakeScanner) Scan([]byte) ([]byte, error) {
+func (s fakeScanner) Scan(context.Context, []byte) ([]byte, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -115,7 +122,7 @@ func TestWalkScansEveryInventory(t *testing.T) {
 
 	w := &sbomwalk.Walk{Org: "acme", SBOMSuffix: ".spdx.json", Forge: f, Scanner: fakeScanner{out: `{"results":[]}`}}
 
-	if err := w.Releases([]string{"widget"}, func(inv *sbomwalk.Inventory) error {
+	if err := w.Releases(t.Context(), []string{"widget"}, func(inv *sbomwalk.Inventory) error {
 		seen = append(seen, *inv)
 
 		return nil
@@ -200,7 +207,7 @@ func TestWalkDefects(t *testing.T) {
 
 			w := &sbomwalk.Walk{Org: "acme", SBOMSuffix: ".spdx.json", Forge: f, Scanner: scanner}
 
-			if err := w.Releases([]string{"widget"}, func(inv *sbomwalk.Inventory) error {
+			if err := w.Releases(t.Context(), []string{"widget"}, func(inv *sbomwalk.Inventory) error {
 				seen = append(seen, *inv)
 
 				return nil
@@ -252,7 +259,7 @@ func TestWalkTornReads(t *testing.T) {
 
 			w := &sbomwalk.Walk{Org: "acme", SBOMSuffix: ".spdx.json", Forge: f, Scanner: fakeScanner{out: "{}"}}
 
-			err := w.Releases([]string{"widget"}, func(*sbomwalk.Inventory) error { return nil })
+			err := w.Releases(t.Context(), []string{"widget"}, func(*sbomwalk.Inventory) error { return nil })
 			if err == nil {
 				t.Fatal("a torn read walked clean")
 			}
@@ -275,7 +282,7 @@ func TestWalkScannerFailure(t *testing.T) {
 		Scanner: fakeScanner{err: errors.New("the scanner died")},
 	}
 
-	err := w.Releases([]string{"widget"}, func(*sbomwalk.Inventory) error { return nil })
+	err := w.Releases(t.Context(), []string{"widget"}, func(*sbomwalk.Inventory) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "scanning app.spdx.json") {
 		t.Fatalf("error = %v, want the scan failure named", err)
 	}
@@ -295,7 +302,7 @@ func TestWalkVisitorStops(t *testing.T) {
 
 	visits := 0
 
-	err := w.Releases([]string{"widget"}, func(*sbomwalk.Inventory) error {
+	err := w.Releases(t.Context(), []string{"widget"}, func(*sbomwalk.Inventory) error {
 		visits++
 
 		return stop
@@ -317,7 +324,7 @@ func TestWalkWithoutSuffix(t *testing.T) {
 
 	w := &sbomwalk.Walk{Org: "acme", Forge: oneRelease(), Scanner: fakeScanner{out: "{}"}}
 
-	err := w.Releases([]string{"widget"}, func(*sbomwalk.Inventory) error { return nil })
+	err := w.Releases(t.Context(), []string{"widget"}, func(*sbomwalk.Inventory) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "no SBOM suffix declared") {
 		t.Fatalf("error = %v, want the undeclared-suffix refusal", err)
 	}

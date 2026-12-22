@@ -18,6 +18,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -47,11 +48,13 @@ type walkRepo struct {
 }
 
 // HistoryAt implements verify.HistorySource.
-func (r walkRepo) HistoryAt(ref string) (*chain.History, error) { return r.Snapshot(ref) }
+func (r walkRepo) HistoryAt(ctx context.Context, ref string) (*chain.History, error) {
+	return r.Snapshot(ctx, ref)
+}
 
 // openWalkRepo opens a local clone for those walks.
-func openWalkRepo(dir, notesRef string) (walkRepo, error) {
-	r, err := gitrepo.Open(dir, notesRef)
+func openWalkRepo(ctx context.Context, dir, notesRef string) (walkRepo, error) {
+	r, err := gitrepo.Open(ctx, dir, notesRef)
 	if err != nil {
 		return walkRepo{}, err
 	}
@@ -61,15 +64,17 @@ func openWalkRepo(dir, notesRef string) (walkRepo, error) {
 
 // sourceTags is the tag half of that read.
 type sourceTags interface {
-	TagRefs() ([]gitrepo.TagRef, error)
-	ResolveTag(ref gitrepo.TagRef) (string, *gitrepo.TagObject, error)
+	TagRefs(ctx context.Context) ([]gitrepo.TagRef, error)
+	ResolveTag(ctx context.Context, ref gitrepo.TagRef) (string, *gitrepo.TagObject, error)
 }
 
 // The source verdict's effect seams, swapped only by tests.
 //
 //nolint:gochecknoglobals // test seams, written only by test setup
 var (
-	openSourceGit = func(dir, notesRef string) (sourceGit, error) { return openWalkRepo(dir, notesRef) }
+	openSourceGit = func(dir, notesRef string) (sourceGit, error) {
+		return openWalkRepo(context.TODO(), dir, notesRef)
+	}
 
 	// verifyTagSignature proves one tag signature under the trusted
 	// root — the real gitsign verification; tests script it.
@@ -86,7 +91,7 @@ var (
 			return nil, fmt.Errorf("verifier: %w", err)
 		}
 
-		return v.VerifyTag(payload, sig, id, floor)
+		return v.VerifyTag(context.TODO(), payload, sig, id, floor)
 	}
 )
 
@@ -232,9 +237,9 @@ func (ea *emitArgs) sourceVerdictOwed() (bool, string, error) {
 			"evidence.sourceVerdictFromVersion, which is read against the release machinery's version")
 	}
 
-	owed, why := assert.SourceVerdictOwed(ap.Evidence, ap.Tags, ea.coords.Repo, ea.coords.Tag, ea.machineryVersion)
+	duty := assert.SourceVerdictOwed(ap.Evidence, ap.Tags, ea.coords.Repo, ea.coords.Tag, ea.machineryVersion)
 
-	return owed, why, nil
+	return duty.Owed, duty.Why, nil
 }
 
 // runEmitSourceVSA produces the source verdict for one tag and writes
@@ -280,7 +285,7 @@ func (ea *emitArgs) sourceVerdict(when, workDir string, out *latch) ([]byte, err
 	// No release exists yet, so the only commit is the tag's own: the
 	// comparison with the release's commit is `emit vsa`'s, made on the
 	// published envelope (checkPublishedSourceVerdict).
-	link, err := verify.NewProtectedChains(ea.p, ea.coords.Repository(), g, ea.bv, out.logf).Link(target)
+	link, err := verify.NewProtectedChains(ea.p, ea.coords.Repository(), g, ea.bv, out.logf).Link(context.TODO(), target)
 	if err != nil {
 		return nil, fmt.Errorf("emit: source verdict for %s: %w", ea.coords.Tag, err)
 	}
@@ -331,7 +336,7 @@ func (ea *emitArgs) sourceVerdict(when, workDir string, out *latch) ([]byte, err
 func (ea *emitArgs) releaseTag(g sourceTags) (string, *trust.TagVerdict, error) {
 	tag := ea.coords.Tag
 
-	target, obj, err := findTag(g, tag)
+	target, obj, err := findTag(context.TODO(), g, tag)
 	if err != nil {
 		return "", nil, fmt.Errorf("emit: %w", err)
 	}
@@ -364,8 +369,8 @@ func (ea *emitArgs) releaseTag(g sourceTags) (string, *trust.TagVerdict, error) 
 // findTag reads one tag out of the clone: the commit it points at and
 // its tag object (nil for a lightweight tag) — through gitrepo's one
 // resolution, the same the tag audit reads.
-func findTag(g sourceTags, tag string) (string, *gitrepo.TagObject, error) {
-	refs, err := g.TagRefs()
+func findTag(ctx context.Context, g sourceTags, tag string) (string, *gitrepo.TagObject, error) {
+	refs, err := g.TagRefs(ctx)
 	if err != nil {
 		return "", nil, fmt.Errorf("source verdict: %w", err)
 	}
@@ -375,7 +380,7 @@ func findTag(g sourceTags, tag string) (string, *gitrepo.TagObject, error) {
 			continue
 		}
 
-		target, obj, rerr := g.ResolveTag(ref)
+		target, obj, rerr := g.ResolveTag(ctx, ref)
 		if rerr != nil {
 			return "", nil, fmt.Errorf("source verdict: %w", rerr)
 		}
@@ -408,14 +413,15 @@ func newSourceHistory(
 // link found on a protected branch as it stands now, and the envelope
 // held against both.
 func readSourceVerdict(
+	ctx context.Context,
 	vp *policy.Policy, c verify.Coords, pins verify.Pins, h *sourceHistory, envelope []byte, bv verify.BundleVerifier,
 ) (*verify.SourceVSAVerdict, error) {
-	commit, _, err := findTag(h.tags, c.Tag)
+	commit, _, err := findTag(ctx, h.tags, c.Tag)
 	if err != nil {
 		return nil, fmt.Errorf("verify: %w", err)
 	}
 
-	link, err := h.chains.Link(commit)
+	link, err := h.chains.Link(ctx, commit)
 	if err != nil {
 		return nil, fmt.Errorf("verify: source verdict for %s: %w", c.Tag, err)
 	}
@@ -440,7 +446,7 @@ func (ea *emitArgs) checkPublishedSourceVerdict(release string, out *latch) erro
 
 	history := newSourceHistory(ea.p, ea.coords.Repository(), g, ea.bv, out.logf)
 
-	sv, err := readSourceVerdict(ea.p, ea.coords, pins, history, ea.sourceEnvelope, ea.bv)
+	sv, err := readSourceVerdict(context.TODO(), ea.p, ea.coords, pins, history, ea.sourceEnvelope, ea.bv)
 	if err != nil {
 		return fmt.Errorf("emit: the published source verdict does not verify: %w", err)
 	}

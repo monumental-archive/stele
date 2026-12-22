@@ -13,6 +13,7 @@
 package assert_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/placeholder/placeholdertest"
 	"github.com/monumental-archive/stele/internal/report"
 )
 
@@ -42,9 +44,9 @@ func liveRefusal(t *testing.T, respond func(http.ResponseWriter)) error {
 	c := gh.New("")
 	c.HTTP = srv.Client()
 	c.Base = srv.URL
-	c.Sleep = func(time.Duration) {}
+	c.Sleep = func(context.Context, time.Duration) error { return nil }
 
-	_, err := c.Attestations("acme", ".github", strings.Repeat("8", 64))
+	_, err := c.Attestations(t.Context(), "acme", ".github", strings.Repeat("8", 64))
 	if err == nil {
 		t.Fatal("the scripted store answered — the row would prove nothing")
 	}
@@ -97,7 +99,8 @@ func (s storeWalk) run(t *testing.T, j *report.Journal) (*report.Report, error) 
 			verifier, signer = "", "{owner}/{repo}/.github/workflows/release.yml"
 		}
 
-		fd, err := assert.NewFullDepth(s.deep, s.forge, verifier, signer)
+		fd, err := assert.NewFullDepth(s.deep, s.forge,
+			placeholdertest.Repository(t, verifier), placeholdertest.Repository(t, signer))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +113,7 @@ func (s storeWalk) run(t *testing.T, j *report.Journal) (*report.Report, error) 
 		src = manifestOnly(s.policy)
 	}
 
-	return assert.Evidence(s.policy, orgPop(t, s.forge, nil), s.forge, src, s.attestor,
+	return assert.Evidence(t.Context(), s.policy, orgPop(t, s.forge, nil), s.forge, src, s.attestor,
 		j, s.pins, full, func(string, ...any) {})
 }
 

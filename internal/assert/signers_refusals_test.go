@@ -174,7 +174,11 @@ func TestSignerWatchStopsPartway(t *testing.T) {
 		h := reconcileHarness(t, releaseIndex)
 		h.chunk = 10
 		h.budget = time.Minute
-		h.log.setOnEntriesSent(func(uint64) { h.clock.Sleep(time.Hour) })
+		h.log.setOnEntriesSent(func(uint64) {
+			if err := h.clock.Sleep(t.Context(), time.Hour); err != nil {
+				t.Errorf("Sleep = %v", err)
+			}
+		})
 
 		rep, err := h.run(0)
 		if err != nil {

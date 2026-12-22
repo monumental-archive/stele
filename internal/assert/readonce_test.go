@@ -6,6 +6,7 @@
 package assert_test
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"strings"
@@ -105,19 +106,19 @@ type engineDeep struct {
 }
 
 func (d *engineDeep) Release(
-	c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
+	ctx context.Context, c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
 	store *verify.StoreView, _ bool,
 ) error {
-	_, err := verify.Release(d.vp, c, subjects, sboms, pins, store, acceptingBV{}, func(string, ...any) {})
+	_, err := verify.Release(ctx, d.vp, c, subjects, sboms, pins, store, acceptingBV{}, func(string, ...any) {})
 
 	return err
 }
 
 func (d *engineDeep) VSA(
-	c verify.Coords, subjects []verify.Subject, pins verify.Pins,
+	ctx context.Context, c verify.Coords, subjects []verify.Subject, pins verify.Pins,
 	store *verify.StoreView, demand *verify.EnrichmentDemand,
 ) error {
-	_, err := verify.VSA(d.vp, c, subjects, pins, store, acceptingBV{}, func(string, ...any) {}, demand)
+	_, err := verify.VSA(ctx, d.vp, c, subjects, pins, store, acceptingBV{}, func(string, ...any) {}, demand)
 
 	return err
 }
@@ -194,7 +195,7 @@ func TestEvidenceReadsTheForgeOncePerRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, manifestContract(pol), &fakeAttestor{},
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, manifestContract(pol), &fakeAttestor{},
 		report.NewJournal(), nil, full, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence = %v", err)
@@ -239,7 +240,7 @@ func TestWorkflowContractReadsTheStubOnce(t *testing.T) {
 
 	pol, deep := loadTestPolicy(t), &fakeDeep{}
 
-	rep, _ := runDeepDemandSource(t, f, deep, pol, assert.WorkflowSource{Policy: pol.Evidence})
+	rep := runDeepDemandSource(t, f, deep, pol, assert.WorkflowSource{Policy: pol.Evidence}).rep
 	if rep.Verdict() != report.VerdictPass || len(deep.releasePins) != 1 {
 		t.Fatalf("verdict = %s, %d releases re-verified, want the one, findings: %+v",
 			rep.Verdict(), len(deep.releasePins), rep.Findings())

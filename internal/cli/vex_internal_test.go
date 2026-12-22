@@ -10,6 +10,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -27,7 +28,7 @@ type fakeScanner struct {
 	err         error
 }
 
-func (f fakeScanner) Scan(inventory []byte) ([]byte, error) {
+func (f fakeScanner) Scan(_ context.Context, inventory []byte) ([]byte, error) {
 	if f.err != nil {
 		return nil, f.err
 	}

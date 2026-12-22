@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,15 +33,15 @@ const (
 // twoRevGit is emitRev (root) then tipRev, both on the branch.
 type twoRevGit struct{ fakeEmitGit }
 
-func (g *twoRevGit) HistoryAt(ref string) (*chain.History, error) {
+func (g *twoRevGit) HistoryAt(ctx context.Context, ref string) (*chain.History, error) {
 	if ref == emitRev {
-		return g.fakeEmitGit.HistoryAt(ref)
+		return g.fakeEmitGit.HistoryAt(ctx, ref)
 	}
 
 	return chaintest.Line(g.notes, tipRev, emitRev)
 }
 
-func (g *twoRevGit) Parents(rev string) ([]string, error) {
+func (g *twoRevGit) Parents(_ context.Context, rev string) ([]string, error) {
 	if rev == tipRev {
 		return []string{emitRev}, nil
 	}
@@ -136,7 +137,8 @@ func emitSigned(t *testing.T, g emit.Git, doc, rev, san string, genesis bool) {
 
 	now := func() time.Time { return time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC) }
 
-	if err := emit.Chain(d.Verify(), in, g, sanSigner{san: san}, sanBV{}, now, func(string, ...any) {}); err != nil {
+	err = emit.Chain(t.Context(), d.Verify(), in, g, sanSigner{san: san}, sanBV{}, now, func(string, ...any) {})
+	if err != nil {
 		t.Fatalf("emitting %s signed by %s = %v", rev[:7], san, err)
 	}
 }
@@ -154,7 +156,7 @@ func TestVerifyChainReportsTheIdentityChange(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			swap(t, sanBV{}, scriptedStore{})
+			e := scriptedEnv(t, sanBV{}, scriptedStore{})
 
 			g := &twoRevGit{fakeEmitGit{notes: map[string][]byte{}}}
 
@@ -165,13 +167,13 @@ func TestVerifyChainReportsTheIdentityChange(t *testing.T) {
 			moved := identityPolicy(t, sharedSAN, tt.legacy)
 			emitSigned(t, g, moved, tipRev, sharedSAN, false)
 
-			swapHistory(t, g)
+			e.walks(g)
 
 			px := files(t)
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"verify", "chain", "--json",
 				"--policy", writePolicy(t, moved), "--trusted-root", px.root,
 				"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",

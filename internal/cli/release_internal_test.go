@@ -10,6 +10,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -113,7 +114,7 @@ type releaseWorld struct {
 // mapStore serves the prepared bundles by subject digest.
 type mapStore map[string][]verify.StoredBundle
 
-func (m mapStore) Bundles(_, sha256Hex string) ([]verify.StoredBundle, error) {
+func (m mapStore) Bundles(_ context.Context, _, sha256Hex string) ([]verify.StoredBundle, error) {
 	return m[sha256Hex], nil
 }
 
@@ -238,14 +239,14 @@ func (w *releaseWorld) manifests(t *testing.T) (string, string) {
 // fact the orchestration layer reads back.
 func TestVerifyReleasePasses(t *testing.T) {
 	w := newReleaseWorld(t)
-	swap(t, w.bv, w.store)
+	e := scriptedEnv(t, w.bv, w.store)
 
 	px := files(t)
 	subjects, sboms := w.manifests(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "release", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,
@@ -381,7 +382,7 @@ func writeManifest(t *testing.T, name, content string) string {
 // demanding one decision for the whole release.
 func TestVerifyReleaseWithAPlan(t *testing.T) {
 	w := newReleaseWorld(t)
-	swap(t, w.bv, w.store)
+	e := scriptedEnv(t, w.bv, w.store)
 
 	px := files(t)
 	subjects, _ := w.manifests(t)
@@ -393,7 +394,7 @@ func TestVerifyReleaseWithAPlan(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "release", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,
@@ -453,11 +454,11 @@ func TestVerifyReleasePlanRefusals(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			swap(t, w.bv, w.store)
+			e := scriptedEnv(t, w.bv, w.store)
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"verify", "release",
 				"--policy", px.policy, "--trusted-root", px.root,
 				"--repo", "acme/widget", "--tag", relTag,

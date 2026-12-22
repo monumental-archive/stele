@@ -10,6 +10,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -186,13 +187,13 @@ type baseRun struct {
 // judge runs every claim in order, recording what is wrong with each
 // base in the journal. A read the run could not make ends the run: the
 // references after it are unjudged, and the population says so.
-func (r *baseRun) judge() {
+func (r *baseRun) judge(ctx context.Context) {
 	for i := range r.claims {
 		c := &r.claims[i]
 		check := r.journal.Check(c.ref, c.assertion())
 
 		if c.scope != nil {
-			approval, err := c.scope.JudgeBase(c.ref, r.att, check.Diverged)
+			approval, err := c.scope.JudgeBase(ctx, c.ref, r.att, check.Diverged)
 			if err != nil {
 				r.out.logf("verify base: %v", err)
 
@@ -204,7 +205,7 @@ func (r *baseRun) judge() {
 				r.facts = append(r.facts, report.Fact{Name: approval.Fact + ":" + c.ref, Value: approval.Value})
 			}
 		} else {
-			facts, err := c.upstream.JudgeUpstream(c.ref, r.binds, r.reader, check.Diverged)
+			facts, err := c.upstream.JudgeUpstream(ctx, c.ref, r.binds, r.reader, check.Diverged)
 			if err != nil {
 				r.out.logf("verify base: %v", err)
 
@@ -237,7 +238,7 @@ type baseArgs struct {
 }
 
 // parseBaseArgs parses the gate's flags.
-func parseBaseArgs(args []string) (*baseArgs, error) {
+func parseBaseArgs(e *env, args []string) (*baseArgs, error) {
 	in := &baseArgs{}
 
 	fs := flag.NewFlagSet(gateName, flag.ContinueOnError)
@@ -258,7 +259,7 @@ func parseBaseArgs(args []string) (*baseArgs, error) {
 			" to judge seals no verdict and writes no document")
 	in.root.register(fs)
 
-	if err := parseFlags(fs, args); err != nil {
+	if err := e.parse(fs, args); err != nil {
 		return nil, err
 	}
 
@@ -275,8 +276,8 @@ func parseBaseArgs(args []string) (*baseArgs, error) {
 // attestThrough gives the run the store attestor a first-party judgment
 // proves through: the trust boundary over the resolved root, and the
 // forge.
-func (r *baseRun) attestThrough(e *env, root *rootFlags, issuer string) error {
-	rootJSON, err := root.resolve(e.resolveTrustedRoot)
+func (r *baseRun) attestThrough(ctx context.Context, e *env, root *rootFlags, issuer string) error {
+	rootJSON, err := root.resolve(ctx, e.resolveTrustedRoot)
 	if err != nil {
 		return err
 	}
@@ -292,8 +293,8 @@ func (r *baseRun) attestThrough(e *env, root *rootFlags, issuer string) error {
 }
 
 // verifyBase runs the build-time base gate.
-func verifyBase(e *env, args []string) error {
-	in, err := parseBaseArgs(args)
+func verifyBase(ctx context.Context, e *env, args []string) error {
+	in, err := parseBaseArgs(e, args)
 	if err != nil {
 		return err
 	}
@@ -334,12 +335,12 @@ func verifyBase(e *env, args []string) error {
 	}
 
 	if slices.ContainsFunc(claims, func(c baseClaim) bool { return c.scope != nil }) {
-		if err := run.attestThrough(e, &in.root, *pol.Issuer); err != nil {
+		if err := run.attestThrough(ctx, e, &in.root, *pol.Issuer); err != nil {
 			return usageOf(gateName, err)
 		}
 	}
 
-	run.judge()
+	run.judge(ctx)
 
 	if out.err != nil {
 		return asOutput(out.err)
@@ -349,7 +350,7 @@ func verifyBase(e *env, args []string) error {
 		"base references under a declared scope or upstream entry"), run.journal, report.NoCanary(),
 		report.NoJudgedSet(), run.facts...)
 
-	if err := e.emitReport(rep, in.jsonOut); err != nil {
+	if err := e.emitReport(ctx, rep, in.jsonOut); err != nil {
 		return err
 	}
 

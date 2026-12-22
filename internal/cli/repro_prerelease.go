@@ -15,6 +15,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
@@ -109,7 +110,7 @@ type preReleaseRun struct {
 // one verdict. Refusals — a requested class one build produced nothing
 // for, a run that compared nothing — exit refused with the class named:
 // they are judgments about the run, not about the flags.
-func runPreReleaseRepro(e *env, pa *preReleaseArgs) error {
+func runPreReleaseRepro(ctx context.Context, e *env, pa *preReleaseArgs) error {
 	// Every refusal is settled before anything is compared or said: a
 	// run that will refuse prints no progress a reader could mistake
 	// for a partial verdict.
@@ -159,7 +160,7 @@ func runPreReleaseRepro(e *env, pa *preReleaseArgs) error {
 		report.PopulationFromEvidence(judged, "first-build subjects under rebuild"),
 		j, report.NoCanary(), report.NoJudgedSet(), facts...)
 
-	return e.emitReport(rep, pa.jsonOut)
+	return e.emitReport(ctx, rep, pa.jsonOut)
 }
 
 // requestedClasses checks the request against the outputs given.

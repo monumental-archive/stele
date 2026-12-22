@@ -11,6 +11,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -152,7 +153,7 @@ func markReleaseTags(doc *population.Document, pattern string, stderr io.Writer)
 	// nothing, so a shallow read would make every untagged member look
 	// unreadable. Commits-only still brings down no tree.
 	git := newGitSession(gitfetch.Want{Tags: true}, log.logf)
-	if cerr := git.Check(); cerr != nil {
+	if cerr := git.Check(context.TODO()); cerr != nil {
 		return say(stderr, exitBlind, "derive population: %v — release tags cannot be read", cerr)
 	}
 	defer closeSession(git, stderr)
@@ -160,7 +161,7 @@ func markReleaseTags(doc *population.Document, pattern string, stderr io.Writer)
 	for i := range doc.Members {
 		m := &doc.Members[i]
 
-		refs, rerr := git.TagRefs(doc.Owner, m.Repo)
+		refs, rerr := git.TagRefs(context.TODO(), doc.Owner, m.Repo)
 		if rerr != nil {
 			return say(stderr, exitBlind, "derive population: the tags of %s/%s could not be read — "+
 				"whether it has released is unknown, not no: %v", doc.Owner, m.Repo, rerr)

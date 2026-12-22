@@ -12,6 +12,7 @@
 package population_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -196,7 +197,7 @@ func TestSurfacesResolved(t *testing.T) {
 		{Repo: new("anvil")},
 	}}
 
-	set, err := population.Scope{Org: "atelier"}.Resolve(listing{"loom", "spindle", "anvil"}, d)
+	set, err := population.Scope{Org: "atelier"}.Resolve(t.Context(), listing{"loom", "spindle", "anvil"}, d)
 	if err != nil {
 		t.Fatalf("resolving: %v", err)
 	}
@@ -285,7 +286,7 @@ func TestSurfaceName(t *testing.T) {
 // listing is a forge that shows exactly these repositories.
 type listing []string
 
-func (l listing) ListRepos(string) ([]gh.Repo, error) {
+func (l listing) ListRepos(context.Context, string) ([]gh.Repo, error) {
 	out := make([]gh.Repo, 0, len(l))
 	for _, name := range l {
 		out = append(out, gh.Repo{Name: name})

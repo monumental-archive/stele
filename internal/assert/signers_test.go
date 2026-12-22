@@ -74,7 +74,7 @@ func signersPolicyOver(t *testing.T, logURL, issuer, signers, pop string) *asser
 // over the same names reconciles.
 type rosterLister []string
 
-func (l rosterLister) ListRepos(string) ([]gh.Repo, error) {
+func (l rosterLister) ListRepos(context.Context, string) ([]gh.Repo, error) {
 	out := make([]gh.Repo, 0, len(l))
 	for _, name := range l {
 		out = append(out, gh.Repo{Name: name})
@@ -160,7 +160,7 @@ func (h *harness) run(startAt uint64) (*report.Report, error) {
 		listing = rosterOf(h.pol)
 	}
 
-	pop, err := population.Scope{Org: captureOwner}.Resolve(rosterLister(listing), h.pol.Population)
+	pop, err := population.Scope{Org: captureOwner}.Resolve(h.t.Context(), rosterLister(listing), h.pol.Population)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func (h *harness) run(startAt uint64) (*report.Report, error) {
 		},
 	}
 
-	return assert.SignerCertificates(context.Background(), w, report.NewJournal())
+	return assert.SignerCertificates(h.t.Context(), w, report.NewJournal())
 }
 
 func rosterOf(pol *assert.Policy) []string {

@@ -21,6 +21,7 @@ import (
 	"github.com/Masterminds/semver/v3"
 	ociname "github.com/google/go-containerregistry/pkg/name"
 
+	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/release"
 )
@@ -36,7 +37,7 @@ type Policy struct {
 	// ProvenanceSigner is trust.provenance.signerWorkflow: a rolling
 	// image's provenance is build provenance, so its signer is the one
 	// `verify` holds a release's images to, never restated here.
-	ProvenanceSigner *string
+	ProvenanceSigner *placeholder.Repository
 	// DebtFile is the committed exceptions file (repo-relative in the
 	// policy repo's checkout) holding human-asserted debt. It sits at
 	// the ROOT because every target reads it (#147): excusability is a
@@ -1620,6 +1621,13 @@ func (e *EvidencePolicy) enrichment(machineryVersion string) bool {
 	return owedFrom(e.EnrichmentFromVersion, machineryVersion)
 }
 
+// SourceVerdictDuty is whether a release tag owes a source verdict, and
+// where it does not, why, in words a refusal can carry.
+type SourceVerdictDuty struct {
+	Owed bool
+	Why  string
+}
+
 // SourceVerdictOwed is THE answer to whether one release tag owes a
 // source verdict (stele#391, stele#468), shared by the evidence walk
 // and both emit modes so no caller reads "owed" twice. Owed exactly
@@ -1628,24 +1636,21 @@ func (e *EvidencePolicy) enrichment(machineryVersion string) bool {
 // section says this repository signs this tag — a verdict binds a
 // signed tag, so a tag nobody signs owes none. The machinery version is
 // the release machinery's, never the tag's own: for any repository but
-// the one carrying its own machinery the two differ. Not owed, the
-// second return says why, in words a refusal can carry.
-//
-//nolint:gocritic // unnamedResult: owed, and why not — named results are refused by nonamedreturns
-func SourceVerdictOwed(e *EvidencePolicy, tags *TagsPolicy, repo, tag, machineryVersion string) (bool, string) {
+// the one carrying its own machinery the two differ.
+func SourceVerdictOwed(e *EvidencePolicy, tags *TagsPolicy, repo, tag, machineryVersion string) SourceVerdictDuty {
 	switch {
 	case e.SourceVerdictFromVersion == nil:
-		return false, "the policy declares no evidence.sourceVerdictFromVersion"
+		return SourceVerdictDuty{Why: "the policy declares no evidence.sourceVerdictFromVersion"}
 	case !owedFrom(e.SourceVerdictFromVersion, machineryVersion):
-		return false, "machinery " + machineryVersion + " predates evidence.sourceVerdictFromVersion " +
-			*e.SourceVerdictFromVersion
+		return SourceVerdictDuty{Why: "machinery " + machineryVersion +
+			" predates evidence.sourceVerdictFromVersion " + *e.SourceVerdictFromVersion}
 	case tags == nil:
-		return false, "the policy declares no tags section"
+		return SourceVerdictDuty{Why: "the policy declares no tags section"}
 	case !tags.SignsTag(repo, tag):
-		return false, "the tags section owes no signature on " + repo + "@" + tag
+		return SourceVerdictDuty{Why: "the tags section owes no signature on " + repo + "@" + tag}
 	}
 
-	return true, ""
+	return SourceVerdictDuty{Owed: true}
 }
 
 // manifestSchema reports whether a release under the given machinery

@@ -5,12 +5,15 @@
 package assert_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/placeholder"
+	"github.com/monumental-archive/stele/internal/placeholder/placeholdertest"
 	"github.com/monumental-archive/stele/internal/provenance"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -23,7 +26,7 @@ type scriptedContract struct {
 	err error
 }
 
-func (s scriptedContract) Contract(*assert.ReleaseView) (*assert.Contract, bool, error) {
+func (s scriptedContract) Contract(context.Context, *assert.ReleaseView) (*assert.Contract, bool, error) {
 	return s.c, s.c != nil, s.err
 }
 
@@ -41,7 +44,7 @@ func deriveOne(
 
 	var logs []string
 
-	in, err := loadTestPolicy(t).Evidence.DeriveRelease(viewOf(f, "widget"), src,
+	in, err := loadTestPolicy(t).Evidence.DeriveRelease(t.Context(), viewOf(f, "widget"), src,
 		func(format string, _ ...any) { logs = append(logs, format) })
 
 	return in, logs, err
@@ -85,14 +88,15 @@ func TestDeriveReleaseIsTheWalksReading(t *testing.T) {
 	}
 
 	roots, err := assert.NewPinRoots(deepForge(),
-		"acme/canon/.github/workflows/verify-release.yml", "acme/signer/.github/workflows/sign.yml")
+		placeholdertest.Repository(t, "acme/canon/.github/workflows/verify-release.yml"),
+		placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	roots.Publish = loadTestPolicy(t).Evidence.Publish
 
-	pins, err := roots.Resolve(viewOf(deepForge(), "widget"))
+	pins, err := roots.Resolve(t.Context(), viewOf(deepForge(), "widget"))
 	if err != nil || pins != deep.releasePins[0] {
 		t.Errorf("pins = %+v, %v; the walk verified %+v", pins, err, deep.releasePins[0])
 	}
@@ -275,7 +279,10 @@ func TestNewPinRoots(t *testing.T) {
 	t.Run("no tag resolver refuses", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := assert.NewPinRoots(nil, "", "acme/signer/x.yml"); err == nil ||
+		_, err := assert.NewPinRoots(nil,
+			placeholder.Repository{},
+			placeholdertest.Repository(t, "acme/signer/x.yml"))
+		if err == nil ||
 			!strings.Contains(err.Error(), "needs a tag resolver") {
 			t.Fatalf("NewPinRoots(nil) = %v", err)
 		}
@@ -284,7 +291,10 @@ func TestNewPinRoots(t *testing.T) {
 	t.Run("a verifier workflow naming no repository refuses", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := assert.NewPinRoots(deepForge(), "canon", "acme/signer/x.yml"); err == nil ||
+		_, err := assert.NewPinRoots(deepForge(),
+			placeholdertest.Repository(t, "canon"),
+			placeholdertest.Repository(t, "acme/signer/x.yml"))
+		if err == nil ||
 			!strings.Contains(err.Error(), "does not name owner/repo/path") {
 			t.Fatalf("NewPinRoots = %v", err)
 		}
@@ -293,14 +303,36 @@ func TestNewPinRoots(t *testing.T) {
 	t.Run("no verdict obligation leaves the machinery unknown, and the stub still names it", func(t *testing.T) {
 		t.Parallel()
 
-		roots, err := assert.NewPinRoots(deepForge(), "", "acme/signer/.github/workflows/sign.yml")
+		roots, err := assert.NewPinRoots(deepForge(),
+			placeholder.Repository{},
+			placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
 		if err != nil || roots.MachineryOwner != "" || roots.SelfSigned {
 			t.Fatalf("roots = %+v, %v", roots, err)
 		}
 
 		roots.Publish = loadTestPolicy(t).Evidence.Publish
 
-		pins, rerr := roots.Resolve(viewOf(deepForge(), "widget"))
+		pins, rerr := roots.Resolve(t.Context(), viewOf(deepForge(), "widget"))
+		if rerr != nil || pins != (verify.Pins{Machinery: machineryPin40, Signer: signerPin40}) {
+			t.Fatalf("Resolve = %+v, %v; want the pins the declared stub names", pins, rerr)
+		}
+	})
+
+	// A verifier that is a role names no one machinery repository: one
+	// of its own repositories still resolves through its declared stub.
+	t.Run("a templated verifier leaves the machinery unknown", func(t *testing.T) {
+		t.Parallel()
+
+		roots, err := assert.NewPinRoots(deepForge(),
+			placeholdertest.Repository(t, "acme/{repo}/.github/workflows/verify-release.yml"),
+			placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		roots.Publish = loadTestPolicy(t).Evidence.Publish
+
+		pins, rerr := roots.Resolve(t.Context(), viewOf(deepForge(), "widget"))
 		if rerr != nil || pins != (verify.Pins{Machinery: machineryPin40, Signer: signerPin40}) {
 			t.Fatalf("Resolve = %+v, %v; want the pins the declared stub names", pins, rerr)
 		}
@@ -312,12 +344,14 @@ func TestNewPinRoots(t *testing.T) {
 		f := deepForge()
 		f.tagCommits = map[string]string{"v1.0.0": tagSHA40}
 
-		roots, err := assert.NewPinRoots(f, "", "{owner}/{repo}/.github/workflows/release.yml")
+		roots, err := assert.NewPinRoots(f,
+			placeholder.Repository{},
+			placeholdertest.Repository(t, "{owner}/{repo}/.github/workflows/release.yml"))
 		if err != nil || !roots.SelfSigned {
 			t.Fatalf("roots = %+v, %v", roots, err)
 		}
 
-		pins, err := roots.Resolve(viewOf(f, "widget"))
+		pins, err := roots.Resolve(t.Context(), viewOf(f, "widget"))
 		if err != nil || pins != (verify.Pins{Signer: tagSHA40, Machinery: tagSHA40}) {
 			t.Fatalf("Resolve = %+v, %v; want both pins at the tag's commit", pins, err)
 		}

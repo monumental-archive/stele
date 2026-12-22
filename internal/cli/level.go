@@ -28,6 +28,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -164,7 +165,7 @@ func levelTrack(track string, args []string, stdout, stderr io.Writer) int {
 
 	if la.track == trackSource {
 		la.git = newGitSession(la.sourceWant(), out.logf)
-		if err := la.git.Check(); err != nil {
+		if err := la.git.Check(context.TODO()); err != nil {
 			if _, werr := fmt.Fprintf(stderr, "stele level %s: %v\n", la.track, err); werr != nil {
 				return exitIO
 			}
@@ -457,12 +458,12 @@ func (la *levelArgs) history() (*gitrepo.Repo, error) {
 		return nil, err
 	}
 
-	return la.git.Repo(la.owner, la.name)
+	return la.git.Repo(context.TODO(), la.owner, la.name)
 }
 
 // gatherRevisions reads the measured branch's whole first-parent line.
 func (la *levelArgs) gatherRevisions(ev *level.Evidence, hist *gitrepo.Repo, out *latch) {
-	revs, err := hist.Revisions(la.ref, time.Time{})
+	revs, err := hist.Revisions(context.TODO(), la.ref, time.Time{})
 	if err != nil {
 		out.logf("level: %s: history unreadable: %v", la.ref, err)
 	}
@@ -475,7 +476,7 @@ func (la *levelArgs) gatherRevisions(ev *level.Evidence, hist *gitrepo.Repo, out
 
 // measureChain measures the branch's source chain from its tip.
 func (la *levelArgs) measureChain(ev *level.Evidence, hist *gitrepo.Repo, measurer verify.Measurer, out *latch) {
-	h, err := hist.Snapshot(la.ref)
+	h, err := hist.Snapshot(context.TODO(), la.ref)
 	if err != nil {
 		out.logf("level: the source chain could not be measured: %v", err)
 
@@ -543,7 +544,7 @@ func (la *levelArgs) gatherApprovals(ev *level.Evidence, forge gh.Forge, out *la
 	approvals := make(map[string]int, len(ev.Revisions))
 
 	for _, r := range ev.Revisions {
-		parties, found, err := reader.Approvals(la.owner, la.name, r.ID)
+		parties, found, err := reader.Approvals(context.TODO(), la.owner, la.name, r.ID)
 		if err != nil {
 			out.logf("level: review history for %.12s unreadable: %v", r.ID, err)
 
@@ -608,7 +609,7 @@ func (la *levelArgs) liveRules(forge gh.Forge, out *latch) *level.LiveRules {
 
 	branch := strings.TrimPrefix(la.ref, "refs/heads/")
 
-	live, err := gh.EnforcedControls(reader, la.owner, la.name, branch)
+	live, err := gh.EnforcedControls(context.TODO(), reader, la.owner, la.name, branch)
 	if err != nil {
 		out.logf("level: %s: effective rules unreadable, so recorded controls have no corroboration: %v",
 			branch, err)
@@ -673,7 +674,7 @@ func (la *levelArgs) buildOnRelease(
 	for _, sub := range subjects {
 		s := level.Subject{Name: sub.name}
 
-		bundles, err := forge.Attestations(la.owner, la.name, sub.digest)
+		bundles, err := forge.Attestations(context.TODO(), la.owner, la.name, sub.digest)
 		if err != nil {
 			// A read error is never evidence about the artifact: the
 			// store was not seen, so the surface is unreached. The
@@ -793,7 +794,7 @@ func (la *levelArgs) measureProvenance(
 // returned, never answered: "could not read it" and "it is an
 // artifact" are different facts, and only the second can refute.
 func (la *levelArgs) evidenceDocument(forge gh.Forge, tag, name string) (bool, error) {
-	raw, err := forge.Asset(la.owner, la.name, tag, name)
+	raw, err := forge.Asset(context.TODO(), la.owner, la.name, tag, name)
 	if err != nil {
 		return false, err
 	}
@@ -914,7 +915,7 @@ func (la *levelArgs) capabilityBoundary(forge gh.Forge) func(uri, digest string)
 			return false, fmt.Errorf("the signing identity %q does not name a workflow", uri)
 		}
 
-		content, found, err := forge.FileAt(owner, repo, path, digest)
+		content, found, err := forge.FileAt(context.TODO(), owner, repo, path, digest)
 		if err != nil {
 			return false, err
 		}
@@ -1069,7 +1070,7 @@ func (la *levelArgs) dependencyOnRelease(
 		return
 	}
 
-	assets, err := forge.ReleaseAssets(la.owner, la.name, tag)
+	assets, err := forge.ReleaseAssets(context.TODO(), la.owner, la.name, tag)
 	if err != nil {
 		out.logf("level: release %s: assets unreadable: %v", tag, err)
 		surface.Missing = append(surface.Missing,
@@ -1166,7 +1167,7 @@ func (la *levelArgs) dependencyOnRelease(
 func (la *levelArgs) gatherIngestion(
 	ev *level.Evidence, forge gh.Forge, tag string, invs map[string][]byte, out *latch,
 ) {
-	released, err := forge.ReleaseDate(la.owner, la.name, tag)
+	released, err := forge.ReleaseDate(context.TODO(), la.owner, la.name, tag)
 	if err != nil {
 		out.logf("level: release %s: publication date unreadable, so ingestion intervals are unknown: %v", tag, err)
 
@@ -1191,7 +1192,7 @@ func (la *levelArgs) gatherIngestion(
 			continue
 		}
 
-		when, ok, perr := newPkgTime().Published(purl)
+		when, ok, perr := newPkgTime().Published(context.TODO(), purl)
 		if perr != nil || !ok {
 			unresolved++
 
@@ -1236,7 +1237,7 @@ func scanAndJoin(
 	scanned := false
 
 	for name, raw := range invs {
-		report, err := scanner.Scan(raw)
+		report, err := scanner.Scan(context.TODO(), raw)
 		if err != nil {
 			out.logf("level: inventory %s could not be scanned: %v", name, err)
 
@@ -1325,7 +1326,7 @@ func publishedDecisions(la *levelArgs, forge gh.Forge, tag string, assets []stri
 	decisions := &vexjoin.Decisions{}
 
 	for _, name := range assets {
-		raw, err := forge.Asset(la.owner, la.name, tag, name)
+		raw, err := forge.Asset(context.TODO(), la.owner, la.name, tag, name)
 		if err != nil || !bytes.Contains(raw, []byte("openvex.dev/ns")) {
 			continue
 		}
@@ -1630,7 +1631,7 @@ func (la *levelArgs) inventories(
 
 		probes++
 
-		raw, err := forge.Asset(la.owner, la.name, tag, name)
+		raw, err := forge.Asset(context.TODO(), la.owner, la.name, tag, name)
 		if err != nil {
 			unread[name] = err
 
@@ -1746,7 +1747,7 @@ func (la *levelArgs) releaseSubjects(forge gh.Forge, out *latch) (string, []rele
 	tag := la.tag
 
 	if tag == "" {
-		tags, err := forge.ReleaseTags(la.owner, la.name)
+		tags, err := forge.ReleaseTags(context.TODO(), la.owner, la.name)
 		if err != nil {
 			out.logf("level: releases unreadable: %v", err)
 
@@ -1762,7 +1763,7 @@ func (la *levelArgs) releaseSubjects(forge gh.Forge, out *latch) (string, []rele
 		return "", nil, "this repository has published no release this tool can order"
 	}
 
-	assets, err := forge.ReleaseAssets(la.owner, la.name, tag)
+	assets, err := forge.ReleaseAssets(context.TODO(), la.owner, la.name, tag)
 	if err != nil {
 		out.logf("level: release %s: assets unreadable: %v", tag, err)
 
@@ -1876,7 +1877,7 @@ func (la *levelArgs) findEvidenceManifest(
 
 		probes++
 
-		raw, err := forge.Asset(la.owner, la.name, tag, a)
+		raw, err := forge.Asset(context.TODO(), la.owner, la.name, tag, a)
 		if err != nil {
 			continue
 		}
@@ -1906,7 +1907,7 @@ func (la *levelArgs) findManifest(
 
 		probes++
 
-		raw, err := forge.Asset(la.owner, la.name, tag, a)
+		raw, err := forge.Asset(context.TODO(), la.owner, la.name, tag, a)
 		if err != nil {
 			continue
 		}
@@ -1971,7 +1972,7 @@ func newestRelease(tags []string) string {
 //
 //nolint:ireturn // the boundary IS an interface — a caller able to name a concrete
 func (la *levelArgs) measurer(out *latch) (m verify.Measurer, code int) { //nolint:nonamedreturns // named for the doc
-	rootJSON, err := la.root.resolve(resolveTrustedRoot)
+	rootJSON, err := la.root.resolve(context.TODO(), resolveTrustedRoot)
 	if err != nil {
 		out.logf("level: no trust material could be resolved: %v", err)
 

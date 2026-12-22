@@ -44,7 +44,7 @@ const (
 // for the files that carry them, so this is the tree's declaration and
 // not an audit of every file in it.
 //
-//nolint:gocritic // unnamedResult: the value, whether one was declared, and any error
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func ReuseLicence(root string) (string, bool, error) {
 	data, err := readIn(root, reuseFile)
 	if errors.Is(err, os.ErrNotExist) {

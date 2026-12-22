@@ -9,6 +9,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -83,13 +84,13 @@ func newStoreClient(noRetry bool) *ghstore.Client {
 }
 
 // openCloneHistory reads the chain history at ref from a local clone.
-func openCloneHistory(dir, notesRef, ref string) (*chain.History, error) {
-	r, err := gitrepo.Open(dir, notesRef)
+func openCloneHistory(ctx context.Context, dir, notesRef, ref string) (*chain.History, error) {
+	r, err := gitrepo.Open(ctx, dir, notesRef)
 	if err != nil {
 		return nil, err
 	}
 
-	return r.Snapshot(ref)
+	return r.Snapshot(ctx, ref)
 }
 
 // trustAdapter implements the engine's BundleVerifier over the trust
@@ -242,8 +243,8 @@ type verifyArgs struct {
 // the other three share none of it.
 func verifyCommand() *command {
 	shared := func(mode, about string) *command {
-		return &command{name: mode, about: about, run: func(e *env, args []string) error {
-			return verifyMode(e, mode, args)
+		return &command{name: mode, about: about, run: func(ctx context.Context, e *env, args []string) error {
+			return verifyMode(ctx, e, mode, args)
 		}}
 	}
 
@@ -289,17 +290,22 @@ an epoch re-derived beside it`},
 }
 
 // verifyMode runs one of the modes verifyArgs serves.
-func verifyMode(e *env, mode string, args []string) error {
-	va, err := parseVerifyArgs(e, mode, args)
+func verifyMode(ctx context.Context, e *env, mode string, args []string) error {
+	va, err := parseVerifyArgs(ctx, e, mode, args)
 	if err != nil {
 		return err
 	}
 
 	out := e.progress(va.jsonOut)
 
-	outcome, err := runVerify(e, va, out)
+	outcome, err := runVerify(ctx, e, va, out)
 	if out.err != nil {
 		return asOutput(out.err)
+	}
+
+	// An interrupted run has no verdict to seal.
+	if cut := interrupted(ctx); cut != nil {
+		return cut
 	}
 
 	if va.jsonOut {
@@ -365,22 +371,22 @@ type reproArgs struct {
 // CANNOT_JUDGE by name. Measured on release-lab v0.26.0: a healthy
 // one-target rebuild of a four-artifact class returned FAIL over the
 // three artifacts nobody asked it to rebuild.
-func verifyRepro(e *env, args []string) error {
-	ra, err := parseReproArgs(args)
+func verifyRepro(ctx context.Context, e *env, args []string) error {
+	ra, err := parseReproArgs(e, args)
 	if err != nil {
 		return err
 	}
 
 	if ra.pre != nil {
-		return runPreReleaseRepro(e, ra.pre)
+		return runPreReleaseRepro(ctx, e, ra.pre)
 	}
 
-	return runRepro(e, ra)
+	return runRepro(ctx, e, ra)
 }
 
 // parseReproArgs parses the flags of both forms and refuses a run that
 // states neither whole.
-func parseReproArgs(args []string) (*reproArgs, error) {
+func parseReproArgs(e *env, args []string) (*reproArgs, error) {
 	ra := &reproArgs{}
 
 	fs := flag.NewFlagSet(reproName, flag.ContinueOnError)
@@ -418,7 +424,7 @@ func parseReproArgs(args []string) (*reproArgs, error) {
 	fs.BoolVar(&pa.rehearsal, "rehearsal", false,
 		"pre-release: the run pushed no image, so registry classes are reported as not compared")
 
-	if err := parseFlags(fs, args); err != nil {
+	if err := e.parse(fs, args); err != nil {
 		return nil, err
 	}
 
@@ -488,7 +494,7 @@ func checkReleaseNamed(repo, tag string) error {
 }
 
 // runRepro runs the post-release form.
-func runRepro(e *env, ra *reproArgs) error {
+func runRepro(ctx context.Context, e *env, ra *reproArgs) error {
 	pop, err := reproSubjects(ra.released, &ra.policy,
 		reproScope{class: ra.class, targets: declaredTargets(ra.targets)})
 	if err != nil {
@@ -543,7 +549,7 @@ func runRepro(e *env, ra *reproArgs) error {
 	rep := report.Seal("verify repro", ra.repo+"@"+ra.tag, pop.population(),
 		j, report.NoCanary(), report.NoJudgedSet(), pop.facts(len(built))...)
 
-	return e.emitReport(rep, ra.jsonOut)
+	return e.emitReport(ctx, rep, ra.jsonOut)
 }
 
 // reproForm refuses a run that mixes the two forms' flags. A run is one
@@ -1020,7 +1026,7 @@ func declaredPop(va *verifyArgs) report.Population {
 // parseVerifyArgs parses flags, loads and validates every file input
 // and builds the trust boundary — all refusals land here, before any
 // verification starts.
-func parseVerifyArgs(e *env, mode string, args []string) (*verifyArgs, error) {
+func parseVerifyArgs(ctx context.Context, e *env, mode string, args []string) (*verifyArgs, error) {
 	va := &verifyArgs{mode: mode}
 
 	fs := flag.NewFlagSet("stele verify "+mode, flag.ContinueOnError)
@@ -1054,11 +1060,11 @@ func parseVerifyArgs(e *env, mode string, args []string) (*verifyArgs, error) {
 		fs.StringVar(&va.ref, "ref", "refs/heads/main", "fully qualified branch ref to walk")
 	}
 
-	if err := parseFlags(fs, args); err != nil {
+	if err := e.parse(fs, args); err != nil {
 		return nil, err
 	}
 
-	if err := va.load(e); err != nil {
+	if err := va.load(ctx, e); err != nil {
 		return nil, usageOf(fs.Name(), err)
 	}
 
@@ -1066,7 +1072,7 @@ func parseVerifyArgs(e *env, mode string, args []string) (*verifyArgs, error) {
 }
 
 // load reads and validates the file-backed inputs.
-func (va *verifyArgs) load(e *env) error {
+func (va *verifyArgs) load(ctx context.Context, e *env) error {
 	owner, repo, ok := strings.Cut(va.repo, "/")
 	if !ok || owner == "" || repo == "" {
 		return errors.New("--repo must be owner/repo")
@@ -1085,7 +1091,7 @@ func (va *verifyArgs) load(e *env) error {
 
 	va.p, va.evidence = doc.Verify(), doc.Evidence
 
-	rootJSON, err := va.root.resolve(e.resolveTrustedRoot)
+	rootJSON, err := va.root.resolve(ctx, e.resolveTrustedRoot)
 	if err != nil {
 		return err
 	}
@@ -1228,9 +1234,9 @@ func parseManifest(text string) ([]verify.Subject, error) {
 
 // runVerify runs the selected mode against real dependencies and
 // reports what it proved.
-func runVerify(e *env, va *verifyArgs, out *latch) (*verifyOutcome, error) {
+func runVerify(ctx context.Context, e *env, va *verifyArgs, out *latch) (*verifyOutcome, error) {
 	if va.mode == modeRelease || va.mode == modeVSA {
-		if err := va.derive(e, out); err != nil {
+		if err := va.derive(ctx, e, out); err != nil {
 			return nil, err
 		}
 	}
@@ -1242,7 +1248,8 @@ func runVerify(e *env, va *verifyArgs, out *latch) (*verifyOutcome, error) {
 		sboms := verify.SBOMs{Assets: va.sbomList, Planned: va.inventoryList}
 
 		verdict, err := verify.Release(
-			va.p, va.coords, va.subjectList, sboms, pins, verify.NewStoreView(e.newStore(va.noRetry)), va.bv, out.logf,
+			ctx, va.p, va.coords, va.subjectList, sboms, pins,
+			verify.NewStoreView(e.newStore(va.noRetry)), va.bv, out.logf,
 		)
 		if err != nil {
 			return nil, err
@@ -1256,7 +1263,7 @@ func runVerify(e *env, va *verifyArgs, out *latch) (*verifyOutcome, error) {
 		// The empty demand, never nil: a stranger has no evidence
 		// classes, and gets the whole universal obligation.
 		verdict, err := verify.VSA(
-			va.p, va.coords, va.subjectList, pins, verify.NewStoreView(e.newStore(va.noRetry)), va.bv, out.logf,
+			ctx, va.p, va.coords, va.subjectList, pins, verify.NewStoreView(e.newStore(va.noRetry)), va.bv, out.logf,
 			&verify.EnrichmentDemand{},
 		)
 		if err != nil {
@@ -1278,21 +1285,21 @@ func runVerify(e *env, va *verifyArgs, out *latch) (*verifyOutcome, error) {
 			facts: facts,
 		}, nil
 	case modeSourceVSA:
-		return runSourceVSA(e, va, out)
+		return runSourceVSA(ctx, e, va, out)
 	default: // chain — the mode switch upstream admits no other value
-		return runWalk(e, va, out)
+		return runWalk(ctx, e, va, out)
 	}
 }
 
 // runWalk runs the chain walk. The honest computed level moved to
 // `stele level source` — one level computation, in the package that
 // owns the ladder.
-func runWalk(e *env, va *verifyArgs, out *latch) (*verifyOutcome, error) {
+func runWalk(ctx context.Context, e *env, va *verifyArgs, out *latch) (*verifyOutcome, error) {
 	if err := verify.QualifiedRef(va.ref); err != nil {
 		return nil, err
 	}
 
-	h, err := e.openHistory(va.gitDir, *va.p.Source.NotesRef, va.ref)
+	h, err := e.openHistory(ctx, va.gitDir, *va.p.Source.NotesRef, va.ref)
 	if err != nil {
 		return nil, err
 	}

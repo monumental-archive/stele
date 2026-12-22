@@ -12,6 +12,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -71,7 +72,7 @@ type treeDir struct {
 	ref  string
 }
 
-//nolint:gocritic // unnamedResult: content, found, error — the TreeReader shape
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (t treeDir) File(path string) ([]byte, bool, error) {
 	full := filepath.Join(t.root, filepath.FromSlash(path))
 
@@ -179,7 +180,7 @@ func runDeriveClaims(ca *claimsArgs, doc io.Writer, out *latch) error {
 		Log:   out.logf,
 	}
 
-	payload, err := deriver.Derive(table, owner, repo, ca.branch)
+	payload, err := deriver.Derive(context.TODO(), table, owner, repo, ca.branch)
 	if err != nil {
 		return err
 	}

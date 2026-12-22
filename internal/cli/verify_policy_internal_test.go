@@ -10,6 +10,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -167,7 +168,7 @@ func TestVerifyPolicyMirrorsTheLoader(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{"verify", modePolicy, "--policy", path}, &stdout, &stderr)
+			code := runIn(t, newTestEnv(t), []string{"verify", modePolicy, "--policy", path}, &stdout, &stderr)
 			if code != row.code {
 				t.Errorf("exit = %d, want %d (stderr: %s)", code, row.code, stderr.String())
 			}
@@ -244,7 +245,8 @@ func TestVerifyPolicyRefusesItsOwnUsage(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(append([]string{"verify", modePolicy}, row.args...), &stdout, &stderr); code != exitUsage {
+			code := runIn(t, newTestEnv(t), append([]string{"verify", modePolicy}, row.args...), &stdout, &stderr)
+			if code != exitUsage {
 				t.Errorf("exit = %d, want exitUsage — a usage error is not a document verdict", code)
 			}
 
@@ -269,7 +271,7 @@ func TestVerifyPolicyRefusesAnUnknownFlag(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{"verify", modePolicy, "--kind", "assert"}, &stdout, &stderr)
+	code := runIn(t, newTestEnv(t), []string{"verify", modePolicy, "--kind", "assert"}, &stdout, &stderr)
 	if code != exitUsage {
 		t.Errorf("exit = %d, want exitUsage", code)
 	}
@@ -281,28 +283,24 @@ func TestVerifyPolicyRefusesAnUnknownFlag(t *testing.T) {
 // called; a clean load and a refusal must both complete without
 // touching any of them.
 func TestVerifyPolicyReachesNothing(t *testing.T) {
-	origBV, origStore, origHist, origRoot := newBundleVerifier, newStore, openHistory, resolveTrustedRoot
+	e := newTestEnv(t)
 
-	t.Cleanup(func() {
-		newBundleVerifier, newStore, openHistory, resolveTrustedRoot = origBV, origStore, origHist, origRoot
-	})
-
-	newBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
+	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
 		t.Error("the load-check built a bundle verifier — it holds no trust material")
 
 		return nil, errSinkI
 	}
-	newStore = func(bool) verify.Store {
+	e.newStore = func(bool) verify.Store {
 		t.Error("the load-check opened the attestation store — it reads no evidence")
 
 		return nil
 	}
-	openHistory = func(string, string, string) (*chain.History, error) {
+	e.openHistory = func(context.Context, string, string, string) (*chain.History, error) {
 		t.Error("the load-check opened a repository — it walks no history")
 
 		return nil, errSinkI
 	}
-	resolveTrustedRoot = func(trust.RootPlan) ([]byte, error) {
+	e.resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) {
 		t.Error("the load-check resolved a trusted root — TUF is a network reach")
 
 		return nil, errSinkI
@@ -322,7 +320,8 @@ func TestVerifyPolicyReachesNothing(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if code := Run([]string{"verify", modePolicy, "--policy", row.path}, &stdout, &stderr); code != row.want {
+			code := runIn(t, e, []string{"verify", modePolicy, "--policy", row.path}, &stdout, &stderr)
+			if code != row.want {
 				t.Errorf("exit = %d, want %d", code, row.want)
 			}
 		})
@@ -336,10 +335,10 @@ func TestVerifyPolicyStreamGuards(t *testing.T) {
 	stale := writePolicy(t, strings.Replace(cleanEvidencePolicy, `"schema": 10`, `"schema": 5`, 1))
 
 	t.Run("a refused document", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"verify", modePolicy, "--policy", stale})
+		sweepIn(t, newTestEnv(t), []string{"verify", modePolicy, "--policy", stale})
 	})
 
 	t.Run("a usage refusal", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"verify", modePolicy})
+		sweepIn(t, newTestEnv(t), []string{"verify", modePolicy})
 	})
 }

@@ -20,6 +20,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 
@@ -32,13 +33,13 @@ const modePolicy = "policy"
 // loadPolicyDoc runs `stele verify policy`. It takes no trust
 // material, no repository and no store: the document under test is the
 // whole input, and the answer is whether the engine accepts it.
-func loadPolicyDoc(_ *env, args []string) error {
+func loadPolicyDoc(_ context.Context, e *env, args []string) error {
 	var policyAt policyFlag
 
 	fs := flag.NewFlagSet("stele verify policy", flag.ContinueOnError)
 	policyAt.register(fs, " to load (required)")
 
-	if err := parseFlags(fs, args); err != nil {
+	if err := e.parse(fs, args); err != nil {
 		return err
 	}
 

@@ -43,6 +43,11 @@ that describe a release, `build.resourceUri` and
 load, by field and placeholder. A literal is used where the org
 states one value (the signer workflow).
 
+Every field templated with `{name}` placeholders is a type in
+`internal/placeholder`, one per vocabulary, which holds both what the
+field admits and how it is filled. The `${name}` templates further
+down are another mechanism, filled from a pattern's named groups.
+
 The example below shows the sections `verify` and `emit` judge by. Every
 other section is shown in full under its own heading, as is
 `source.claims`, rather than copied into two places in one file, which

@@ -10,6 +10,7 @@
 package verify
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -36,7 +37,7 @@ var ErrNoChain = errors.New("no chain founded on this branch")
 type HistorySource interface {
 	// HistoryAt takes the history that starts at a ref or a full
 	// revision, as it stands now.
-	HistoryAt(ref string) (*chain.History, error)
+	HistoryAt(ctx context.Context, ref string) (*chain.History, error)
 }
 
 // ChainVerdict proves one branch's chain walked clean: coverage from
@@ -384,7 +385,7 @@ func (w *walker) judgeLink(
 // source resource rather than a host written here:
 // <source.resourceUri>@<notesRef>#<revision>/<half>.
 func (w *walker) halfRef(rev, name string, env *chain.Envelope) Ref {
-	uri := w.repo.Expand(*w.p.Source.ResourceURI) + "@" + *w.p.Source.NotesRef + "#" + rev + "/" + name
+	uri := w.p.Source.ResourceURI.For(w.repo.Owner, w.repo.Name) + "@" + *w.p.Source.NotesRef + "#" + rev + "/" + name
 
 	return Ref{URI: uri, SHA256: sha256Hex(env.Bundle)}
 }
@@ -466,7 +467,7 @@ func (w *walker) judgeLinkVSA(rev string, stmt *intoto.Statement, id trust.Ident
 			rev, *pred.Verifier.ID, id.SAN)
 	}
 
-	if want := w.repo.Expand(*w.p.Source.ResourceURI); *pred.ResourceURI != want {
+	if want := w.p.Source.ResourceURI.For(w.repo.Owner, w.repo.Name); *pred.ResourceURI != want {
 		return nil, fmt.Errorf("verify: link at %s: vsa names resource %q, expected %q", rev, *pred.ResourceURI, want)
 	}
 
