@@ -148,10 +148,7 @@ func runDeriveClaims(ctx context.Context, e *env, ca *claimsArgs, doc io.Writer,
 
 		rules = s
 	case ca.captureDir != "":
-		c, cerr := openCapture(e.newClient(), ca.captureDir)
-		if cerr != nil {
-			return fmt.Errorf("derive claims: %w", cerr)
-		}
+		c := gh.NewCapture(e.newClient(), ca.captureDir)
 		defer closeSession(c, e.stderr)
 
 		rules = c

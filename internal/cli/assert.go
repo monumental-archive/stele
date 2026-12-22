@@ -386,11 +386,7 @@ func (r *assertRun) readThrough(recording *recordFlags) error {
 
 		r.forge, r.recording = s, s
 	case recording.captureDir != "":
-		c, err := openCapture(r.e.newForge(), recording.captureDir)
-		if err != nil {
-			return err
-		}
-
+		c := gh.NewCapture(r.e.newForge(), recording.captureDir)
 		r.forge, r.recording = c, c
 	default:
 		r.forge = r.e.newForge()
@@ -414,16 +410,6 @@ func openSnapshot(dir string) (gh.Snapshot, error) {
 	}
 
 	return s, nil
-}
-
-// openCapture opens the recording of live --capture names.
-func openCapture(live gh.Forge, dir string) (gh.Capture, error) {
-	c, err := gh.OpenCapture(live, dir)
-	if err != nil {
-		return gh.Capture{}, fmt.Errorf("--capture: %w", err)
-	}
-
-	return c, nil
 }
 
 // evidenceArgs is everything the evidence target reads.

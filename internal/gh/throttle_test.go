@@ -579,18 +579,13 @@ func TestThrottledCaptureRecordsNothing(t *testing.T) {
 	p := newProbe(t, 99, secondaryLimit403)
 	into := filepath.Join(t.TempDir(), "capture")
 
-	_, err := openCapture(t, p.client, into).ListRepos(t.Context(), "acme")
+	_, err := newCapture(t, p.client, into).ListRepos(t.Context(), "acme")
 	if err == nil || !strings.Contains(err.Error(), "throttled this walk") {
 		t.Fatalf("ListRepos = %v, want the throttle refusal", err)
 	}
 
-	recorded, err := os.ReadDir(into)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(recorded) != 0 {
-		t.Fatalf("the capture wrote %v — a throttled read is not a fact to record", recorded)
+	if _, serr := os.Stat(into); !os.IsNotExist(serr) {
+		t.Fatalf("the capture wrote %s — a throttled read is not a fact to record", into)
 	}
 }
 

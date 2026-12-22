@@ -105,14 +105,11 @@ func openSnapshot(t *testing.T, dir string) gh.Snapshot {
 	return s
 }
 
-// openCapture opens a recording of live at dir for the test's life.
-func openCapture(t *testing.T, live gh.Forge, dir string) gh.Capture {
+// newCapture records live at dir for the test's life.
+func newCapture(t *testing.T, live gh.Forge, dir string) gh.Capture {
 	t.Helper()
 
-	c, err := gh.OpenCapture(live, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := gh.NewCapture(live, dir)
 
 	t.Cleanup(func() {
 		if err := c.Close(); err != nil {
@@ -127,7 +124,7 @@ func TestCaptureThenReplay(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	rec := openCapture(t, scriptedForge{}, dir)
+	rec := newCapture(t, scriptedForge{}, dir)
 
 	// Drive every read once through the capture.
 	if _, err := rec.ListRepos(t.Context(), "acme"); err != nil {
@@ -226,7 +223,7 @@ func TestCaptureThenReplayOwnerStore(t *testing.T) {
 
 	dir := t.TempDir()
 
-	if _, err := openCapture(t, scriptedForge{}, dir).Attestations(t.Context(), "acme", "", "aa"); err != nil {
+	if _, err := newCapture(t, scriptedForge{}, dir).Attestations(t.Context(), "acme", "", "aa"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -276,7 +273,7 @@ func TestSnapshotReleaseAssetsReplay(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	rec := openCapture(t, scriptedForge{}, dir)
+	rec := newCapture(t, scriptedForge{}, dir)
 
 	if _, err := rec.ReleaseAssets(t.Context(), "acme", "widget", "v1.0.0"); err != nil {
 		t.Fatal(err)
@@ -293,14 +290,13 @@ func TestSnapshotReleaseAssetsReplay(t *testing.T) {
 func TestCaptureUnwritableDir(t *testing.T) {
 	t.Parallel()
 
-	// A FILE where the owner's directory should be makes every write
-	// fail.
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "acme"), []byte("x"), 0o600); err != nil {
+	// A FILE where the directory should be makes every write fail.
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	rec := openCapture(t, scriptedForge{}, dir)
+	rec := newCapture(t, scriptedForge{}, filepath.Join(blocker, "nested"))
 
 	if _, err := rec.ListRepos(t.Context(), "acme"); err == nil {
 		t.Fatal("Repos capture into an unwritable dir did not refuse")
@@ -406,7 +402,7 @@ func captureWholeSeam(t *testing.T) string {
 	t.Helper()
 
 	dir := t.TempDir()
-	rec := openCapture(t, scriptedForge{}, dir)
+	rec := newCapture(t, scriptedForge{}, dir)
 
 	for _, call := range []func() error{
 		func() error { _, err := rec.ListRepos(t.Context(), "acme"); return err },
@@ -601,7 +597,7 @@ func TestCaptureRecordsNoFailures(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	rec := openCapture(t, failingForge{}, dir)
+	rec := newCapture(t, failingForge{}, dir)
 
 	reads := []struct {
 		name string
@@ -649,7 +645,7 @@ func TestCaptureRecordsNoAbsence(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	rec := openCapture(t, scriptedForge{noDigest: true}, dir)
+	rec := newCapture(t, scriptedForge{noDigest: true}, dir)
 
 	got, err := rec.PackageVersionDigest(t.Context(), "acme", "widget", "latest")
 	if err != nil || got != "" {
@@ -673,7 +669,7 @@ func TestCaptureRecordsNoAbsence(t *testing.T) {
 func TestCaptureRefusesUnrenderableBytes(t *testing.T) {
 	t.Parallel()
 
-	rec := openCapture(t, scriptedForge{}, t.TempDir())
+	rec := newCapture(t, scriptedForge{}, t.TempDir())
 
 	if _, err := rec.Attestations(t.Context(), "acme", "widget", "unrenderable"); err == nil {
 		t.Fatal("the capture recorded bytes it cannot render")
@@ -692,7 +688,7 @@ func TestCaptureFileInTheWayOfAFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rec := openCapture(t, scriptedForge{}, dir)
+	rec := newCapture(t, scriptedForge{}, dir)
 
 	if _, err := rec.ListRepos(t.Context(), "acme"); err == nil {
 		t.Fatal("the capture wrote a file over a directory")
@@ -700,7 +696,7 @@ func TestCaptureFileInTheWayOfAFile(t *testing.T) {
 }
 
 // TestOpenRecordingRefuses: a recording whose directory cannot be
-// opened refuses before any read.
+// opened refuses: a snapshot at once, a capture at its first write.
 func TestOpenRecordingRefuses(t *testing.T) {
 	t.Parallel()
 
@@ -709,9 +705,18 @@ func TestOpenRecordingRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	locked := filepath.Join(t.TempDir(), "locked")
+	if err := os.Mkdir(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	write := func(dir string) error {
+		_, err := newCapture(t, scriptedForge{}, dir).ListRepos(t.Context(), "acme")
+
+		return err
+	}
+
 	_, absent := gh.OpenSnapshot(filepath.Join(t.TempDir(), "none"))
-	_, blocked := gh.OpenCapture(scriptedForge{}, filepath.Join(file, "nested"))
-	_, taken := gh.OpenCapture(scriptedForge{}, file)
 
 	for _, tt := range []struct {
 		name string
@@ -719,8 +724,8 @@ func TestOpenRecordingRefuses(t *testing.T) {
 		want string
 	}{
 		{"an absent snapshot", absent, "gh: snapshot: open "},
-		{"a capture that cannot be created", blocked, "gh: capture: mkdir "},
-		{"a capture that is a file", taken, "gh: capture: "},
+		{"a capture that cannot be made", write(file), "gh: capture acme/repos.json: making the directory: mkdir "},
+		{"a capture that cannot be opened", write(locked), "gh: capture acme/repos.json: opening the directory: open "},
 	} {
 		if tt.err == nil || !strings.HasPrefix(tt.err.Error(), tt.want) {
 			t.Errorf("%s: err = %v, want prefix %q", tt.name, tt.err, tt.want)
@@ -754,7 +759,7 @@ func TestRecordingStaysInside(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snap, rec := openSnapshot(t, dir), openCapture(t, scriptedForge{}, dir)
+	snap, rec := openSnapshot(t, dir), newCapture(t, scriptedForge{}, dir)
 
 	for name, call := range map[string]func() error{
 		"a listing":        func() error { _, err := snap.ListRepos(t.Context(), "acme"); return err },

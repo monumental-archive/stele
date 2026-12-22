@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
@@ -272,29 +273,63 @@ func (s Snapshot) FailedRuns(_ context.Context, owner, repo, branch string) ([]s
 // failed read is not a fact about the subject.
 type Capture struct {
 	live Forge
+	into *captureDir
+}
+
+// NewCapture records live into dir. The directory is made by the first
+// answer written, so a run that records nothing leaves none: an absent
+// recording is refused at replay, where an empty one would replay as a
+// world with nothing in it. Close closes it.
+func NewCapture(live Forge, dir string) Capture {
+	return Capture{live: live, into: &captureDir{path: dir}}
+}
+
+// Close closes the recording's directory; a capture that wrote nothing
+// has none to close.
+func (c Capture) Close() error { return c.into.close() }
+
+// captureDir is the directory a capture writes: made and opened once, by
+// the first write, and held for the rest, so that none lands outside
+// it, where no replay would read it.
+type captureDir struct {
+	path string
+
+	mu   sync.Mutex
 	root *os.Root
 }
 
-// OpenCapture opens the recording of live at dir, creating the
-// directory when it is absent. Every answer is written through the one
-// opened directory, so none is recorded outside it, where no replay
-// would read it; Close closes it.
-func OpenCapture(live Forge, dir string) (Capture, error) {
-	if err := os.MkdirAll(dir, dirPerm); err != nil {
-		return Capture{}, fmt.Errorf("gh: capture: %w", err)
+// open is the directory, opened, and made first when it is absent.
+func (d *captureDir) open() (*os.Root, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.root != nil {
+		return d.root, nil
 	}
 
-	root, err := os.OpenRoot(dir)
+	if err := os.MkdirAll(d.path, dirPerm); err != nil {
+		return nil, fmt.Errorf("making the directory: %w", err)
+	}
+
+	root, err := os.OpenRoot(d.path)
 	if err != nil {
-		return Capture{}, fmt.Errorf("gh: capture: %w", err)
+		return nil, fmt.Errorf("opening the directory: %w", err)
 	}
 
-	return Capture{live: live, root: root}, nil
+	d.root = root
+
+	return root, nil
 }
 
-// Close closes the recording's directory.
-func (c Capture) Close() error {
-	if err := c.root.Close(); err != nil {
+func (d *captureDir) close() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.root == nil {
+		return nil
+	}
+
+	if err := d.root.Close(); err != nil {
 		return fmt.Errorf("gh: capture: %w", err)
 	}
 
@@ -492,11 +527,16 @@ func (c Capture) writeJSON(path string, v any) error {
 }
 
 func (c Capture) writeFile(path string, b []byte) error {
-	if err := c.root.MkdirAll(filepath.Dir(path), dirPerm); err != nil {
+	root, err := c.into.open()
+	if err != nil {
 		return fmt.Errorf("gh: capture %s: %w", path, err)
 	}
 
-	if err := c.root.WriteFile(path, b, filePerm); err != nil {
+	if err := root.MkdirAll(filepath.Dir(path), dirPerm); err != nil {
+		return fmt.Errorf("gh: capture %s: %w", path, err)
+	}
+
+	if err := root.WriteFile(path, b, filePerm); err != nil {
 		return fmt.Errorf("gh: capture %s: %w", path, err)
 	}
 
