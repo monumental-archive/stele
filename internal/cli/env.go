@@ -45,10 +45,11 @@ type env struct {
 	newBundleVerifier func(rootJSON []byte) (verify.BundleVerifier, error)
 	// newStore builds the attestation store; noRetry fails fast.
 	newStore func(noRetry bool) verify.Store
-	// openHistory reads the chain history at ref from a local clone.
-	openHistory func(ctx context.Context, dir, notesRef, ref string) (*chain.History, error)
+	// openHistory reads a protected branch's chain history from a local
+	// clone.
+	openHistory func(ctx context.Context, dir string, b *policy.ProtectedBranch) (*chain.History, error)
 	// openSourceGit opens the clone a source verdict is held against.
-	openSourceGit func(ctx context.Context, dir, notesRef string) (sourceGit, error)
+	openSourceGit func(ctx context.Context, dir string) (sourceGit, error)
 	// newForge builds the forge client.
 	newForge func() gh.Forge
 	// newAttestor builds the store attestor a first-party base is
@@ -125,8 +126,8 @@ func newEnv(stdout, stderr io.Writer) *env {
 		newBundleVerifier:  func(rootJSON []byte) (verify.BundleVerifier, error) { return loadTrustAdapter(rootJSON) },
 		newStore:           func(noRetry bool) verify.Store { return newStoreClient(noRetry) },
 		openHistory:        openCloneHistory,
-		openSourceGit: func(ctx context.Context, dir, notesRef string) (sourceGit, error) {
-			return openWalkRepo(ctx, dir, notesRef)
+		openSourceGit: func(ctx context.Context, dir string) (sourceGit, error) {
+			return openWalkRepo(ctx, dir)
 		},
 		newForge: func() gh.Forge { return gh.New(forgeToken()) },
 		newAttestor: func(forge gh.Forge, bv verify.BundleVerifier, issuer string) assert.Attestor {
@@ -155,10 +156,10 @@ func newEnv(stdout, stderr io.Writer) *env {
 		newGitSession: openGitSession,
 
 		openDeriveGit: func(ctx context.Context, dir string) (deriveHistory, error) {
-			return gitrepo.Open(ctx, dir, notesRefUnused)
+			return gitrepo.Open(ctx, dir)
 		},
 		openFactsGit: func(ctx context.Context, dir string) (factsHistory, error) {
-			return gitrepo.Open(ctx, dir, notesRefUnused)
+			return gitrepo.Open(ctx, dir)
 		},
 		newClient:          func() *gh.Client { return gh.New(forgeToken()) },
 		newMetaClient:      func(serverURL string) *gh.Client { return gh.NewForServer(serverURL, forgeToken()) },

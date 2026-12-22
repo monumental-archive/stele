@@ -282,7 +282,7 @@ func TestTagsForgeTears(t *testing.T) {
 
 			walk := func(tags *fakeTags) (*report.Report, error) {
 				return assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
-					tags, &fakeTagVerifier{}, report.NewJournal(), func(string, ...any) {})
+					tags, &fakeTagVerifier{}, mainOnly, report.NewJournal(), func(string, ...any) {})
 			}
 
 			t.Run("torn", func(t *testing.T) {

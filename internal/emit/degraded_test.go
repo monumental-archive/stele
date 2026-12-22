@@ -191,14 +191,48 @@ func TestChainRefusesAnUnreadableLedgerState(t *testing.T) {
 func TestChainRefusesMangledStorage(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
-	w.in.Rev = rev1
-	w.in.Genesis = true
-	w.g.mangle = map[string][]byte{rev1: []byte("storage ate the note")}
+	const refused = "emit: the stored note for " + rev1 + " no longer reads as a link — refusing to extend it"
 
-	err := w.emit(t)
-	if err == nil || !strings.Contains(err.Error(), "no longer decodes as a link") {
-		t.Fatalf("Chain = %v, want the read-back refusal", err)
+	for _, tt := range []struct{ name, stored, want string }{
+		{name: "not a link at all", stored: "storage ate the note", want: refused},
+		{
+			name: "a malformed link", stored: `{"version": 2}`,
+			want: refused + ": chain: version 2 is not 3 — earlier formats were retired whole with their ledgers",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			w.in.Rev = rev1
+			w.in.Genesis = true
+			w.g.mangle = map[string][]byte{rev1: []byte(tt.stored)}
+
+			if err := w.emit(t); err == nil || err.Error() != tt.want {
+				t.Fatalf("Chain = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// TestChainRefusesAMalformedLink: a note on the walked history that
+// claims to be a link and is not a valid one stops the emission. Read
+// as a hole, it would be overwritten by a healed link.
+func TestChainRefusesAMalformedLink(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.found(t)
+	w.g.notes[rev2] = []byte(`{"version": 2}`)
+
+	want := "emit: the note on " + rev2 + " is not a valid link: chain: version 2 is not 3" +
+		" — earlier formats were retired whole with their ledgers"
+	if err := w.emit(t); err == nil || err.Error() != want {
+		t.Fatalf("Chain = %v, want %q", err, want)
+	}
+
+	if w.g.pushes != 1 {
+		t.Errorf("pushes = %d, want the founding's one", w.g.pushes)
 	}
 }
 

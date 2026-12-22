@@ -6,7 +6,7 @@
 // reader that never networks on its own.
 //
 // What is fetched is the walk's question and nothing more: branches
-// and tags commits-only (`--filter=tree:0`), the notes ref whole — its
+// and tags commits-only (`--filter=tree:0`), each notes ref whole — its
 // tip's tree holds every note, and fetching it at any depth would mark
 // the repository shallow, which every history read refuses. No source
 // tree or blob is ever requested: the only blobs are notes.
@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +71,10 @@ const (
 	backoff  = 3 * time.Second
 )
 
+// remoteName is what the temporary repository calls the one remote it is
+// filled from.
+const remoteName = "origin"
+
 // Want names what one walk needs from one repository.
 type Want struct {
 	// Branches are fully qualified branch refs, fetched commits-only. A
@@ -79,9 +84,10 @@ type Want struct {
 	// Heads fetches every branch, commits-only — for a walk whose
 	// policy names no branch but whose ledger annotates them.
 	Heads bool
-	// NotesRef is the ledger, fetched whole when the remote has it. A
-	// remote without it is an empty ledger: an answer, not a failure.
-	NotesRef string
+	// NotesRefs are the ledgers, each fetched whole when the remote has
+	// it. A remote without one has an empty ledger there: an answer, not
+	// a failure.
+	NotesRefs []string
 	// Tags fetches every tag, commits-only.
 	Tags bool
 	// Shallow fetches branches and tags at depth one: a walk that only
@@ -244,8 +250,10 @@ func validate(want Want) error {
 		}
 	}
 
-	if want.NotesRef != "" && (!strings.HasPrefix(want.NotesRef, "refs/") || strings.ContainsAny(want.NotesRef, "*: ")) {
-		return fmt.Errorf("gitfetch: notes ref %q is not fully qualified", want.NotesRef)
+	for _, n := range want.NotesRefs {
+		if !strings.HasPrefix(n, "refs/") || strings.ContainsAny(n, "*: ") {
+			return fmt.Errorf("gitfetch: notes ref %q is not fully qualified", n)
+		}
 	}
 
 	if len(want.Branches) == 0 && !want.Heads && !want.Tags {
@@ -264,9 +272,9 @@ func (f *Fetcher) fill(ctx context.Context, dir, remote, token string, want Want
 	}
 
 	for _, kv := range [][2]string{
-		{"remote.origin.url", remote},
-		{"remote.origin.promisor", "true"},
-		{"extensions.partialClone", "origin"},
+		{"remote." + remoteName + ".url", remote},
+		{"remote." + remoteName + ".promisor", "true"},
+		{"extensions.partialClone", remoteName},
 	} {
 		if err := f.run(ctx, "-C", dir, "config", kv[0], kv[1]); err != nil {
 			return nil, fmt.Errorf("gitfetch: preparing %s: %w", dir, err)
@@ -288,7 +296,7 @@ func (f *Fetcher) fill(ctx context.Context, dir, remote, token string, want Want
 			args = append(args, "--depth=1")
 		}
 
-		out, ferr := f.network(ctx, env, remote, append(append(args, "origin"), specs...)...)
+		out, ferr := f.network(ctx, env, remote, append(append(args, remoteName), specs...)...)
 		if ferr != nil {
 			return nil, ferr
 		}
@@ -296,9 +304,10 @@ func (f *Fetcher) fill(ctx context.Context, dir, remote, token string, want Want
 		fetched.FilterIgnored = filterIgnoredRE.Match(out.stderr)
 	}
 
-	if want.NotesRef != "" && present[want.NotesRef] {
-		spec := "+" + want.NotesRef + ":" + want.NotesRef
-		out, ferr := f.network(ctx, env, remote, "-C", dir, "fetch", "-q", "--no-tags", "--no-filter", "origin", spec)
+	if specs := noteSpecs(want, present); len(specs) > 0 {
+		args := []string{"-C", dir, "fetch", "-q", "--no-tags", "--no-filter", remoteName}
+
+		out, ferr := f.network(ctx, env, remote, append(args, specs...)...)
 		if ferr != nil {
 			return nil, ferr
 		}
@@ -306,12 +315,7 @@ func (f *Fetcher) fill(ctx context.Context, dir, remote, token string, want Want
 		fetched.FilterIgnored = fetched.FilterIgnored || filterIgnoredRE.Match(out.stderr)
 	}
 
-	if want.NotesRef == "" {
-		fetched.Repo, err = gitrepo.OpenObjects(ctx, dir)
-	} else {
-		fetched.Repo, err = gitrepo.Open(ctx, dir, want.NotesRef)
-	}
-
+	fetched.Repo, err = gitrepo.Open(ctx, dir)
 	if err != nil {
 		return nil, fmt.Errorf("gitfetch: %w", err)
 	}
@@ -326,10 +330,7 @@ func (f *Fetcher) fill(ctx context.Context, dir, remote, token string, want Want
 // fetch whose tag glob matches nothing, so "no tags" must be learned
 // here as an answer, not discovered as a refused fetch.
 func (f *Fetcher) present(ctx context.Context, dir, remote string, env []string, want Want) (map[string]bool, error) {
-	exact := append([]string{}, want.Branches...)
-	if want.NotesRef != "" {
-		exact = append(exact, want.NotesRef)
-	}
+	exact := slices.Concat(want.Branches, want.NotesRefs)
 
 	if want.Tags {
 		exact = append(exact, tagRefs+"*")
@@ -340,7 +341,9 @@ func (f *Fetcher) present(ctx context.Context, dir, remote string, env []string,
 		return present, nil
 	}
 
-	out, err := f.network(ctx, env, remote, append([]string{"-C", dir, "ls-remote", "--refs", "origin"}, exact...)...)
+	args := []string{"-C", dir, "ls-remote", "--refs", remoteName}
+
+	out, err := f.network(ctx, env, remote, append(args, exact...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -372,6 +375,19 @@ func commitSpecs(want Want, present map[string]bool) []string {
 	// fetch that brings no tag, never a refusal.
 	if want.Tags && anyTag(present) {
 		specs = append(specs, "+"+tagRefs+"*:"+tagRefs+"*")
+	}
+
+	return specs
+}
+
+// noteSpecs are the refspecs of the ledgers the remote has.
+func noteSpecs(want Want, present map[string]bool) []string {
+	var specs []string
+
+	for _, n := range want.NotesRefs {
+		if present[n] {
+			specs = append(specs, "+"+n+":"+n)
+		}
 	}
 
 	return specs

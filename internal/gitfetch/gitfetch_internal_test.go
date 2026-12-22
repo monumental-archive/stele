@@ -64,7 +64,7 @@ func newWorld(t *testing.T) world {
 	return w
 }
 
-var everything = Want{Branches: []string{"refs/heads/main"}, NotesRef: notesRef, Tags: true}
+var everything = Want{Branches: []string{"refs/heads/main"}, NotesRefs: []string{notesRef}, Tags: true}
 
 func fetch(t *testing.T, f *Fetcher, remote, token string, want Want) *Fetched {
 	t.Helper()
@@ -90,7 +90,7 @@ func TestFetchedHistoryAnswersAsTheSourceDoes(t *testing.T) {
 	w := newWorld(t)
 	got := fetch(t, &Fetcher{}, w.src.URL(), "", everything).Repo
 
-	want, err := gitrepo.Open(t.Context(), w.src.Dir, notesRef)
+	want, err := gitrepo.Open(t.Context(), w.src.Dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
@@ -111,9 +111,9 @@ func TestFetchedHistoryAnswersAsTheSourceDoes(t *testing.T) {
 	}
 
 	same("Tip", func(r *gitrepo.Repo) (any, error) { return r.Tip(t.Context(), "refs/heads/main") })
-	same("Snapshot", func(r *gitrepo.Repo) (any, error) { return r.Snapshot(t.Context(), "refs/heads/main") })
+	same("Snapshot", func(r *gitrepo.Repo) (any, error) { return r.Snapshot(t.Context(), "refs/heads/main", notesRef) })
 	same("ChainNotes", func(r *gitrepo.Repo) (any, error) {
-		notes, found, err := r.ChainNotes(t.Context())
+		notes, found, err := r.ChainNotes(t.Context(), notesRef)
 		if !found {
 			t.Error("ChainNotes found no ledger")
 		}
@@ -127,8 +127,6 @@ func TestFetchedHistoryAnswersAsTheSourceDoes(t *testing.T) {
 
 	for _, rev := range []string{w.root, w.source, w.merge, w.tip} {
 		same("Parents "+rev, func(r *gitrepo.Repo) (any, error) { return r.Parents(t.Context(), rev) })
-		same("Note "+rev, func(r *gitrepo.Repo) (any, error) { return r.Note(t.Context(), rev) })
-		same("CommitMeta "+rev, func(r *gitrepo.Repo) (any, error) { return r.CommitMeta(t.Context(), rev) })
 		same("IsAncestor "+rev, func(r *gitrepo.Repo) (any, error) { return r.IsAncestor(t.Context(), w.root, rev) })
 		same("IsAncestor back "+rev, func(r *gitrepo.Repo) (any, error) { return r.IsAncestor(t.Context(), rev, w.root) })
 	}
@@ -159,10 +157,6 @@ func equal(a, b any) bool {
 
 		return ok && x.Tagger == y.Tagger && x.Target == y.Target &&
 			bytes.Equal(x.Payload, y.Payload) && bytes.Equal(x.Signature, y.Signature)
-	case *gitrepo.CommitMeta:
-		y, ok := b.(*gitrepo.CommitMeta)
-
-		return ok && x.CommitEpoch == y.CommitEpoch && x.Subject == y.Subject && slices.Equal(x.Parents, y.Parents)
 	case []gitrepo.TagRef:
 		y, ok := b.([]gitrepo.TagRef)
 
@@ -299,16 +293,12 @@ func TestFetchedReadsNeverNetwork(t *testing.T) {
 		t.Fatalf("Revisions = %v", err)
 	}
 
-	if _, found, err := r.ChainNotes(t.Context()); err != nil || !found {
+	if _, found, err := r.ChainNotes(t.Context(), notesRef); err != nil || !found {
 		t.Fatalf("ChainNotes = found %v, %v", found, err)
 	}
 
 	if _, err := r.TagCommit(t.Context(), "v1.0.0"); err != nil {
 		t.Fatalf("TagCommit = %v", err)
-	}
-
-	if _, err := r.CommitMeta(t.Context(), w.tip); err != nil {
-		t.Fatalf("CommitMeta = %v", err)
 	}
 
 	// A read that needs a withheld object refuses rather than fetching
@@ -349,10 +339,10 @@ func TestAbsentRefsAreAnswers(t *testing.T) {
 	r.Commit("feat: one")
 
 	f := fetch(t, &Fetcher{}, r.URL(), "", Want{
-		Branches: []string{"refs/heads/main", "refs/heads/release"}, NotesRef: notesRef,
+		Branches: []string{"refs/heads/main", "refs/heads/release"}, NotesRefs: []string{notesRef},
 	})
 
-	if notes, found, err := f.Repo.ChainNotes(t.Context()); err != nil || found || notes != nil {
+	if notes, found, err := f.Repo.ChainNotes(t.Context(), notesRef); err != nil || found || notes != nil {
 		t.Fatalf("ChainNotes = %v, %v, %v — an absent ledger is an empty chain", notes, found, err)
 	}
 
@@ -362,6 +352,30 @@ func TestAbsentRefsAreAnswers(t *testing.T) {
 
 	if _, err := f.Repo.Tip(t.Context(), "refs/heads/main"); err != nil {
 		t.Fatalf("Tip(main) = %v", err)
+	}
+}
+
+// TestEveryLedgerIsFetched: a want names one ledger per protected
+// branch. Each the remote has is fetched whole, and one it lacks is an
+// empty ledger that costs the others nothing.
+func TestEveryLedgerIsFetched(t *testing.T) {
+	t.Parallel()
+
+	const stable, absent = "refs/notes/chain/stable", "refs/notes/chain/absent"
+
+	w := newWorld(t)
+	w.src.Note(stable, w.root, []byte("stable's note"))
+
+	want := everything
+	want.NotesRefs = []string{absent, notesRef, stable}
+
+	r := fetch(t, &Fetcher{}, w.src.URL(), "", want).Repo
+
+	for ref, held := range map[string]int{notesRef: 2, stable: 1, absent: 0} {
+		notes, found, err := r.ChainNotes(t.Context(), ref)
+		if err != nil || len(notes) != held || found != (held > 0) {
+			t.Errorf("ChainNotes(%s) = %d note(s), found %v, %v, want %d", ref, len(notes), found, err, held)
+		}
 	}
 }
 
@@ -377,8 +391,8 @@ func TestShallowWantFetchesTheTagAlone(t *testing.T) {
 		t.Fatalf("TagCommit = %s, %v", got, err)
 	}
 
-	if _, _, err := f.Repo.ChainNotes(t.Context()); err == nil {
-		t.Fatal("a fetch with no ledger read one")
+	if _, found, err := f.Repo.ChainNotes(t.Context(), notesRef); err != nil || found {
+		t.Fatalf("ChainNotes = found %v, %v — the want named no ledger, so none was fetched", found, err)
 	}
 
 	if got := objects(t, f.dir); len(got["commit"]) != 2 || len(got["tag"]) != 2 {
@@ -407,10 +421,10 @@ func TestWantRefusals(t *testing.T) {
 			says: "is not a fully qualified",
 		},
 		{
-			name: "a short notes ref", want: Want{Tags: true, NotesRef: "commits"},
+			name: "a short notes ref", want: Want{Tags: true, NotesRefs: []string{notesRef, "commits"}},
 			says: `notes ref "commits" is not fully qualified`,
 		},
-		{name: "a ledger alone", want: Want{NotesRef: notesRef}, says: "names no branch and no tag"},
+		{name: "a ledger alone", want: Want{NotesRefs: []string{notesRef}}, says: "names no branch and no tag"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -423,14 +437,26 @@ func TestWantRefusals(t *testing.T) {
 	}
 }
 
-// fakeGit writes an executable standing in for git.
+// fakeGit stands in for git with a shell script. The script is data: what
+// runs is one tracked executable, reached through a symlink beside it. A
+// test that wrote the executable itself would race on Linux, where a
+// process forked meanwhile holds it open for writing and running it
+// fails with "text file busy" (stele#320).
 func fakeGit(t *testing.T, body string) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "git")
+	runner, err := filepath.Abs(filepath.Join("testdata", "fakegit.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	//nolint:gosec // G306: an executable by design, in the test's own directory
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "script"), []byte(body+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(dir, "git")
+	if err := os.Symlink(runner, path); err != nil {
 		t.Fatal(err)
 	}
 

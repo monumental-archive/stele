@@ -539,7 +539,7 @@ func TestEmitManifestTypesTheSourceVerdictEvidence(t *testing.T) {
 			`"sourceVerdictBundle": "source-verdict.json",`, 1)
 	declared = strings.Replace(declared, `"evidence": {`, `"tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
     "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
-    "notesRef": "refs/notes/commits", "epochs": {"widget": "v0.1.0"}},
+    "epochs": {"widget": "v0.1.0"}},
   "evidence": {`, 1)
 
 	if err := os.WriteFile(r.policy, []byte(declared), 0o600); err != nil {

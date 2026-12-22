@@ -26,7 +26,7 @@ func TestReachableAnswersFromEveryBranchAndTag(t *testing.T) {
 
 	s := &Session{
 		Remote: func(_, _ string) string { return r.URL() },
-		Want:   Want{Heads: true, Tags: true, NotesRef: notesRef},
+		Want:   Want{Heads: true, Tags: true, NotesRefs: []string{notesRef}},
 	}
 	t.Cleanup(func() { _ = s.Close() }) //nolint:errcheck // the test's own scratch
 

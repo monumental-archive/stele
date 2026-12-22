@@ -34,7 +34,7 @@ type fakeEmitGit struct {
 
 // HistoryAt is the history as it stands: a run takes it before it
 // writes.
-func (g *fakeEmitGit) HistoryAt(context.Context, string) (*chain.History, error) {
+func (g *fakeEmitGit) HistoryAt(context.Context, *policy.ProtectedBranch, string) (*chain.History, error) {
 	return chaintest.Line(g.notes, emitRev)
 }
 
@@ -511,10 +511,15 @@ func TestEmitGitPreflightAdapters(t *testing.T) {
 	}
 }
 
-// policyNamingNotesRef is a policy whose source section names one
-// ledger — the value --clone must derive its fetch refspec from.
+// policyNamingNotesRef is a policy whose one protected branch, main,
+// names its ledger — the value --clone must derive its fetch refspec
+// from.
 func policyNamingNotesRef(ref string) *policy.Policy {
-	return &policy.Policy{Source: &policy.Source{NotesRef: &ref}}
+	name := "main"
+
+	return &policy.Policy{Source: &policy.Source{
+		ProtectedBranches: []policy.ProtectedBranch{{Name: &name, NotesRef: &ref}},
+	}}
 }
 
 // --clone: the refs a scratch tree needs come from the POLICY that
@@ -600,7 +605,7 @@ func TestEmitWithoutCloneDoesNotNetwork(t *testing.T) {
 
 	t.Cleanup(func() { cloneEmitGit, openEmitGit = previousClone, previousOpen })
 
-	ea := &emitArgs{gitDir: "/existing", p: policyNamingNotesRef("refs/notes/commits")}
+	ea := &emitArgs{gitDir: "/existing", ref: "refs/heads/main", p: policyNamingNotesRef("refs/notes/commits")}
 	if _, err := emitRepo(ea, "", t.TempDir()); err == nil {
 		t.Fatal("emitRepo = nil error, want the stub's")
 	}
@@ -623,7 +628,12 @@ func TestEmitCloneRefusals(t *testing.T) {
 		{
 			name: "a clone with no branch to fetch",
 			args: emitArgs{clone: "u", committer: "n <e>"},
-			want: "--clone needs --ref",
+			want: `emit: policy: "" is not a protected branch — source.protectedBranches declares refs/heads/main`,
+		},
+		{
+			name: "an existing tree and a branch nothing protects",
+			args: emitArgs{gitDir: "/existing", ref: "refs/heads/next"},
+			want: `emit: policy: "refs/heads/next" is not a protected branch`,
 		},
 		{
 			name: "a committer that is not Name <email>",

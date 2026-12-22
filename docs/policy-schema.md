@@ -108,13 +108,13 @@ message rather than against the doc.
 
   "source": {
     "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
-    "notesRef": "refs/notes/commits",
     "provenancePredicateType": "https://monumental-archive.github.io/attestations/source-provenance/v1",
     "propertyPrefix": "ORG_SOURCE_",
     "resourceUri": "git+https://github.com/{owner}/{repo}",
     "protectedBranches": [
       {
         "name": "main",
+        "notesRef": "refs/notes/commits",
         "targetLevel": "SLSA_SOURCE_LEVEL_3",
         "levels": [
           {
@@ -130,14 +130,14 @@ message rather than against the doc.
               { "name": "ORG_SOURCE_RELEASE_TAG_MINTED", "since": "2026-08-09T16:29:06+01:00" }
             ]
           }
+        ],
+        "legacyLeaves": [
+          { "repository": "monumental-archive/.github", "revision": "e1ad2dde9fd24fc521b4b37453dac052e655212b", "reason": "pre-v2 healed fork, #349 finding 3" }
         ]
       }
     ],
     "healedContinuity": true,
-    "underclaimLevel": "SLSA_SOURCE_LEVEL_2",
-    "legacyLeaves": [
-      { "repository": "monumental-archive/.github", "revision": "e1ad2dde9fd24fc521b4b37453dac052e655212b", "reason": "pre-v2 healed fork, #349 finding 3" }
-    ]
+    "underclaimLevel": "SLSA_SOURCE_LEVEL_2"
   }
 }
 ```
@@ -240,7 +240,7 @@ tautology rather than a field taken on faith.
 
 `legacyVerdicts` handles an adopter's frozen history — verdicts
 signed under an earlier identity before the current one existed —
-the same way `source.legacyLeaves` handles a chain fork: as a
+the same way a branch's `legacyLeaves` handles a chain fork: as a
 named, enumerated exception list, one entry per grandfathered
 release (repository, tag, the root it verifies under), frozen at
 cutover. The set is closed forever, so it earns no live machinery:
@@ -606,20 +606,49 @@ judged on the whole chain, not the tail alone. `level` reads no
 source identity at all: it measures who signed and takes no
 declaration.
 
-### `source.notesRef`, `source.provenancePredicateType`, `source.propertyPrefix`
+### `source.provenancePredicateType`, `source.propertyPrefix`
 
-Where the ledger lives, the org's documented source-provenance
-predicate URI, and the claims namespace. The chain-link note format
-(version 1/2, `ledgerPrev` vs `prev`, noteSha256 over raw blob
-bytes, genesis exactly once, coverage and linkage as independent
-walks) is the org's *documented format* — it is data-model, and it
-lives in code typed to the documentation, not in policy: a policy
-cannot make an undocumented note format verifiable.
+The org's documented source-provenance predicate URI, and the claims
+namespace. The chain-link note format (`ledgerPrev`, noteSha256 over
+raw blob bytes, genesis exactly once, coverage and linkage as
+independent walks) is a *documented format*
+([chain-format](chain-format.md)) — it is data-model, and it lives in
+code typed to the documentation, not in policy: a policy cannot make an
+undocumented note format verifiable.
 
 ### `source.protectedBranches`
 
-Each branch names itself, the level it targets, and — under
-`levels[]` — what establishes each level it claims: one entry per
+Each branch names itself, the notes ref its ledger lives in, the level
+it targets, and — under `levels[]` — what establishes each level it
+claims.
+
+`name` is the branch without `refs/heads/`, slashes and all, and an
+entry is that one ref: `release/1.x` is `refs/heads/release/1.x` and
+never `refs/heads/hotfix/1.x`. Every mode that takes `--ref` finds its
+entry by the whole ref and refuses one that no entry names.
+
+The order of the entries matters in one place: a release tag's source
+verdict is minted from the first declared branch that holds a link on
+the tag's commit ([below](#the-source-verdict-for-a-release-tag)).
+
+`notesRef` is where the branch's chain links are kept: one fully
+qualified ref, no wildcard, and no two branches may share one. A notes
+ref holds one note per commit, and one commit can be on two branches,
+each of which owes it a link attesting its own controls. So a branch's
+ledger is every link in its own ref and nothing else, and each branch
+founds its own chain there. A second branch is one more entry:
+
+```json
+"protectedBranches": [
+  {"name": "main", "notesRef": "refs/notes/chain/main", "targetLevel": "…", "levels": ["…"]},
+  {"name": "release/1.x", "notesRef": "refs/notes/chain/release-1.x", "targetLevel": "…", "levels": ["…"]}
+]
+```
+
+A branch whose links are already in git's default `refs/notes/commits`
+names that ref and re-emits nothing.
+
+The claims under `levels[]` are one entry per
 level, carrying that level's `requiredProperties`. The claims hang
 off the level rather than off the branch (#125) because WHICH level
 an organization's controls establish is that organization's claim;
@@ -870,16 +899,20 @@ that continuity argument; `false` caps healed links at
 already have `repaired` in the predicate; this knob is the
 verifier's own stance.
 
-### `source.legacyLeaves`
+### `source.protectedBranches[].legacyLeaves` (optional)
 
-Named, bounded exceptions: ledger members unreachable from the
-tail that are accepted as known history rather than refused. Each
-entry names repository, revision and reason — the revision is the
+Named, bounded exceptions: links in this branch's ledger, unreachable
+from its tail, that are accepted as known history rather than refused.
+Each entry names repository, revision and reason. The revision is the
 full 40-hex identifier, abbreviations refused: an exception to a
-cryptographic walk is itself named cryptographically. Silence is
-unrepresentable, and an unreachable v2 link is always a refusal
-regardless of this list (the v2 ledger must not fork; that rule is
-code).
+cryptographic walk is itself named cryptographically. A leaf is stated
+inside the entry of the branch whose ledger holds it, and says nothing
+about any other branch.
+
+An entry may not outlive what it excuses. The branch's walk of that
+repository refuses it as **stale** when the ledger carries no link on
+the revision, or when the ledger walk reached the link after all: left
+in place, it would excuse whatever came to sit there next.
 
 ## The evidence section
 
@@ -2407,7 +2440,6 @@ precondition. Declared means every field, validated strictly:
     "from": {"widget": "v1.9.0"},
     "before": "certificate-transparency"
   },
-  "notesRef": "refs/notes/commits",
   "epochs": {"widget": "v1.2.0", "gadget": "pending"}
 }
 ```
@@ -2481,8 +2513,6 @@ precondition. Declared means every field, validated strictly:
   Refused tags are absent from the counts by construction — a tag that
   did not verify proves no regime, and its finding says so.
 
-- `notesRef` — the source chain's notes ref, fully qualified.
-
 - `epochs` — each releasing repository's first signed tag, or
   `pending` for declared-unsigned. **This is the population**
   (stele#208): the walk judges every release tag from the epoch
@@ -2511,12 +2541,15 @@ verification verdict is never consulted: it cannot judge
 x509-in-the-PGP-slot). A tag carrying its mint's own Rekor receipt is
 judged through the full observer stance — the same verifier every
 bundle passes — regardless of floor, so a receipt that does not prove
-refuses loudly. And the tag's target carries a source chain link.
+refuses loudly. And the tag's target carries a source chain link, in
+the ledger of any branch `source.protectedBranches` declares: a tag may
+sit on any of them. A policy with no `source` section protects no
+branch, so it has no ledger and no link can be witnessed (below).
 
-The tags, their signatures, the ledger and the commit history the
+The tags, their signatures, the ledgers and the commit history the
 link is judged over are git objects, and the walk reads them with
 `git` (2.44 or newer), one fetch per repository: every branch and
-every tag commits-only, the notes ref whole — no checkout, no source,
+every tag commits-only, each branch's notes ref whole — no checkout, no source,
 nothing left behind. A remote that ignores the commits-only filter is
 said in the run's output and counted in the report
 (`gitFilterIgnored`); a fetch that does not complete, throttled or
@@ -2545,16 +2578,18 @@ told so. It writes the envelope (`--out`) only when every check
 passes:
 
 - the release tag, read from the clone (`--git-dir`, with the
-  protected branches, the notes ref and the tag fetched), is
+  protected branches, their notes refs and the tag fetched), is
   annotated, made by `taggerName`, in a repository whose `epochs`
   line is a signing epoch (a repository declared `pending` signs no
   tags, so no tag of it can vouch for a verdict), signed, and its
   signature verifies under `identityPattern` and the issuer at the
   floor `proofFloor` owes that tag;
 - the tag's own target carries a chain link verified in the walk of a
-  branch declared in `source.protectedBranches` (a link is one note per
-  commit, so any declared branch whose walk holds it gives the same
-  facts).
+  branch declared in `source.protectedBranches`. A commit on two
+  declared branches may carry a link in each one's ledger, attesting
+  that branch's controls. The order of `source.protectedBranches`
+  decides which one the verdict is minted from: the first declared
+  branch whose ledger holds a verified link on the commit.
 
 The verdict is a whole in-toto statement: one subject, the commit by
 `gitCommit` digest, annotated `{"sourceRefs": ["refs/tags/<tag>"]}`; a
@@ -2564,7 +2599,8 @@ link's own summary half — never computed afresh, so the verdict adds no
 claim the chain does not support — and `inputAttestations` the link's
 two halves, each with the sha256 of the bundle that signed it and
 addressed in the ledger as
-`<source.resourceUri>@<notesRef>#<commit>/provenance` (and `/vsa`). That
+`<source.resourceUri>@<notesRef>#<commit>/provenance` (and `/vsa`),
+`notesRef` being the one of the branch the link was found on. That
 address is stele's own convention — no spec names a URI for one half of
 a chain note — built from the declared resource, never a host written in
 code. It is signed by the verdict identity (the ambient signer, over
@@ -2584,14 +2620,17 @@ Where none is owed, `emit vsa` is byte for byte what it was.
 
 `stele verify source-vsa` is the read: it fetches that asset from the
 release `--repo`/`--tag` names, resolves the tag to its commit in a
-clone (`--git-dir`), finds the commit's link on a protected branch,
-and holds the verdict against them; `assert evidence --depth full`
-runs the same read over the history it fetches. The read holds it
-against the commit's link as it is **now**: the
+clone (`--git-dir`), finds the link the verdict was minted from, and
+holds the verdict against them; `assert evidence --depth full` runs the
+same read over the history it fetches. That link is the one, among the
+declared branches' verified links on the commit, whose two halves are
+exactly the verdict's `inputAttestations`. What another branch's ledger
+says of the commit, now or later, changes nothing, and a verdict that
+names no link any declared ledger holds is refused. The read checks: the
 signature under the verdict identity at the machinery pin; exactly
 one subject, the tag's commit; `sourceRefs` naming exactly that tag;
 the predicate's verifier, resource and result; and every claimed
-level no higher than the link shows today (a track level not above
+level no higher than that link shows (a track level not above
 the link's on the same track, any other value one the link still
 carries).
 
@@ -2601,22 +2640,22 @@ Every member is judged or is **loudly unjudgeable**; a member is
 never silently absent. The one obligation that can be unjudgeable is
 the chain link, and the bound there is the LEDGER's rather than the
 declaration's: a source ledger witnesses from its founded genesis —
-the oldest link-noted revision whose first parent carries no link,
-among those a branch or a tag reaches — and says nothing before it.
-Where two such revisions share the oldest commit time (two branches
-founded in one second), the genesis is all of them, and a tag is
-witnessed when any one reaches it; the horizon names them in id
-order, so a run's report is the same bytes every time (stele#414). A
+the link whose `ledgerPrev` is null, as the
+[format](chain-format.md#the-ledger) says — and says nothing before it.
+Each protected branch has its own ledger and its own genesis, and a tag
+is witnessed when any one of them reaches it; the horizon names them in
+id order, so a run's report is the same bytes every time (stele#414). A
 link on a commit no branch and no tag reaches (a deleted branch,
 rewritten history) is an ancestor of no tag's target, so it witnesses
-nothing: it stays linked, is never the genesis, and is named in the
-run's output and counted per repository (`unreachableLinks:<repo>`)
-— whether that ledger is sound is `assert chains`' question, not this
-walk's (stele#408). Where the genesis does not reach a tag's
-target, the missing link is recorded as a finding carrying a DERIVED
-exception naming that horizon, so the tag stays visible, stays
-counted and never reddens. A missing link INSIDE the horizon is a
-defect. A repository whose ledger founds no chain witnesses nothing
+nothing: it stays linked, and is named in the run's output and counted
+per repository (`unreachableLinks:<repo>`) — whether that ledger is
+sound is `assert chains`' question, not this walk's (stele#408). Where
+no genesis reaches a tag's target, the missing link is recorded as a
+finding carrying a DERIVED exception naming that horizon, so the tag
+stays visible, stays counted and never reddens. A missing link INSIDE
+the horizon is a defect. A note that claims to be a link and is not a
+valid one ends the walk: what the ledger links cannot be said. A
+repository none of whose ledgers founds a chain witnesses nothing
 at all, and that absence is `assert chains`' finding (#266) — made
 once, there, rather than reddening a whole listing here.
 
@@ -2657,9 +2696,9 @@ The chain-coverage audit (stele#94): for every repository in the
 population, either a founded source chain verifies end to end over every
 protected branch, or the repository is a declared exception. Declaring
 the section declares the obligation; the only content here is the
-exception list, because where the ledger lives and which branches it
-covers already live in the `source` section — one declaration, never
-restated:
+exception list, because which branches owe a chain and where each one's
+ledger lives are already in the `source` section — one declaration,
+never restated:
 
 ```json policy-fragment
 "chains": {
@@ -2677,15 +2716,16 @@ restated:
 
 The walk (`stele assert chains --org|--repo`, with trust material —
 `--trusted-root` or the TUF origin): the population is the org listing
-or the one named repository — enumerated, never the enrolled set. A
-repository with no link-shaped note on the declared notes ref is
-**unactivated**: a finding unless a declared exception names it, because
-an unactivated repository is silent by construction (#266). A founded
-chain is walked and cryptographically verified through the verify engine
-(`verify chain`, per protected branch, over the history the walk fetches
-itself with `git` — each protected branch commits-only and the notes ref
-whole: no checkout, no source, nothing left behind); a founded chain
-that fails to verify is a finding that **no exception can excuse** —
+or the one named repository — enumerated, never the enrolled set. Each
+protected branch is judged by its own ledger. One whose notes ref holds
+no chain link is **unactivated**: a finding unless a declared exception
+names the repository, because an unactivated repository is silent by
+construction (#266). A founded chain is walked and cryptographically
+verified through the verify engine (`verify chain`, over the history the
+walk fetches itself with `git` — each protected branch commits-only and
+its notes ref whole: no checkout, no source, nothing left behind); a
+founded chain that fails to verify, or a ledger holding a malformed
+link, is a finding that **no exception can excuse** —
 declared exceptions carry the `unactivated` assertion alone, so an
 opt-out excuses absence, structurally never a defect. A zero population
 seals CANNOT_JUDGE.

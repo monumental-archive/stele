@@ -68,13 +68,13 @@ const policyJSON = `{
   },
   "source": {
     "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
-    "notesRef": "refs/notes/commits",
     "provenancePredicateType": "` + sourceType + `",
     "propertyPrefix": "ORG_SOURCE_",
     "resourceUri": "git+https://github.com/{owner}/{repo}",
     "protectedBranches": [
       {
         "name": "main",
+        "notesRef": "refs/notes/commits",
         "targetLevel": "SLSA_SOURCE_LEVEL_3",
         "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
           {"name": "ORG_SOURCE_GATED", "since": "2020-01-01T00:00:00Z"},
@@ -83,10 +83,7 @@ const policyJSON = `{
       }
     ],
     "healedContinuity": true,
-    "underclaimLevel": "SLSA_SOURCE_LEVEL_2",
-    "legacyLeaves": [
-      {"repository": "acme/widget", "revision": "` + leafRev + `", "reason": "pre-v2 healed fork"}
-    ]
+    "underclaimLevel": "SLSA_SOURCE_LEVEL_2"
   }
 }`
 

@@ -202,7 +202,7 @@ const sourceVerdictPolicyJSON = `{
   },
   "tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
     "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
-    "notesRef": "refs/notes/commits", "epochs": {"widget": "v0.1.0"}}
+    "epochs": {"widget": "v0.1.0"}}
 }`
 
 // TestClassifyTheSourceVerdict (stele#471): the declared source-verdict

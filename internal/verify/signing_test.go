@@ -216,8 +216,10 @@ func TestChainSourceIdentityChange(t *testing.T) {
 
 			logf := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
 
-			verdict, err := verify.Chain(tt.policy(t), verify.Repository{Owner: "acme", Name: "widget"},
-				signedChain(t, tt.links...), fakeBV{}, logf)
+			p := tt.policy(t)
+
+			verdict, err := verify.Chain(p, verify.Repository{Owner: "acme", Name: "widget"},
+				branch(t, p, mainRef), signedChain(t, tt.links...), fakeBV{}, logf)
 
 			if len(tt.want) > 0 {
 				if err == nil {

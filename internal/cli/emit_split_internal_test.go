@@ -283,18 +283,23 @@ func (w *splitWorld) walk(t *testing.T, remote string) {
 
 	p := loadTestPolicy(t)
 
-	r, err := gitrepo.Open(t.Context(), clone(t, remote), *p.Source.NotesRef)
+	main, err := p.Source.Branch("refs/heads/main")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	h, err := r.Snapshot(t.Context(), "refs/heads/main")
+	r, err := gitrepo.Open(t.Context(), clone(t, remote))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h, err := walkRepo{Repo: r}.HistoryAt(t.Context(), main, main.Ref())
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	repo := verify.Repository{Owner: "acme", Name: "widget"}
-	if _, err := verify.Chain(p, repo, h, digestBV{}, func(string, ...any) {}); err != nil {
+	if _, err := verify.Chain(p, repo, main, h, digestBV{}, func(string, ...any) {}); err != nil {
 		t.Fatalf("verify.Chain over the published ledger = %v", err)
 	}
 }
@@ -355,6 +360,87 @@ func TestEmitChainNoAppendLeavesTheLedger(t *testing.T) {
 	}
 
 	w.walk(t, remote)
+}
+
+// TestEmitChainForASecondBranch: `emit chain` for the second protected
+// branch founds, extends and heals that branch's own chain, in one piece
+// and split, and writes and pushes only that branch's notes ref. Both
+// branches then verify, though they share a commit and end apart.
+func TestEmitChainForASecondBranch(t *testing.T) {
+	const (
+		stable    = "refs/heads/stable"
+		stableRef = "refs/notes/chain/stable"
+	)
+
+	w := newSplitWorld(t)
+
+	doc := strings.Replace(testPolicy, `"protectedBranches": [`, `"protectedBranches": [
+      {"name": "stable", "notesRef": "`+stableRef+`", "targetLevel": "SLSA_SOURCE_LEVEL_3",
+       "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
+         {"name": "ORG_SOURCE_GATED", "since": "2020-01-01T00:00:00Z"}]}]},`, 1)
+	w.px.policy = writePolicy(t, doc)
+
+	one := splitGit(t, w.seed, "rev-parse", "HEAD")
+	remote := w.remote(t)
+	where := append(cloneFlags(remote), "--ref", stable)
+	notes := func(ref string) string { return splitGit(t, remote, "for-each-ref", "--format=%(objectname)", ref) }
+
+	splitGit(t, w.seed, "push", "-q", remote, "main:"+stable)
+	w.mustChain(t, cloneFlags(remote), one, "--genesis")
+
+	mains := notes(splitNotesRef)
+
+	// One commit, a link in each ledger.
+	w.mustChain(t, where, one, "--genesis")
+
+	splitGit(t, w.seed, "checkout", "-q", "-b", "stable")
+
+	fix := w.commit(t, "a fix")
+	splitGit(t, w.seed, "push", "-q", remote, "stable:"+stable)
+	w.mustChain(t, where, fix)
+
+	// Two more, of which only the second is emitted for: the signing half
+	// heals the first.
+	w.commit(t, "a second fix")
+	third := w.commit(t, "a third fix")
+	splitGit(t, w.seed, "push", "-q", remote, "stable:"+stable)
+
+	links := w.sign(t, where, third)
+	if code, stderr := w.appendRun(where, links); code != exitOK {
+		t.Fatalf("emit chain-append = %d: %s", code, stderr)
+	}
+
+	if got := notes(splitNotesRef); got != mains {
+		t.Errorf("emitting for stable moved main's ledger from %s to %s", mains, got)
+	}
+
+	if got, want := splitGit(t, remote, "for-each-ref", "--format=%(refname)", "refs/notes/"),
+		stableRef+"\n"+splitNotesRef; got != want {
+		t.Errorf("notes refs on the remote = %q, want the two ledgers and nothing else", got)
+	}
+
+	// main moves on, so neither branch's tip is on the other.
+	splitGit(t, w.seed, "checkout", "-q", "main")
+	two := w.commit(t, "two")
+	w.publish(t, remote)
+	w.mustChain(t, cloneFlags(remote), two)
+
+	for ref, want := range map[string]string{"refs/heads/main": "2", stable: "4"} {
+		var stdout, stderr bytes.Buffer
+
+		code := runIn(t, newTestEnv(t), []string{
+			"verify", "chain", "--json",
+			"--policy", w.px.policy, "--trusted-root", w.px.root,
+			"--repo", "acme/widget", "--git-dir", remote, "--ref", ref,
+		}, &stdout, &stderr)
+		if code != exitOK {
+			t.Fatalf("verify chain --ref %s = %d: %s", ref, code, stderr.String())
+		}
+
+		if got := factOf(decodeReport(t, &stdout), "links"); got != want {
+			t.Errorf("verify chain --ref %s: links = %s, want %s", ref, got, want)
+		}
+	}
 }
 
 // TestEmitChainSplitMatchesOnePiece: on two identical repositories,

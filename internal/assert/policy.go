@@ -373,8 +373,6 @@ type TagsPolicy struct {
 	// ProofFloor is how much countersigned proof the org requires of a
 	// tag signature, and from which tag (stele#173, stele#186).
 	ProofFloor *TagProofFloor `json:"proofFloor"`
-	// NotesRef is the source chain's notes ref, fully qualified.
-	NotesRef *string `json:"notesRef"`
 	// Epochs maps each releasing repository to the first tag that
 	// owes a signature, or EpochPending for declared-unsigned. A
 	// repository that releases tags without a line here is a finding:
@@ -395,7 +393,7 @@ func (tp *TagsPolicy) SignsTag(repo, tag string) bool {
 func (tp *TagsPolicy) validate() error {
 	for name, f := range map[string]*string{
 		"tagPattern": tp.TagPattern, "taggerName": tp.TaggerName,
-		"identityPattern": tp.IdentityPattern, "notesRef": tp.NotesRef,
+		"identityPattern": tp.IdentityPattern,
 	} {
 		if f == nil || *f == "" {
 			return fmt.Errorf("tags.%s is absent or empty", name)
@@ -416,10 +414,6 @@ func (tp *TagsPolicy) validate() error {
 
 	if err := tp.ProofFloor.validate(); err != nil {
 		return err
-	}
-
-	if !strings.HasPrefix(*tp.NotesRef, "refs/") {
-		return errors.New("tags.notesRef must be fully qualified (refs/...)")
 	}
 
 	if len(tp.Epochs) == 0 {

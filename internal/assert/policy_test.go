@@ -258,7 +258,6 @@ func TestTagsPolicyRefusals(t *testing.T) {
 	    "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json", 	    "classes": {"a": {"bundles": ["b"]}}},
 	  "tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
 	    "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
-	    "notesRef": "refs/notes/commits",
 	    "epochs": {"widget": "v1.0.0", "gadget": "pending"}}}`
 
 	if _, err := loadPolicy(base); err != nil {
@@ -285,7 +284,6 @@ func TestTagsPolicyRefusals(t *testing.T) {
 			"bad identity pattern", `"identityPattern": "^https://github\\.com/acme/"`,
 			`"identityPattern": "("`, "pattern",
 		},
-		{"unqualified notes ref", `"notesRef": "refs/notes/commits"`, `"notesRef": "commits"`, "fully qualified"},
 		{
 			"missing proof floor", `"proofFloor": {"floor": "certificate-transparency"},`, ``,
 			"proofFloor",

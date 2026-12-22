@@ -23,10 +23,6 @@ import (
 // deriveVersion is the mode's name in the dispatch vocabulary.
 const deriveVersion = "version"
 
-// notesRefUnused is passed to gitrepo.Open because the ledger is not
-// this verb's business; the history reads never touch it.
-const notesRefUnused = "refs/notes/commits"
-
 // deriveHistory is the history a version decision reads. Narrow on
 // purpose: the decision never writes, never networks, and never
 // touches the ledger, and an interface that could is one that will. The

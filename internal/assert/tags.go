@@ -14,18 +14,19 @@
 // unsigned — puts every release tag in the population and asks none
 // of them for a signature.
 //
-// The ledger's founded genesis bounds ONE obligation, never the
+// A ledger's founded genesis bounds ONE obligation, never the
 // population (the stele#208 defect: a derived bound doing a
 // declaration's job, and moving under the walk when the ledger was
 // re-emitted). The chain link is the only thing a ledger can witness,
-// and it witnesses from its genesis onward — the oldest link-noted
-// revisions whose first parent carries no link, every one tied at that
-// commit time (stele#414). For a target no member of the genesis
-// reaches, the missing link is UNKNOWABLE rather than
-// defective: the finding is recorded and carries a derived exception
-// naming the horizon, so the tag stays visible, stays counted and
-// never reddens. Whether a repository founds a chain at all is
-// `assert chains`' question, judged there and not a second time here.
+// and it witnesses from its genesis onward — the link the format says
+// founds the chain. Each protected branch keeps its own ledger, and a
+// tag may sit on any of them: its target is linked when any ledger
+// links it. For a target no ledger's genesis reaches, the missing link
+// is UNKNOWABLE rather than defective: the finding is recorded and
+// carries a derived exception naming the horizon, so the tag stays
+// visible, stays counted and never reddens. Whether a repository founds
+// a chain at all is `assert chains`' question, judged there and not a
+// second time here.
 //
 // Each obligation is its own assertion (`tag:tagger`, `tag:signature`,
 // `tag:link`…) rather than one blanket `tags` (#147): an assertion
@@ -40,15 +41,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gitrepo"
-	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/report"
 )
@@ -92,21 +96,15 @@ const (
 	assertTagLink      = "tag:link"
 )
 
-// linkNote is the shape test distinguishing a chain link from
-// scaffolding notes: version and a provenance bundle, both present.
-type linkNote struct {
-	Version    *int `json:"version"`
-	Provenance *struct {
-		Bundle jsonx.Raw `json:"bundle"`
-	} `json:"provenance"`
-}
-
 // Tags walks the population's release tags and seals the verdict.
+// branches is the policy's protected branches, whose ledgers witness
+// the chain links; a policy that protects none has no ledger, so no
+// link of any tag can be witnessed.
 // runFacts are the caller's facts about the run itself — the trust
 // material it held, which the walk cannot know.
 func Tags(
-	ctx context.Context, pol *Policy, pop *population.Set, git GitReader, tv TagVerifier, j *report.Journal, log Logf,
-	runFacts ...report.Fact,
+	ctx context.Context, pol *Policy, pop *population.Set, git GitReader, tv TagVerifier,
+	branches []policy.ProtectedBranch, j *report.Journal, log Logf, runFacts ...report.Fact,
 ) (*report.Report, error) {
 	tp := pol.Tags
 	if tp == nil {
@@ -119,7 +117,7 @@ func Tags(
 	}
 
 	w := &tagsWalk{
-		pol: tp, org: pop.Owner(), git: git, tv: tv, j: j, log: log,
+		pol: tp, org: pop.Owner(), git: git, tv: tv, branches: branches, j: j, log: log,
 		tagRE: regexp.MustCompile(*tp.TagPattern), floors: map[string]int{},
 	}
 
@@ -189,13 +187,14 @@ func (c tagCount) members() int { return c.judged + c.unjudgeable }
 const factsPerRepo = 4
 
 type tagsWalk struct {
-	pol   *TagsPolicy
-	org   string
-	git   GitReader
-	tv    TagVerifier
-	j     *report.Journal
-	log   Logf
-	tagRE *regexp.Regexp
+	pol      *TagsPolicy
+	org      string
+	git      GitReader
+	tv       TagVerifier
+	branches []policy.ProtectedBranch
+	j        *report.Journal
+	log      Logf
+	tagRE    *regexp.Regexp
 	// counts holds one reconciliation per repository whose epoch the
 	// policy declares, in walk order. A repository with no declared
 	// epoch has no population to reconcile — its finding is the whole
@@ -336,21 +335,18 @@ func (w *tagsWalk) split(ctx context.Context, repo, epoch string, listed []gitre
 	return count, nil
 }
 
-// chainHorizon is what one repository's ledger can bear witness to:
-// the revisions it links, and the founded genesis before which it
-// says nothing at all.
+// chainHorizon is what one repository's ledgers can bear witness to:
+// the revisions they link, and the founded geneses before which they
+// say nothing at all.
 type chainHorizon struct {
-	noted map[string]bool
-	// genesis is every genesis candidate tied at the oldest commit time,
-	// sorted by revision id — one member in every ledger seen so far,
-	// none when the ledger founds no chain (stele#414). A set, never a
-	// pick: two branches founded in the same second are a legitimate
-	// history, and choosing one of them would rest the verdict on
-	// whichever the walk happened to see first.
+	linked map[string]bool
+	// genesis is each ledger's founding link, sorted by revision id:
+	// one per protected branch that has founded its chain, none when no
+	// branch has.
 	genesis []string
 }
 
-// unwitnessed names why the ledger cannot answer for one target — the
+// unwitnessed names why the ledgers cannot answer for one target — the
 // origin the derived exception carries AND the line the run prints,
 // from one definition, so the excuse in the document and the sentence
 // in the log can never say different things.
@@ -363,118 +359,98 @@ func (h chainHorizon) unwitnessed(target string) string {
 	default:
 		last := len(h.genesis) - 1
 
-		return "the ledger's founded genesis is tied at one commit time between " +
-			strings.Join(h.genesis[:last], ", ") + " and " + h.genesis[last] +
-			", and none of them reaches target " + target
+		return "none of the ledgers' founded geneses " + strings.Join(h.genesis[:last], ", ") + " and " +
+			h.genesis[last] + " reaches target " + target
 	}
 }
 
-// horizon derives the linked-revision set and the chain genesis — every
-// link of the oldest commit time whose first parent carries no link.
+// horizon reads every protected branch's ledger through the one reader
+// of a note: the revisions any of them links, and the genesis each was
+// founded at, as the format says it.
 func (w *tagsWalk) horizon(ctx context.Context, repo string) (chainHorizon, error) {
-	// An absent ledger is read as an empty one, all the way down: it
-	// links nothing, and the report still counts its unreachable links.
-	notes, _, err := w.git.ChainNotes(ctx, w.org, repo, *w.pol.NotesRef)
-	if err != nil {
-		return chainHorizon{}, fmt.Errorf("assert: chain notes of %s/%s: %w", w.org, repo, err)
-	}
+	h := chainHorizon{linked: map[string]bool{}}
+	founding := map[string]bool{}
 
-	h := chainHorizon{noted: map[string]bool{}}
+	for i := range w.branches {
+		ledger := *w.branches[i].NotesRef
 
-	for _, n := range notes {
-		link, derr := jsonx.DecodeForeign[linkNote](n.Note)
-		if derr != nil || link.Version == nil || link.Provenance == nil {
-			continue // scaffolding, not a link
+		// An absent ledger is read as an empty one, all the way down: it
+		// links nothing, and the report still counts its unreachable links.
+		notes, _, err := w.git.ChainNotes(ctx, w.org, repo, ledger)
+		if err != nil {
+			return chainHorizon{}, fmt.Errorf("assert: chain notes of %s/%s: %w", w.org, repo, err)
 		}
 
-		h.noted[n.Rev] = true
+		for _, n := range notes {
+			link, isLink, err := chain.Read(n.Note)
+			if err != nil {
+				return chainHorizon{}, fmt.Errorf("assert: note on %s in %s of %s/%s: %w", n.Rev, ledger, w.org, repo, err)
+			}
+
+			if !isLink {
+				continue
+			}
+
+			genesis, err := link.Genesis()
+			if err != nil {
+				return chainHorizon{}, fmt.Errorf("assert: link at %s in %s of %s/%s: %w", n.Rev, ledger, w.org, repo, err)
+			}
+
+			h.linked[n.Rev] = true
+
+			if genesis {
+				founding[n.Rev] = true
+			}
+		}
 	}
 
-	gtime := int64(0)
+	unreachable := 0
 
-	var unreachable []string
-
-	// In revision-id order, never the map's: the genesis set, the
-	// skipped links, the lines naming them and even which revision a
-	// failing read names come out the same on every run (stele#414).
-	for _, rev := range sortedRevs(h.noted) {
+	// In revision-id order, never the map's: the geneses, the lines
+	// naming a skipped link and even which revision a failing read names
+	// come out the same on every run (stele#414).
+	for _, rev := range slices.Sorted(maps.Keys(h.linked)) {
 		// A linked revision no branch and no tag reaches is an ancestor
 		// of no tag's target, so it can witness nothing (stele#408): it
-		// stays in the linked set and is never a genesis candidate. Read
-		// as it was before git held the history, such a commit could
-		// become the genesis and leave every tag unwitnessed; skipping
-		// it is at least that strict. Asked through the typed presence
-		// read, so git failing is still an error and the walk still
-		// cannot judge.
-		reachable, rerr := w.git.Reachable(ctx, w.org, repo, rev)
-		if rerr != nil {
-			return chainHorizon{}, fmt.Errorf("assert: commit %s of %s/%s: %w", rev, w.org, repo, rerr)
+		// stays linked and is never a genesis the walk asks ancestry of.
+		// Asked through the typed presence read, so git failing is still
+		// an error and the walk still cannot judge.
+		reachable, err := w.git.Reachable(ctx, w.org, repo, rev)
+		if err != nil {
+			return chainHorizon{}, fmt.Errorf("assert: commit %s of %s/%s: %w", rev, w.org, repo, err)
 		}
 
 		if !reachable {
-			unreachable = append(unreachable, rev)
+			// Named one line each and counted in the report: a ledger that
+			// links commits no branch or tag reaches is visible on every
+			// run — whether that ledger is sound is `assert chains`'
+			// judgment (#266), never a finding here.
+			unreachable++
+
+			w.log("assert: tags: %s: the ledger links %s, a commit no branch or tag reaches — it witnesses no tag",
+				repo, rev)
 
 			continue
 		}
 
-		meta, merr := w.git.CommitMeta(ctx, w.org, repo, rev)
-		if merr != nil {
-			return chainHorizon{}, fmt.Errorf("assert: commit %s of %s/%s: %w", rev, w.org, repo, merr)
-		}
-
-		if len(meta.Parents) > 0 && h.noted[meta.Parents[0]] {
-			continue // its first parent is linked: not a genesis candidate
-		}
-
-		// Every candidate of the oldest commit time, kept as a set: what
-		// the loop ends holding does not depend on the order the map
-		// yields revisions in (stele#414).
-		switch {
-		case len(h.genesis) == 0 || meta.CommitEpoch < gtime:
-			h.genesis, gtime = []string{rev}, meta.CommitEpoch
-		case meta.CommitEpoch == gtime:
+		if founding[rev] {
 			h.genesis = append(h.genesis, rev)
 		}
 	}
 
-	// Named one line each, in id order, and counted in the report: a
-	// ledger that links commits no branch or tag reaches is visible on
-	// every run — whether that ledger is sound is `assert chains`'
-	// judgment (#266), never a finding here.
-	for _, rev := range unreachable {
-		w.log("assert: tags: %s: the ledger links %s, a commit no branch or tag reaches — "+
-			"it witnesses no tag and is not a genesis candidate", repo, rev)
-	}
-
 	w.unreachable = append(w.unreachable, report.Fact{
-		Name: "unreachableLinks:" + repo, Value: strconv.Itoa(len(unreachable)),
+		Name: "unreachableLinks:" + repo, Value: strconv.Itoa(unreachable),
 	})
 
 	return h, nil
 }
 
-// sortedRevs lists a revision set in id order.
-func sortedRevs(set map[string]bool) []string {
-	revs := make([]string, 0, len(set))
-	for rev := range set {
-		revs = append(revs, rev)
-	}
-
-	sort.Strings(revs)
-
-	return revs
-}
-
-// witnesses reports whether the ledger is in a position to answer for
-// one target at all: a member of the founded genesis reaches it. With
-// a tie, either founded chain may be the one that reaches the tag, so
-// any member is enough — which judges at least every tag a single pick
-// would have, and never excuses one a run could have judged
-// (stele#414). Asked in id order, so even a failing read is the same
-// read on every run. A ledger that founds no chain witnesses nothing —
-// that absence is `assert chains`' finding (#266), and judging it
-// again here would redden every tag of a repository for one missing
-// ledger.
+// witnesses reports whether any ledger is in a position to answer for
+// one target at all: its founded genesis reaches the target. Asked in
+// id order, so even a failing read is the same read on every run. A
+// ledger that founds no chain witnesses nothing — that absence is
+// `assert chains`' finding (#266), and judging it again here would
+// redden every tag of a repository for one missing ledger.
 func (w *tagsWalk) witnesses(ctx context.Context, repo, subject, target string, h chainHorizon) (bool, error) {
 	for _, genesis := range h.genesis {
 		within, err := w.git.IsAncestor(ctx, w.org, repo, genesis, target)
@@ -547,7 +523,7 @@ func (w *tagsWalk) tag(
 // visible, stays counted, and never reddens.
 func (w *tagsWalk) link(ctx context.Context, repo, subject, target string, h chainHorizon) (bool, error) {
 	c := w.j.Check(subject, assertTagLink)
-	if h.noted[target] {
+	if h.linked[target] {
 		return true, nil
 	}
 

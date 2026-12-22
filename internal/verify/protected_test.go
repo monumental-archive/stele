@@ -13,35 +13,36 @@ import (
 )
 
 // twoBranchPolicy is the default policy protecting a second branch,
-// declared after main.
+// declared after main, with its ledger in its own notes ref.
 func twoBranchPolicy(t *testing.T) *policy.Policy {
 	t.Helper()
 
 	p := loadPolicy(t)
 	second := p.Source.ProtectedBranches[0]
-	name := "stable"
-	second.Name = &name
+	name, notesRef := "stable", "refs/notes/chain/stable"
+	second.Name, second.NotesRef = &name, &notesRef
 	p.Source.ProtectedBranches = append(p.Source.ProtectedBranches, second)
 
 	return p
 }
 
-// branches serves one history from every branch it has, and counts what
-// is taken from each: a walk takes its branch's history exactly once.
+// branches serves the default chain, as each branch it has would hold
+// it, and counts what is taken from each: a walk takes its branch's
+// history exactly once.
 type branches struct {
-	history *chain.History
-	refs    []string
-	taken   map[string]int
+	t     *testing.T
+	refs  []string
+	taken map[string]int
 }
 
-func (b branches) HistoryAt(_ context.Context, ref string) (*chain.History, error) {
-	b.taken[ref]++
+func (b branches) HistoryAt(_ context.Context, of *policy.ProtectedBranch, start string) (*chain.History, error) {
+	b.taken[start]++
 
-	if !slices.Contains(b.refs, ref) {
-		return nil, fakeError("no such ref " + ref)
+	if !slices.Contains(b.refs, start) || start != of.Ref() {
+		return nil, fakeError("no such ref " + start)
 	}
 
-	return b.history, nil
+	return line(b.t, chainWorld{t: b.t, ref: start}.ledger(revC1, revC2), revC2, revC1), nil
 }
 
 // TestProtectedChainsLink: the first declared branch whose walk holds
@@ -51,9 +52,7 @@ func TestProtectedChainsLink(t *testing.T) {
 	t.Parallel()
 
 	const (
-		mainRef   = "refs/heads/main"
-		stableRef = "refs/heads/stable"
-		none      = " carries no verified chain link on a declared protected branch"
+		none = " carries no verified chain link on a declared protected branch"
 
 		bothRefused = " (walks refused: refs/heads/main: no such ref refs/heads/main\n" +
 			"refs/heads/stable: no such ref refs/heads/stable)"
@@ -105,7 +104,7 @@ func TestProtectedChainsLink(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			src := branches{history: defaultChain(t), refs: tt.refs, taken: map[string]int{}}
+			src := branches{t: t, refs: tt.refs, taken: map[string]int{}}
 
 			chains := verify.NewProtectedChains(twoBranchPolicy(t),
 				verify.Repository{Owner: "acme", Name: "widget"}, src, fakeBV{}, discardLog)
