@@ -19,7 +19,6 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/evidence"
-	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/workflow"
 )
@@ -337,9 +336,10 @@ func (e *EvidencePolicy) PlannedInventories(c *Contract, sboms []verify.Subject)
 // ContractSource resolves one release's contract. ok=false means the
 // source has no contract for this release — the caller may fall
 // through to the next source, and a release no source can speak for
-// is legacy.
+// is legacy. A source holds no forge: it reads the release it is handed,
+// so what it reads no later reader asks for again (stele#579).
 type ContractSource interface {
-	Contract(owner, repo, tag string) (c *Contract, ok bool, err error)
+	Contract(rel *ReleaseView) (c *Contract, ok bool, err error)
 }
 
 // ManifestSource reads the release's own evidence manifest asset.
@@ -358,16 +358,15 @@ type ContractSource interface {
 // published are classified from the vocabulary the policy declares
 // (Classify) and read from the checksum manifest, not from entries.
 type ManifestSource struct {
-	Forge  gh.Forge
 	Policy *EvidencePolicy
 	Asset  string
 }
 
 // Contract implements ContractSource.
-func (m ManifestSource) Contract(owner, repo, tag string) (*Contract, bool, error) {
-	assets, err := m.Forge.ReleaseAssets(owner, repo, tag)
+func (m ManifestSource) Contract(rel *ReleaseView) (*Contract, bool, error) {
+	assets, err := rel.Assets()
 	if err != nil {
-		return nil, false, fmt.Errorf("assert: contract of %s/%s@%s: %w", owner, repo, tag, err)
+		return nil, false, fmt.Errorf("assert: contract of %s: %w", rel, err)
 	}
 
 	found := slices.Contains(assets, m.Asset)
@@ -376,9 +375,9 @@ func (m ManifestSource) Contract(owner, repo, tag string) (*Contract, bool, erro
 		return nil, false, nil
 	}
 
-	raw, err := m.Forge.Asset(owner, repo, tag, m.Asset)
+	raw, err := rel.Asset(m.Asset)
 	if err != nil {
-		return nil, false, fmt.Errorf("assert: manifest of %s/%s@%s: %w", owner, repo, tag, err)
+		return nil, false, fmt.Errorf("assert: manifest of %s: %w", rel, err)
 	}
 
 	// Decoded through the ONE manifest definition — the same package
@@ -387,7 +386,7 @@ func (m ManifestSource) Contract(owner, repo, tag string) (*Contract, bool, erro
 	// (internal/evidence).
 	doc, err := evidence.Parse(raw)
 	if err != nil {
-		return nil, false, fmt.Errorf("assert: manifest of %s/%s@%s: %w", owner, repo, tag, err)
+		return nil, false, fmt.Errorf("assert: manifest of %s: %w", rel, err)
 	}
 
 	origin := "manifest " + m.Asset
@@ -402,8 +401,8 @@ func (m ManifestSource) Contract(owner, repo, tag string) (*Contract, bool, erro
 	if !doc.Current() {
 		if m.Policy.manifestSchema(*doc.MachineryVersion) {
 			return nil, false, fmt.Errorf(
-				"assert: manifest of %s/%s@%s: schema %d, but machinery %s owes schema %d",
-				owner, repo, tag, *doc.Schema, *doc.MachineryVersion, evidence.Schema,
+				"assert: manifest of %s: schema %d, but machinery %s owes schema %d",
+				rel, *doc.Schema, *doc.MachineryVersion, evidence.Schema,
 			)
 		}
 
@@ -466,22 +465,21 @@ func registrySubjects(entries []evidence.Asset) []verify.Subject {
 // itself where there is none. A policy declaring no evidence.publish
 // names no release workflow, and this adapter then speaks for nothing.
 type WorkflowSource struct {
-	Forge  gh.Forge
 	Policy *EvidencePolicy
 }
 
 var classesRE = regexp.MustCompile(`(?m)^[^#\n]*classes:\s*(.+)$`)
 
 // Contract implements ContractSource.
-func (w WorkflowSource) Contract(owner, repo, tag string) (*Contract, bool, error) {
+func (w WorkflowSource) Contract(rel *ReleaseView) (*Contract, bool, error) {
 	pub := w.Policy.Publish
 	if pub == nil {
 		return nil, false, nil
 	}
 
-	wf, ok, err := w.Forge.FileAt(owner, repo, *pub.StubPath, tag)
+	wf, ok, err := rel.FileAtTag(*pub.StubPath)
 	if err != nil {
-		return nil, false, fmt.Errorf("assert: workflow contract of %s/%s@%s: %w", owner, repo, tag, err)
+		return nil, false, fmt.Errorf("assert: workflow contract of %s: %w", rel, err)
 	}
 
 	if !ok {
@@ -493,9 +491,9 @@ func (w WorkflowSource) Contract(owner, repo, tag string) (*Contract, bool, erro
 			return nil, false, nil
 		}
 
-		wf, ok, err = w.Forge.FileAt(owner, repo, *pub.SelfStubPath, tag)
+		wf, ok, err = rel.FileAtTag(*pub.SelfStubPath)
 		if err != nil {
-			return nil, false, fmt.Errorf("assert: workflow contract of %s/%s@%s: %w", owner, repo, tag, err)
+			return nil, false, fmt.Errorf("assert: workflow contract of %s: %w", rel, err)
 		}
 
 		if !ok {
@@ -516,7 +514,7 @@ func (w WorkflowSource) Contract(owner, repo, tag string) (*Contract, bool, erro
 	// The machinery version pinned at the tag decides the verdict
 	// obligation's shape; a repository carrying its own machinery uses
 	// a local reference, so its version is the tag itself.
-	machineryVersion := strings.TrimPrefix(tag, "v")
+	machineryVersion := rel.at.Version()
 	if v, found := pinVersion(wf, *pub.StubUses); found {
 		machineryVersion = v
 	}
@@ -531,7 +529,7 @@ func (w WorkflowSource) Contract(owner, repo, tag string) (*Contract, bool, erro
 		Decision:         w.Policy.decision(machineryVersion),
 		Enrichment:       w.Policy.enrichment(machineryVersion),
 		MachineryVersion: machineryVersion,
-		Origin:           "publish workflow at " + tag,
+		Origin:           "publish workflow at " + rel.at.Tag,
 	}, true, nil
 }
 
@@ -606,9 +604,9 @@ func splitClasses(raw string) []string {
 type Sources []ContractSource
 
 // Contract implements ContractSource.
-func (s Sources) Contract(owner, repo, tag string) (*Contract, bool, error) {
+func (s Sources) Contract(rel *ReleaseView) (*Contract, bool, error) {
 	for _, src := range s {
-		c, ok, err := src.Contract(owner, repo, tag)
+		c, ok, err := src.Contract(rel)
 		if err != nil {
 			return nil, false, err
 		}

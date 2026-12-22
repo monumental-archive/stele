@@ -173,7 +173,7 @@ func TestChecksumAgreementNotOwed(t *testing.T) {
 	tests := []struct {
 		name    string
 		arrange func(*fakeForge)
-		src     func(*assert.Policy, *fakeForge) assert.ContractSource
+		src     func(*assert.Policy) assert.ContractSource
 	}{
 		{
 			name: "a manifest whose schema carries no entries",
@@ -183,8 +183,8 @@ func TestChecksumAgreementNotOwed(t *testing.T) {
 
 				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = entryless
 			},
-			src: func(pol *assert.Policy, f *fakeForge) assert.ContractSource {
-				return assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}
+			src: func(pol *assert.Policy) assert.ContractSource {
+				return assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}
 			},
 		},
 		{
@@ -195,8 +195,8 @@ func TestChecksumAgreementNotOwed(t *testing.T) {
 
 				f.files["widget:v1.0.0:.github/workflows/publish.yml"] = stub
 			},
-			src: func(pol *assert.Policy, f *fakeForge) assert.ContractSource {
-				return assert.WorkflowSource{Forge: f, Policy: pol.Evidence}
+			src: func(pol *assert.Policy) assert.ContractSource {
+				return assert.WorkflowSource{Policy: pol.Evidence}
 			},
 		},
 	}
@@ -209,7 +209,7 @@ func TestChecksumAgreementNotOwed(t *testing.T) {
 			f := deepForge()
 			tt.arrange(f)
 
-			rep, said := runDeepSource(t, f, pol, tt.src(pol, f),
+			rep, said := runDeepSource(t, f, pol, tt.src(pol),
 				report.Declared("widget@v1.0.0", "manifest:checksums", "debt.txt:1"))
 
 			if got := findingsFor(rep, "manifest:checksums"); len(got) != 0 {

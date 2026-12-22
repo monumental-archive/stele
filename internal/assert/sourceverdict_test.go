@@ -225,7 +225,7 @@ func TestEvidenceSourceVerdictBlind(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+			src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
 			_, err = assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 				report.NewJournal(), nil, full, func(string, ...any) {})

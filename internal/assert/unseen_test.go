@@ -78,12 +78,9 @@ type storeWalk struct {
 	attestor *fakeAttestor
 	pins     map[string][]byte
 	deep     *fakeDeep
-	// source, when set, is the forge the contract is read from — so a
-	// row can refuse the walk's own read of a listing the contract
-	// source also makes, and reach the second of the two.
-	source *fakeForge
-	// workflowSource stacks the legacy adapter behind the manifest.
-	workflowSource bool
+	// contract is where the contract is read from; the manifest alone
+	// when empty.
+	contract assert.Sources
 	// selfSigned runs the deep leg under a templated signer identity:
 	// pins come from the tag's own commit, the one deep read of it.
 	selfSigned bool
@@ -108,17 +105,9 @@ func (s storeWalk) run(t *testing.T, j *report.Journal) (*report.Report, error) 
 		full = fd
 	}
 
-	source := s.forge
-	if s.source != nil {
-		source = s.source
-	}
-
-	src := assert.Sources{
-		assert.ManifestSource{Forge: source, Policy: s.policy.Evidence, Asset: "evidence-manifest.json"},
-	}
-
-	if s.workflowSource {
-		src = append(src, assert.WorkflowSource{Forge: source, Policy: s.policy.Evidence})
+	src := s.contract
+	if len(src) == 0 {
+		src = manifestOnly(s.policy)
 	}
 
 	return assert.Evidence(s.policy, orgPop(t, s.forge, nil), s.forge, src, s.attestor,
@@ -413,6 +402,12 @@ func noManifest(f *fakeForge) {
 		func(a string) bool { return a == "evidence-manifest.json" })
 }
 
+// bothSources is the shipped composition: the manifest, then the legacy
+// adapter behind it.
+func bothSources(pol *assert.Policy) assert.Sources {
+	return append(manifestOnly(pol), assert.WorkflowSource{Policy: pol.Evidence})
+}
+
 // returningSites are the walk's forge reads that never had a FAIL
 // path: any error they meet ends the walk. They sit in the forbidden
 // table beside storeSites so that table covers every forge read the
@@ -463,10 +458,18 @@ func returningSites() []storeSite {
 
 				f := completeRelease()
 				f.torn = map[string]error{"ReleaseAssets": refusal}
+				f.files = map[string]string{
+					"widget:v1.0.0:.github/workflows/publish.yml": "jobs:\n  publish:\n    with:\n      classes: oci-image\n",
+				}
 
-				// The contract is read from an untorn copy, so the
-				// walk's second listing is the one that refuses.
-				return storeWalk{policy: loadTestPolicy(t), forge: f, source: completeRelease(), attestor: &fakeAttestor{}}
+				// The workflow is the contract, so the walk is the first
+				// to ask for the listing.
+				pol := loadTestPolicy(t)
+
+				return storeWalk{
+					policy: pol, forge: f, attestor: &fakeAttestor{},
+					contract: assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}},
+				}
 			},
 			says: []string{"assets of acme/widget@v1.0.0"},
 		},
@@ -479,7 +482,9 @@ func returningSites() []storeSite {
 				noManifest(f)
 				file("widget:v1.0.0:.github/workflows/publish.yml")(f, refusal)
 
-				return storeWalk{policy: loadTestPolicy(t), forge: f, attestor: &fakeAttestor{}, workflowSource: true}
+				pol := loadTestPolicy(t)
+
+				return storeWalk{policy: pol, forge: f, attestor: &fakeAttestor{}, contract: bothSources(pol)}
 			},
 			says: []string{"workflow contract of acme/widget@v1.0.0"},
 		},
@@ -495,7 +500,9 @@ func returningSites() []storeSite {
 				}
 				file("widget:v1.0.0:.github/workflows/self-publish.yml")(f, refusal)
 
-				return storeWalk{policy: loadTestPolicy(t), forge: f, attestor: &fakeAttestor{}, workflowSource: true}
+				pol := loadTestPolicy(t)
+
+				return storeWalk{policy: pol, forge: f, attestor: &fakeAttestor{}, contract: bothSources(pol)}
 			},
 			says: []string{"workflow contract of acme/widget@v1.0.0"},
 		},

@@ -71,8 +71,9 @@ type SignerForge interface {
 	OnDefaultBranch(owner, repo, sha string) (bool, error)
 }
 
-// commitRE is what a Build Signer Digest must be: a git commit, in
-// either of git's object formats.
+// commitRE is a full git commit id, in either of git's object formats:
+// what a Build Signer Digest must be, and the only ref the commit-file
+// view answers for.
 var commitRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
 // runURIRE is the path of a Run Invocation URI under the forge's web
