@@ -340,55 +340,59 @@ func requirePredecessor(h verify.History, rev string, ptr *chain.Pointer, genesi
 			" newest link, so the walk would verify no signature on it: %w", rev, h.Start(), err)
 	}
 
-	tail, tailNote, err := ledgerTip(h, parent)
+	tip, err := ledgerTip(h, parent)
 	if err != nil {
 		return err
 	}
 
 	if genesis {
-		if tail != "" {
+		if tip.revision != "" {
 			return fmt.Errorf("emit: genesis refused — a chain link already exists on this history (at %s); a gap is"+
-				" debt, not a new founding", tail)
+				" debt, not a new founding", tip.revision)
 		}
 
 		return nil
 	}
 
-	if tail == "" {
+	if tip.revision == "" {
 		return fmt.Errorf("emit: the link for %s names predecessor %s, but no link exists on its history — the ledger"+
 			" moved under this run; re-run the signing job", rev, *ptr.Revision)
 	}
 
-	if got := chain.SHA256Hex(tailNote); *ptr.Revision != tail || *ptr.NoteSHA256 != got {
+	if got := chain.SHA256Hex(tip.note); *ptr.Revision != tip.revision || *ptr.NoteSHA256 != got {
 		return fmt.Errorf("emit: the ledger moved under this run — the link for %s names predecessor %s (note %s),"+
 			" but the tip of its chain is %s (note %s); re-run the signing job",
-			rev, *ptr.Revision, *ptr.NoteSHA256, tail, got)
+			rev, *ptr.Revision, *ptr.NoteSHA256, tip.revision, got)
 	}
 
 	return nil
 }
 
+// linkedRevision is a revision that carries a link, and the note the
+// link is stored as. The zero value is a history that carries none.
+type linkedRevision struct {
+	revision string
+	note     []byte
+}
+
 // ledgerTip walks first-parent from c to the nearest revision carrying
-// a link, returning it and its stored note, or "" when the history
-// carries none.
-//
-//nolint:gocritic // unnamedResult: the revision, its stored note, and the refusal
-func ledgerTip(h verify.History, c string) (string, []byte, error) {
+// a link.
+func ledgerTip(h verify.History, c string) (linkedRevision, error) {
 	for c != "" {
 		note := h.Note(c)
 		if _, isLink := decodeLink(note); isLink {
-			return c, note, nil
+			return linkedRevision{revision: c, note: note}, nil
 		}
 
 		next, err := h.Parent(c)
 		if err != nil {
-			return "", nil, fmt.Errorf("emit: parent of %s: %w", c, err)
+			return linkedRevision{}, fmt.Errorf("emit: parent of %s: %w", c, err)
 		}
 
 		c = next
 	}
 
-	return "", nil, nil
+	return linkedRevision{}, nil
 }
 
 // pendingLedger is the ledger as it would stand with the links laid

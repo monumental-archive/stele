@@ -66,7 +66,8 @@ func TestLinearHistory(t *testing.T) {
 			held: true,
 		},
 	} {
-		held, why := ev.Evaluate(tt.revs)
+		got := ev.Evaluate(tt.revs)
+		held, why := got.Held, got.Reason
 		if held != tt.held {
 			t.Errorf("%s: Evaluate = %v (%s), want %v", tt.name, held, why, tt.held)
 		}
@@ -89,19 +90,19 @@ func TestConventionalHistory(t *testing.T) {
 		t.Fatal("conventional-history is not registered")
 	}
 
-	if held, why := ev.Evaluate([]level.Revision{rev("aaaa", "feat(cli): add the level verb", 1)}); !held {
-		t.Errorf("Evaluate = false (%s), want a conventional subject to parse", why)
+	if got := ev.Evaluate([]level.Revision{rev("aaaa", "feat(cli): add the level verb", 1)}); !got.Held {
+		t.Errorf("Evaluate = false (%s), want a conventional subject to parse", got.Reason)
 	}
 
-	held, why := ev.Evaluate([]level.Revision{
+	got := ev.Evaluate([]level.Revision{
 		rev("aaaa", "feat: fine", 1),
 		rev("bbbbbbbbbbbb", "just some words", 1),
 	})
-	if held {
+	if got.Held {
 		t.Error("Evaluate = true, want a non-conventional subject refuted")
 	}
 
-	if !strings.Contains(why, "bbbbbbbbbbbb") {
-		t.Errorf("reason %q does not name the offending revision", why)
+	if !strings.Contains(got.Reason, "bbbbbbbbbbbb") {
+		t.Errorf("reason %q does not name the offending revision", got.Reason)
 	}
 }

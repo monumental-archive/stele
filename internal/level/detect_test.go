@@ -755,7 +755,7 @@ func TestEveryRequirementHasADetector(t *testing.T) {
 	t.Parallel()
 
 	for _, tr := range []level.Track{level.TrackBuild, level.TrackSource, level.TrackDependency} {
-		detected, total := level.Coverage(tr)
+		detected, total := level.Detected(tr), len(level.Requirements(tr))
 		if detected != total {
 			t.Errorf("%s coverage = %d/%d — every requirement in the catalogue needs a detector",
 				tr.Name(), detected, total)

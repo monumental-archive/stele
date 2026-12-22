@@ -327,23 +327,20 @@ func inCatalogue(id string) bool {
 // requirement the catalogue does not carry.
 func RegisterForTest(d Detector) { register(d) }
 
-// Coverage reports which of one track's requirements this build can
+// Detected counts how many of one track's Requirements this build can
 // establish. It exists so the gap between the catalogue and the
 // detectors is a number anyone can read, rather than something a
 // reader has to infer from UNDETERMINED rungs.
-//
-//nolint:gocritic // unnamedResult: detected then total, named in the doc
-func Coverage(t Track) (int, int) {
-	reqs := Requirements(t)
+func Detected(t Track) int {
 	detected := 0
 
-	for _, r := range reqs {
+	for _, r := range Requirements(t) {
 		if _, ok := detectors[r.ID]; ok {
 			detected++
 		}
 	}
 
-	return detected, len(reqs)
+	return detected
 }
 
 // Assess computes one track's level from evidence, and seals it.
@@ -406,7 +403,6 @@ func Assess(t Track, ev *Evidence) *Assessment {
 	// answer is no answer, because a level-zero verdict would read as
 	// "measured and found nothing" when nobody could look.
 	scalar, blind := lad.Scalar()
-	detected, total := Coverage(t)
 
 	in := &Inputs{
 		Subject:          ev.Owner + "/" + ev.Repo,
@@ -415,7 +411,7 @@ func Assess(t Track, ev *Evidence) *Assessment {
 		PopulationDetail: "repository with a determinable ladder",
 		Now:              ev.Now,
 		ExtraFacts: append(append(reasons,
-			report.Fact{Name: "requirementCoverage", Value: fmt.Sprintf("%d/%d", detected, total)}),
+			report.Fact{Name: "requirementCoverage", Value: fmt.Sprintf("%d/%d", Detected(t), len(Requirements(t)))}),
 			fetchFacts(ev)...),
 	}
 
