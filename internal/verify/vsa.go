@@ -9,8 +9,8 @@ package verify
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
-	"sort"
 
 	"github.com/monumental-archive/stele/internal/enrichment"
 	"github.com/monumental-archive/stele/internal/intoto"
@@ -27,14 +27,10 @@ type VSAVerdict struct {
 	sourceRevision string
 }
 
-// Levels reports the verified levels the VSA claimed — already
-// checked to contain the policy's target.
-func (v *VSAVerdict) Levels() []string {
-	out := make([]string, len(v.levels))
-	copy(out, v.levels)
-
-	return out
-}
+// Levels reports the levels every subject's verdict claims, sorted —
+// already checked to contain the policy's target. A fold across
+// subjects, never a loop survivor.
+func (v *VSAVerdict) Levels() []string { return slices.Clone(v.levels) }
 
 // SourceRevision is the commit the release was built from, as the
 // verified enrichment claims it — empty when the policy declares no
@@ -109,8 +105,6 @@ func VSA(
 
 	log("verify: vsa %s@%s: verdict verified over %d subject(s)", c.Slug(), c.Tag, len(subjects))
 
-	var levels []string
-
 	want := *p.Build.TargetLevel
 
 	for i, s := range subjects {
@@ -120,9 +114,9 @@ func VSA(
 		if !slices.Contains(claimed[i], want) {
 			return nil, fmt.Errorf("verify: %s: verifiedLevels does not claim %s", s.Name, want)
 		}
-
-		levels = claimed[i]
 	}
+
+	levels := commonLevels(claimed)
 
 	log("verify: vsa %s@%s: verdict claims %v", c.Slug(), c.Tag, levels)
 
@@ -133,26 +127,38 @@ func VSA(
 	return &VSAVerdict{levels: levels, sourceRevision: revision}, nil
 }
 
+// commonLevels folds the subjects' level lists into the set of values
+// present in every one of them, sorted, so neither the subjects' order
+// nor any one list's order reaches the result.
+func commonLevels(claimed [][]string) []string {
+	common := map[string]bool{}
+
+	for _, levels := range claimed {
+		for _, level := range levels {
+			common[level] = true
+		}
+	}
+
+	for _, levels := range claimed {
+		maps.DeleteFunc(common, func(level string, _ bool) bool { return !slices.Contains(levels, level) })
+	}
+
+	return slices.Sorted(maps.Keys(common))
+}
+
 // oneEnrichmentRevision collapses the per-subject claims into the one
 // commit they must all name. Two revisions across one release's
 // subjects means the enrichment describes two builds, which is not a
 // fact about this release.
 func oneEnrichmentRevision(revisions map[string]bool) (string, error) {
-	switch len(revisions) {
+	got := slices.Sorted(maps.Keys(revisions))
+
+	switch len(got) {
 	case 0:
 		return "", nil
 	case 1:
-		for rev := range revisions {
-			return rev, nil
-		}
+		return got[0], nil
 	}
-
-	got := make([]string, 0, len(revisions))
-	for rev := range revisions {
-		got = append(got, rev)
-	}
-
-	sort.Strings(got)
 
 	return "", fmt.Errorf(
 		"verify: the release's enrichment claims name %d source revisions %v — one release was built from one commit",
