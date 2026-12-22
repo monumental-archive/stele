@@ -69,12 +69,14 @@ func (la *levelArgs) dependencyOnContinuous(
 		return
 	}
 
-	pub, missing := la.publishedDigests(ctx, e.newOCIReader(), image, tag, out)
-	if missing != "" {
-		surface.Missing = append(surface.Missing, missing)
+	read := la.publishedDigests(ctx, e.newOCIReader(), image, tag, out)
+	if read.missing != "" {
+		surface.Missing = append(surface.Missing, read.missing)
 
 		return
 	}
+
+	pub := read.published
 
 	measurer, err := la.measurer(ctx, e)
 	if err != nil {
@@ -139,45 +141,51 @@ func (p publish) digests() []string {
 	return append([]string{p.index}, p.artifacts...)
 }
 
+// publishRead is what asking the registry about a rolling tag came to:
+// the publish, or the absence to report when there is none. Exactly
+// one of the two is set.
+type publishRead struct {
+	published publish
+	missing   string
+}
+
 // publishedDigests resolves the rolling tag and reads what it names.
 //
 // A tag holding nothing is an ANSWER — a surface declared and never
 // published on — so it comes back as an absence to report rather than
 // as an error to log and forget.
-//
-//nolint:gocritic // unnamedResult: the publish, then the absence to report when there is none
 func (la *levelArgs) publishedDigests(
 	ctx context.Context, reader oci.Reader, image, tag string, out *latch,
-) (publish, string) {
+) publishRead {
 	digest, err := reader.Resolve(ctx, image, tag)
 	if err != nil {
 		out.logf("level: %s:%s could not be resolved: %v", image, tag, err)
 
-		return publish{}, fmt.Sprintf("the registry could not be asked what %s:%s names: %v", image, tag, err)
+		return publishRead{missing: fmt.Sprintf("the registry could not be asked what %s:%s names: %v", image, tag, err)}
 	}
 
 	if digest == "" {
-		return publish{}, fmt.Sprintf("the registry holds nothing under the rolling tag %s:%s", image, tag)
+		return publishRead{missing: fmt.Sprintf("the registry holds nothing under the rolling tag %s:%s", image, tag)}
 	}
 
 	manifest, err := reader.Index(ctx, image, digest)
 	if err != nil {
 		out.logf("level: %s@%s could not be read: %v", image, digest, err)
 
-		return publish{}, fmt.Sprintf("%s names %s and that manifest could not be read: %v", tag, digest, err)
+		return publishRead{missing: fmt.Sprintf("%s names %s and that manifest could not be read: %v", tag, digest, err)}
 	}
 
 	children, err := manifestChildren(manifest)
 	if err != nil {
-		return publish{}, fmt.Sprintf("%s names %s and that manifest could not be parsed: %v", tag, digest, err)
+		return publishRead{missing: fmt.Sprintf("%s names %s and that manifest could not be parsed: %v", tag, digest, err)}
 	}
 
 	if len(children) == 0 {
 		// Not an index: the tag names one artifact directly.
-		return publish{index: digest, artifacts: []string{digest}}, ""
+		return publishRead{published: publish{index: digest, artifacts: []string{digest}}}
 	}
 
-	return publish{index: digest, artifacts: children}, ""
+	return publishRead{published: publish{index: digest, artifacts: children}}
 }
 
 // manifestIndex is the part of a manifest this read needs: the
@@ -432,12 +440,14 @@ func (la *levelArgs) buildOnContinuous(
 		return
 	}
 
-	pub, missing := la.publishedDigests(ctx, e.newOCIReader(), image, tag, out)
-	if missing != "" {
-		surface.Missing = append(surface.Missing, missing)
+	read := la.publishedDigests(ctx, e.newOCIReader(), image, tag, out)
+	if read.missing != "" {
+		surface.Missing = append(surface.Missing, read.missing)
 
 		return
 	}
+
+	pub := read.published
 
 	measurer, err := la.measurer(ctx, e)
 	if err != nil {

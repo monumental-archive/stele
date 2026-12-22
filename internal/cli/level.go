@@ -51,6 +51,7 @@ import (
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/vexjoin"
+	"github.com/monumental-archive/stele/internal/workflow"
 )
 
 // The three tracks.
@@ -639,12 +640,14 @@ func (la *levelArgs) gatherBuild(ctx context.Context, e *env, ev *level.Evidence
 func (la *levelArgs) buildOnRelease(
 	ctx context.Context, e *env, ev *level.Evidence, surface *level.PublishSurface, forge gh.Forge, out *latch,
 ) {
-	tag, subjects, missing := la.releaseSubjects(ctx, forge, out)
-	if tag == "" {
-		surface.Missing = append(surface.Missing, missing)
+	rel := la.releaseSubjects(ctx, forge, out)
+	if rel.missing != "" {
+		surface.Missing = append(surface.Missing, rel.missing)
 
 		return
 	}
+
+	tag, subjects := rel.tag, rel.subjects
 
 	measurer, err := la.measurer(ctx, e)
 	if err != nil {
@@ -760,14 +763,14 @@ func (la *levelArgs) measureProvenance(
 			continue // somebody else's signature over these bytes: not this surface's evidence
 		}
 
-		buildType, unrecognised, isProvenance := provenanceShape(verified.Payload)
+		build, isProvenance := provenanceShape(verified.Payload)
 		if !isProvenance {
 			continue
 		}
 
 		s.Verified = true
 		s.Cert = verified.Extensions
-		s.BuildType, s.UnrecognisedParameters = buildType, unrecognised
+		s.BuildType, s.UnrecognisedParameters = build.buildType, build.unrecognised
 
 		return
 	}
@@ -816,26 +819,32 @@ func unreadAsset(tag, name string, err error) string {
 		" about the release is unknown: %v", tag, name, err)
 }
 
-// provenanceShape reads what the build declared about itself: the
+// declaredBuild is what a build's provenance declares about it: the
 // buildType, and any externalParameter the buildType's published
 // schema does not describe. A parameter outside the schema is one a
 // consumer cannot form an expectation about, which is what the
-// completeness requirement is for.
-//
-//nolint:gocritic // unnamedResult: buildType, unrecognised keys, whether this is provenance at all
-func provenanceShape(statement []byte) (string, []string, bool) {
+// completeness requirement is for. The zero value is provenance that
+// declares nothing this tool can judge.
+type declaredBuild struct {
+	buildType    string
+	unrecognised []string
+}
+
+// provenanceShape reads what the build declared about itself, and
+// reports whether the statement is build provenance at all.
+func provenanceShape(statement []byte) (declaredBuild, bool) {
 	stmt, err := jsonx.DecodeForeign[provenanceStatement](statement)
 	if err != nil || stmt.PredicateType == nil || !strings.HasPrefix(*stmt.PredicateType, provenancePredicate) {
-		return "", nil, false
+		return declaredBuild{}, false
 	}
 
 	if stmt.Predicate == nil || stmt.Predicate.BuildDefinition == nil {
-		return "", nil, true
+		return declaredBuild{}, true
 	}
 
 	def := stmt.Predicate.BuildDefinition
 	if def.BuildType == nil {
-		return "", nil, true
+		return declaredBuild{}, true
 	}
 
 	known := buildTypeSchemas[*def.BuildType]
@@ -843,7 +852,7 @@ func provenanceShape(statement []byte) (string, []string, bool) {
 		// A buildType this tool has no schema for: its parameters
 		// cannot be judged, so none are reported unrecognised. The
 		// detector turns an unknown buildType into UNDETERMINED.
-		return "", nil, true
+		return declaredBuild{}, true
 	}
 
 	var unrecognised []string
@@ -856,7 +865,7 @@ func provenanceShape(statement []byte) (string, []string, bool) {
 
 	sort.Strings(unrecognised)
 
-	return *def.BuildType, unrecognised, true
+	return declaredBuild{buildType: *def.BuildType, unrecognised: unrecognised}, true
 }
 
 // provenancePredicate is the SLSA build provenance predicate type, the
@@ -936,34 +945,32 @@ func capabilityBoundary(
 // workflow's own text at that commit says whether tenant code could
 // reach the signing material.
 func (w signingWorkflow) runsTenantCode(ctx context.Context, forge gh.Forge) (bool, error) {
-	owner, repo, path, ok := splitWorkflowURI(w.uri)
+	ref, ok := splitWorkflowURI(w.uri)
 	if !ok {
 		return false, fmt.Errorf("the signing identity %q does not name a workflow", w.uri)
 	}
 
-	content, found, err := forge.FileAt(ctx, owner, repo, path, w.digest)
+	content, found, err := forge.FileAt(ctx, ref.Owner, ref.Repo, ref.Path, w.digest)
 	if err != nil {
 		return false, err
 	}
 
 	if !found {
-		return false, fmt.Errorf("%s carries no %s at %.12s", owner+"/"+repo, path, w.digest)
+		return false, fmt.Errorf("%s carries no %s at %.12s", ref.Owner+"/"+ref.Repo, ref.Path, w.digest)
 	}
 
 	return runsTenantCode(content), nil
 }
 
-// splitWorkflowURI breaks a signing identity into the repository and
-// path its workflow lives at.
-//
-//nolint:gocritic // unnamedResult: owner, repo, path, ok
-func splitWorkflowURI(uri string) (string, string, string, bool) {
+// splitWorkflowURI reads the workflow a signing identity names: the
+// reference a job's `uses:` carries, behind the forge's address.
+func splitWorkflowURI(uri string) (workflow.Ref, bool) {
 	rest := uri
 	if i := strings.Index(rest, "://"); i >= 0 {
 		rest = rest[i+3:]
 	}
 
-	rest, _, _ = strings.Cut(rest, "@") // the ref the certificate names
+	rest, version, _ := strings.Cut(rest, "@")
 	if i := strings.Index(rest, "/"); i >= 0 {
 		rest = rest[i+1:] // drop the host
 	}
@@ -972,10 +979,10 @@ func splitWorkflowURI(uri string) (string, string, string, bool) {
 
 	parts := strings.SplitN(rest, "/", ownerRepoPath)
 	if len(parts) < ownerRepoPath || parts[0] == "" || parts[1] == "" || parts[2] == "" {
-		return "", "", "", false
+		return workflow.Ref{}, false
 	}
 
-	return parts[0], parts[1], parts[2], true
+	return workflow.Ref{Owner: parts[0], Repo: parts[1], Path: parts[2], Version: version}, true
 }
 
 // callerValueRE finds an expansion of a value the caller supplies.
@@ -1008,9 +1015,9 @@ type workflowSteps struct {
 // Hence a parse rather than a pattern: only the `run` and `uses`
 // fields are read, which is precisely where caller-controlled code
 // would have to appear.
-func runsTenantCode(workflow []byte) bool {
+func runsTenantCode(content []byte) bool {
 	var doc workflowSteps
-	if err := yaml.Unmarshal(workflow, &doc); err != nil {
+	if err := yaml.Unmarshal(content, &doc); err != nil {
 		// Unreadable is not safe: a workflow this check cannot parse is
 		// one it cannot clear.
 		return true
@@ -1088,12 +1095,14 @@ func (la *levelArgs) surfaceSet() []population.Surface {
 func (la *levelArgs) dependencyOnRelease(
 	ctx context.Context, e *env, ev *level.Evidence, surface *level.PublishSurface, forge gh.Forge, out *latch,
 ) {
-	tag, subjects, missing := la.releaseSubjects(ctx, forge, out)
-	if tag == "" {
-		surface.Missing = append(surface.Missing, missing)
+	rel := la.releaseSubjects(ctx, forge, out)
+	if rel.missing != "" {
+		surface.Missing = append(surface.Missing, rel.missing)
 
 		return
 	}
+
+	tag, subjects := rel.tag, rel.subjects
 
 	assets, err := forge.ReleaseAssets(ctx, la.owner, la.name, tag)
 	if err != nil {
@@ -1104,7 +1113,8 @@ func (la *levelArgs) dependencyOnRelease(
 		return
 	}
 
-	invs, unread, stoppedAfter := la.inventories(ctx, forge, tag, assets, out)
+	search := la.inventories(ctx, forge, tag, assets, out)
+	invs := search.found
 
 	// The draft asks that a producer inventory the dependencies of
 	// every version they RELEASE. A union document covering the whole
@@ -1117,10 +1127,10 @@ func (la *levelArgs) dependencyOnRelease(
 		// With no covering inventory found, an asset this run could not
 		// read might have been it. A read error is never evidence that
 		// the release is uninventoried, so the surface is unreached.
-		for _, name := range slices.Sorted(maps.Keys(unread)) {
+		for _, name := range slices.Sorted(maps.Keys(search.unread)) {
 			surface.Missing = append(surface.Missing, fmt.Sprintf(
 				"release %s: asset %s could not be read, so whether it is an inventory is unknown: %v",
-				tag, name, unread[name],
+				tag, name, search.unread[name],
 			))
 		}
 
@@ -1129,10 +1139,10 @@ func (la *levelArgs) dependencyOnRelease(
 		// stays — it keeps the search from downloading a release of
 		// binaries — and the account tells a producer exactly why the
 		// release was not measured.
-		if stoppedAfter > 0 {
+		if search.stoppedAfter > 0 {
 			surface.Missing = append(surface.Missing, fmt.Sprintf(
 				"release %s: stopped looking for an inventory after %d of %d asset(s), so whether the"+
-					" release carries one is unknown", tag, stoppedAfter, len(assets),
+					" release carries one is unknown", tag, search.stoppedAfter, len(assets),
 			))
 		}
 	}
@@ -1273,9 +1283,9 @@ func scanAndJoin(
 
 		ev.Scanned, scanned = true, true
 
-		found, decided := joinFindings(report, decisions)
-		ev.Findings += found
-		ev.Triaged += decided
+		joined := joinFindings(report, decisions)
+		ev.Findings += joined.found
+		ev.Triaged += joined.decided
 	}
 
 	if scanned {
@@ -1306,35 +1316,40 @@ type scanReport struct {
 	} `json:"results"`
 }
 
+// findingCount is one scan's findings: how many there are, and how many
+// of those carry a published decision.
+type findingCount struct {
+	found   int
+	decided int
+}
+
 // joinFindings counts findings and how many carry a decision, on the
 // exact (advisory, package, version) triple — the same join the
 // evidence walk performs, because a looser match would decide a
 // vulnerability nobody looked at.
-//
-//nolint:gocritic // unnamedResult: found then decided, named in the doc
-func joinFindings(report []byte, decisions *vexjoin.Decisions) (int, int) {
+func joinFindings(report []byte, decisions *vexjoin.Decisions) findingCount {
 	decoded, err := jsonx.DecodeForeign[scanReport](report)
 	if err != nil {
-		return 0, 0
+		return findingCount{}
 	}
 
-	var found, decided int
+	var count findingCount
 
 	for _, res := range decoded.Results {
 		for _, pkg := range res.Packages {
 			for _, vuln := range pkg.Vulnerabilities {
-				found++
+				count.found++
 
 				if decisions.Has(vexjoin.KeyFromFinding(
 					vuln.ID, pkg.Package.Ecosystem, pkg.Package.Name, pkg.Package.Version,
 				)) {
-					decided++
+					count.decided++
 				}
 			}
 		}
 	}
 
-	return found, decided
+	return count
 }
 
 // publishedDecisions reads the triage decisions a release publishes.
@@ -1587,24 +1602,29 @@ func producerControls(location, owner string) ownership {
 		return upstreamDefault
 	}
 
-	host, path := splitLocation(lower)
-	if host != forgeHost {
+	at := splitLocation(lower)
+	if at.host != forgeHost {
 		return unknownHost
 	}
 
-	segs := strings.Split(strings.Trim(path, "/"), "/")
-	if len(segs) > 0 && strings.EqualFold(segs[0], owner) {
+	namespace, _, _ := strings.Cut(strings.Trim(at.path, "/"), "/")
+	if strings.EqualFold(namespace, owner) {
 		return ownedByProducer
 	}
 
 	return upstreamDefault
 }
 
+// hostPath is a download location's address: the host that serves it,
+// and the path it is served at.
+type hostPath struct {
+	host string
+	path string
+}
+
 // splitLocation breaks a download location into host and path,
 // tolerating an absent scheme and a VCS prefix like git+https.
-//
-//nolint:gocritic // unnamedResult: host then path, named in the doc
-func splitLocation(location string) (string, string) {
+func splitLocation(location string) hostPath {
 	if i := strings.Index(location, "://"); i >= 0 {
 		location = location[i+3:]
 	}
@@ -1612,7 +1632,7 @@ func splitLocation(location string) (string, string) {
 	host, path, _ := strings.Cut(location, "/")
 	host, _, _ = strings.Cut(host, ":") // drop a port
 
-	return host, path
+	return hostPath{host: host, path: path}
 }
 
 // ownership is what a run could establish about a dependency source.
@@ -1624,6 +1644,22 @@ const (
 	upstreamDefault
 )
 
+// inventorySearch is what looking through a release's assets for its
+// dependency inventories came to.
+type inventorySearch struct {
+	// found is the inventories, by asset name.
+	found map[string][]byte
+	// unread is every probed asset that could not be read, with the
+	// error the forge gave: such an asset might have been the
+	// inventory, and only the caller knows whether that matters.
+	unread map[string]error
+	// stoppedAfter is how many assets were probed when the bound
+	// stopped the search having found none, zero when it finished: the
+	// assets past the bound were not looked at, which is not the same
+	// as holding nothing.
+	stoppedAfter int
+}
+
 // inventories finds the release's dependency inventories BY CONTENT:
 // SPDX and CycloneDX documents name themselves inside their bytes, so
 // a producer may call the file anything — the same rule the digest
@@ -1634,59 +1670,48 @@ const (
 // answer and always small); the rest are probed under a bound so this
 // search cannot download a whole release of binaries, and hitting the
 // bound is logged rather than silently read as absence.
-//
-// The second result is every probed asset that could not be read, with
-// the error the forge gave: such an asset might have been the
-// inventory, and only the caller knows whether that matters. The
-// third is how many assets were probed when the bound stopped the
-// search having found none, zero when it finished: the assets past the
-// bound were not looked at, which is not the same as holding nothing.
-//
-//nolint:gocritic // unnamedResult: inventories found, assets unread, then where the bound stopped the search
 func (la *levelArgs) inventories(
 	ctx context.Context, forge gh.Forge, tag string, assets []string, out *latch,
-) (map[string][]byte, map[string]error, int) {
-	hinted, rest := splitByInventoryHint(assets)
-	found := map[string][]byte{}
-	unread := map[string]error{}
+) inventorySearch {
+	search := inventorySearch{found: map[string][]byte{}, unread: map[string]error{}}
 	probes := 0
 
-	for _, name := range append(hinted, rest...) {
-		if probes >= maxManifestProbes && len(found) == 0 {
+	for _, name := range hintedFirst(assets, "spdx", "cyclonedx", "sbom") {
+		if probes >= maxManifestProbes && len(search.found) == 0 {
 			out.logf("level: release %s: stopped looking for an inventory after %d asset(s)", tag, probes)
 
-			return found, unread, probes
+			search.stoppedAfter = probes
+
+			return search
 		}
 
 		probes++
 
 		raw, err := forge.Asset(ctx, la.owner, la.name, tag, name)
 		if err != nil {
-			unread[name] = err
+			search.unread[name] = err
 
 			continue
 		}
 
 		if bytes.Contains(raw, []byte(`"spdxVersion"`)) || bytes.Contains(raw, []byte(`"bomFormat"`)) {
-			found[name] = raw
+			search.found[name] = raw
 		}
 	}
 
-	return found, unread, 0
+	return search
 }
 
-// splitByInventoryHint orders the probe: assets whose names suggest an
-// inventory first. The hint decides ORDER, never membership — an
-// inventory named anything else is still found by its bytes.
-//
-//nolint:gocritic // unnamedResult: hinted then rest, named in the doc
-func splitByInventoryHint(assets []string) ([]string, []string) {
+// hintedFirst orders a probe by content: assets whose names carry one
+// of the hints first, each half in the release's own order. The hint
+// decides ORDER, never membership — a document named anything else is
+// still found by its bytes. Hints are lower case, and match any case.
+func hintedFirst(assets []string, hints ...string) []string {
 	var hinted, rest []string
 
 	for _, a := range assets {
 		lower := strings.ToLower(a)
-		if strings.Contains(lower, "spdx") || strings.Contains(lower, "cyclonedx") ||
-			strings.Contains(lower, "sbom") {
+		if slices.ContainsFunc(hints, func(hint string) bool { return strings.Contains(lower, hint) }) {
 			hinted = append(hinted, a)
 
 			continue
@@ -1695,7 +1720,7 @@ func splitByInventoryHint(assets []string) ([]string, []string) {
 		rest = append(rest, a)
 	}
 
-	return hinted, rest
+	return append(hinted, rest...)
 }
 
 // inventoryPurls reads the package URLs the release's inventories name.
@@ -1756,6 +1781,15 @@ type releaseSubject struct {
 	listed bool
 }
 
+// releaseRead is what looking for a release to measure came to: its tag
+// and the artifacts it published, or the absence to report when there
+// is no release to measure.
+type releaseRead struct {
+	tag      string
+	subjects []releaseSubject
+	missing  string
+}
+
 // releaseSubjects finds the release to measure and the artifacts it
 // published: the ONE place the level walk learns what a release
 // shipped, so the Build and Dependency legs cannot disagree about it.
@@ -1764,17 +1798,14 @@ type releaseSubject struct {
 // the release's claim, read, never reconstructed from whatever
 // provenance happens to exist.
 //
-// The third result is the absence to report when there is no release
-// to measure. It is returned rather than only logged because a
-// dependency judgment now says which surfaces it looked at and what
-// was missing on each, and "no release" is one of four different
-// facts here — never published, unreadable, assets unreadable, or
-// published with nothing naming its artifacts.
-//
-//nolint:gocritic // unnamedResult: tag, subjects, then the absence to report
+// An absence is returned rather than only logged because a dependency
+// judgment now says which surfaces it looked at and what was missing on
+// each, and "no release" is one of four different facts here — never
+// published, unreadable, assets unreadable, or published with nothing
+// naming its artifacts.
 func (la *levelArgs) releaseSubjects(
 	ctx context.Context, forge gh.Forge, out *latch,
-) (string, []releaseSubject, string) {
+) releaseRead {
 	tag := la.tag
 
 	if tag == "" {
@@ -1782,7 +1813,7 @@ func (la *levelArgs) releaseSubjects(
 		if err != nil {
 			out.logf("level: releases unreadable: %v", err)
 
-			return "", nil, fmt.Sprintf("this repository's releases could not be listed: %v", err)
+			return releaseRead{missing: fmt.Sprintf("this repository's releases could not be listed: %v", err)}
 		}
 
 		tag = newestRelease(tags)
@@ -1791,14 +1822,14 @@ func (la *levelArgs) releaseSubjects(
 	if tag == "" {
 		out.logf("level: this repository has published no release this tool can order")
 
-		return "", nil, "this repository has published no release this tool can order"
+		return releaseRead{missing: "this repository has published no release this tool can order"}
 	}
 
 	assets, err := forge.ReleaseAssets(ctx, la.owner, la.name, tag)
 	if err != nil {
 		out.logf("level: release %s: assets unreadable: %v", tag, err)
 
-		return "", nil, fmt.Sprintf("release %s was found and its assets could not be listed: %v", tag, err)
+		return releaseRead{missing: fmt.Sprintf("release %s was found and its assets could not be listed: %v", tag, err)}
 	}
 
 	files := la.findManifest(ctx, forge, tag, assets, out)
@@ -1815,12 +1846,12 @@ func (la *levelArgs) releaseSubjects(
 	if len(subjects) == 0 {
 		out.logf("level: release %s: no asset lists artifact digests, so its artifacts cannot be located", tag)
 
-		return "", nil, fmt.Sprintf(
+		return releaseRead{missing: fmt.Sprintf(
 			"release %s publishes no asset listing artifact digests, so its artifacts cannot be located", tag,
-		)
+		)}
 	}
 
-	return tag, subjects, ""
+	return releaseRead{tag: tag, subjects: subjects}
 }
 
 // registrySubjects reads what the release published somewhere other
@@ -1844,10 +1875,10 @@ func (la *levelArgs) releaseSubjects(
 func (la *levelArgs) registrySubjects(
 	ctx context.Context, forge gh.Forge, tag string, assets []string, out *latch,
 ) []releaseSubject {
-	doc, stoppedAfter := la.findEvidenceManifest(ctx, forge, tag, assets)
-	if stoppedAfter > 0 {
+	search := la.findEvidenceManifest(ctx, forge, tag, assets)
+	if search.stoppedAfter > 0 {
 		out.logf("level: release %s: stopped looking for an evidence manifest after %d of %d asset(s);"+
-			" registry subjects, if the release names any, are not counted", tag, stoppedAfter, len(assets))
+			" registry subjects, if the release names any, are not counted", tag, search.stoppedAfter, len(assets))
 
 		return nil
 	}
@@ -1855,8 +1886,8 @@ func (la *levelArgs) registrySubjects(
 	var listed []evidence.Asset
 
 	ok := false
-	if doc != nil {
-		listed, ok = doc.RegistrySubjects()
+	if search.manifest != nil {
+		listed, ok = search.manifest.RegistrySubjects()
 	}
 
 	if !ok {
@@ -1875,35 +1906,28 @@ func (la *levelArgs) registrySubjects(
 	return subjects
 }
 
+// manifestSearch is what looking through a release's assets for its
+// evidence manifest came to.
+type manifestSearch struct {
+	// manifest is the one found, nil when none was.
+	manifest *evidence.Manifest
+	// stoppedAfter is how many assets were probed when the bound
+	// stopped the search, zero when it finished.
+	stoppedAfter int
+}
+
 // findEvidenceManifest locates the release's evidence manifest BY
 // CONTENT: an asset that parses as one. Assets whose names suggest a
-// manifest are probed first — the hint decides ORDER, never
-// membership — and the probe is bounded so this search cannot
-// download a whole release of binaries. The second result is how many
-// assets were probed when the bound stopped the search, zero when it
-// finished.
-//
-//nolint:gocritic // unnamedResult: the manifest, then where the bound stopped the search
+// manifest are probed first, and the probe is bounded so this search
+// cannot download a whole release of binaries.
 func (la *levelArgs) findEvidenceManifest(
 	ctx context.Context, forge gh.Forge, tag string, assets []string,
-) (*evidence.Manifest, int) {
-	var hinted, rest []string
-
-	for _, a := range assets {
-		if strings.Contains(strings.ToLower(a), "manifest") {
-			hinted = append(hinted, a)
-
-			continue
-		}
-
-		rest = append(rest, a)
-	}
-
+) manifestSearch {
 	probes := 0
 
-	for _, a := range append(hinted, rest...) {
+	for _, a := range hintedFirst(assets, "manifest") {
 		if probes >= maxManifestProbes {
-			return nil, probes // the caller says what that means
+			return manifestSearch{stoppedAfter: probes} // the caller says what that means
 		}
 
 		probes++
@@ -1914,11 +1938,11 @@ func (la *levelArgs) findEvidenceManifest(
 		}
 
 		if doc, err := evidence.Parse(raw); err == nil {
-			return doc, 0
+			return manifestSearch{manifest: doc}
 		}
 	}
 
-	return nil, 0
+	return manifestSearch{}
 }
 
 // findManifest locates the release's digest manifest BY CONTENT: an

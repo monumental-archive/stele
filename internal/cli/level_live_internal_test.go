@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -217,6 +218,59 @@ func TestRecordSettlesReview(t *testing.T) {
 	}
 }
 
+// TestHintedFirst: a hint moves an asset ahead of the rest in whatever
+// case it is written, each half keeps the release's own order, and no
+// asset is dropped.
+func TestHintedFirst(t *testing.T) {
+	t.Parallel()
+
+	assets := []string{"widget", "Widget.SPDX.json", "checksums.txt", "widget.sbom.json"}
+
+	for _, tt := range []struct {
+		name  string
+		hints []string
+		want  []string
+	}{
+		{
+			name:  "either hint moves its asset ahead",
+			hints: []string{"spdx", "sbom"},
+			want:  []string{"Widget.SPDX.json", "widget.sbom.json", "widget", "checksums.txt"},
+		},
+		{name: "a hint nothing carries", hints: []string{"manifest"}, want: assets},
+	} {
+		if got := hintedFirst(assets, tt.hints...); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: hintedFirst = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestReleaseSubjectsUnreadable: a listing the forge refused is an
+// absence to report, naming which listing it was, and carries no
+// release and no subject.
+func TestReleaseSubjectsUnreadable(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		tag  string
+		want string
+	}{
+		{name: "the releases", want: "this repository's releases could not be listed: the forge is down"},
+		{
+			name: "the assets", tag: "v1.0.0",
+			want: "release v1.0.0 was found and its assets could not be listed: the forge is down",
+		},
+	} {
+		la := &levelArgs{owner: "acme", name: "widget", tag: tt.tag}
+		f := &levelForge{err: errors.New("the forge is down")}
+
+		got := la.releaseSubjects(t.Context(), f, &latch{w: &strings.Builder{}})
+		if got.missing != tt.want || got.tag != "" || got.subjects != nil {
+			t.Errorf("%s: releaseSubjects = %+v, want only the absence %q", tt.name, got, tt.want)
+		}
+	}
+}
+
 // TestInventoriesFoundByContent: an inventory named anything is found
 // by its bytes; the name hint orders the probe, never gates it; and
 // the probe bound is logged rather than read as absence.
@@ -230,7 +284,7 @@ func TestInventoriesFoundByContent(t *testing.T) {
 			files:  map[string][]byte{"deps.json": []byte(`{"spdxVersion":"SPDX-2.3","packages":[]}`)},
 		}
 
-		got, _, _ := la.inventories(t.Context(), f, "v1.0.0", f.assets, out)
+		got := la.inventories(t.Context(), f, "v1.0.0", f.assets, out).found
 		if _, ok := got["deps.json"]; !ok {
 			t.Errorf("inventories = %v, want deps.json found by content", got)
 		}
@@ -252,7 +306,7 @@ func TestInventoriesFoundByContent(t *testing.T) {
 
 		f := &levelForge{assets: assets, files: files}
 
-		if got, _, _ := la.inventories(t.Context(), f, "v1.0.0", assets, out); len(got) != 0 {
+		if got := la.inventories(t.Context(), f, "v1.0.0", assets, out).found; len(got) != 0 {
 			t.Errorf("inventories = %v, want none", got)
 		}
 
