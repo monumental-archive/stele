@@ -237,8 +237,8 @@ func (v *holdingTagVerifier) Verify(ctx context.Context, payload, sig []byte, fl
 	return v.scriptedTagVerifier.Verify(ctx, payload, sig, floor)
 }
 
-// TestAFetchDirectoryThatStaysIsSaid: a walk that could not judge says
-// why, then what it could not clean up, then that it could not judge.
+// TestAFetchDirectoryThatStaysIsSaid: what a walk could not clean up is
+// said beside its failure, which is written when the walk has returned.
 // The first run, whose directory goes, is what the second is held to.
 func TestAFetchDirectoryThatStaysIsSaid(t *testing.T) {
 	tmp := t.TempDir()
@@ -265,19 +265,14 @@ func TestAFetchDirectoryThatStaysIsSaid(t *testing.T) {
 		return stderr.String()
 	}
 
-	const verdict = "stele assert: the run could not see enough to judge\n"
-
-	cause, found := strings.CutSuffix(blind(), verdict)
-	if !found || cause == "" {
-		t.Fatalf("stderr = %q%q, want a cause and the verdict", cause, verdict)
-	}
+	failure := blind()
 
 	holding := &holdingTagVerifier{t: t, tmp: tmp}
 	e.provesTags(holding)
 
 	got := blind()
-	want := cause + "gitfetch: removing " + filepath.Dir(holding.held) + ": unlinkat " + holding.held +
-		"/file: permission denied\n" + verdict
+	want := "gitfetch: removing " + filepath.Dir(holding.held) + ": unlinkat " + holding.held +
+		"/file: permission denied\n" + failure
 
 	if got != want {
 		t.Fatalf("stderr = %q, want %q", got, want)

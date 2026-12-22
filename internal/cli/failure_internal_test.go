@@ -571,6 +571,48 @@ func TestAnUnreadableDecisionNamesTheTargetThatReadIt(t *testing.T) {
 	}
 }
 
+// TestARefusedAssertSaysWhyOnce: a run that could not judge says why and
+// that it could not, on stderr and in one piece, whether its report is
+// read by a person or a program. The report carries the cause too.
+func TestARefusedAssertSaysWhyOnce(t *testing.T) {
+	setImageFactsEnv(t, `{"rev": "abc"}`)
+
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{"as text", []string{"assert", "image-facts"}},
+		{"as a document", []string{"assert", "image-facts", "--json"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			e.pulls(scriptedOCI{indexErr: errors.New("registry torn")})
+
+			var (
+				stdout bytes.Buffer
+				stderr writes
+			)
+
+			code := runIn(t, e, tt.args, &stdout, &stderr)
+			want := writes{"assert: registry torn\nstele assert: the run could not see enough to judge\n"}
+
+			if code != exitBlind || !slices.Equal(stderr, want) || !strings.Contains(stdout.String(), "registry torn") {
+				t.Fatalf("exit = %d, stdout %q, stderr %q, want %d and %q",
+					code, stdout.String(), stderr, exitBlind, want)
+			}
+		})
+	}
+}
+
+// writes is a stream that keeps each write apart.
+type writes []string
+
+func (w *writes) Write(p []byte) (int, error) {
+	*w = append(*w, string(p))
+
+	return len(p), nil
+}
+
 // interruptingSource is a registry and a forge the run is interrupted
 // while reading.
 type interruptingSource struct {

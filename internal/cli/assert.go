@@ -101,7 +101,7 @@ func forgeToken() string {
 // behind.
 func closeSession(s *gitfetch.Session, stderr io.Writer) {
 	if err := s.Close(); err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err) //nolint:errcheck // the run's verdict is already written
+		_, _ = fmt.Fprintf(stderr, "%v\n", err) //nolint:errcheck // a warning: the run's own verdict stands
 	}
 }
 
@@ -334,18 +334,10 @@ func (r *assertRun) finish(ctx context.Context, rep *report.Report, err error, u
 	return r.e.emitReport(ctx, rep, r.jsonOut)
 }
 
-// refuse says why the run could not judge, and emits the report it
-// still owes. An interrupted run owes none, and the interrupt is why.
+// refuse ends a run that could not judge: it emits the report the run
+// still owes and returns why, beside the report's own verdict.
 func (r *assertRun) refuse(ctx context.Context, cause error, unread report.Population) error {
-	if err := interrupted(ctx); err != nil {
-		return err
-	}
-
-	if _, err := fmt.Fprintln(r.e.stderr, cause); err != nil {
-		return asOutput(err)
-	}
-
-	return r.e.emitReport(ctx, refusal(r.target, r.subject, cause.Error(), unread), r.jsonOut)
+	return errors.Join(cause, r.e.emitReport(ctx, refusal(r.target, r.subject, cause.Error(), unread), r.jsonOut))
 }
 
 // refuseToStart ends a walk that never learned its own population. A
