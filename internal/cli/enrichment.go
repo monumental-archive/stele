@@ -219,8 +219,8 @@ func (ea *enrichmentArgs) load() (*emit.EnrichmentInputs, *policy.Policy, error)
 	c := verify.Coords{Owner: owner, Repo: repo, Tag: ea.tag}
 
 	return &emit.EnrichmentInputs{
-		ResourceURI:      verify.Expand(*p.Build.ResourceURI, c),
-		SourceRepository: verify.Expand(*p.Build.SourceRepository, c),
+		ResourceURI:      p.Build.ResourceURI.For(c.Owner, c.Repo, c.Tag, c.Version()),
+		SourceRepository: p.Build.SourceRepository.For(c.Owner, c.Repo, c.Tag, c.Version()),
 		SourceRevision:   ea.source,
 		PolicyURI:        gh.New("").BlobURL(powner, prepo, ea.machinery, rel),
 		PolicySHA256:     chain.SHA256Hex(raw),

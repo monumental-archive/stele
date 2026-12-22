@@ -26,6 +26,7 @@ import (
 	"github.com/monumental-archive/stele/internal/dsse"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/vsa"
@@ -100,7 +101,7 @@ type evidenceWalk struct {
 	pol  *EvidencePolicy
 	tags *TagsPolicy
 	// signer is the provenance signer a rolling image is held to.
-	signer   *string
+	signer   *placeholder.Repository
 	org      string
 	subject  string
 	forge    gh.Forge

@@ -24,6 +24,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/placeholder/placeholdertest"
 	"github.com/monumental-archive/stele/internal/report"
 )
 
@@ -97,7 +98,8 @@ func (s storeWalk) run(t *testing.T, j *report.Journal) (*report.Report, error) 
 			verifier, signer = "", "{owner}/{repo}/.github/workflows/release.yml"
 		}
 
-		fd, err := assert.NewFullDepth(s.deep, s.forge, verifier, signer)
+		fd, err := assert.NewFullDepth(s.deep, s.forge,
+			placeholdertest.Repository(t, verifier), placeholdertest.Repository(t, signer))
 		if err != nil {
 			t.Fatal(err)
 		}

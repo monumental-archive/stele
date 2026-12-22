@@ -21,6 +21,8 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/placeholder"
+	"github.com/monumental-archive/stele/internal/placeholder/placeholdertest"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/vexjoin"
 )
@@ -812,7 +814,9 @@ func TestSelfSignedPinsTear(t *testing.T) {
 	walk := func(t *testing.T, f *fakeForge) *report.Report {
 		t.Helper()
 
-		full, err := assert.NewFullDepth(&fakeDeep{}, f, "", "acme/{repo}/.github/workflows/sign.yml")
+		full, err := assert.NewFullDepth(&fakeDeep{}, f,
+			placeholder.Repository{},
+			placeholdertest.Repository(t, "acme/{repo}/.github/workflows/sign.yml"))
 		if err != nil {
 			t.Fatal(err)
 		}

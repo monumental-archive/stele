@@ -122,20 +122,18 @@ func signerWorkflow(policyAt *policyFlag, repo string) (string, error) {
 }
 
 // expandSigner is the policy's signer workflow for one repository: a
-// role ({owner}/{repo}/...) names that repository's own workflow. One
-// expansion, shared by every leg that derives the signer's pin.
+// role ({owner}/{repo}/...) names that repository's own workflow, so it
+// needs one named; a literal needs none.
 func expandSigner(p *policy.Policy, repo string) (string, error) {
-	target := *p.Trust.Provenance.SignerWorkflow
-	if !strings.Contains(target, "{") {
-		return target, nil
-	}
+	signer := p.Trust.Provenance.SignerWorkflow
 
 	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
-		return "", fmt.Errorf("the policy's signer workflow %q is a role, so --repo owner/repo must say whose", target)
+	if signer.Templated() && (!ok || owner == "" || name == "" || strings.Contains(name, "/")) {
+		return "", fmt.Errorf("the policy's signer workflow %s is a role, so --repo owner/repo must say whose",
+			signer.Quote())
 	}
 
-	return strings.NewReplacer("{owner}", owner, "{repo}", name).Replace(target), nil
+	return signer.For(owner, name), nil
 }
 
 // tree reads the named workflows and says what they are, for the
