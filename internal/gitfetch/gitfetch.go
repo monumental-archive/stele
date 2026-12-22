@@ -409,11 +409,6 @@ func (f *Fetcher) network(ctx context.Context, env []string, remote string, args
 			return out, nil
 		}
 
-		// What an interrupted git printed is not why it stopped.
-		if ctx.Err() != nil {
-			return output{}, fmt.Errorf("gitfetch: %s: %w: %w", remote, ErrFetch, err)
-		}
-
 		lastErr = classify(out.stderr, err)
 		if !retryable(lastErr) {
 			return output{}, fmt.Errorf("gitfetch: %s: %w: %w", remote, ErrFetch, lastErr)
@@ -436,7 +431,14 @@ func retryable(err error) bool {
 // headers, so they print absent. A server error is the host failing.
 // Anything else is git's own last word, kept for the person reading; a
 // git that printed nothing is named by the command that failed.
+//
+// Only a git that ended by itself is read so: one that never started,
+// or that an interrupt ended, printed nothing that says why.
 func classify(stderr []byte, err error) error {
+	if _, exited := errors.AsType[*exec.ExitError](err); !exited {
+		return err
+	}
+
 	what := lastLine(stderr)
 
 	if m := httpStatusRE.FindSubmatch(stderr); m != nil {

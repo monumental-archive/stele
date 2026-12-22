@@ -959,3 +959,21 @@ func TestFetchShallowTagsFromATaglessRemote(t *testing.T) {
 		})
 	}
 }
+
+// TestWhatAnInterruptedGitPrintedIsNotWhyItStopped: a host's failure on
+// stderr is retried only when git itself ended on it.
+func TestWhatAnInterruptedGitPrintedIsNotWhyItStopped(t *testing.T) {
+	t.Parallel()
+
+	said := []byte("error: RPC failed; HTTP 503 curl 22\n")
+
+	if err := classify(said, fmt.Errorf("git fetch: %w", context.Canceled)); retryable(err) ||
+		!errors.Is(err, context.Canceled) {
+		t.Errorf("an interrupted git = %v, want the context's error and no retry", err)
+	}
+
+	failed := exec.CommandContext(t.Context(), "false").Run()
+	if err := classify(said, failed); !retryable(err) {
+		t.Errorf("a git its host failed = %v, want an error to retry", err)
+	}
+}
