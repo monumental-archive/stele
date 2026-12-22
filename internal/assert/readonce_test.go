@@ -191,7 +191,7 @@ func TestEvidenceReadsTheForgeOncePerRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, manifestContract(f, pol), &fakeAttestor{},
+	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, manifestContract(pol), &fakeAttestor{},
 		report.NewJournal(), nil, full, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence = %v", err)
@@ -206,6 +206,7 @@ func TestEvidenceReadsTheForgeOncePerRelease(t *testing.T) {
 		what  string
 		count int
 	}{
+		{"the asset listing", reads(f.listReads, "widget@v1.0.0")},
 		{"the artifact's attestations", reads(f.storeReads, subjectDigest)},
 		{"the SBOM's attestations", reads(f.storeReads, documentBytes)},
 		{"the class bundle", reads(f.assetReads, "widget@v1.0.0/"+imageBundle)},
@@ -218,6 +219,54 @@ func TestEvidenceReadsTheForgeOncePerRelease(t *testing.T) {
 		if read.count != 1 {
 			t.Errorf("%s: read %d times, want once", read.what, read.count)
 		}
+	}
+}
+
+// TestWorkflowContractReadsTheStubOnce: where the publish workflow is
+// the contract, the contract and the pins are read from one file at the
+// tag, and the forge gives it once.
+func TestWorkflowContractReadsTheStubOnce(t *testing.T) {
+	t.Parallel()
+
+	const stub = "widget:v1.0.0:.github/workflows/publish.yml"
+
+	f := deepForge()
+	noManifest(f)
+	f.files[stub] += "    with:\n      classes: oci-image\n"
+
+	pol, deep := loadTestPolicy(t), &fakeDeep{}
+
+	rep, _ := runDeepDemandSource(t, f, deep, pol, assert.WorkflowSource{Policy: pol.Evidence})
+	if rep.Verdict() != report.VerdictPass || len(deep.releasePins) != 1 {
+		t.Fatalf("verdict = %s, %d releases re-verified, want the one, findings: %+v",
+			rep.Verdict(), len(deep.releasePins), rep.Findings())
+	}
+
+	if got := reads(f.fileReads, stub); got != 1 {
+		t.Errorf("the publish workflow at the tag: read %d times, want once", got)
+	}
+}
+
+// TestMachineryWorkflowIsReadOncePerPin: a file at a commit cannot
+// change, so two releases whose stubs pin one machinery commit cost one
+// read of its workflow.
+func TestMachineryWorkflowIsReadOncePerPin(t *testing.T) {
+	t.Parallel()
+
+	f := deepForge()
+	f.tags["widget"] = []string{"v1.0.0", "v1.1.0"}
+	f.assets["widget@v1.1.0"] = f.assets["widget@v1.0.0"]
+	f.assetBytes["widget@v1.1.0"] = f.assetBytes["widget@v1.0.0"]
+	f.files["widget:v1.1.0:.github/workflows/publish.yml"] = f.files["widget:v1.0.0:.github/workflows/publish.yml"]
+
+	deep := &fakeDeep{}
+	if rep := runDeepWalk(t, f, deep); rep.Verdict() != report.VerdictPass || len(deep.releasePins) != 2 {
+		t.Fatalf("verdict = %s, %d releases re-verified, want both, findings: %+v",
+			rep.Verdict(), len(deep.releasePins), rep.Findings())
+	}
+
+	if got := reads(f.fileReads, "canon:"+machineryPin40+":.github/workflows/publish.yml"); got != 1 {
+		t.Errorf("the machinery workflow at its pin: read %d times, want once", got)
 	}
 }
 

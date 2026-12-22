@@ -155,7 +155,7 @@ func TestDepthImageOnlyRelease(t *testing.T) {
 
 		pol := enrichedDeepPolicy(t)
 
-		rep, said := runDeepSource(t, f, pol, assert.WorkflowSource{Forge: f, Policy: pol.Evidence})
+		rep, said := runDeepSource(t, f, pol, assert.WorkflowSource{Policy: pol.Evidence})
 		if rep.Verdict() != report.VerdictPass {
 			t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
 		}

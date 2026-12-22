@@ -412,7 +412,7 @@ func assertEvidence(args []string, stdout, stderr io.Writer) int {
 		forge = gh.Capture{Live: forge, Dir: captureDir}
 	}
 
-	src := contractSources(pol.Evidence, forge)
+	src := contractSources(pol.Evidence)
 
 	// One run, one root of trust: both halves that verify are handed
 	// the same document, resolved once. Re-resolving per half could
