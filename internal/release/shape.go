@@ -208,8 +208,9 @@ type ownedParams struct {
 }
 
 // owns names the parameters one kind (and, for a registry, one form)
-// reads, in the order refusals report them. A kind or form absent from this switch is one this
-// engine does not implement — reader refuses it first.
+// reads, in the order refusals report them. A kind or form absent from
+// this switch is one this engine does not implement — reader refuses it
+// first.
 func owns(k ShapeKind, f RegistryForm) ownedParams {
 	switch {
 	case k == ShapeFiles:
