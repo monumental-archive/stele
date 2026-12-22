@@ -11,6 +11,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -30,20 +31,20 @@ type unreadForge struct {
 	assetErrs map[string]error
 }
 
-func (f *unreadForge) Attestations(owner, repo, hex string) ([]jsonx.Raw, error) {
+func (f *unreadForge) Attestations(ctx context.Context, owner, repo, hex string) ([]jsonx.Raw, error) {
 	if err, ok := f.attErrs[hex]; ok {
 		return nil, err
 	}
 
-	return f.storeForgeStream.Attestations(owner, repo, hex)
+	return f.storeForgeStream.Attestations(ctx, owner, repo, hex)
 }
 
-func (f *unreadForge) Asset(owner, repo, tag, name string) ([]byte, error) {
+func (f *unreadForge) Asset(ctx context.Context, owner, repo, tag, name string) ([]byte, error) {
 	if err, ok := f.assetErrs[name]; ok {
 		return nil, err
 	}
 
-	return f.levelForge.Asset(owner, repo, tag, name)
+	return f.levelForge.Asset(ctx, owner, repo, tag, name)
 }
 
 // The release these rows read: two binaries pinned by a digest

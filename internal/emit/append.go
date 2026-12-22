@@ -11,6 +11,7 @@ package emit
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -127,10 +128,10 @@ func ReadLinks(dir string) ([]LinkFile, error) {
 // and push. It holds no signer and needs none.
 type LedgerGit interface {
 	verify.HistorySource
-	IsAncestor(rev, ref string) (bool, error)
-	Note(rev string) ([]byte, error)
-	AddNote(rev string, note []byte) error
-	PushNotes() error
+	IsAncestor(ctx context.Context, rev, ref string) (bool, error)
+	Note(ctx context.Context, rev string) ([]byte, error)
+	AddNote(ctx context.Context, rev string, note []byte) error
+	PushNotes(ctx context.Context) error
 }
 
 // AppendInputs names what the append half judges the links against.
@@ -152,7 +153,9 @@ type AppendInputs struct {
 // pushed by the same compare-and-swap Chain uses — and a rejection is
 // a refusal, never a rebuild, because the half that could re-sign is
 // another job.
-func Append(p *policy.Policy, in *AppendInputs, g LedgerGit, bv verify.BundleVerifier, log Logf) error {
+func Append(
+	ctx context.Context, p *policy.Policy, in *AppendInputs, g LedgerGit, bv verify.BundleVerifier, log Logf,
+) error {
 	if p.Source == nil {
 		return errors.New("emit: the policy declares no source section — the chain append needs one")
 	}
@@ -170,7 +173,7 @@ func Append(p *policy.Policy, in *AppendInputs, g LedgerGit, bv verify.BundleVer
 		return nil
 	}
 
-	pending, err := layLinks(in, g)
+	pending, err := layLinks(ctx, in, g)
 	if err != nil {
 		return err
 	}
@@ -180,12 +183,12 @@ func Append(p *policy.Policy, in *AppendInputs, g LedgerGit, bv verify.BundleVer
 	}
 
 	for _, l := range in.Links {
-		if serr := storeLink(l, g, log); serr != nil {
+		if serr := storeLink(ctx, l, g, log); serr != nil {
 			return serr
 		}
 	}
 
-	if err := g.PushNotes(); err != nil {
+	if err := g.PushNotes(ctx); err != nil {
 		return fmt.Errorf(
 			"emit: notes push rejected — the ledger moved under this run; re-run it from the signing job (the append"+
 				" half never re-signs): %w", err,
@@ -202,10 +205,10 @@ func Append(p *policy.Policy, in *AppendInputs, g LedgerGit, bv verify.BundleVer
 // under them starts at the newest link's revision, whether or not the
 // branch has moved past it since: that is the chain the append would
 // leave. No signature is checked here: that is the walk's.
-func layLinks(in *AppendInputs, g LedgerGit) (*chain.History, error) {
+func layLinks(ctx context.Context, in *AppendInputs, g LedgerGit) (*chain.History, error) {
 	newest := in.Links[len(in.Links)-1].Rev
 
-	pending, err := g.HistoryAt(newest)
+	pending, err := g.HistoryAt(ctx, newest)
 	if err != nil {
 		return nil, fmt.Errorf("emit: history of %s: %w", newest, err)
 	}
@@ -221,7 +224,7 @@ func layLinks(in *AppendInputs, g LedgerGit) (*chain.History, error) {
 			return nil, fmt.Errorf("emit: the link file for %s: %w", l.Rev, err)
 		}
 
-		onBranch, err := g.IsAncestor(l.Rev, in.Ref)
+		onBranch, err := g.IsAncestor(ctx, l.Rev, in.Ref)
 		if err != nil {
 			return nil, err
 		}
@@ -268,12 +271,12 @@ func verifyPending(
 
 // storeLink writes one verified link to the local ledger and requires
 // git to have stored its bytes unchanged.
-func storeLink(l LinkFile, g LedgerGit, log Logf) error {
-	if err := g.AddNote(l.Rev, l.Note); err != nil {
+func storeLink(ctx context.Context, l LinkFile, g LedgerGit, log Logf) error {
+	if err := g.AddNote(ctx, l.Rev, l.Note); err != nil {
 		return err
 	}
 
-	stored, err := g.Note(l.Rev)
+	stored, err := g.Note(ctx, l.Rev)
 	if err != nil {
 		return fmt.Errorf("emit: reading back the note for %s: %w", l.Rev, err)
 	}

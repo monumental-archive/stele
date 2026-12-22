@@ -6,6 +6,7 @@
 package emit_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -40,7 +41,7 @@ type fakeTrees struct {
 }
 
 //nolint:gocritic // unnamedResult: the Trees interface documents the results
-func (f fakeTrees) Read(tree, path string) ([]byte, bool, error) {
+func (f fakeTrees) Read(_ context.Context, tree, path string) ([]byte, bool, error) {
 	if f.fail[tree+":"+path] {
 		return nil, false, errors.New("HTTP 503")
 	}
@@ -120,7 +121,7 @@ func TestEnrichmentClaims(t *testing.T) {
 
 	var logs []string
 
-	pred, err := emit.Enrichment(orgEnrichment(), enrInputs(orgSources("14", "16")), orgTrees(),
+	pred, err := emit.Enrichment(t.Context(), orgEnrichment(), enrInputs(orgSources("14", "16")), orgTrees(),
 		func(format string, _ ...any) { logs = append(logs, format) })
 	if err != nil {
 		t.Fatalf("Enrichment = %v", err)
@@ -173,7 +174,9 @@ func TestEnrichmentClaims(t *testing.T) {
 func TestEnrichmentNoKeysClaimsNoRows(t *testing.T) {
 	t.Parallel()
 
-	pred, err := emit.Enrichment(orgEnrichment(), enrInputs(orgSources()), orgTrees(), func(string, ...any) {})
+	pred, err := emit.Enrichment(
+		t.Context(), orgEnrichment(), enrInputs(orgSources()), orgTrees(), func(string, ...any) {},
+	)
 	if err != nil {
 		t.Fatalf("Enrichment = %v", err)
 	}
@@ -322,7 +325,7 @@ func TestEnrichmentRefusals(t *testing.T) {
 				tt.edit(in)
 			}
 
-			pred, err := emit.Enrichment(pol, in, trees, func(string, ...any) {})
+			pred, err := emit.Enrichment(t.Context(), pol, in, trees, func(string, ...any) {})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Enrichment = %v, %v; want the refusal %q", pred, err, tt.want)
 			}
@@ -344,7 +347,7 @@ func TestEnrichmentRequiredClaimedNone(t *testing.T) {
 		}},
 	}
 
-	_, err := emit.Enrichment(pol, enrInputs(sources), orgTrees(), func(string, ...any) {})
+	_, err := emit.Enrichment(t.Context(), pol, enrInputs(sources), orgTrees(), func(string, ...any) {})
 	if err == nil || err.Error() != `emit: the policy requires enrichment name "pgrx-base" and the claim carries none` {
 		t.Fatalf("Enrichment = %v", err)
 	}

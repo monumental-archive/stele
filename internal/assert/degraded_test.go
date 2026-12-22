@@ -73,7 +73,7 @@ func mustName(t *testing.T, rep *report.Report, subject, assertion, detail strin
 func walkEvidence(t *testing.T, pol *assert.Policy, f *fakeForge, src assert.Sources) (*report.Report, error) {
 	t.Helper()
 
-	return assert.Evidence(pol, orgPop(t, f, nil), f, src,
+	return assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
 }
 
@@ -201,7 +201,7 @@ func TestEvidenceContractSourceTears(t *testing.T) {
 func blastRadius(t *testing.T, f *fakeForge, sc fakeScanner) (*report.Report, error) {
 	t.Helper()
 
-	return assert.BlastRadius(loadBlastPolicy(t), orgPop(t, f, nil), f, sc,
+	return assert.BlastRadius(t.Context(), loadBlastPolicy(t), orgPop(t, f, nil), f, sc,
 		decided(t, canaryScan, "serde", "1.0.0"), report.NewJournal(), func(string, ...any) {})
 }
 
@@ -279,7 +279,7 @@ func TestTagsForgeTears(t *testing.T) {
 			t.Parallel()
 
 			walk := func(tags *fakeTags) (*report.Report, error) {
-				return assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
+				return assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
 					tags, &fakeTagVerifier{}, report.NewJournal(), func(string, ...any) {})
 			}
 
@@ -316,7 +316,7 @@ func TestNoCanaryWhenUndeclared(t *testing.T) {
 	pol := loadBlastPolicy(t)
 	pol.BlastRadius.Canary = nil
 
-	rep, err := assert.BlastRadius(pol, orgPop(t, blastForge(), nil), blastForge(),
+	rep, err := assert.BlastRadius(t.Context(), pol, orgPop(t, blastForge(), nil), blastForge(),
 		fakeScanner{out: `{"results": []}`}, &vexjoin.Decisions{}, report.NewJournal(), func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("BlastRadius = %v", err)
@@ -336,7 +336,7 @@ func TestShortDigestKeepsShortInputWhole(t *testing.T) {
 	f := blastForge()
 	f.store = map[string][]string{} // no attestation over the SBOM digest
 
-	rep, err := assert.BlastRadius(loadBlastPolicy(t), orgPop(t, f, nil), f,
+	rep, err := assert.BlastRadius(t.Context(), loadBlastPolicy(t), orgPop(t, f, nil), f,
 		fakeScanner{out: scanResult(canaryScan, "serde", "1.0.0", "crates.io", false)},
 		&vexjoin.Decisions{}, report.NewJournal(), func(string, ...any) {})
 	if err != nil {
@@ -436,7 +436,7 @@ func TestSignerPinPatternWithoutACaptureGroup(t *testing.T) {
 	f := continuousForge()
 	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src,
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence = %v", err)
@@ -626,7 +626,7 @@ func TestSubjectDigestsSeenOnce(t *testing.T) {
 	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 	att := &fakeAttestor{}
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, att,
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, att,
 		report.NewJournal(), nil, nil,
 		func(string, ...any) {})
 	if err != nil {
@@ -650,7 +650,7 @@ func TestContractManifestThatIsNotOne(t *testing.T) {
 	pol := loadTestPolicy(t)
 	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	_, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+	_, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 		report.NewJournal(), nil, nil,
 		func(string, ...any) {})
 	if err == nil || !strings.Contains(err.Error(), "manifest of") {
@@ -796,7 +796,7 @@ func TestReleaseAssetsTearAfterTheContract(t *testing.T) {
 func TestScannerReportThatIsNotOne(t *testing.T) {
 	t.Parallel()
 
-	_, err := assert.BlastRadius(loadBlastPolicy(t), orgPop(t, blastForge(), nil), blastForge(),
+	_, err := assert.BlastRadius(t.Context(), loadBlastPolicy(t), orgPop(t, blastForge(), nil), blastForge(),
 		fakeScanner{out: "not json"}, &vexjoin.Decisions{}, report.NewJournal(), func(string, ...any) {})
 	if err == nil || !strings.Contains(err.Error(), "scanner report") {
 		t.Fatalf("BlastRadius = %v, want the report refusal", err)
@@ -819,7 +819,7 @@ func TestSelfSignedPinsTear(t *testing.T) {
 
 		pol := loadTestPolicy(t)
 
-		rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, manifestOnly(pol), &fakeAttestor{},
+		rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, manifestOnly(pol), &fakeAttestor{},
 			report.NewJournal(), nil, full,
 			func(string, ...any) {})
 		if err != nil {
@@ -872,7 +872,7 @@ func TestSignerPinPatternThatDoesNotCompile(t *testing.T) {
 	f := continuousForge()
 	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	_, err = assert.Evidence(pol, orgPop(t, f, nil), f, src,
+	_, err = assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err == nil || !strings.Contains(err.Error(), "signer pin pattern") {
 		t.Fatalf("Evidence = %v, want the pattern refusal", err)
@@ -895,7 +895,7 @@ func TestShortDigestSurvivesWhole(t *testing.T) {
 
 	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	if _, err := assert.Evidence(pol, orgPop(t, f, nil), f, src,
+	if _, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {}); err != nil {
 		t.Fatalf("Evidence = %v", err)
 	}
@@ -966,7 +966,7 @@ func TestEpochsAgainstAnUnreadableMachineryVersion(t *testing.T) {
 
 	src := assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}}
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src,
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence = %v", err)
@@ -1002,7 +1002,7 @@ func TestNoEpochMeansAlways(t *testing.T) {
 
 	src := assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}}
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src,
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence = %v", err)

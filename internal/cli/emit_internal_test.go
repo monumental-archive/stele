@@ -7,6 +7,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -33,31 +34,34 @@ type fakeEmitGit struct {
 
 // HistoryAt is the history as it stands: a run takes it before it
 // writes.
-func (g *fakeEmitGit) HistoryAt(string) (*chain.History, error) {
+func (g *fakeEmitGit) HistoryAt(context.Context, string) (*chain.History, error) {
 	return chaintest.Line(g.notes, emitRev)
 }
 
-func (g *fakeEmitGit) CommitterIdent() error { return nil }
+func (g *fakeEmitGit) CommitterIdent(context.Context) error { return nil }
 
-func (g *fakeEmitGit) DryRunPushNotes(string) error      { return nil }
-func (g *fakeEmitGit) Parents(string) ([]string, error)  { return nil, nil }
-func (g *fakeEmitGit) CommitTime(string) (string, error) { return "2026-08-01T00:00:00Z", nil }
-func (g *fakeEmitGit) IsAncestor(string, string) (bool, error) {
+func (g *fakeEmitGit) DryRunPushNotes(context.Context, string) error     { return nil }
+func (g *fakeEmitGit) Parents(context.Context, string) ([]string, error) { return nil, nil }
+func (g *fakeEmitGit) CommitTime(context.Context, string) (string, error) {
+	return "2026-08-01T00:00:00Z", nil
+}
+
+func (g *fakeEmitGit) IsAncestor(context.Context, string, string) (bool, error) {
 	return true, nil
 }
 
-func (g *fakeEmitGit) Note(rev string) ([]byte, error) {
+func (g *fakeEmitGit) Note(_ context.Context, rev string) ([]byte, error) {
 	return g.notes[rev], nil
 }
 
-func (g *fakeEmitGit) AddNote(rev string, note []byte) error {
+func (g *fakeEmitGit) AddNote(_ context.Context, rev string, note []byte) error {
 	g.notes[rev] = append(bytes.TrimRight(note, "\n"), '\n')
 
 	return nil
 }
 
-func (g *fakeEmitGit) FetchNotes() error { return nil }
-func (g *fakeEmitGit) PushNotes() error  { return nil }
+func (g *fakeEmitGit) FetchNotes(context.Context) error { return nil }
+func (g *fakeEmitGit) PushNotes(context.Context) error  { return nil }
 
 // fakeEmitSigner mirrors the emit package's test signer: a bundle the
 // scripted verifier accepts unconditionally.
@@ -380,7 +384,8 @@ func TestEmitGitWrapper(t *testing.T) {
 	run := func(args ...string) {
 		t.Helper()
 
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) //nolint:gosec,noctx // test-owned args
+		//nolint:gosec // test-owned args
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
 		cmd.Env = gitrepo.Env(
 			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@e",
 		)
@@ -395,7 +400,7 @@ func TestEmitGitWrapper(t *testing.T) {
 	run("notes", "add", "-m", "n", "HEAD")
 
 	remote := t.TempDir()
-	run2 := exec.Command("git", "-C", remote, "init", "-q", "--bare") //nolint:gosec,noctx // test-owned args
+	run2 := exec.CommandContext(t.Context(), "git", "-C", remote, "init", "-q", "--bare") //nolint:gosec // test-owned args
 	run2.Env = gitrepo.Env()
 	if out, err := run2.CombinedOutput(); err != nil {
 		t.Fatalf("git init --bare: %v: %s", err, out)
@@ -408,11 +413,11 @@ func TestEmitGitWrapper(t *testing.T) {
 		t.Fatalf("openEmitGit = %v", err)
 	}
 
-	if err := g.PushNotes(); err != nil {
+	if err := g.PushNotes(t.Context()); err != nil {
 		t.Errorf("PushNotes = %v", err)
 	}
 
-	if err := g.FetchNotes(); err != nil {
+	if err := g.FetchNotes(t.Context()); err != nil {
 		t.Errorf("FetchNotes = %v", err)
 	}
 
@@ -495,13 +500,13 @@ func TestEmitGitPreflightAdapters(t *testing.T) {
 		t.Fatalf("openEmitGit = %v", err)
 	}
 
-	if err := g.CommitterIdent(); err == nil {
+	if err := g.CommitterIdent(t.Context()); err == nil {
 		// A hermetic repo may lack identity; either answer exercises
 		// the adapter — the assertion is on the push proof below.
 		t.Log("committer identity present")
 	}
 
-	if err := g.DryRunPushNotes("0000000000000000000000000000000000000000"); err == nil {
+	if err := g.DryRunPushNotes(t.Context(), "0000000000000000000000000000000000000000"); err == nil {
 		t.Fatal("a repository with no notes ref proved a push")
 	}
 }
@@ -658,7 +663,7 @@ func gitAt(t *testing.T, dir string) func(...string) string {
 	return func(args ...string) string {
 		t.Helper()
 
-		cmd := exec.Command("git", //nolint:gosec,noctx // fixed executable, test-owned args
+		cmd := exec.CommandContext(t.Context(), "git", //nolint:gosec // fixed executable, test-owned args
 			append([]string{"-C", dir}, args...)...)
 		cmd.Env = gitrepo.Env(
 			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",

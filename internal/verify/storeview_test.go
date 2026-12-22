@@ -4,6 +4,7 @@
 package verify_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -18,10 +19,10 @@ type countingStore struct {
 	reads map[string]int
 }
 
-func (s countingStore) Bundles(slug, sha256Hex string) ([]verify.StoredBundle, error) {
+func (s countingStore) Bundles(ctx context.Context, slug, sha256Hex string) ([]verify.StoredBundle, error) {
 	s.reads[slug+"@"+sha256Hex]++
 
-	return s.fakeStore.Bundles(slug, sha256Hex)
+	return s.fakeStore.Bundles(ctx, slug, sha256Hex)
 }
 
 // TestReleaseReadsEachStoreOnce: the provenance pass and the decision
@@ -36,7 +37,7 @@ func TestReleaseReadsEachStoreOnce(t *testing.T) {
 	store := countingStore{w.store, map[string]int{}}
 
 	if _, err := verify.Release(
-		loadPolicy(t), coords, w.subjects, w.plan(), pins, verify.NewStoreView(store), fakeBV{}, discardLog,
+		t.Context(), loadPolicy(t), coords, w.subjects, w.plan(), pins, verify.NewStoreView(store), fakeBV{}, discardLog,
 	); err != nil {
 		t.Fatalf("Release = %v", err)
 	}
@@ -51,7 +52,7 @@ func TestReleaseReadsEachStoreOnce(t *testing.T) {
 // refusingStore refuses every digest, saying which ask this was.
 type refusingStore struct{ asked int }
 
-func (s *refusingStore) Bundles(string, string) ([]verify.StoredBundle, error) {
+func (s *refusingStore) Bundles(context.Context, string, string) ([]verify.StoredBundle, error) {
 	s.asked++
 
 	return nil, fmt.Errorf("refusal %d", s.asked)
@@ -68,8 +69,8 @@ func TestStoreView(t *testing.T) {
 		store := &refusingStore{}
 		view := verify.NewStoreView(store)
 
-		_, first := view.Bundles("acme/widget", "d1")
-		_, second := view.Bundles("acme/widget", "d1")
+		_, first := view.Bundles(t.Context(), "acme/widget", "d1")
+		_, second := view.Bundles(t.Context(), "acme/widget", "d1")
 
 		if first == nil || !errors.Is(second, first) {
 			t.Errorf("the second ask = %v, want the first refusal %v", second, first)
@@ -88,7 +89,7 @@ func TestStoreView(t *testing.T) {
 		view := verify.NewStoreView(store)
 
 		for ask := range 2 {
-			got, err := view.Bundles("acme/widget", "d1")
+			got, err := view.Bundles(t.Context(), "acme/widget", "d1")
 			if err != nil || len(got) != 1 || got[0].URI != "u" || string(got[0].Bundle) != "b" {
 				t.Errorf("ask %d = %v, %v, want the stored bundle", ask, got, err)
 			}
@@ -107,7 +108,7 @@ func TestStoreView(t *testing.T) {
 
 		for i, q := range [][2]string{{"acme/widget", "d1"}, {"acme/widget", "d2"}, {"acme/gadget", "d1"}} {
 			want := fmt.Sprintf("refusal %d", i+1)
-			if _, err := view.Bundles(q[0], q[1]); err == nil || err.Error() != want {
+			if _, err := view.Bundles(t.Context(), q[0], q[1]); err == nil || err.Error() != want {
 				t.Errorf("%v = %v, want %q", q, err, want)
 			}
 		}

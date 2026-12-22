@@ -3,6 +3,7 @@ package vexsubjects_test
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -115,7 +116,7 @@ type fakeStore struct {
 	controlled int
 }
 
-func (s *fakeStore) Attestations(owner, repo, digest string) ([]jsonx.Raw, error) {
+func (s *fakeStore) Attestations(_ context.Context, owner, repo, digest string) ([]jsonx.Raw, error) {
 	s.probed = append(s.probed, owner+"/"+repo+"@"+digest)
 
 	if err := s.errs[digest]; err != nil {
@@ -126,7 +127,7 @@ func (s *fakeStore) Attestations(owner, repo, digest string) ([]jsonx.Raw, error
 }
 
 //nolint:gocritic // unnamedResult: the forge's own DefaultBranch shape
-func (s *fakeStore) DefaultBranch(string, string) (string, bool, error) {
+func (s *fakeStore) DefaultBranch(context.Context, string, string) (string, bool, error) {
 	s.controlled++
 
 	if s.control != nil {
@@ -173,7 +174,7 @@ func golden(t *testing.T, name string) string {
 func TestPlanCellMatchesTheShell(t *testing.T) {
 	t.Parallel()
 
-	plan, err := planner(t, nil, recordedDocument(t)).Plan([]vexsubjects.DecisionFile{decisionFile(t)})
+	plan, err := planner(t, nil, recordedDocument(t)).Plan(t.Context(), []vexsubjects.DecisionFile{decisionFile(t)})
 	if err != nil {
 		t.Fatalf("Plan = %v", err)
 	}
@@ -214,7 +215,7 @@ func TestPlanSlugAndLog(t *testing.T) {
 	f := decisionFile(t)
 	f.Path = "security/vex/odd name+v2.openvex.json"
 
-	plan, err := pl.Plan([]vexsubjects.DecisionFile{f})
+	plan, err := pl.Plan(t.Context(), []vexsubjects.DecisionFile{f})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +313,7 @@ func TestPlanAgainstTheStore(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			plan, err := planner(t, tt.store, doc).Plan([]vexsubjects.DecisionFile{decisionFile(t)})
+			plan, err := planner(t, tt.store, doc).Plan(t.Context(), []vexsubjects.DecisionFile{decisionFile(t)})
 			if err != nil {
 				t.Fatalf("Plan = %v", err)
 			}
@@ -363,7 +364,7 @@ func TestPlanControlRead(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := planner(t, tt.store, recordedDocument(t)).Plan([]vexsubjects.DecisionFile{decisionFile(t)})
+			_, err := planner(t, tt.store, recordedDocument(t)).Plan(t.Context(), []vexsubjects.DecisionFile{decisionFile(t)})
 			if !errors.Is(err, vexsubjects.ErrStoreUnreadable) || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Plan = %v, want the unreadable-store refusal naming %q", err, tt.want)
 			}
@@ -380,7 +381,7 @@ func TestPlanControlRead(t *testing.T) {
 		pl := planner(t, &fakeStore{}, recordedDocument(t))
 		pl.Store = nil
 
-		if _, err := pl.Plan(nil); err == nil || !strings.Contains(err.Error(), "none was named") {
+		if _, err := pl.Plan(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "none was named") {
 			t.Fatalf("Plan = %v, want the unnamed-store refusal", err)
 		}
 	})
@@ -393,7 +394,7 @@ func TestPlanControlRead(t *testing.T) {
 		g := f
 		g.Path = "security/vex/other.openvex.json"
 
-		if _, err := planner(t, store, recordedDocument(t)).Plan([]vexsubjects.DecisionFile{f, g}); err != nil {
+		if _, err := planner(t, store, recordedDocument(t)).Plan(t.Context(), []vexsubjects.DecisionFile{f, g}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -491,7 +492,7 @@ func TestPlanRefusals(t *testing.T) {
 			other := good
 			other.Path = "security/vex/after.openvex.json"
 
-			plan, err := pl.Plan([]vexsubjects.DecisionFile{tt.file, other})
+			plan, err := pl.Plan(t.Context(), []vexsubjects.DecisionFile{tt.file, other})
 			if err != nil {
 				t.Fatalf("Plan = %v", err)
 			}
@@ -580,7 +581,7 @@ func TestPlanStoreComparison(t *testing.T) {
 			// The comparison is under test, not the join: a document
 			// with nothing joinable still reaches the probe through a
 			// scripted derivation.
-			plan, err := pl.Plan([]vexsubjects.DecisionFile{f})
+			plan, err := pl.Plan(t.Context(), []vexsubjects.DecisionFile{f})
 			if err != nil {
 				t.Fatal(err)
 			}

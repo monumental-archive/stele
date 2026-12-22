@@ -110,7 +110,7 @@ func TestOnBranch(t *testing.T) {
 				branch = "refs/heads/main"
 			}
 
-			on, err := session(t, tc.want).OnBranch("acme", repo, tc.commit, branch)
+			on, err := session(t, tc.want).OnBranch(t.Context(), "acme", repo, tc.commit, branch)
 
 			switch {
 			case tc.err == "" && err != nil:

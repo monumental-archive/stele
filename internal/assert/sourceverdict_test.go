@@ -226,7 +226,7 @@ func TestEvidenceSourceVerdictBlind(t *testing.T) {
 
 			src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-			_, err = assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+			_, err = assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 				report.NewJournal(), nil, full, func(string, ...any) {})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Evidence = %v, want %q", err, tt.want)

@@ -7,9 +7,9 @@
 package assert
 
 import (
+	"context"
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -49,7 +49,7 @@ type ReleaseView struct {
 	// halves of the engine.
 	store *verify.StoreView
 
-	assets  func() ([]string, error)
+	assets  answers[verify.Coords, []string]
 	content answers[string, []byte]
 	files   answers[string, fileRead]
 	pins    answers[*PinRoots, verify.Pins]
@@ -63,7 +63,7 @@ func NewReleaseView(forge gh.Forge, commits *CommitFiles, owner, repo, tag strin
 		forge:   forge,
 		commits: commits,
 		store:   verify.NewStoreView(forgeStore{forge: forge}),
-		assets:  sync.OnceValues(func() ([]string, error) { return forge.ReleaseAssets(owner, repo, tag) }),
+		assets:  answers[verify.Coords, []string]{},
 		content: answers[string, []byte]{},
 		files:   answers[string, fileRead]{},
 		pins:    answers[*PinRoots, verify.Pins]{},
@@ -71,12 +71,18 @@ func NewReleaseView(forge gh.Forge, commits *CommitFiles, owner, repo, tag strin
 }
 
 // Assets lists the names of the release's assets.
-func (r *ReleaseView) Assets() ([]string, error) { return r.assets() }
+func (r *ReleaseView) Assets(ctx context.Context) ([]string, error) {
+	a := r.assets.ask(r.at, func() ([]string, error) {
+		return r.forge.ReleaseAssets(ctx, r.at.Owner, r.at.Repo, r.at.Tag)
+	})
+
+	return a.value, a.err
+}
 
 // Asset is one release asset's bytes.
-func (r *ReleaseView) Asset(name string) ([]byte, error) {
+func (r *ReleaseView) Asset(ctx context.Context, name string) ([]byte, error) {
 	a := r.content.ask(name, func() ([]byte, error) {
-		return r.forge.Asset(r.at.Owner, r.at.Repo, r.at.Tag, name)
+		return r.forge.Asset(ctx, r.at.Owner, r.at.Repo, r.at.Tag, name)
 	})
 
 	return a.value, a.err
@@ -86,9 +92,9 @@ func (r *ReleaseView) Asset(name string) ([]byte, error) {
 // found=false is the forge's 404 — an answer.
 //
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (r *ReleaseView) FileAtTag(path string) ([]byte, bool, error) {
+func (r *ReleaseView) FileAtTag(ctx context.Context, path string) ([]byte, bool, error) {
 	a := r.files.ask(path, func() (fileRead, error) {
-		return asRead(r.forge.FileAt(r.at.Owner, r.at.Repo, path, r.at.Tag))
+		return asRead(r.forge.FileAt(ctx, r.at.Owner, r.at.Repo, path, r.at.Tag))
 	})
 
 	return a.value.content, a.value.found, a.err
@@ -98,8 +104,8 @@ func (r *ReleaseView) FileAtTag(path string) ([]byte, bool, error) {
 // the run's view of them.
 //
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (r *ReleaseView) FileAtCommit(owner, repo, path, sha string) ([]byte, bool, error) {
-	return r.commits.FileAt(owner, repo, path, sha)
+func (r *ReleaseView) FileAtCommit(ctx context.Context, owner, repo, path, sha string) ([]byte, bool, error) {
+	return r.commits.FileAt(ctx, owner, repo, path, sha)
 }
 
 // String names the release in full.
@@ -107,8 +113,8 @@ func (r *ReleaseView) String() string { return r.at.Slug() + "@" + r.at.Tag }
 
 // signingPins are the pins the roots resolve this release to, for the
 // release check and the source verdict.
-func (r *ReleaseView) signingPins(roots *PinRoots) (verify.Pins, error) {
-	a := r.pins.ask(roots, func() (verify.Pins, error) { return roots.Resolve(r) })
+func (r *ReleaseView) signingPins(ctx context.Context, roots *PinRoots) (verify.Pins, error) {
+	a := r.pins.ask(roots, func() (verify.Pins, error) { return roots.Resolve(ctx, r) })
 
 	return a.value, a.err
 }
@@ -119,7 +125,7 @@ func (r *ReleaseView) subject() string { return r.at.Repo + "@" + r.at.Tag }
 // FileReader is the one forge read the commit-file view makes: a file
 // at a ref. found=false is the forge's 404 — an answer.
 type FileReader interface {
-	FileAt(owner, repo, path, ref string) (content []byte, found bool, err error)
+	FileAt(ctx context.Context, owner, repo, path, ref string) (content []byte, found bool, err error)
 }
 
 // asRead is a file read's answer as one value.
@@ -148,13 +154,13 @@ func NewCommitFiles(forge FileReader) *CommitFiles {
 // would outlive its truth.
 //
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (c *CommitFiles) FileAt(owner, repo, path, sha string) ([]byte, bool, error) {
+func (c *CommitFiles) FileAt(ctx context.Context, owner, repo, path, sha string) ([]byte, bool, error) {
 	if !commitRE.MatchString(sha) {
 		return nil, false, fmt.Errorf("%s/%s/%s at %q: the ref is not a full commit id", owner, repo, path, sha)
 	}
 
 	a := c.files.ask(commitFile{owner: owner, repo: repo, path: path, sha: sha}, func() (fileRead, error) {
-		return asRead(c.forge.FileAt(owner, repo, path, sha))
+		return asRead(c.forge.FileAt(ctx, owner, repo, path, sha))
 	})
 
 	return a.value.content, a.value.found, a.err
@@ -170,11 +176,11 @@ type classBundle struct {
 
 // classBundles reads each named bundle asset and answers in the order
 // named. Two classes may name one asset; each naming is answered.
-func (r *ReleaseView) classBundles(names []string) []classBundle {
+func (r *ReleaseView) classBundles(ctx context.Context, names []string) []classBundle {
 	out := make([]classBundle, 0, len(names))
 
 	for _, name := range names {
-		raw, err := r.Asset(name)
+		raw, err := r.Asset(ctx, name)
 		out = append(out, classBundle{name: name, raw: raw, err: err})
 	}
 
@@ -188,13 +194,13 @@ type forgeStore struct {
 	forge gh.Forge
 }
 
-func (s forgeStore) Bundles(slug, sha256Hex string) ([]verify.StoredBundle, error) {
+func (s forgeStore) Bundles(ctx context.Context, slug, sha256Hex string) ([]verify.StoredBundle, error) {
 	owner, repo, ok := strings.Cut(slug, "/")
 	if !ok {
 		return nil, fmt.Errorf("store slug %q is not owner/repo", slug)
 	}
 
-	raws, err := s.forge.Attestations(owner, repo, sha256Hex)
+	raws, err := s.forge.Attestations(ctx, owner, repo, sha256Hex)
 	if err != nil {
 		return nil, err
 	}

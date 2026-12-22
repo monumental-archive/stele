@@ -11,6 +11,7 @@
 package gh
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 
@@ -26,7 +27,7 @@ type ApprovalsReader interface {
 	// the change that produced rev. found is false when the forge
 	// holds no change record for the revision at all — which is an
 	// absence of sight, never a count of zero.
-	Approvals(owner, repo, rev string) (parties int, found bool, err error)
+	Approvals(ctx context.Context, owner, repo, rev string) (parties int, found bool, err error)
 }
 
 // associatedPull is the part of a pull-request listing this read
@@ -55,10 +56,10 @@ type pullReview struct {
 // one person, which is an answer, not an absence.
 //
 //nolint:gocritic // unnamedResult: parties, found, error — the ApprovalsReader contract
-func (c *Client) Approvals(owner, repo, rev string) (int, bool, error) {
+func (c *Client) Approvals(ctx context.Context, owner, repo, rev string) (int, bool, error) {
 	base := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
 
-	body, _, ok, err := c.get(base+"/commits/"+url.PathEscape(rev)+"/pulls", ghJSON)
+	body, _, ok, err := c.get(ctx, base+"/commits/"+url.PathEscape(rev)+"/pulls", ghJSON)
 	if err != nil {
 		return 0, false, err
 	}
@@ -88,7 +89,7 @@ func (c *Client) Approvals(owner, repo, rev string) (int, bool, error) {
 		author = *producing.User.Login
 	}
 
-	return c.countParties(base, *producing.Number, author)
+	return c.countParties(ctx, base, *producing.Number, author)
 }
 
 // findProducingPull selects the pull whose merge produced rev.
@@ -108,8 +109,8 @@ func findProducingPull(pulls []associatedPull, rev string) *associatedPull {
 // not the author.
 //
 //nolint:gocritic // unnamedResult: parties, found, error — the ApprovalsReader contract
-func (c *Client) countParties(base string, number int, author string) (int, bool, error) {
-	pages, err := c.paged(fmt.Sprintf("%s/pulls/%d/reviews", base, number))
+func (c *Client) countParties(ctx context.Context, base string, number int, author string) (int, bool, error) {
+	pages, err := c.paged(ctx, fmt.Sprintf("%s/pulls/%d/reviews", base, number))
 	if err != nil {
 		return 0, false, err
 	}

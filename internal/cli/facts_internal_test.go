@@ -8,6 +8,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -28,13 +29,13 @@ type factsStub struct {
 	asked   []string
 }
 
-func (s *factsStub) Tip(ref string) (string, error) {
+func (s *factsStub) Tip(_ context.Context, ref string) (string, error) {
 	s.asked = append(s.asked, "tip:"+ref)
 
 	return s.tip, s.tipErr
 }
 
-func (s *factsStub) CommitTime(rev string) (string, error) {
+func (s *factsStub) CommitTime(_ context.Context, rev string) (string, error) {
 	s.asked = append(s.asked, "time:"+rev)
 
 	return s.stamp, s.timeErr

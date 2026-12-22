@@ -1,6 +1,7 @@
 package verify_test
 
 import (
+	"context"
 	"maps"
 	"slices"
 	"strings"
@@ -33,7 +34,7 @@ type branches struct {
 	taken   map[string]int
 }
 
-func (b branches) HistoryAt(ref string) (*chain.History, error) {
+func (b branches) HistoryAt(_ context.Context, ref string) (*chain.History, error) {
 	b.taken[ref]++
 
 	if !slices.Contains(b.refs, ref) {
@@ -110,7 +111,7 @@ func TestProtectedChainsLink(t *testing.T) {
 				verify.Repository{Owner: "acme", Name: "widget"}, src, fakeBV{}, discardLog)
 
 			for i, commit := range tt.lookups {
-				link, err := chains.Link(commit)
+				link, err := chains.Link(t.Context(), commit)
 
 				switch {
 				case tt.want[i] != "":
@@ -140,7 +141,7 @@ func TestProtectedChainsWithoutASourceSection(t *testing.T) {
 	p.Source = nil
 
 	_, err := verify.NewProtectedChains(p, verify.Repository{Owner: "acme", Name: "widget"},
-		branches{}, fakeBV{}, discardLog).Link(revC1)
+		branches{}, fakeBV{}, discardLog).Link(t.Context(), revC1)
 	if err == nil || !strings.Contains(err.Error(), "the policy declares no source section") {
 		t.Fatalf("Link = %v, want the section refusal", err)
 	}

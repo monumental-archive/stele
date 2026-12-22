@@ -19,6 +19,7 @@ package gitfetch
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -31,6 +32,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/proc"
 )
 
 // MinVersion is the oldest git stele reads git objects with: the
@@ -91,8 +93,8 @@ type Want struct {
 type Fetcher struct {
 	// Git is the git executable; "" means "git".
 	Git string
-	// Sleep is the retry clock; nil means time.Sleep.
-	Sleep func(time.Duration)
+	// Sleep is the retry clock; nil means gh.Sleep.
+	Sleep func(context.Context, time.Duration) error
 }
 
 // Fetched is one fetched repository, open for reading until Close.
@@ -115,10 +117,13 @@ func (f *Fetched) Close() error {
 }
 
 // Check refuses a machine whose git cannot do this job, by name.
-func (f *Fetcher) Check() error {
-	//nolint:gosec,noctx // the configured git executable, a fixed argument; no cancellation surface
-	out, err := exec.Command(f.git(), "version").Output()
-	if err != nil {
+func (f *Fetcher) Check(ctx context.Context) error {
+	var out bytes.Buffer
+
+	cmd := exec.CommandContext(ctx, f.git(), "version") //nolint:gosec // the configured git executable, a fixed argument
+	cmd.Stdout = &out
+
+	if err := proc.Run(ctx, cmd); err != nil {
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("gitfetch: git is not installed — %w", ErrGit)
 		}
@@ -126,10 +131,10 @@ func (f *Fetcher) Check() error {
 		return fmt.Errorf("gitfetch: running %s version: %w — %w", f.git(), err, ErrGit)
 	}
 
-	have, ok := parseVersion(string(out))
+	have, ok := parseVersion(out.String())
 	if !ok {
 		return fmt.Errorf("gitfetch: `git version` answered %q, which names no version — %w",
-			strings.TrimSpace(string(out)), ErrGit)
+			strings.TrimSpace(out.String()), ErrGit)
 	}
 
 	if older(have, minVersion()) {
@@ -189,12 +194,12 @@ func older(a, b [3]int) bool {
 // repository and opens it. The caller closes it when the walk ends.
 //
 // token is "" for a public repository: nothing is sent at all.
-func (f *Fetcher) Fetch(remote, token string, want Want) (*Fetched, error) {
+func (f *Fetcher) Fetch(ctx context.Context, remote, token string, want Want) (*Fetched, error) {
 	if err := validate(want); err != nil {
 		return nil, err
 	}
 
-	if err := f.Check(); err != nil {
+	if err := f.Check(ctx); err != nil {
 		return nil, err
 	}
 
@@ -203,7 +208,7 @@ func (f *Fetcher) Fetch(remote, token string, want Want) (*Fetched, error) {
 		return nil, fmt.Errorf("gitfetch: %w", err)
 	}
 
-	fetched, err := f.fill(dir, remote, token, want)
+	fetched, err := f.fill(ctx, dir, remote, token, want)
 	if err != nil {
 		_ = os.RemoveAll(dir) //nolint:errcheck // the fetch failed; its refusal is the one to report
 
@@ -221,14 +226,12 @@ func (f *Fetcher) git() string {
 	return f.Git
 }
 
-func (f *Fetcher) sleep(d time.Duration) {
+func (f *Fetcher) sleep(ctx context.Context, d time.Duration) error {
 	if f.Sleep != nil {
-		f.Sleep(d)
-
-		return
+		return f.Sleep(ctx, d)
 	}
 
-	time.Sleep(d)
+	return gh.Sleep(ctx, d)
 }
 
 // validate refuses a want that is not refs: every value here reaches
@@ -252,11 +255,11 @@ func validate(want Want) error {
 	return nil
 }
 
-func (f *Fetcher) fill(dir, remote, token string, want Want) (*Fetched, error) {
+func (f *Fetcher) fill(ctx context.Context, dir, remote, token string, want Want) (*Fetched, error) {
 	// The remote is a promisor: a filtered fetch needs it named in
 	// config, and git records the filter beside it. The URL carries no
 	// credential, so the config holds none.
-	if err := f.run("init", "-q", "--bare", dir); err != nil {
+	if err := f.run(ctx, "init", "-q", "--bare", dir); err != nil {
 		return nil, fmt.Errorf("gitfetch: preparing %s: %w", dir, err)
 	}
 
@@ -265,14 +268,14 @@ func (f *Fetcher) fill(dir, remote, token string, want Want) (*Fetched, error) {
 		{"remote.origin.promisor", "true"},
 		{"extensions.partialClone", "origin"},
 	} {
-		if err := f.run("-C", dir, "config", kv[0], kv[1]); err != nil {
+		if err := f.run(ctx, "-C", dir, "config", kv[0], kv[1]); err != nil {
 			return nil, fmt.Errorf("gitfetch: preparing %s: %w", dir, err)
 		}
 	}
 
 	env := gitrepo.AuthEnv(remote, token)
 
-	present, err := f.present(dir, remote, env, want)
+	present, err := f.present(ctx, dir, remote, env, want)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +288,7 @@ func (f *Fetcher) fill(dir, remote, token string, want Want) (*Fetched, error) {
 			args = append(args, "--depth=1")
 		}
 
-		out, ferr := f.network(env, remote, append(append(args, "origin"), specs...)...)
+		out, ferr := f.network(ctx, env, remote, append(append(args, "origin"), specs...)...)
 		if ferr != nil {
 			return nil, ferr
 		}
@@ -295,7 +298,7 @@ func (f *Fetcher) fill(dir, remote, token string, want Want) (*Fetched, error) {
 
 	if want.NotesRef != "" && present[want.NotesRef] {
 		spec := "+" + want.NotesRef + ":" + want.NotesRef
-		out, ferr := f.network(env, remote, "-C", dir, "fetch", "-q", "--no-tags", "--no-filter", "origin", spec)
+		out, ferr := f.network(ctx, env, remote, "-C", dir, "fetch", "-q", "--no-tags", "--no-filter", "origin", spec)
 		if ferr != nil {
 			return nil, ferr
 		}
@@ -304,9 +307,9 @@ func (f *Fetcher) fill(dir, remote, token string, want Want) (*Fetched, error) {
 	}
 
 	if want.NotesRef == "" {
-		fetched.Repo, err = gitrepo.OpenObjects(dir)
+		fetched.Repo, err = gitrepo.OpenObjects(ctx, dir)
 	} else {
-		fetched.Repo, err = gitrepo.Open(dir, want.NotesRef)
+		fetched.Repo, err = gitrepo.Open(ctx, dir, want.NotesRef)
 	}
 
 	if err != nil {
@@ -322,7 +325,7 @@ func (f *Fetcher) fill(dir, remote, token string, want Want) (*Fetched, error) {
 // whether the remote has ANY tag (stele#446): git refuses a shallow
 // fetch whose tag glob matches nothing, so "no tags" must be learned
 // here as an answer, not discovered as a refused fetch.
-func (f *Fetcher) present(dir, remote string, env []string, want Want) (map[string]bool, error) {
+func (f *Fetcher) present(ctx context.Context, dir, remote string, env []string, want Want) (map[string]bool, error) {
 	exact := append([]string{}, want.Branches...)
 	if want.NotesRef != "" {
 		exact = append(exact, want.NotesRef)
@@ -337,7 +340,7 @@ func (f *Fetcher) present(dir, remote string, env []string, want Want) (map[stri
 		return present, nil
 	}
 
-	out, err := f.network(env, remote, append([]string{"-C", dir, "ls-remote", "--refs", "origin"}, exact...)...)
+	out, err := f.network(ctx, env, remote, append([]string{"-C", dir, "ls-remote", "--refs", "origin"}, exact...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -391,17 +394,24 @@ func anyTag(present map[string]bool) bool {
 // network runs one command that reaches the remote, on the ladder: a
 // throttle or a failing host is retried, anything else refuses at
 // once. Every refusal names the remote and wraps ErrFetch.
-func (f *Fetcher) network(env []string, remote string, args ...string) (output, error) {
+func (f *Fetcher) network(ctx context.Context, env []string, remote string, args ...string) (output, error) {
 	var lastErr error
 
 	for attempt := 1; attempt <= attempts; attempt++ {
 		if attempt > 1 {
-			f.sleep(gh.RetryWait(lastErr, time.Duration(attempt-1)*backoff))
+			if err := f.sleep(ctx, gh.RetryWait(lastErr, time.Duration(attempt-1)*backoff)); err != nil {
+				return output{}, fmt.Errorf("gitfetch: %s: %w: %w", remote, ErrFetch, err)
+			}
 		}
 
-		out, err := f.runEnv(env, args...)
+		out, err := f.runEnv(ctx, env, args...)
 		if err == nil {
 			return out, nil
+		}
+
+		// What an interrupted git printed is not why it stopped.
+		if ctx.Err() != nil {
+			return output{}, fmt.Errorf("gitfetch: %s: %w: %w", remote, ErrFetch, err)
 		}
 
 		lastErr = classify(out.stderr, err)
@@ -469,8 +479,8 @@ func lastLine(stderr []byte) string {
 
 // run is runEnv with no extra environment, for the local commands that
 // prepare the repository.
-func (f *Fetcher) run(args ...string) error {
-	if out, err := f.runEnv(nil, args...); err != nil {
+func (f *Fetcher) run(ctx context.Context, args ...string) error {
+	if out, err := f.runEnv(ctx, nil, args...); err != nil {
 		return fmt.Errorf("%w: %s", err, lastLine(out.stderr))
 	}
 
@@ -487,9 +497,9 @@ type output struct {
 // runEnv runs one git command under the hermetic environment plus the
 // extras given. Its failure names the command: a credential travels in
 // the environment and never in the arguments, so they may be printed.
-func (f *Fetcher) runEnv(extra []string, args ...string) (output, error) {
-	//nolint:gosec,noctx // the configured git executable, args built from validated refs; no cancellation surface
-	cmd := exec.Command(f.git(), args...)
+func (f *Fetcher) runEnv(ctx context.Context, extra []string, args ...string) (output, error) {
+	//nolint:gosec // the configured git executable, args built from validated refs
+	cmd := exec.CommandContext(ctx, f.git(), args...)
 	cmd.Env = gitrepo.Env(extra...)
 
 	var stdout, stderr bytes.Buffer
@@ -497,7 +507,7 @@ func (f *Fetcher) runEnv(extra []string, args ...string) (output, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	err := cmd.Run()
+	err := proc.Run(ctx, cmd)
 	if err != nil {
 		err = fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}

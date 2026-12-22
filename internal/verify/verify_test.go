@@ -2,6 +2,7 @@ package verify_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -252,7 +253,7 @@ type fakeStore struct {
 	bundles map[string][]verify.StoredBundle
 }
 
-func (s fakeStore) Bundles(_, sha256Hex string) ([]verify.StoredBundle, error) {
+func (s fakeStore) Bundles(_ context.Context, _, sha256Hex string) ([]verify.StoredBundle, error) {
 	got, ok := s.bundles[sha256Hex]
 	if !ok {
 		return nil, fakeError("no attestations for " + sha256Hex)

@@ -148,7 +148,7 @@ func TestResolveRootFile(t *testing.T) {
 		t.Fatalf("PlanRoot = %v", err)
 	}
 
-	got, err := trust.ResolveRoot(plan)
+	got, err := trust.ResolveRoot(t.Context(), plan)
 	if err != nil {
 		t.Fatalf("ResolveRoot = %v", err)
 	}
@@ -199,7 +199,7 @@ func TestResolveRootRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := trust.ResolveRoot(tc.plan)
+			got, err := trust.ResolveRoot(t.Context(), tc.plan)
 			if err == nil {
 				t.Fatalf("ResolveRoot(%+v) = %q, want refusal", tc.plan, got)
 			}

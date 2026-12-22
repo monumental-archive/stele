@@ -6,6 +6,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -28,7 +29,7 @@ import (
 // reaching it is a test defect, said as one.
 type noPins struct{}
 
-func (noPins) TagCommit(_, _, _ string) (string, error) {
+func (noPins) TagCommit(_ context.Context, _, _, _ string) (string, error) {
 	return "", errors.New("this test resolves no release pin")
 }
 
@@ -58,19 +59,19 @@ func TestLoadFullDepthHappyPath(t *testing.T) {
 // passDeep accepts everything — the walk's own branch is under test.
 type passDeep struct{}
 
-func (passDeep) Release(
+func (passDeep) Release(context.Context,
 	verify.Coords, []verify.Subject, verify.SBOMs, verify.Pins, *verify.StoreView, bool,
 ) error {
 	return nil
 }
 
-func (passDeep) VSA(
+func (passDeep) VSA(context.Context,
 	verify.Coords, []verify.Subject, verify.Pins, *verify.StoreView, *verify.EnrichmentDemand,
 ) error {
 	return nil
 }
 
-func (passDeep) SourceVSA(verify.Coords, []byte, verify.Pins) error { return nil }
+func (passDeep) SourceVSA(context.Context, verify.Coords, []byte, verify.Pins) error { return nil }
 
 // deepSnapshot stages the whole --depth full world and returns the
 // argument list one Run needs.
@@ -234,19 +235,19 @@ func TestEngineVerifierFailsClosed(t *testing.T) {
 	c := verify.Coords{Owner: "acme", Repo: "widget", Tag: "v1.0.0"}
 	pins := verify.Pins{Machinery: strings.Repeat("a", 40), Signer: strings.Repeat("b", 40)}
 
-	if rerr := ev.Release(c, nil, verify.SBOMs{}, pins, store, true); rerr == nil {
+	if rerr := ev.Release(t.Context(), c, nil, verify.SBOMs{}, pins, store, true); rerr == nil {
 		t.Fatal("Release verified an empty subject list")
 	}
 
-	if verr := ev.VSA(c, nil, pins, store, &verify.EnrichmentDemand{}); verr == nil {
+	if verr := ev.VSA(t.Context(), c, nil, pins, store, &verify.EnrichmentDemand{}); verr == nil {
 		t.Fatal("VSA verified an empty subject list")
 	}
 
-	if verr := ev.VSA(c, nil, pins, store, nil); verr == nil {
+	if verr := ev.VSA(t.Context(), c, nil, pins, store, nil); verr == nil {
 		t.Fatal("verdict-only VSA verified an empty subject list")
 	}
 
-	if perr := ev.Release(c, nil, verify.SBOMs{}, pins, store, false); perr == nil {
+	if perr := ev.Release(t.Context(), c, nil, verify.SBOMs{}, pins, store, false); perr == nil {
 		t.Fatal("provenance-only Release verified an empty subject list")
 	}
 }
@@ -266,12 +267,12 @@ type storeThrottle struct {
 	digest string
 }
 
-func (f storeThrottle) Attestations(owner, repo, sha256Hex string) ([]jsonx.Raw, error) {
+func (f storeThrottle) Attestations(ctx context.Context, owner, repo, sha256Hex string) ([]jsonx.Raw, error) {
 	if sha256Hex == f.digest {
-		return f.store.Attestations(owner, repo, sha256Hex)
+		return f.store.Attestations(ctx, owner, repo, sha256Hex)
 	}
 
-	return f.Snapshot.Attestations(owner, repo, sha256Hex)
+	return f.Snapshot.Attestations(ctx, owner, repo, sha256Hex)
 }
 
 // primaryLimitResponse is the primary-limit refusal in the shape
@@ -369,7 +370,7 @@ func blindBaseApproval(t *testing.T, respond http.HandlerFunc, says string) {
 	live := gh.New("")
 	live.HTTP = srv.Client()
 	live.Base = srv.URL
-	live.Sleep = func(time.Duration) {}
+	live.Sleep = func(context.Context, time.Duration) error { return nil }
 
 	orig := newForge
 	newForge = func() gh.Forge {

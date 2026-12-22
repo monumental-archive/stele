@@ -6,6 +6,7 @@
 package assert_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -129,7 +130,7 @@ type statements struct {
 	err       error
 }
 
-func (s statements) Statements(_, _, _ string) ([]oci.PlatformStatements, error) {
+func (s statements) Statements(_ context.Context, _, _, _ string) ([]oci.PlatformStatements, error) {
 	return s.platforms, s.err
 }
 
@@ -231,7 +232,7 @@ func TestUpstreamJudgment(t *testing.T) {
 
 			var findings []string
 
-			facts, err := entry.JudgeUpstream(tt.ref, tt.binds, tt.reader,
+			facts, err := entry.JudgeUpstream(t.Context(), tt.ref, tt.binds, tt.reader,
 				func(d string) { findings = append(findings, d) })
 			if err != nil {
 				t.Fatalf("JudgeUpstream = %v", err)
@@ -249,7 +250,7 @@ func TestUpstreamJudgment(t *testing.T) {
 
 	// The registry not answering is a read the run could not make,
 	// never a finding about the image.
-	_, err := entry.JudgeUpstream(pgPinRef, nil, statements{err: errors.New("connection refused")},
+	_, err := entry.JudgeUpstream(t.Context(), pgPinRef, nil, statements{err: errors.New("connection refused")},
 		func(string) { t.Fatal("a failed read was recorded as a finding") })
 	if err == nil || !strings.Contains(err.Error(), "verify: reading "+pgPinRef+"'s provenance: connection refused") {
 		t.Fatalf("a failed read = %v", err)

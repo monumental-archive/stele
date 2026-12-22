@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -287,7 +288,7 @@ type stubResolver struct {
 	sel      cargo.Selection
 }
 
-func (s *stubResolver) Metadata(tree string, sel cargo.Selection) ([]byte, error) {
+func (s *stubResolver) Metadata(_ context.Context, tree string, sel cargo.Selection) ([]byte, error) {
 	s.tree, s.sel = tree, sel
 
 	return []byte(s.metadata), s.err
@@ -517,7 +518,7 @@ type stubNpmResolver struct {
 	dir  string
 }
 
-func (s *stubNpmResolver) Tree(dir string) ([]byte, error) {
+func (s *stubNpmResolver) Tree(_ context.Context, dir string) ([]byte, error) {
 	s.dir = dir
 
 	return s.tree, s.err

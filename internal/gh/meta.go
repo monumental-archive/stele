@@ -10,6 +10,7 @@
 package gh
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 
@@ -23,10 +24,10 @@ type MetaReader interface {
 	// an answer, not an error: a repository may genuinely carry no
 	// recognised licence file, and the caller decides whether that is
 	// fatal.
-	Licence(owner, repo, ref string) (id string, ok bool, err error)
+	Licence(ctx context.Context, owner, repo, ref string) (id string, ok bool, err error)
 	// Description returns the repository's description, empty when it
 	// has none.
-	Description(owner, repo string) (string, error)
+	Description(ctx context.Context, owner, repo string) (string, error)
 }
 
 // licenceDoc is the forge's licence response. Foreign: the endpoint
@@ -54,13 +55,13 @@ func unusableLicence(id string) bool {
 // and any error reading.
 //
 //nolint:gocritic // unnamedResult: named results are refused by nonamedreturns
-func (c *Client) Licence(owner, repo, ref string) (string, bool, error) {
+func (c *Client) Licence(ctx context.Context, owner, repo, ref string) (string, bool, error) {
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/license"
 	if ref != "" {
 		path += "?ref=" + url.QueryEscape(ref)
 	}
 
-	body, _, ok, err := c.get(path, ghJSON)
+	body, _, ok, err := c.get(ctx, path, ghJSON)
 	if err != nil {
 		return "", false, err
 	}
@@ -91,10 +92,10 @@ type repoDoc struct {
 }
 
 // Description implements MetaReader.
-func (c *Client) Description(owner, repo string) (string, error) {
+func (c *Client) Description(ctx context.Context, owner, repo string) (string, error) {
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
 
-	body, _, ok, err := c.get(path, ghJSON)
+	body, _, ok, err := c.get(ctx, path, ghJSON)
 	if err != nil {
 		return "", err
 	}

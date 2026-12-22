@@ -1,6 +1,7 @@
 package gitfetch
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -46,12 +47,12 @@ func GitHubRemote(server string) func(owner, repo string) string {
 
 // Check refuses a machine whose git cannot do this job, before a walk
 // starts rather than at its first read.
-func (s *Session) Check() error {
-	return s.fetcher().Check()
+func (s *Session) Check(ctx context.Context) error {
+	return s.fetcher().Check(ctx)
 }
 
 // Repo is one repository's fetched history, fetched on first use.
-func (s *Session) Repo(owner, repo string) (*gitrepo.Repo, error) {
+func (s *Session) Repo(ctx context.Context, owner, repo string) (*gitrepo.Repo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -71,7 +72,7 @@ func (s *Session) Repo(owner, repo string) (*gitrepo.Repo, error) {
 
 	start := time.Now()
 
-	f, err := s.fetcher().Fetch(s.Remote(owner, repo), s.Token, s.Want)
+	f, err := s.fetcher().Fetch(ctx, s.Remote(owner, repo), s.Token, s.Want)
 	if err != nil {
 		if s.failed == nil {
 			s.failed = map[string]error{}
@@ -137,71 +138,73 @@ func (s *Session) Close() error {
 }
 
 // TagRefs lists one repository's tag refs.
-func (s *Session) TagRefs(owner, repo string) ([]gitrepo.TagRef, error) {
-	r, err := s.Repo(owner, repo)
+func (s *Session) TagRefs(ctx context.Context, owner, repo string) ([]gitrepo.TagRef, error) {
+	r, err := s.Repo(ctx, owner, repo)
 	if err != nil {
 		return nil, err
 	}
 
-	return r.TagRefs()
+	return r.TagRefs(ctx)
 }
 
 // ResolveTag resolves one tag ref to its target, through the one
 // resolution (gitrepo.ResolveTag).
-func (s *Session) ResolveTag(owner, repo string, ref gitrepo.TagRef) (string, *gitrepo.TagObject, error) {
-	r, err := s.Repo(owner, repo)
+func (s *Session) ResolveTag(
+	ctx context.Context, owner, repo string, ref gitrepo.TagRef,
+) (string, *gitrepo.TagObject, error) {
+	r, err := s.Repo(ctx, owner, repo)
 	if err != nil {
 		return "", nil, err
 	}
 
-	return r.ResolveTag(ref)
+	return r.ResolveTag(ctx, ref)
 }
 
 // TagCommit resolves one tag, by name, through the same resolution.
-func (s *Session) TagCommit(owner, repo, tag string) (string, error) {
-	r, err := s.Repo(owner, repo)
+func (s *Session) TagCommit(ctx context.Context, owner, repo, tag string) (string, error) {
+	r, err := s.Repo(ctx, owner, repo)
 	if err != nil {
 		return "", err
 	}
 
-	return r.TagCommit(tag)
+	return r.TagCommit(ctx, tag)
 }
 
 // ChainNotes reads one repository's ledger. The notes ref is the one
 // the session fetched: asked for another, it refuses rather than read
 // a ledger it never brought down.
-func (s *Session) ChainNotes(owner, repo, notesRef string) ([]gitrepo.ChainNote, error) {
+func (s *Session) ChainNotes(ctx context.Context, owner, repo, notesRef string) ([]gitrepo.ChainNote, error) {
 	if notesRef != s.Want.NotesRef {
 		return nil, fmt.Errorf("gitfetch: the walk asked for %s, but this session fetched %q", notesRef, s.Want.NotesRef)
 	}
 
-	r, err := s.Repo(owner, repo)
+	r, err := s.Repo(ctx, owner, repo)
 	if err != nil {
 		return nil, err
 	}
 
-	return r.ChainNotes()
+	return r.ChainNotes(ctx)
 }
 
 // CommitMeta reads one commit's parents, time and subject.
-func (s *Session) CommitMeta(owner, repo, rev string) (*gitrepo.CommitMeta, error) {
-	r, err := s.Repo(owner, repo)
+func (s *Session) CommitMeta(ctx context.Context, owner, repo, rev string) (*gitrepo.CommitMeta, error) {
+	r, err := s.Repo(ctx, owner, repo)
 	if err != nil {
 		return nil, err
 	}
 
-	return r.CommitMeta(rev)
+	return r.CommitMeta(ctx, rev)
 }
 
 // IsAncestor reports whether base is an ancestor of (or is) head,
 // answered from the fetched history.
-func (s *Session) IsAncestor(owner, repo, base, head string) (bool, error) {
-	r, err := s.Repo(owner, repo)
+func (s *Session) IsAncestor(ctx context.Context, owner, repo, base, head string) (bool, error) {
+	r, err := s.Repo(ctx, owner, repo)
 	if err != nil {
 		return false, err
 	}
 
-	return r.IsAncestor(base, head)
+	return r.IsAncestor(ctx, base, head)
 }
 
 func (s *Session) fetcher() *Fetcher {

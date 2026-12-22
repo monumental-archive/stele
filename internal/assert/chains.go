@@ -24,6 +24,7 @@
 package assert
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
@@ -39,7 +40,7 @@ import (
 type ChainVerifier interface {
 	// Verify walks and cryptographically verifies the chain, returning
 	// the number of links it proved.
-	Verify(owner, repo, ref string) (int, error)
+	Verify(ctx context.Context, owner, repo, ref string) (int, error)
 }
 
 // assertionUnactivated is the one assertion a declared chains
@@ -54,7 +55,7 @@ const assertionUnactivated = "unactivated"
 // runFacts are the caller's facts about the run itself — the trust
 // material it held, which the walk cannot know.
 func Chains(
-	pol *Policy, pop *population.Set, git GitReader, cv ChainVerifier,
+	ctx context.Context, pol *Policy, pop *population.Set, git GitReader, cv ChainVerifier,
 	notesRef string, refs []string, j *report.Journal, log Logf, runFacts ...report.Fact,
 ) (*report.Report, error) {
 	cp := pol.Chains
@@ -86,7 +87,7 @@ func Chains(
 	w := &chainsWalk{org: org, git: git, cv: cv, notesRef: notesRef, refs: refs, j: j, log: log}
 
 	for _, repo := range repos {
-		if err := w.repo(repo); err != nil {
+		if err := w.repo(ctx, repo); err != nil {
 			return nil, err
 		}
 	}
@@ -112,10 +113,10 @@ type chainsWalk struct {
 	links    int
 }
 
-func (w *chainsWalk) repo(repo string) error {
+func (w *chainsWalk) repo(ctx context.Context, repo string) error {
 	subject := w.org + "/" + repo
 
-	founded, err := w.founded(repo)
+	founded, err := w.founded(ctx, repo)
 	if err != nil {
 		return fmt.Errorf("assert: chain notes of %s: %w", subject, err)
 	}
@@ -127,7 +128,7 @@ func (w *chainsWalk) repo(repo string) error {
 	}
 
 	for _, ref := range w.refs {
-		links, verr := w.cv.Verify(w.org, repo, ref)
+		links, verr := w.cv.Verify(ctx, w.org, repo, ref)
 		if c := w.j.Check(subject, "chains"); verr != nil {
 			c.Diverged(ref + ": " + verr.Error())
 
@@ -145,8 +146,8 @@ func (w *chainsWalk) repo(repo string) error {
 // founded reports whether the repository carries at least one
 // link-shaped note — the same shape test the tag audit applies, so
 // scaffolding notes never count as a founded chain.
-func (w *chainsWalk) founded(repo string) (bool, error) {
-	notes, err := w.git.ChainNotes(w.org, repo, w.notesRef)
+func (w *chainsWalk) founded(ctx context.Context, repo string) (bool, error) {
+	notes, err := w.git.ChainNotes(ctx, w.org, repo, w.notesRef)
 	if err != nil {
 		return false, err
 	}

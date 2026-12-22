@@ -15,6 +15,7 @@
 package sbomwalk
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -81,19 +82,19 @@ type Visit func(*Inventory) error
 // visit once per SBOM asset, plus once per release that ships none.
 // The order is the forge's listing order throughout — a walk that
 // sorted would report a different traversal than it performed.
-func (w *Walk) Releases(repos []string, visit Visit) error {
+func (w *Walk) Releases(ctx context.Context, repos []string, visit Visit) error {
 	if w.SBOMSuffix == "" {
 		return errors.New("sbomwalk: no SBOM suffix declared — every asset or none would be an inventory")
 	}
 
 	for _, repo := range repos {
-		tags, err := w.Forge.ReleaseTags(w.Org, repo)
+		tags, err := w.Forge.ReleaseTags(ctx, w.Org, repo)
 		if err != nil {
 			return fmt.Errorf("sbomwalk: releases of %s/%s: %w", w.Org, repo, err)
 		}
 
 		for _, tag := range tags {
-			if rerr := w.release(repo, tag, visit); rerr != nil {
+			if rerr := w.release(ctx, repo, tag, visit); rerr != nil {
 				return rerr
 			}
 		}
@@ -103,8 +104,8 @@ func (w *Walk) Releases(repos []string, visit Visit) error {
 }
 
 // release visits one release's inventories, or its absence of them.
-func (w *Walk) release(repo, tag string, visit Visit) error {
-	assets, err := w.Forge.ReleaseAssets(w.Org, repo, tag)
+func (w *Walk) release(ctx context.Context, repo, tag string, visit Visit) error {
+	assets, err := w.Forge.ReleaseAssets(ctx, w.Org, repo, tag)
 	if err != nil {
 		return fmt.Errorf("sbomwalk: assets of %s/%s@%s: %w", w.Org, repo, tag, err)
 	}
@@ -118,7 +119,7 @@ func (w *Walk) release(repo, tag string, visit Visit) error {
 
 		found++
 
-		inv, ierr := w.inventory(repo, tag, name)
+		inv, ierr := w.inventory(ctx, repo, tag, name)
 		if ierr != nil {
 			return ierr
 		}
@@ -138,15 +139,15 @@ func (w *Walk) release(repo, tag string, visit Visit) error {
 // inventory fetches one SBOM asset, holds it against the store, and
 // scans it. Trust before scan, always: bytes nothing published are
 // not evidence about a release, whatever they contain.
-func (w *Walk) inventory(repo, tag, name string) (*Inventory, error) {
+func (w *Walk) inventory(ctx context.Context, repo, tag, name string) (*Inventory, error) {
 	inv := &Inventory{Repo: repo, Tag: tag, Asset: name}
 
-	sbom, err := w.Forge.Asset(w.Org, repo, tag, name)
+	sbom, err := w.Forge.Asset(ctx, w.Org, repo, tag, name)
 	if err != nil {
 		return nil, fmt.Errorf("sbomwalk: %s of %s/%s@%s: %w", name, w.Org, repo, tag, err)
 	}
 
-	stored, err := w.Forge.Attestations(w.Org, repo, chain.SHA256Hex(sbom))
+	stored, err := w.Forge.Attestations(ctx, w.Org, repo, chain.SHA256Hex(sbom))
 	if err != nil {
 		return nil, fmt.Errorf("sbomwalk: store for %s of %s/%s@%s: %w", name, w.Org, repo, tag, err)
 	}
@@ -157,7 +158,7 @@ func (w *Walk) inventory(repo, tag, name string) (*Inventory, error) {
 		return inv, nil
 	}
 
-	report, err := w.Scanner.Scan(sbom)
+	report, err := w.Scanner.Scan(ctx, sbom)
 
 	switch {
 	case errors.Is(err, osv.ErrZeroPackages):

@@ -7,6 +7,7 @@
 package verify
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -53,7 +54,7 @@ func (v *VSAVerdict) SourceRevision() string { return v.sourceRevision }
 // demand carries what this release's artifacts owe their enrichment
 // claims (three states, documented on EnrichmentDemand).
 func VSA(
-	p *policy.Policy, c Coords, subjects []Subject, pins Pins,
+	ctx context.Context, p *policy.Policy, c Coords, subjects []Subject, pins Pins,
 	store *StoreView, bv BundleVerifier, log Logf, demand *EnrichmentDemand,
 ) (*VSAVerdict, error) {
 	switch {
@@ -86,7 +87,7 @@ func VSA(
 	revisions := map[string]bool{}
 
 	for _, s := range subjects {
-		levels, pred, err := vsaForSubject(p, c, s, root, resource, store, bv, demand)
+		levels, pred, err := vsaForSubject(ctx, p, c, s, root, resource, store, bv, demand)
 		if err != nil {
 			return nil, err
 		}
@@ -215,10 +216,10 @@ type verdictRoot struct {
 // anywhere in a subject's store is a refusal, which is the stance the
 // provenance pass already takes over the same bundles.
 func vsaForSubject(
-	p *policy.Policy, c Coords, s Subject, root verdictRoot, resource string,
+	ctx context.Context, p *policy.Policy, c Coords, s Subject, root verdictRoot, resource string,
 	store *StoreView, bv BundleVerifier, demand *EnrichmentDemand,
 ) ([]string, *enrichment.Predicate, error) {
-	bundles, err := store.Bundles(c.Slug(), s.SHA256)
+	bundles, err := store.Bundles(ctx, c.Slug(), s.SHA256)
 	if err != nil {
 		return nil, nil, fmt.Errorf("verify: %s: no attestation retrievable: %w", s.Name, err)
 	}

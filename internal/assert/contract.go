@@ -13,6 +13,7 @@
 package assert
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
@@ -339,7 +340,7 @@ func (e *EvidencePolicy) PlannedInventories(c *Contract, sboms []verify.Subject)
 // is legacy. A source holds no forge: it reads the release it is handed,
 // so what it reads no later reader asks for again (stele#579).
 type ContractSource interface {
-	Contract(rel *ReleaseView) (c *Contract, ok bool, err error)
+	Contract(ctx context.Context, rel *ReleaseView) (c *Contract, ok bool, err error)
 }
 
 // ManifestSource reads the release's own evidence manifest asset.
@@ -363,8 +364,8 @@ type ManifestSource struct {
 }
 
 // Contract implements ContractSource.
-func (m ManifestSource) Contract(rel *ReleaseView) (*Contract, bool, error) {
-	assets, err := rel.Assets()
+func (m ManifestSource) Contract(ctx context.Context, rel *ReleaseView) (*Contract, bool, error) {
+	assets, err := rel.Assets(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("assert: contract of %s: %w", rel, err)
 	}
@@ -375,7 +376,7 @@ func (m ManifestSource) Contract(rel *ReleaseView) (*Contract, bool, error) {
 		return nil, false, nil
 	}
 
-	raw, err := rel.Asset(m.Asset)
+	raw, err := rel.Asset(ctx, m.Asset)
 	if err != nil {
 		return nil, false, fmt.Errorf("assert: manifest of %s: %w", rel, err)
 	}
@@ -471,13 +472,13 @@ type WorkflowSource struct {
 var classesRE = regexp.MustCompile(`(?m)^[^#\n]*classes:\s*(.+)$`)
 
 // Contract implements ContractSource.
-func (w WorkflowSource) Contract(rel *ReleaseView) (*Contract, bool, error) {
+func (w WorkflowSource) Contract(ctx context.Context, rel *ReleaseView) (*Contract, bool, error) {
 	pub := w.Policy.Publish
 	if pub == nil {
 		return nil, false, nil
 	}
 
-	wf, ok, err := rel.FileAtTag(*pub.StubPath)
+	wf, ok, err := rel.FileAtTag(ctx, *pub.StubPath)
 	if err != nil {
 		return nil, false, fmt.Errorf("assert: workflow contract of %s: %w", rel, err)
 	}
@@ -491,7 +492,7 @@ func (w WorkflowSource) Contract(rel *ReleaseView) (*Contract, bool, error) {
 			return nil, false, nil
 		}
 
-		wf, ok, err = rel.FileAtTag(*pub.SelfStubPath)
+		wf, ok, err = rel.FileAtTag(ctx, *pub.SelfStubPath)
 		if err != nil {
 			return nil, false, fmt.Errorf("assert: workflow contract of %s: %w", rel, err)
 		}
@@ -604,9 +605,9 @@ func splitClasses(raw string) []string {
 type Sources []ContractSource
 
 // Contract implements ContractSource.
-func (s Sources) Contract(rel *ReleaseView) (*Contract, bool, error) {
+func (s Sources) Contract(ctx context.Context, rel *ReleaseView) (*Contract, bool, error) {
 	for _, src := range s {
-		c, ok, err := src.Contract(rel)
+		c, ok, err := src.Contract(ctx, rel)
 		if err != nil {
 			return nil, false, err
 		}

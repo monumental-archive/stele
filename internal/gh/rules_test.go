@@ -79,7 +79,7 @@ func rulesServer(t *testing.T) *gh.Client {
 func TestBranchRulesMergesPages(t *testing.T) {
 	t.Parallel()
 
-	body, err := rulesServer(t).BranchRules("acme", "widget", "main")
+	body, err := rulesServer(t).BranchRules(t.Context(), "acme", "widget", "main")
 	if err != nil {
 		t.Fatalf("BranchRules = %v", err)
 	}
@@ -100,7 +100,7 @@ func TestBranchRulesEmptyIsNotMissing(t *testing.T) {
 
 	client := rulesServer(t)
 
-	body, err := client.BranchRules("acme", "widget", "quiet")
+	body, err := client.BranchRules(t.Context(), "acme", "widget", "quiet")
 	if err != nil {
 		t.Fatalf("an unruled branch = %v, want an empty answer", err)
 	}
@@ -109,7 +109,7 @@ func TestBranchRulesEmptyIsNotMissing(t *testing.T) {
 		t.Fatalf("an unruled branch = %s, want []", body)
 	}
 
-	if _, err := client.BranchRules("acme", "widget", "gone"); err == nil {
+	if _, err := client.BranchRules(t.Context(), "acme", "widget", "gone"); err == nil {
 		t.Fatal("a missing branch = nil error, want a failure")
 	}
 }
@@ -119,7 +119,7 @@ func TestRulesetReads(t *testing.T) {
 
 	client := rulesServer(t)
 
-	listing, err := client.Rulesets("acme", "widget")
+	listing, err := client.Rulesets(t.Context(), "acme", "widget")
 	if err != nil {
 		t.Fatalf("Rulesets = %v", err)
 	}
@@ -128,7 +128,7 @@ func TestRulesetReads(t *testing.T) {
 		t.Fatalf("listing = %s", listing)
 	}
 
-	detail, err := client.Ruleset("acme", "widget", 101)
+	detail, err := client.Ruleset(t.Context(), "acme", "widget", 101)
 	if err != nil {
 		t.Fatalf("Ruleset = %v", err)
 	}
@@ -141,7 +141,7 @@ func TestRulesetReads(t *testing.T) {
 	// listing lied, a 403 says the credential cannot see org-level
 	// content. Either would drop exactly the controls nobody checked.
 	for _, id := range []int64{404, 403} {
-		if _, err := client.Ruleset("acme", "widget", id); err == nil {
+		if _, err := client.Ruleset(t.Context(), "acme", "widget", id); err == nil {
 			t.Fatalf("Ruleset(%d) = nil error, want a failure", id)
 		}
 	}
@@ -156,22 +156,22 @@ func TestRulesCaptureAndReplay(t *testing.T) {
 	dir := t.TempDir()
 	capture := gh.Capture{Live: rulesServer(t), Dir: dir}
 
-	live, err := capture.BranchRules("acme", "widget", "main")
+	live, err := capture.BranchRules(t.Context(), "acme", "widget", "main")
 	if err != nil {
 		t.Fatalf("capture BranchRules = %v", err)
 	}
 
-	if _, lerr := capture.Rulesets("acme", "widget"); lerr != nil {
+	if _, lerr := capture.Rulesets(t.Context(), "acme", "widget"); lerr != nil {
 		t.Fatalf("capture Rulesets = %v", lerr)
 	}
 
-	if _, derr := capture.Ruleset("acme", "widget", 101); derr != nil {
+	if _, derr := capture.Ruleset(t.Context(), "acme", "widget", 101); derr != nil {
 		t.Fatalf("capture Ruleset = %v", derr)
 	}
 
 	snapshot := gh.Snapshot{Dir: dir}
 
-	replayed, err := snapshot.BranchRules("acme", "widget", "main")
+	replayed, err := snapshot.BranchRules(t.Context(), "acme", "widget", "main")
 	if err != nil {
 		t.Fatalf("replay BranchRules = %v", err)
 	}
@@ -180,18 +180,18 @@ func TestRulesCaptureAndReplay(t *testing.T) {
 		t.Fatalf("replay = %s, capture = %s — a snapshot must replay the bytes, not a paraphrase", replayed, live)
 	}
 
-	if _, err := snapshot.Rulesets("acme", "widget"); err != nil {
+	if _, err := snapshot.Rulesets(t.Context(), "acme", "widget"); err != nil {
 		t.Fatalf("replay Rulesets = %v", err)
 	}
 
-	if _, err := snapshot.Ruleset("acme", "widget", 101); err != nil {
+	if _, err := snapshot.Ruleset(t.Context(), "acme", "widget", 101); err != nil {
 		t.Fatalf("replay Ruleset = %v", err)
 	}
 
 	// A read the capture never made is absent from the snapshot, and
 	// absence there is a failure rather than an empty answer: replaying
 	// a read nobody recorded would invent enforcement state.
-	if _, err := snapshot.Ruleset("acme", "widget", 999); err == nil {
+	if _, err := snapshot.Ruleset(t.Context(), "acme", "widget", 999); err == nil {
 		t.Fatal("replaying an unrecorded read = nil error, want a failure")
 	}
 
@@ -218,9 +218,9 @@ func TestCaptureOverANonRulesForge(t *testing.T) {
 		name string
 		call func() error
 	}{
-		{"branch rules", func() error { _, err := capture.BranchRules("a", "b", "main"); return err }},
-		{"ruleset listing", func() error { _, err := capture.Rulesets("a", "b"); return err }},
-		{"ruleset detail", func() error { _, err := capture.Ruleset("a", "b", 1); return err }},
+		{"branch rules", func() error { _, err := capture.BranchRules(t.Context(), "a", "b", "main"); return err }},
+		{"ruleset listing", func() error { _, err := capture.Rulesets(t.Context(), "a", "b"); return err }},
+		{"ruleset detail", func() error { _, err := capture.Ruleset(t.Context(), "a", "b", 1); return err }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

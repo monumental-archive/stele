@@ -1,6 +1,7 @@
 package gitrepo
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,17 +14,17 @@ import (
 // and every note on the notes ref. All of it is read here, so a walk
 // costs the same few processes however long the chain is, and a caller
 // that wrote a note and wants it in the history takes a new one.
-func (r *Repo) Snapshot(ref string) (*chain.History, error) {
+func (r *Repo) Snapshot(ctx context.Context, ref string) (*chain.History, error) {
 	if r.notesRef == "" {
 		return nil, errNoLedger
 	}
 
-	start, err := r.Tip(ref)
+	start, err := r.Tip(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
 
-	out, err := r.git("rev-list", "--first-parent", "--parents", start)
+	out, err := r.git(ctx, "rev-list", "--first-parent", "--parents", start)
 	if err != nil {
 		return nil, fmt.Errorf("gitrepo: first-parent line of %s: %w", start, err)
 	}
@@ -33,7 +34,7 @@ func (r *Repo) Snapshot(ref string) (*chain.History, error) {
 		return nil, err
 	}
 
-	ledger, err := r.ChainNotes()
+	ledger, err := r.ChainNotes(ctx)
 	if err != nil {
 		return nil, err
 	}

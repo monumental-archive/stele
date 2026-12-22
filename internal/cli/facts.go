@@ -14,6 +14,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -59,15 +60,15 @@ var newMetaClient = func(serverURL string) *gh.Client {
 // every other history seam here — this verb never writes and never
 // walks a range.
 type factsHistory interface {
-	Tip(ref string) (string, error)
-	CommitTime(rev string) (string, error)
+	Tip(ctx context.Context, ref string) (string, error)
+	CommitTime(ctx context.Context, rev string) (string, error)
 }
 
 // The released-checkout seam, swapped only by tests.
 //
 //nolint:gochecknoglobals // test seam, written only by test setup
 var openFactsGit = func(dir string) (factsHistory, error) {
-	return gitrepo.Open(dir, notesRefUnused)
+	return gitrepo.Open(context.TODO(), dir, notesRefUnused)
 }
 
 // factsArgs is everything `derive facts` reads.
@@ -163,7 +164,7 @@ func runDeriveFacts(fa *factsArgs, out *latch) error {
 		return err
 	}
 
-	revision, err := history.Tip(fa.rev)
+	revision, err := history.Tip(context.TODO(), fa.rev)
 	if err != nil {
 		return err
 	}
@@ -190,7 +191,7 @@ func runDeriveFacts(fa *factsArgs, out *latch) error {
 
 	editorial := imagefacts.Editorial{Title: fa.title, Description: fa.description}
 	if editorial.Description == "" && !fa.noDescription {
-		editorial.Description, err = newMetaClient(fa.serverURL).Description(owner, repo)
+		editorial.Description, err = newMetaClient(fa.serverURL).Description(context.TODO(), owner, repo)
 		if err != nil {
 			return fmt.Errorf("derive facts: %w", err)
 		}
@@ -220,7 +221,7 @@ func archetypeOf(fa *factsArgs) imagefacts.Archetype {
 // resolved revision rather than the caller's ref, so the instant and
 // the revision cannot name different commits.
 func releaseInstant(history factsHistory, revision string) (time.Time, error) {
-	stamp, err := history.CommitTime(revision)
+	stamp, err := history.CommitTime(context.TODO(), revision)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -300,7 +301,7 @@ func declaredLicence(fa *factsArgs, prov *imagefacts.Provenance, out *latch) err
 // one fact, so a mismatch would mean nothing — unlike the repository
 // URL, which is checked precisely because it IS one.
 func licenceFromForge(owner, repo string, prov *imagefacts.Provenance, out *latch) error {
-	id, ok, err := newMetaClient(prov.ServerURL).Licence(owner, repo, prov.Revision)
+	id, ok, err := newMetaClient(prov.ServerURL).Licence(context.TODO(), owner, repo, prov.Revision)
 	if err != nil {
 		return fmt.Errorf("derive facts: %w", err)
 	}

@@ -96,7 +96,8 @@ type Doer interface {
 // waits is otherwise untestable.
 type Clock interface {
 	Now() time.Time
-	Sleep(d time.Duration)
+	// Sleep waits for d, or until ctx ends, which is its error.
+	Sleep(ctx context.Context, d time.Duration) error
 }
 
 // WallClock is the real clock.
@@ -106,7 +107,7 @@ type WallClock struct{}
 func (WallClock) Now() time.Time { return time.Now() }
 
 // Sleep implements Clock.
-func (WallClock) Sleep(d time.Duration) { time.Sleep(d) }
+func (WallClock) Sleep(ctx context.Context, d time.Duration) error { return gh.Sleep(ctx, d) }
 
 // Stats counts what one client asked and what it was refused, for the
 // report's facts: a run over a backlog is tuned from these, never
@@ -325,7 +326,9 @@ func (c *Client) get(ctx context.Context, path, what string) ([]byte, error) {
 			return nil, fmt.Errorf("%w waiting %s on %w", ErrBudget, wait, err)
 		}
 
-		c.Clock.Sleep(wait)
+		if err := c.Clock.Sleep(ctx, wait); err != nil {
+			return nil, fmt.Errorf("ctlog: %s: %w", what, err)
+		}
 
 		backoff = min(backoff*backoffFactor, maxBackoff)
 	}

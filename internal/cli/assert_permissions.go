@@ -15,6 +15,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -282,7 +283,7 @@ func forgeCallers(owner string, repos []string, forge gh.Forge) ([]assert.Caller
 	sets := make([]assert.CallerSet, 0, len(repos))
 
 	for _, repo := range repos {
-		files, err := forge.Workflows(owner, repo)
+		files, err := forge.Workflows(context.TODO(), owner, repo)
 		if err != nil {
 			return nil, err
 		}

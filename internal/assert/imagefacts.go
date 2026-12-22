@@ -15,6 +15,7 @@
 package assert
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -73,7 +74,7 @@ type platformDoc struct {
 // independently of whoever resolved them — a resolver bug cannot
 // self-certify.
 func ImageFacts(
-	image, digest string, factsJSON []byte, r oci.Reader, j *report.Journal, log Logf,
+	ctx context.Context, image, digest string, factsJSON []byte, r oci.Reader, j *report.Journal, log Logf,
 ) (*report.Report, error) {
 	if image == "" {
 		return nil, errors.New("assert: IMAGE is required")
@@ -92,7 +93,7 @@ func ImageFacts(
 
 	hygieneChecks(j, subject, *facts)
 
-	raw, err := r.Index(image, digest)
+	raw, err := r.Index(ctx, image, digest)
 	if err != nil {
 		return nil, fmt.Errorf("assert: %w", err)
 	}
@@ -107,7 +108,7 @@ func ImageFacts(
 	children := platformChildren(idx)
 
 	for _, child := range children {
-		if cerr := labelChecks(j, image, child, *facts, r); cerr != nil {
+		if cerr := labelChecks(ctx, j, image, child, *facts, r); cerr != nil {
 			return nil, cerr
 		}
 
@@ -184,8 +185,10 @@ func platformChildren(idx *indexDoc) []child {
 // labelChecks judges one per-architecture config's labels — what
 // `docker inspect` shows a consumer, and what the smoke test ran
 // against.
-func labelChecks(j *report.Journal, image string, c child, facts map[string]string, r oci.Reader) error {
-	labels, err := r.ConfigLabels(image, c.digest)
+func labelChecks(
+	ctx context.Context, j *report.Journal, image string, c child, facts map[string]string, r oci.Reader,
+) error {
+	labels, err := r.ConfigLabels(ctx, image, c.digest)
 	if err != nil {
 		return fmt.Errorf("assert: %w", err)
 	}

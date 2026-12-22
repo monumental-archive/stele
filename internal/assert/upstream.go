@@ -6,6 +6,7 @@
 package assert
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -95,7 +96,7 @@ func (u *UpstreamBase) Expected(pin baseimage.Pin, binds map[string]string) (str
 // upstream's, zero when it was not verified; the error is a read the
 // run could not make.
 func (u *UpstreamBase) JudgeUpstream(
-	ref string, binds map[string]string, reader oci.StatementReader, diverge func(string),
+	ctx context.Context, ref string, binds map[string]string, reader oci.StatementReader, diverge func(string),
 ) (baseimage.UpstreamFacts, error) {
 	pin, err := baseimage.ParseUpstreamPin(ref)
 	if err != nil {
@@ -111,7 +112,7 @@ func (u *UpstreamBase) JudgeUpstream(
 		return baseimage.UpstreamFacts{}, nil
 	}
 
-	platforms, err := reader.Statements(pin.Repository, pin.Digest, baseimage.ProvenanceV02)
+	platforms, err := reader.Statements(ctx, pin.Repository, pin.Digest, baseimage.ProvenanceV02)
 	if err != nil {
 		return baseimage.UpstreamFacts{}, fmt.Errorf("verify: reading %s's provenance: %w", pin.Ref, err)
 	}

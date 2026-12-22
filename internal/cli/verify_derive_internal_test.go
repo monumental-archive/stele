@@ -7,6 +7,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/url"
 	"os"
@@ -201,7 +202,7 @@ type recordingDeep struct {
 }
 
 func (r *recordingDeep) Release(
-	_ verify.Coords, s []verify.Subject, sb verify.SBOMs, p verify.Pins, _ *verify.StoreView, _ bool,
+	_ context.Context, _ verify.Coords, s []verify.Subject, sb verify.SBOMs, p verify.Pins, _ *verify.StoreView, _ bool,
 ) error {
 	r.subjects, r.sboms, r.pins = s, sb, p
 	r.calls++
@@ -276,7 +277,9 @@ type fixedTags struct {
 	err error
 }
 
-func (f fixedTags) TagCommit(string, string, string) (string, error) { return f.sha, f.err }
+func (f fixedTags) TagCommit(context.Context, string, string, string) (string, error) {
+	return f.sha, f.err
+}
 
 // selfAttesting is the world's policy with the signer identity
 // templated — every repository signs for itself.
@@ -513,7 +516,7 @@ func TestVerifyDerivationKeepsExplicitPlan(t *testing.T) {
 func TestCheckedTagsRefusesAnUnusableGit(t *testing.T) {
 	ct := &checkedTags{s: &gitfetch.Session{Fetcher: &gitfetch.Fetcher{Git: filepath.Join(t.TempDir(), "no-git")}}}
 
-	if _, err := ct.TagCommit("acme", "widget", "v1.0.0"); err == nil {
+	if _, err := ct.TagCommit(t.Context(), "acme", "widget", "v1.0.0"); err == nil {
 		t.Fatal("TagCommit read through a git that does not exist")
 	}
 

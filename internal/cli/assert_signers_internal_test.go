@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -235,11 +236,13 @@ func (c *signerClock) Now() time.Time {
 	return c.now
 }
 
-func (c *signerClock) Sleep(d time.Duration) {
+func (c *signerClock) Sleep(_ context.Context, d time.Duration) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	c.now = c.now.Add(d)
+
+	return nil
 }
 
 // signerForgeStub answers every run with a 404 and every commit as on
@@ -249,20 +252,20 @@ type signerForgeStub struct {
 	asked []string
 }
 
-func (s *signerForgeStub) WorkflowRun(owner, repo string, id uint64) (*gh.WorkflowRun, bool, error) {
+func (s *signerForgeStub) WorkflowRun(_ context.Context, owner, repo string, id uint64) (*gh.WorkflowRun, bool, error) {
 	s.ask(fmt.Sprintf("run %s/%s#%d", owner, repo, id))
 
 	return nil, false, nil
 }
 
 //nolint:gocritic // unnamedResult: assert.SignerForge's shape, which a fake implements as declared
-func (s *signerForgeStub) FileAt(owner, repo, path, ref string) ([]byte, bool, error) {
+func (s *signerForgeStub) FileAt(_ context.Context, owner, repo, path, ref string) ([]byte, bool, error) {
 	s.ask("file " + owner + "/" + repo + "/" + path + "@" + ref)
 
 	return nil, false, nil
 }
 
-func (s *signerForgeStub) OnDefaultBranch(owner, repo, sha string) (bool, error) {
+func (s *signerForgeStub) OnDefaultBranch(_ context.Context, owner, repo, sha string) (bool, error) {
 	s.ask("branch " + owner + "/" + repo + "@" + sha)
 
 	return true, nil
@@ -762,13 +765,13 @@ func TestLiveSignerForge(t *testing.T) {
 	// it does not hold — its branch deleted after the push — is on no
 	// branch: false, an answer, exactly as a commit held off the branch.
 	for sha, want := range map[string]bool{onSHA: true, sideSHA: false, goneSHA: false} {
-		on, oerr := sf.OnDefaultBranch("acme", "signer", sha)
+		on, oerr := sf.OnDefaultBranch(t.Context(), "acme", "signer", sha)
 		if oerr != nil || on != want {
 			t.Errorf("OnDefaultBranch(%s) = %v, %v; want %v", sha, on, oerr, want)
 		}
 	}
 
-	if _, oerr := sf.OnDefaultBranch("acme", "gone", onSHA); oerr == nil ||
+	if _, oerr := sf.OnDefaultBranch(t.Context(), "acme", "gone", onSHA); oerr == nil ||
 		oerr.Error() != "the forge answers 404 for acme/gone: absent, or not visible to this credential" {
 		t.Errorf("a repository the forge answers 404 for: err = %v", oerr)
 	}

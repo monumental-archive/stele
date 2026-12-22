@@ -16,6 +16,7 @@
 package assert
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -41,7 +42,7 @@ var hex64OnlyRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // — the trust material it held, which the walk cannot know and the
 // document must record.
 func Evidence(
-	pol *Policy, pop *population.Set, forge gh.Forge, src ContractSource, att Attestor,
+	ctx context.Context, pol *Policy, pop *population.Set, forge gh.Forge, src ContractSource, att Attestor,
 	j *report.Journal, pinFiles map[string][]byte, full *FullDepth, log Logf, runFacts ...report.Fact,
 ) (*report.Report, error) {
 	e, err := pol.EvidenceSection()
@@ -67,20 +68,20 @@ func Evidence(
 	}
 
 	for _, repo := range repos {
-		if err := w.repo(repo); err != nil {
+		if err := w.repo(ctx, repo); err != nil {
 			return nil, err
 		}
 
-		if err := w.continuous(repo); err != nil {
+		if err := w.continuous(ctx, repo); err != nil {
 			return nil, err
 		}
 
-		if err := w.baseImagesInRepo(repo); err != nil {
+		if err := w.baseImagesInRepo(ctx, repo); err != nil {
 			return nil, err
 		}
 	}
 
-	if err := w.baseImagesInCheckout(pinFiles); err != nil {
+	if err := w.baseImagesInCheckout(ctx, pinFiles); err != nil {
 		return nil, err
 	}
 
@@ -119,14 +120,14 @@ type evidenceWalk struct {
 	legacy  []string
 }
 
-func (w *evidenceWalk) repo(repo string) error {
-	tags, err := w.forge.ReleaseTags(w.org, repo)
+func (w *evidenceWalk) repo(ctx context.Context, repo string) error {
+	tags, err := w.forge.ReleaseTags(ctx, w.org, repo)
 	if err != nil {
 		return fmt.Errorf("assert: releases of %s/%s: %w", w.org, repo, err)
 	}
 
 	for _, tag := range tags {
-		if err := w.release(repo, tag); err != nil {
+		if err := w.release(ctx, repo, tag); err != nil {
 			return err
 		}
 	}
@@ -134,11 +135,11 @@ func (w *evidenceWalk) repo(repo string) error {
 	return nil
 }
 
-func (w *evidenceWalk) release(repo, tag string) error {
+func (w *evidenceWalk) release(ctx context.Context, repo, tag string) error {
 	rel := NewReleaseView(w.forge, w.commits, w.org, repo, tag)
 	subject := rel.subject()
 
-	contract, ok, err := w.src.Contract(rel)
+	contract, ok, err := w.src.Contract(ctx, rel)
 	if err != nil {
 		return err
 	}
@@ -153,7 +154,7 @@ func (w *evidenceWalk) release(repo, tag string) error {
 		return nil
 	}
 
-	assets, err := rel.Assets()
+	assets, err := rel.Assets(ctx)
 	if err != nil {
 		return fmt.Errorf("assert: assets of %s: %w", rel, err)
 	}
@@ -170,17 +171,17 @@ func (w *evidenceWalk) release(repo, tag string) error {
 	sourceVerdict := w.sourceVerdictPresent(repo, tag, contract, have)
 
 	if contract.StoreVSA {
-		if err := w.storeVerdicts(rel, rel.classBundles(bundles)); err != nil {
+		if err := w.storeVerdicts(ctx, rel, rel.classBundles(ctx, bundles)); err != nil {
 			return err
 		}
 	}
 
 	if w.full != nil {
-		if err := w.fullDepth(rel, contract, bundles); err != nil {
+		if err := w.fullDepth(ctx, rel, contract, bundles); err != nil {
 			return err
 		}
 
-		return w.sourceVerdictDeep(rel, sourceVerdict)
+		return w.sourceVerdictDeep(ctx, rel, sourceVerdict)
 	}
 
 	return nil
@@ -219,7 +220,7 @@ func (w *evidenceWalk) sourceVerdictPresent(repo, tag string, contract *Contract
 // verify engine — the single-release read a stranger runs, the same
 // depth split the release decision has: presence asks that it exists,
 // full depth that it verifies.
-func (w *evidenceWalk) sourceVerdictDeep(rel *ReleaseView, present bool) error {
+func (w *evidenceWalk) sourceVerdictDeep(ctx context.Context, rel *ReleaseView, present bool) error {
 	if !present {
 		return nil
 	}
@@ -228,7 +229,7 @@ func (w *evidenceWalk) sourceVerdictDeep(rel *ReleaseView, present bool) error {
 	asset := *w.pol.SourceVerdictBundle
 	c := w.check(subject, asset+":deep")
 
-	envelope, err := rel.Asset(asset)
+	envelope, err := rel.Asset(ctx, asset)
 	if err != nil {
 		if unseen(err) {
 			return blind(deepSourceVerdict, subject, asset, err)
@@ -239,7 +240,7 @@ func (w *evidenceWalk) sourceVerdictDeep(rel *ReleaseView, present bool) error {
 		return nil
 	}
 
-	pins, err := rel.signingPins(w.roots)
+	pins, err := rel.signingPins(ctx, w.roots)
 	if err != nil {
 		if unseen(err) {
 			return blind(deepSourceVerdict, subject, "signing pins", err)
@@ -250,7 +251,7 @@ func (w *evidenceWalk) sourceVerdictDeep(rel *ReleaseView, present bool) error {
 		return nil
 	}
 
-	if verr := w.full.Verifier.SourceVSA(rel.at, envelope, pins); verr != nil {
+	if verr := w.full.Verifier.SourceVSA(ctx, rel.at, envelope, pins); verr != nil {
 		if unseen(verr) {
 			return blind(deepSourceVerdict, subject, "source verdict", verr)
 		}
@@ -372,7 +373,7 @@ type stmtSubjects struct {
 
 // storeVerdicts asserts a store-resident VSA over every subject the
 // present bundles cover.
-func (w *evidenceWalk) storeVerdicts(rel *ReleaseView, bundles []classBundle) error {
+func (w *evidenceWalk) storeVerdicts(ctx context.Context, rel *ReleaseView, bundles []classBundle) error {
 	subject := rel.subject()
 	seen := map[string]bool{}
 
@@ -403,7 +404,7 @@ func (w *evidenceWalk) storeVerdicts(rel *ReleaseView, bundles []classBundle) er
 
 			seen[d] = true
 
-			ok, err := w.storeHasVSA(rel, d)
+			ok, err := w.storeHasVSA(ctx, rel, d)
 			if err != nil {
 				return err
 			}
@@ -424,7 +425,7 @@ func (w *evidenceWalk) storeVerdicts(rel *ReleaseView, bundles []classBundle) er
 	// publish is policy data: without it any failed run would excuse,
 	// so one flaky unrelated workflow on a tag would mute a genuinely
 	// missing verdict.
-	failed, err := w.forge.FailedRuns(w.org, rel.at.Repo, rel.at.Tag)
+	failed, err := w.forge.FailedRuns(ctx, w.org, rel.at.Repo, rel.at.Tag)
 	if err != nil {
 		return fmt.Errorf("assert: run history of %s: %w", rel, err)
 	}
@@ -475,8 +476,8 @@ func (w *evidenceWalk) vsaFindings(subject string) []string {
 // storeHasVSA peeks the stored bundles for one digest for a VSA
 // predicate type. Presence depth: the cryptographic judgment is the
 // full-depth leg (#4), which reuses the verify engine.
-func (w *evidenceWalk) storeHasVSA(rel *ReleaseView, digest string) (bool, error) {
-	stored, err := rel.store.Bundles(rel.at.Slug(), digest)
+func (w *evidenceWalk) storeHasVSA(ctx context.Context, rel *ReleaseView, digest string) (bool, error) {
+	stored, err := rel.store.Bundles(ctx, rel.at.Slug(), digest)
 	if err != nil {
 		return false, fmt.Errorf("assert: store for sha256:%s: %w", digest, err)
 	}

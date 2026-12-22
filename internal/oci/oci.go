@@ -9,6 +9,7 @@
 package oci
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -34,14 +35,14 @@ type Reader interface {
 	// platform's package API, because the surface that declares a
 	// registry must be readable at any registry — a stranger's
 	// included.
-	Resolve(image, tag string) (string, error)
+	Resolve(ctx context.Context, image, tag string) (string, error)
 	// Index fetches the raw manifest bytes at image@digest — an index
 	// or a single manifest; the engine judges the shape.
-	Index(image, digest string) ([]byte, error)
+	Index(ctx context.Context, image, digest string) ([]byte, error)
 	// ConfigLabels fetches the image config's labels for one child
 	// manifest at image@digest. A config with no labels is an empty
 	// map, never nil.
-	ConfigLabels(image, digest string) (map[string]string, error)
+	ConfigLabels(ctx context.Context, image, digest string) (map[string]string, error)
 }
 
 // Client is the production Reader over the live registry, using the
@@ -53,13 +54,13 @@ type Client struct{}
 // say so in a report, and an error would make "nothing is published
 // under this tag" indistinguishable from "the registry could not be
 // reached".
-func (Client) Resolve(image, tag string) (string, error) {
+func (Client) Resolve(ctx context.Context, image, tag string) (string, error) {
 	ref, err := name.NewTag(image + ":" + tag)
 	if err != nil {
 		return "", fmt.Errorf("oci: %s:%s: %w", image, tag, err)
 	}
 
-	desc, err := remote.Get(ref, remote.WithAuthFromKeychain(authn.DefaultKeychain))
+	desc, err := remote.Get(ref, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain))
 	if err != nil {
 		var terr *transport.Error
 		if errors.As(err, &terr) && terr.StatusCode == http.StatusNotFound {
@@ -73,13 +74,13 @@ func (Client) Resolve(image, tag string) (string, error) {
 }
 
 // Index implements Reader.
-func (Client) Index(image, digest string) ([]byte, error) {
+func (Client) Index(ctx context.Context, image, digest string) ([]byte, error) {
 	ref, err := name.NewDigest(image + "@" + digest)
 	if err != nil {
 		return nil, fmt.Errorf("oci: %s@%s: %w", image, digest, err)
 	}
 
-	desc, err := remote.Get(ref, remote.WithAuthFromKeychain(authn.DefaultKeychain))
+	desc, err := remote.Get(ref, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain))
 	if err != nil {
 		return nil, fmt.Errorf("oci: fetching %s@%s: %w", image, digest, err)
 	}
@@ -88,13 +89,13 @@ func (Client) Index(image, digest string) ([]byte, error) {
 }
 
 // ConfigLabels implements Reader.
-func (Client) ConfigLabels(image, digest string) (map[string]string, error) {
+func (Client) ConfigLabels(ctx context.Context, image, digest string) (map[string]string, error) {
 	ref, err := name.NewDigest(image + "@" + digest)
 	if err != nil {
 		return nil, fmt.Errorf("oci: %s@%s: %w", image, digest, err)
 	}
 
-	img, err := remote.Image(ref, remote.WithAuthFromKeychain(authn.DefaultKeychain))
+	img, err := remote.Image(ref, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain))
 	if err != nil {
 		return nil, fmt.Errorf("oci: fetching image %s@%s: %w", image, digest, err)
 	}

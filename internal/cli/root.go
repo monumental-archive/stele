@@ -8,6 +8,7 @@
 package cli
 
 import (
+	"context"
 	"flag"
 
 	"github.com/monumental-archive/stele/internal/chain"
@@ -64,7 +65,7 @@ func (rf *rootFlags) resolve() ([]byte, error) {
 		return nil, err
 	}
 
-	content, err := resolveTrustedRoot(plan)
+	content, err := resolveTrustedRoot(context.TODO(), plan)
 	if err != nil {
 		return nil, err
 	}

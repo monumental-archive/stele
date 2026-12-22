@@ -256,7 +256,7 @@ func (w *planWorld) run(t *testing.T) (*verify.ReleaseVerdict, error) {
 	t.Helper()
 	w.build(t)
 
-	return verify.Release(loadPolicy(t), coords, w.subjects,
+	return verify.Release(t.Context(), loadPolicy(t), coords, w.subjects,
 		verify.SBOMs{Assets: w.sboms(), Planned: w.inventories},
 		pins, w.store.view(), fakeBV{}, discardLog)
 }
@@ -426,7 +426,7 @@ func TestReleasePlanInputRefusals(t *testing.T) {
 			w := newPlanWorld()
 			w.build(t)
 
-			_, err := verify.Release(loadPolicy(t), coords, w.subjects,
+			_, err := verify.Release(t.Context(), loadPolicy(t), coords, w.subjects,
 				verify.SBOMs{Assets: w.sboms(), Planned: tt.planned(w)},
 				pins, w.store.view(), fakeBV{}, discardLog)
 			if err == nil {

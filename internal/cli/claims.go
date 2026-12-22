@@ -12,6 +12,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -179,7 +180,7 @@ func runDeriveClaims(ca *claimsArgs, doc io.Writer, out *latch) error {
 		Log:   out.logf,
 	}
 
-	payload, err := deriver.Derive(table, owner, repo, ca.branch)
+	payload, err := deriver.Derive(context.TODO(), table, owner, repo, ca.branch)
 	if err != nil {
 		return err
 	}

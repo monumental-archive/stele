@@ -32,12 +32,14 @@ func (c *clock) Now() time.Time {
 	return c.now
 }
 
-func (c *clock) Sleep(d time.Duration) {
+func (c *clock) Sleep(_ context.Context, d time.Duration) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	c.slept = append(c.slept, d)
 	c.now = c.now.Add(d)
+
+	return nil
 }
 
 // answer is one scripted response.
@@ -101,7 +103,7 @@ func TestTreeHeadDecodes(t *testing.T) {
 
 	c, s, _ := client(t, time.Minute, ok(goodTreeHead))
 
-	head, err := c.TreeHead(context.Background())
+	head, err := c.TreeHead(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +145,7 @@ func TestTreeHeadDecodes(t *testing.T) {
 			t.Parallel()
 
 			c, _, _ := client(t, time.Minute, ok(tc.body))
-			if _, err := c.TreeHead(context.Background()); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := c.TreeHead(t.Context()); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to say %q", err, tc.want)
 			}
 		})
@@ -157,7 +159,7 @@ func TestConsistencyDecodes(t *testing.T) {
 
 	c, s, _ := client(t, time.Minute, ok(`{"consistency": ["AAEC", "AwQF"]}`))
 
-	proof, err := c.Consistency(context.Background(), 3, 7)
+	proof, err := c.Consistency(t.Context(), 3, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +182,7 @@ func TestConsistencyDecodes(t *testing.T) {
 		t.Parallel()
 
 		c, _, _ := client(t, time.Minute, answer{status: http.StatusBadRequest})
-		if _, err := c.Consistency(context.Background(), 3, 7); err == nil ||
+		if _, err := c.Consistency(t.Context(), 3, 7); err == nil ||
 			err.Error() != "ctlog: get-sth-consistency 3..7: HTTP 400" {
 			t.Fatalf("err = %v", err)
 		}
@@ -191,7 +193,7 @@ func TestConsistencyDecodes(t *testing.T) {
 			t.Parallel()
 
 			c, _, _ := client(t, time.Minute, ok(tc.body))
-			if _, err := c.Consistency(context.Background(), 3, 7); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := c.Consistency(t.Context(), 3, 7); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to say %q", err, tc.want)
 			}
 		})
@@ -206,7 +208,7 @@ func TestEntriesDecodes(t *testing.T) {
 
 	c, s, _ := client(t, time.Minute, ok(`{"entries": [{"leaf_input": "AAE=", "extra_data": "AA=="}]}`))
 
-	page, err := c.Entries(context.Background(), 40, 44)
+	page, err := c.Entries(t.Context(), 40, 44)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +244,7 @@ func TestEntriesDecodes(t *testing.T) {
 			t.Parallel()
 
 			c, _, _ := client(t, time.Minute, ok(tc.body))
-			if _, err := c.Entries(context.Background(), 40, 41); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := c.Entries(t.Context(), 40, 41); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to say %q", err, tc.want)
 			}
 		})
@@ -252,7 +254,7 @@ func TestEntriesDecodes(t *testing.T) {
 		t.Parallel()
 
 		c, _, _ := client(t, time.Minute, answer{status: http.StatusBadRequest})
-		if _, err := c.Entries(context.Background(), 1, 2); err == nil ||
+		if _, err := c.Entries(t.Context(), 1, 2); err == nil ||
 			err.Error() != "ctlog: get-entries 1..2: HTTP 400" {
 			t.Fatalf("err = %v", err)
 		}
@@ -262,7 +264,7 @@ func TestEntriesDecodes(t *testing.T) {
 		t.Parallel()
 
 		c, _, _ := client(t, time.Minute, ok(`{"entries": []}`))
-		if _, err := c.Entries(context.Background(), 1, 2); !errors.Is(err, ctlog.ErrEmptyPage) {
+		if _, err := c.Entries(t.Context(), 1, 2); !errors.Is(err, ctlog.ErrEmptyPage) {
 			t.Fatalf("err = %v, want ErrEmptyPage", err)
 		}
 	})
@@ -271,7 +273,7 @@ func TestEntriesDecodes(t *testing.T) {
 		t.Parallel()
 
 		c, s, _ := client(t, time.Minute, ok(`{}`))
-		if _, err := c.Entries(context.Background(), 5, 4); err == nil ||
+		if _, err := c.Entries(t.Context(), 5, 4); err == nil ||
 			!strings.Contains(err.Error(), "get-entries 5..4 is an empty range") || len(s.asked) != 0 {
 			t.Fatalf("err = %v after %d requests", err, len(s.asked))
 		}
@@ -415,7 +417,7 @@ func TestTheLadder(t *testing.T) {
 
 			c, _, clk := client(t, tc.budget, tc.answers...)
 
-			_, err := c.TreeHead(context.Background())
+			_, err := c.TreeHead(t.Context())
 
 			switch {
 			case tc.want == "" && err != nil:
@@ -476,7 +478,7 @@ func TestTheTransport(t *testing.T) {
 		t.Parallel()
 
 		c, _ := newC("://no-scheme", failingDoer{}, time.Minute)
-		if _, err := c.TreeHead(context.Background()); err == nil || !strings.HasPrefix(err.Error(), "ctlog: get-sth: ") ||
+		if _, err := c.TreeHead(t.Context()); err == nil || !strings.HasPrefix(err.Error(), "ctlog: get-sth: ") ||
 			c.Stats().Requests != 0 {
 			t.Fatalf("err = %v, %d requests", err, c.Stats().Requests)
 		}
@@ -487,7 +489,7 @@ func TestTheTransport(t *testing.T) {
 
 		c, clk := newC("https://ct.example", failingDoer{err: errors.New("dial tcp: no route")}, 8*time.Second)
 
-		_, err := c.TreeHead(context.Background())
+		_, err := c.TreeHead(t.Context())
 		if err == nil || !strings.Contains(err.Error(), "dial tcp: no route") || !errors.Is(err, ctlog.ErrBudget) ||
 			c.Stats().Unavailable != 2 || !slices.Equal(clk.slept, []time.Duration{5 * time.Second}) {
 			t.Fatalf("err = %v, stats %+v, waits %v", err, c.Stats(), clk.slept)
@@ -499,7 +501,7 @@ func TestTheTransport(t *testing.T) {
 
 		c, _ := newC("https://ct.example", failingDoer{body: true}, time.Second)
 
-		_, err := c.TreeHead(context.Background())
+		_, err := c.TreeHead(t.Context())
 		if err == nil || !strings.Contains(err.Error(), "connection reset mid-body") || c.Stats().Unavailable != 1 {
 			t.Fatalf("err = %v, stats %+v", err, c.Stats())
 		}
@@ -517,7 +519,7 @@ func TestTheTransport(t *testing.T) {
 
 		c, _ := newC(big.URL, big.Client(), time.Minute)
 
-		_, err := c.TreeHead(context.Background())
+		_, err := c.TreeHead(t.Context())
 		if err == nil || !strings.Contains(err.Error(), "the answer is larger than 67108864 bytes") ||
 			c.Stats().Requests != 1 {
 			t.Fatalf("err = %v, stats %+v", err, c.Stats())
@@ -529,7 +531,7 @@ func TestTheTransport(t *testing.T) {
 
 		c, _ := newC("https://ct.example", failingDoer{}, 0)
 
-		_, err := c.TreeHead(context.Background())
+		_, err := c.TreeHead(t.Context())
 		if !errors.Is(err, ctlog.ErrBudget) || err.Error() != "ctlog: the run's budget ended before get-sth" ||
 			c.Stats().Requests != 0 {
 			t.Fatalf("err = %v, stats %+v", err, c.Stats())
@@ -552,7 +554,9 @@ func TestWallClock(t *testing.T) {
 	var c ctlog.WallClock
 
 	before := c.Now()
-	c.Sleep(time.Millisecond)
+	if err := c.Sleep(t.Context(), time.Millisecond); err != nil {
+		t.Fatalf("Sleep = %v", err)
+	}
 
 	if !c.Now().After(before) {
 		t.Fatal("the wall clock did not move")

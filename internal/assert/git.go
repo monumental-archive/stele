@@ -6,6 +6,7 @@
 package assert
 
 import (
+	"context"
 	"strconv"
 
 	"github.com/monumental-archive/stele/internal/gitrepo"
@@ -19,23 +20,23 @@ import (
 // releases.
 type GitReader interface {
 	// TagRefs lists every tag ref of one repository.
-	TagRefs(owner, repo string) ([]gitrepo.TagRef, error)
+	TagRefs(ctx context.Context, owner, repo string) ([]gitrepo.TagRef, error)
 	// ResolveTag resolves one tag ref to its target: an annotated tag
 	// through its object, which is returned beside it; a lightweight
 	// one directly, with a nil object.
-	ResolveTag(owner, repo string, ref gitrepo.TagRef) (string, *gitrepo.TagObject, error)
+	ResolveTag(ctx context.Context, owner, repo string, ref gitrepo.TagRef) (string, *gitrepo.TagObject, error)
 	// ChainNotes reads every note blob on the given notes ref. An
 	// absent ref is an empty chain — an answer, not an error.
-	ChainNotes(owner, repo, notesRef string) ([]gitrepo.ChainNote, error)
+	ChainNotes(ctx context.Context, owner, repo, notesRef string) ([]gitrepo.ChainNote, error)
 	// CommitMeta reads one commit's parents and committer time.
-	CommitMeta(owner, repo, rev string) (*gitrepo.CommitMeta, error)
+	CommitMeta(ctx context.Context, owner, repo, rev string) (*gitrepo.CommitMeta, error)
 	// IsAncestor reports whether base is an ancestor of (or is) head.
-	IsAncestor(owner, repo, base, head string) (bool, error)
+	IsAncestor(ctx context.Context, owner, repo, base, head string) (bool, error)
 	// Reachable reports whether a commit is reachable from some branch
 	// or some tag: false means no branch and no tag reaches it, so it is
 	// an ancestor of no tag's target. Absence is typed; a reader that
 	// cannot tell refuses rather than answer false.
-	Reachable(owner, repo, rev string) (bool, error)
+	Reachable(ctx context.Context, owner, repo, rev string) (bool, error)
 }
 
 // TagResolver resolves one release tag to the commit it targets — the
@@ -43,7 +44,7 @@ type GitReader interface {
 // same resolution the tag audit reads every tag through, so the two
 // cannot come to disagree about what a tag points at.
 type TagResolver interface {
-	TagCommit(owner, repo, tag string) (string, error)
+	TagCommit(ctx context.Context, owner, repo, tag string) (string, error)
 }
 
 // fetchReporter is what a reader that fetched may report about its

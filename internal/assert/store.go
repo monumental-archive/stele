@@ -17,6 +17,7 @@
 package assert
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -67,7 +68,7 @@ type Attestor interface {
 	// when predicateType is non-empty — carries that predicate. Any
 	// candidate suffices: mid-bump a repo can declare several, and the
 	// artifact must verify under one of them.
-	Verify(owner, repo, subjectDigest string, candidates []Candidate, predicateType string) error
+	Verify(ctx context.Context, owner, repo, subjectDigest string, candidates []Candidate, predicateType string) error
 }
 
 // serverURL is the host every GitHub Actions identity lives under —
@@ -112,13 +113,13 @@ func blind(assertion, subject, thing string, err error) error {
 
 // continuous walks the repos that publish rolling digests and proves
 // each one's latest digest verifies.
-func (w *evidenceWalk) continuous(repo string) error {
+func (w *evidenceWalk) continuous(ctx context.Context, repo string) error {
 	c := w.pol.Continuous
 	if c == nil {
 		return nil
 	}
 
-	stub, ok, err := w.forge.FileAt(w.org, repo, *c.StubPath, defaultRef)
+	stub, ok, err := w.forge.FileAt(ctx, w.org, repo, *c.StubPath, defaultRef)
 	if err != nil {
 		return fmt.Errorf("assert: continuous stub of %s: %w", repo, err)
 	}
@@ -127,7 +128,7 @@ func (w *evidenceWalk) continuous(repo string) error {
 		return nil // not a publishing repo — an answer, not a gap
 	}
 
-	digest, err := w.forge.PackageVersionDigest(w.org, repo, *c.Tag)
+	digest, err := w.forge.PackageVersionDigest(ctx, w.org, repo, *c.Tag)
 	if err != nil {
 		return fmt.Errorf("assert: package versions of %s: %w", repo, err)
 	}
@@ -142,7 +143,7 @@ func (w *evidenceWalk) continuous(repo string) error {
 
 	w.checked++
 
-	derived, err := w.signerPins(stub, *c.StubUses, *c.SignerPinPattern)
+	derived, err := w.signerPins(ctx, stub, *c.StubUses, *c.SignerPinPattern)
 	if err != nil {
 		return err
 	}
@@ -174,7 +175,7 @@ func (w *evidenceWalk) continuous(repo string) error {
 		})
 	}
 
-	if verr := w.attestor.Verify(w.org, repo, digest, candidates, ""); verr != nil {
+	if verr := w.attestor.Verify(ctx, w.org, repo, digest, candidates, ""); verr != nil {
 		if unseen(verr) {
 			return blind(assertContinuous, subject, "attestations in the store", verr)
 		}
@@ -215,7 +216,7 @@ func stubCallRE(stubUses string) (*regexp.Regexp, error) {
 // demanded an identity no consumer's release could yet have signed
 // under. Derived through the stub's pin, the declared set and the
 // signing surface move together, because they ARE the same release.
-func (w *evidenceWalk) signerPins(stub []byte, stubUses, pattern string) (derivedPins, error) {
+func (w *evidenceWalk) signerPins(ctx context.Context, stub []byte, stubUses, pattern string) (derivedPins, error) {
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return derivedPins{}, fmt.Errorf("assert: signer pin pattern: %w", err)
@@ -256,7 +257,7 @@ func (w *evidenceWalk) signerPins(stub []byte, stubUses, pattern string) (derive
 
 		path, sha := string(call[pathGroup]), string(call[shaGroup])
 
-		content, found, ferr := w.forge.FileAt(shared.Owner, shared.Name, path, sha)
+		content, found, ferr := w.forge.FileAt(ctx, shared.Owner, shared.Name, path, sha)
 		if ferr != nil {
 			return derivedPins{}, fmt.Errorf("assert: %s/%s %s at %s: %w",
 				shared.Owner, shared.Name, path, sha, ferr)
@@ -362,11 +363,11 @@ func scopeAssertion(s *BaseImageScope) string {
 // file lives in the policy-owning checkout and arrives read, keyed by
 // scope name: a Renovate roll that outran the approval run surfaces
 // here, not at the next release.
-func (w *evidenceWalk) baseImagesInCheckout(pinFiles map[string][]byte) error {
+func (w *evidenceWalk) baseImagesInCheckout(ctx context.Context, pinFiles map[string][]byte) error {
 	scopes := w.baseScopes()
 	for i := range scopes {
 		if s := &scopes[i]; *s.Mechanism == MechanismPinFile {
-			if err := w.pinFileScope(s, pinFiles[*s.Name]); err != nil {
+			if err := w.pinFileScope(ctx, s, pinFiles[*s.Name]); err != nil {
 				return err
 			}
 		}
@@ -380,11 +381,11 @@ func (w *evidenceWalk) baseImagesInCheckout(pinFiles map[string][]byte) error {
 // live in the population rather than in the policy-owning checkout —
 // the caller's build file is where its bases are named — so they ride
 // the repo loop the population already drives.
-func (w *evidenceWalk) baseImagesInRepo(repo string) error {
+func (w *evidenceWalk) baseImagesInRepo(ctx context.Context, repo string) error {
 	scopes := w.baseScopes()
 	for i := range scopes {
 		if s := &scopes[i]; *s.Mechanism == MechanismProvenanceVerified || *s.Mechanism == MechanismSharedSigner {
-			if err := w.prefixScope(s, repo); err != nil {
+			if err := w.prefixScope(ctx, s, repo); err != nil {
 				return err
 			}
 		}
@@ -395,7 +396,7 @@ func (w *evidenceWalk) baseImagesInRepo(repo string) error {
 
 // pinFileScope proves every digest-pinned base the scope's file
 // carries holds an approval attestation from the declared attestor.
-func (w *evidenceWalk) pinFileScope(s *BaseImageScope, content []byte) error {
+func (w *evidenceWalk) pinFileScope(ctx context.Context, s *BaseImageScope, content []byte) error {
 	assertion := scopeAssertion(s)
 
 	// The pin file itself is one check: declared and unreadable, or
@@ -432,7 +433,7 @@ func (w *evidenceWalk) pinFileScope(s *BaseImageScope, content []byte) error {
 		pin := w.check(ref, assertion)
 
 		if err := w.attestor.Verify(
-			w.org, *s.AttestorRepo, refDigest(ref),
+			ctx, w.org, *s.AttestorRepo, refDigest(ref),
 			[]Candidate{{Identity: *s.AttestorIdentity}}, *s.PredicateType,
 		); err != nil {
 			if unseen(err) {
@@ -454,8 +455,8 @@ func (w *evidenceWalk) pinFileScope(s *BaseImageScope, content []byte) error {
 // that this repository's build file instantiates, by the scope's own
 // judgment (JudgeBase) — the one definition `stele verify base`
 // applies too.
-func (w *evidenceWalk) prefixScope(s *BaseImageScope, repo string) error {
-	content, ok, err := w.forge.FileAt(w.org, repo, *s.FromFile, defaultRef)
+func (w *evidenceWalk) prefixScope(ctx context.Context, s *BaseImageScope, repo string) error {
+	content, ok, err := w.forge.FileAt(ctx, w.org, repo, *s.FromFile, defaultRef)
 	if err != nil {
 		return fmt.Errorf("assert: build file of %s: %w", repo, err)
 	}
@@ -479,7 +480,7 @@ func (w *evidenceWalk) prefixScope(s *BaseImageScope, repo string) error {
 
 		pin := w.check(ref, assertion)
 
-		if _, err := s.JudgeBase(ref, w.attestor, pin.Diverged); err != nil {
+		if _, err := s.JudgeBase(ctx, ref, w.attestor, pin.Diverged); err != nil {
 			return err
 		}
 

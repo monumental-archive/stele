@@ -5,6 +5,8 @@
 
 package verify
 
+import "context"
+
 // StoreView answers what a Store answers, asking it once: the first
 // answer for a repository and digest, bundles or refusal, is every
 // later one. One view serves one release and is dropped with it, so
@@ -35,12 +37,12 @@ func NewStoreView(store Store) *StoreView {
 }
 
 // Bundles is the store's answer for one digest, read on first asking.
-func (v *StoreView) Bundles(slug, sha256Hex string) ([]StoredBundle, error) {
+func (v *StoreView) Bundles(ctx context.Context, slug, sha256Hex string) ([]StoredBundle, error) {
 	q := storeQuestion{slug: slug, sha256Hex: sha256Hex}
 
 	a, asked := v.answers[q]
 	if !asked {
-		a.bundles, a.err = v.store.Bundles(slug, sha256Hex)
+		a.bundles, a.err = v.store.Bundles(ctx, slug, sha256Hex)
 		v.answers[q] = a
 	}
 

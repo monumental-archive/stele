@@ -9,12 +9,12 @@
 package gh_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/monumental-archive/stele/internal/gh"
 )
@@ -24,7 +24,7 @@ import (
 // documented stance on an absence.
 type read struct {
 	name string
-	call func(*gh.Client) (bool, error)
+	call func(context.Context, *gh.Client) (bool, error)
 	// absentIsAnswer records the reads whose 404 is a fact about the
 	// subject ("no such file", "no attestations") rather than a
 	// missing population source.
@@ -39,58 +39,64 @@ type read struct {
 //nolint:funlen // one row per read is the point: a short list is an incomplete walk
 func everyRead() []read {
 	return []read{
-		{name: "ListRepos", decodes: true, call: func(c *gh.Client) (bool, error) {
-			out, err := c.ListRepos("acme")
+		{name: "ListRepos", decodes: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
+			out, err := c.ListRepos(ctx, "acme")
 
 			return len(out) > 0, err
 		}},
-		{name: "ReleaseTags", decodes: true, call: func(c *gh.Client) (bool, error) {
-			out, err := c.ReleaseTags("acme", "widget")
+		{name: "ReleaseTags", decodes: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
+			out, err := c.ReleaseTags(ctx, "acme", "widget")
 
 			return len(out) > 0, err
 		}},
-		{name: "ReleaseAssets", decodes: true, call: func(c *gh.Client) (bool, error) {
-			out, err := c.ReleaseAssets("acme", "widget", "v1.0.0")
+		{name: "ReleaseAssets", decodes: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
+			out, err := c.ReleaseAssets(ctx, "acme", "widget", "v1.0.0")
 
 			return len(out) > 0, err
 		}},
-		{name: "Asset", call: func(c *gh.Client) (bool, error) {
-			out, err := c.Asset("acme", "widget", "v1.0.0", "app.bin")
+		{name: "Asset", call: func(ctx context.Context, c *gh.Client) (bool, error) {
+			out, err := c.Asset(ctx, "acme", "widget", "v1.0.0", "app.bin")
 
 			return len(out) > 0, err
 		}},
-		{name: "FileAt", absentIsAnswer: true, call: func(c *gh.Client) (bool, error) {
-			_, ok, err := c.FileAt("acme", "widget", "ci.yml", "v1.0.0")
+		{name: "FileAt", absentIsAnswer: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
+			_, ok, err := c.FileAt(ctx, "acme", "widget", "ci.yml", "v1.0.0")
 
 			return ok, err
 		}},
-		{name: "Attestations", absentIsAnswer: true, decodes: true, call: func(c *gh.Client) (bool, error) {
-			out, err := c.Attestations("acme", "widget", testHex)
+		{
+			name: "Attestations", absentIsAnswer: true, decodes: true,
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, err := c.Attestations(ctx, "acme", "widget", testHex)
 
-			return len(out) > 0, err
-		}},
+				return len(out) > 0, err
+			},
+		},
 		// The owner's store is named by the owner's kind, read first: a
 		// 404 there is an owner that does not exist, never an answer.
-		{name: "OwnerAttestations", decodes: true, call: func(c *gh.Client) (bool, error) {
-			out, err := c.Attestations("acme", "", testHex)
+		{name: "OwnerAttestations", decodes: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
+			out, err := c.Attestations(ctx, "acme", "", testHex)
 
 			return len(out) > 0, err
 		}},
-		{name: "PackageVersionDigest", decodes: true, call: func(c *gh.Client) (bool, error) {
-			out, err := c.PackageVersionDigest("acme", "widget", "latest")
+		{name: "PackageVersionDigest", decodes: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
+			out, err := c.PackageVersionDigest(ctx, "acme", "widget", "latest")
 
 			return out != "", err
 		}},
-		{name: "Workflows", absentIsAnswer: true, decodes: true, call: func(c *gh.Client) (bool, error) {
-			out, err := c.Workflows("acme", "widget")
+		{name: "Workflows", absentIsAnswer: true, decodes: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
+			out, err := c.Workflows(ctx, "acme", "widget")
 
 			return len(out) > 0, err
 		}},
-		{name: "FailedRuns", absentIsAnswer: true, decodes: true, call: func(c *gh.Client) (bool, error) {
-			out, err := c.FailedRuns("acme", "widget", "v1.0.0")
+		{
+			name: "FailedRuns", absentIsAnswer: true, decodes: true,
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, err := c.FailedRuns(ctx, "acme", "widget", "v1.0.0")
 
-			return len(out) > 0, err
-		}},
+				return len(out) > 0, err
+			},
+		},
 	}
 }
 
@@ -110,7 +116,7 @@ func everyPath(t *testing.T, status int, body string) *gh.Client {
 	ownTransport(c, srv)
 	c.Base = srv.URL
 	c.Download = srv.URL
-	c.Sleep = func(time.Duration) {}
+	c.Sleep = noWait
 
 	return c
 }
@@ -128,7 +134,7 @@ func TestEveryReadRefusesAnUnreadableForge(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
 
-			answered, err := r.call(c)
+			answered, err := r.call(t.Context(), c)
 			if err == nil {
 				t.Fatalf("%s answered %v over a forbidden forge — unreadable is not empty", r.name, answered)
 			}
@@ -150,7 +156,7 @@ func TestAbsenceIsAnswerOrRefusal(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
 
-			answered, err := r.call(c)
+			answered, err := r.call(t.Context(), c)
 
 			if !r.absentIsAnswer {
 				if err == nil {
@@ -185,7 +191,7 @@ func TestDecodingReadsRefuseGarbage(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
 
-			answered, err := r.call(c)
+			answered, err := r.call(t.Context(), c)
 
 			if r.decodes {
 				if err == nil {
@@ -212,7 +218,7 @@ func TestStatusClasses(t *testing.T) {
 	t.Run("401 is the unreadable sentinel", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := everyPath(t, http.StatusUnauthorized, "").ListRepos("acme")
+		_, err := everyPath(t, http.StatusUnauthorized, "").ListRepos(t.Context(), "acme")
 		if !errors.Is(err, gh.ErrForbidden) {
 			t.Fatalf("401 = %v, want ErrForbidden", err)
 		}
@@ -221,7 +227,7 @@ func TestStatusClasses(t *testing.T) {
 	t.Run("an unclassified 4xx names the status alone", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := everyPath(t, http.StatusBadRequest, "server-controlled prose").ListRepos("acme")
+		_, err := everyPath(t, http.StatusBadRequest, "server-controlled prose").ListRepos(t.Context(), "acme")
 		if err == nil || !strings.Contains(err.Error(), "HTTP 400") {
 			t.Fatalf("400 = %v, want the status", err)
 		}
@@ -250,9 +256,9 @@ func TestTransportFaults(t *testing.T) {
 		c := gh.New("")
 		ownTransport(c, nil)
 		c.Base = unbuildable
-		c.Sleep = func(time.Duration) {}
+		c.Sleep = noWait
 
-		if _, err := c.ListRepos("acme"); err == nil || !strings.Contains(err.Error(), "build request") {
+		if _, err := c.ListRepos(t.Context(), "acme"); err == nil || !strings.Contains(err.Error(), "build request") {
 			t.Fatalf("Repos = %v, want the build-request refusal", err)
 		}
 	})
@@ -263,9 +269,9 @@ func TestTransportFaults(t *testing.T) {
 		c := gh.New("")
 		ownTransport(c, nil)
 		c.Download = unbuildable
-		c.Sleep = func(time.Duration) {}
+		c.Sleep = noWait
 
-		if _, err := c.Asset("acme", "widget", "v1.0.0", "app.bin"); err == nil ||
+		if _, err := c.Asset(t.Context(), "acme", "widget", "v1.0.0", "app.bin"); err == nil ||
 			!strings.Contains(err.Error(), "build request") {
 			t.Fatalf("Asset = %v, want the build-request refusal", err)
 		}
@@ -278,11 +284,11 @@ func TestTransportFaults(t *testing.T) {
 		dead := deadServer(t)
 		c.Base, c.Download = dead, dead
 
-		if _, err := c.ListRepos("acme"); err == nil {
+		if _, err := c.ListRepos(t.Context(), "acme"); err == nil {
 			t.Error("Repos over a dead API host did not refuse")
 		}
 
-		if _, err := c.Asset("acme", "widget", "v1.0.0", "app.bin"); err == nil {
+		if _, err := c.Asset(t.Context(), "acme", "widget", "v1.0.0", "app.bin"); err == nil {
 			t.Error("Asset over a dead download host did not refuse")
 		}
 	})
@@ -292,11 +298,11 @@ func TestTransportFaults(t *testing.T) {
 
 		c := truncatingServer(t)
 
-		if _, err := c.ListRepos("acme"); err == nil || !strings.Contains(err.Error(), "read") {
+		if _, err := c.ListRepos(t.Context(), "acme"); err == nil || !strings.Contains(err.Error(), "read") {
 			t.Errorf("Repos = %v, want the read refusal", err)
 		}
 
-		if _, err := c.Asset("acme", "widget", "v1.0.0", "app.bin"); err == nil ||
+		if _, err := c.Asset(t.Context(), "acme", "widget", "v1.0.0", "app.bin"); err == nil ||
 			!strings.Contains(err.Error(), "read") {
 			t.Errorf("Asset = %v, want the read refusal", err)
 		}
@@ -344,7 +350,7 @@ func truncatingServer(t *testing.T) *gh.Client {
 	ownTransport(c, srv)
 	c.Base = srv.URL
 	c.Download = srv.URL
-	c.Sleep = func(time.Duration) {}
+	c.Sleep = noWait
 
 	return c
 }
@@ -367,9 +373,9 @@ func TestPaginationBound(t *testing.T) {
 	c := gh.New("")
 	ownTransport(c, srv)
 	c.Base = srv.URL
-	c.Sleep = func(time.Duration) {}
+	c.Sleep = noWait
 
-	if _, err := c.ListRepos("acme"); err == nil || !strings.Contains(err.Error(), "did not converge") {
+	if _, err := c.ListRepos(t.Context(), "acme"); err == nil || !strings.Contains(err.Error(), "did not converge") {
 		t.Fatalf("Repos = %v, want the pagination bound", err)
 	}
 }
@@ -382,7 +388,7 @@ func TestAssetRetryExhausted(t *testing.T) {
 
 	c, seen := flakyServer(t, http.StatusTooManyRequests, 99)
 
-	if _, err := c.Asset("acme", "widget", "v1.0.0", "app.bin"); err == nil ||
+	if _, err := c.Asset(t.Context(), "acme", "widget", "v1.0.0", "app.bin"); err == nil ||
 		!strings.Contains(err.Error(), "after 4 attempts") {
 		t.Fatalf("Asset = %v, want the bounded refusal", err)
 	}
@@ -429,7 +435,7 @@ func crookedServer(t *testing.T) *gh.Client {
 	c := gh.New("")
 	ownTransport(c, srv)
 	c.Base = srv.URL
-	c.Sleep = func(time.Duration) {}
+	c.Sleep = noWait
 
 	return c
 }
@@ -445,7 +451,7 @@ func TestHalfAnsweredReads(t *testing.T) {
 	t.Run("an envelope that declares base64 and is not", func(t *testing.T) {
 		t.Parallel()
 
-		if _, _, err := c.FileAt("acme", "widget", "badb64.yml", "v1"); err == nil ||
+		if _, _, err := c.FileAt(t.Context(), "acme", "widget", "badb64.yml", "v1"); err == nil ||
 			!strings.Contains(err.Error(), "base64") {
 			t.Fatalf("FileAt = %v, want the base64 refusal", err)
 		}
@@ -454,7 +460,7 @@ func TestHalfAnsweredReads(t *testing.T) {
 	t.Run("a listed workflow the credential cannot read", func(t *testing.T) {
 		t.Parallel()
 
-		out, err := c.Workflows("acme", "widget")
+		out, err := c.Workflows(t.Context(), "acme", "widget")
 		if !errors.Is(err, gh.ErrForbidden) {
 			t.Fatalf("Workflows = %v, %v — an unreadable member is not a shorter list", out, err)
 		}
