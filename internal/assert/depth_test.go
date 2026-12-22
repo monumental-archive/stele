@@ -42,7 +42,8 @@ type fakeDeep struct {
 }
 
 func (d *fakeDeep) Release(
-	_ verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins, decision bool,
+	_ verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
+	_ *verify.StoreView, decision bool,
 ) error {
 	d.releasePins = append(d.releasePins, pins)
 	d.subjects = len(subjects)
@@ -63,7 +64,9 @@ func (d *fakeDeep) SourceVSA(_ verify.Coords, envelope []byte, pins verify.Pins)
 	return d.sourceErr
 }
 
-func (d *fakeDeep) VSA(_ verify.Coords, _ []verify.Subject, pins verify.Pins, demand *verify.EnrichmentDemand) error {
+func (d *fakeDeep) VSA(
+	_ verify.Coords, _ []verify.Subject, pins verify.Pins, _ *verify.StoreView, demand *verify.EnrichmentDemand,
+) error {
 	d.vsaPins = append(d.vsaPins, pins)
 	d.demands = append(d.demands, demand)
 

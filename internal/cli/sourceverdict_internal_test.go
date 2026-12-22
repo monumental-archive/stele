@@ -1098,7 +1098,7 @@ func TestLoadFullDepthSourceHistory(t *testing.T) {
 
 	px := files(t)
 
-	_, history, err := loadFullDepth(px.policy, []byte(`{"any": "bytes"}`), &storeForge{}, noPins{}, true, nil)
+	_, history, err := loadFullDepth(px.policy, []byte(`{"any": "bytes"}`), noPins{}, true, nil)
 	if err != nil {
 		t.Fatalf("loadFullDepth = %v", err)
 	}
@@ -1108,7 +1108,7 @@ func TestLoadFullDepthSourceHistory(t *testing.T) {
 		t.Fatalf("history session = %+v, want the protected branches, the ledger and the tags, unshallow", history)
 	}
 
-	_, history, err = loadFullDepth(px.policy, []byte(`{"any": "bytes"}`), &storeForge{}, noPins{}, false, nil)
+	_, history, err = loadFullDepth(px.policy, []byte(`{"any": "bytes"}`), noPins{}, false, nil)
 	if err != nil || history != nil {
 		t.Fatalf("loadFullDepth owing nothing = %v, %v — want no history session", history, err)
 	}
@@ -1130,7 +1130,7 @@ func TestLoadFullDepthSourceHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := loadFullDepth(sourceless, nil, &storeForge{}, noPins{}, true, nil); err == nil ||
+	if _, _, err := loadFullDepth(sourceless, nil, noPins{}, true, nil); err == nil ||
 		!strings.Contains(err.Error(), "owes source verdicts but the verify policy declares no source section") {
 		t.Fatalf("loadFullDepth = %v, want the undeclared history refused by name", err)
 	}

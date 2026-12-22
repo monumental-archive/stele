@@ -148,21 +148,21 @@ func (w *evidenceWalk) release(repo, tag string) error {
 		have[a] = true
 	}
 
-	bundles := w.requiredAssets(subject, contract, assets, have)
+	reads := w.reads(repo, tag, w.requiredAssets(subject, contract, assets, have))
 	sourceVerdict := w.sourceVerdictPresent(repo, tag, contract, have)
 
 	if contract.StoreVSA {
-		if err := w.storeVerdicts(repo, tag, bundles); err != nil {
+		if err := w.storeVerdicts(repo, tag, reads.bundles(), reads.store); err != nil {
 			return err
 		}
 	}
 
 	if w.full != nil {
-		if err := w.fullDepth(repo, tag, contract, bundles); err != nil {
+		if err := w.fullDepth(repo, tag, contract, reads); err != nil {
 			return err
 		}
 
-		return w.sourceVerdictDeep(repo, tag, sourceVerdict)
+		return w.sourceVerdictDeep(repo, tag, sourceVerdict, reads)
 	}
 
 	return nil
@@ -201,7 +201,7 @@ func (w *evidenceWalk) sourceVerdictPresent(repo, tag string, contract *Contract
 // verify engine — the single-release read a stranger runs, the same
 // depth split the release decision has: presence asks that it exists,
 // full depth that it verifies.
-func (w *evidenceWalk) sourceVerdictDeep(repo, tag string, present bool) error {
+func (w *evidenceWalk) sourceVerdictDeep(repo, tag string, present bool, reads *releaseReads) error {
 	if !present {
 		return nil
 	}
@@ -221,7 +221,7 @@ func (w *evidenceWalk) sourceVerdictDeep(repo, tag string, present bool) error {
 		return nil
 	}
 
-	pins, err := w.resolvePins(repo, tag)
+	pins, err := reads.pins()
 	if err != nil {
 		if unseen(err) {
 			return blind(deepSourceVerdict, subject, "signing pins", err)
@@ -355,25 +355,24 @@ type stmtSubjects struct {
 
 // storeVerdicts asserts a store-resident VSA over every subject the
 // present bundles cover.
-func (w *evidenceWalk) storeVerdicts(repo, tag string, bundles []string) error {
+func (w *evidenceWalk) storeVerdicts(repo, tag string, bundles []classBundle, store *verify.StoreView) error {
 	subject := repo + "@" + tag
 	seen := map[string]bool{}
 
-	for _, asset := range bundles {
-		readable := w.check(subject, asset+":unreadable")
+	for _, bundle := range bundles {
+		readable := w.check(subject, bundle.name+":unreadable")
 
-		raw, err := w.forge.Asset(w.org, repo, tag, asset)
-		if err != nil {
-			if unseen(err) {
-				return blind("store verdicts", subject, asset, err)
+		if bundle.err != nil {
+			if unseen(bundle.err) {
+				return blind("store verdicts", subject, bundle.name, bundle.err)
 			}
 
-			readable.Diverged(err.Error())
+			readable.Diverged(bundle.err.Error())
 
 			continue
 		}
 
-		digests, err := subjectDigests(raw)
+		digests, err := subjectDigests(bundle.raw)
 		if err != nil {
 			readable.Diverged(err.Error())
 
@@ -387,7 +386,7 @@ func (w *evidenceWalk) storeVerdicts(repo, tag string, bundles []string) error {
 
 			seen[d] = true
 
-			ok, err := w.storeHasVSA(repo, d)
+			ok, err := w.storeHasVSA(store, repo, d)
 			if err != nil {
 				return err
 			}
@@ -459,14 +458,14 @@ func (w *evidenceWalk) vsaFindings(subject string) []string {
 // storeHasVSA peeks the stored bundles for one digest for a VSA
 // predicate type. Presence depth: the cryptographic judgment is the
 // full-depth leg (#4), which reuses the verify engine.
-func (w *evidenceWalk) storeHasVSA(repo, digest string) (bool, error) {
-	stored, err := w.forge.Attestations(w.org, repo, digest)
+func (w *evidenceWalk) storeHasVSA(store *verify.StoreView, repo, digest string) (bool, error) {
+	stored, err := store.Bundles(w.org+"/"+repo, digest)
 	if err != nil {
 		return false, fmt.Errorf("assert: store for sha256:%s: %w", digest, err)
 	}
 
-	for _, raw := range stored {
-		line, err := jsonx.DecodeForeign[bundleLine](raw)
+	for _, sb := range stored {
+		line, err := jsonx.DecodeForeign[bundleLine](sb.Bundle)
 		if err != nil || line.DSSEEnvelope == nil || line.DSSEEnvelope.Payload == nil {
 			continue
 		}

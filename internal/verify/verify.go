@@ -75,7 +75,8 @@ type StoredBundle struct {
 
 // Store fetches the attestation bundles published for one artifact
 // digest — the same API a stranger queries, which is what makes a
-// fetch here also a persistence proof.
+// fetch here also a persistence proof. The engine reads one through a
+// StoreView, so an implementation need remember nothing.
 type Store interface {
 	Bundles(slug, sha256Hex string) ([]StoredBundle, error)
 }

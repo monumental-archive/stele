@@ -8,6 +8,7 @@ package assert_test
 import (
 	"encoding/base64"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -145,11 +146,15 @@ type fakeForge struct {
 	// contract manifest and a bundle asset are separate reads, and
 	// only one of them being unreadable is a different verdict.
 	assetErr map[string]error
-	// lateAssetErr fails the same key from its SECOND read on: the
-	// presence leg and the deep leg read one class bundle each, and
-	// only the deep read refusing reaches the deep site.
-	lateAssetErr map[string]error
-	assetReads   map[string]int
+	// Every read made, in order.
+	assetReads []string // repo@tag/name
+	storeReads []string // digest
+	fileReads  []string // repo:ref:path
+}
+
+// reads counts how often a recorded list of reads names one thing.
+func reads(made []string, of string) int {
+	return len(slices.DeleteFunc(slices.Clone(made), func(r string) bool { return r != of }))
 }
 
 func (f *fakeForge) ListRepos(string) ([]gh.Repo, error) {
@@ -208,21 +213,13 @@ func (f *fakeForge) ReleaseAssets(_, repo, tag string) ([]string, error) {
 }
 
 func (f *fakeForge) Asset(_, repo, tag, name string) ([]byte, error) {
+	f.assetReads = append(f.assetReads, repo+"@"+tag+"/"+name)
+
 	if err := f.tear("Asset"); err != nil {
 		return nil, err
 	}
 
 	if err := f.assetErr[repo+"@"+tag+"/"+name]; err != nil {
-		return nil, err
-	}
-
-	if f.assetReads == nil {
-		f.assetReads = map[string]int{}
-	}
-
-	f.assetReads[repo+"@"+tag+"/"+name]++
-
-	if err := f.lateAssetErr[repo+"@"+tag+"/"+name]; err != nil && f.assetReads[repo+"@"+tag+"/"+name] > 1 {
 		return nil, err
 	}
 
@@ -248,6 +245,8 @@ func (f *fakeForge) TagCommit(_, _, tag string) (string, error) {
 
 //nolint:gocritic // unnamedResult: the Forge interface documents the results
 func (f *fakeForge) FileAt(_, repo, path, ref string) ([]byte, bool, error) {
+	f.fileReads = append(f.fileReads, repo+":"+ref+":"+path)
+
 	if err := f.tear("FileAt"); err != nil {
 		return nil, false, err
 	}
@@ -262,6 +261,8 @@ func (f *fakeForge) FileAt(_, repo, path, ref string) ([]byte, bool, error) {
 }
 
 func (f *fakeForge) Attestations(_, _, digest string) ([]jsonx.Raw, error) {
+	f.storeReads = append(f.storeReads, digest)
+
 	if err := f.tear("Attestations"); err != nil {
 		return nil, err
 	}

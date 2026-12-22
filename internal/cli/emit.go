@@ -664,7 +664,9 @@ func runEmitVSA(ea *emitArgs, out *latch) error {
 
 	sboms := verify.SBOMs{Assets: ea.sbomList, Planned: ea.inventoryList}
 
-	verdict, err := verify.Release(ea.p, ea.coords, ea.subjectList, sboms, pins, newStore(false), ea.bv, out.logf)
+	verdict, err := verify.Release(
+		ea.p, ea.coords, ea.subjectList, sboms, pins, verify.NewStoreView(newStore(false)), ea.bv, out.logf,
+	)
 	if err != nil {
 		return err
 	}

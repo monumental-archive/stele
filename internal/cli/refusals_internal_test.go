@@ -727,21 +727,7 @@ func TestLoadFullDepthRefusesABrokenRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := loadFullDepth(vp, []byte("not a trusted root"), &storeForge{}, noPins{}, false, nil); err == nil {
+	if _, _, err := loadFullDepth(vp, []byte("not a trusted root"), noPins{}, false, nil); err == nil {
 		t.Fatal("loadFullDepth accepted a root that is not one")
-	}
-}
-
-// TestForgeStoreCarriesTheForgeRefusal: the deep leg reads the store
-// through the walk's forge, so a forge that cannot read must surface
-// as a refusal, never as an empty bundle list read as "nothing
-// attested".
-func TestForgeStoreCarriesTheForgeRefusal(t *testing.T) {
-	t.Parallel()
-
-	f := &storeForge{err: errors.New("store torn")}
-
-	if _, err := (forgeStore{forge: f}).Bundles("acme/widget", strings.Repeat("a", 64)); err == nil {
-		t.Fatal("Bundles reported an empty store over a forge that refused")
 	}
 }
