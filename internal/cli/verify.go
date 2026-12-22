@@ -84,8 +84,13 @@ var (
 		return c
 	}
 
-	openHistory = func(dir, notesRef string) (verify.History, error) {
-		return gitrepo.Open(dir, notesRef)
+	openHistory = func(dir, notesRef, ref string) (verify.History, error) {
+		r, err := gitrepo.Open(dir, notesRef)
+		if err != nil {
+			return nil, err
+		}
+
+		return walkRepo{Repo: r}.HistoryAt(ref)
 	}
 )
 
@@ -1273,12 +1278,16 @@ func runVerify(va *verifyArgs, out *latch) (*verifyOutcome, error) {
 // `stele level source` — one level computation, in the package that
 // owns the ladder.
 func runWalk(va *verifyArgs, out *latch) (*verifyOutcome, error) {
-	h, err := openHistory(va.gitDir, *va.p.Source.NotesRef)
+	if err := verify.QualifiedRef(va.ref); err != nil {
+		return nil, err
+	}
+
+	h, err := openHistory(va.gitDir, *va.p.Source.NotesRef, va.ref)
 	if err != nil {
 		return nil, err
 	}
 
-	verdict, err := verify.Chain(va.p, va.coords.Repository(), va.ref, h, va.bv, out.logf)
+	verdict, err := verify.Chain(va.p, va.coords.Repository(), h, va.bv, out.logf)
 	if err != nil {
 		return nil, err
 	}

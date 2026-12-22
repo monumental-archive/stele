@@ -34,6 +34,27 @@ func TestParseTagRefsRefusals(t *testing.T) {
 	}
 }
 
+func TestParseFirstParents(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, line string }{
+		{name: "an empty line", line: "\n"},
+		{name: "a commit that is not a revision", line: "abc " + oidA + "\n"},
+		{name: "a parent that is not a revision", line: oidA + " abc\n"},
+		{name: "a second parent that is not one", line: oidA + " " + oidB + " abc\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			want := `gitrepo: rev-list line "` + strings.TrimSpace(tc.line) + `" is not a commit and its parents`
+
+			if got, err := parseFirstParents([]byte(oidB + "\n" + tc.line)); err == nil || err.Error() != want {
+				t.Fatalf("parseFirstParents = %v, %v, want %q", got, err, want)
+			}
+		})
+	}
+}
+
 func TestParseTagObject(t *testing.T) {
 	t.Parallel()
 

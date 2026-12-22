@@ -1411,12 +1411,17 @@ type chainWalker struct {
 
 // Verify implements assert.ChainVerifier.
 func (c chainWalker) Verify(owner, repo, ref string) (int, error) {
-	h, err := c.git.Repo(owner, repo)
+	r, err := c.git.Repo(owner, repo)
 	if err != nil {
 		return 0, err
 	}
 
-	verdict, err := verify.Chain(c.vpol, verify.Repository{Owner: owner, Name: repo}, ref, h, c.bv, c.log)
+	h, err := r.Snapshot(ref)
+	if err != nil {
+		return 0, err
+	}
+
+	verdict, err := verify.Chain(c.vpol, verify.Repository{Owner: owner, Name: repo}, h, c.bv, c.log)
 	if err != nil {
 		return 0, err
 	}

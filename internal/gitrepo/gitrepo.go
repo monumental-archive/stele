@@ -1,11 +1,11 @@
-// Package gitrepo implements the verify engine's History over a
-// local git directory by shelling out to git — the one tool that
-// already owns the object store, in a repository the CALLER fetched:
-// which refs exist locally is orchestration (the workflow's fetch,
-// the audit's clone), and this package refuses to network on its
-// own. Note bytes come from cat-file on the note blob, never from
-// `git notes show`, because the ledger's noteSha256 covers the blob
-// exactly as stored.
+// Package gitrepo reads and writes a local git directory by shelling
+// out to git — the one tool that already owns the object store, in a
+// repository the CALLER fetched: which refs exist locally is
+// orchestration (the workflow's fetch, the audit's clone), and this
+// package refuses to network on its own. A walk reads a Snapshot, taken
+// whole before it starts. Note bytes come from cat-file on the note
+// blob, never from `git notes show`, because the ledger's noteSha256
+// covers the blob exactly as stored.
 package gitrepo
 
 import (
@@ -156,33 +156,12 @@ func (r *Repo) Tip(ref string) (string, error) {
 	return rev, nil
 }
 
-// Parent returns the first parent, or "" at a root commit — read
-// from rev-list so an object-store error and a root are different
-// answers.
-func (r *Repo) Parent(rev string) (string, error) {
-	out, err := r.git("rev-list", "--parents", "-n1", rev)
-	if err != nil {
-		return "", fmt.Errorf("gitrepo: parents of %s: %w", rev, err)
-	}
-
-	fields := strings.Fields(string(out))
-	if len(fields) == 0 || fields[0] != rev {
-		return "", fmt.Errorf("gitrepo: rev-list for %s returned %q", rev, out)
-	}
-
-	// One field is the commit alone: a root. The second field, when
-	// present, is the first parent — rev-list's documented layout.
-	if len(fields) == 1 {
-		return "", nil
-	}
-
-	return fields[1], nil
-}
-
 // Note returns the raw note blob bytes for rev, or nil when no note
 // exists there. The blob is read with cat-file so the bytes hashed
 // are the bytes stored — `notes show` output is close but not
-// contractually identical.
+// contractually identical. It is the read of what git stores now, for
+// reading back a note just written; a walk reads its notes from a
+// Snapshot.
 func (r *Repo) Note(rev string) ([]byte, error) {
 	if r.notesRef == "" {
 		return nil, errNoLedger
@@ -210,42 +189,6 @@ func (r *Repo) Note(rev string) ([]byte, error) {
 	}
 
 	return note, nil
-}
-
-// Noted lists every revision carrying a note under the notes ref.
-// A repository with no notes ref at all has an empty ledger, which
-// the engine judges — absence here is data, not an error.
-func (r *Repo) Noted() ([]string, error) {
-	if r.notesRef == "" {
-		return nil, errNoLedger
-	}
-
-	// The ref not existing is absence-of-ledger, not failure — the
-	// deliberate nil-on-error the engine's members walk expects.
-	if _, err := r.git("rev-parse", "--verify", "--quiet", r.notesRef); err != nil {
-		return nil, nil //nolint:nilerr // an absent notes ref is an empty ledger, judged by the engine
-	}
-
-	out, err := r.git("notes", "--ref", r.notesRef, "list")
-	if err != nil {
-		return nil, fmt.Errorf("gitrepo: notes list: %w", err)
-	}
-
-	var revs []string
-
-	for line := range strings.Lines(string(out)) {
-		// `notes list` prints "<note blob> <annotated object>".
-		const listColumns = 2
-
-		fields := strings.Fields(line)
-		if len(fields) != listColumns {
-			continue
-		}
-
-		revs = append(revs, fields[1])
-	}
-
-	return revs, nil
 }
 
 // IsAncestor reports whether rev is an ancestor of (or equal to) the

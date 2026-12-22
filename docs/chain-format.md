@@ -240,8 +240,9 @@ repository:
   its history at all). Then the chain as it would stand with every
   link appended must pass the verify walk below, run once and exactly
   as `stele verify chain` runs it, and that walk must have verified
-  each link itself: one off the newest link's first-parent line is
-  refused. Nothing is written before that. Each link is then written,
+  each link itself: one off the newest link's first-parent line, or
+  older than the genesis link that walk ends at, is refused. Nothing
+  is written before that. Each link is then written,
   and git must store the file's bytes unchanged. Last, it pushes by
   the same compare-and-swap. A rejected
   push is a **refusal, not a rebuild**: the half that could re-sign

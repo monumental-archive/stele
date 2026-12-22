@@ -1,7 +1,8 @@
 package verify_test
 
 import (
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,73 +23,30 @@ const (
 
 const linkSAN = "https://github.com/acme/widget/.github/workflows/source-attest.yml@refs/heads/main"
 
+// fakeHistory is one history as a walk is handed it: where it starts,
+// its first-parent line and its notes.
 type fakeHistory struct {
-	tips    map[string]string
+	start   string
 	parents map[string]string
 	notes   map[string][]byte
-	tipErr  error
-	noteErr map[string]error
-	// readErr fails one named read — "parent" or "noted". Keyed rather
-	// than a field each so this fixture stays small enough to pass by
-	// value: every variant below is a COPY of the default world.
-	readErr map[string]error
-	// noteErrAfter fails a revision's note read once the counter runs
-	// out — a store that tears BETWEEN the coverage walk and the
-	// ledger walk, which reads the same revisions again.
-	noteErrAfter map[string]*int
+	// parentErr fails every parent read, as a revision off the line
+	// does.
+	parentErr error
 }
 
-func (h fakeHistory) Tip(ref string) (string, error) {
-	if h.tipErr != nil {
-		return "", h.tipErr
-	}
-
-	tip, ok := h.tips[ref]
-	if !ok {
-		return "", fakeError("no such ref " + ref)
-	}
-
-	return tip, nil
-}
+func (h fakeHistory) Start() string { return h.start }
 
 func (h fakeHistory) Parent(rev string) (string, error) {
-	if err := h.readErr["parent"]; err != nil {
-		return "", err
+	if h.parentErr != nil {
+		return "", h.parentErr
 	}
 
 	return h.parents[rev], nil
 }
 
-func (h fakeHistory) Note(rev string) ([]byte, error) {
-	if err := h.noteErr[rev]; err != nil {
-		return nil, err
-	}
+func (h fakeHistory) Note(rev string) []byte { return h.notes[rev] }
 
-	if left, ok := h.noteErrAfter[rev]; ok {
-		if *left <= 0 {
-			return nil, fakeError("io torn re-reading " + rev)
-		}
-
-		*left--
-	}
-
-	return h.notes[rev], nil
-}
-
-func (h fakeHistory) Noted() ([]string, error) {
-	if err := h.readErr["noted"]; err != nil {
-		return nil, err
-	}
-
-	out := make([]string, 0, len(h.notes))
-	for rev := range h.notes {
-		out = append(out, rev)
-	}
-
-	sort.Strings(out)
-
-	return out, nil
-}
+func (h fakeHistory) Noted() []string { return slices.Sorted(maps.Keys(h.notes)) }
 
 // chainWorld builds link notes whose halves the fake verifier will
 // accept: statements travel base64 inside the note, bundles script
@@ -217,7 +175,7 @@ func defaultChain(t *testing.T) fakeHistory {
 		cw.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
 
 	return fakeHistory{
-		tips:    map[string]string{"refs/heads/main": revC2},
+		start:   revC2,
 		parents: map[string]string{revC2: revC1},
 		notes:   map[string][]byte{revC2: tip, revC1: genesis},
 	}
@@ -228,7 +186,7 @@ func runChain(t *testing.T, h fakeHistory) (*verify.ChainVerdict, error) {
 
 	r := verify.Repository{Owner: "acme", Name: "widget"}
 
-	return verify.Chain(loadPolicy(t), r, "refs/heads/main", h, fakeBV{}, discardLog)
+	return verify.Chain(loadPolicy(t), r, h, fakeBV{}, discardLog)
 }
 
 func TestChain(t *testing.T) {
@@ -299,7 +257,7 @@ func TestChainRefusals(t *testing.T) {
 						"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
 					}, []string{"ORG_SOURCE_GATED"}, false),
 					w.vsaStmt(revC3, []any{"SLSA_SOURCE_LEVEL_3"}))
-				h.tips["refs/heads/main"] = revC3
+				h.start = revC3
 				h.parents = map[string]string{revC3: revC2, revC2: revC1}
 				genesis := h.notes[revC1]
 				h.notes = map[string][]byte{revC3: tip3, revC1: genesis}
@@ -574,7 +532,7 @@ func TestChainScaffoldingNote(t *testing.T) {
 
 	h := defaultChain(t)
 	h.notes[revC3] = []byte("activation scaffolding, not a link")
-	h.tips["refs/heads/main"] = revC3
+	h.start = revC3
 	h.parents = map[string]string{revC3: revC2, revC2: revC1}
 
 	verdict, err := runChain(t, h)
@@ -587,42 +545,28 @@ func TestChainScaffoldingNote(t *testing.T) {
 	}
 }
 
-func TestChainInputRefusals(t *testing.T) {
+// TestQualifiedRef: a ref from a command line is held to a full
+// spelling before a history is taken from it, in the words every leg
+// refuses it with.
+func TestQualifiedRef(t *testing.T) {
 	t.Parallel()
 
-	h := defaultChain(t)
-
-	t.Run("unqualified ref", func(t *testing.T) {
-		t.Parallel()
-
-		r := verify.Repository{Owner: "acme", Name: "widget"}
-		if _, err := verify.Chain(loadPolicy(t), r, "main", h, fakeBV{}, discardLog); err == nil ||
-			!strings.Contains(err.Error(), "fully qualified") {
-			t.Errorf("Chain = %v, want the unqualified-ref refusal", err)
+	for ref, want := range map[string]string{
+		"refs/heads/main": "",
+		"refs/sa/main":    "",
+		"main":            `verify: ref "main" is not a fully qualified branch ref`,
+		"":                `verify: ref "" is not a fully qualified branch ref`,
+		"refs/":           `verify: ref "refs/" is not a fully qualified branch ref`,
+	} {
+		got := ""
+		if err := verify.QualifiedRef(ref); err != nil {
+			got = err.Error()
 		}
-	})
 
-	t.Run("unresolvable tip", func(t *testing.T) {
-		t.Parallel()
-
-		bad := h
-		bad.tipErr = fakeError("no such ref")
-
-		if _, err := runChain(t, bad); err == nil || !strings.Contains(err.Error(), "no such ref") {
-			t.Errorf("Chain = %v, want the tip failure", err)
+		if got != want {
+			t.Errorf("QualifiedRef(%q) = %q, want %q", ref, got, want)
 		}
-	})
-
-	t.Run("note read failure", func(t *testing.T) {
-		t.Parallel()
-
-		bad := h
-		bad.noteErr = map[string]error{revC2: fakeError("io torn")}
-
-		if _, err := runChain(t, bad); err == nil || !strings.Contains(err.Error(), "io torn") {
-			t.Errorf("Chain = %v, want the note failure", err)
-		}
-	})
+	}
 }
 
 func (cw chainWorld) rawHalf(payload []byte) map[string]any {
@@ -661,7 +605,7 @@ func TestChainCarriesTheRepairedMarker(t *testing.T) {
 		w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
 
 	verdict, err := runChain(t, fakeHistory{
-		tips:    map[string]string{"refs/heads/main": revC2},
+		start:   revC2,
 		parents: map[string]string{revC2: revC1},
 		notes:   map[string][]byte{revC2: tip, revC1: genesis},
 	})

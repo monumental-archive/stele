@@ -73,42 +73,29 @@ func TestChainRefusesAnUnprovableTail(t *testing.T) {
 		want  string
 	}{
 		{
-			name: "the tail's note cannot be read",
+			// Whole in the history the tail was proven from, gone from
+			// the store the pointer hashes it out of.
+			name: "the tail's stored note is gone",
 			spoil: func(t *testing.T, w *world) {
 				t.Helper()
-				w.g.readErr = map[string]error{"Note:" + rev1: fakeError("blob unreadable")}
+				w.g.mangle = map[string][]byte{rev1: nil}
 			},
-			want: "blob unreadable",
+			want: "the ledger tail " + rev1 + " has no note — the chain has no tail to extend",
 		},
 		{
-			name: "the tail's note stops being JSON between the two reads",
+			name: "a link's predicate says nothing of the ledger",
 			spoil: func(t *testing.T, w *world) {
 				t.Helper()
-				// Whole when the chain is discovered, broken when the
-				// tail is proven: the emitter reads the note twice.
-				once := 1
-				w.g.mangle = map[string][]byte{rev1: []byte("not json")}
-				w.g.mangleAfter = map[string]*int{rev1: &once}
+				stmt := linkStatement(t, rev1, map[string]any{"repository": "acme/widget"})
+				w.g.notes[rev1] = handNote(t, stmt, stmt)
 			},
-			want: "is not a chain link",
-		},
-		{
-			name: "the tail's note becomes a retired format",
-			spoil: func(t *testing.T, w *world) {
-				t.Helper()
-				once := 1
-				w.g.mangle = map[string][]byte{rev1: []byte(`{"version": 1}`)}
-				w.g.mangleAfter = map[string]*int{rev1: &once}
-			},
-			want: "is not a chain link",
+			want: "emit: link at " + rev1 + ": ",
 		},
 		{
 			name: "the tail's statement is not a statement",
 			spoil: func(t *testing.T, w *world) {
 				t.Helper()
-				w.g.mangle = map[string][]byte{
-					rev1: handNote(t, []byte("not json"), []byte("not json")),
-				}
+				w.g.notes[rev1] = handNote(t, []byte("not json"), []byte("not json"))
 			},
 			want: "statement",
 		},
@@ -122,7 +109,7 @@ func TestChainRefusesAnUnprovableTail(t *testing.T) {
 					"predicateType": sourceType,
 					"predicate":     map[string]any{"ledgerPrev": nil},
 				})
-				w.g.mangle = map[string][]byte{rev1: handNote(t, stmt, stmt)}
+				w.g.notes[rev1] = handNote(t, stmt, stmt)
 			},
 			want: "no subject carries a gitCommit digest",
 		},
@@ -131,7 +118,7 @@ func TestChainRefusesAnUnprovableTail(t *testing.T) {
 			spoil: func(t *testing.T, w *world) {
 				t.Helper()
 				stmt := linkStatement(t, rev4, map[string]any{"ledgerPrev": nil})
-				w.g.mangle = map[string][]byte{rev1: handNote(t, stmt, stmt)}
+				w.g.notes[rev1] = handNote(t, stmt, stmt)
 			},
 			want: "attests a different revision",
 		},

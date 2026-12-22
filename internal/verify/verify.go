@@ -159,6 +159,17 @@ var (
 // every leg that puts a caller's tag into an address holds it to.
 func PlausibleTag(tag string) bool { return tagRE.MatchString(tag) }
 
+// QualifiedRef refuses a branch ref that is not fully qualified. A walk
+// takes a history and never sees a ref, so the leg that is handed one
+// holds it to this before it takes the history.
+func QualifiedRef(ref string) error {
+	if !refRE.MatchString(ref) {
+		return fmt.Errorf("verify: ref %q is not a fully qualified branch ref", ref)
+	}
+
+	return nil
+}
+
 // validateCoords refuses coordinates that could not name a release:
 // every downstream expectation is substituted from these, so a
 // malformed coordinate is a malformed expectation.

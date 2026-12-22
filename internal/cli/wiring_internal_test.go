@@ -416,8 +416,12 @@ func TestGitSeamsOpenRealRepositories(t *testing.T) {
 
 	dir := gitWorld(t)
 
-	if _, err := openHistory(dir, "refs/notes/commits"); err != nil {
+	if _, err := openHistory(dir, "refs/notes/commits", "refs/heads/main"); err != nil {
 		t.Errorf("openHistory over a real clone = %v", err)
+	}
+
+	if h, err := openHistory(dir, "refs/notes/commits", "refs/heads/absent"); err == nil || h != nil {
+		t.Errorf("openHistory at a ref the clone does not have = %v, %v", h, err)
 	}
 
 	if _, err := openDeriveGit(dir); err != nil {
@@ -426,7 +430,7 @@ func TestGitSeamsOpenRealRepositories(t *testing.T) {
 
 	notARepo := t.TempDir()
 
-	if _, err := openHistory(notARepo, "refs/notes/commits"); err == nil {
+	if _, err := openHistory(notARepo, "refs/notes/commits", "refs/heads/main"); err == nil {
 		t.Error("openHistory accepted a directory that is not a clone")
 	}
 

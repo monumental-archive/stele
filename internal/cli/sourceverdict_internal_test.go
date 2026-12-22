@@ -351,14 +351,19 @@ func TestEmitSourceVSAWritesTheEnvelopeWithoutARelease(t *testing.T) {
 
 	vp := loadTestPolicy(t)
 
-	h, err := gitrepo.Open(w.repo.Dir, "refs/notes/commits")
+	r, err := gitrepo.Open(w.repo.Dir, "refs/notes/commits")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h, err := r.Snapshot("refs/heads/main")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	c := verify.Coords{Owner: "acme", Repo: "widget", Tag: relTag}
 
-	walk, err := verify.Chain(vp, c.Repository(), "refs/heads/main", h, w.bv, func(string, ...any) {})
+	walk, err := verify.Chain(vp, c.Repository(), h, w.bv, func(string, ...any) {})
 	if err != nil {
 		t.Fatal(err)
 	}

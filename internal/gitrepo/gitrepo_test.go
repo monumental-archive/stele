@@ -137,16 +137,6 @@ func TestRepo(t *testing.T) {
 		t.Errorf("Tip = %q, %v — want %q", got, err, fx.tip)
 	}
 
-	parent, err := r.Parent(fx.tip)
-	if err != nil || parent != fx.root {
-		t.Errorf("Parent(tip) = %q, %v — want %q", parent, err, fx.root)
-	}
-
-	atRoot, err := r.Parent(fx.root)
-	if err != nil || atRoot != "" {
-		t.Errorf(`Parent(root) = %q, %v — want "" at a root commit`, atRoot, err)
-	}
-
 	note, err := r.Note(fx.tip)
 	if err != nil || string(note) != `{"the":"note"}`+"\n" {
 		t.Errorf("Note(tip) = %q, %v — want the raw blob bytes", note, err)
@@ -155,11 +145,6 @@ func TestRepo(t *testing.T) {
 	absent, err := r.Note(fx.root)
 	if err != nil || absent != nil {
 		t.Errorf("Note(root) = %q, %v — want nil for an unannotated commit", absent, err)
-	}
-
-	noted, err := r.Noted()
-	if err != nil || len(noted) != 1 || noted[0] != fx.tip {
-		t.Errorf("Noted = %v, %v — want exactly the tip", noted, err)
 	}
 }
 
@@ -197,33 +182,11 @@ func TestRepoRefusals(t *testing.T) {
 		}
 	})
 
-	t.Run("parent of a garbage revision", func(t *testing.T) {
-		t.Parallel()
-
-		if _, err := r.Parent("0000000000000000000000000000000000000000"); err == nil {
-			t.Error("Parent accepted a revision the object store does not hold")
-		}
-	})
-
 	t.Run("note for a garbage revision", func(t *testing.T) {
 		t.Parallel()
 
 		if _, err := r.Note("not-a-revision"); err == nil {
 			t.Error("Note accepted an implausible revision")
-		}
-	})
-
-	t.Run("noted with no notes ref", func(t *testing.T) {
-		t.Parallel()
-
-		empty, err := gitrepo.Open(repo(t).dir, "refs/notes/absent")
-		if err != nil {
-			t.Fatalf("Open = %v", err)
-		}
-
-		noted, err := empty.Noted()
-		if err != nil || noted != nil {
-			t.Errorf("Noted = %v, %v — want empty for a repository with no ledger", noted, err)
 		}
 	})
 }
@@ -419,9 +382,9 @@ func TestCloneOfAnUnfoundedChain(t *testing.T) {
 		t.Fatalf("SetNotesRef = %v", serr)
 	}
 
-	noted, nerr := r.Noted()
-	if nerr != nil || noted != nil {
-		t.Fatalf("Noted = %v, %v — want the empty ledger", noted, nerr)
+	notes, nerr := r.ChainNotes()
+	if nerr != nil || notes != nil {
+		t.Fatalf("ChainNotes = %v, %v — want the empty ledger", notes, nerr)
 	}
 
 	// The branch fetch stays strict: a branch the remote does not

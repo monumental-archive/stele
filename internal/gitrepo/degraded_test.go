@@ -64,6 +64,10 @@ func TestSHA256RepositoryIsRefusedByName(t *testing.T) {
 		t.Errorf("Tip = %v, want the non-revision refusal", err)
 	}
 
+	if _, err := r.Snapshot("refs/heads/main"); err == nil || !strings.Contains(err.Error(), "not a commit") {
+		t.Errorf("Snapshot = %v, want the non-revision refusal", err)
+	}
+
 	if _, err := r.Note(fx.tip); err == nil || !strings.Contains(err.Error(), "not a blob id") {
 		t.Errorf("Note = %v, want the non-blob refusal", err)
 	}
@@ -73,11 +77,11 @@ func TestSHA256RepositoryIsRefusedByName(t *testing.T) {
 	}
 }
 
-// TestParentReadsRequireAFullRevision: rev-list echoes the revision it
-// resolved, and both parent reads check that echo against what they
-// were asked for. A symbolic or abbreviated name resolves to something
-// else, and a ledger keyed by "HEAD" points at nothing.
-func TestParentReadsRequireAFullRevision(t *testing.T) {
+// TestParentsRequiresAFullRevision: rev-list echoes the revision it
+// resolved, and the read checks that echo against what it was asked
+// for. A symbolic or abbreviated name resolves to something else, and a
+// predicate keyed by "HEAD" points at nothing.
+func TestParentsRequiresAFullRevision(t *testing.T) {
 	t.Parallel()
 
 	fx := repo(t)
@@ -88,10 +92,6 @@ func TestParentReadsRequireAFullRevision(t *testing.T) {
 	}
 
 	for _, name := range []string{"HEAD", fx.tip[:8]} {
-		if _, err := r.Parent(name); err == nil || !strings.Contains(err.Error(), "rev-list for") {
-			t.Errorf("Parent(%q) = %v, want the echo refusal", name, err)
-		}
-
 		if _, err := r.Parents(name); err == nil || !strings.Contains(err.Error(), "rev-list for") {
 			t.Errorf("Parents(%q) = %v, want the echo refusal", name, err)
 		}
@@ -123,28 +123,6 @@ func TestNoteRefusesACorruptObjectStore(t *testing.T) {
 
 	if _, err := r.Note(fx.tip); err == nil || !strings.Contains(err.Error(), "cat-file") {
 		t.Fatalf("Note = %v, want the cat-file refusal", err)
-	}
-}
-
-// TestNotedRefusesANotesRefThatIsNotOne: the ref resolves — so the
-// absence shortcut does not fire — but it names a blob, not a notes
-// commit. An empty ledger and an unreadable one are different facts.
-func TestNotedRefusesANotesRefThatIsNotOne(t *testing.T) {
-	t.Parallel()
-
-	fx := repo(t)
-	git := gitCmd(t, fx.dir)
-
-	blob := git("notes", "list", fx.tip)
-	git("update-ref", notesRef, blob)
-
-	r, err := gitrepo.Open(fx.dir, notesRef)
-	if err != nil {
-		t.Fatalf("Open = %v", err)
-	}
-
-	if _, err := r.Noted(); err == nil || !strings.Contains(err.Error(), "notes list") {
-		t.Fatalf("Noted = %v, want the listing refusal", err)
 	}
 }
 

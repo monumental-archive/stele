@@ -34,10 +34,12 @@ type Git interface {
 	GitLedger
 }
 
-// GitReader is the history read half — the verify walk's surface.
+// GitReader is the read half: the history a walk reads, taken whole
+// before the walk starts, and the store's own answer about one
+// revision. Note is the read that sees what this run wrote; a history
+// already taken never does.
 type GitReader interface {
-	Tip(ref string) (string, error)
-	Parent(rev string) (string, error)
+	verify.HistorySource
 	Parents(rev string) ([]string, error)
 	Note(rev string) ([]byte, error)
 	CommitTime(rev string) (string, error)

@@ -221,7 +221,7 @@ func (r *Repo) TagCommit(name string) (string, error) {
 
 // ChainNotes reads every note on the notes ref with the revision it
 // annotates, in the order git keeps them. An absent notes ref is an
-// empty chain — an answer, not an error, exactly as Noted reads it.
+// empty chain — an answer, not an error.
 //
 // The blobs come out of one cat-file batch rather than one process per
 // note: a ledger is hundreds of notes, and the bytes are the same

@@ -334,13 +334,13 @@ func TestNotesRenderRefusals(t *testing.T) {
 	})
 }
 
-// swapHistory points the chain walk at a scripted history for one
+// swapHistory points the chain walk at a scripted repository for one
 // test, leaving the other seams as swap() installed them.
-func swapHistory(t *testing.T, h verify.History) {
+func swapHistory(t *testing.T, src verify.HistorySource) {
 	t.Helper()
 
 	orig := openHistory
-	openHistory = func(string, string) (verify.History, error) { return h, nil }
+	openHistory = func(_, _, ref string) (verify.History, error) { return src.HistoryAt(ref) }
 
 	t.Cleanup(func() { openHistory = orig })
 }
@@ -364,8 +364,8 @@ func TestChainWalkAcceptsWhatTheEmitterWrote(t *testing.T) {
 		t.Fatalf("emitting the genesis link = %d, stderr: %s", code, emitErr.String())
 	}
 
-	// The emitter's own history is the walker's: Tip, Parent, Note and
-	// Noted are the four reads both legs share.
+	// The emitter's own history is the walker's: both legs take it
+	// through the one seam.
 	swapHistory(t, g)
 
 	t.Run("chain reports the link count", func(t *testing.T) {
@@ -419,15 +419,12 @@ func factOf(doc *jsonReportDoc, name string) string {
 	return ""
 }
 
-// failingTip is a history whose ref cannot be resolved: the clone
+// refless is a repository whose ref cannot be resolved: the clone
 // opened, the walk cannot start.
-type failingTip struct{ verify.History }
+type refless struct{}
 
-func (failingTip) Tip(string) (string, error) { return "", errNoSuchRef }
-
-func (failingTip) Parent(string) (string, error) { return "", nil }
-func (failingTip) Note(string) ([]byte, error)   { return nil, nil }
-func (failingTip) Noted() ([]string, error)      { return nil, nil }
+//nolint:ireturn // the engine's own seam: verify.HistorySource declares it
+func (refless) HistoryAt(string) (verify.History, error) { return nil, errNoSuchRef }
 
 var errNoSuchRef = errors.New("no such ref in this clone")
 
@@ -437,7 +434,7 @@ var errNoSuchRef = errors.New("no such ref in this clone")
 // the second is the one a swapped-open seam hides.
 func TestVerifyWalkRefusesAfterOpening(t *testing.T) {
 	swap(t, scriptedBV{}, scriptedStore{})
-	swapHistory(t, failingTip{})
+	swapHistory(t, refless{})
 
 	px := files(t)
 
@@ -450,6 +447,26 @@ func TestVerifyWalkRefusesAfterOpening(t *testing.T) {
 	}, &stdout, &stderr)
 	if code != exitRefused || !strings.Contains(stderr.String(), "no such ref") {
 		t.Fatalf("Run = %d, stderr %q — want the walk refusal", code, stderr.String())
+	}
+}
+
+// TestVerifyChainRefusesAnUnqualifiedRef: git would resolve a bare
+// branch name, and could resolve it to a tag of the same name. The
+// refusal comes before the repository is opened.
+func TestVerifyChainRefusesAnUnqualifiedRef(t *testing.T) {
+	swap(t, scriptedBV{}, scriptedStore{})
+
+	px := files(t)
+
+	var stdout, stderr bytes.Buffer
+
+	code := Run([]string{
+		"verify", "chain", "--ref", "main",
+		"--policy", px.policy, "--trusted-root", px.root,
+		"--repo", "acme/widget", "--git-dir", "never-opened",
+	}, &stdout, &stderr)
+	if code != exitRefused || !strings.Contains(stderr.String(), `ref "main" is not a fully qualified branch ref`) {
+		t.Fatalf("Run = %d, stderr %q — want the ref refusal", code, stderr.String())
 	}
 }
 

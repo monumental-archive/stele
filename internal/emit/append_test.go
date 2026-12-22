@@ -15,6 +15,7 @@ import (
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/trust"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // signHalf runs the signing half against a COPY of g's ledger at rev
@@ -158,23 +159,35 @@ func TestAppendNothingToAppend(t *testing.T) {
 	}
 }
 
-// appendGit wraps the fake with the two failures its tables cannot
-// script: a parent lookup that tears, and a read-back that tears
-// only after the note was written.
+// appendGit wraps the fake with the three states its tables cannot
+// script: a parent lookup that fails, a revision the store holds and
+// the branch does not, and a read-back that tears only after the note
+// was written.
 type appendGit struct {
 	*fakeGit
 
 	failParent string
+	offBranch  string
 	tornRead   bool
 	added      bool
 }
 
-func (g *appendGit) Parent(rev string) (string, error) {
-	if rev == g.failParent {
-		return "", fakeError("parent torn")
+//nolint:ireturn // the engine's own seam: verify.HistorySource declares it
+func (g *appendGit) HistoryAt(ref string) (verify.History, error) {
+	h, err := g.take(ref)
+	if err != nil {
+		return nil, err
 	}
 
-	return g.fakeGit.Parent(rev)
+	h.failParent = g.failParent
+
+	return h, nil
+}
+
+func (g *appendGit) IsAncestor(rev, ref string) (bool, error) {
+	on, err := g.fakeGit.IsAncestor(rev, ref)
+
+	return on && rev != g.offBranch, err
 }
 
 func (g *appendGit) AddNote(rev string, note []byte) error {
@@ -252,6 +265,20 @@ func TestAppendOverScaffolding(t *testing.T) {
 	}
 }
 
+// leafPolicy is the test policy with one revision enumerated as a
+// legacy leaf.
+func leafPolicy(t *testing.T, rev string) *policy.Policy {
+	t.Helper()
+
+	p, err := policy.Load(strings.NewReader(strings.Replace(policyJSON, `"legacyLeaves": []`,
+		`"legacyLeaves": [{"repository": "acme/widget", "revision": "`+rev+`", "reason": "a known fork"}]`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return p
+}
+
 // TestAppendRefusals: every guard branch, each asserting three things:
 // its message; that nothing was pushed, so the remote ledger is exactly
 // the one the founding left; and that no note was written before every
@@ -324,10 +351,9 @@ func TestAppendRefusals(t *testing.T) {
 			arrange: func(t *testing.T, w *world, g *appendGit) []emit.LinkFile {
 				t.Helper()
 
-				links := w.signHalf(t, rev2, false, fixedNow)
-				g.order = []string{rev1}
+				g.offBranch = rev2
 
-				return links
+				return w.signHalf(t, rev2, false, fixedNow)
 			},
 			want: "names a revision not on refs/heads/main",
 		},
@@ -344,16 +370,16 @@ func TestAppendRefusals(t *testing.T) {
 			want: "unknown ref refs/heads/main",
 		},
 		{
-			name: "the revision's own note unreadable",
+			name: "the history cannot be taken",
 			arrange: func(t *testing.T, w *world, g *appendGit) []emit.LinkFile {
 				t.Helper()
 
 				links := w.signHalf(t, rev2, false, fixedNow)
-				g.readErr = map[string]error{"Note:" + rev2: fakeError("torn")}
+				g.readErr = map[string]error{"HistoryAt": fakeError("torn")}
 
 				return links
 			},
-			want: "note for " + rev2 + ": torn",
+			want: "emit: history of " + rev2 + ": torn",
 		},
 		{
 			name: "the revision already carries a link",
@@ -429,31 +455,7 @@ func TestAppendRefusals(t *testing.T) {
 
 				return links
 			},
-			want: "parent of " + rev2 + ": parent torn",
-		},
-		{
-			name: "the revision's parent cannot be read",
-			arrange: func(t *testing.T, w *world, g *appendGit) []emit.LinkFile {
-				t.Helper()
-
-				links := w.signHalf(t, rev2, false, fixedNow)
-				g.failParent = rev2
-
-				return links
-			},
-			want: "parent of " + rev2 + ": parent torn",
-		},
-		{
-			name: "the walk to the chain's tip cannot read a note",
-			arrange: func(t *testing.T, w *world, g *appendGit) []emit.LinkFile {
-				t.Helper()
-
-				links := w.signHalf(t, rev2, false, fixedNow)
-				g.readErr = map[string]error{"Note:" + rev1: fakeError("torn")}
-
-				return links
-			},
-			want: "note for " + rev1 + ": torn",
+			want: "emit: parent of " + rev2 + ": not on the line",
 		},
 		{
 			name: "the provenance statement is not a statement",
@@ -479,19 +481,6 @@ func TestAppendRefusals(t *testing.T) {
 				return links
 			},
 			want: "the link file for " + rev2 + ": predicate",
-		},
-		{
-			name: "the ledger cannot be listed for the walk",
-			arrange: func(t *testing.T, w *world, g *appendGit) []emit.LinkFile {
-				t.Helper()
-
-				links := w.signHalf(t, rev2, false, fixedNow)
-				g.readErr = map[string]error{"Noted": fakeError("torn listing")}
-
-				return links
-			},
-			want: "the links are refused — the verify walk refuses the chain they would extend: " +
-				"verify: listing notes: torn listing",
 		},
 		{
 			name: "a tampered link file",
@@ -522,9 +511,9 @@ func TestAppendRefusals(t *testing.T) {
 		{
 			// rev3's link was signed where rev2 was not in the history,
 			// so it names rev1, and the policy enumerates it as a legacy
-			// leaf: the walk from rev2 passes over it without reading
+			// leaf: a walk from rev2 would pass over it without reading
 			// its signature, which does not verify.
-			name: "a link the one walk does not verify",
+			name: "a link off the newest link's first-parent line",
 			arrange: func(t *testing.T, w *world, g *appendGit) []emit.LinkFile {
 				t.Helper()
 
@@ -540,15 +529,37 @@ func TestAppendRefusals(t *testing.T) {
 			policy: func(t *testing.T) *policy.Policy {
 				t.Helper()
 
-				p, err := policy.Load(strings.NewReader(strings.Replace(policyJSON, `"legacyLeaves": []`,
-					`"legacyLeaves": [{"repository": "acme/widget", "revision": "`+rev3+`", "reason": "a known fork"}]`, 1)))
-				if err != nil {
-					t.Fatal(err)
-				}
-
-				return p
+				return leafPolicy(t, rev3)
 			},
-			want: "the link file for " + rev3 + " is refused — it is not on the first-parent line of " + rev2,
+			want: "the link file for " + rev3 + " is refused — it is not on the first-parent line of " + rev2 +
+				", the newest link, so the walk would verify no signature on it: not on the line",
+		},
+		{
+			// The chain is founded at rev2, and rev1's link founds it a
+			// second time below that, enumerated as a legacy leaf: the
+			// walk from rev3 ends at rev2 without reading rev1's
+			// signature, which does not verify.
+			name: "a link older than the genesis the one walk ends at",
+			arrange: func(t *testing.T, w *world, g *appendGit) []emit.LinkFile {
+				t.Helper()
+
+				g.notes, g.remote = map[string][]byte{}, map[string][]byte{}
+				below := w.signHalf(t, rev1, true, fixedNow)
+				below[0].Note = tamperBundle(t, below[0].Note)
+
+				founding := w.signHalf(t, rev2, true, fixedNow)
+				g.notes[rev2] = founding[0].Note
+				g.remote[rev2] = founding[0].Note
+
+				return append(below, w.signHalf(t, rev3, false, fixedNow)...)
+			},
+			policy: func(t *testing.T) *policy.Policy {
+				t.Helper()
+
+				return leafPolicy(t, rev1)
+			},
+			want: "the link file for " + rev1 + " is refused — the walk from " + rev3 + ", the newest link, ended before" +
+				" reaching it, so it verified no signature on it",
 		},
 		{
 			name: "the note write fails",
