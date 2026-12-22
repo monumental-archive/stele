@@ -528,10 +528,10 @@ built it, and an artifact whose class nothing states owing none of them
 allowed: every class name must already live inside this section's
 `required` ∪ `permitted`, or class expectations and the closed set would
 be two truths about one vocabulary. The document is refused at load
-where the two disagree, and `verify.VSA` holds any demand it is handed
-to the same rule, refusing the RUN before judging any subject — distinct
-in text from any unmet obligation, because a policy at odds with itself
-is never a finding pinned on a release that did nothing wrong.
+where the two disagree, and nowhere later: a policy at odds with itself
+is never a finding pinned on a release that did nothing wrong. A class
+that names extras while the policy declares no `build.enrichment` at all
+is refused at use, before any subject is judged.
 
 ### `source.identity`
 

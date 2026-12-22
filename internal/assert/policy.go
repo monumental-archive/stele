@@ -1338,8 +1338,8 @@ type ClassPolicy struct {
 	// Enrichment names the dependency claims a release declaring this
 	// class owes ON TOP of build.enrichment's universal required set
 	// (stele#122). Names must live inside that section's required ∪
-	// permitted — one vocabulary, no second truth; the verify engine
-	// refuses a demand that steps outside it.
+	// permitted — one vocabulary, no second truth, held where the
+	// document loads.
 	Enrichment []string `json:"enrichment,omitempty"`
 	// Inventory declares what a release of this class owes as
 	// inventory (stele#396): an engine-owned kind and that kind's

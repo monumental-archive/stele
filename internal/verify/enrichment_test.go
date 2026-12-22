@@ -482,8 +482,7 @@ func TestVSAVerdictOnly(t *testing.T) {
 
 // TestClassDemand is the class-keyed half (stele#122): names a
 // release's declared evidence classes owe on top of the universal
-// set, and the two-truths refusals that keep the class declarations
-// and build.enrichment one vocabulary.
+// set, and the refusal of a demand no obligation covers.
 func TestClassDemand(t *testing.T) {
 	t.Parallel()
 
@@ -551,38 +550,34 @@ func TestClassDemand(t *testing.T) {
 		}
 	})
 
-	t.Run("an extra outside the closed set refuses the run", func(t *testing.T) {
-		t.Parallel()
+	// The loader refuses a class naming anything outside the closed set
+	// (internal/policyfile), so only a demand built by hand carries one.
+	// It widens nothing: unclaimed it is unmet, claimed it is refused.
+	for name, tt := range map[string]struct {
+		claimed bool
+		want    string
+	}{
+		"unclaimed": {false, `enrichment claims no "pgrx-base", which this release's evidence classes require of it`},
+		"claimed":   {true, `enrichment claims "pgrx-base", which the policy neither requires nor permits`},
+	} {
+		t.Run("an extra outside the closed set never passes: "+name, func(t *testing.T) {
+			t.Parallel()
 
-		// A policy defect, not a release finding: it fires before
-		// any subject is judged, so even a store with no claim at
-		// all sees this refusal and not an unmet-obligation one.
-		w := newEnrichWorld(t)
-		w.copies = 0
+			w := newEnrichWorld(t)
+			if tt.claimed {
+				w.pred()["resolvedDependencies"] = append(w.deps(), map[string]any{
+					"name":   "pgrx-base",
+					"uri":    "https://github.com/acme/canon/blob/abc/pgrx-base.json",
+					"digest": map[string]any{"sha256": digestHex([]byte("the base"))},
+				})
+			}
 
-		_, err := w.runDemand(t, demandOn("app.tar.gz", "pgrx-base"))
-		if err == nil || !strings.Contains(err.Error(), "class expectations and the closed set have diverged") {
-			t.Fatalf("VSA = %v, want the two-truths refusal", err)
-		}
-	})
-
-	t.Run("the closed set is judged across every artifact, not the first", func(t *testing.T) {
-		t.Parallel()
-
-		// A per-artifact demand made the vocabulary check a loop, and a
-		// loop that stopped at the first sound artifact would pass
-		// whichever release happened to list its good class first.
-		w := newEnrichWorld(t)
-		w.copies = 0
-
-		_, err := w.runDemand(t, &verify.EnrichmentDemand{ByArtifact: map[string][]string{
-			"app.tar.gz": {"base-images"},
-			"ext.tar.gz": {"pgrx-base"},
-		}})
-		if err == nil || !strings.Contains(err.Error(), "class expectations and the closed set have diverged") {
-			t.Fatalf("VSA = %v, want the two-truths refusal from the second artifact", err)
-		}
-	})
+			_, err := w.runDemand(t, demandOn("app.tar.gz", "pgrx-base"))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("VSA = %v, want %q", err, tt.want)
+			}
+		})
+	}
 
 	t.Run("extras against an undeclared obligation refuse the run", func(t *testing.T) {
 		t.Parallel()
