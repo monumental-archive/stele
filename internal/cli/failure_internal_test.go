@@ -171,6 +171,24 @@ func TestACommandOfTheOldForm(t *testing.T) {
 		}
 	})
 
+	t.Run("it finishes, told its name", func(t *testing.T) {
+		t.Parallel()
+
+		c := &call{name: "ox", args: []string{"a"}, oldNamed: func(name string, args []string, stdout, _ io.Writer) int {
+			if _, err := io.WriteString(stdout, name+" "+args[0]); err != nil {
+				return exitIO
+			}
+
+			return exitRefused
+		}}
+
+		var stdout, stderr bytes.Buffer
+
+		if code := c.runOld(t.Context(), newEnv(&stdout, &stderr)); code != exitRefused || stdout.String() != "ox a" {
+			t.Fatalf("runOld = %d, stdout %q", code, stdout.String())
+		}
+	})
+
 	t.Run("it is interrupted", func(t *testing.T) {
 		t.Parallel()
 

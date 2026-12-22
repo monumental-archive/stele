@@ -64,7 +64,7 @@ func run(ctx context.Context, e *env, args []string) int {
 		return conclude(ctx, e.stderr, err)
 	}
 
-	if c.oldRun != nil {
+	if c.run == nil {
 		return c.runOld(ctx, e)
 	}
 
@@ -72,11 +72,14 @@ func run(ctx context.Context, e *env, args []string) int {
 }
 
 // call is the code a command line names and the arguments left for it:
-// run, or oldRun where the command has not moved to that form yet.
+// run, or one of the old pair where the command has not moved to that
+// form yet.
 type call struct {
-	run    func(ctx context.Context, e *env, args []string) error
-	oldRun func(args []string, stdout, stderr io.Writer) int
-	args   []string
+	run      func(ctx context.Context, e *env, args []string) error
+	oldRun   func(args []string, stdout, stderr io.Writer) int
+	oldNamed func(name string, args []string, stdout, stderr io.Writer) int
+	name     string
+	args     []string
 }
 
 // runOld runs a command of the old form, which is not handed the
@@ -87,6 +90,12 @@ func (c *call) runOld(ctx context.Context, e *env) int {
 
 	go func() {
 		defer close(code)
+
+		if c.oldNamed != nil {
+			code <- c.oldNamed(c.name, c.args, e.stdout, e.stderr)
+
+			return
+		}
 
 		code <- c.oldRun(c.args, e.stdout, e.stderr)
 	}()
@@ -108,7 +117,7 @@ func find(args []string) (*call, error) {
 	node := tree()
 	path := node.name
 
-	for node.run == nil && node.oldRun == nil {
+	for node.run == nil && node.oldRun == nil && node.oldNamed == nil {
 		if len(args) == 0 {
 			return nil, asUsage(errors.New(node.missing(path)))
 		}
@@ -126,7 +135,7 @@ func find(args []string) (*call, error) {
 		path += " " + sub.name
 	}
 
-	return &call{run: node.run, oldRun: node.oldRun, args: args}, nil
+	return &call{run: node.run, oldRun: node.oldRun, oldNamed: node.oldNamed, name: node.name, args: args}, nil
 }
 
 // The synopsis's constant text: what surrounds the command blocks the

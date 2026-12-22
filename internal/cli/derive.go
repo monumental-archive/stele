@@ -127,9 +127,7 @@ type deriveArgs struct {
 // inputs, and shares nothing with them but the verb.
 func deriveCommand() *command {
 	shared := func(mode, about string) *command {
-		return &command{name: mode, about: about, oldRun: func(args []string, stdout, stderr io.Writer) int {
-			return deriveMode(mode, args, stdout, stderr)
-		}}
+		return &command{name: mode, about: about, oldNamed: deriveMode}
 	}
 
 	return &command{

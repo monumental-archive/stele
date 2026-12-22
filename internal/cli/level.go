@@ -117,9 +117,7 @@ type levelArgs struct {
 // A track argument is the single cell.
 func levelCommand() *command {
 	cell := func(track, about string) *command {
-		return &command{name: track, about: about, oldRun: func(args []string, stdout, stderr io.Writer) int {
-			return levelTrack(track, args, stdout, stderr)
-		}}
+		return &command{name: track, about: about, oldNamed: levelTrack}
 	}
 
 	return &command{

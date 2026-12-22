@@ -38,6 +38,9 @@ type command struct {
 	// oldRun is the form run replaces, on a leaf not moved to it yet
 	// (stele#592): it writes its own failure and returns the exit code.
 	oldRun func(args []string, stdout, stderr io.Writer) int
+	// oldNamed is oldRun for the code several leaves share, which is told
+	// the name of the one invoked.
+	oldNamed func(name string, args []string, stdout, stderr io.Writer) int
 
 	// noun is what a parent calls its subs: a mode, a target, a track.
 	noun string

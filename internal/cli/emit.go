@@ -207,9 +207,7 @@ type emitArgs struct {
 // signer, and a decision needs no root, repository or pin.
 func emitCommand() *command {
 	shared := func(mode, about string) *command {
-		return &command{name: mode, about: about, oldRun: func(args []string, stdout, stderr io.Writer) int {
-			return emitMode(mode, args, stdout, stderr)
-		}}
+		return &command{name: mode, about: about, oldNamed: emitMode}
 	}
 
 	return &command{

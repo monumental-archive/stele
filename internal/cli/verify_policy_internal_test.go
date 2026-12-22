@@ -264,8 +264,8 @@ func TestVerifyPolicyRefusesItsOwnUsage(t *testing.T) {
 	}
 }
 
-// TestVerifyPolicyRefusesAnUnknownFlag: flag.ContinueOnError writes its
-// own message, so this proves the exit code rather than the text.
+// TestVerifyPolicyRefusesAnUnknownFlag: the exit code. The words
+// are held for every mode by TestAWrongFlagIsOneLine.
 func TestVerifyPolicyRefusesAnUnknownFlag(t *testing.T) {
 	t.Parallel()
 
