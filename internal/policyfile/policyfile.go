@@ -70,16 +70,20 @@ func Load(b []byte) (*Document, error) {
 	return d, nil
 }
 
-// Verify is the sections the verify and emit engines read.
+// Verify is what the verify and emit engines are held to: the sections
+// they read, and the document's one issuer.
 func (d *Document) Verify() *policy.Policy {
 	return &policy.Policy{
-		Trust: d.Trust, Build: d.Build, Source: d.Source, SLSARootsOfTrust: d.SLSARootsOfTrust,
+		Issuer: d.Issuer, Trust: d.Trust, Build: d.Build, Source: d.Source, SLSARootsOfTrust: d.SLSARootsOfTrust,
 	}
 }
 
-// Assert is the sections the audits and the release derivations read.
+// Assert is what the audits and the release derivations are held to:
+// the sections they read, the document's one issuer, and the provenance
+// signer trust names.
 func (d *Document) Assert() *assert.Policy {
 	return &assert.Policy{
+		Issuer: d.Issuer, ProvenanceSigner: d.Trust.Provenance.SignerWorkflow,
 		DebtFile: d.DebtFile, Population: d.Population, Evidence: d.Evidence, BlastRadius: d.BlastRadius,
 		Tags: d.Tags, Chains: d.Chains, Permissions: d.Permissions,
 		SignerCertificates: d.SignerCertificates, Published: d.Published,
@@ -91,6 +95,8 @@ func (d *Document) validate() error {
 		return errors.New("issuer must be present and https")
 	}
 
+	// Trust is proven here first: what the audits are held to names its
+	// provenance signer.
 	if err := d.Verify().Validate(); err != nil {
 		return err
 	}

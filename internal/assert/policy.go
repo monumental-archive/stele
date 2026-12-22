@@ -25,11 +25,18 @@ import (
 	"github.com/monumental-archive/stele/internal/release"
 )
 
-// Policy is the document's sections the audits and the release
-// derivations read. internal/policyfile hands them over; it is not
-// itself a document, so it has no schema and no loader.
+// Policy is what the audits and the release derivations are held to:
+// the document's sections they read, the issuer every signing identity
+// they expect carries, and the provenance signer a rolling image is
+// held to. internal/policyfile builds it from the one document; it is
+// not itself a document, so it has no schema and no loader.
 type Policy struct {
+	// Issuer is the document's top-level issuer.
 	Issuer *string
+	// ProvenanceSigner is trust.provenance.signerWorkflow: a rolling
+	// image's provenance is build provenance, so its signer is the one
+	// `verify` holds a release's images to, never restated here.
+	ProvenanceSigner *string
 	// DebtFile is the committed exceptions file (repo-relative in the
 	// policy repo's checkout) holding human-asserted debt. It sits at
 	// the ROOT because every target reads it (#147): excusability is a
@@ -755,8 +762,10 @@ func (p *PublishPolicy) validate() error {
 
 // ContinuousPolicy parameterises the continuous-digest half. Every
 // field is the adopter's declared convention — which stub marks a
-// publishing repo, where its images live, and which workflow's
-// identity signs them — never a shape this engine assumes.
+// publishing repo, where its images live, and how the signer's pin is
+// spelled — never a shape this engine assumes. WHO signs them is not
+// here: it is trust.provenance.signerWorkflow, stated once for every
+// provenance the policy trusts.
 type ContinuousPolicy struct {
 	// StubPath is the caller stub whose presence marks a repo as
 	// publishing continuous digests.
@@ -767,13 +776,12 @@ type ContinuousPolicy struct {
 	// Registry and Tag address the rolling image.
 	Registry *string `json:"registry"`
 	Tag      *string `json:"tag"`
-	// SignerWorkflow is the signer's workflow PATH (owner/repo/path);
-	// the certificate identity is that path at the pin, because the
-	// signer is reached through a commit-pinned uses: and the pin is
-	// the certificate's ref. SignerPinPattern finds the pins the
-	// producing repo's own workflows declare, so the expected
-	// identity is DERIVED from the consuming tree, never a literal.
-	SignerWorkflow   *string `json:"signerWorkflow"`
+	// SignerPinPattern finds the pins the released tree the stub calls
+	// declares for the provenance signer. The certificate identity is
+	// the signer's workflow at the pin, because the signer is reached
+	// through a commit-pinned uses: and the pin is the certificate's
+	// ref — so the expected identity is DERIVED from the consuming
+	// chain, never a literal.
 	SignerPinPattern *string `json:"signerPinPattern"`
 }
 
@@ -922,7 +930,7 @@ type BaseImageScope struct {
 func (c *ContinuousPolicy) validate() error {
 	for name, f := range map[string]*string{
 		"stubPath": c.StubPath, "stubUses": c.StubUses, "registry": c.Registry,
-		"tag": c.Tag, paramSignerWorkflow: c.SignerWorkflow, "signerPinPattern": c.SignerPinPattern,
+		"tag": c.Tag, "signerPinPattern": c.SignerPinPattern,
 	} {
 		if f == nil || *f == "" {
 			return fmt.Errorf("evidence.continuous.%s is absent or empty", name)
@@ -1051,8 +1059,7 @@ func (u *UpstreamBase) Pattern() (*regexp.Regexp, error) {
 // predicate URI is policy data whichever way a base is approved.
 const paramPredicateType = "predicateType"
 
-// paramSignerWorkflow names the signer both the continuous leg and a
-// shared-signer scope declare.
+// paramSignerWorkflow names the signer a shared-signer scope declares.
 const paramSignerWorkflow = "signerWorkflow"
 
 // paramRunnerEnvironment names the runner environment a shared-signer

@@ -117,11 +117,15 @@ func TestLoadMinimal(t *testing.T) {
 	}
 
 	v := d.Verify()
-	if v.Trust != d.Trust || v.Build != nil || v.Source != nil || v.SLSARootsOfTrust != nil {
-		t.Errorf("Verify() = %+v, want trust alone", v)
+	if v.Issuer != d.Issuer || v.Trust != d.Trust || v.Build != nil || v.Source != nil || v.SLSARootsOfTrust != nil {
+		t.Errorf("Verify() = %+v, want the issuer and trust alone", v)
 	}
 
 	a := d.Assert()
+	if a.Issuer != d.Issuer || a.ProvenanceSigner != d.Trust.Provenance.SignerWorkflow {
+		t.Errorf("Assert() = %+v, want the document's issuer and provenance signer", a)
+	}
+
 	if a.Evidence != nil || a.Published != nil || a.Tags != nil || a.Chains != nil || a.Permissions != nil ||
 		a.SignerCertificates != nil || a.Population != nil || a.BlastRadius != nil || a.DebtFile != nil {
 		t.Errorf("Assert() = %+v, want no section", a)
@@ -214,6 +218,13 @@ func TestLoadRefusals(t *testing.T) {
 			document(issuerMember, trustMember, enrichedBuildMember),
 			"policy: build.enrichment is declared but trust.verdict is not — " +
 				"the enrichment verifies under the verdict identity, so the obligation could never be proven",
+		},
+		{
+			// A rolling image's signer is trust.provenance's, stated once
+			// (stele#494): the key that restated it is gone.
+			"a continuous section naming its own signer",
+			document(issuerMember, trustMember, evidenceMember(`"continuous": {"signerWorkflow": "acme/signer/s.yml"},`, "")),
+			`policy: jsonx: decode: json: unknown field "signerWorkflow"`,
 		},
 		{
 			"a class owing a name outside the closed set",

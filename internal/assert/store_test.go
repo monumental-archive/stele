@@ -29,7 +29,6 @@ const (
       "stubUses": "acme/.github/",
       "registry": "ghcr.io",
       "tag": "latest",
-      "signerWorkflow": "acme/signer/.github/workflows/sign.yml",
       "signerPinPattern": "acme/signer/.github/workflows/sign\\.yml@([0-9a-f]{40})"
     }`
 )
@@ -255,6 +254,35 @@ func pinsFor(content []byte) map[string][]byte {
 
 func TestContinuousHalf(t *testing.T) {
 	t.Parallel()
+
+	// The signer is trust.provenance's, stated once (stele#494): moving
+	// it there moves the identity demanded, and a templated one is the
+	// publishing repository's own workflow.
+	for name, tt := range map[string]struct{ signer, want string }{
+		"a literal signer": {"acme/other/.github/workflows/build.yml", "acme/other/.github/workflows/build.yml"},
+		"a role":           {"{owner}/{repo}/.github/workflows/build.yml", "acme/widget/.github/workflows/build.yml"},
+	} {
+		t.Run(name+" is the identity a rolling image is held to", func(t *testing.T) {
+			t.Parallel()
+
+			att := &fakeAttestor{}
+			doc := strings.Replace(continuousOnlyPolicyJSON,
+				`"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}`,
+				`"provenance": {"signerWorkflow": "`+tt.signer+`"}`, 1)
+
+			runStoreWalk(t, doc, continuousForge(), att, nil)
+
+			if len(att.candidates) == 0 {
+				t.Fatal("the attestor was handed no candidate")
+			}
+
+			for _, c := range att.candidates {
+				if want := "https://github.com/" + tt.want + "@" + c.SignerPin; c.Identity != want {
+					t.Errorf("identity = %q, want %q", c.Identity, want)
+				}
+			}
+		})
+	}
 
 	t.Run("a verifying digest passes and is the digest asked about", func(t *testing.T) {
 		t.Parallel()

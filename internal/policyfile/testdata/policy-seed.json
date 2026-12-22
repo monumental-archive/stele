@@ -140,7 +140,6 @@
       "stubUses": "monumental-archive/.github/",
       "registry": "ghcr.io",
       "tag": "latest",
-      "signerWorkflow": "monumental-archive/signer/.github/workflows/sign.yml",
       "signerPinPattern": "monumental-archive/signer/.github/workflows/sign\\.yml@([0-9a-f]{40})"
     },
     "baseImages": {
