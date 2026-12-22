@@ -5,7 +5,11 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,9 +25,10 @@ import (
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// newTestEnv is an environment that reaches no network: a trusted root
-// is resolved from a file alone, and no git fetch finds a remote. A test
-// sets the fields its command is to be handed.
+// newTestEnv is an environment that reaches no forge, no store, no TUF
+// instance, no git remote and no signing identity: each constructor of
+// one hands out something that refuses. A test sets the fields its
+// command is to be handed.
 func newTestEnv(t *testing.T) *env {
 	t.Helper()
 
@@ -31,6 +36,25 @@ func newTestEnv(t *testing.T) *env {
 
 	e.resolveTrustedRoot = noInstance
 	e.newGitSession = noRemotes
+	e.newForge = func() gh.Forge { return noForge() }
+	e.newClient = noForge
+	e.newMetaClient = func(string) *gh.Client { return noForge() }
+	e.newDependencyGraph = func() dependencyGraph { return noForge() }
+	e.resolveCommit = func(ctx context.Context, owner, repo, ref string) (string, bool, error) {
+		return noForge().CommitSHA(ctx, owner, repo, ref)
+	}
+	e.newStore = func(bool) verify.Store { return scriptedStore{err: errNoNetwork} }
+	e.newSigner = func(string) emit.Signer { return noSigner{} }
+	// A remote on this disk alone, and so the push that follows.
+	e.cloneEmitGit = func(
+		ctx context.Context, dir, notesRef, remote, token, branch, name, email string,
+	) (emit.Git, error) {
+		if !filepath.IsAbs(remote) {
+			return nil, fmt.Errorf("%w: %s", errNoNetwork, remote)
+		}
+
+		return cloneEmitGit(ctx, dir, notesRef, remote, token, branch, name, email)
+	}
 	e.newPinTags = func(log func(string, ...any)) (assert.TagResolver, func() error) {
 		s := noRemotes(gitfetch.Want{Tags: true, Shallow: true}, log)
 
@@ -40,12 +64,40 @@ func newTestEnv(t *testing.T) *env {
 	return e
 }
 
+// errNoNetwork is what everything newTestEnv fences refuses with.
+var errNoNetwork = errors.New("the gate does not reach the network")
+
+// noTransport refuses every request.
+type noTransport struct{}
+
+func (noTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, fmt.Errorf("%w: %s", errNoNetwork, r.URL)
+}
+
+// noForge is the live forge client with no way out, and no wait between
+// its attempts.
+func noForge() *gh.Client {
+	c := gh.New("")
+	c.HTTP = &http.Client{Transport: noTransport{}}
+	c.Sleep = func(context.Context, time.Duration) error { return nil }
+
+	return c
+}
+
+// noSigner is the signer of a test that scripted none: cosign itself
+// would ask a certificate authority.
+type noSigner struct{}
+
+func (noSigner) Check(context.Context) error { return errNoNetwork }
+
+func (noSigner) Sign(context.Context, []byte) ([]byte, error) { return nil, errNoNetwork }
+
 // noInstance resolves a trusted root that is a file, which is just a
 // read, and refuses the one that is fetched from a TUF instance: a test
 // that means to fetch one hands its own resolver.
 func noInstance(ctx context.Context, p trust.RootPlan) ([]byte, error) {
 	if p.Origin == trust.OriginTUF {
-		return nil, errors.New("the gate does not reach the network: plan " + p.Describe())
+		return nil, fmt.Errorf("%w: plan %s", errNoNetwork, p.Describe())
 	}
 
 	return trust.ResolveRoot(ctx, p)
@@ -141,4 +193,75 @@ func runIn(t *testing.T, e *env, args []string, stdout, stderr io.Writer) int {
 	in.stdout, in.stderr = stdout, stderr
 
 	return run(t.Context(), &in, args)
+}
+
+// TestNewTestEnvReachesNothing: each way out an unscripted command could
+// take refuses.
+func TestNewTestEnvReachesNothing(t *testing.T) {
+	t.Parallel()
+
+	e := newTestEnv(t)
+	forge := func(c *gh.Client) error {
+		_, _, err := c.CommitSHA(t.Context(), "acme", "widget", "main")
+
+		return err
+	}
+
+	for _, tt := range []struct {
+		name  string
+		reach func() error
+	}{
+		{"the forge", func() error {
+			_, err := e.newForge().ReleaseAssets(t.Context(), "acme", "widget", "v1.0.0")
+
+			return err
+		}},
+		{"the forge client", func() error { return forge(e.newClient()) }},
+		{"another forge's client", func() error { return forge(e.newMetaClient("https://forge.example")) }},
+		{"the dependency graph", func() error {
+			_, err := e.newDependencyGraph().DependencyGraphSBOM(t.Context(), "acme", "widget")
+
+			return err
+		}},
+		{"a ref's commit", func() error {
+			_, _, err := e.resolveCommit(t.Context(), "acme", "widget", "main")
+
+			return err
+		}},
+		{"the store", func() error {
+			_, err := e.newStore(false).Bundles(t.Context(), "acme/widget", subjectSHA)
+
+			return err
+		}},
+		{"the TUF instance", func() error {
+			plan, err := trust.PlanRoot("", "", "")
+			if err != nil {
+				return err
+			}
+
+			_, err = e.resolveTrustedRoot(t.Context(), plan)
+
+			return err
+		}},
+		{"the signer's check", func() error { return e.newSigner("").Check(t.Context()) }},
+		{"the signer", func() error {
+			_, err := e.newSigner("").Sign(t.Context(), nil)
+
+			return err
+		}},
+		{"a clone", func() error {
+			_, err := e.cloneEmitGit(t.Context(), t.TempDir(), splitNotesRef, "https://forge.example/acme/widget.git",
+				"", "refs/heads/main", "t", "t@example.com")
+
+			return err
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if err := tt.reach(); err == nil || !strings.Contains(err.Error(), errNoNetwork.Error()) {
+				t.Fatalf("reached: %v, want %q", err, errNoNetwork)
+			}
+		})
+	}
 }

@@ -161,7 +161,8 @@ func TestAnInterruptedVerifySealsNoVerdict(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	e := newEnv(&stdout, &stderr)
+	e := newTestEnv(t)
+	e.stdout, e.stderr = &stdout, &stderr
 	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return scriptedBV{}, nil }
 	e.newStore = func(bool) verify.Store { return interruptingStore{interrupt: cancel} }
 
@@ -925,7 +926,8 @@ func TestAnInterruptedAssertSealsNoReport(t *testing.T) {
 
 			source := &interruptingSource{interrupt: cancel}
 
-			e := newEnv(&stdout, &stderr)
+			e := newTestEnv(t)
+			e.stdout, e.stderr = &stdout, &stderr
 			e.pulls(source)
 			e.reads(source)
 
