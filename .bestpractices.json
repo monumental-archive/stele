@@ -259,7 +259,7 @@
   "input_validation_status": "Met",
   "installation_common_justification": "Two conventional routes: download the per-platform release archive (attested, with checksums.txt), or `go install github.com/monumental-archive/stele/cmd/stele@<tag>`, both documented in docs/adoption.md. https://github.com/monumental-archive/stele/blob/main/docs/adoption.md",
   "installation_common_status": "Met",
-  "installation_development_quick_justification": "README.md 'Building': `mise trust && mise install && mise run hooks:install` installs the pinned toolchain and hooks, and `mise run ci` runs exactly what CI runs. https://github.com/monumental-archive/stele/blob/main/README.md",
+  "installation_development_quick_justification": "README.md 'Building': `mise trust && mise x lefthook -- lefthook install && mise x lefthook -- lefthook run post-checkout && mise install` installs the pinned toolchain and hooks, and `mise run ci` runs exactly what CI runs. https://github.com/monumental-archive/stele/blob/main/README.md",
   "installation_development_quick_status": "Met",
   "installation_standard_variables_justification": "Installation is `go install`, which honours the standard GOBIN/GOPATH conventions for where the binary is written, or extracting a release archive wherever the user chooses; nothing is installed to a fixed path.",
   "installation_standard_variables_status": "Met",
