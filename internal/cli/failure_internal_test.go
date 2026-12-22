@@ -274,7 +274,7 @@ func (s interruptingScanner) Scan(ctx context.Context, _ []byte) ([]byte, error)
 func TestAnInterruptedDeriveWritesNoDocument(t *testing.T) {
 	t.Parallel()
 
-	snap, vexPolicy, decision := vexSubjectsSnapshot(t)
+	snap := vexSubjectsSnapshot(t)
 
 	for _, tt := range []struct {
 		name string
@@ -297,8 +297,8 @@ func TestAnInterruptedDeriveWritesNoDocument(t *testing.T) {
 		{
 			name: "a plan of several decisions",
 			args: []string{
-				"derive", "vex-subjects", "--org", "acme", "--policy", vexPolicy,
-				"--decision", decision, "--snapshot", snap,
+				"derive", "vex-subjects", "--org", "acme", "--policy", snap.policy,
+				"--decision", snap.decision, "--snapshot", snap.dir,
 			},
 			arm: func(e *env, interrupt context.CancelFunc) { withScanner(e, interruptingScanner{interrupt: interrupt}) },
 		},
@@ -329,7 +329,7 @@ func TestAnInterruptedDeriveWritesNoDocument(t *testing.T) {
 // TestAnEmitThatCannotWriteItsOutputSaysWhy: over each way an emit mode
 // writes, lines and documents alike.
 func TestAnEmitThatCannotWriteItsOutputSaysWhy(t *testing.T) {
-	px, claims := emitFiles(t)
+	px := emitFiles(t)
 
 	chained := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 	chained.emitsChain(t, &fakeEmitGit{notes: map[string][]byte{}}, nil)
@@ -342,7 +342,7 @@ func TestAnEmitThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 		args   []string
 		stderr string
 	}{
-		{"a chain", chained, chainArgs(px, claims), "sink closed\n"},
+		{"a chain", chained, chainArgs(px), "sink closed\n"},
 		{"a decision", decisionEnv(t), newDecisionRun(t).args(), "sink closed\n"},
 		{
 			"a manifest", newTestEnv(t),
@@ -546,11 +546,11 @@ func interruptedLinks(t *testing.T, interrupt context.CancelFunc) interruptedEmi
 	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 	e.emitsChain(t, g, nil)
 
-	px, claims := emitFiles(t)
+	px := emitFiles(t)
 	out := filepath.Join(t.TempDir(), "links")
 
 	return interruptedEmit{
-		e: e, args: append(chainArgs(px, claims), "--no-append", "--out", out),
+		e: e, args: append(chainArgs(px), "--no-append", "--out", out),
 		held: func(t *testing.T) {
 			t.Helper()
 			unwritten(out)(t)
@@ -729,19 +729,19 @@ func TestAWrongFlagIsOneLine(t *testing.T) {
 func TestAnAssertThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 	t.Parallel()
 
-	snap, policy := evidenceSnapshot(t)
-	plansPolicy, plan := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
-	permissions, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
+	snap := evidenceSnapshot(t)
+	plans := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
+	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 	pub := newPubFixture(t)
 
 	for _, tt := range []struct {
 		name string
 		args []string
 	}{
-		{"evidence", []string{"--org", "acme", "--policy", policy, "--snapshot", snap}},
-		{"plans", []string{"--policy", plansPolicy, "--classes", "wasm-npm", "--machinery-version", "1.43.0", plan}},
-		{"permissions", []string{"--policy", permissions, "--tree", root, "--callers", root}},
-		{"inventory", []string{plan}},
+		{"evidence", []string{"--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir}},
+		{"plans", []string{"--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan}},
+		{"permissions", []string{"--policy", checkout.policy, "--tree", checkout.root, "--callers", checkout.root}},
+		{"inventory", []string{plans.plan}},
 		{"published", []string{"--policy", pub.policy, "--repo", "acme/widget", "--subjects", pub.subjects, "--rehearsal"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -760,7 +760,7 @@ func TestAnAssertThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 // TestFailedOutputWriteSaysWhy: a document that could not be placed is
 // an output failure naming the flag and the path it was given.
 func TestFailedOutputWriteSaysWhy(t *testing.T) {
-	policy, plan := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
+	plans := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
 	pub := newPubFixture(t)
 	path := filepath.Join(t.TempDir(), "no-such-dir", "document.json")
 
@@ -770,7 +770,7 @@ func TestFailedOutputWriteSaysWhy(t *testing.T) {
 	}{
 		{"level's shield", "--shield", []string{"level", "source", "--repo", "acme/widget"}},
 		{"the judged plan set", "--out", []string{
-			"assert", "plans", "--policy", policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0",
+			"assert", "plans", "--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0",
 		}},
 		{"the proven manifest", "--out", []string{
 			"assert", "published", "--policy", pub.policy, "--repo", "acme/widget", "--subjects", pub.subjects,
@@ -787,7 +787,7 @@ func TestFailedOutputWriteSaysWhy(t *testing.T) {
 
 			args := append(slices.Clone(tt.args), tt.flag, path)
 			if tt.args[1] == targetPlans {
-				args = append(args, plan)
+				args = append(args, plans.plan)
 			}
 
 			var stdout, stderr bytes.Buffer
@@ -808,7 +808,7 @@ func TestFailedOutputWriteSaysWhy(t *testing.T) {
 func TestAnUnreadableDecisionNamesTheTargetThatReadIt(t *testing.T) {
 	t.Parallel()
 
-	_, policy, _ := blastSnapshot(t)
+	policy := blastSnapshot(t).policy
 
 	vex := t.TempDir()
 	if err := os.Symlink(filepath.Join(vex, "gone"), filepath.Join(vex, "acme.openvex.json")); err != nil {
@@ -908,16 +908,16 @@ func (s *interruptingSource) ListRepos(ctx context.Context, _ string) ([]gh.Repo
 func TestAnInterruptedAssertSealsNoReport(t *testing.T) {
 	setImageFactsEnv(t, `{"rev": "abc"}`)
 
-	_, blast, vex := blastSnapshot(t)
-	permissions, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
+	blast := blastSnapshot(t)
+	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
 	for _, tt := range []struct {
 		name string
 		args []string
 	}{
 		{"the engine", []string{"image-facts"}},
-		{"the listing", []string{"blast-radius", "--org", "acme", "--policy", blast, "--vex", vex}},
-		{"the callers", []string{"permissions", "--org", "acme", "--policy", permissions, "--tree", root}},
+		{"the listing", []string{"blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex}},
+		{"the callers", []string{"permissions", "--org", "acme", "--policy", checkout.policy, "--tree", checkout.root}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -954,8 +954,8 @@ func TestCommandsDoNotShareState(t *testing.T) {
 		e := servedBy(t, gh.Snapshot{Dir: "testdata/base-images"})
 
 		for range 20 {
-			if code, _, stderr := runBase(t, e, basePolicy(), args...); code != exitOK {
-				t.Fatalf("exit = %d, want %d: %s", code, exitOK, stderr)
+			if got := runBase(t, e, basePolicy(), args...); got.code != exitOK {
+				t.Fatalf("exit = %d, want %d: %s", got.code, exitOK, got.stderr)
 			}
 		}
 	})
@@ -966,8 +966,8 @@ func TestCommandsDoNotShareState(t *testing.T) {
 		e := servedBy(t, &storeForge{err: gh.ErrForbidden})
 
 		for range 20 {
-			if code, stdout, _ := runBase(t, e, basePolicy(), args...); code != exitBlind {
-				t.Fatalf("exit = %d, want %d: %s", code, exitBlind, stdout)
+			if got := runBase(t, e, basePolicy(), args...); got.code != exitBlind {
+				t.Fatalf("exit = %d, want %d: %s", got.code, exitBlind, got.stdout)
 			}
 		}
 	})

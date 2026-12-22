@@ -215,7 +215,7 @@ func TestEmitChainUnwritableStaging(t *testing.T) {
 	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 	e.emitsChain(t, &fakeEmitGit{notes: map[string][]byte{}}, nil)
 
-	px, claims := emitFiles(t)
+	px := emitFiles(t)
 
 	// TMPDIR is where MkdirTemp looks; a path that is not there makes
 	// the staging directory impossible.
@@ -223,7 +223,7 @@ func TestEmitChainUnwritableStaging(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, chainArgs(px, claims), &stdout, &stderr)
+	code := runIn(t, e, chainArgs(px), &stdout, &stderr)
 	if code != exitRefused || !strings.Contains(stderr.String(), "staging directory") {
 		t.Fatalf("Run = %d, stderr %q — want the staging refusal", code, stderr.String())
 	}
@@ -238,12 +238,12 @@ func TestEmitStreamGuards(t *testing.T) {
 		g := &fakeEmitGit{notes: map[string][]byte{}}
 		e.emitsChain(t, g, nil)
 
-		px, claims := emitFiles(t)
+		px := emitFiles(t)
 
 		// A genesis emission appends a note, and a second genesis over
 		// the same history is refused by design — so each attempt gets
 		// a fresh history.
-		sweepReseeding(t, e, chainArgs(px, claims), func() {
+		sweepReseeding(t, e, chainArgs(px), func() {
 			g.notes = map[string][]byte{}
 		})
 	})
@@ -252,8 +252,8 @@ func TestEmitStreamGuards(t *testing.T) {
 		e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 		e.emitsChain(t, nil, errors.New("not a repository"))
 
-		px, claims := emitFiles(t)
-		sweepIn(t, e, chainArgs(px, claims))
+		px := emitFiles(t)
+		sweepIn(t, e, chainArgs(px))
 	})
 
 	t.Run("a usage refusal", func(t *testing.T) {
@@ -354,11 +354,11 @@ func TestChainWalkAcceptsWhatTheEmitterWrote(t *testing.T) {
 	g := &fakeEmitGit{notes: map[string][]byte{}}
 	e.emitsChain(t, g, nil)
 
-	px, claims := emitFiles(t)
+	px := emitFiles(t)
 
 	var emitOut, emitErr bytes.Buffer
 
-	if code := runIn(t, e, chainArgs(px, claims), &emitOut, &emitErr); code != exitOK {
+	if code := runIn(t, e, chainArgs(px), &emitOut, &emitErr); code != exitOK {
 		t.Fatalf("emitting the genesis link = %d, stderr: %s", code, emitErr.String())
 	}
 
@@ -483,7 +483,7 @@ func TestEmitVSARefusesAnUnnameablePolicy(t *testing.T) {
 	e := scriptedEnv(t, w.bv, w.store)
 
 	px := files(t)
-	subjects, sboms := w.manifests(t)
+	manifests := w.manifests(t)
 
 	var stdout, stderr bytes.Buffer
 
@@ -491,7 +491,7 @@ func TestEmitVSARefusesAnUnnameablePolicy(t *testing.T) {
 		"emit", "vsa",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,
-		"--subjects", subjects, "--sboms", sboms,
+		"--subjects", manifests.subjects, "--sboms", manifests.sboms,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
 	if code != exitRefused || !strings.Contains(stderr.String(), "predicate") {
@@ -504,7 +504,7 @@ func TestEmitVSARefusesAnUnnameablePolicy(t *testing.T) {
 // stream guard.
 func TestLoaderStreamGuards(t *testing.T) {
 	t.Run("a malformed debt file", func(t *testing.T) {
-		_, policyPath := evidenceSnapshot(t)
+		policyPath := evidenceSnapshot(t).policy
 
 		debt := filepath.Join(t.TempDir(), "debt.txt")
 		if err := os.WriteFile(debt, []byte("no parentheses here\n"), 0o600); err != nil {
@@ -517,7 +517,7 @@ func TestLoaderStreamGuards(t *testing.T) {
 	})
 
 	t.Run("a vex path that is not a directory", func(t *testing.T) {
-		_, policyPath, _ := blastSnapshot(t)
+		policyPath := blastSnapshot(t).policy
 
 		notADir := filepath.Join(t.TempDir(), "file")
 		if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {

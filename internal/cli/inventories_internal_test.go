@@ -133,7 +133,7 @@ func inventoriesArgsFor(t *testing.T, classes, outDir string, extra ...string) [
 	t.Helper()
 
 	return append([]string{
-		"inventories", "--policy", writeInventoryPlanPolicy(t, inventoriesPolicy),
+		"derive", "inventories", "--policy", writeInventoryPlanPolicy(t, inventoriesPolicy),
 		"--classes", classes, "--repo", "acme/edtf", "--version", "0.4.2",
 		"--created", "2026-11-17T12:00:00Z", "--tree", "/w", "--out-dir", outDir,
 	}, extra...)
@@ -142,17 +142,6 @@ func inventoriesArgsFor(t *testing.T, classes, outDir string, extra ...string) [
 // withPlans adds the judgment's inputs and the plan files.
 func withPlans(evidence string, plans []string) []string {
 	return append([]string{"--evidence-classes", evidence, "--machinery-version", "1.2.0"}, plans...)
-}
-
-//nolint:gocritic // unnamedResult: the exit code, then stdout and stderr, in Run's order
-func runInventories(t *testing.T, e *env, args []string) (int, string, string) {
-	t.Helper()
-
-	var stdout, stderr bytes.Buffer
-
-	code := runDeriveIn(t, e, args, &stdout, &stderr)
-
-	return code, stdout.String(), stderr.String()
 }
 
 // TestDeriveInventoriesFromPlans: the judged set derives one document
@@ -169,15 +158,15 @@ func TestDeriveInventoriesFromPlans(t *testing.T) {
 	args := inventoriesArgsFor(t, "rust-crate,pgrx-extension", out, append([]string{"--variants", "16,17"},
 		withPlans("rust-crate,pgrx-extension", planFiles(t, cratePlan, extPlan16, extPlan17, extPlan16))...)...)
 
-	code, stdout, stderr := runInventories(t, e, args)
-	if code != exitOK {
-		t.Fatalf("derive = %d (stderr: %s)", code, stderr)
+	got := ranIn(t, e, args)
+	if got.code != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
 	}
 
 	want := `["sbom-cargo-edtf-crate-0.4.2.spdx.json","sbom-pgrx-pg_edtf-pg16-0.4.2.spdx.json",` +
 		`"sbom-pgrx-pg_edtf-pg17-0.4.2.spdx.json"]` + "\n"
-	if stdout != want {
-		t.Errorf("stdout = %q, want %q", stdout, want)
+	if got.stdout != want {
+		t.Errorf("stdout = %q, want %q", got.stdout, want)
 	}
 
 	for _, name := range []string{
@@ -216,8 +205,8 @@ func TestDeriveInventoriesFromPlans(t *testing.T) {
 		t.Errorf("the view is not named for the release:\n%s", view)
 	}
 
-	if !strings.Contains(stderr, "decision population:") {
-		t.Errorf("stderr = %q, want the decision population named", stderr)
+	if !strings.Contains(got.stderr, "decision population:") {
+		t.Errorf("stderr = %q, want the decision population named", got.stderr)
 	}
 }
 
@@ -240,13 +229,13 @@ func TestDeriveInventoriesFromBinaries(t *testing.T) {
 		"--binaries-dir", bins, "--expect-revision", "aaaabbbbccccddddeeeeffff0000111122223333")
 	args[slices.Index(args, "--version")+1] = "0.3.0"
 
-	code, stdout, stderr := runInventories(t, e, args)
-	if code != exitOK {
-		t.Fatalf("derive = %d (stderr: %s)", code, stderr)
+	got := ranIn(t, e, args)
+	if got.code != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
 	}
 
-	if stdout != `[""]`+"\n" {
-		t.Errorf("stdout = %q, want the one-release population", stdout)
+	if got.stdout != `[""]`+"\n" {
+		t.Errorf("stdout = %q, want the one-release population", got.stdout)
 	}
 
 	if _, err := os.Stat(filepath.Join(out, "edtf-0.3.0.spdx.json")); err != nil {
@@ -274,13 +263,13 @@ func TestDeriveInventoriesFromTheDependencyGraph(t *testing.T) {
 
 	out := t.TempDir()
 
-	code, stdout, stderr := runInventories(t, e, inventoriesArgsFor(t, "source-archive", out, "--name", ".github"))
-	if code != exitOK {
-		t.Fatalf("derive = %d (stderr: %s)", code, stderr)
+	got := ranIn(t, e, inventoriesArgsFor(t, "source-archive", out, "--name", ".github"))
+	if got.code != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
 	}
 
-	if stdout != `[""]`+"\n" {
-		t.Errorf("stdout = %q, want the one-release population", stdout)
+	if got.stdout != `[""]`+"\n" {
+		t.Errorf("stdout = %q, want the one-release population", got.stdout)
 	}
 
 	// The leading dot goes: a dotfile is skipped by every release-asset
@@ -508,13 +497,13 @@ func TestDeriveInventoriesRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e := inventoriesWorld(t, tt.tracked, tt.graph)
 
-			code, _, stderr := runInventories(t, e, tt.args(t, t.TempDir()))
-			if code != exitRefused {
-				t.Fatalf("derive = %d, want %d (stderr: %s)", code, exitRefused, stderr)
+			got := ranIn(t, e, tt.args(t, t.TempDir()))
+			if got.code != exitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got.code, exitRefused, got.stderr)
 			}
 
-			if !strings.Contains(stderr, tt.want) {
-				t.Errorf("stderr = %q\nwant it to carry %q", stderr, tt.want)
+			if !strings.Contains(got.stderr, tt.want) {
+				t.Errorf("stderr = %q\nwant it to carry %q", got.stderr, tt.want)
 			}
 		})
 	}
@@ -529,9 +518,10 @@ func TestDeriveInventoriesTrackedReadFailure(t *testing.T) {
 		return nil, errors.New("gitrepo: /w is not a git repository")
 	}
 
-	code, _, stderr := runInventories(t, e, inventoriesArgsFor(t, "rust-crate", t.TempDir()))
-	if code != exitRefused || !strings.Contains(stderr, "derive inventories: gitrepo: /w is not a git repository") {
-		t.Fatalf("derive = %d, stderr %q; want the read refusal", code, stderr)
+	got := ranIn(t, e, inventoriesArgsFor(t, "rust-crate", t.TempDir()))
+	if got.code != exitRefused ||
+		!strings.Contains(got.stderr, "derive inventories: gitrepo: /w is not a git repository") {
+		t.Fatalf("derive = %d, stderr %q; want the read refusal", got.code, got.stderr)
 	}
 }
 
@@ -541,7 +531,7 @@ func TestDeriveInventoriesUsage(t *testing.T) {
 	notAPolicy := writeInventoryPlanPolicy(t, `{"schema": 10}`)
 
 	base := func(drop string, extra ...string) []string {
-		args := []string{"inventories"}
+		args := []string{"derive", "inventories"}
 
 		for _, kv := range [][2]string{
 			{"--policy", policy},
@@ -589,13 +579,13 @@ func TestDeriveInventoriesUsage(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			code, _, stderr := runInventories(t, newTestEnv(t), tt.args)
-			if code != tt.code {
-				t.Fatalf("derive = %d, want %d (stderr: %s)", code, tt.code, stderr)
+			got := ranIn(t, newTestEnv(t), tt.args)
+			if got.code != tt.code {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got.code, tt.code, got.stderr)
 			}
 
-			if !strings.Contains(stderr, tt.want) {
-				t.Errorf("stderr = %q\nwant it to carry %q", stderr, tt.want)
+			if !strings.Contains(got.stderr, tt.want) {
+				t.Errorf("stderr = %q\nwant it to carry %q", got.stderr, tt.want)
 			}
 		})
 	}
@@ -606,7 +596,7 @@ func TestDeriveInventoriesUsage(t *testing.T) {
 		var stderr bytes.Buffer
 
 		args := inventoriesArgsFor(t, "rust-crate", t.TempDir(), withPlans("rust-crate", planFiles(t, cratePlan))...)
-		if code := runDeriveIn(t, e, args, failWriterI{}, &stderr); code != exitIO {
+		if code := runIn(t, e, args, failWriterI{}, &stderr); code != exitIO {
 			t.Fatalf("derive = %d, want %d", code, exitIO)
 		}
 	})
@@ -628,18 +618,19 @@ func TestDeriveInventoriesForAStranger(t *testing.T) {
 	args := inventoriesArgsFor(t, "lua-module", out, append([]string{"--variants", "53,54"},
 		withPlans("lua-module", planFiles(t, luaPlan("53"), luaPlan("54")))...)...)
 
-	code, stdout, stderr := runInventories(t, e, args)
-	if code != exitOK {
-		t.Fatalf("derive = %d (stderr: %s)", code, stderr)
+	got := ranIn(t, e, args)
+	if got.code != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
 	}
 
-	if want := `["inv-lua-pg_edtf_lua53-0.4.2.spdx.json","inv-lua-pg_edtf_lua54-0.4.2.spdx.json"]` + "\n"; stdout != want {
-		t.Errorf("stdout = %q, want %q", stdout, want)
+	want := `["inv-lua-pg_edtf_lua53-0.4.2.spdx.json","inv-lua-pg_edtf_lua54-0.4.2.spdx.json"]` + "\n"
+	if got.stdout != want {
+		t.Errorf("stdout = %q, want %q", got.stdout, want)
 	}
 
-	code, _, stderr = runInventories(t, e, inventoriesArgsFor(t, "firmware,lua-module", t.TempDir()))
-	if code != exitRefused || !strings.Contains(stderr, "firmware cannot yet ship beside lua-module") {
-		t.Fatalf("derive = %d, stderr %q; want the binaries-beside-a-plan refusal", code, stderr)
+	got = ranIn(t, e, inventoriesArgsFor(t, "firmware,lua-module", t.TempDir()))
+	if got.code != exitRefused || !strings.Contains(got.stderr, "firmware cannot yet ship beside lua-module") {
+		t.Fatalf("derive = %d, stderr %q; want the binaries-beside-a-plan refusal", got.code, got.stderr)
 	}
 }
 

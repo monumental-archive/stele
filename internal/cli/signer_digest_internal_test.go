@@ -311,7 +311,7 @@ func TestSignerDigestAndVerifyExpandOneWay(t *testing.T) {
 	)
 
 	w := newReleaseWorld(t)
-	subjects, sboms := w.manifests(t)
+	manifests := w.manifests(t)
 	px := files(t)
 	policy := writePolicy(t, strings.Replace(testPolicy, relSignerWF, template, 1))
 
@@ -335,7 +335,7 @@ func TestSignerDigestAndVerifyExpandOneWay(t *testing.T) {
 	// what it asked for is the subject.
 	runIn(t, e, []string{
 		"verify", "release", "--policy", policy, "--trusted-root", px.root,
-		"--repo", "acme/widget", "--tag", relTag, "--subjects", subjects, "--sboms", sboms,
+		"--repo", "acme/widget", "--tag", relTag, "--subjects", manifests.subjects, "--sboms", manifests.sboms,
 		"--signer-digest", strings.TrimSpace(stdout.String()), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
 

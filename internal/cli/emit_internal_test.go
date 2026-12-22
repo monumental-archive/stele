@@ -88,11 +88,17 @@ func (e *env) emitsChain(t *testing.T, g emit.Git, gitErr error) {
 	e.stamps(time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC))
 }
 
+// chainFiles is the shared fixture files, and the claims payload the
+// chain mode reads beside them.
+type chainFiles struct {
+	paths
+
+	claims string
+}
+
 // emitFiles adds the chain mode's claims payload to the shared
 // fixture files.
-//
-//nolint:gocritic // unnamedResult: the fixture pair reads clearly at every call site
-func emitFiles(t *testing.T) (paths, string) {
+func emitFiles(t *testing.T) chainFiles {
 	t.Helper()
 
 	px := files(t)
@@ -108,15 +114,15 @@ func emitFiles(t *testing.T) (paths, string) {
 		t.Fatal(err)
 	}
 
-	return px, claims
+	return chainFiles{paths: px, claims: claims}
 }
 
-func chainArgs(px paths, claims string) []string {
+func chainArgs(px chainFiles) []string {
 	return []string{
 		"emit", "chain",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",
-		"--rev", emitRev, "--claims", claims,
+		"--rev", emitRev, "--claims", px.claims,
 		"--actor", "octocat", "--actor-id", "583231",
 		"--machinery-digest", strings.Repeat("b", 40),
 		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
@@ -130,11 +136,11 @@ func TestEmitChainPasses(t *testing.T) {
 	g := &fakeEmitGit{notes: map[string][]byte{}}
 	e.emitsChain(t, g, nil)
 
-	px, claims := emitFiles(t)
+	px := emitFiles(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, chainArgs(px, claims), &stdout, &stderr)
+	code := runIn(t, e, chainArgs(px), &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 	}
@@ -154,11 +160,11 @@ func TestEmitChainRefusalExitsOne(t *testing.T) {
 	g := &fakeEmitGit{notes: map[string][]byte{}}
 	e.emitsChain(t, g, nil)
 
-	px, claims := emitFiles(t)
+	px := emitFiles(t)
 
 	// Not genesis, and no genesis link on the history: the engine
 	// refuses and the process reports it as a verification failure.
-	args := chainArgs(px, claims)
+	args := chainArgs(px)
 	args = args[:len(args)-1] // drop --genesis
 
 	var stdout, stderr bytes.Buffer
@@ -173,11 +179,11 @@ func TestEmitChainGitOpenFailure(t *testing.T) {
 	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 	e.emitsChain(t, nil, errors.New("not a repository"))
 
-	px, claims := emitFiles(t)
+	px := emitFiles(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, chainArgs(px, claims), &stdout, &stderr)
+	code := runIn(t, e, chainArgs(px), &stdout, &stderr)
 	if code != exitRefused || !strings.Contains(stderr.String(), "not a repository") {
 		t.Fatalf("Run = %d, stderr %q — want the open failure", code, stderr.String())
 	}
@@ -314,12 +320,12 @@ func TestEmitOutputFailures(t *testing.T) {
 	g := &fakeEmitGit{notes: map[string][]byte{}}
 	e.emitsChain(t, g, nil)
 
-	px, claims := emitFiles(t)
+	px := emitFiles(t)
 
 	t.Run("dead stdout during a passing run", func(t *testing.T) {
 		var stderr bytes.Buffer
 
-		if code := runIn(t, e, chainArgs(px, claims), failWriterI{}, &stderr); code != exitIO {
+		if code := runIn(t, e, chainArgs(px), failWriterI{}, &stderr); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})
@@ -704,7 +710,7 @@ func TestEmitChainClonesForReal(t *testing.T) {
 	seedGit("push", "-q", "origin", "main")
 	tip := seedGit("rev-parse", "HEAD")
 
-	px, claims := emitFiles(t)
+	px := emitFiles(t)
 
 	var stdout, stderr bytes.Buffer
 
@@ -715,7 +721,7 @@ func TestEmitChainClonesForReal(t *testing.T) {
 		"--clone", remoteDir,
 		"--committer", "source-attest <attest@example.test>",
 		"--ref", "refs/heads/main",
-		"--rev", tip, "--claims", claims,
+		"--rev", tip, "--claims", px.claims,
 		"--actor", "octocat", "--actor-id", "583231",
 		"--machinery-digest", strings.Repeat("b", 40),
 		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",

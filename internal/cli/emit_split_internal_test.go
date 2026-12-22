@@ -124,10 +124,9 @@ func splitGit(t *testing.T, dir string, args ...string) string {
 // splitWorld is one source repository (seed, a working tree on main)
 // and the bare remotes it publishes to.
 type splitWorld struct {
-	env    *env
-	seed   string
-	px     paths
-	claims string
+	env  *env
+	seed string
+	px   chainFiles
 }
 
 // newSplitWorld scripts the signer, the verifier and the clock, pins
@@ -156,8 +155,7 @@ func newSplitWorld(t *testing.T) *splitWorld {
 	e.signs(digestSigner{})
 	e.stamps(time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC))
 
-	px, claims := emitFiles(t)
-	w := &splitWorld{env: e, seed: t.TempDir(), px: px, claims: claims}
+	w := &splitWorld{env: e, seed: t.TempDir(), px: emitFiles(t)}
 
 	splitGit(t, w.seed, "init", "-q", "-b", "main")
 	w.commit(t, "one")
@@ -223,32 +221,19 @@ func (w *splitWorld) chainArgs(where []string, rev string, extra ...string) []st
 		"--policy", w.px.policy, "--trusted-root", w.px.root,
 		"--repo", "acme/widget",
 		"--ref", "refs/heads/main",
-		"--rev", rev, "--claims", w.claims,
+		"--rev", rev, "--claims", w.px.claims,
 		"--actor", "octocat", "--actor-id", "583231",
 		"--machinery-digest", strings.Repeat("b", 40),
 		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 	}, where...), extra...)
 }
 
-// chainRun runs it.
-//
-//nolint:gocritic // unnamedResult: the exit code and stderr, the pair every Run test reads
-func (w *splitWorld) chainRun(t *testing.T, where []string, rev string, extra ...string) (int, string) {
-	t.Helper()
-
-	var stdout, stderr bytes.Buffer
-
-	code := runIn(t, w.env, w.chainArgs(where, rev, extra...), &stdout, &stderr)
-
-	return code, stderr.String()
-}
-
 // mustChain runs `emit chain` and requires it to pass.
 func (w *splitWorld) mustChain(t *testing.T, where []string, rev string, extra ...string) {
 	t.Helper()
 
-	if code, stderr := w.chainRun(t, where, rev, extra...); code != exitOK {
-		t.Fatalf("emit chain %v = %d: %s", extra, code, stderr)
+	if got := ranIn(t, w.env, w.chainArgs(where, rev, extra...)); got.code != exitOK {
+		t.Fatalf("emit chain %v = %d: %s", extra, got.code, got.stderr)
 	}
 }
 
@@ -273,16 +258,10 @@ func (w *splitWorld) appendArgs(where []string, dir string) []string {
 }
 
 // appendRun runs it.
-//
-//nolint:gocritic // unnamedResult: the exit code and stderr, the pair every Run test reads
-func (w *splitWorld) appendRun(t *testing.T, where []string, dir string) (int, string) {
+func (w *splitWorld) appendRun(t *testing.T, where []string, dir string) ran {
 	t.Helper()
 
-	var stdout, stderr bytes.Buffer
-
-	code := runIn(t, w.env, w.appendArgs(where, dir), &stdout, &stderr)
-
-	return code, stderr.String()
+	return ranIn(t, w.env, w.appendArgs(where, dir))
 }
 
 // walk proves the remote's chain the way `stele verify chain` does.
@@ -363,8 +342,8 @@ func TestEmitChainNoAppendLeavesTheLedger(t *testing.T) {
 		t.Fatalf("links written = %v, want %v", got, want)
 	}
 
-	if code, stderr := w.appendRun(t, []string{"--git-dir", local}, links); code != exitOK {
-		t.Fatalf("emit chain-append = %d: %s", code, stderr)
+	if got := w.appendRun(t, []string{"--git-dir", local}, links); got.code != exitOK {
+		t.Fatalf("emit chain-append = %d: %s", got.code, got.stderr)
 	}
 
 	w.walk(t, remote)
@@ -414,8 +393,8 @@ func TestEmitChainForASecondBranch(t *testing.T) {
 	splitGit(t, w.seed, "push", "-q", remote, "stable:"+stable)
 
 	links := w.sign(t, where, third)
-	if code, stderr := w.appendRun(t, where, links); code != exitOK {
-		t.Fatalf("emit chain-append = %d: %s", code, stderr)
+	if got := w.appendRun(t, where, links); got.code != exitOK {
+		t.Fatalf("emit chain-append = %d: %s", got.code, got.stderr)
 	}
 
 	if got := notes(splitNotesRef); got != mains {
@@ -474,8 +453,8 @@ func TestEmitChainSplitMatchesOnePiece(t *testing.T) {
 	w.mustChain(t, cloneFlags(whole), three)
 
 	links := w.sign(t, cloneFlags(split), three)
-	if code, stderr := w.appendRun(t, cloneFlags(split), links); code != exitOK {
-		t.Fatalf("emit chain-append = %d: %s", code, stderr)
+	if got := w.appendRun(t, cloneFlags(split), links); got.code != exitOK {
+		t.Fatalf("emit chain-append = %d: %s", got.code, got.stderr)
 	}
 
 	if got, want := ledger(t, split), ledger(t, whole); got != want {
@@ -504,17 +483,18 @@ func TestEmitChainSplitGenesis(t *testing.T) {
 		t.Fatal("the signing half founded the remote ledger")
 	}
 
-	if code, stderr := w.appendRun(t, cloneFlags(remote), first); code != exitOK {
-		t.Fatalf("emit chain-append of the founding link = %d: %s", code, stderr)
+	if got := w.appendRun(t, cloneFlags(remote), first); got.code != exitOK {
+		t.Fatalf("emit chain-append of the founding link = %d: %s", got.code, got.stderr)
 	}
 
 	w.walk(t, remote)
 
 	founded := ledger(t, remote)
 
-	code, stderr := w.appendRun(t, cloneFlags(remote), second)
-	if code != exitRefused || !strings.Contains(stderr, "genesis refused — a chain link already exists on this history") {
-		t.Fatalf("second founding = %d: %s; want the genesis refusal", code, stderr)
+	got := w.appendRun(t, cloneFlags(remote), second)
+	if got.code != exitRefused ||
+		!strings.Contains(got.stderr, "genesis refused — a chain link already exists on this history") {
+		t.Fatalf("second founding = %d: %s; want the genesis refusal", got.code, got.stderr)
 	}
 
 	if ledger(t, remote) != founded {
@@ -623,12 +603,12 @@ func TestEmitChainAppendRefusals(t *testing.T) {
 			links, where := tt.arrange(t, w, remote, two)
 			before := ledger(t, remote)
 
-			code, stderr := w.appendRun(t, where, links)
+			got := w.appendRun(t, where, links)
 
 			want := strings.Replace(tt.want, "%s", two, 1)
 
-			if code != exitRefused || !strings.Contains(stderr, want) {
-				t.Fatalf("emit chain-append = %d: %s; want it to name %q", code, stderr, want)
+			if got.code != exitRefused || !strings.Contains(got.stderr, want) {
+				t.Fatalf("emit chain-append = %d: %s; want it to name %q", got.code, got.stderr, want)
 			}
 
 			if ledger(t, remote) != before {
@@ -643,7 +623,7 @@ func TestEmitChainAppendRefusals(t *testing.T) {
 func TestEmitChainSplitUsageRefusals(t *testing.T) {
 	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
-	px, claims := emitFiles(t)
+	px := emitFiles(t)
 	nonEmpty := t.TempDir()
 
 	if err := os.WriteFile(filepath.Join(nonEmpty, "stray"), nil, ownerRW); err != nil {
@@ -653,7 +633,7 @@ func TestEmitChainSplitUsageRefusals(t *testing.T) {
 	chainCmd := func(extra ...string) []string {
 		return append([]string{
 			"emit", "chain", "--repo", "acme/widget",
-			"--policy", px.policy, "--trusted-root", px.root, "--git-dir", "x", "--claims", claims,
+			"--policy", px.policy, "--trusted-root", px.root, "--git-dir", "x", "--claims", px.claims,
 		}, extra...)
 	}
 
@@ -742,10 +722,10 @@ func (g *stagingGit) Note(ctx context.Context, rev string) ([]byte, error) {
 // halves that the real-git tests cannot reach — each asserting its
 // message and its exit code.
 func TestEmitChainSplitRefusals(t *testing.T) {
-	px, claims := emitFiles(t)
+	px := emitFiles(t)
 
 	signArgs := func(out string) []string {
-		return append(chainArgs(px, claims), "--no-append", "--out", out)
+		return append(chainArgs(px), "--no-append", "--out", out)
 	}
 
 	for _, tt := range []struct {
@@ -863,7 +843,7 @@ func TestEmitChainSplitRefusals(t *testing.T) {
 func TestEmitChainAppendStagingDirectory(t *testing.T) {
 	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
-	px, _ := emitFiles(t)
+	px := files(t)
 	links := t.TempDir()
 
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "absent"))
@@ -889,11 +869,11 @@ func emitLink(t *testing.T) []byte {
 	g := &fakeEmitGit{notes: map[string][]byte{}}
 	e.emitsChain(t, g, nil)
 
-	px, claims := emitFiles(t)
+	px := emitFiles(t)
 
 	var stdout, stderr bytes.Buffer
 
-	if code := runIn(t, e, chainArgs(px, claims), &stdout, &stderr); code != exitOK {
+	if code := runIn(t, e, chainArgs(px), &stdout, &stderr); code != exitOK {
 		t.Fatalf("founding the fixture link = %d: %s", code, stderr.String())
 	}
 

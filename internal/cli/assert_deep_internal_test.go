@@ -110,8 +110,8 @@ func deepWorld(t *testing.T, e *env, rewrite func(files map[string]string)) deep
 func stageDeep(t *testing.T, rewrite func(files map[string]string)) deepFiles {
 	t.Helper()
 
-	snap, policyPath := evidenceSnapshotWith(t, rewrite)
-	dir := filepath.Dir(snap)
+	snap := evidenceSnapshotWith(t, rewrite)
+	dir := filepath.Dir(snap.dir)
 
 	// Snapshot FileAt stores the path as one escaped segment.
 	digest := strings.Repeat("5", 64)
@@ -124,7 +124,7 @@ func stageDeep(t *testing.T, rewrite func(files map[string]string)) deepFiles {
 			"    uses: acme/signer/.github/workflows/sign.yml@" + strings.Repeat("b", 40) + "\n",
 	}
 	for p, c := range files {
-		full := filepath.Join(snap, p)
+		full := filepath.Join(snap.dir, p)
 		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
 			t.Fatal(err)
 		}
@@ -136,16 +136,16 @@ func stageDeep(t *testing.T, rewrite func(files map[string]string)) deepFiles {
 
 	// The walk's evidence section beside the trust identities the engine
 	// judges by: one document, as an auditing adopter commits it.
-	evidence := mustMarshal(t, policyObject(t, mustRead(t, policyPath))["evidence"])
-	stageFile(t, policyPath, withSections(t, testPolicy, `"evidence": `+string(evidence)))
+	evidence := mustMarshal(t, policyObject(t, mustRead(t, snap.policy))["evidence"])
+	stageFile(t, snap.policy, withSections(t, testPolicy, `"evidence": `+string(evidence)))
 
 	root := filepath.Join(dir, "root.json")
 	if err := os.WriteFile(root, []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	return deepFiles{snap: snap, args: []string{
-		"assert", "evidence", "--org", "acme", "--policy", policyPath,
+	return deepFiles{snap: snap.dir, args: []string{
+		"assert", "evidence", "--org", "acme", "--policy", snap.policy,
 		"--trusted-root", root, "--depth", "full",
 	}}
 }

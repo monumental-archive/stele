@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -195,6 +196,25 @@ func runIn(t *testing.T, e *env, args []string, stdout, stderr io.Writer) int {
 	in.stdout, in.stderr = stdout, stderr
 
 	return run(t.Context(), &in, args)
+}
+
+// ran is how one command line ended: its exit code, and what it wrote to
+// each stream.
+type ran struct {
+	code           int
+	stdout, stderr string
+}
+
+// ranIn runs one command line in e and keeps what it wrote. A test whose
+// subject is a stream hands its own to runIn.
+func ranIn(t *testing.T, e *env, args []string) ran {
+	t.Helper()
+
+	var stdout, stderr bytes.Buffer
+
+	code := runIn(t, e, args, &stdout, &stderr)
+
+	return ran{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 
 // TestNewTestEnvReachesNothing: each way out an unscripted command could

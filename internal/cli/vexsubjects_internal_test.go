@@ -18,13 +18,18 @@ import (
 	"github.com/monumental-archive/stele/internal/vexsubjects"
 )
 
+// decidedFiles is a replayable org and one decision about it: the
+// snapshot, its policy, and the decision document.
+type decidedFiles struct {
+	snapshotFiles
+
+	decision string
+}
+
 // vexSubjectsSnapshot writes a replayable org: one release shipping an
 // attested inventory that names the decided package, its checksum
-// manifest, and one release that ships neither. Returns the snapshot
-// dir, the policy path and the decision document path.
-//
-//nolint:gocritic // unnamedResult: three homogeneous paths, named in the comment
-func vexSubjectsSnapshot(t *testing.T) (string, string, string) {
+// manifest, and one release that ships neither.
+func vexSubjectsSnapshot(t *testing.T) decidedFiles {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -61,8 +66,11 @@ func vexSubjectsSnapshot(t *testing.T) (string, string, string) {
 		}
 	}
 
-	return filepath.Join(dir, "snap"), filepath.Join(dir, "policy.json"),
-		filepath.Join(dir, "decision.openvex.json")
+	return decidedFiles{
+		dir:      filepath.Join(dir, "snap"),
+		policy:   filepath.Join(dir, "policy.json"),
+		decision: filepath.Join(dir, "decision.openvex.json"),
+	}
 }
 
 // vexSubjectsScan is the scripted scan: the inventory carries the
@@ -72,7 +80,7 @@ const vexSubjectsScan = `{"results": [{"packages": [{
   "vulnerabilities": [{"id": "RUSTSEC-2021-0127", "affected": []}]}]}]}`
 
 func TestDeriveVEXSubjectsEndToEnd(t *testing.T) {
-	snap, policy, decision := vexSubjectsSnapshot(t)
+	snap := vexSubjectsSnapshot(t)
 	e := newTestEnv(t)
 	withScanner(e, cliScanner{out: vexSubjectsScan})
 
@@ -81,8 +89,8 @@ func TestDeriveVEXSubjectsEndToEnd(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, e, []string{
-		"derive", "vex-subjects", "--org", "acme", "--policy", policy,
-		"--decision", decision, "--snapshot", snap, "--out", out,
+		"derive", "vex-subjects", "--org", "acme", "--policy", snap.policy,
+		"--decision", snap.decision, "--snapshot", snap.dir, "--out", out,
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -112,7 +120,7 @@ func TestDeriveVEXSubjectsEndToEnd(t *testing.T) {
 		t.Errorf("subjects = %q, want the release's whole manifest as sha256sum lines", cell.Subjects)
 	}
 
-	if cell.Decision != decision || cell.Slug != "decision" {
+	if cell.Decision != snap.decision || cell.Slug != "decision" {
 		t.Errorf("decision = %q slug = %q, want the document it was derived for", cell.Decision, cell.Slug)
 	}
 
@@ -127,7 +135,7 @@ func TestDeriveVEXSubjectsEndToEnd(t *testing.T) {
 // refusals the verb owns: a policy that cannot answer the join, and a
 // decision reaching no published release.
 func TestDeriveVEXSubjectsRefusals(t *testing.T) {
-	snap, policy, decision := vexSubjectsSnapshot(t)
+	snap := vexSubjectsSnapshot(t)
 
 	// A policy written against a retired schema: the leg that fails
 	// with the file already open.
@@ -149,32 +157,32 @@ func TestDeriveVEXSubjectsRefusals(t *testing.T) {
 		},
 		{
 			name: "no decision",
-			args: []string{"derive", "vex-subjects", "--org", "acme", "--policy", policy},
+			args: []string{"derive", "vex-subjects", "--org", "acme", "--policy", snap.policy},
 			want: exitUsage,
 		},
 		{
 			name: "no population",
-			args: []string{"derive", "vex-subjects", "--policy", policy, "--decision", decision},
+			args: []string{"derive", "vex-subjects", "--policy", snap.policy, "--decision", snap.decision},
 			want: exitUsage,
 		},
 		{
 			name: "two populations",
 			args: []string{
-				"derive", "vex-subjects", "--policy", policy, "--decision", decision,
+				"derive", "vex-subjects", "--policy", snap.policy, "--decision", snap.decision,
 				"--org", "acme", "--repo", "acme/widget",
 			},
 			want: exitUsage,
 		},
 		{
 			name: "a repo that is not owner/name",
-			args: []string{"derive", "vex-subjects", "--policy", policy, "--decision", decision, "--repo", "widget"},
+			args: []string{"derive", "vex-subjects", "--policy", snap.policy, "--decision", snap.decision, "--repo", "widget"},
 			want: exitUsage,
 		},
 		{
 			name: "a decision document that is not there",
 			args: []string{
-				"derive", "vex-subjects", "--org", "acme", "--policy", policy,
-				"--decision", filepath.Join(t.TempDir(), "absent.openvex.json"), "--snapshot", snap,
+				"derive", "vex-subjects", "--org", "acme", "--policy", snap.policy,
+				"--decision", filepath.Join(t.TempDir(), "absent.openvex.json"), "--snapshot", snap.dir,
 			},
 			want: exitRefused,
 		},
@@ -183,7 +191,7 @@ func TestDeriveVEXSubjectsRefusals(t *testing.T) {
 			args: []string{
 				"derive", "vex-subjects", "--org", "acme",
 				"--policy", filepath.Join(t.TempDir(), "absent.json"),
-				"--decision", decision, "--snapshot", snap,
+				"--decision", snap.decision, "--snapshot", snap.dir,
 			},
 			want: exitRefused,
 			// The loader is shared with `stele level`; this verb keeps
@@ -194,7 +202,7 @@ func TestDeriveVEXSubjectsRefusals(t *testing.T) {
 			name: "a policy this schema cannot read",
 			args: []string{
 				"derive", "vex-subjects", "--org", "acme", "--policy", stale,
-				"--decision", decision, "--snapshot", snap,
+				"--decision", snap.decision, "--snapshot", snap.dir,
 			},
 			want: exitRefused,
 			// The decode leg of the same guard: the loader owns the
@@ -225,7 +233,7 @@ func TestDeriveVEXSubjectsRefusals(t *testing.T) {
 // base-layer classification the join reads is declared in the
 // blastRadius section, and a policy without one cannot answer it.
 func TestDeriveVEXSubjectsWithoutBlastRadius(t *testing.T) {
-	snap, _, decision := vexSubjectsSnapshot(t)
+	snap := vexSubjectsSnapshot(t)
 	e := newTestEnv(t)
 	withScanner(e, cliScanner{out: vexSubjectsScan})
 
@@ -243,7 +251,7 @@ func TestDeriveVEXSubjectsWithoutBlastRadius(t *testing.T) {
 
 	code := runIn(t, e, []string{
 		"derive", "vex-subjects", "--org", "acme", "--policy", policy,
-		"--decision", decision, "--snapshot", snap,
+		"--decision", snap.decision, "--snapshot", snap.dir,
 	}, &stdout, &stderr)
 	if code != exitRefused {
 		t.Fatalf("Run = %d, want %d; stderr: %s", code, exitRefused, stderr.String())
@@ -258,15 +266,15 @@ func TestDeriveVEXSubjectsWithoutBlastRadius(t *testing.T) {
 // refusal end to end: a decision no published release ships is a claim
 // with no subject, and signing one would bind a judgment to nothing.
 func TestDeriveVEXSubjectsReachingNothing(t *testing.T) {
-	snap, policy, decision := vexSubjectsSnapshot(t)
+	snap := vexSubjectsSnapshot(t)
 	e := newTestEnv(t)
 	withScanner(e, cliScanner{out: `{"results": []}`})
 
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, e, []string{
-		"derive", "vex-subjects", "--org", "acme", "--policy", policy,
-		"--decision", decision, "--snapshot", snap,
+		"derive", "vex-subjects", "--org", "acme", "--policy", snap.policy,
+		"--decision", snap.decision, "--snapshot", snap.dir,
 	}, &stdout, &stderr)
 	if code != exitRefused {
 		t.Fatalf("Run = %d, want %d; stderr: %s", code, exitRefused, stderr.String())
@@ -281,12 +289,12 @@ func TestDeriveVEXSubjectsReachingNothing(t *testing.T) {
 // makes: a derivation that failed to say what it found must not exit
 // clean.
 func TestDeriveVEXSubjectsWriteFailures(t *testing.T) {
-	snap, policy, decision := vexSubjectsSnapshot(t)
+	snap := vexSubjectsSnapshot(t)
 	e := newTestEnv(t)
 	withScanner(e, cliScanner{out: vexSubjectsScan})
 
 	sweepIn(t, e, []string{
-		"derive", "vex-subjects", "--org", "acme", "--policy", policy,
-		"--decision", decision, "--snapshot", snap,
+		"derive", "vex-subjects", "--org", "acme", "--policy", snap.policy,
+		"--decision", snap.decision, "--snapshot", snap.dir,
 	})
 }

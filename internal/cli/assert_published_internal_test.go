@@ -94,15 +94,11 @@ func liveStores() *pubStores {
 	}}
 }
 
-//nolint:gocritic // unnamedResult: the exit code, stdout, stderr
-func runPublished(t *testing.T, e *env, args ...string) (int, string, string) {
+// runPublished runs `stele assert published` in e with the arguments.
+func runPublished(t *testing.T, e *env, args ...string) ran {
 	t.Helper()
 
-	var stdout, stderr bytes.Buffer
-
-	code := runIn(t, e, append([]string{"assert", "published"}, args...), &stdout, &stderr)
-
-	return code, stdout.String(), stderr.String()
+	return ranIn(t, e, append([]string{"assert", "published"}, args...))
 }
 
 func TestAssertPublishedInputRefusals(t *testing.T) {
@@ -197,13 +193,13 @@ func TestAssertPublishedInputRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			stores.asked = nil
 
-			code, stdout, stderr := runPublished(t, e, tt.args...)
-			if code != exitUsage {
-				t.Fatalf("exit %d, want %d (usage)\nstdout: %s\nstderr: %s", code, exitUsage, stdout, stderr)
+			got := runPublished(t, e, tt.args...)
+			if got.code != exitUsage {
+				t.Fatalf("exit %d, want %d (usage)\nstdout: %s\nstderr: %s", got.code, exitUsage, got.stdout, got.stderr)
 			}
 
-			if !strings.Contains(stderr, tt.want) {
-				t.Fatalf("stderr = %q, want it to contain %q", stderr, tt.want)
+			if !strings.Contains(got.stderr, tt.want) {
+				t.Fatalf("stderr = %q, want it to contain %q", got.stderr, tt.want)
 			}
 
 			if len(stores.asked) != 0 {
@@ -212,7 +208,7 @@ func TestAssertPublishedInputRefusals(t *testing.T) {
 		})
 	}
 
-	if code, _, _ := runPublished(t, e, "--bogus"); code != exitUsage {
+	if code := runPublished(t, e, "--bogus").code; code != exitUsage {
 		t.Fatalf("an unknown flag exited %d, want %d", code, exitUsage)
 	}
 }
@@ -286,25 +282,25 @@ func TestAssertPublishedVerdicts(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "verified.sha256")
 			args := append([]string{"--policy", f.policy, "--repo", "acme/widget", "--out", out}, tt.args...)
 
-			code, stdout, stderr := runPublished(t, e, args...)
-			if code != tt.code {
-				t.Fatalf("exit %d, want %d\nstdout: %s\nstderr: %s", code, tt.code, stdout, stderr)
+			got := runPublished(t, e, args...)
+			if got.code != tt.code {
+				t.Fatalf("exit %d, want %d\nstdout: %s\nstderr: %s", got.code, tt.code, got.stdout, got.stderr)
 			}
 
 			for _, want := range tt.stdout {
-				if !strings.Contains(stdout, want) {
-					t.Errorf("stdout lacks %q:\n%s", want, stdout)
+				if !strings.Contains(got.stdout, want) {
+					t.Errorf("stdout lacks %q:\n%s", want, got.stdout)
 				}
 			}
 
-			if !strings.Contains(stderr, tt.stderr) {
-				t.Errorf("stderr = %q, want it to contain %q", stderr, tt.stderr)
+			if !strings.Contains(got.stderr, tt.stderr) {
+				t.Errorf("stderr = %q, want it to contain %q", got.stderr, tt.stderr)
 			}
 
 			written, err := os.ReadFile(out) //nolint:gosec // the test's own temp file
 			switch {
 			case tt.written == "" && err == nil:
-				t.Fatalf("a %d exit wrote the manifest:\n%s", code, written)
+				t.Fatalf("a %d exit wrote the manifest:\n%s", got.code, written)
 			case tt.written != "" && string(written) != tt.written:
 				t.Fatalf("manifest =\n%s\nwant\n%s", written, tt.written)
 			}
@@ -317,20 +313,20 @@ func TestAssertPublishedJSON(t *testing.T) {
 	f := newPubFixture(t)
 	liveStores().serve(e)
 
-	code, stdout, stderr := runPublished(t, e, "--policy", f.policy, "--repo", "acme/widget", "--json",
+	got := runPublished(t, e, "--policy", f.policy, "--repo", "acme/widget", "--json",
 		"--subjects", f.subjects, "--package", ".tgz=@acme/widget@1.0.0")
-	if code != exitOK {
-		t.Fatalf("exit %d\nstderr: %s", code, stderr)
+	if got.code != exitOK {
+		t.Fatalf("exit %d\nstderr: %s", got.code, got.stderr)
 	}
 
 	for _, want := range []string{`"target":"assert published"`, `"subject":"acme/widget"`, `"verdict":"PASS"`} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("the report lacks %s:\n%s", want, stdout)
+		if !strings.Contains(got.stdout, want) {
+			t.Errorf("the report lacks %s:\n%s", want, got.stdout)
 		}
 	}
 
-	if !strings.Contains(stderr, "assert: published: verified widget-1.0.0.crate") {
-		t.Errorf("progress did not move to stderr: %q", stderr)
+	if !strings.Contains(got.stderr, "assert: published: verified widget-1.0.0.crate") {
+		t.Errorf("progress did not move to stderr: %q", got.stderr)
 	}
 }
 
@@ -344,10 +340,10 @@ func TestAssertPublishedRehearsal(t *testing.T) {
 
 	// No --package and no release: a rehearsal locates nothing and asks
 	// nothing — it passes the manifest through, as the dry run always has.
-	code, stdout, stderr := runPublished(t, e, "--policy", f.policy, "--repo", "acme/widget", "--rehearsal",
+	got := runPublished(t, e, "--policy", f.policy, "--repo", "acme/widget", "--rehearsal",
 		"--subjects", f.subjects, "--images", f.images, "--out", out)
-	if code != exitOK {
-		t.Fatalf("exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	if got.code != exitOK {
+		t.Fatalf("exit %d\nstdout: %s\nstderr: %s", got.code, got.stdout, got.stderr)
 	}
 
 	for _, want := range []string{
@@ -355,8 +351,8 @@ func TestAssertPublishedRehearsal(t *testing.T) {
 		"assert: published: rehearsal: ghcr.io/acme/widget:1.0.0 was NOT resolved against the registry",
 		"assert: published: rehearsal — 3 subject(s) passed through, none proved",
 	} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("stdout lacks %q:\n%s", want, stdout)
+		if !strings.Contains(got.stdout, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, got.stdout)
 		}
 	}
 
@@ -388,11 +384,11 @@ func TestAssertPublishedBrokenOutputs(t *testing.T) {
 		"--package", ".tgz=@acme/widget@1.0.0",
 	}
 
-	if code, _, _ := runPublished(t, e, append(args, "--out", unwritable)...); code != exitIO {
+	if code := runPublished(t, e, append(args, "--out", unwritable)...).code; code != exitIO {
 		t.Fatalf("an unwritable manifest exited %d, want %d", code, exitIO)
 	}
 
-	if code, _, _ := runPublished(t, e, append(args, "--rehearsal", "--out", unwritable)...); code != exitIO {
+	if code := runPublished(t, e, append(args, "--rehearsal", "--out", unwritable)...).code; code != exitIO {
 		t.Fatalf("an unwritable rehearsal manifest exited %d, want %d", code, exitIO)
 	}
 

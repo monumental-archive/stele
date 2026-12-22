@@ -245,10 +245,16 @@ func TestAssertOutputFailures(t *testing.T) {
 	})
 }
 
+// snapshotFiles is a replayable org on disk: the snapshot directory, and
+// the policy to judge it by.
+type snapshotFiles struct {
+	dir, policy string
+}
+
 // evidenceSnapshot writes a replayable snapshot of one conforming
 // release, plus the policy and debt files — the whole evidence walk
 // end to end with no live API.
-func evidenceSnapshot(t *testing.T) (string, string) { //nolint:gocritic // snapshot dir, policy path
+func evidenceSnapshot(t *testing.T) snapshotFiles {
 	t.Helper()
 
 	return evidenceSnapshotWith(t, nil)
@@ -258,9 +264,7 @@ func evidenceSnapshot(t *testing.T) (string, string) { //nolint:gocritic // snap
 // the fixture files BEFORE they are written. A variant is built, never
 // patched afterwards: a fixture read back and rewritten is a second
 // derivation of the same document, and the two drift.
-//
-//nolint:gocritic // unnamedResult: snapshot dir, policy path — as evidenceSnapshot
-func evidenceSnapshotWith(t *testing.T, rewrite func(files map[string]string)) (string, string) {
+func evidenceSnapshotWith(t *testing.T, rewrite func(files map[string]string)) snapshotFiles {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -304,19 +308,19 @@ func evidenceSnapshotWith(t *testing.T, rewrite func(files map[string]string)) (
 		}
 	}
 
-	return filepath.Join(dir, "snap"), filepath.Join(dir, "policy.json")
+	return snapshotFiles{dir: filepath.Join(dir, "snap"), policy: filepath.Join(dir, "policy.json")}
 }
 
 // TestAssertEvidenceSnapshotEndToEnd replays a captured snapshot
 // through the whole verb: PASS as text and as a document.
 func TestAssertEvidenceSnapshotEndToEnd(t *testing.T) {
 	e := newTestEnv(t)
-	snap, policy := evidenceSnapshot(t)
+	snap := evidenceSnapshot(t)
 
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, e, []string{
-		"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", snap, "--json",
+		"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir, "--json",
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -362,16 +366,16 @@ func TestAssertPopulationReconciliation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newTestEnv(t)
-			snap, policy := evidenceSnapshot(t)
+			snap := evidenceSnapshot(t)
 
-			if err := os.WriteFile(policy, fmt.Appendf(nil, base, tc.pop), 0o600); err != nil {
+			if err := os.WriteFile(snap.policy, fmt.Appendf(nil, base, tc.pop), 0o600); err != nil {
 				t.Fatal(err)
 			}
 
 			var stdout, stderr bytes.Buffer
 
 			code := runIn(t, e, []string{
-				"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", snap, "--json",
+				"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir, "--json",
 			}, &stdout, &stderr)
 
 			doc := decodeReport(t, &stdout)
@@ -397,14 +401,14 @@ func TestAssertPopulationReconciliation(t *testing.T) {
 }
 
 func TestAssertEvidenceUsageRefusals(t *testing.T) {
-	snap, policy := evidenceSnapshot(t)
+	snap := evidenceSnapshot(t)
 
 	rows := [][]string{
-		{"assert", "evidence", "--policy", policy},
+		{"assert", "evidence", "--policy", snap.policy},
 		{"assert", "evidence", "--org", "acme"},
-		{"assert", "evidence", "--org", "acme", "--repo", "acme/widget", "--policy", policy},
-		{"assert", "evidence", "--repo", "solo", "--policy", policy},
-		{"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", snap, "--capture", snap},
+		{"assert", "evidence", "--org", "acme", "--repo", "acme/widget", "--policy", snap.policy},
+		{"assert", "evidence", "--repo", "solo", "--policy", snap.policy},
+		{"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir, "--capture", snap.dir},
 		{"assert", "evidence", "--org", "acme", "--policy", "/no/such/policy.json"},
 	}
 
@@ -429,7 +433,7 @@ func TestAssertEvidenceUsageRefusals(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := runIn(t, e, []string{
-			"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", snap, "--debt", debt,
+			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir, "--debt", debt,
 		}, &stdout, &stderr)
 		if code != exitUsage {
 			t.Fatalf("Run = %d, want %d", code, exitUsage)
@@ -437,12 +441,18 @@ func TestAssertEvidenceUsageRefusals(t *testing.T) {
 	})
 }
 
+// blastFiles is a replayable org and the decisions made about it: the
+// snapshot, its policy, and the VEX directory.
+type blastFiles struct {
+	snapshotFiles
+
+	vex string
+}
+
 // blastSnapshot writes a replayable snapshot of one release carrying
 // an attested SBOM, plus the blast-radius policy and a VEX directory
-// deciding the one scripted finding. Returns the snapshot dir, policy path and vex dir.
-//
-//nolint:gocritic // unnamedResult: three homogeneous paths, named in the comment
-func blastSnapshot(t *testing.T) (string, string, string) {
+// deciding the one scripted finding.
+func blastSnapshot(t *testing.T) blastFiles {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -478,7 +488,11 @@ func blastSnapshot(t *testing.T) (string, string, string) {
 		}
 	}
 
-	return filepath.Join(dir, "snap"), filepath.Join(dir, "policy.json"), filepath.Join(dir, "vex")
+	return blastFiles{
+		dir:    filepath.Join(dir, "snap"),
+		policy: filepath.Join(dir, "policy.json"),
+		vex:    filepath.Join(dir, "vex"),
+	}
 }
 
 // cliScanner scripts the scanner for CLI tests.
@@ -488,7 +502,7 @@ func (s cliScanner) Scan(context.Context, []byte) ([]byte, error) { return []byt
 
 func TestAssertBlastRadiusEndToEnd(t *testing.T) {
 	e := newTestEnv(t)
-	snap, policy, vex := blastSnapshot(t)
+	blast := blastSnapshot(t)
 	withScanner(e, cliScanner{out: `{"results": [{"packages": [{
 	  "package": {"name": "serde_cbor", "version": "0.11.2", "ecosystem": "crates.io"},
 	  "vulnerabilities": [{"id": "RUSTSEC-2021-0127", "affected": []}]}]}]}`})
@@ -496,8 +510,8 @@ func TestAssertBlastRadiusEndToEnd(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, e, []string{
-		"assert", "blast-radius", "--org", "acme", "--policy", policy, "--vex", vex,
-		"--snapshot", snap, "--json",
+		"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex,
+		"--snapshot", blast.dir, "--json",
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -510,15 +524,15 @@ func TestAssertBlastRadiusEndToEnd(t *testing.T) {
 }
 
 func TestAssertBlastRadiusUsageRefusals(t *testing.T) {
-	snap, policy, vex := blastSnapshot(t)
+	blast := blastSnapshot(t)
 
 	rows := [][]string{
-		{"assert", "blast-radius", "--policy", policy, "--vex", vex},
-		{"assert", "blast-radius", "--org", "acme", "--vex", vex},
-		{"assert", "blast-radius", "--org", "acme", "--policy", policy},
+		{"assert", "blast-radius", "--policy", blast.policy, "--vex", blast.vex},
+		{"assert", "blast-radius", "--org", "acme", "--vex", blast.vex},
+		{"assert", "blast-radius", "--org", "acme", "--policy", blast.policy},
 		{
-			"assert", "blast-radius", "--org", "acme", "--policy", policy, "--vex", vex,
-			"--snapshot", snap, "--capture", snap,
+			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex,
+			"--snapshot", blast.dir, "--capture", blast.dir,
 		},
 	}
 
@@ -543,7 +557,7 @@ func TestAssertBlastRadiusUsageRefusals(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := runIn(t, e, []string{
-			"assert", "blast-radius", "--org", "acme", "--policy", policy, "--vex", bad, "--snapshot", snap,
+			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", bad, "--snapshot", blast.dir,
 		}, &stdout, &stderr)
 		if code != exitUsage {
 			t.Fatalf("Run = %d, want %d", code, exitUsage)
@@ -559,8 +573,8 @@ func TestAssertBlastRadiusUsageRefusals(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := runIn(t, e, []string{
-			"assert", "blast-radius", "--org", "acme", "--policy", policy,
-			"--vex", filepath.Join(t.TempDir(), "no-such-dir"), "--snapshot", snap,
+			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy,
+			"--vex", filepath.Join(t.TempDir(), "no-such-dir"), "--snapshot", blast.dir,
 		}, &stdout, &stderr)
 		if code != exitRefused {
 			t.Fatalf("Run = %d, want %d — nothing decided must gate", code, exitRefused)
@@ -869,12 +883,10 @@ func TestStoreAttestorWorkflow(t *testing.T) {
 
 // storeSnapshot writes a snapshot plus a policy declaring the store
 // halves, so the CLI's trusted-root and pin-file guards are reachable.
-//
-//nolint:gocritic // unnamedResult: snapshot dir, policy path
-func storeSnapshot(t *testing.T) (string, string) {
+func storeSnapshot(t *testing.T) snapshotFiles {
 	t.Helper()
 
-	snap, _ := evidenceSnapshot(t)
+	snap := evidenceSnapshot(t).dir
 	dir := filepath.Dir(snap)
 	policy := filepath.Join(dir, "store-policy.json")
 
@@ -892,7 +904,7 @@ func storeSnapshot(t *testing.T) (string, string) {
 		t.Fatal(err)
 	}
 
-	return snap, policy
+	return snapshotFiles{dir: snap, policy: policy}
 }
 
 // TestStoreHalvesDeclared: a scope or the continuous leg owes the walk
@@ -932,14 +944,14 @@ func TestStoreHalvesDeclared(t *testing.T) {
 // wrong working directory and proceeding would judge nothing while
 // looking green.
 func TestAssertEvidenceStoreGuards(t *testing.T) {
-	snap, policy := storeSnapshot(t)
+	snap := storeSnapshot(t)
 
 	t.Run("declared halves resolve a root rather than skipping", func(t *testing.T) {
 		e := newTestEnv(t)
 		var stdout, stderr bytes.Buffer
 
 		code := runIn(t, e, []string{
-			"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", snap,
+			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
 		}, &stdout, &stderr)
 		if code != exitUsage {
 			t.Fatalf("Run = %d, want %d", code, exitUsage)
@@ -958,7 +970,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := runIn(t, e, []string{
-			"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", snap,
+			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
 			"--trusted-root", "/no/such/root.json",
 		}, &stdout, &stderr)
 		if code != exitUsage {
@@ -980,7 +992,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := runIn(t, e, []string{
-			"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", snap,
+			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
 			"--trusted-root", root, "--json",
 		}, &stdout, &stderr)
 		if code != exitUsage {
@@ -997,7 +1009,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := runIn(t, e, []string{
-			"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", snap,
+			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
 			"--trusted-root", "/no/such/root.json", "--depth", "bottomless",
 		}, &stdout, &stderr)
 		if code != exitUsage || !strings.Contains(stderr.String(), "bottomless") {
@@ -1026,7 +1038,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 
 		// The snapshot's store must hold a bundle for the pin — the
 		// scripted verifier accepts any bytes it is handed.
-		attDir := filepath.Join(snap, "acme", ".github", "attestations")
+		attDir := filepath.Join(snap.dir, "acme", ".github", "attestations")
 		if err := os.MkdirAll(attDir, 0o750); err != nil {
 			t.Fatal(err)
 		}
@@ -1040,7 +1052,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := runIn(t, e, []string{
-			"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", snap,
+			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
 			"--trusted-root", root, "--base-pins", "org-pins=" + pins, "--json",
 		}, &stdout, &stderr)
 		if code != exitOK {
