@@ -26,7 +26,7 @@ func TestOnBranch(t *testing.T) {
 	src.Git("checkout", "-q", "main")
 	src.Git("branch", "-q", "-D", "gone")
 
-	_, tagSHA := src.Annotated("v1.0.0", tip, "release-mint[bot]", false)
+	tagSHA := src.Annotated("v1.0.0", tip, "release-mint[bot]", false).SHA
 
 	session := func(t *testing.T, want Want) *Session {
 		t.Helper()

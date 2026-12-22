@@ -386,15 +386,15 @@ func TestPaginationBound(t *testing.T) {
 func TestAssetRetryExhausted(t *testing.T) {
 	t.Parallel()
 
-	c, seen := flakyServer(t, http.StatusTooManyRequests, 99)
+	forge := flakyServer(t, http.StatusTooManyRequests, 99)
 
-	if _, err := c.Asset(t.Context(), "acme", "widget", "v1.0.0", "app.bin"); err == nil ||
+	if _, err := forge.client.Asset(t.Context(), "acme", "widget", "v1.0.0", "app.bin"); err == nil ||
 		!strings.Contains(err.Error(), "after 4 attempts") {
 		t.Fatalf("Asset = %v, want the bounded refusal", err)
 	}
 
-	if *seen != 4 {
-		t.Fatalf("attempts = %d, want the 4-attempt bound", *seen)
+	if forge.seen != 4 {
+		t.Fatalf("attempts = %d, want the 4-attempt bound", forge.seen)
 	}
 }
 

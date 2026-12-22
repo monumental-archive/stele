@@ -38,8 +38,9 @@ func newTagWorld(t *testing.T) tagWorld {
 	w.merge = r.Git("rev-parse", "HEAD")
 	w.tip = r.Commit("docs: the tip")
 
-	w.signedRaw, w.signedSHA = r.Annotated("v1.0.0", w.merge, "tag-mint[bot]", true)
-	_, w.unsignedSHA = r.Annotated("v0.9.0", w.root, "someone", false)
+	signed := r.Annotated("v1.0.0", w.merge, "tag-mint[bot]", true)
+	w.signedRaw, w.signedSHA = signed.Raw, signed.SHA
+	w.unsignedSHA = r.Annotated("v0.9.0", w.root, "someone", false).SHA
 	r.Lightweight("v0.1.0", w.root)
 
 	w.jsonNote = []byte(`{"version": 3, "provenance": {"bundle": {}}}`)
