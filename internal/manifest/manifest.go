@@ -219,7 +219,12 @@ func (s *Set) Version() (string, error) {
 // An empty base is a namespace with no release: there is no version for
 // the sites not yet at next to equal, so they are held to one another.
 func (s *Set) Pending(base, next string) error {
-	outside := s.Outside(base, next)
+	allowed := []string{next}
+	if base != "" {
+		allowed = append(allowed, base)
+	}
+
+	outside := s.Outside(allowed...)
 	if len(outside) == 0 {
 		return nil
 	}

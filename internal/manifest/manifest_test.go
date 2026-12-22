@@ -208,6 +208,11 @@ func TestPending(t *testing.T) {
 		{name: "no release, every site at the next", values: []string{"0.10.0", "0.10.0"}},
 		{name: "no release, an interrupted rewrite", values: []string{"0.10.0", "0.0.1", "0.0.1"}},
 		{
+			name: "no release, an empty version is a version like any other", values: []string{"", "0.0.1"},
+			refusal: `manifest: mirrors disagree — f f0 = "", but f f1 = "0.0.1"; ` +
+				"a disagreeing mirror is evidence of a broken earlier release, not something to repair here",
+		},
+		{
 			name: "no release, two versions beside the next", values: []string{"0.10.0", "0.0.1", "0.0.2"},
 			refusal: `manifest: mirrors disagree — f f1 = "0.0.1", but f f2 = "0.0.2"; ` +
 				"a disagreeing mirror is evidence of a broken earlier release, not something to repair here",

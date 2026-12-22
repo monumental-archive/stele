@@ -251,17 +251,30 @@ func TestRewriteThroughASymlink(t *testing.T) {
 	}
 }
 
-// contents is what every mirror of the tree at dir holds, a file that
-// cannot be read standing as its refusal.
-func contents(t *testing.T, dir string) map[string]string {
+// openRoot opens the tree at dir for the length of the test.
+func openRoot(t *testing.T, dir string) *os.Root {
 	t.Helper()
 
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close() //nolint:errcheck // read-only close
 
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	return root
+}
+
+// contents is what every mirror of the tree at dir holds, a file that
+// cannot be read standing as its refusal.
+func contents(t *testing.T, dir string) map[string]string {
+	t.Helper()
+
+	root := openRoot(t, dir)
 	held := make(map[string]string)
 
 	for _, name := range []string{"CITATION.cff", "Cargo.toml"} {
@@ -349,13 +362,7 @@ func TestRefusedRewriteChangesNothing(t *testing.T) {
 				t.Fatalf("Detect = %v", err)
 			}
 
-			root, err := os.OpenRoot(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer root.Close() //nolint:errcheck // nothing is written through it after arrange
-
-			tt.arrange(t, root, outside)
+			tt.arrange(t, openRoot(t, dir), outside)
 
 			before, beforeOutside := contents(t, dir), contents(t, outside)
 
