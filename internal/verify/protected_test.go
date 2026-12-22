@@ -2,9 +2,11 @@ package verify_test
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -23,29 +25,22 @@ func twoBranchPolicy(t *testing.T) *policy.Policy {
 	return p
 }
 
-// branches serves one history per branch, all over the same line and
-// notes, and counts what is taken from each: a walk takes its branch's
-// history exactly once.
+// branches serves one history from every branch it has, and counts what
+// is taken from each: a walk takes its branch's history exactly once.
 type branches struct {
-	fakeHistory
-
-	tips  map[string]string
-	taken map[string]int
+	history *chain.History
+	refs    []string
+	taken   map[string]int
 }
 
-//nolint:ireturn // the seam under test: verify.HistorySource declares it
-func (b branches) HistoryAt(ref string) (verify.History, error) {
+func (b branches) HistoryAt(ref string) (*chain.History, error) {
 	b.taken[ref]++
 
-	tip, ok := b.tips[ref]
-	if !ok {
+	if !slices.Contains(b.refs, ref) {
 		return nil, fakeError("no such ref " + ref)
 	}
 
-	h := b.fakeHistory
-	h.start = tip
-
-	return h, nil
+	return b.history, nil
 }
 
 // TestProtectedChainsLink: the first declared branch whose walk holds
@@ -67,7 +62,7 @@ func TestProtectedChainsLink(t *testing.T) {
 	// nothing.
 	tests := []struct {
 		name    string
-		tips    map[string]string
+		refs    []string
 		lookups []string
 		// want is each lookup's refusal, "" for a link found.
 		want  []string
@@ -75,21 +70,21 @@ func TestProtectedChainsLink(t *testing.T) {
 	}{
 		{
 			name:    "the first branch holds every link, the second is never walked",
-			tips:    map[string]string{mainRef: revC2, stableRef: revC1},
+			refs:    []string{mainRef, stableRef},
 			lookups: []string{revC2, revC1, revC2},
 			want:    []string{"", "", ""},
 			walks:   map[string]int{mainRef: 1},
 		},
 		{
 			name:    "a refused walk is not named when another branch holds the link",
-			tips:    map[string]string{stableRef: revC2},
+			refs:    []string{stableRef},
 			lookups: []string{revC2, revC1},
 			want:    []string{"", ""},
 			walks:   map[string]int{mainRef: 1, stableRef: 1},
 		},
 		{
 			name:    "both walks pass and neither holds the link",
-			tips:    map[string]string{mainRef: revC2, stableRef: revC2},
+			refs:    []string{mainRef, stableRef},
 			lookups: []string{revC3, revC3},
 			want:    []string{"commit " + revC3 + none, "commit " + revC3 + none},
 			walks:   map[string]int{mainRef: 1, stableRef: 1},
@@ -109,7 +104,7 @@ func TestProtectedChainsLink(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			src := branches{fakeHistory: defaultChain(t), tips: tt.tips, taken: map[string]int{}}
+			src := branches{history: defaultChain(t), refs: tt.refs, taken: map[string]int{}}
 
 			chains := verify.NewProtectedChains(twoBranchPolicy(t),
 				verify.Repository{Owner: "acme", Name: "widget"}, src, fakeBV{}, discardLog)

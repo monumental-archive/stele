@@ -146,19 +146,29 @@ func planInputs(
 		Also: splitTypes(pa.also), Subject: pa.subject, Branch: pa.branch, Staging: pa.staging,
 	}
 
-	if next, releases := d.decision.Next(); releases {
-		in.Next = next
-	}
+	next, releases := d.decision.Next()
 
-	if len(set.Sites) > 0 {
-		current, verr := set.Version()
-		if verr != nil {
-			return nil, verr
+	switch {
+	case releases:
+		in.Next = next
+		in.MirrorFiles = set.Files()
+
+		// The release being cut is one a mirror may carry already: a
+		// re-run, or an interrupted --prepare this one finishes.
+		allowed := []string{next.String()}
+		if in.Base != nil {
+			allowed = append(allowed, in.Base.String())
 		}
 
-		in.MirrorsFound = true
-		in.MirrorVersion = current
-		in.MirrorFiles = set.Files()
+		for _, site := range set.Outside(allowed...) {
+			in.MirrorDrift = append(in.MirrorDrift, site.String())
+		}
+	case len(set.Sites) > 0:
+		// Nothing is being cut, so no rewrite can be pending and mirrors
+		// that disagree are an earlier release's wreckage.
+		if _, verr := set.Version(); verr != nil {
+			return nil, verr
+		}
 	}
 
 	all, err := d.history.AllTags()
@@ -166,13 +176,13 @@ func planInputs(
 		return nil, err
 	}
 
-	taken, skipped := derive.Versions(da.prefix, all)
-	in.Taken = taken
+	namespace := derive.ReadNamespace(da.prefix, all)
+	in.Taken = namespace.Versions()
 
 	// Named, never merely dropped: a name checked against a set
 	// something was quietly left out of is a weaker check than the
 	// reader is being shown.
-	for _, tag := range skipped {
+	for _, tag := range namespace.Skipped {
 		out.logf("skipped %q: in the %q namespace but not a version", tag, da.prefix)
 	}
 

@@ -22,11 +22,10 @@ package level_test
 
 import (
 	"encoding/base64"
-	"maps"
-	"slices"
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/level"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -45,22 +44,6 @@ const (
 	linkSigner = "https://github.com/acme/widget/.github/workflows/source-attest.yml@refs/heads/main"
 	gatedProp  = "ORG_SOURCE_GATED"
 )
-
-// chainHistory is the history the walk reads: the revision it starts
-// at, a first-parent line, and a note per revision.
-type chainHistory struct {
-	start   string
-	parents map[string]string
-	notes   map[string][]byte
-}
-
-func (h chainHistory) Start() string { return h.start }
-
-func (h chainHistory) Parent(rev string) (string, error) { return h.parents[rev], nil }
-
-func (h chainHistory) Note(rev string) []byte { return h.notes[rev] }
-
-func (h chainHistory) Noted() []string { return slices.Collect(maps.Keys(h.notes)) }
 
 // scriptedSigner stands in for the trust boundary. It proves nothing
 // and reports a scripted identity, which is the seam's whole point:
@@ -151,17 +134,25 @@ func half(statement string) string {
 func measured(t *testing.T, signer string, links ...linkOpts) *verify.Measured {
 	t.Helper()
 
-	h := chainHistory{
-		start:   links[0].rev,
-		parents: map[string]string{},
-		notes:   map[string][]byte{},
+	notes := map[string][]byte{}
+	revs := make([]string, 0, len(links))
+
+	for _, l := range links {
+		notes[l.rev] = note(&l)
+		revs = append(revs, l.rev)
 	}
 
-	for i, l := range links {
-		h.notes[l.rev] = note(&l)
-		if i+1 < len(links) {
-			h.parents[l.rev] = links[i+1].rev
-		}
+	return walked(t, signer, notes, revs...)
+}
+
+// walked measures one first-parent line, newest first, and the notes
+// on it.
+func walked(t *testing.T, signer string, notes map[string][]byte, revs ...string) *verify.Measured {
+	t.Helper()
+
+	h, err := chaintest.Line(notes, revs[0], revs[1:]...)
+	if err != nil {
+		t.Fatalf("Line = %v", err)
 	}
 
 	got, err := verify.MeasureChain(
@@ -354,23 +345,11 @@ func TestSourceLadderFromADegradedChain(t *testing.T) {
 			ev: func(t *testing.T) *level.Evidence {
 				t.Helper()
 
-				h := chainHistory{
-					start:   revTip,
-					parents: map[string]string{revTip: revMiddle, revMiddle: revGenesis},
-					notes: map[string][]byte{
-						revTip: note(&linkOpts{rev: revTip, prev: revGenesis, controls: []string{gatedProp}}),
-						// revMiddle carries no note: the hole.
-						revGenesis: note(&linkOpts{rev: revGenesis, controls: []string{gatedProp}}),
-					},
-				}
-
-				m, err := verify.MeasureChain(
-					verify.Repository{Owner: "acme", Name: "widget"}, h,
-					scriptedSigner{san: linkSigner}, func(string, ...any) {},
-				)
-				if err != nil {
-					t.Fatalf("MeasureChain = %v", err)
-				}
+				m := walked(t, linkSigner, map[string][]byte{
+					revTip: note(&linkOpts{rev: revTip, prev: revGenesis, controls: []string{gatedProp}}),
+					// revMiddle carries no note: the hole.
+					revGenesis: note(&linkOpts{rev: revGenesis, controls: []string{gatedProp}}),
+				}, revTip, revMiddle, revGenesis)
 
 				return sourceEvidence(m, restrictive())
 			},

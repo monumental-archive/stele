@@ -1,6 +1,8 @@
 package verify_test
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,6 +81,64 @@ func TestVSA(t *testing.T) {
 
 	if got := verdict.Levels(); len(got) != 1 || got[0] != "SLSA_BUILD_LEVEL_3" {
 		t.Errorf("Levels = %v, want [SLSA_BUILD_LEVEL_3]", got)
+	}
+}
+
+// TestVSALevelsAreWhatEverySubjectClaims: the release's levels are
+// the values common to every subject's verdict, so neither a value one
+// subject alone claims nor the subjects' order reaches the result.
+func TestVSALevelsAreWhatEverySubjectClaims(t *testing.T) {
+	t.Parallel()
+
+	shared := []any{"SLSA_BUILD_LEVEL_3", "ORG_REPRODUCED"}
+	wider := []any{"ORG_REPRODUCED", "SLSA_BUILD_LEVEL_3", "ORG_SCANNED"}
+
+	tests := []struct {
+		name   string
+		claims [][]any
+	}{
+		{"equal lists", [][]any{shared, shared}},
+		{"lists that differ and share the target", [][]any{shared, wider}},
+		{"the same two in the other order", [][]any{wider, shared}},
+	}
+
+	want := []string{"ORG_REPRODUCED", "SLSA_BUILD_LEVEL_3"}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			store := fakeStore{bundles: map[string][]verify.StoredBundle{}}
+
+			var subjects []verify.Subject
+
+			for i, levels := range tt.claims {
+				name := fmt.Sprintf("app-%d.tar.gz", i)
+				sha := digestHex([]byte(name))
+
+				w := newVSAWorld()
+				w.stmt["subject"] = []any{map[string]any{"name": name, "digest": map[string]any{"sha256": sha}}}
+				dig(w.stmt, "predicate")["verifiedLevels"] = levels
+
+				bundle := (&fakeBundle{
+					Stmt: mustJSON(t, w.stmt), SAN: w.san, Issuer: issuer, Digests: []string{sha},
+					Ext: certificate.Extensions{BuildSignerDigest: w.pin},
+				}).bytes(t)
+
+				subjects = append(subjects, verify.Subject{Name: name, SHA256: sha})
+				store.bundles[sha] = []verify.StoredBundle{{URI: "https://store.example/vsa", Bundle: bundle}}
+			}
+
+			verdict, err := verify.VSA(loadPolicy(t), coords, subjects, pins, store.view(), fakeBV{}, discardLog,
+				&verify.EnrichmentDemand{})
+			if err != nil {
+				t.Fatalf("VSA = %v", err)
+			}
+
+			if got := verdict.Levels(); !slices.Equal(got, want) {
+				t.Errorf("Levels = %v, want %v", got, want)
+			}
+		})
 	}
 }
 

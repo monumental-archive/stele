@@ -16,6 +16,7 @@ import (
 
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -125,7 +126,7 @@ func swap(t *testing.T, bv verify.BundleVerifier, store verify.Store) {
 
 	newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return bv, nil }
 	newStore = func(bool) verify.Store { return store }
-	openHistory = func(string, string, string) (verify.History, error) {
+	openHistory = func(string, string, string) (*chain.History, error) {
 		return nil, errors.New("no history in this test")
 	}
 

@@ -100,8 +100,18 @@ flag reference.
 
 ## Building
 
+Once per clone, install the hooks and the pinned toolchain:
+
 ```bash
-mise trust && mise install && mise run hooks:install
+mise trust
+mise x lefthook -- lefthook install
+mise x lefthook -- lefthook run post-checkout
+mise install
+```
+
+Then run exactly what CI runs:
+
+```bash
 mise run ci
 ```
 

@@ -150,11 +150,11 @@ type Inputs struct {
 	// MirrorFiles are the version mirrors the release commit carries,
 	// from the one detection that also rewrites them.
 	MirrorFiles []string
-	// MirrorVersion is what those mirrors carry now, and MirrorsFound
-	// whether the tree has any — a tree with none is a fact, not a
-	// missing read.
-	MirrorVersion string
-	MirrorsFound  bool
+	// MirrorDrift names each mirror that carries neither the last
+	// release nor the one being cut, as `<path> <field> = "<value>"`;
+	// before a first release, each that does not carry the one being
+	// cut. Empty is no drift.
+	MirrorDrift []string
 	// Changelog is the file the notes are spliced into, when the
 	// caller keeps one.
 	Changelog string
@@ -205,7 +205,7 @@ func Assemble(in *Inputs) (*Plan, error) {
 		return &Plan{Schema: Schema, Release: false, Refusals: refusals}, nil
 	}
 
-	additions, deletions, err := in.contents()
+	commit, err := in.commit(version)
 	if err != nil {
 		return nil, err
 	}
@@ -218,13 +218,9 @@ func Assemble(in *Inputs) (*Plan, error) {
 	return &Plan{
 		Schema: Schema, Release: true,
 		Version: version, Base: base, Tag: tag,
-		Bump:  &Bump{Applied: in.AppliedBump, Requested: in.RequestedBump, Declared: in.Declared},
-		Notes: in.Notes,
-		Commit: &Commit{
-			Subject:   strings.ReplaceAll(in.Subject, VersionToken, version),
-			Additions: additions,
-			Deletions: deletions,
-		},
+		Bump:   &Bump{Applied: in.AppliedBump, Requested: in.RequestedBump, Declared: in.Declared},
+		Notes:  in.Notes,
+		Commit: commit,
 		Branch: &Branch{Name: in.Branch, Staging: in.Staging},
 	}, nil
 }
@@ -248,40 +244,30 @@ func (in *Inputs) refusals(version, tag string) []Refusal {
 		}
 	}
 
-	// The mirrors must carry either the version last released (a fresh
-	// run) or the one being released (a re-run of a release step, which
-	// must be safe to repeat). Anything else is a mirror that moved on
-	// its own, which is evidence — surfaced, never overwritten.
-	if in.MirrorsFound && in.MirrorVersion != version {
-		if in.Base == nil {
-			out = append(out, Refusal{
-				Cause: CauseMirrorDrift,
-				Detail: fmt.Sprintf(
-					"the mirrors carry %q before any release in this namespace; nothing released them",
-					in.MirrorVersion,
-				),
-			})
-		} else if in.MirrorVersion != in.Base.String() {
-			out = append(out, Refusal{
-				Cause: CauseMirrorDrift,
-				Detail: fmt.Sprintf(
-					"the mirrors carry %q but the last release is %s; a mirror that moved on its own is evidence",
-					in.MirrorVersion, in.Base,
-				),
-			})
+	// Each mirror must carry the version last released or the one being
+	// released, which is that release's own write (a re-run, or a run
+	// that finishes an interrupted one). Anything else is a mirror that
+	// moved on its own, which is evidence — surfaced, never overwritten.
+	if len(in.MirrorDrift) > 0 {
+		why := "before any release in this namespace; nothing released them"
+		if in.Base != nil {
+			why = fmt.Sprintf("but the last release is %s; a mirror that moved on its own is evidence", in.Base)
 		}
+
+		out = append(out, Refusal{
+			Cause:  CauseMirrorDrift,
+			Detail: fmt.Sprintf("the mirrors carry %s %s", strings.Join(in.MirrorDrift, ", "), why),
+		})
 	}
 
 	return out
 }
 
-// contents splits the release commit's files into what the tree has
-// and what it no longer does. A named path that is gone is the old half
-// of a rename — a deletion the commit must carry, or the rename never
-// lands.
-//
-//nolint:gocritic // unnamedResult: the additions, then the deletions
-func (in *Inputs) contents() ([]string, []string, error) {
+// commit is the release commit for version, its files split into what
+// the tree has and what it no longer does. A named path that is gone is
+// the old half of a rename — a deletion the commit must carry, or the
+// rename never lands.
+func (in *Inputs) commit(version string) (*Commit, error) {
 	named := make([]string, 0, len(in.MirrorFiles)+len(in.Also)+1)
 	named = append(named, in.MirrorFiles...)
 	named = append(named, in.Also...)
@@ -290,11 +276,8 @@ func (in *Inputs) contents() ([]string, []string, error) {
 		named = append(named, in.Changelog)
 	}
 
-	var (
-		additions []string
-		deletions []string
-		seen      = map[string]bool{}
-	)
+	commit := &Commit{Subject: strings.ReplaceAll(in.Subject, VersionToken, version)}
+	seen := map[string]bool{}
 
 	for _, path := range named {
 		if path == "" || seen[path] {
@@ -308,7 +291,7 @@ func (in *Inputs) contents() ([]string, []string, error) {
 		// something no commit can carry — and joining it to the root
 		// would produce a plausible path pointing somewhere else.
 		if filepath.IsAbs(path) || strings.HasPrefix(filepath.Clean(path), "..") {
-			return nil, nil, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"release: %q is not a path inside the tree — a release commit carries tree-relative files", path,
 			)
 		}
@@ -317,18 +300,18 @@ func (in *Inputs) contents() ([]string, []string, error) {
 
 		switch {
 		case err == nil && info.IsDir():
-			return nil, nil, fmt.Errorf("release: %s is a directory, not a release commit's content", path)
+			return nil, fmt.Errorf("release: %s is a directory, not a release commit's content", path)
 		case err == nil:
-			additions = append(additions, path)
+			commit.Additions = append(commit.Additions, path)
 		case os.IsNotExist(err):
-			deletions = append(deletions, path)
+			commit.Deletions = append(commit.Deletions, path)
 		default:
-			return nil, nil, fmt.Errorf("release: reading %s: %w", path, err)
+			return nil, fmt.Errorf("release: reading %s: %w", path, err)
 		}
 	}
 
-	sort.Strings(additions)
-	sort.Strings(deletions)
+	sort.Strings(commit.Additions)
+	sort.Strings(commit.Deletions)
 
-	return additions, deletions, nil
+	return commit, nil
 }

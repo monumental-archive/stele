@@ -114,12 +114,12 @@ func (rs *ruleSet) claim(p *Property) (jsonx.Raw, error) {
 		return nil, err
 	}
 
-	witness, ok, why := m.match(anyElems(rs.elems), string(rs.scope))
-	if !ok {
-		return nil, fmt.Errorf("%w: %s", errNoMatch, why)
+	result := m.match(anyElems(rs.elems), string(rs.scope))
+	if !result.matched {
+		return nil, fmt.Errorf("%w: %s", errNoMatch, result.why)
 	}
 
-	evidence, err := jsonx.Marshal(witness)
+	evidence, err := jsonx.Marshal(result.witness)
 	if err != nil {
 		return nil, fmt.Errorf("claims: %s evidence: %w", *p.Name, err)
 	}

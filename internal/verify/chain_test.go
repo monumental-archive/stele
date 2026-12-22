@@ -1,12 +1,11 @@
 package verify_test
 
 import (
-	"maps"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/dsse"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -23,30 +22,32 @@ const (
 
 const linkSAN = "https://github.com/acme/widget/.github/workflows/source-attest.yml@refs/heads/main"
 
-// fakeHistory is one history as a walk is handed it: where it starts,
-// its first-parent line and its notes.
-type fakeHistory struct {
-	start   string
-	parents map[string]string
-	notes   map[string][]byte
-	// parentErr fails every parent read, as a revision off the line
-	// does.
-	parentErr error
-}
+// line is the history of one first-parent line, newest first.
+func line(t *testing.T, notes map[string][]byte, start string, older ...string) *chain.History {
+	t.Helper()
 
-func (h fakeHistory) Start() string { return h.start }
-
-func (h fakeHistory) Parent(rev string) (string, error) {
-	if h.parentErr != nil {
-		return "", h.parentErr
+	h, err := chaintest.Line(notes, start, older...)
+	if err != nil {
+		t.Fatalf("Line = %v", err)
 	}
 
-	return h.parents[rev], nil
+	return h
 }
 
-func (h fakeHistory) Note(rev string) []byte { return h.notes[rev] }
+// shortLine is the default chain's tip link on a line that stops short
+// of its parent, so a walk down it meets a revision the history cannot
+// answer for.
+func shortLine(t *testing.T) *chain.History {
+	t.Helper()
 
-func (h fakeHistory) Noted() []string { return slices.Sorted(maps.Keys(h.notes)) }
+	h, err := chain.NewHistory(revC2, map[string]string{revC2: revC1},
+		[]chain.Noted{{Rev: revC2, Note: defaultChain(t).Note(revC2)}})
+	if err != nil {
+		t.Fatalf("NewHistory = %v", err)
+	}
+
+	return h
+}
 
 // chainWorld builds link notes whose halves the fake verifier will
 // accept: statements travel base64 inside the note, bundles script
@@ -157,9 +158,8 @@ func (cw chainWorld) note(version int, prov, vsa map[string]any) []byte {
 }
 
 // defaultChain is the happy world: c2 (tip, v2 link) → c1 (v2
-// genesis), both fully signed, levels claimed at target. Note bytes
-// are reachable through the returned history's notes map.
-func defaultChain(t *testing.T) fakeHistory {
+// genesis), both fully signed, levels claimed at target.
+func defaultChain(t *testing.T) *chain.History {
 	t.Helper()
 
 	cw := chainWorld{t: t}
@@ -174,14 +174,10 @@ func defaultChain(t *testing.T) fakeHistory {
 		}, []string{"ORG_SOURCE_GATED"}, false),
 		cw.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
 
-	return fakeHistory{
-		start:   revC2,
-		parents: map[string]string{revC2: revC1},
-		notes:   map[string][]byte{revC2: tip, revC1: genesis},
-	}
+	return line(t, map[string][]byte{revC2: tip, revC1: genesis}, revC2, revC1)
 }
 
-func runChain(t *testing.T, h fakeHistory) (*verify.ChainVerdict, error) {
+func runChain(t *testing.T, h *chain.History) (*verify.ChainVerdict, error) {
 	t.Helper()
 
 	r := verify.Repository{Owner: "acme", Name: "widget"}
@@ -218,34 +214,30 @@ func TestChainRefusals(t *testing.T) {
 
 	tests := []struct {
 		name  string
-		build func(t *testing.T) fakeHistory
+		build func(t *testing.T) *chain.History
 		want  string
 	}{
 		{
 			"no chain founded",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
-				h := defaultChain(t)
-				h.notes = map[string][]byte{}
 
-				return h
+				return line(t, nil, revC2, revC1)
 			},
 			"no chain founded",
 		},
 		{
 			"walk ends before genesis",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
-				h := defaultChain(t)
-				delete(h.notes, revC1)
 
-				return h
+				return line(t, map[string][]byte{revC2: defaultChain(t).Note(revC2)}, revC2, revC1)
 			},
 			"before a genesis link",
 		},
 		{
 			"a hole between links",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				// c3 becomes the tip, carrying the old tip's note
@@ -254,35 +246,31 @@ func TestChainRefusals(t *testing.T) {
 				w := chainWorld{t: t}
 				tip3 := w.note(3,
 					w.linkStmt(revC3, "ledgerPrev", map[string]any{
-						"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
+						"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
 					}, []string{"ORG_SOURCE_GATED"}, false),
 					w.vsaStmt(revC3, []any{"SLSA_SOURCE_LEVEL_3"}))
-				h.start = revC3
-				h.parents = map[string]string{revC3: revC2, revC2: revC1}
-				genesis := h.notes[revC1]
-				h.notes = map[string][]byte{revC3: tip3, revC1: genesis}
 
-				return h
+				return line(t, map[string][]byte{revC3: tip3, revC1: h.Note(revC1)}, revC3, revC2, revC1)
 			},
 			"unattested revision",
 		},
 		{
 			"tampered statement",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
 				// The tip's provenance statement re-signed over other
 				// bytes: digest binding must refuse.
 				stmt := w.linkStmt(revC2, "ledgerPrev", map[string]any{
-					"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
+					"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
 				}, []string{"ORG_SOURCE_GATED"}, false)
 				half := w.half(stmt)
 				half["statement"] = b64(append(mustJSON(t, stmt), ' '))
-				h.notes[revC2] = mustJSON(t, map[string]any{
+				h = h.WithNote(revC2, mustJSON(t, map[string]any{
 					"version": 3, "provenance": half,
 					"vsa": w.half(w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})),
-				})
+				}))
 
 				return h
 			},
@@ -290,20 +278,20 @@ func TestChainRefusals(t *testing.T) {
 		},
 		{
 			"foreign predicate type in the provenance half",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
 				stmt := w.linkStmt(revC1, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false)
 				stmt["predicateType"] = "https://example.com/other/v1"
-				h.notes[revC1] = w.note(3, stmt, w.vsaStmt(revC1, []any{"SLSA_SOURCE_LEVEL_3"}))
+				h = h.WithNote(revC1, w.note(3, stmt, w.vsaStmt(revC1, []any{"SLSA_SOURCE_LEVEL_3"})))
 				// The tip's pointer must keep matching the new bytes.
 				tip := w.note(3,
 					w.linkStmt(revC2, "ledgerPrev", map[string]any{
-						"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
+						"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
 					}, []string{"ORG_SOURCE_GATED"}, false),
 					w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
-				h.notes[revC2] = tip
+				h = h.WithNote(revC2, tip)
 
 				return h
 			},
@@ -311,16 +299,16 @@ func TestChainRefusals(t *testing.T) {
 		},
 		{
 			"link attesting another revision",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
 				tip := w.note(3,
 					w.linkStmt(revC3, "ledgerPrev", map[string]any{
-						"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
+						"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
 					}, []string{"ORG_SOURCE_GATED"}, false),
 					w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
-				h.notes[revC2] = tip
+				h = h.WithNote(revC2, tip)
 
 				return h
 			},
@@ -328,15 +316,15 @@ func TestChainRefusals(t *testing.T) {
 		},
 		{
 			"link attesting no revision",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
 				stmt := w.linkStmt(revC2, "ledgerPrev", map[string]any{
-					"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
+					"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
 				}, []string{"ORG_SOURCE_GATED"}, false)
 				stmt["subject"] = []any{map[string]any{"digest": map[string]any{"sha256": digestHex([]byte("x"))}}}
-				h.notes[revC2] = w.note(3, stmt, w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
+				h = h.WithNote(revC2, w.note(3, stmt, w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})))
 
 				return h
 			},
@@ -344,16 +332,16 @@ func TestChainRefusals(t *testing.T) {
 		},
 		{
 			"summary half is not a VSA",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
 				bad := w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})
 				bad["predicateType"] = "https://example.com/other/v1"
-				h.notes[revC2] = w.note(3,
+				h = h.WithNote(revC2, w.note(3,
 					w.linkStmt(revC2, "ledgerPrev", map[string]any{
-						"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
-					}, []string{"ORG_SOURCE_GATED"}, false), bad)
+						"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
+					}, []string{"ORG_SOURCE_GATED"}, false), bad))
 
 				return h
 			},
@@ -361,7 +349,7 @@ func TestChainRefusals(t *testing.T) {
 		},
 		{
 			"summary claims a foreign verifier identity",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
@@ -369,10 +357,10 @@ func TestChainRefusals(t *testing.T) {
 				dig(bad, "predicate")["verifier"] = map[string]any{
 					"id": "https://github.com/mallory/widget/.github/workflows/source-attest.yml@refs/heads/main",
 				}
-				h.notes[revC2] = w.note(3,
+				h = h.WithNote(revC2, w.note(3,
 					w.linkStmt(revC2, "ledgerPrev", map[string]any{
-						"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
-					}, []string{"ORG_SOURCE_GATED"}, false), bad)
+						"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
+					}, []string{"ORG_SOURCE_GATED"}, false), bad))
 
 				return h
 			},
@@ -380,16 +368,16 @@ func TestChainRefusals(t *testing.T) {
 		},
 		{
 			"summary names another resource",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
 				bad := w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})
 				dig(bad, "predicate")["resourceUri"] = "git+https://github.com/mallory/widget"
-				h.notes[revC2] = w.note(3,
+				h = h.WithNote(revC2, w.note(3,
 					w.linkStmt(revC2, "ledgerPrev", map[string]any{
-						"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
-					}, []string{"ORG_SOURCE_GATED"}, false), bad)
+						"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
+					}, []string{"ORG_SOURCE_GATED"}, false), bad))
 
 				return h
 			},
@@ -397,7 +385,7 @@ func TestChainRefusals(t *testing.T) {
 		},
 		{
 			"version-gated pointer broken",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
@@ -405,11 +393,11 @@ func TestChainRefusals(t *testing.T) {
 				// key: the strict decode refuses it as an unknown field
 				// — the retired format is unrepresentable, not merely
 				// rejected.
-				h.notes[revC2] = w.note(3,
+				h = h.WithNote(revC2, w.note(3,
 					w.linkStmt(revC2, "prev", map[string]any{
-						"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
+						"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
 					}, []string{"ORG_SOURCE_GATED"}, false),
-					w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
+					w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})))
 
 				return h
 			},
@@ -417,15 +405,15 @@ func TestChainRefusals(t *testing.T) {
 		},
 		{
 			"ledger hash mismatch",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
-				h.notes[revC2] = w.note(3,
+				h = h.WithNote(revC2, w.note(3,
 					w.linkStmt(revC2, "ledgerPrev", map[string]any{
 						"revision": revC1, "noteSha256": digestHex([]byte("wrong")),
 					}, []string{"ORG_SOURCE_GATED"}, false),
-					w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
+					w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})))
 
 				return h
 			},
@@ -433,15 +421,15 @@ func TestChainRefusals(t *testing.T) {
 		},
 		{
 			"ledger names a revision with no note",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
-				h.notes[revC2] = w.note(3,
+				h = h.WithNote(revC2, w.note(3,
 					w.linkStmt(revC2, "ledgerPrev", map[string]any{
-						"revision": revC9, "noteSha256": digestHex(h.notes[revC1]),
+						"revision": revC9, "noteSha256": digestHex(h.Note(revC1)),
 					}, []string{"ORG_SOURCE_GATED"}, false),
-					w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
+					w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})))
 
 				return h
 			},
@@ -449,13 +437,13 @@ func TestChainRefusals(t *testing.T) {
 		},
 		{
 			"an unreachable leaf outside the enumeration refuses",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
-				h.notes[revC9] = w.note(3,
+				h = h.WithNote(revC9, w.note(3,
 					w.linkStmt(revC9, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false),
-					w.vsaStmt(revC9, []any{"SLSA_SOURCE_LEVEL_3"}))
+					w.vsaStmt(revC9, []any{"SLSA_SOURCE_LEVEL_3"})))
 
 				return h
 			},
@@ -489,9 +477,9 @@ func TestChainEnumeratedLeaf(t *testing.T) {
 	// (This note was a v1 link until the format retirement, which made
 	// it scaffolding — not a link at all — and the assertion passed for
 	// the wrong reason.)
-	h.notes[leafRev] = w.note(3,
+	h = h.WithNote(leafRev, w.note(3,
 		w.linkStmt(leafRev, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false),
-		w.vsaStmt(leafRev, []any{"SLSA_SOURCE_LEVEL_3"}))
+		w.vsaStmt(leafRev, []any{"SLSA_SOURCE_LEVEL_3"})))
 
 	verdict, err := runChain(t, h)
 	if err != nil {
@@ -514,9 +502,9 @@ func TestChainUnenumeratedLeafRefused(t *testing.T) {
 
 	h := defaultChain(t)
 	w := chainWorld{t: t}
-	h.notes[revC9] = w.note(3,
+	h = h.WithNote(revC9, w.note(3,
 		w.linkStmt(revC9, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false),
-		w.vsaStmt(revC9, []any{"SLSA_SOURCE_LEVEL_3"}))
+		w.vsaStmt(revC9, []any{"SLSA_SOURCE_LEVEL_3"})))
 
 	if _, err := runChain(t, h); err == nil ||
 		!strings.Contains(err.Error(), "not enumerated in source.legacyLeaves") {
@@ -530,10 +518,12 @@ func TestChainUnenumeratedLeafRefused(t *testing.T) {
 func TestChainScaffoldingNote(t *testing.T) {
 	t.Parallel()
 
-	h := defaultChain(t)
-	h.notes[revC3] = []byte("activation scaffolding, not a link")
-	h.start = revC3
-	h.parents = map[string]string{revC3: revC2, revC2: revC1}
+	founded := defaultChain(t)
+	h := line(t, map[string][]byte{
+		revC3: []byte("activation scaffolding, not a link"),
+		revC2: founded.Note(revC2),
+		revC1: founded.Note(revC1),
+	}, revC3, revC2, revC1)
 
 	verdict, err := runChain(t, h)
 	if err != nil {
@@ -604,11 +594,7 @@ func TestChainCarriesTheRepairedMarker(t *testing.T) {
 		}, []string{"ORG_SOURCE_GATED"}, true),
 		w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
 
-	verdict, err := runChain(t, fakeHistory{
-		start:   revC2,
-		parents: map[string]string{revC2: revC1},
-		notes:   map[string][]byte{revC2: tip, revC1: genesis},
-	})
+	verdict, err := runChain(t, line(t, map[string][]byte{revC2: tip, revC1: genesis}, revC2, revC1))
 	if err != nil {
 		t.Fatalf("Chain = %v — a repaired link is still a valid link", err)
 	}

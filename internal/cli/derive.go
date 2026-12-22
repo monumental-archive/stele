@@ -588,16 +588,16 @@ func declare(da *deriveArgs, history deriveHistory, decision derive.Decision, ou
 		return derive.Decision{}, err
 	}
 
-	taken, skipped := derive.Versions(da.prefix, all)
+	namespace := derive.ReadNamespace(da.prefix, all)
 
 	// Named for the same reason LatestTag's are: a name checked against
 	// a set something was quietly dropped from is a weaker check than
 	// the reader is being shown.
-	for _, tag := range skipped {
+	for _, tag := range namespace.Skipped {
 		out.logf("skipped %q: in the %q namespace but not a version", tag, da.prefix)
 	}
 
-	declared, err := decision.Declare(version, taken)
+	declared, err := decision.Declare(version, namespace.Versions())
 	if err != nil {
 		return derive.Decision{}, err
 	}

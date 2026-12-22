@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,12 +9,12 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/claims"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
-	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // The report fact naming where a chain changed its source-signing
@@ -33,13 +32,12 @@ const (
 // twoRevGit is emitRev (root) then tipRev, both on the branch.
 type twoRevGit struct{ fakeEmitGit }
 
-//nolint:ireturn // the engine's own seam: verify.HistorySource declares it
-func (g *twoRevGit) HistoryAt(ref string) (verify.History, error) {
+func (g *twoRevGit) HistoryAt(ref string) (*chain.History, error) {
 	if ref == emitRev {
 		return g.fakeEmitGit.HistoryAt(ref)
 	}
 
-	return lineHistory{line: []string{tipRev, emitRev}, notes: maps.Clone(g.notes)}, nil
+	return chaintest.Line(g.notes, tipRev, emitRev)
 }
 
 func (g *twoRevGit) Parents(rev string) ([]string, error) {

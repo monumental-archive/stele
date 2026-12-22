@@ -3,13 +3,13 @@ package emit_test
 import (
 	"bytes"
 	"encoding/base64"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/claims"
 	"github.com/monumental-archive/stele/internal/dsse"
 	"github.com/monumental-archive/stele/internal/emit"
@@ -155,34 +155,26 @@ func cloneNotes(m map[string][]byte) map[string][]byte {
 	return out
 }
 
-// fakeHistory is the fake's history as it stood when it was taken: a
-// line, root first, that ends at the revision it starts from.
-type fakeHistory struct {
-	line  []string
-	notes map[string][]byte
-	// failParent is a revision whose parent read fails.
-	failParent string
-}
-
-func (h *fakeHistory) Start() string { return h.line[len(h.line)-1] }
-
-func (h *fakeHistory) Parent(rev string) (string, error) {
-	switch i := slices.Index(h.line, rev); {
-	case i < 0 || rev == h.failParent:
-		return "", fakeError("not on the line")
-	case i == 0:
-		return "", nil
-	default:
-		return h.line[i-1], nil
+// HistoryAt takes the history from the branch's ref or a revision on
+// it, as the fake stands now.
+func (g *fakeGit) HistoryAt(ref string) (*chain.History, error) {
+	if err := g.readErr["HistoryAt"]; err != nil {
+		return nil, err
 	}
+
+	line := slices.Clone(g.order)
+	if ref != g.ref {
+		line = line[:g.index(ref)+1]
+	}
+
+	if len(line) == 0 {
+		return nil, fakeError("unknown revision " + ref)
+	}
+
+	slices.Reverse(line)
+
+	return chaintest.Line(g.notes, line[0], line[1:]...)
 }
-
-func (h *fakeHistory) Note(rev string) []byte { return bytes.Clone(h.notes[rev]) }
-
-func (h *fakeHistory) Noted() []string { return slices.Collect(maps.Keys(h.notes)) }
-
-//nolint:ireturn // the engine's own seam: verify.HistorySource declares it
-func (g *fakeGit) HistoryAt(ref string) (verify.History, error) { return g.take(ref) }
 
 func (g *fakeGit) Parents(rev string) ([]string, error) {
 	switch i := g.index(rev); i {
@@ -266,31 +258,13 @@ func (g *fakeGit) PushNotes() error {
 	return nil
 }
 
-// take takes the history from the branch's ref or a revision on it.
-func (g *fakeGit) take(ref string) (*fakeHistory, error) {
-	if err := g.readErr["HistoryAt"]; err != nil {
-		return nil, err
-	}
-
-	line := g.order
-	if ref != g.ref {
-		line = g.order[:g.index(ref)+1]
-	}
-
-	if len(line) == 0 {
-		return nil, fakeError("unknown revision " + ref)
-	}
-
-	return &fakeHistory{line: slices.Clone(line), notes: cloneNotes(g.notes)}, nil
-}
-
 // history takes a history a test then walks.
-func (g *fakeGit) history(t *testing.T, ref string) *fakeHistory {
+func (g *fakeGit) history(t *testing.T, ref string) *chain.History {
 	t.Helper()
 
-	h, err := g.take(ref)
+	h, err := g.HistoryAt(ref)
 	if err != nil {
-		t.Fatalf("take(%s) = %v", ref, err)
+		t.Fatalf("HistoryAt(%s) = %v", ref, err)
 	}
 
 	return h
@@ -1157,18 +1131,17 @@ func (g *failGit) Note(rev string) ([]byte, error) {
 	return g.fakeGit.Note(rev)
 }
 
-//nolint:ireturn // the engine's own seam: verify.HistorySource declares it
-func (g *failGit) HistoryAt(ref string) (verify.History, error) {
+func (g *failGit) HistoryAt(ref string) (*chain.History, error) {
 	if g.fail("history") {
 		return nil, fakeError("object store torn")
 	}
 
-	h, err := g.take(ref)
 	if g.fail("parent") {
-		h.failParent = h.Start()
+		// The line stops short of the parent it names.
+		return chain.NewHistory(ref, map[string]string{ref: rev1}, nil)
 	}
 
-	return h, err
+	return g.fakeGit.HistoryAt(ref)
 }
 
 func (g *failGit) Parents(rev string) ([]string, error) {
@@ -1237,7 +1210,8 @@ func TestChainDegradedStates(t *testing.T) {
 		want   string
 	}{
 		{"the history cannot be taken", "history", "emit: history of " + rev2 + ": object store torn"},
-		{"the parent walk fails", "parent", "emit: parent of " + rev2 + ": not on the line"},
+		{"the parent walk fails", "parent", "emit: parent of " + rev1 + ": chain: " + rev1 +
+			" is not on the first-parent line of " + rev2},
 		{"the tail's stored note cannot be read", "note", "emit: note for " + rev1 + ": object store torn"},
 		{"parents read fails during assembly", "parents", "object store torn"},
 		{"commit time read fails", "committime", "object store torn"},

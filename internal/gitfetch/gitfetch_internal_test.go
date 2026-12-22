@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/gittest"
@@ -164,7 +165,7 @@ func equal(a, b any) bool {
 		y, ok := b.([]string)
 
 		return ok && slices.Equal(x, y)
-	case *gitrepo.Snapshot:
+	case *chain.History:
 		return reflect.DeepEqual(a, b)
 	default:
 		return a == b
@@ -538,6 +539,61 @@ func TestAFailedFetchCannotJudge(t *testing.T) {
 
 	if len(slept) != 0 {
 		t.Fatalf("slept %v — an absent repository is not retried", slept)
+	}
+}
+
+// TestAFailedCommandNamesItself: a git that stops before saying why is
+// named by the command that ran, and a git that did say keeps its own
+// words. DIR stands for the temporary repository, whose name only the
+// run knows.
+func TestAFailedCommandNamesItself(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, fails, says string }{
+		{
+			name:  "a network command that printed nothing",
+			fails: `case "$*" in *ls-remote*) exit 1 ;; esac`,
+			says: "gitfetch: file:///nowhere: the repository's history could not be fetched, which says nothing about" +
+				" the subject: git -C DIR ls-remote --refs origin refs/heads/main: exit status 1",
+		},
+		{
+			name:  "a local command that said why",
+			fails: `echo "fatal: no space left" >&2; exit 128`,
+			says:  "gitfetch: preparing DIR: git init -q --bare DIR: exit status 128: fatal: no space left",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tmp, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			t.Cleanup(func() {
+				if cerr := tmp.Close(); cerr != nil {
+					t.Errorf("closing the test's directory: %v", cerr)
+				}
+			})
+
+			git := fakeGit(t, `[ "$1" = version ] && echo "git version 2.44.0" && exit 0
+[ "$1" = init ] && printf '%s' "$4" > '`+filepath.Join(tmp.Name(), "made")+`'
+`+tc.fails)
+
+			_, err = (&Fetcher{Git: git}).Fetch("file:///nowhere", "", Want{Branches: []string{"refs/heads/main"}})
+			if err == nil {
+				t.Fatal("Fetch = nil, want the failed command")
+			}
+
+			dir, rerr := tmp.ReadFile("made")
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+
+			if want := strings.ReplaceAll(tc.says, "DIR", string(dir)); err.Error() != want {
+				t.Fatalf("err =\n%s\nwant\n%s", err, want)
+			}
+		})
 	}
 }
 

@@ -102,7 +102,7 @@ func (m *Measured) PredicateType() string { return m.predicate }
 
 // MeasureChain walks a history's source chain from its start to
 // genesis, proving every link and asserting nothing.
-func MeasureChain(r Repository, h History, m Measurer, log Logf) (*Measured, error) {
+func MeasureChain(r Repository, h *chain.History, m Measurer, log Logf) (*Measured, error) {
 	if err := r.validate(); err != nil {
 		return nil, err
 	}

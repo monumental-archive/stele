@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/trust"
@@ -46,16 +47,7 @@ type walkRepo struct {
 }
 
 // HistoryAt implements verify.HistorySource.
-//
-//nolint:ireturn // the walks' own seam type is the point
-func (r walkRepo) HistoryAt(ref string) (verify.History, error) {
-	s, err := r.Snapshot(ref)
-	if err != nil {
-		return nil, err
-	}
-
-	return s, nil
-}
+func (r walkRepo) HistoryAt(ref string) (*chain.History, error) { return r.Snapshot(ref) }
 
 // sourceTags is the tag half of that read.
 type sourceTags interface {

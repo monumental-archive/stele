@@ -37,7 +37,7 @@ func tagProof() *trust.TagVerdict {
 }
 
 // chainLinks walks the default chain and returns its verdict.
-func chainLinks(t *testing.T, h fakeHistory) *verify.ChainVerdict {
+func chainLinks(t *testing.T, h *chain.History) *verify.ChainVerdict {
 	t.Helper()
 
 	v, err := runChain(t, h)
@@ -50,7 +50,7 @@ func chainLinks(t *testing.T, h fakeHistory) *verify.ChainVerdict {
 
 // genesisLink is the verified facts of the chain's founding link —
 // an interior link of the default chain, never its tip.
-func genesisLink(t *testing.T, h fakeHistory) *verify.TipFacts {
+func genesisLink(t *testing.T, h *chain.History) *verify.TipFacts {
 	t.Helper()
 
 	link, ok := chainLinks(t, h).Link(revC1)
@@ -147,10 +147,8 @@ func TestNewSourceVerdictRefusals(t *testing.T) {
 	genesis := genesisLink(t, h)
 
 	cw := chainWorld{t: t}
-	levelless := defaultChain(t)
-	levelless.notes = map[string][]byte{revC1: cw.note(3,
-		cw.linkStmt(revC1, "ledgerPrev", nil, nil, false), cw.vsaStmt(revC1, []any{}))}
-	levelless.start = revC1
+	levelless := line(t, map[string][]byte{revC1: cw.note(3,
+		cw.linkStmt(revC1, "ledgerPrev", nil, nil, false), cw.vsaStmt(revC1, []any{}))}, revC1)
 	empty := genesisLink(t, levelless)
 
 	tests := []struct {
@@ -313,10 +311,8 @@ func TestSourceVSARefusals(t *testing.T) {
 	stmt := sourceStatement(t, link)
 
 	cw := chainWorld{t: t}
-	lower := defaultChain(t)
-	lower.notes = map[string][]byte{revC1: cw.note(3,
-		cw.linkStmt(revC1, "ledgerPrev", nil, nil, false), cw.vsaStmt(revC1, []any{"SLSA_SOURCE_LEVEL_2"}))}
-	lower.start = revC1
+	lower := line(t, map[string][]byte{revC1: cw.note(3,
+		cw.linkStmt(revC1, "ledgerPrev", nil, nil, false), cw.vsaStmt(revC1, []any{"SLSA_SOURCE_LEVEL_2"}))}, revC1)
 	lowLink := genesisLink(t, lower)
 
 	propertied := restatement(t, stmt, func(m map[string]any) {

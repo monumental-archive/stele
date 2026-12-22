@@ -651,13 +651,14 @@ func TestDerivedDecisionIsNotDeclared(t *testing.T) {
 	}
 }
 
-// Versions is the one reading of a namespace: LatestTag folds it, and
-// Declare compares against it. A second membership rule is how the two
-// come to disagree about which tags are the namespace's.
+// ReadNamespace is the one reading of a namespace: LatestTag folds it,
+// and Declare compares against its versions. A second membership rule
+// is how the two come to disagree about which tags are the namespace's.
 func TestVersions(t *testing.T) {
 	tags := []string{"v1.0.0", "v0.9-pre-import", "core-v2.0.0", "vault-v3.0.0", "v2.1.0", "v"}
 
-	got, skipped := derive.Versions("v", tags)
+	namespace := derive.ReadNamespace("v", tags)
+	got, skipped := namespace.Versions(), namespace.Skipped
 
 	// "core-v2.0.0" and "vault-v3.0.0" never claimed this namespace —
 	// one namespace's name is routinely another's leading substring —
