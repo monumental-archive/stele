@@ -918,7 +918,10 @@ func capabilityBoundary(
 	return func(uri, digest string) (bool, error) {
 		got, ok := read[signingWorkflow{uri: uri, digest: digest}]
 		if !ok {
-			return false, fmt.Errorf("no certificate this run read names %s", uri)
+			// The judge asks about the subjects' own certificates and
+			// refuses one that lacks either half before it asks, so
+			// every pair it can name was read above.
+			return false, errors.New("no artifact's certificate names it, so it was never read")
 		}
 
 		return got.tenant, got.err

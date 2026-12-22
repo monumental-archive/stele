@@ -417,30 +417,55 @@ func TestTheSignersAreReadBeforeTheJudgment(t *testing.T) {
 		".github/workflows/tenant.yml": []byte("jobs:\n  s:\n    steps:\n      - run: echo ${{ inputs.x }}\n"),
 	}
 
-	const clean, tenant, gone, unnamed = at + "clean.yml@refs/heads/main", at + "tenant.yml@refs/heads/main",
-		at + "gone.yml@refs/heads/main", ""
+	ranBy := func(workflow string) signingWorkflow {
+		return signingWorkflow{uri: at + workflow + "@refs/heads/main", digest: digest}
+	}
+
+	var (
+		clean     = ranBy("clean.yml")
+		tenant    = ranBy("tenant.yml")
+		gone      = ranBy("gone.yml")
+		malformed = signingWorkflow{uri: "https://github.com/acme@refs/heads/main", digest: digest}
+		noURI     = signingWorkflow{digest: digest}
+		noDigest  = signingWorkflow{uri: clean.uri}
+	)
+
+	const unlocated = "UNDETERMINED: the certificate for widget-0 does not name the workflow that held the signing" +
+		" capability, so the boundary cannot be located"
 
 	for _, tt := range []struct {
 		name    string
-		signers []string
+		signers []signingWorkflow
 		// unseen adds a surface the run could not reach, which the judge
 		// refuses on before it asks anything.
 		unseen      bool
 		asked, read int
+		// reason is the requirement's own, where the row is about it.
+		reason string
 	}{
-		{name: "a clean signer", signers: []string{clean}, asked: 1, read: 1},
-		{name: "a signer running caller code", signers: []string{tenant}, asked: 1, read: 1},
-		{name: "a signer that cannot be read", signers: []string{gone}, asked: 1, read: 1},
-		{name: "a certificate naming none", signers: []string{unnamed}},
-		{name: "two signers", signers: []string{clean, gone}, asked: 2, read: 2},
+		{name: "a clean signer", signers: []signingWorkflow{clean}, asked: 1, read: 1},
+		{name: "a signer running caller code", signers: []signingWorkflow{tenant}, asked: 1, read: 1},
+		{name: "a signer that cannot be read", signers: []signingWorkflow{gone}, asked: 1, read: 1},
+		// The judge refuses these two itself and asks about neither.
+		{name: "a certificate with no signer", signers: []signingWorkflow{noURI}, reason: unlocated},
+		{name: "a certificate with no commit", signers: []signingWorkflow{noDigest}, reason: unlocated},
+		{
+			name: "a signer that names no workflow", signers: []signingWorkflow{malformed},
+			reason: "UNDETERMINED: the signing workflow github.com/acme@refs/heads/main at 111111111111 could not" +
+				" be read: the signing identity \\\"https://github.com/acme@refs/heads/main\\\" does not name a workflow",
+		},
+		{name: "two signers", signers: []signingWorkflow{clean, gone}, asked: 2, read: 2},
 		// Fewer reads than before: one signer, however many artifacts.
-		{name: "three artifacts of one signer", signers: []string{clean, clean, clean}, asked: 3, read: 1},
+		{name: "three artifacts of one signer", signers: []signingWorkflow{clean, clean, clean}, asked: 3, read: 1},
 		// Reads that did not happen before: the judge stops at its first
 		// answer, and the signers after it are read all the same.
-		{name: "a signer after a tenant's", signers: []string{tenant, clean}, asked: 1, read: 2},
-		{name: "a signer after one that cannot be read", signers: []string{gone, clean}, asked: 1, read: 2},
-		{name: "a signer after a certificate naming none", signers: []string{unnamed, clean}, read: 1},
-		{name: "a surface that was not seen", signers: []string{clean}, unseen: true, read: 1},
+		{name: "a signer after a tenant's", signers: []signingWorkflow{tenant, clean}, asked: 1, read: 2},
+		{name: "a signer after one that cannot be read", signers: []signingWorkflow{gone, clean}, asked: 1, read: 2},
+		{
+			name: "a signer after a certificate with none", signers: []signingWorkflow{noURI, clean},
+			read: 1, reason: unlocated,
+		},
+		{name: "a surface that was not seen", signers: []signingWorkflow{clean}, unseen: true, read: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -450,9 +475,9 @@ func TestTheSignersAreReadBeforeTheJudgment(t *testing.T) {
 				ev.PublishSurfaces = []level.PublishSurface{{Name: "release", Missing: []string{"not seen"}}}
 			}
 
-			for i, uri := range tt.signers {
+			for i, signer := range tt.signers {
 				s := level.Subject{Name: fmt.Sprintf("widget-%d", i), Verified: true}
-				s.Cert.BuildSignerURI, s.Cert.BuildSignerDigest = uri, digest
+				s.Cert.BuildSignerURI, s.Cert.BuildSignerDigest = signer.uri, signer.digest
 				ev.Subjects = append(ev.Subjects, s)
 			}
 
@@ -479,6 +504,10 @@ func TestTheSignersAreReadBeforeTheJudgment(t *testing.T) {
 				t.Errorf("the report changed:\n%s\nwant:\n%s", got, want)
 			}
 
+			if !strings.Contains(want, `"build/unforgeable","value":"`+tt.reason) {
+				t.Errorf("the report does not carry the reason %q:\n%s", tt.reason, want)
+			}
+
 			if reading.reads != before {
 				t.Errorf("the judge made %d read(s) of its own", reading.reads-before)
 			}
@@ -498,7 +527,8 @@ func TestASignerNoSubjectCarriedIsNotCleared(t *testing.T) {
 
 	boundary := capabilityBoundary(t.Context(), &fileForge{}, nil)
 
-	if _, err := boundary("https://github.com/acme/signer/sign.yml", "1"); err == nil {
-		t.Error("a workflow this run never read was cleared")
+	_, err := boundary("https://github.com/acme/signer/sign.yml", "1")
+	if err == nil || err.Error() != "no artifact's certificate names it, so it was never read" {
+		t.Errorf("a workflow this run never read answered %v", err)
 	}
 }
