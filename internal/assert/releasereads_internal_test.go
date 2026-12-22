@@ -89,7 +89,7 @@ func (f *tallyForge) Asset(_, _, _, name string) ([]byte, error) { return f.answ
 
 // FileAt answers a 404 for "absent": an answer, and remembered as one.
 //
-//nolint:gocritic // unnamedResult: the Forge interface documents the results
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (f *tallyForge) FileAt(_, _, path, ref string) ([]byte, bool, error) {
 	if path == "absent" {
 		f.asked = append(f.asked, path)

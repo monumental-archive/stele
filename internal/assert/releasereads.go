@@ -85,7 +85,7 @@ func (r *ReleaseView) Asset(name string) ([]byte, error) {
 // FileAtTag is a file of the release's repository at its tag;
 // found=false is the forge's 404 — an answer.
 //
-//nolint:gocritic // unnamedResult: the forge seam's own shape (FileReader.FileAt), and nonamedreturns forbids names
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (r *ReleaseView) FileAtTag(path string) ([]byte, bool, error) {
 	a := r.files.ask(path, func() (fileRead, error) {
 		return asRead(r.forge.FileAt(r.at.Owner, r.at.Repo, path, r.at.Tag))
@@ -97,7 +97,7 @@ func (r *ReleaseView) FileAtTag(path string) ([]byte, bool, error) {
 // FileAtCommit is a file of any repository at a full commit id, through
 // the run's view of them.
 //
-//nolint:gocritic // unnamedResult: the forge seam's own shape (FileReader.FileAt), and nonamedreturns forbids names
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (r *ReleaseView) FileAtCommit(owner, repo, path, sha string) ([]byte, bool, error) {
 	return r.commits.FileAt(owner, repo, path, sha)
 }
@@ -147,7 +147,7 @@ func NewCommitFiles(forge FileReader) *CommitFiles {
 // unread: a branch or a tag can move, and an answer remembered for one
 // would outlive its truth.
 //
-//nolint:gocritic // unnamedResult: the forge seam's own shape (FileReader.FileAt), and nonamedreturns forbids names
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (c *CommitFiles) FileAt(owner, repo, path, sha string) ([]byte, bool, error) {
 	if !commitRE.MatchString(sha) {
 		return nil, false, fmt.Errorf("%s/%s/%s at %q: the ref is not a full commit id", owner, repo, path, sha)
