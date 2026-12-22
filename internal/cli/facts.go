@@ -18,13 +18,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"os"
 	"strings"
 	"time"
 
-	"github.com/monumental-archive/stele/internal/gh"
-	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/imagefacts"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/manifest"
@@ -39,22 +35,6 @@ const (
 	archetypeContinuous = "continuous"
 )
 
-// The metadata-reading seam, swapped only by tests. It takes the
-// server URL the caller named so the fallback reads go to the SAME
-// forge the facts describe: a client pinned to github.com under a
-// --server-url naming an enterprise host would fold a stranger's
-// licence and description into this release's signed annotations.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var newMetaClient = func(serverURL string) *gh.Client {
-	token := os.Getenv("GITHUB_TOKEN")
-	if token == "" {
-		token = os.Getenv("GH_TOKEN")
-	}
-
-	return gh.NewForServer(serverURL, token)
-}
-
 // factsHistory is the released checkout, read for exactly two facts:
 // which commit is being released, and when it was made. Narrow like
 // every other history seam here — this verb never writes and never
@@ -62,13 +42,6 @@ var newMetaClient = func(serverURL string) *gh.Client {
 type factsHistory interface {
 	Tip(ctx context.Context, ref string) (string, error)
 	CommitTime(ctx context.Context, rev string) (string, error)
-}
-
-// The released-checkout seam, swapped only by tests.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var openFactsGit = func(dir string) (factsHistory, error) {
-	return gitrepo.Open(context.TODO(), dir, notesRefUnused)
 }
 
 // factsArgs is everything `derive facts` reads.
@@ -86,13 +59,10 @@ type factsArgs struct {
 }
 
 // parseFactsArgs reads the flag surface.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseFactsArgs(args []string, stderr io.Writer) (*factsArgs, int) {
+func parseFactsArgs(e *env, args []string) (*factsArgs, error) {
 	fa := &factsArgs{}
 
 	flags := flag.NewFlagSet("stele derive facts", flag.ContinueOnError)
-	flags.SetOutput(stderr)
 	flags.StringVar(&fa.archetype, "archetype", "",
 		"versioned or continuous; a continuous release has no version surface (required)")
 	flags.StringVar(&fa.version, "version", "",
@@ -114,62 +84,64 @@ func parseFactsArgs(args []string, stderr io.Writer) (*factsArgs, int) {
 		"omit the description annotation without asking the forge — the honest spelling for a release "+
 			"with none, and the only one an air-gapped run can make")
 
-	if err := flags.Parse(args); err != nil {
-		return fa, exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return nil, err
 	}
 
-	usageFail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele derive facts: %s\n", msg); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
-	}
-
-	switch {
-	case fa.archetype != archetypeVersioned && fa.archetype != archetypeContinuous:
-		return fa, usageFail("--archetype must be versioned or continuous")
-	case fa.archetype == archetypeVersioned && fa.version == "":
-		return fa, usageFail("--version is required for a versioned release")
-	case fa.archetype == archetypeContinuous && fa.version != "":
-		return fa, usageFail("a continuous release has no version surface; --version must not be given")
-	case fa.repo == "":
-		return fa, usageFail("--repo is required")
-	case !strings.Contains(fa.repo, "/"):
-		return fa, usageFail("--repo must be owner/name")
-	case fa.gitDir == "":
-		return fa, usageFail("--git-dir is required — the released commit dates the release")
-	case fa.serverURL == "":
-		return fa, usageFail("--server-url is required — the forge is named, never assumed")
-	case fa.noDescription && fa.description != "":
-		return fa, usageFail("--no-description and --description contradict each other")
+	if err := fa.check(); err != nil {
+		return nil, usageOf(flags.Name(), err)
 	}
 
 	if fa.tree == "" {
 		fa.tree = fa.gitDir
 	}
 
-	return fa, exitOK
+	return fa, nil
+}
+
+// check refuses a run that does not state its inputs, or states two
+// that contradict each other.
+func (fa *factsArgs) check() error {
+	switch {
+	case fa.archetype != archetypeVersioned && fa.archetype != archetypeContinuous:
+		return errors.New("--archetype must be versioned or continuous")
+	case fa.archetype == archetypeVersioned && fa.version == "":
+		return errors.New("--version is required for a versioned release")
+	case fa.archetype == archetypeContinuous && fa.version != "":
+		return errors.New("a continuous release has no version surface; --version must not be given")
+	case fa.repo == "":
+		return errors.New("--repo is required")
+	case !strings.Contains(fa.repo, "/"):
+		return errors.New("--repo must be owner/name")
+	case fa.gitDir == "":
+		return errors.New("--git-dir is required — the released commit dates the release")
+	case fa.serverURL == "":
+		return errors.New("--server-url is required — the forge is named, never assumed")
+	case fa.noDescription && fa.description != "":
+		return errors.New("--no-description and --description contradict each other")
+	}
+
+	return nil
 }
 
 // runDeriveFacts resolves the fact set and reports it.
-func runDeriveFacts(fa *factsArgs, out *latch) error {
+func runDeriveFacts(ctx context.Context, e *env, fa *factsArgs, out *latch) error {
 	owner, repo, _ := strings.Cut(fa.repo, "/")
 
 	// One open, both reads: the revision and its instant are two facts
 	// about ONE commit, and reading them through separate handles is
 	// how they come to describe different ones.
-	history, err := openFactsGit(fa.gitDir)
+	history, err := e.openFactsGit(ctx, fa.gitDir)
 	if err != nil {
 		return err
 	}
 
-	revision, err := history.Tip(context.TODO(), fa.rev)
+	revision, err := history.Tip(ctx, fa.rev)
 	if err != nil {
 		return err
 	}
 
-	committed, err := releaseInstant(history, revision)
+	committed, err := releaseInstant(ctx, history, revision)
 	if err != nil {
 		return err
 	}
@@ -184,14 +156,14 @@ func runDeriveFacts(fa *factsArgs, out *latch) error {
 	}
 
 	if prov.Licence == "" {
-		if lerr := licenceFromForge(owner, repo, prov, out); lerr != nil {
+		if lerr := licenceFromForge(ctx, e, owner, repo, prov, out); lerr != nil {
 			return lerr
 		}
 	}
 
 	editorial := imagefacts.Editorial{Title: fa.title, Description: fa.description}
 	if editorial.Description == "" && !fa.noDescription {
-		editorial.Description, err = newMetaClient(fa.serverURL).Description(context.TODO(), owner, repo)
+		editorial.Description, err = e.newMetaClient(fa.serverURL).Description(ctx, owner, repo)
 		if err != nil {
 			return fmt.Errorf("derive facts: %w", err)
 		}
@@ -220,8 +192,8 @@ func archetypeOf(fa *factsArgs) imagefacts.Archetype {
 // releaseInstant reads the released commit's own time. Taken from the
 // resolved revision rather than the caller's ref, so the instant and
 // the revision cannot name different commits.
-func releaseInstant(history factsHistory, revision string) (time.Time, error) {
-	stamp, err := history.CommitTime(context.TODO(), revision)
+func releaseInstant(ctx context.Context, history factsHistory, revision string) (time.Time, error) {
+	stamp, err := history.CommitTime(ctx, revision)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -300,8 +272,10 @@ func declaredLicence(fa *factsArgs, prov *imagefacts.Provenance, out *latch) err
 // Apache-2.0` to a single id. They are not independent statements of
 // one fact, so a mismatch would mean nothing — unlike the repository
 // URL, which is checked precisely because it IS one.
-func licenceFromForge(owner, repo string, prov *imagefacts.Provenance, out *latch) error {
-	id, ok, err := newMetaClient(prov.ServerURL).Licence(context.TODO(), owner, repo, prov.Revision)
+func licenceFromForge(
+	ctx context.Context, e *env, owner, repo string, prov *imagefacts.Provenance, out *latch,
+) error {
+	id, ok, err := e.newMetaClient(prov.ServerURL).Licence(ctx, owner, repo, prov.Revision)
 	if err != nil {
 		return fmt.Errorf("derive facts: %w", err)
 	}

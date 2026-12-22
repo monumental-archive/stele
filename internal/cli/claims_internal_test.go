@@ -125,7 +125,7 @@ func TestDeriveClaimsUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := runVerb(verbDerive, tc.args, &stdout, &stderr); got != exitUsage {
+			if got := runDeriveIn(t, newTestEnv(t), tc.args, &stdout, &stderr); got != exitUsage {
 				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, exitUsage, stderr.String())
 			}
 		})
@@ -163,7 +163,7 @@ func TestDeriveClaimsNeedsTheReviewedTree(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := runVerb(verbDerive, tc.args, &stdout, &stderr); got != exitRefused {
+			if got := runDeriveIn(t, newTestEnv(t), tc.args, &stdout, &stderr); got != exitRefused {
 				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
@@ -193,7 +193,7 @@ func TestDeriveClaimsUndeclaredTable(t *testing.T) {
 	args := []string{
 		"claims", "--policy", bare, "--repo", "acme/widget", "--branch", "main", "--snapshot", f.snapshot,
 	}
-	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused {
+	if got := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); got != exitRefused {
 		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 	}
 
@@ -209,7 +209,7 @@ func TestDeriveClaimsEndToEnd(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := runVerb(verbDerive, f.args(), &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, newTestEnv(t), f.args(), &stdout, &stderr); got != exitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -236,7 +236,7 @@ func TestDeriveClaimsWritesOut(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := runVerb(verbDerive, f.args("--out", out), &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, newTestEnv(t), f.args("--out", out), &stdout, &stderr); got != exitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -258,7 +258,7 @@ func TestDeriveClaimsBlindReadRefuses(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := runVerb(verbDerive, f.args(), &stdout, &stderr); got != exitRefused {
+	if got := runDeriveIn(t, newTestEnv(t), f.args(), &stdout, &stderr); got != exitRefused {
 		t.Fatalf("derive = %d, want %d", got, exitRefused)
 	}
 

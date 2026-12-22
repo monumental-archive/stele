@@ -89,18 +89,17 @@ func (s stubGraph) DependencyGraphSBOM(context.Context, string, string) ([]byte,
 	return s.body, s.err
 }
 
-// inventoriesWorld swaps every seam the mode reads: the cargo
-// resolver, the tracked-manifest read and the forge.
-func inventoriesWorld(t *testing.T, tracked []string, graph stubGraph) {
+// inventoriesWorld is an environment scripting everything the mode
+// reads: the cargo resolver, the tracked manifests and the forge.
+func inventoriesWorld(t *testing.T, tracked []string, graph stubGraph) *env {
 	t.Helper()
 
-	withResolver(t, &stubResolver{metadata: edtfMetadata})
+	e := newTestEnv(t)
+	withResolver(e, &stubResolver{metadata: edtfMetadata})
+	e.trackedManifests = func(context.Context, string) ([]string, error) { return tracked, nil }
+	e.newDependencyGraph = func() dependencyGraph { return graph }
 
-	prevTracked, prevGraph := trackedManifests, newDependencyGraph
-	trackedManifests = func(string) ([]string, error) { return tracked, nil }
-	newDependencyGraph = func() dependencyGraph { return graph }
-
-	t.Cleanup(func() { trackedManifests, newDependencyGraph = prevTracked, prevGraph })
+	return e
 }
 
 // planFiles writes each plan into its own leg directory, as the
@@ -145,12 +144,12 @@ func withPlans(evidence string, plans []string) []string {
 }
 
 //nolint:gocritic // unnamedResult: the exit code, then stdout and stderr, in Run's order
-func runInventories(t *testing.T, args []string) (int, string, string) {
+func runInventories(t *testing.T, e *env, args []string) (int, string, string) {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
 
-	code := runVerb(verbDerive, args, &stdout, &stderr)
+	code := runDeriveIn(t, e, args, &stdout, &stderr)
 
 	return code, stdout.String(), stderr.String()
 }
@@ -163,13 +162,13 @@ func runInventories(t *testing.T, args []string) (int, string, string) {
 // second reading of the raw plans would derive it twice and the view
 // would refuse two documents describing one artifact.
 func TestDeriveInventoriesFromPlans(t *testing.T) {
-	inventoriesWorld(t, nil, stubGraph{})
+	e := inventoriesWorld(t, nil, stubGraph{})
 
 	out := t.TempDir()
 	args := inventoriesArgsFor(t, "rust-crate,pgrx-extension", out, append([]string{"--variants", "16,17"},
 		withPlans("rust-crate,pgrx-extension", planFiles(t, cratePlan, extPlan16, extPlan17, extPlan16))...)...)
 
-	code, stdout, stderr := runInventories(t, args)
+	code, stdout, stderr := runInventories(t, e, args)
 	if code != exitOK {
 		t.Fatalf("derive = %d (stderr: %s)", code, stderr)
 	}
@@ -224,7 +223,7 @@ func TestDeriveInventoriesFromPlans(t *testing.T) {
 // TestDeriveInventoriesFromBinaries: shipped binaries speak for the
 // release, one document, and the release decides as one.
 func TestDeriveInventoriesFromBinaries(t *testing.T) {
-	inventoriesWorld(t, nil, stubGraph{})
+	e := inventoriesWorld(t, nil, stubGraph{})
 
 	bins := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bins, "stele"), nil, ownerRW); err != nil {
@@ -232,7 +231,7 @@ func TestDeriveInventoriesFromBinaries(t *testing.T) {
 	}
 
 	info := releaseInfo("linux", "amd64")
-	withBinaries(t, map[string]*debug.BuildInfo{filepath.Join(bins, "stele"): info}, nil)
+	withBinaries(e, map[string]*debug.BuildInfo{filepath.Join(bins, "stele"): info}, nil)
 
 	out := t.TempDir()
 
@@ -240,7 +239,7 @@ func TestDeriveInventoriesFromBinaries(t *testing.T) {
 		"--binaries-dir", bins, "--expect-revision", "aaaabbbbccccddddeeeeffff0000111122223333")
 	args[slices.Index(args, "--version")+1] = "0.3.0"
 
-	code, stdout, stderr := runInventories(t, args)
+	code, stdout, stderr := runInventories(t, e, args)
 	if code != exitOK {
 		t.Fatalf("derive = %d (stderr: %s)", code, stderr)
 	}
@@ -270,11 +269,11 @@ func TestDeriveInventoriesFromTheDependencyGraph(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	inventoriesWorld(t, nil, stubGraph{body: envelope.SBOM})
+	e := inventoriesWorld(t, nil, stubGraph{body: envelope.SBOM})
 
 	out := t.TempDir()
 
-	code, stdout, stderr := runInventories(t, inventoriesArgsFor(t, "source-archive", out, "--name", ".github"))
+	code, stdout, stderr := runInventories(t, e, inventoriesArgsFor(t, "source-archive", out, "--name", ".github"))
 	if code != exitOK {
 		t.Fatalf("derive = %d (stderr: %s)", code, stderr)
 	}
@@ -506,9 +505,9 @@ func TestDeriveInventoriesRefusals(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			inventoriesWorld(t, tt.tracked, tt.graph)
+			e := inventoriesWorld(t, tt.tracked, tt.graph)
 
-			code, _, stderr := runInventories(t, tt.args(t, t.TempDir()))
+			code, _, stderr := runInventories(t, e, tt.args(t, t.TempDir()))
 			if code != exitRefused {
 				t.Fatalf("derive = %d, want %d (stderr: %s)", code, exitRefused, stderr)
 			}
@@ -523,14 +522,13 @@ func TestDeriveInventoriesRefusals(t *testing.T) {
 // TestDeriveInventoriesTrackedReadFailure: git refusing to say what
 // the tree tracks is a refusal, never "tracks nothing".
 func TestDeriveInventoriesTrackedReadFailure(t *testing.T) {
-	inventoriesWorld(t, nil, stubGraph{})
+	e := inventoriesWorld(t, nil, stubGraph{})
 
-	prev := trackedManifests
-	trackedManifests = func(string) ([]string, error) { return nil, errors.New("gitrepo: /w is not a git repository") }
+	e.trackedManifests = func(context.Context, string) ([]string, error) {
+		return nil, errors.New("gitrepo: /w is not a git repository")
+	}
 
-	t.Cleanup(func() { trackedManifests = prev })
-
-	code, _, stderr := runInventories(t, inventoriesArgsFor(t, "rust-crate", t.TempDir()))
+	code, _, stderr := runInventories(t, e, inventoriesArgsFor(t, "rust-crate", t.TempDir()))
 	if code != exitRefused || !strings.Contains(stderr, "derive inventories: gitrepo: /w is not a git repository") {
 		t.Fatalf("derive = %d, stderr %q; want the read refusal", code, stderr)
 	}
@@ -590,7 +588,7 @@ func TestDeriveInventoriesUsage(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			code, _, stderr := runInventories(t, tt.args)
+			code, _, stderr := runInventories(t, newTestEnv(t), tt.args)
 			if code != tt.code {
 				t.Fatalf("derive = %d, want %d (stderr: %s)", code, tt.code, stderr)
 			}
@@ -602,12 +600,12 @@ func TestDeriveInventoriesUsage(t *testing.T) {
 	}
 
 	t.Run("a failing stdout", func(t *testing.T) {
-		inventoriesWorld(t, nil, stubGraph{})
+		e := inventoriesWorld(t, nil, stubGraph{})
 
 		var stderr bytes.Buffer
 
 		args := inventoriesArgsFor(t, "rust-crate", t.TempDir(), withPlans("rust-crate", planFiles(t, cratePlan))...)
-		if code := runVerb(verbDerive, args, failWriterI{}, &stderr); code != exitIO {
+		if code := runDeriveIn(t, e, args, failWriterI{}, &stderr); code != exitIO {
 			t.Fatalf("derive = %d, want %d", code, exitIO)
 		}
 	})
@@ -618,7 +616,7 @@ func TestDeriveInventoriesUsage(t *testing.T) {
 // its variants by its own template, and a binaries class beside it
 // refused by the same rule as the canon's — with no code change.
 func TestDeriveInventoriesForAStranger(t *testing.T) {
-	inventoriesWorld(t, nil, stubGraph{})
+	e := inventoriesWorld(t, nil, stubGraph{})
 
 	luaPlan := func(v string) string {
 		return `[{"class": "lua-module", "doc": "inv-lua-pg_edtf_lua` + v + `", "artifact": "pg_edtf_lua` + v + `",` +
@@ -629,7 +627,7 @@ func TestDeriveInventoriesForAStranger(t *testing.T) {
 	args := inventoriesArgsFor(t, "lua-module", out, append([]string{"--variants", "53,54"},
 		withPlans("lua-module", planFiles(t, luaPlan("53"), luaPlan("54")))...)...)
 
-	code, stdout, stderr := runInventories(t, args)
+	code, stdout, stderr := runInventories(t, e, args)
 	if code != exitOK {
 		t.Fatalf("derive = %d (stderr: %s)", code, stderr)
 	}
@@ -638,7 +636,7 @@ func TestDeriveInventoriesForAStranger(t *testing.T) {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 
-	code, _, stderr = runInventories(t, inventoriesArgsFor(t, "firmware,lua-module", t.TempDir()))
+	code, _, stderr = runInventories(t, e, inventoriesArgsFor(t, "firmware,lua-module", t.TempDir()))
 	if code != exitRefused || !strings.Contains(stderr, "firmware cannot yet ship beside lua-module") {
 		t.Fatalf("derive = %d, stderr %q; want the binaries-beside-a-plan refusal", code, stderr)
 	}

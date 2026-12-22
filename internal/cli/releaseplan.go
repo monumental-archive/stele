@@ -62,18 +62,18 @@ func registerPlanFlags(fs *flag.FlagSet, pa *planArgs) {
 
 // runDeriveReleasePlan assembles the plan and, under --prepare, writes
 // the tree it names.
-func runDeriveReleasePlan(da *deriveArgs, na *notesArgs, pa *planArgs, doc io.Writer, out *latch) error {
-	d, err := deriveRelease(da, out)
+func runDeriveReleasePlan(ctx context.Context, e *env, da *deriveArgs, doc io.Writer, out *latch) error {
+	d, err := deriveRelease(ctx, e, da, out)
 	if err != nil {
 		return err
 	}
 
-	notes, err := renderNotes(da, na, d)
+	notes, err := renderNotes(ctx, da, d)
 	if err != nil {
 		return err
 	}
 
-	in, err := planInputs(da, na, pa, d, notes, out)
+	in, err := planInputs(ctx, da, d, notes, out)
 	if err != nil {
 		return err
 	}
@@ -91,7 +91,7 @@ func runDeriveReleasePlan(da *deriveArgs, na *notesArgs, pa *planArgs, doc io.Wr
 	// expensive place to learn it. Judged before the plan is reported
 	// or placed, so no document and no progress line ever claims an
 	// edit to a changelog state this refuses.
-	edit, err := planSplice(da, na, plan)
+	edit, err := planSplice(da, plan)
 	if err != nil {
 		return err
 	}
@@ -104,15 +104,15 @@ func runDeriveReleasePlan(da *deriveArgs, na *notesArgs, pa *planArgs, doc io.Wr
 	// describes a tree state nobody should act on, and writing the
 	// mirrors anyway would be the tool overwriting the very evidence it
 	// just refused on.
-	if pa.prepare && plan.Release {
-		if err := preparePlan(da, na, d, plan, edit, out); err != nil {
+	if da.plan.prepare && plan.Release {
+		if err := preparePlan(ctx, da, d, plan, edit, out); err != nil {
 			return err
 		}
 	}
 
 	// The same placement every document mode uses: a named file, or
 	// the document stream when unnamed.
-	if err := writeJSONDoc(pa.out, plan, doc, out); err != nil {
+	if err := writeJSONDoc(da.plan.out, plan, doc, out); err != nil {
 		return err
 	}
 
@@ -133,8 +133,10 @@ func runDeriveReleasePlan(da *deriveArgs, na *notesArgs, pa *planArgs, doc io.Wr
 // is the right question for measuring a range and the wrong one for
 // minting a name.
 func planInputs(
-	da *deriveArgs, na *notesArgs, pa *planArgs, d *derived, notes string, out *latch,
+	ctx context.Context, da *deriveArgs, d *derived, notes string, out *latch,
 ) (*release.Inputs, error) {
+	pa := &da.plan
+
 	set, err := manifest.Detect(da.gitDir)
 	if err != nil {
 		return nil, err
@@ -143,7 +145,7 @@ func planInputs(
 	in := &release.Inputs{
 		Root: da.gitDir, Base: d.base.Version, TagPrefix: da.prefix,
 		AppliedBump: d.decision.Applied().String(), RequestedBump: d.decision.Requested().String(),
-		Declared: d.decision.Declared(), Notes: notes, Changelog: na.changelog,
+		Declared: d.decision.Declared(), Notes: notes, Changelog: da.notes.changelog,
 		Also: splitTypes(pa.also), Subject: pa.subject, Branch: pa.branch, Staging: pa.staging,
 	}
 
@@ -172,7 +174,7 @@ func planInputs(
 		}
 	}
 
-	all, err := d.history.AllTags(context.TODO())
+	all, err := d.history.AllTags(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -207,15 +209,15 @@ type changelogEdit struct {
 func (e changelogEdit) named() bool { return e.path != "" }
 
 // planSplice computes the plan's changelog edit and writes nothing.
-func planSplice(da *deriveArgs, na *notesArgs, plan *release.Plan) (changelogEdit, error) {
-	if na.changelog == "" || !plan.Release {
+func planSplice(da *deriveArgs, plan *release.Plan) (changelogEdit, error) {
+	if da.notes.changelog == "" || !plan.Release {
 		return changelogEdit{}, nil
 	}
 
 	// Tree-relative, like every other path the plan names: the
 	// changelog is one of the release commit's contents, and a
 	// commit's contents are paths inside the tree.
-	path := filepath.Join(da.gitDir, na.changelog)
+	path := filepath.Join(da.gitDir, da.notes.changelog)
 
 	content, err := spliced(path, plan.Notes, plan.Version, plan.Tag)
 	if err != nil {
@@ -231,7 +233,7 @@ func planSplice(da *deriveArgs, na *notesArgs, plan *release.Plan) (changelogEdi
 // text a reviewer approves and the text a release carries cannot be
 // two renderings.
 func preparePlan(
-	da *deriveArgs, na *notesArgs, d *derived, plan *release.Plan, edit changelogEdit, out *latch,
+	ctx context.Context, da *deriveArgs, d *derived, plan *release.Plan, edit changelogEdit, out *latch,
 ) error {
 	set, err := manifest.Detect(da.gitDir)
 	if err != nil {
@@ -239,9 +241,9 @@ func preparePlan(
 	}
 
 	if len(set.Sites) > 0 || set.DateSite != nil {
-		date := na.date
+		date := da.notes.date
 		if date == "" {
-			if date, err = d.date(); err != nil {
+			if date, err = d.date(ctx); err != nil {
 				return err
 			}
 		}
@@ -262,7 +264,7 @@ func preparePlan(
 			return err
 		}
 
-		out.logf("prepared changelog: %s", na.changelog)
+		out.logf("prepared changelog: %s", da.notes.changelog)
 	}
 
 	return nil

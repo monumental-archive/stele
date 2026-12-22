@@ -107,7 +107,8 @@ func goldenSet(t *testing.T, dir string) {
 	in := readJSON[goldenInputs](t, filepath.Join(dir, "inputs.json"))
 	index := readJSON[[]capturedSelection](t, filepath.Join(dir, "cargo", "index.json"))
 
-	withResolver(t, capturedResolver{t: t, dir: dir, index: *index})
+	e := newTestEnv(t)
+	withResolver(e, capturedResolver{t: t, dir: dir, index: *index})
 
 	// A capture keeps the plans byte for byte as plan.json.golden; the
 	// interim set's are plain plan.json.
@@ -127,7 +128,7 @@ func goldenSet(t *testing.T, dir string) {
 
 	var stdout, stderr bytes.Buffer
 
-	if code := runVerb(verbDerive, append(args, plans...), &stdout, &stderr); code != exitOK {
+	if code := runDeriveIn(t, e, append(args, plans...), &stdout, &stderr); code != exitOK {
 		t.Fatalf("derive = %d (stderr: %s)", code, stderr.String())
 	}
 
@@ -144,8 +145,8 @@ func goldenSet(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 
-	for _, e := range entries {
-		derived = append(derived, e.Name())
+	for _, entry := range entries {
+		derived = append(derived, entry.Name())
 	}
 
 	var names []string

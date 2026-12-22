@@ -6,6 +6,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -62,8 +63,8 @@ func parseGroups(s string) (map[string]string, error) {
 
 // runDeriveNotes derives the release, renders its section, and either
 // prints it or splices it into a changelog.
-func runDeriveNotes(da *deriveArgs, na *notesArgs, out *latch) error {
-	d, err := deriveRelease(da, out)
+func runDeriveNotes(ctx context.Context, e *env, da *deriveArgs, out *latch) error {
+	d, err := deriveRelease(ctx, e, da, out)
 	if err != nil {
 		return err
 	}
@@ -75,18 +76,18 @@ func runDeriveNotes(da *deriveArgs, na *notesArgs, out *latch) error {
 		return nil
 	}
 
-	section, err := renderNotes(da, na, d)
+	section, err := renderNotes(ctx, da, d)
 	if err != nil {
 		return err
 	}
 
-	if na.changelog == "" {
+	if da.notes.changelog == "" {
 		out.logf("%s", strings.TrimRight(section, "\n"))
 
 		return nil
 	}
 
-	return splice(na.changelog, section, next.String(), derive.Tag(da.prefix, next), out)
+	return splice(da.notes.changelog, section, next.String(), derive.Tag(da.prefix, next), out)
 }
 
 // renderNotes renders one release's changelog section. Shared with the
@@ -98,7 +99,9 @@ func runDeriveNotes(da *deriveArgs, na *notesArgs, out *latch) error {
 // A range that releases nothing renders nothing, and says so through
 // the empty string rather than an error: there is no defect in a quiet
 // range.
-func renderNotes(da *deriveArgs, na *notesArgs, d *derived) (string, error) {
+func renderNotes(ctx context.Context, da *deriveArgs, d *derived) (string, error) {
+	na := &da.notes
+
 	next, releases := d.decision.Next()
 	if !releases {
 		return "", nil
@@ -126,7 +129,7 @@ func renderNotes(da *deriveArgs, na *notesArgs, d *derived) (string, error) {
 		// The ref's own committer date, never a wall clock: a renderer
 		// that reads the time renders a different document every run, and
 		// the release date IS the date of what is being released.
-		if date, err = d.date(); err != nil {
+		if date, err = d.date(ctx); err != nil {
 			return "", err
 		}
 	}

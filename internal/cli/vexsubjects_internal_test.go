@@ -73,13 +73,14 @@ const vexSubjectsScan = `{"results": [{"packages": [{
 
 func TestDeriveVEXSubjectsEndToEnd(t *testing.T) {
 	snap, policy, decision := vexSubjectsSnapshot(t)
-	swapScanner(t, cliScanner{out: vexSubjectsScan})
+	e := newTestEnv(t)
+	withScanner(e, cliScanner{out: vexSubjectsScan})
 
 	out := filepath.Join(t.TempDir(), "subjects.json")
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"derive", "vex-subjects", "--org", "acme", "--policy", policy,
 		"--decision", decision, "--snapshot", snap, "--out", out,
 	}, &stdout, &stderr)
@@ -204,11 +205,12 @@ func TestDeriveVEXSubjectsRefusals(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			swapScanner(t, cliScanner{out: vexSubjectsScan})
+			e := newTestEnv(t)
+			withScanner(e, cliScanner{out: vexSubjectsScan})
 
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(tt.args, &stdout, &stderr); code != tt.want {
+			if code := runIn(t, e, tt.args, &stdout, &stderr); code != tt.want {
 				t.Fatalf("Run = %d, want %d; stderr: %s", code, tt.want, stderr.String())
 			}
 
@@ -224,7 +226,8 @@ func TestDeriveVEXSubjectsRefusals(t *testing.T) {
 // blastRadius section, and a policy without one cannot answer it.
 func TestDeriveVEXSubjectsWithoutBlastRadius(t *testing.T) {
 	snap, _, decision := vexSubjectsSnapshot(t)
-	swapScanner(t, cliScanner{out: vexSubjectsScan})
+	e := newTestEnv(t)
+	withScanner(e, cliScanner{out: vexSubjectsScan})
 
 	policy := filepath.Join(t.TempDir(), "policy.json")
 	body := `{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", ` +
@@ -238,7 +241,7 @@ func TestDeriveVEXSubjectsWithoutBlastRadius(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"derive", "vex-subjects", "--org", "acme", "--policy", policy,
 		"--decision", decision, "--snapshot", snap,
 	}, &stdout, &stderr)
@@ -256,11 +259,12 @@ func TestDeriveVEXSubjectsWithoutBlastRadius(t *testing.T) {
 // with no subject, and signing one would bind a judgment to nothing.
 func TestDeriveVEXSubjectsReachingNothing(t *testing.T) {
 	snap, policy, decision := vexSubjectsSnapshot(t)
-	swapScanner(t, cliScanner{out: `{"results": []}`})
+	e := newTestEnv(t)
+	withScanner(e, cliScanner{out: `{"results": []}`})
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"derive", "vex-subjects", "--org", "acme", "--policy", policy,
 		"--decision", decision, "--snapshot", snap,
 	}, &stdout, &stderr)
@@ -278,9 +282,10 @@ func TestDeriveVEXSubjectsReachingNothing(t *testing.T) {
 // clean.
 func TestDeriveVEXSubjectsWriteFailures(t *testing.T) {
 	snap, policy, decision := vexSubjectsSnapshot(t)
-	swapScanner(t, cliScanner{out: vexSubjectsScan})
+	e := newTestEnv(t)
+	withScanner(e, cliScanner{out: vexSubjectsScan})
 
-	sweepWriteFailures(t, []string{
+	sweepIn(t, e, []string{
 		"derive", "vex-subjects", "--org", "acme", "--policy", policy,
 		"--decision", decision, "--snapshot", snap,
 	})

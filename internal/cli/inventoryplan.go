@@ -9,6 +9,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -30,13 +31,10 @@ type inventoryPlanArgs struct {
 }
 
 // parseInventoryPlanArgs parses and validates the flags.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseInventoryPlanArgs(args []string, stderr io.Writer) (*inventoryPlanArgs, int) {
+func parseInventoryPlanArgs(e *env, args []string) (*inventoryPlanArgs, error) {
 	pa := &inventoryPlanArgs{}
 
 	flags := flag.NewFlagSet("stele derive inventory-plan", flag.ContinueOnError)
-	flags.SetOutput(stderr)
 	flags.StringVar(&pa.class, "class", "", "the evidence class whose build leg this is (required)")
 	pa.policy.register(flags, ": the class's inventory declaration and planned prefix (required)")
 	flags.StringVar(&pa.out, "out", "", "file to write the plan to; empty prints to stdout")
@@ -45,28 +43,30 @@ func parseInventoryPlanArgs(args []string, stderr io.Writer) (*inventoryPlanArgs
 	flags.StringVar(&pa.in.CrateDir, "crate-dir", "", "the crate this cell built (a variants leg)")
 	flags.StringVar(&pa.in.Variant, "variant", "", "the variant this cell built (a variants leg)")
 
-	if err := flags.Parse(args); err != nil {
-		return pa, exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return nil, err
 	}
 
-	usageFail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele derive inventory-plan: %s\n", msg); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	if err := pa.check(flags.Args()); err != nil {
+		return nil, usageOf(flags.Name(), err)
 	}
 
+	return pa, nil
+}
+
+// check refuses a run that does not state its inputs, or was given
+// arguments (rest) no flag takes.
+func (pa *inventoryPlanArgs) check(rest []string) error {
 	switch {
-	case flags.NArg() > 0:
-		return pa, usageFail(fmt.Sprintf("unexpected argument %q", flags.Arg(0)))
+	case len(rest) > 0:
+		return fmt.Errorf("unexpected argument %q", rest[0])
 	case pa.class == "":
-		return pa, usageFail("--class is required")
+		return errors.New("--class is required")
 	case pa.policy.path == "":
-		return pa, usageFail("--policy is required")
+		return errors.New("--policy is required")
 	}
 
-	return pa, exitOK
+	return nil
 }
 
 // runDeriveInventoryPlan reads the class's declaration, writes the

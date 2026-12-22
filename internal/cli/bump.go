@@ -7,6 +7,8 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -27,26 +29,29 @@ type bumpArgs struct {
 	manifestDir string
 }
 
-// refusal is the flags' own contradictions, or "" when they stand.
-func (b *bumpArgs) refusal() string {
+// refusal is the flags' own contradictions, nil when they stand.
+func (b *bumpArgs) refusal() error {
 	switch {
 	case (b.expect != "" || b.manifestDir != "") && !b.check:
-		return "--expect and --manifest-dir judge, so they need --check; a rewrite takes its version from history"
+		return errors.New("--expect and --manifest-dir judge, so they need --check; a rewrite takes its version" +
+			" from history")
 	case b.expect != "":
 		// Strict: a mirror carries 1.2.3, never v1.2.3, so a stated
 		// version spelled with the tag's prefix could never agree.
 		if _, err := semver.StrictNewVersion(b.expect); err != nil {
-			return fmt.Sprintf("--expect %q is not a version (MAJOR.MINOR.PATCH, no prefix): %v", b.expect, err)
+			return fmt.Errorf("--expect %q is not a version (MAJOR.MINOR.PATCH, no prefix): %w", b.expect, err)
 		}
 	}
 
-	return ""
+	return nil
 }
 
 // runDeriveBump derives the release and either rewrites the tree's
 // version mirrors to it, or — in check mode — holds them against the
 // version already released.
-func runDeriveBump(da *deriveArgs, bump *bumpArgs, out *latch) error {
+func runDeriveBump(ctx context.Context, e *env, da *deriveArgs, out *latch) error {
+	bump := &da.bump
+
 	// A stated version needs no history: it is the whole question, so
 	// the tree is read and git is not.
 	if bump.check && bump.expect != "" {
@@ -58,7 +63,7 @@ func runDeriveBump(da *deriveArgs, bump *bumpArgs, out *latch) error {
 		return runBumpExpect(bump.expect, set, out)
 	}
 
-	d, err := deriveRelease(da, out)
+	d, err := deriveRelease(ctx, e, da, out)
 	if err != nil {
 		return err
 	}
@@ -106,7 +111,7 @@ func runDeriveBump(da *deriveArgs, bump *bumpArgs, out *latch) error {
 
 		date := bump.date
 		if date == "" {
-			if date, err = d.date(); err != nil {
+			if date, err = d.date(ctx); err != nil {
 				return err
 			}
 		}

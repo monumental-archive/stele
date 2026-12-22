@@ -43,12 +43,13 @@ func workspace(t *testing.T) string {
 func runExpect(t *testing.T, dir string, extra ...string) bumpRun {
 	t.Helper()
 
-	withHistory(t, nil, errors.New("history was read"))
+	e := newTestEnv(t)
+	withHistory(e, nil, errors.New("history was read"))
 
 	var outBuf, errBuf bytes.Buffer
 
 	args := append([]string{"bump", "--git-dir", dir}, extra...)
-	code := runVerb(verbDerive, args, &outBuf, &errBuf)
+	code := runDeriveIn(t, e, args, &outBuf, &errBuf)
 
 	return bumpRun{code: code, stdout: outBuf.String(), stderr: errBuf.String()}
 }
