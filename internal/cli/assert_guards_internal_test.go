@@ -6,12 +6,15 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -196,5 +199,87 @@ func TestADocumentTheDiskRefuses(t *testing.T) {
 	var output outputError
 	if !errors.As(err, &output) || !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("writeDoc = %v, want the close failure as an output error", err)
+	}
+}
+
+// holdingTagVerifier accepts every signature, and leaves something in
+// the fetch directory under tmp that cannot be removed.
+type holdingTagVerifier struct {
+	scriptedTagVerifier
+
+	t    *testing.T
+	tmp  string
+	held string
+}
+
+func (v *holdingTagVerifier) Verify(ctx context.Context, payload, sig []byte, floor string) (assert.TagProof, error) {
+	v.t.Helper()
+
+	dirs, err := filepath.Glob(filepath.Join(v.tmp, "stele-git-*"))
+	if err != nil || len(dirs) != 1 {
+		v.t.Fatalf("fetch directories = %q, %v, want the one", dirs, err)
+	}
+
+	v.held = filepath.Join(dirs[0], "held")
+	if err := os.MkdirAll(filepath.Join(v.held, "file"), 0o700); err != nil {
+		v.t.Fatal(err)
+	}
+
+	mode := func(m os.FileMode) {
+		if err := os.Chmod(v.held, m); err != nil {
+			v.t.Fatal(err)
+		}
+	}
+
+	mode(0o500)
+	v.t.Cleanup(func() { mode(0o700) })
+
+	return v.scriptedTagVerifier.Verify(ctx, payload, sig, floor)
+}
+
+// TestAFetchDirectoryThatStaysIsSaid: a walk that could not judge says
+// why, then what it could not clean up, then that it could not judge.
+// The first run, whose directory goes, is what the second is held to.
+func TestAFetchDirectoryThatStaysIsSaid(t *testing.T) {
+	tmp := t.TempDir()
+	e := newTestEnv(t)
+	policy := writePolicy(t, strings.Replace(mustRead(t, tagsWorld(t, e)),
+		`"epochs": {"widget": "v0.1.0"}`, `"epochs": {"widget": "v0.1.0", "zone": "v0.1.0"}`, 1))
+	root := stageFile(t, filepath.Join(t.TempDir(), "root.json"), `{}`)
+
+	// widget is fetched and judged; zone is not there to fetch.
+	e.reads(&levelForge{repos: []string{"widget", "zone"}})
+	e.provesTags(scriptedTagVerifier{})
+	t.Setenv("TMPDIR", tmp)
+
+	blind := func() string {
+		var stdout, stderr bytes.Buffer
+
+		code := runIn(t, e, []string{
+			"assert", "tags", "--org", "acme", "--policy", policy, "--trusted-root", root,
+		}, &stdout, &stderr)
+		if code != exitBlind {
+			t.Fatalf("exit = %d, want %d\nstdout: %s\nstderr: %s", code, exitBlind, stdout.String(), stderr.String())
+		}
+
+		return stderr.String()
+	}
+
+	const verdict = "stele assert: the run could not see enough to judge\n"
+
+	cause, found := strings.CutSuffix(blind(), verdict)
+	if !found || cause == "" {
+		t.Fatalf("stderr = %q%q, want a cause and the verdict", cause, verdict)
+	}
+
+	holding := &holdingTagVerifier{t: t, tmp: tmp}
+	e.provesTags(holding)
+
+	got := blind()
+	want := cause + "gitfetch: removing " + filepath.Dir(holding.held) + ": unlinkat " + holding.held +
+		"/file: permission denied\n" + verdict
+
+	if got != want {
+		t.Fatalf("stderr = %q, want %q", got, want)
 	}
 }
