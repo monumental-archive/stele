@@ -49,7 +49,7 @@ func runPlan(t *testing.T, dir string, h deriveHistory, extra ...string) (int, *
 	var stdout, stderr bytes.Buffer
 
 	args := append([]string{"release-plan", "--git-dir", dir}, extra...)
-	code := deriveCmd(args, &stdout, &stderr)
+	code := runVerb(verbDerive, args, &stdout, &stderr)
 
 	var plan *release.Plan
 
@@ -440,7 +440,7 @@ func TestReleasePlanDerivesTheSameDocumentOnBothLegs(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		if code := deriveCmd(args, &stdout, &stderr); code != exitOK {
+		if code := runVerb(verbDerive, args, &stdout, &stderr); code != exitOK {
 			t.Fatalf("release-plan --prepare=%t = %d, stderr: %s", prepare, code, stderr.String())
 		}
 

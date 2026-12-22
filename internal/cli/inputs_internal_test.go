@@ -268,9 +268,9 @@ func TestDeriveVersionPrereleaseBase(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := deriveCmd([]string{"version", "--git-dir", "."}, &stdout, &stderr)
+	code := runVerb(verbDerive, []string{"version", "--git-dir", "."}, &stdout, &stderr)
 	if code != exitRefused || !strings.Contains(stderr.String(), "prerelease") {
-		t.Fatalf("deriveCmd = %d, stderr %q — want the prerelease refusal", code, stderr.String())
+		t.Fatalf("derive = %d, stderr %q — want the prerelease refusal", code, stderr.String())
 	}
 }
 

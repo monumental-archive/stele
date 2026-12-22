@@ -38,7 +38,7 @@ func runNotes(t *testing.T, hist deriveHistory, extra ...string) outcome {
 	var stdout, stderr bytes.Buffer
 
 	args := append([]string{"notes", "--git-dir", "."}, extra...)
-	code := deriveCmd(args, &stdout, &stderr)
+	code := runVerb(verbDerive, args, &stdout, &stderr)
 
 	return outcome{stdout: stdout.String(), stderr: stderr.String(), code: code}
 }
@@ -59,7 +59,7 @@ func TestNotesPrintsASection(t *testing.T) {
 		"--pull-url", "https://example.test/o/r/pull/",
 		"--compare-url", "https://example.test/o/r/compare/")
 	if got.code != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got.code, got.stderr)
+		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
 	}
 
 	for _, want := range []string{
@@ -80,7 +80,7 @@ func TestNotesPrintsASection(t *testing.T) {
 func TestNotesDateComesFromTheRef(t *testing.T) {
 	got := runNotes(t, releaseHistory())
 	if got.code != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got.code, got.stderr)
+		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
 	}
 
 	// 2026-08-16T09:30+01:00 is 2026-08-16T08:30Z — the same day here.
@@ -104,7 +104,7 @@ func TestNotesDateIsUTC(t *testing.T) {
 
 	got := runNotes(t, hist)
 	if got.code != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got.code, got.stderr)
+		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
 	}
 
 	if !strings.Contains(got.stdout, "- 2026-08-15") {
@@ -150,7 +150,7 @@ func TestNotesRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got := runNotes(t, tc.hist, tc.extra...)
 			if got.code != exitRefused {
-				t.Fatalf("deriveCmd = %d, want %d", got.code, exitRefused)
+				t.Fatalf("derive = %d, want %d", got.code, exitRefused)
 			}
 
 			if !strings.Contains(got.stderr, tc.match) {
@@ -166,7 +166,7 @@ func TestNotesNothingToRelease(t *testing.T) {
 		messages: map[string]string{"a": "chore: tidy"}, commitTime: "2026-08-16T00:00:00Z",
 	})
 	if got.code != exitOK {
-		t.Fatalf("deriveCmd = %d", got.code)
+		t.Fatalf("derive = %d", got.code)
 	}
 
 	if !strings.Contains(got.stdout, "no notes to render") || strings.Contains(got.stdout, "##") {
@@ -186,7 +186,7 @@ func TestNotesSplicesIntoAChangelog(t *testing.T) {
 
 	got := runNotes(t, releaseHistory(), "--changelog", path)
 	if got.code != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got.code, got.stderr)
+		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
 	}
 
 	if !strings.Contains(got.stdout, "wrote the 1.1.0 section") {
@@ -250,7 +250,7 @@ func TestNotesSpliceIntoAnEmptyChangelog(t *testing.T) {
 	}
 
 	if got := runNotes(t, releaseHistory(), "--changelog", path); got.code != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got.code, got.stderr)
+		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
 	}
 
 	if content := readFile(t, path); !strings.HasPrefix(content, "# Changelog\n\nNothing yet.\n\n## 1.1.0 - ") {
@@ -273,7 +273,7 @@ func TestNotesSpliceIsNotFooledBySuperstrings(t *testing.T) {
 
 	got := runNotes(t, releaseHistory(), "--changelog", path)
 	if got.code != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s), want the decoys ignored", got.code, got.stderr)
+		t.Fatalf("derive = %d (stderr: %s), want the decoys ignored", got.code, got.stderr)
 	}
 
 	if !strings.Contains(readFile(t, path), "## 1.1.0 - ") {
@@ -292,7 +292,7 @@ func TestNotesSpliceRefusesTheTagSpelling(t *testing.T) {
 
 	got := runNotes(t, releaseHistory(), "--changelog", path)
 	if got.code != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d", got.code, exitRefused)
+		t.Fatalf("derive = %d, want %d", got.code, exitRefused)
 	}
 
 	if !strings.Contains(got.stderr, "already carries a section for 1.1.0") {
@@ -310,7 +310,7 @@ func TestNotesSpliceIntoAnEmptyFile(t *testing.T) {
 	}
 
 	if got := runNotes(t, releaseHistory(), "--changelog", path); got.code != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got.code, got.stderr)
+		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
 	}
 
 	if content := readFile(t, path); !strings.HasPrefix(content, "## 1.1.0 - ") {
@@ -321,7 +321,7 @@ func TestNotesSpliceIntoAnEmptyFile(t *testing.T) {
 func TestNotesSpliceMissingFile(t *testing.T) {
 	got := runNotes(t, releaseHistory(), "--changelog", filepath.Join(t.TempDir(), "absent.md"))
 	if got.code != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d", got.code, exitRefused)
+		t.Fatalf("derive = %d, want %d", got.code, exitRefused)
 	}
 
 	if !strings.Contains(got.stderr, "reading") {
@@ -388,7 +388,7 @@ func TestNotesRendersADeclaredVersion(t *testing.T) {
 		"--release-as", "2.0.0",
 		"--compare-url", "https://example.test/o/r/compare/")
 	if got.code != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got.code, got.stderr)
+		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
 	}
 
 	if !strings.Contains(got.stdout, "## [2.0.0](https://example.test/o/r/compare/v1.0.0...v2.0.0)") {

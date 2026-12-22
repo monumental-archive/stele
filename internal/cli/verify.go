@@ -239,47 +239,63 @@ type verifyArgs struct {
 	evidence     *assert.EvidencePolicy
 }
 
-// verifyCmd dispatches `stele verify <mode>`.
-func verifyCmd(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		if _, err := fmt.Fprintln(stderr,
-			"stele verify: a mode is required: release, vsa, source-vsa, chain, repro, base or policy"); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+// verifyCommand declares `stele verify <mode>`. Four modes judge
+// published evidence cryptographically and share one argument surface;
+// the other three share none of it.
+func verifyCommand() *command {
+	shared := func(mode, about string) *command {
+		return &command{name: mode, about: about, run: func(args []string, stdout, stderr io.Writer) int {
+			return verifyMode(mode, args, stdout, stderr)
+		}}
 	}
 
-	mode := args[0]
-	switch mode {
-	case modeRepro:
-		// Repro is a pure comparison: no policy, no trust material, no
-		// store — its argument surface shares nothing with the three
-		// cryptographic modes, so it parses its own.
-		return verifyRepro(args[1:], stdout, stderr)
-	case modeBase:
-		// The base gate judges against the ASSERT policy's declared
-		// scopes and upstream entries, and resolves trust material only
-		// for a first-party reference: none of the inputs the three
-		// cryptographic modes below share.
-		return verifyBase(args[1:], stdout, stderr)
-	case modePolicy:
-		// The load-check is offline and answers about the document
-		// itself, so it holds none of the inputs the modes above judge
-		// WITH — and writes nothing on success, which is why it takes
-		// only the stream it refuses on.
-		return loadPolicyDoc(args[1:], stderr)
-	case modeRelease, modeVSA, modeSourceVSA, modeChain:
-	default:
-		if _, err := fmt.Fprintf(stderr,
-			"stele verify: unknown mode %q (release, vsa, source-vsa, chain, repro, base, policy)\n", mode); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	return &command{
+		name: verbVerify, noun: nounMode, about: `verify published evidence, and the documents
+that judge it; modes:`,
+		subs: []*command{
+			shared(modeRelease, `every attestation of one release against the pinned
+signer identity, the four verifying-artifacts
+comparisons, subject coverage, the release decision`),
+			shared(modeVSA, `the published verdict, as the spec's consumer procedure`),
+			shared(modeSourceVSA, `a release tag's source verdict, read from the release
+asset the assert policy names and held against the
+tag's commit and that commit's chain link as they stand`),
+			shared(modeChain, `the source chain: coverage tip→genesis and the ledger`),
+			// Repro is a pure comparison: no policy, no trust material, no
+			// store.
+			{name: modeRepro, run: verifyRepro, about: `the reproducibility rebuild: the release's checksum
+manifest against the rebuild's, over the class and
+targets the rebuild declares it covered, one typed
+finding per artifact that failed to reproduce; with
+--classes, the pre-release form: the first build
+against the rebuild, class by class`},
+			// The base gate judges against the ASSERT policy's declared
+			// scopes and upstream entries, and resolves trust material
+			// only for a first-party reference.
+			{name: modeBase, run: verifyBase, about: `every base a build is about to instantiate, under the
+one declaration in the assert policy that claims it: a
+first-party base's provenance at the ref its tag
+implies, an official image's published provenance held
+to its declared source; a reference nothing claims is
+named, and a build with none to judge exits 0`},
+			// The load-check is offline and answers about the document
+			// itself, so it holds none of the inputs the modes above
+			// judge WITH — and writes nothing on success, which is why
+			// it takes only the stream it refuses on.
+			{name: modePolicy, run: func(args []string, _, stderr io.Writer) int {
+				return loadPolicyDoc(args, stderr)
+			}, about: `one committed policy document against this engine's own
+loader, offline and reaching nothing: exit 0 if it
+loads, else the loader's refusal verbatim. The drift
+guard for a pinned binary — the engine is asked, never
+an epoch re-derived beside it`},
+		},
 	}
+}
 
-	va, code := parseVerifyArgs(mode, args[1:], stderr)
+// verifyMode runs one of the modes verifyArgs serves.
+func verifyMode(mode string, args []string, stdout, stderr io.Writer) int {
+	va, code := parseVerifyArgs(mode, args, stderr)
 	if code != exitOK {
 		return code
 	}

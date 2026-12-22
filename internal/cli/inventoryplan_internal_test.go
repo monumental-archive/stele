@@ -130,8 +130,8 @@ func TestDeriveInventoryPlanWritesTheShellsBytes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tt.args, &stdout, &stderr); got != exitOK {
-				t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+			if got := runVerb(verbDerive, tt.args, &stdout, &stderr); got != exitOK {
+				t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 			}
 
 			want, err := os.ReadFile(tt.golden)
@@ -162,8 +162,8 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		if got := deriveCmd(append(cratesArgs(policy), "--out", out), &stdout, &stderr); got != exitOK {
-			t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+		if got := runVerb(verbDerive, append(cratesArgs(policy), "--out", out), &stdout, &stderr); got != exitOK {
+			t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 		}
 
 		got, err := os.ReadFile(out) //nolint:gosec // the test's own temp file
@@ -186,8 +186,8 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		if got := deriveCmd(append(cratesArgs(policy), "--out", out), &stdout, &stderr); got != exitRefused {
-			t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+		if got := runVerb(verbDerive, append(cratesArgs(policy), "--out", out), &stdout, &stderr); got != exitRefused {
+			t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 		}
 
 		if !strings.Contains(stderr.String(), "derive inventory-plan: open ") {
@@ -198,8 +198,8 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 	t.Run("a failing stdout", func(t *testing.T) {
 		var stderr bytes.Buffer
 
-		if got := deriveCmd(cratesArgs(policy), failWriterI{}, &stderr); got != exitIO {
-			t.Fatalf("deriveCmd = %d, want %d", got, exitIO)
+		if got := runVerb(verbDerive, cratesArgs(policy), failWriterI{}, &stderr); got != exitIO {
+			t.Fatalf("derive = %d, want %d", got, exitIO)
 		}
 	})
 }
@@ -303,8 +303,8 @@ func TestDeriveInventoryPlanRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tt.args, &stdout, &stderr); got != tt.code {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, tt.code, stderr.String())
+			if got := runVerb(verbDerive, tt.args, &stdout, &stderr); got != tt.code {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, tt.code, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tt.want) {
@@ -323,8 +323,8 @@ func TestDeriveInventoryPlanFollowsAPolicyRename(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(cratesArgs(renamed), &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, cratesArgs(renamed), &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if !strings.Contains(stdout.String(), `"doc": "sbom-crates-edtf-crate"`) ||

@@ -152,8 +152,8 @@ func TestDeriveFactsUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tc.args, &stdout, &stderr); got != exitUsage {
-				t.Errorf("deriveCmd(%v) = %d, want %d (stderr: %s)", tc.args, got, exitUsage, stderr.String())
+			if got := runVerb(verbDerive, tc.args, &stdout, &stderr); got != exitUsage {
+				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, exitUsage, stderr.String())
 			}
 		})
 	}
@@ -178,8 +178,8 @@ repository = "https://github.com/acme/widget"
 		"--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", tree, "--description", "a widget",
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	out := stdout.String()
@@ -227,8 +227,8 @@ func TestDeriveFactsContinuous(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", tree,
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if strings.Contains(stdout.String(), "image.version") {
@@ -256,8 +256,8 @@ license = "Apache-2.0"
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", tree,
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if !strings.Contains(stdout.String(), `"Apache-2.0"`) {
@@ -329,8 +329,8 @@ func TestDeriveFactsRefusals(t *testing.T) {
 				"facts", "--archetype", "continuous", "--repo", "acme/widget",
 				"--server-url", forge, "--git-dir", dir,
 			}
-			if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tt.want) {
@@ -358,8 +358,8 @@ func TestDeriveFactsSeparatesDateFromDeclaration(t *testing.T) {
 		"--server-url", forge,
 		"--git-dir", dated, "--tree", declaring,
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if *opened != dated {
@@ -387,8 +387,8 @@ func TestDeriveFactsFallsBackToTheForge(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", t.TempDir(),
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	for _, want := range []string{`"org.opencontainers.image.licenses":"Apache-2.0"`, `"from the forge"`} {
@@ -467,8 +467,8 @@ func TestDeriveFactsLicenceFromReuse(t *testing.T) {
 				"facts", "--archetype", "continuous", "--repo", "acme/widget",
 				"--server-url", forge, "--git-dir", tc.tree(t),
 			}
-			if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-				t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+			if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+				t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 			}
 
 			want := `"org.opencontainers.image.licenses":"` + tc.want + `"`
@@ -496,7 +496,7 @@ func TestDeriveFactsRefusesAnUnreadableReuse(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", dir,
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got == exitOK {
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got == exitOK {
 		t.Fatalf("deriveCmd accepted an unreadable REUSE.toml:\n%s", stdout.String())
 	}
 
@@ -517,8 +517,8 @@ func TestDeriveFactsNoDerivableLicence(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", t.TempDir(),
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d", got, exitRefused)
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d", got, exitRefused)
 	}
 
 	if !strings.Contains(stderr.String(), "no derivable licence") {
@@ -549,8 +549,8 @@ func TestDeriveFactsNoDescriptionNeverAsksTheForge(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", tree, "--no-description",
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if strings.Contains(stdout.String(), "image.description") {

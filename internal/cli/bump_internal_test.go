@@ -53,7 +53,7 @@ func runBump(t *testing.T, dir string, h deriveHistory, extra ...string) bumpRun
 	var outBuf, errBuf bytes.Buffer
 
 	args := append([]string{"bump", "--git-dir", dir}, extra...)
-	code := deriveCmd(args, &outBuf, &errBuf)
+	code := runVerb(verbDerive, args, &outBuf, &errBuf)
 
 	return bumpRun{code: code, stdout: outBuf.String(), stderr: errBuf.String()}
 }

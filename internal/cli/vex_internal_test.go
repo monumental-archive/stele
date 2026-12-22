@@ -150,8 +150,8 @@ func TestDeriveVEXUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tc.args, &stdout, &stderr); got != exitUsage {
-				t.Errorf("deriveCmd(%v) = %d, want %d", tc.args, got, exitUsage)
+			if got := runVerb(verbDerive, tc.args, &stdout, &stderr); got != exitUsage {
+				t.Errorf("derive(%v) = %d, want %d", tc.args, got, exitUsage)
 			}
 		})
 	}
@@ -173,8 +173,8 @@ func TestDeriveVEXIsPerArtifact(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	args := vexArgsFor(dir, "pkg:github/acme/widget@v1#bin="+binary, "pkg:npm/widget@1.0.0="+pkgInv)
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	out := stdout.String()
@@ -239,8 +239,8 @@ func TestDeriveVEXRefusesAnUnreadableDecisionSet(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(vexArgsFor(dir, subject), &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+	if got := runVerb(verbDerive, vexArgsFor(dir, subject), &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "reading decisions from") {
@@ -265,8 +265,8 @@ func TestDeriveVEXRefusesTheZeroInstant(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "release instant is required") {
@@ -286,7 +286,7 @@ func TestDeriveVEXWriteFailure(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(args, &stdout, &stderr); got == exitOK {
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got == exitOK {
 		t.Fatalf("deriveCmd reported success writing into a directory that is not there (stderr: %s)",
 			stderr.String())
 	}
@@ -302,8 +302,8 @@ func TestDeriveVEXRefusesUndecided(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(vexArgsFor(dir, "p="+inv), &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d", got, exitRefused)
+	if got := runVerb(verbDerive, vexArgsFor(dir, "p="+inv), &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d", got, exitRefused)
 	}
 
 	if !strings.Contains(stderr.String(), "CVE-9:x@1") || !strings.Contains(stderr.String(), "triage before releasing") {
@@ -327,8 +327,8 @@ func TestDeriveVEXReportsTheRebuildCadence(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	args := vexArgsFor(dir, "p="+inv)
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	// Nothing decided, so nothing to render — reported in
@@ -431,8 +431,8 @@ func TestDeriveVEXRefusals(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(vexArgsFor(dir, subject), &stdout, &stderr); got != exitRefused {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runVerb(verbDerive, vexArgsFor(dir, subject), &stdout, &stderr); got != exitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tt.want) {
@@ -459,8 +459,8 @@ func TestDeriveVEXRefusesABadInstant(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d", got, exitRefused)
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d", got, exitRefused)
 	}
 
 	if !strings.Contains(stderr.String(), "not RFC 3339") {
@@ -546,8 +546,9 @@ func TestDeriveVEXReadsThePolicy(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(args, &stdout, &stderr); got != tt.code || !strings.Contains(stderr.String(), tt.want) {
-				t.Fatalf("deriveCmd = %d, stderr %q — want %d and %q", got, stderr.String(), tt.code, tt.want)
+			if got := runVerb(verbDerive, args, &stdout, &stderr); got != tt.code ||
+				!strings.Contains(stderr.String(), tt.want) {
+				t.Fatalf("derive = %d, stderr %q — want %d and %q", got, stderr.String(), tt.code, tt.want)
 			}
 		})
 	}
@@ -565,8 +566,8 @@ func TestDeriveVEXNamesThePolicyAuthor(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if !strings.Contains(stdout.String(), `"author":"Example Org"`) {
@@ -586,9 +587,9 @@ func TestDeriveVEXRemovedFlags(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
 			args := append(vexArgsFor(dir, "p="+inv), flag, "x")
-			if got := deriveCmd(args, &stdout, &stderr); got != exitUsage ||
+			if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitUsage ||
 				!strings.Contains(stderr.String(), "flag provided but not defined: "+strings.TrimPrefix(flag, "-")) {
-				t.Fatalf("deriveCmd = %d, stderr %q — want the unknown flag refused", got, stderr.String())
+				t.Fatalf("derive = %d, stderr %q — want the unknown flag refused", got, stderr.String())
 			}
 		})
 	}
@@ -637,8 +638,8 @@ func TestDeriveVEXDiscoversInventories(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(inventoriesArgs(dir, invs), &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, inventoriesArgs(dir, invs), &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	log := stderr.String()
@@ -711,9 +712,9 @@ func TestDeriveVEXDiscoveryRefusals(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(inventoriesArgs(dir, invs), &stdout, &stderr); got != exitRefused ||
+			if got := runVerb(verbDerive, inventoriesArgs(dir, invs), &stdout, &stderr); got != exitRefused ||
 				!strings.Contains(stderr.String(), tt.want) {
-				t.Fatalf("deriveCmd = %d, stderr %q — want %q", got, stderr.String(), tt.want)
+				t.Fatalf("derive = %d, stderr %q — want %q", got, stderr.String(), tt.want)
 			}
 		})
 	}
@@ -741,8 +742,9 @@ func TestDeriveVEXSubjectSourceUsage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tt.args, &stdout, &stderr); got != exitUsage || !strings.Contains(stderr.String(), tt.want) {
-				t.Fatalf("deriveCmd = %d, stderr %q — want %q", got, stderr.String(), tt.want)
+			if got := runVerb(verbDerive, tt.args, &stdout, &stderr); got != exitUsage ||
+				!strings.Contains(stderr.String(), tt.want) {
+				t.Fatalf("derive = %d, stderr %q — want %q", got, stderr.String(), tt.want)
 			}
 		})
 	}
@@ -757,8 +759,9 @@ func TestDeriveVEXRefusesAnUnreadablePolicy(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	args := withPolicy(vexArgsFor(dir, "p="+inv), "/nonexistent/policy.json")
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused || !strings.Contains(stderr.String(), "derive vex:") {
-		t.Fatalf("deriveCmd = %d, stderr %q", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitRefused ||
+		!strings.Contains(stderr.String(), "derive vex:") {
+		t.Fatalf("derive = %d, stderr %q", got, stderr.String())
 	}
 }
 
@@ -806,7 +809,7 @@ func derivedDocument(t *testing.T, blastRadius string, extra ...string) derivati
 
 	var stdout, stderr bytes.Buffer
 
-	code := deriveCmd(append(args, extra...), &stdout, &stderr)
+	code := runVerb(verbDerive, append(args, extra...), &stdout, &stderr)
 
 	return derivation{doc: stdout.String(), stderr: stderr.String(), code: code}
 }
@@ -837,7 +840,7 @@ func TestDeriveVEXDerivesTheID(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d := derivedDocument(t, vexIDBlastRadius, tt.extra...)
 			if d.code != exitOK {
-				t.Fatalf("deriveCmd = %d (stderr: %s)", d.code, d.stderr)
+				t.Fatalf("derive = %d (stderr: %s)", d.code, d.stderr)
 			}
 
 			if !strings.Contains(d.doc, `"@id":"`+tt.want+`"`) {
@@ -905,7 +908,7 @@ func TestDeriveVEXIDRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d := derivedDocument(t, tt.blastRadius, tt.extra...)
 			if d.code != tt.code || !strings.Contains(d.stderr, tt.want) {
-				t.Fatalf("deriveCmd = %d, stderr %q — want %d and %q", d.code, d.stderr, tt.code, tt.want)
+				t.Fatalf("derive = %d, stderr %q — want %d and %q", d.code, d.stderr, tt.code, tt.want)
 			}
 		})
 	}
@@ -967,8 +970,8 @@ func TestDeriveVEXReleaseView(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	log := stderr.String()
@@ -1008,9 +1011,9 @@ func TestDeriveVEXAReleaseDescribedWhole(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK ||
+	if got := runVerb(verbDerive, args, &stdout, &stderr); got != exitOK ||
 		!strings.Contains(stderr.String(), "pkg:github/acme/widget@v1.2.3: ") {
-		t.Fatalf("deriveCmd = %d, stderr %q", got, stderr.String())
+		t.Fatalf("derive = %d, stderr %q", got, stderr.String())
 	}
 }
 
@@ -1077,8 +1080,9 @@ func TestDeriveVEXReleaseViewRefusals(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
 			args := append(inventoriesArgs(dir, invs), tt.extra...)
-			if got := deriveCmd(args, &stdout, &stderr); got != tt.code || !strings.Contains(stderr.String(), tt.want) {
-				t.Fatalf("deriveCmd = %d, stderr %q — want %d and %q", got, stderr.String(), tt.code, tt.want)
+			if got := runVerb(verbDerive, args, &stdout, &stderr); got != tt.code ||
+				!strings.Contains(stderr.String(), tt.want) {
+				t.Fatalf("derive = %d, stderr %q — want %d and %q", got, stderr.String(), tt.code, tt.want)
 			}
 		})
 	}

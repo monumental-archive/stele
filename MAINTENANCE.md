@@ -7,14 +7,14 @@ previous version breaks by taking the new one with no change of its own
 the binary, never a Go import.
 
 That definition is worth nothing without a referent, and this document
-is it. It is held to the binary: `internal/cli/surface_test.go` asks
-the dispatch itself which commands it accepts — every verb enumerates
-its modes when one is missing, beside the switch that accepts them —
-and fails the build if any is missing from the tables below, if any
-table row names a command the binary does not dispatch, or if either
-disagrees with `stele help`. The document drifted for two releases
-before that test existed (stele#146), promising a `verify level` mode
-retired at #125 while omitting the entire `assert` verb.
+is it. It is held to the binary: the commands are declared once, as a
+tree the dispatch, the refusals and `stele help` are all read from, and
+`internal/cli/surface_internal_test.go` walks that tree and fails the
+build if any command is missing from the tables below, or if any table
+row names a command the binary does not dispatch. The document drifted
+for two releases before that test existed (stele#146), promising a
+`verify level` mode retired at #125 while omitting the entire `assert`
+verb.
 
 ## The command surface
 

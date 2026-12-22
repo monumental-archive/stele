@@ -111,36 +111,48 @@ type levelArgs struct {
 	git *gitfetch.Session
 }
 
-// levelCmd dispatches `stele level <track>`.
-func levelCmd(args []string, stdout, stderr io.Writer) int {
-	// A leading flag is the BOARD form: every track at once, published
-	// as files under --out-dir. A track argument is the single cell.
-	if len(args) > 0 && strings.HasPrefix(args[0], "-") {
-		return levelBoard(args, stdout, stderr)
+// levelCommand declares `stele level <track>`. A leading flag is the
+// BOARD form: every track at once, published as files under --out-dir.
+// A track argument is the single cell.
+func levelCommand() *command {
+	cell := func(track, about string) *command {
+		return &command{name: track, about: about, run: func(args []string, stdout, stderr io.Writer) int {
+			return levelTrack(track, args, stdout, stderr)
+		}}
 	}
 
-	if len(args) == 0 {
-		if _, err := fmt.Fprintln(stderr,
-			"stele level: a track is required: build, source or dependency\n"+
-				"stele level: or --org with --out-dir <dir> to publish every track as its own document"); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	return &command{
+		name: verbLevel, noun: "track", about: `what the evidence supports, per track, from
+SLSA's own requirements; exit 0 pass, 1 fail,
+4 could-not-judge. Takes --repo or --org: no
+clone, no trusted root, and the only policy
+it reads decides who is ASKED, never what the
+answer is. An --org population is the forge's
+own listing, narrowed by whatever the org
+declared, folded to its weakest member. With
+--out-dir and no track it publishes every
+cell instead of folding, and never over a
+level already proven:`,
+		flags: levelBoard,
+		also:  "or --org with --out-dir <dir> to publish every track as its own document",
+		subs: []*command{
+			cell(trackBuild, `provenance, its authenticity, and the platform's own
+certificate claims about the runner and the workflow
+that held the signing capability`),
+			cell(trackSource, `the source chain measured with no expected identity:
+the summary attestation, continuity, history, the
+controls each link records, and two-party review`),
+			cell(trackDependency, `the DRAFT dependency track (not part of SLSA v1.2,
+and marked draft in every output): an inventory per
+shipped artifact, findings triaged, and where the
+build fetched its dependencies from`),
+		},
 	}
+}
 
-	track := args[0]
-	switch track {
-	case trackBuild, trackSource, trackDependency:
-	default:
-		if _, err := fmt.Fprintf(stderr, "stele level: unknown track %q (build, source, dependency)\n", track); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
-	}
-
-	la, code := parseLevelArgs(track, args[1:], stderr)
+// levelTrack measures one track.
+func levelTrack(track string, args []string, stdout, stderr io.Writer) int {
+	la, code := parseLevelArgs(track, args, stderr)
 	if code != exitOK {
 		return code
 	}
