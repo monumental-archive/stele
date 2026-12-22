@@ -79,7 +79,7 @@ func paths(dir string, c board.Cell) docs {
 func read(t *testing.T, path string) string {
 	t.Helper()
 
-	b, err := os.ReadFile(path) //nolint:gosec // a path this test just wrote
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("reading %s: %v", path, err)
 	}
@@ -314,7 +314,7 @@ func TestBoardCannotBeBuilt(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		//nolint:errcheck,gosec // a DIRECTORY mode, restored so TempDir can clean up
+		//nolint:errcheck // a DIRECTORY mode, restored so TempDir can clean up
 		t.Cleanup(func() { _ = os.Chmod(repo, 0o750) })
 
 		if _, err := b.Prune(nil, nil); err == nil || !strings.Contains(err.Error(), c.Repo) {
@@ -374,12 +374,11 @@ func TestPublishRefusesAnUnwritableCell(t *testing.T) {
 
 	repo := filepath.Join(dir, c.Repo)
 
-	//nolint:gosec // G302: a DIRECTORY mode; read and traverse without write is the point
 	if err := os.Chmod(repo, 0o500); err != nil {
 		t.Fatal(err)
 	}
 
-	//nolint:errcheck,gosec // a DIRECTORY mode, restored so TempDir can clean up
+	//nolint:errcheck // a DIRECTORY mode, restored so TempDir can clean up
 	t.Cleanup(func() { _ = os.Chmod(repo, 0o750) })
 
 	_, err := b.Publish(c, measured(t, c.Track))
@@ -451,12 +450,11 @@ func TestTidyRefusesADirectoryItCannotRemove(t *testing.T) {
 	// Readable and traversable, but not writable: the cell's documents
 	// still delete (their own directory allows it), and the now-empty
 	// repository directory cannot, because that removal writes here.
-	//nolint:gosec // G302: a DIRECTORY mode; read and traverse without write is the point
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
 
-	//nolint:errcheck,gosec // a DIRECTORY mode, restored so TempDir can clean up
+	//nolint:errcheck // a DIRECTORY mode, restored so TempDir can clean up
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o750) })
 
 	if _, err := b.Prune(nil, nil); err == nil || !strings.Contains(err.Error(), c.Repo) {

@@ -665,7 +665,7 @@ func notOwedIsUnchanged(t *testing.T) {
 	w := newSourceWorld(t)
 	w.build(t)
 
-	want, err := os.ReadFile(goldenPredicate) //nolint:gosec // G304: a fixed path under testdata
+	want, err := os.ReadFile(goldenPredicate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1228,7 +1228,7 @@ func TestLoadFullDepthSourceHistory(t *testing.T) {
 func mustRead(t *testing.T, path string) string {
 	t.Helper()
 
-	b, err := os.ReadFile(path) //nolint:gosec // a path this test wrote
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}

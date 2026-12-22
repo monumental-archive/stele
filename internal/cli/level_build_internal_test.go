@@ -146,8 +146,6 @@ func buildDetectors() []string {
 
 // TestBuildOverAStream holds the stream gather to each Done-when row
 // and each guard branch, with the exact account each one owes.
-//
-//nolint:maintidx // one table, one row per guard: splitting it would hide the set
 func TestBuildOverAStream(t *testing.T) {
 	inv, invVerified := signedBy("inventory", spdxStatement)
 

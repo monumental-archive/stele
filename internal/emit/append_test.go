@@ -739,7 +739,7 @@ func TestLinkFilesRefusals(t *testing.T) {
 		}
 
 		t.Cleanup(func() {
-			_ = os.Chmod(dir, 0o700) //nolint:gosec,errcheck // G302: restoring a test directory; best-effort
+			_ = os.Chmod(dir, 0o700) //nolint:errcheck // restoring a test directory; best-effort
 		})
 	}
 

@@ -17,7 +17,7 @@ import (
 
 // tokenUnderTest is a made-up credential: the value these tests prove
 // never reaches an argument list, a file, or a message.
-const tokenUnderTest = "ghs_THE-TOKEN-UNDER-TEST" //nolint:gosec // G101: a made-up value, the one under test
+const tokenUnderTest = "ghs_THE-TOKEN-UNDER-TEST"
 
 // encodedToken is the token under test as the header carries it.
 func encodedToken() string {
@@ -76,7 +76,6 @@ func standInGit(t *testing.T) func() []invocation {
 		"env > '" + record + "/'\"$n\".env\n" +
 		"exec '" + realGit + "' \"$@\"\n"
 
-	//nolint:gosec // G306: an executable by design, in the test's own directory
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -89,12 +88,12 @@ func standInGit(t *testing.T) func() []invocation {
 		var out []invocation
 
 		for n := 0; ; n++ {
-			args, aerr := os.ReadFile(filepath.Join(record, strconv.Itoa(n)+".args")) //nolint:gosec // the test's own record
+			args, aerr := os.ReadFile(filepath.Join(record, strconv.Itoa(n)+".args"))
 			if aerr != nil {
 				return out
 			}
 
-			env, eerr := os.ReadFile(filepath.Join(record, strconv.Itoa(n)+".env")) //nolint:gosec // the test's own record
+			env, eerr := os.ReadFile(filepath.Join(record, strconv.Itoa(n)+".env"))
 			if eerr != nil {
 				t.Fatal(eerr)
 			}

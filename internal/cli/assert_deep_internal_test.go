@@ -295,7 +295,7 @@ func primaryLimitResponse(w http.ResponseWriter, _ *http.Request) {
 	h.Set("X-Ratelimit-Reset", "1377013266")
 	h.Set("X-Ratelimit-Resource", "core")
 	w.WriteHeader(http.StatusForbidden)
-	//nolint:errcheck,gosec // test server write
+	//nolint:errcheck // test server write
 	w.Write([]byte(`{"message":"API rate limit exceeded for xxx.xxx.xxx.xxx. (But here's the good news:` +
 		` Authenticated requests get a higher rate limit. Check out the documentation for more details.)",` +
 		`"documentation_url":"https://docs.github.com/rest/overview/rate-limits-for-the-rest-api"}`))

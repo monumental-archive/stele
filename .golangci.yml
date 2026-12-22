@@ -179,6 +179,13 @@ linters:
       - path: _test\.go
         linters:
           - gochecknoglobals
+      # gosec models input an attacker controls reaching a path, a
+      # subprocess or a mode. A test's inputs are the test's own, and
+      # gosec's own command leaves test files out unless -tests is
+      # given. Production code stays under every gosec rule.
+      - path: _test\.go
+        linters:
+          - gosec
       # internal/gh DEFINES the listing seam and internal/population is
       # the one component allowed to use it; the rule above exists to
       # keep every OTHER package out, so excluding its two homes is the

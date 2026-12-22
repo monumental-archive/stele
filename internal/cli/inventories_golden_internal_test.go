@@ -67,7 +67,7 @@ func (r capturedResolver) Metadata(_ context.Context, _ string, sel cargo.Select
 
 	file := r.index[i].File
 
-	raw, err := os.ReadFile(filepath.Join(r.dir, "cargo", file)) //nolint:gosec // the set's own fixture
+	raw, err := os.ReadFile(filepath.Join(r.dir, "cargo", file))
 	if err != nil {
 		return nil, fmt.Errorf("captured metadata %s: %w", file, err)
 	}
@@ -155,12 +155,12 @@ func goldenSet(t *testing.T, dir string) {
 		name := strings.TrimSuffix(filepath.Base(path), ".golden")
 		names = append(names, name)
 
-		want, rerr := os.ReadFile(path) //nolint:gosec // the set's own fixture
+		want, rerr := os.ReadFile(path)
 		if rerr != nil {
 			t.Fatal(rerr)
 		}
 
-		got, rerr := os.ReadFile(filepath.Join(out, name)) //nolint:gosec // the test's own temp file
+		got, rerr := os.ReadFile(filepath.Join(out, name))
 		if rerr != nil {
 			t.Errorf("%s shipped but was not derived (derived: %v)", name, derived)
 
@@ -182,7 +182,7 @@ func goldenSet(t *testing.T, dir string) {
 func readJSON[T any](t *testing.T, path string) *T {
 	t.Helper()
 
-	raw, err := os.ReadFile(path) //nolint:gosec // the set's own fixture
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,7 +14,7 @@ import (
 func fuzzSeed(f *testing.F, path string) {
 	f.Helper()
 
-	b, err := os.ReadFile(path) //nolint:gosec // fixed testdata paths, fuzz seeds
+	b, err := os.ReadFile(path)
 	if err != nil {
 		f.Fatal(err)
 	}

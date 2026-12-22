@@ -35,8 +35,6 @@ type read struct {
 }
 
 // everyRead is the whole Forge surface, once each.
-//
-//nolint:funlen // one row per read is the point: a short list is an incomplete walk
 func everyRead() []read {
 	return []read{
 		{name: "ListRepos", decodes: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
@@ -341,7 +339,7 @@ func truncatingServer(t *testing.T) *gh.Client {
 		}
 		defer conn.Close() //nolint:errcheck // the test server's socket
 
-		//nolint:errcheck,gosec // test server write
+		//nolint:errcheck // test server write
 		conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n[{\"name\":"))
 	}))
 	t.Cleanup(srv.Close)

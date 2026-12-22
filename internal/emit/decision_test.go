@@ -49,7 +49,7 @@ func at(t *testing.T, instant string) func() time.Time {
 func golden(t *testing.T, name string) []byte {
 	t.Helper()
 
-	b, err := os.ReadFile(filepath.Join("testdata", "decision", name)) //nolint:gosec // G304: a fixed fixture path
+	b, err := os.ReadFile(filepath.Join("testdata", "decision", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestDecideRefusals(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				t.Cleanup(func() { _ = os.Chmod(locked, 0o700) }) //nolint:gosec,errcheck // G302: test cleanup
+				t.Cleanup(func() { _ = os.Chmod(locked, 0o700) }) //nolint:errcheck // test cleanup
 			},
 			want: "listing the covered set",
 		},

@@ -107,7 +107,7 @@ func TestReleasePlanWritesNothingWithoutPrepare(t *testing.T) {
 	for name, want := range map[string]string{
 		"Cargo.toml": "version = \"0.9.0\"", "CHANGELOG.md": "# Changelog\n",
 	} {
-		got, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // a path this test just wrote
+		got, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -129,12 +129,12 @@ func TestReleasePlanPreparesTheTreeItNames(t *testing.T) {
 		t.Fatalf("release-plan = %d, stderr: %s", got.code, got.stderr)
 	}
 
-	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	changelog, err := os.ReadFile(filepath.Join(dir, "CHANGELOG.md")) //nolint:gosec // a path this test just wrote
+	changelog, err := os.ReadFile(filepath.Join(dir, "CHANGELOG.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestReleasePlanRefusals(t *testing.T) {
 				t.Error("a refused plan carries instructions")
 			}
 
-			cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+			cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -292,7 +292,7 @@ func TestReleasePlanQuietRange(t *testing.T) {
 		t.Errorf("refusals = %+v, want none", got.plan.Refusals)
 	}
 
-	changelog, err := os.ReadFile(filepath.Join(dir, "CHANGELOG.md")) //nolint:gosec // a path this test just wrote
+	changelog, err := os.ReadFile(filepath.Join(dir, "CHANGELOG.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestReleasePlanOut(t *testing.T) {
 		t.Fatalf("release-plan = %d, stderr: %s", got.code, got.stderr)
 	}
 
-	body, err := os.ReadFile(out) //nolint:gosec // a path this test named
+	body, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatalf("the plan was not written: %v", err)
 	}

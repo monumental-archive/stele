@@ -390,7 +390,7 @@ func gitWorld(t *testing.T) string {
 	git := func(args ...string) {
 		t.Helper()
 
-		cmd := exec.CommandContext(t.Context(), "git", //nolint:gosec // fixed executable, test-owned args
+		cmd := exec.CommandContext(t.Context(), "git",
 			append([]string{"-C", dir}, args...)...)
 		// gitrepo.Env, never os.Environ: a hook exporting GIT_DIR
 		// overrides -C outright, and a fixture that inherited one

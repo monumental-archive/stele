@@ -63,7 +63,7 @@ func liveRefusal(t *testing.T, respond func(http.ResponseWriter)) error {
 func secondaryLimitResponse(w http.ResponseWriter) {
 	w.Header().Set("X-Ratelimit-Remaining", "4799")
 	w.WriteHeader(http.StatusForbidden)
-	//nolint:errcheck,gosec // test server write
+	//nolint:errcheck // test server write
 	w.Write([]byte(`{"message":"You have exceeded a secondary rate limit. Please wait a few minutes` +
 		` before you try again.","documentation_url":"https://docs.github.com/rest/overview/` +
 		`rate-limits-for-the-rest-api#about-secondary-rate-limits"}`))

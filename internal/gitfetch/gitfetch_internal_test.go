@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	//nolint:gosec // G504 is httpoxy, fixed in Go 1.6.3; the toolchain is pinned far past it, and this serves a test's own git
 	"net/http/cgi"
 	"net/http/httptest"
 	"os"
@@ -180,7 +179,7 @@ func equal(a, b any) bool {
 func objects(t *testing.T, dir string) map[string][]string {
 	t.Helper()
 
-	cmd := exec.CommandContext(t.Context(), "git", "-C", dir, //nolint:gosec // fixed executable, test-owned args
+	cmd := exec.CommandContext(t.Context(), "git", "-C", dir,
 		"cat-file", "--batch-all-objects", "--batch-check=%(objecttype) %(objectname)")
 	cmd.Env = gitrepo.Env()
 
@@ -260,7 +259,6 @@ func TestFetchedRepositoryIsNotShallow(t *testing.T) {
 	w := newWorld(t)
 	f := fetch(t, &Fetcher{}, w.src.URL(), "", everything)
 
-	//nolint:gosec // test-owned
 	cmd := exec.CommandContext(t.Context(), "git", "-C", f.dir, "rev-parse", "--is-shallow-repository")
 	cmd.Env = gitrepo.Env()
 
@@ -680,7 +678,7 @@ func serveGit(t *testing.T, w *world) *gitServer {
 	root := t.TempDir()
 	w.src.Git("clone", "-q", "--bare", w.src.Dir, filepath.Join(root, "repo.git"))
 
-	cmd := exec.CommandContext(t.Context(), "git", "-C", filepath.Join(root, "repo.git"), //nolint:gosec // test-owned
+	cmd := exec.CommandContext(t.Context(), "git", "-C", filepath.Join(root, "repo.git"),
 		"fetch", "-q", w.src.Dir, "+refs/notes/*:refs/notes/*", "+refs/tags/*:refs/tags/*")
 	cmd.Env = gitrepo.Env()
 
@@ -689,7 +687,6 @@ func serveGit(t *testing.T, w *world) *gitServer {
 	}
 
 	for _, kv := range [][2]string{{"uploadpack.allowFilter", "true"}, {"http.receivepack", "false"}} {
-		//nolint:gosec // fixed executable, test-owned args
 		c := exec.CommandContext(t.Context(), "git", "-C", filepath.Join(root, "repo.git"), "config", kv[0], kv[1])
 		c.Env = gitrepo.Env()
 
@@ -733,7 +730,7 @@ func (s *gitServer) remote() string { return s.URL + "/repo.git" }
 // and never the argument list nor any file in the fetched repository
 // (both read, stele#384 item 4).
 func TestTheCredentialTravelsAsAHeaderAndNowhereElse(t *testing.T) {
-	const token = "ghs_THE-TOKEN-UNDER-TEST" //nolint:gosec // G101: a made-up value, the one this test proves never leaks
+	const token = "ghs_THE-TOKEN-UNDER-TEST"
 
 	w := newWorld(t)
 	srv := serveGit(t, &w)
@@ -755,7 +752,7 @@ func TestTheCredentialTravelsAsAHeaderAndNowhereElse(t *testing.T) {
 		t.Fatalf("Authorization headers = %q, want the basic credential", seen)
 	}
 
-	logged, err := os.ReadFile(argv) //nolint:gosec // test-owned path
+	logged, err := os.ReadFile(argv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -777,7 +774,7 @@ func TestTheCredentialTravelsAsAHeaderAndNowhereElse(t *testing.T) {
 			return err
 		}
 
-		content, rerr := os.ReadFile(path) //nolint:gosec // the fetched repository's own files
+		content, rerr := os.ReadFile(path)
 		if rerr != nil {
 			return fmt.Errorf("reading %s: %w", path, rerr)
 		}

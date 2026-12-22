@@ -185,7 +185,7 @@ func TestEmitEnrichment(t *testing.T) {
 		t.Fatalf("--out exit %d: %s", code, stderr.String())
 	}
 
-	written, rerr := os.ReadFile(out) //nolint:gosec // the test's own file
+	written, rerr := os.ReadFile(out)
 	if rerr != nil || !strings.Contains(string(written), `"toolbelt-lock"`) {
 		t.Fatalf("--out wrote %q, %v", written, rerr)
 	}

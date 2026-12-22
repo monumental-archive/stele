@@ -173,8 +173,6 @@ func streamEnv(t *testing.T, forge gh.Forge, reader scriptedOCI, proven map[stri
 
 // TestContinuousSurfaceAbsences walks every way a stream's evidence
 // can fail to arrive, and holds each to the account it owes.
-//
-//nolint:maintidx // one table, one row per guard: splitting it would hide the set
 func TestContinuousSurfaceAbsences(t *testing.T) {
 	invBundle, invVerified := signedBy("inventory", spdxStatement)
 	vexBundle, vexVerified := signedBy("decision", vexStatement)
@@ -684,7 +682,6 @@ func TestStrangerDeclaresItsOwnSurface(t *testing.T) {
 		t.Fatalf("the stranger's board exited %d:\n%s\n%s", code, stdout.String(), stderr.String())
 	}
 
-	//nolint:gosec // the path is this test's own temporary directory
 	doc, err := os.ReadFile(filepath.Join(outDir, "loom", "dependency.report.json"))
 	if err != nil {
 		t.Fatalf("reading the published cell: %v", err)

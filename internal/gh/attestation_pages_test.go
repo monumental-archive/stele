@@ -59,7 +59,7 @@ func pagedStore(t *testing.T, pages []string, status map[int]int) (*gh.Client, *
 			w.Header().Add("Link", "<"+next+`>; rel="next", <https://docs.github.com/api-versions>; rel="deprecation"`)
 		}
 
-		w.Write([]byte(pages[page-1])) //nolint:errcheck,gosec // test server write
+		w.Write([]byte(pages[page-1])) //nolint:errcheck // test server write
 	}))
 	t.Cleanup(srv.Close)
 
@@ -139,7 +139,7 @@ func TestAttestationPagesRefusals(t *testing.T) {
 
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Link", `<https://elsewhere.example/attestations?after=1>; rel="next"`)
-					w.Write([]byte(pageOf("a"))) //nolint:errcheck,gosec // test server write
+					w.Write([]byte(pageOf("a"))) //nolint:errcheck // test server write
 				}))
 				t.Cleanup(srv.Close)
 
@@ -178,7 +178,7 @@ func TestAttestationPagesRefusals(t *testing.T) {
 
 				srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Link", "<"+srv.URL+r.URL.Path+`?per_page=100&after=again>; rel="next"`)
-					w.Write([]byte(pageOf("a"))) //nolint:errcheck,gosec // test server write
+					w.Write([]byte(pageOf("a"))) //nolint:errcheck // test server write
 				}))
 				t.Cleanup(srv.Close)
 

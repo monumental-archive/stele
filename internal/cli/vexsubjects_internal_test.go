@@ -96,7 +96,7 @@ func TestDeriveVEXSubjectsEndToEnd(t *testing.T) {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
-	written, err := os.ReadFile(out) //nolint:gosec // a path this test named
+	written, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatalf("the document was not written: %v", err)
 	}

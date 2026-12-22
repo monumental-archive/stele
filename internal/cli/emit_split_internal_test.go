@@ -106,7 +106,6 @@ func splitEnv(t *testing.T) []string {
 func splitGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 
-	//nolint:gosec // test-owned args
 	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = splitEnv(t)
 
@@ -510,7 +509,7 @@ func tamperLink(t *testing.T, dir string) {
 	names := linkNames(t, dir)
 	path := filepath.Join(dir, names[0])
 
-	raw, err := os.ReadFile(path) //nolint:gosec // G304: a test-owned path
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,7 +529,6 @@ func tamperLink(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 
-	//nolint:gosec // G703: a path under the test's own temp directory
 	if err := os.WriteFile(path, append(out, '\n'), ownerRW); err != nil {
 		t.Fatal(err)
 	}

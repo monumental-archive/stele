@@ -243,7 +243,7 @@ func TestDeriveClaimsWritesOut(t *testing.T) {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
-	body, err := os.ReadFile(out) //nolint:gosec // the path is this test's own temp dir
+	body, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
 	}

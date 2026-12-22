@@ -69,7 +69,6 @@ func fixtureCrateDir(t *testing.T) string {
 	}
 
 	dir := t.TempDir()
-	//nolint:gosec // G703: the path is the test's own temp dir; the fixture's bytes are content, not a path
 	if err := os.WriteFile(filepath.Join(dir, "Cargo.toml"), manifest, ownerRW); err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +167,7 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 			t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 		}
 
-		got, err := os.ReadFile(out) //nolint:gosec // the test's own temp file
+		got, err := os.ReadFile(out)
 		if err != nil {
 			t.Fatal(err)
 		}

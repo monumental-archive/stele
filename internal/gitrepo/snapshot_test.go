@@ -282,7 +282,6 @@ func TestSnapshotRefusesALineItCannotRead(t *testing.T) {
 	bin := t.TempDir()
 	script := "#!/bin/sh\ncase \"$*\" in *rev-list*) echo 'not a commit'; exit 0;; esac\nexec '" + git + "' \"$@\"\n"
 
-	//nolint:gosec // G306: the stand-in must be executable
 	if werr := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); werr != nil {
 		t.Fatal(werr)
 	}

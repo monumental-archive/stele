@@ -262,7 +262,7 @@ func lockDir(t *testing.T, dir string) {
 	}
 
 	t.Cleanup(func() {
-		if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory's mode
+		if err := os.Chmod(dir, 0o700); err != nil {
 			t.Error(err)
 		}
 	})
@@ -669,12 +669,12 @@ func TestEmitManifestBundleRefusals(t *testing.T) {
 
 				bundleDirs(t, r.bundles, map[string]string{goBundle: "a\n"})
 
-				if err := os.Chmod(r.assets, 0o500); err != nil { //nolint:gosec // G302: a directory's mode
+				if err := os.Chmod(r.assets, 0o500); err != nil {
 					t.Fatal(err)
 				}
 
 				t.Cleanup(func() {
-					if err := os.Chmod(r.assets, 0o700); err != nil { //nolint:gosec // G302: a directory's mode
+					if err := os.Chmod(r.assets, 0o700); err != nil {
 						t.Error(err)
 					}
 				})

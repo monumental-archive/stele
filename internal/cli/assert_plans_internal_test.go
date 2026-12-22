@@ -193,7 +193,7 @@ func TestAssertPlansOutSet(t *testing.T) {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitOK, stderr.String())
 	}
 
-	written, err := os.ReadFile(setPath) //nolint:gosec // a path this test named in its own temp dir
+	written, err := os.ReadFile(setPath)
 	if err != nil {
 		t.Fatalf("the judged set was not written: %v", err)
 	}
