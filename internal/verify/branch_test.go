@@ -139,14 +139,15 @@ func TestLinkMustAttestItsBranch(t *testing.T) {
 	}
 }
 
-// leafPolicy is the two-branch policy with one enumerated legacy leaf.
-func leafPolicy(t *testing.T, repository, on, rev string) *policy.Policy {
+// leafPolicy is the two-branch policy with one legacy leaf enumerated
+// under one branch's entry.
+func leafPolicy(t *testing.T, repository, ref, rev string) *policy.Policy {
 	t.Helper()
 
 	reason := "a known fork"
 	p := twoBranchPolicy(t)
-	p.Source.LegacyLeaves = []policy.LegacyLeaf{
-		{Repository: &repository, Branch: &on, Revision: &rev, Reason: &reason},
+	branch(t, p, ref).LegacyLeaves = []policy.LegacyLeaf{
+		{Repository: &repository, Revision: &rev, Reason: &reason},
 	}
 
 	return p
@@ -163,11 +164,12 @@ func orphaned(t *testing.T) *chain.History {
 
 // TestOrphanedLinkIsStillAFork: a link on the walked branch's ledger
 // that the pointer walk does not reach is a fork, and passes only when
-// the policy enumerates it for this repository and this branch.
+// the branch's own entry enumerates it for this repository.
 func TestOrphanedLinkIsStillAFork(t *testing.T) {
 	t.Parallel()
 
-	const refused = "verify: link at " + leafRev + " is off the ledger and not enumerated in source.legacyLeaves"
+	const refused = "verify: link at " + leafRev + " is off the ledger and not enumerated in" +
+		" source.protectedBranches[].legacyLeaves"
 
 	for _, tt := range []struct {
 		name   string
@@ -176,18 +178,18 @@ func TestOrphanedLinkIsStillAFork(t *testing.T) {
 	}{
 		{name: "not enumerated", policy: twoBranchPolicy, want: refused},
 		{
-			name:   "enumerated for another branch",
-			policy: func(t *testing.T) *policy.Policy { t.Helper(); return leafPolicy(t, "acme/widget", "stable", leafRev) },
+			name:   "enumerated under another branch's entry",
+			policy: func(t *testing.T) *policy.Policy { t.Helper(); return leafPolicy(t, "acme/widget", stableRef, leafRev) },
 			want:   refused,
 		},
 		{
 			name:   "enumerated for another repository",
-			policy: func(t *testing.T) *policy.Policy { t.Helper(); return leafPolicy(t, "acme/gadget", "main", leafRev) },
+			policy: func(t *testing.T) *policy.Policy { t.Helper(); return leafPolicy(t, "acme/gadget", mainRef, leafRev) },
 			want:   refused,
 		},
 		{
 			name:   "enumerated",
-			policy: func(t *testing.T) *policy.Policy { t.Helper(); return leafPolicy(t, "acme/widget", "main", leafRev) },
+			policy: func(t *testing.T) *policy.Policy { t.Helper(); return leafPolicy(t, "acme/widget", mainRef, leafRev) },
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -211,7 +213,7 @@ func TestOrphanedLinkIsStillAFork(t *testing.T) {
 }
 
 // TestStaleLegacyLeaf: an enumerated leaf that excuses nothing refuses
-// the walk of the branch it names.
+// the walk of its branch.
 func TestStaleLegacyLeaf(t *testing.T) {
 	t.Parallel()
 
@@ -243,7 +245,7 @@ func TestStaleLegacyLeaf(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := runBranch(t, leafPolicy(t, "acme/widget", "main", tt.rev), mainRef, tt.history(t))
+			_, err := runBranch(t, leafPolicy(t, "acme/widget", mainRef, tt.rev), mainRef, tt.history(t))
 			if err == nil || err.Error() != tt.want {
 				t.Fatalf("Chain = %v, want %q", err, tt.want)
 			}

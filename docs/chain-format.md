@@ -284,7 +284,7 @@ defects separately:
   step's `noteSha256` against the target's stored note bytes, and
   requires every link in the branch's notes ref to be reachable — an
   unreachable one is a silent fork, refused unless the policy
-  enumerates it for that branch (`source.legacyLeaves`).
+  enumerates it in that branch's `legacyLeaves`.
 
 Both halves of every link must verify under one pinned identity:
 `source.identity`, or `source.legacyIdentity` for the links before

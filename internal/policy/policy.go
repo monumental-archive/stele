@@ -155,7 +155,6 @@ type Source struct {
 	ProtectedBranches       []ProtectedBranch       `json:"protectedBranches"`
 	HealedContinuity        *bool                   `json:"healedContinuity"`
 	UnderclaimLevel         *string                 `json:"underclaimLevel"`
-	LegacyLeaves            []LegacyLeaf            `json:"legacyLeaves"`
 	// Claims is the frozen control table: what makes each property
 	// live. An obligation like every other section — absent means the
 	// org does not derive claims with this tool. Declared, it is
@@ -228,6 +227,9 @@ type ProtectedBranch struct {
 	// policy said nothing, which is not the same as the judge deciding
 	// nobody could.
 	Levels []LevelClaim `json:"levels"`
+	// LegacyLeaves are the OPTIONAL links of this branch's ledger that
+	// its pointers do not reach and that are accepted all the same.
+	LegacyLeaves []LegacyLeaf `json:"legacyLeaves,omitempty"`
 }
 
 // Ref is the branch's fully qualified ref.
@@ -253,13 +255,11 @@ type RequiredProperty struct {
 	Evaluator *string `json:"evaluator,omitempty"`
 }
 
-// LegacyLeaf is one member of one branch's ledger accepted as known
-// history. Branch is a protected branch's name. The revision is the
-// full 40-hex identifier — an exception to a cryptographic walk is
-// itself named cryptographically.
+// LegacyLeaf is one member of its branch's ledger accepted as known
+// history. The revision is the full 40-hex identifier — an exception to
+// a cryptographic walk is itself named cryptographically.
 type LegacyLeaf struct {
 	Repository *string `json:"repository"`
-	Branch     *string `json:"branch"`
 	Revision   *string `json:"revision"`
 	Reason     *string `json:"reason"`
 }
@@ -625,7 +625,7 @@ func (p *Policy) validateSource() error {
 		return err
 	}
 
-	return validateLegacyLeaves(s)
+	return nil
 }
 
 // validateLedgers holds the branches to one entry and one ledger each.
@@ -633,52 +633,19 @@ func (p *Policy) validateSource() error {
 // branches in one notes ref cannot both hold a link on a commit they
 // share.
 func validateLedgers(branches []ProtectedBranch) error {
-	named, ledgers := map[string]int{}, map[string]int{}
+	named, ledgers := map[string]bool{}, map[string]bool{}
 
 	for i, b := range branches {
-		if first, dup := named[*b.Name]; dup {
-			return fmt.Errorf("source.protectedBranches[%d].name is %q, which source.protectedBranches[%d] already"+
-				" declares — one branch, one entry", i, *b.Name, first)
+		if named[*b.Name] {
+			return fmt.Errorf("source.protectedBranches[%d] names %q twice — one branch, one entry", i, *b.Name)
 		}
 
-		if first, dup := ledgers[*b.NotesRef]; dup {
-			return fmt.Errorf("source.protectedBranches[%d].notesRef is %q, which source.protectedBranches[%d] already"+
-				" declares — each branch keeps its ledger in its own notes ref", i, *b.NotesRef, first)
+		if ledgers[*b.NotesRef] {
+			return fmt.Errorf("source.protectedBranches[%d] names notesRef %q twice — each branch keeps its ledger in"+
+				" its own notes ref", i, *b.NotesRef)
 		}
 
-		named[*b.Name], ledgers[*b.NotesRef] = i, i
-	}
-
-	return nil
-}
-
-// validateLegacyLeaves holds each enumerated leaf to a full coordinate:
-// the repository, the protected branch whose ledger holds it, and the
-// revision. A leaf on a branch nothing protects would be walked by
-// nothing, so it could never be found stale.
-func validateLegacyLeaves(s *Source) error {
-	for i, l := range s.LegacyLeaves {
-		if l.Repository == nil || !repoRE.MatchString(*l.Repository) {
-			return fmt.Errorf("source.legacyLeaves[%d].repository must be owner/repo", i)
-		}
-
-		if l.Branch == nil || *l.Branch == "" {
-			return fmt.Errorf("source.legacyLeaves[%d].branch is absent or empty — a leaf is a member of one"+
-				" branch's ledger", i)
-		}
-
-		if !slices.ContainsFunc(s.ProtectedBranches, func(b ProtectedBranch) bool { return *b.Name == *l.Branch }) {
-			return fmt.Errorf("source.legacyLeaves[%d].branch %q is not the name of a protected branch — no walk"+
-				" would read it", i, *l.Branch)
-		}
-
-		if l.Revision == nil || !revisionRE.MatchString(*l.Revision) {
-			return fmt.Errorf("source.legacyLeaves[%d].revision must be the full 40-hex identifier", i)
-		}
-
-		if l.Reason == nil || *l.Reason == "" {
-			return fmt.Errorf("source.legacyLeaves[%d].reason is absent or empty — a silent exception is silence", i)
-		}
+		named[*b.Name], ledgers[*b.NotesRef] = true, true
 	}
 
 	return nil
@@ -776,9 +743,33 @@ func (p *Policy) validateBranch(i int, b ProtectedBranch) error {
 		)
 	}
 
-	return validateLevelClaims(
-		fmt.Sprintf("source.protectedBranches[%d]", i), b.Levels, p.Source.PropertyPrefix,
-	)
+	field := fmt.Sprintf("source.protectedBranches[%d]", i)
+
+	if err := validateLegacyLeaves(field, b.LegacyLeaves); err != nil {
+		return err
+	}
+
+	return validateLevelClaims(field, b.Levels, p.Source.PropertyPrefix)
+}
+
+// validateLegacyLeaves holds each leaf of one branch to a repository, a
+// whole revision and a reason.
+func validateLegacyLeaves(field string, leaves []LegacyLeaf) error {
+	for i, l := range leaves {
+		if l.Repository == nil || !repoRE.MatchString(*l.Repository) {
+			return fmt.Errorf("%s.legacyLeaves[%d].repository must be owner/repo", field, i)
+		}
+
+		if l.Revision == nil || !revisionRE.MatchString(*l.Revision) {
+			return fmt.Errorf("%s.legacyLeaves[%d].revision must be the full 40-hex identifier", field, i)
+		}
+
+		if l.Reason == nil || *l.Reason == "" {
+			return fmt.Errorf("%s.legacyLeaves[%d].reason is absent or empty — a silent exception is silence", field, i)
+		}
+	}
+
+	return nil
 }
 
 // validateLevelClaims validates one track's per-level claims. prefix

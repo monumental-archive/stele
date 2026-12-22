@@ -140,7 +140,9 @@ a second source of truth about your own claims. What `source`'s are
 doing, briefly: `identity` is who may sign links (a role, templated);
 `protectedBranches[].notesRef` is the git notes ref that branch's links
 are kept in, one per branch (a second branch is a second entry with a
-ref of its own, and founds its own chain there);
+ref of its own, and founds its own chain there); an optional
+`protectedBranches[].legacyLeaves` lists that branch's links the ledger
+does not reach, for a history that already forked;
 `protectedBranches[].levels` is **your** claim about what your controls
 establish — the judge deliberately does not fix requirements to rungs in
 code; `underclaimLevel` is the level the emitter writes while a claim is

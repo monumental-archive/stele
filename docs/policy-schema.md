@@ -130,14 +130,14 @@ message rather than against the doc.
               { "name": "ORG_SOURCE_RELEASE_TAG_MINTED", "since": "2026-08-09T16:29:06+01:00" }
             ]
           }
+        ],
+        "legacyLeaves": [
+          { "repository": "monumental-archive/.github", "revision": "e1ad2dde9fd24fc521b4b37453dac052e655212b", "reason": "pre-v2 healed fork, #349 finding 3" }
         ]
       }
     ],
     "healedContinuity": true,
-    "underclaimLevel": "SLSA_SOURCE_LEVEL_2",
-    "legacyLeaves": [
-      { "repository": "monumental-archive/.github", "branch": "main", "revision": "e1ad2dde9fd24fc521b4b37453dac052e655212b", "reason": "pre-v2 healed fork, #349 finding 3" }
-    ]
+    "underclaimLevel": "SLSA_SOURCE_LEVEL_2"
   }
 }
 ```
@@ -240,7 +240,7 @@ tautology rather than a field taken on faith.
 
 `legacyVerdicts` handles an adopter's frozen history — verdicts
 signed under an earlier identity before the current one existed —
-the same way `source.legacyLeaves` handles a chain fork: as a
+the same way a branch's `legacyLeaves` handles a chain fork: as a
 named, enumerated exception list, one entry per grandfathered
 release (repository, tag, the root it verifies under), frozen at
 cutover. The set is closed forever, so it earns no live machinery:
@@ -895,20 +895,20 @@ that continuity argument; `false` caps healed links at
 already have `repaired` in the predicate; this knob is the
 verifier's own stance.
 
-### `source.legacyLeaves`
+### `source.protectedBranches[].legacyLeaves` (optional)
 
-Named, bounded exceptions: members of one branch's ledger, unreachable
+Named, bounded exceptions: links in this branch's ledger, unreachable
 from its tail, that are accepted as known history rather than refused.
-Each entry names repository, branch, revision and reason. `branch` is
-the `name` of a protected branch, and a leaf on any other is refused at
-load, because no walk would read it. The revision is the full 40-hex
-identifier, abbreviations refused: an exception to a cryptographic walk
-is itself named cryptographically.
+Each entry names repository, revision and reason. The revision is the
+full 40-hex identifier, abbreviations refused: an exception to a
+cryptographic walk is itself named cryptographically. A leaf is stated
+inside the entry of the branch whose ledger holds it, and says nothing
+about any other branch.
 
-An entry may not outlive what it excuses. The walk of the repository
-and branch it names refuses it as **stale** when that ledger carries no
-link on the revision, or when the ledger walk reached the link after
-all: left in place, it would excuse whatever came to sit there next.
+An entry may not outlive what it excuses. The branch's walk of that
+repository refuses it as **stale** when the ledger carries no link on
+the revision, or when the ledger walk reached the link after all: left
+in place, it would excuse whatever came to sit there next.
 
 ## The evidence section
 

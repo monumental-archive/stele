@@ -52,16 +52,16 @@ const valid = `{
         "targetLevel": "SLSA_SOURCE_LEVEL_3",
         "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
           {"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}
-        ]}]
+        ]}],
+        "legacyLeaves": [
+          {"repository": "acme/canon",
+           "revision": "e1ad2dde9fd24fc521b4b37453dac052e655212b",
+           "reason": "pre-v2 healed fork"}
+        ]
       }
     ],
     "healedContinuity": true,
-    "underclaimLevel": "SLSA_SOURCE_LEVEL_2",
-    "legacyLeaves": [
-      {"repository": "acme/canon", "branch": "main",
-       "revision": "e1ad2dde9fd24fc521b4b37453dac052e655212b",
-       "reason": "pre-v2 healed fork"}
-    ]
+    "underclaimLevel": "SLSA_SOURCE_LEVEL_2"
   }
 }`
 
@@ -400,7 +400,12 @@ func TestLoadRefusals(t *testing.T) {
         "targetLevel": "SLSA_SOURCE_LEVEL_3",
         "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
           {"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}
-        ]}]
+        ]}],
+        "legacyLeaves": [
+          {"repository": "acme/canon",
+           "revision": "e1ad2dde9fd24fc521b4b37453dac052e655212b",
+           "reason": "pre-v2 healed fork"}
+        ]
       }
     ]`, `"protectedBranches": []`, "source.protectedBranches is absent or empty"},
 		{"branch name empty", `"name": "main"`, `"name": ""`, "protectedBranches[0].name"},
@@ -425,14 +430,13 @@ func TestLoadRefusals(t *testing.T) {
 		{
 			"two branches in one notes ref", `"protectedBranches": [`,
 			`"protectedBranches": [` + branchEntry("stable", "refs/notes/commits") + `,`,
-			`source.protectedBranches[1].notesRef is "refs/notes/commits", which source.protectedBranches[0]` +
-				` already declares — each branch keeps its ledger in its own notes ref`,
+			`source.protectedBranches[1] names notesRef "refs/notes/commits" twice — each branch keeps its ledger in` +
+				` its own notes ref`,
 		},
 		{
 			"one branch declared twice", `"protectedBranches": [`,
 			`"protectedBranches": [` + branchEntry("main", "refs/notes/chain/main") + `,`,
-			`source.protectedBranches[1].name is "main", which source.protectedBranches[0] already declares` +
-				` — one branch, one entry`,
+			`source.protectedBranches[1] names "main" twice — one branch, one entry`,
 		},
 		{
 			// A branch declaring a target with no level claims under it
@@ -512,19 +516,15 @@ func TestLoadRefusals(t *testing.T) {
 			"leaf repo malformed",
 			`{"repository": "acme/canon",`,
 			`{"repository": "canon",`,
-			"legacyLeaves[0].repository",
+			"source.protectedBranches[0].legacyLeaves[0].repository must be owner/repo",
 		},
 		{
-			"leaf with no branch",
-			`"branch": "main",`,
-			``,
-			"source.legacyLeaves[0].branch is absent or empty — a leaf is a member of one branch's ledger",
-		},
-		{
-			"leaf on a branch nothing protects",
-			`"branch": "main",`,
-			`"branch": "stable",`,
-			`source.legacyLeaves[0].branch "stable" is not the name of a protected branch — no walk would read it`,
+			// Where a leaf named no branch: it is a member of one branch's
+			// ledger, so it is stated inside that branch's entry.
+			"legacy leaves for the whole section",
+			`"healedContinuity": true,`,
+			`"healedContinuity": true, "legacyLeaves": [],`,
+			`unknown field "legacyLeaves"`,
 		},
 		{
 			"leaf revision abbreviated",

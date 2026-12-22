@@ -603,7 +603,8 @@ func (w *walker) leaves(noted []string, members map[string]*chain.Note, visited 
 		}
 
 		if !slices.Contains(enumerated, rev) {
-			return fmt.Errorf("verify: link at %s is off the ledger and not enumerated in source.legacyLeaves", rev)
+			return fmt.Errorf("verify: link at %s is off the ledger and not enumerated in"+
+				" source.protectedBranches[].legacyLeaves", rev)
 		}
 
 		log("verify: link at %s is off the ledger — enumerated legacy leaf", rev[:12])
@@ -621,13 +622,13 @@ func (w *walker) leaves(noted []string, members map[string]*chain.Note, visited 
 	return nil
 }
 
-// enumeratedLeaves is the revisions source.legacyLeaves names in the
-// walked ledger: this repository's, on this branch.
+// enumeratedLeaves is the revisions the walked branch's legacyLeaves
+// names for this repository.
 func (w *walker) enumeratedLeaves() []string {
 	var revs []string
 
-	for _, leaf := range w.p.Source.LegacyLeaves {
-		if *leaf.Repository == w.repo.Slug() && *leaf.Branch == *w.branch.Name {
+	for _, leaf := range w.branch.LegacyLeaves {
+		if *leaf.Repository == w.repo.Slug() {
 			revs = append(revs, *leaf.Revision)
 		}
 	}

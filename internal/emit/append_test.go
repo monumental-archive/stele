@@ -268,9 +268,11 @@ func TestAppendOverScaffolding(t *testing.T) {
 func leafPolicy(t *testing.T, rev string) *policy.Policy {
 	t.Helper()
 
-	leaf := `{"repository": "acme/widget", "branch": "main", "revision": "` + rev + `", "reason": "a known fork"}`
+	const name = `"name": "main",`
 
-	d, err := policyfile.Load([]byte(strings.Replace(policyJSON, `"legacyLeaves": []`, `"legacyLeaves": [`+leaf+`]`, 1)))
+	leaf := `{"repository": "acme/widget", "revision": "` + rev + `", "reason": "a known fork"}`
+
+	d, err := policyfile.Load([]byte(strings.Replace(policyJSON, name, name+` "legacyLeaves": [`+leaf+`],`, 1)))
 	if err != nil {
 		t.Fatal(err)
 	}

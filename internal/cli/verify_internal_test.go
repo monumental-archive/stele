@@ -60,8 +60,7 @@ const testPolicy = `{
       }
     ],
     "healedContinuity": true,
-    "underclaimLevel": "SLSA_SOURCE_LEVEL_2",
-    "legacyLeaves": []
+    "underclaimLevel": "SLSA_SOURCE_LEVEL_2"
   }
 }`
 
