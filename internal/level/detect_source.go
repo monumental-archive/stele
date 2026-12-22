@@ -27,6 +27,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 //nolint:gochecknoinits // the registry is populated once, at load, by the detectors themselves
@@ -130,13 +132,13 @@ func (summaryAttestation) Detect(ev *Evidence) Outcome {
 		return Contradicted("no source verification summary attestation exists for this branch's revisions")
 	}
 
-	rev, _, ok := tipOf(ev)
+	tip, ok := tipOf(ev)
 	if !ok {
 		return Unevaluated("the walk retained no tip, so no summary attestation was read")
 	}
 
 	return Established("a source verification summary attestation covers revision %.12s and verified"+
-		" against the trust root", rev)
+		" against the trust root", tip.Revision())
 }
 
 type accessControl struct{}
@@ -156,10 +158,12 @@ func (accessControl) Detect(ev *Evidence) Outcome {
 	// measured against a real chain recording eight controls under an
 	// organization's own names, it refused a repository that plainly
 	// restricts sensitive operations.
-	rev, controls, ok := tipOf(ev)
+	tip, ok := tipOf(ev)
 	if !ok {
 		return Unevaluated("the source chain could not be walked, so no recorded control could be read")
 	}
+
+	rev, controls := tip.Revision(), tip.Properties()
 
 	if len(controls) == 0 {
 		return Contradicted("the SCS records no control at revision %.12s, so no restriction on sensitive"+
@@ -200,10 +204,12 @@ type orgContinuity struct{}
 func (orgContinuity) For() string { return "SLSA_SOURCE_ORG_CONTINUITY" }
 
 func (orgContinuity) Detect(ev *Evidence) Outcome {
-	rev, controls, ok := tipOf(ev)
+	tip, ok := tipOf(ev)
 	if !ok {
 		return Unevaluated("the walk retained no tip, so no claimed control has a continuity start")
 	}
+
+	rev, controls := tip.Revision(), tip.Properties()
 
 	if len(controls) == 0 {
 		return Contradicted("the tip link claims no control, so there is no continuous enforcement to evidence")
@@ -328,10 +334,12 @@ type protectedRefs struct{}
 func (protectedRefs) For() string { return "SLSA_SOURCE_SCS_PROTECTED_REFS" }
 
 func (protectedRefs) Detect(ev *Evidence) Outcome {
-	rev, controls, ok := tipOf(ev)
+	tip, ok := tipOf(ev)
 	if !ok {
 		return Unevaluated("the source chain could not be walked")
 	}
+
+	rev, controls := tip.Revision(), tip.Properties()
 
 	if len(controls) == 0 {
 		return Contradicted("the link for %.12s records no enforced technical control, so the SCS attests"+
@@ -392,21 +400,13 @@ func (twoPartyReview) Detect(ev *Evidence) Outcome {
 		len(ev.Revisions))
 }
 
-// tipOf resolves the walk's tip revision and the controls recorded
-// there, if the walk reached one.
-//
-//nolint:gocritic // unnamedResult: revision, controls, ok — named in the doc
-func tipOf(ev *Evidence) (string, []string, bool) {
+// tipOf resolves the walk's verified tip, if the walk reached one.
+func tipOf(ev *Evidence) (*verify.TipFacts, bool) {
 	if ev.Measured == nil {
-		return "", nil, false
+		return nil, false
 	}
 
-	tip, ok := ev.Measured.Tip()
-	if !ok {
-		return "", nil, false
-	}
-
-	return tip.Revision(), tip.Properties(), true
+	return ev.Measured.Tip()
 }
 
 // recordedControl establishes one control from what was recorded at
@@ -423,10 +423,12 @@ func tipOf(ev *Evidence) (string, []string, bool) {
 // Disagreement is UNDETERMINED, not refutation: rules legitimately
 // change between a revision landing and this run looking.
 func recordedControl(ev *Evidence, name, human string, corroborates func(*LiveRules) bool) Outcome {
-	rev, controls, ok := tipOf(ev)
+	tip, ok := tipOf(ev)
 	if !ok {
 		return Unevaluated("the source chain could not be walked, so no recorded control could be read")
 	}
+
+	rev, controls := tip.Revision(), tip.Properties()
 
 	recorded := ""
 

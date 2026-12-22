@@ -93,8 +93,24 @@ type Base struct {
 	Skipped []string
 }
 
-// Versions reads a tag list as one namespace: every version it carries,
-// and every tag that claimed it and could not be read.
+// Namespace is a tag list read as one namespace: every version it
+// carries, and every tag that claimed it and could not be read.
+type Namespace struct {
+	// Skipped names the tags that claimed the namespace and could not
+	// be read.
+	Skipped []string
+
+	members []member
+}
+
+// member is one tag the namespace carries, kept beside the version it
+// was read from so a caller that needs the tag never recomposes it.
+type member struct {
+	tag     string
+	version *semver.Version
+}
+
+// ReadNamespace reads a tag list as the namespace prefix names.
 //
 // Tags outside the namespace are not skipped and not reported — they
 // belong to another component and were never candidates. Only a tag that
@@ -108,39 +124,11 @@ type Base struct {
 // begins.
 //
 // Both readers of a namespace go through here: LatestTag folds this to
-// a base, and Decision.Declare compares a declared version against it.
-// Which tags are a namespace's members is one question, so it has one
-// answer.
-//
-//nolint:gocritic // unnamedResult: the namespace's versions, then the tags it could not read
-func Versions(prefix string, tags []string) ([]*semver.Version, []string) {
-	members, skipped := members(prefix, tags)
-
-	var versions []*semver.Version
-
-	for _, m := range members {
-		versions = append(versions, m.version)
-	}
-
-	return versions, skipped
-}
-
-// member is one tag the namespace carries, kept beside the version it
-// was read from so a caller that needs the tag never recomposes it.
-type member struct {
-	tag     string
-	version *semver.Version
-}
-
-// members is the one reading of a namespace. Versions folds away the
-// tags; LatestTag keeps the one it selected.
-//
-//nolint:gocritic // unnamedResult: the namespace's members, then the tags it could not read
-func members(prefix string, tags []string) ([]member, []string) {
-	var (
-		out     []member
-		skipped []string
-	)
+// a base, and Decision.Declare compares a declared version against its
+// Versions. Which tags are a namespace's members is one question, so it
+// has one answer.
+func ReadNamespace(prefix string, tags []string) Namespace {
+	var ns Namespace
 
 	for _, tag := range tags {
 		rest, found := strings.CutPrefix(tag, prefix)
@@ -150,15 +138,27 @@ func members(prefix string, tags []string) ([]member, []string) {
 
 		version, err := ParseTag(prefix, tag)
 		if err != nil {
-			skipped = append(skipped, tag)
+			ns.Skipped = append(ns.Skipped, tag)
 
 			continue
 		}
 
-		out = append(out, member{tag: tag, version: version})
+		ns.members = append(ns.members, member{tag: tag, version: version})
 	}
 
-	return out, skipped
+	return ns
+}
+
+// Versions is every version the namespace carries, in the order its
+// tags were read.
+func (n Namespace) Versions() []*semver.Version {
+	var versions []*semver.Version
+
+	for _, m := range n.members {
+		versions = append(versions, m.version)
+	}
+
+	return versions
 }
 
 // LatestTag selects the base from a tag list: the highest version the
@@ -170,11 +170,11 @@ func members(prefix string, tags []string) ([]member, []string) {
 // different facts, and the caller states which base an unreleased
 // project starts from.
 func LatestTag(prefix string, tags []string) Base {
-	members, skipped := members(prefix, tags)
+	ns := ReadNamespace(prefix, tags)
 
-	base := Base{Skipped: skipped}
+	base := Base{Skipped: ns.Skipped}
 
-	for _, m := range members {
+	for _, m := range ns.members {
 		if base.Version == nil || m.version.GreaterThan(base.Version) {
 			base.Version, base.Tag = m.version, m.tag
 		}

@@ -165,7 +165,7 @@ func (pl *Planner) one(plan *Plan, f DecisionFile) {
 		return
 	}
 
-	want, predicate, ok := openVEX(f.Raw)
+	decision, ok := openVEX(f.Raw)
 	if !ok {
 		refuse(f.Path+" is not an OpenVEX document", false)
 
@@ -196,7 +196,7 @@ func (pl *Planner) one(plan *Plan, f DecisionFile) {
 	}
 
 	if pl.UnsignedOnly {
-		held, herr := pl.held(doc, want)
+		held, herr := pl.held(doc, decision.value)
 		if herr != nil {
 			refuse(f.Path+": the attestation store could not be read — refusing to read that as unsigned: "+
 				herr.Error(), true)
@@ -216,7 +216,7 @@ func (pl *Planner) one(plan *Plan, f DecisionFile) {
 		Decision:  f.Path,
 		Slug:      slug(f.Path),
 		Subjects:  manifest(doc.Subjects),
-		Predicate: string(predicate),
+		Predicate: string(decision.compact),
 		Releases:  doc.Releases,
 	})
 
@@ -229,28 +229,32 @@ func (pl *Planner) one(plan *Plan, f DecisionFile) {
 	pl.logf("derive: vex-subjects: signing %s over %d subject(s)", f.Path, len(doc.Subjects))
 }
 
-// openVEX reports whether a document is OpenVEX — an object carrying
-// both an @context and statements — and returns it as a value for the
-// store comparison and compacted for the signer.
-//
-//nolint:gocritic // unnamedResult: the value, its compact bytes, and whether it is OpenVEX at all
-func openVEX(raw []byte) (any, []byte, bool) {
+// vexDocument is one OpenVEX document in the two forms a plan reads:
+// decoded for the store comparison, and compacted for the signer.
+type vexDocument struct {
+	value   any
+	compact []byte
+}
+
+// openVEX reads raw as an OpenVEX document. ok=false means it is not
+// one: OpenVEX is an object carrying both an @context and statements.
+func openVEX(raw []byte) (vexDocument, bool) {
 	v, err := jsonx.Value(raw)
 	if err != nil {
-		return nil, nil, false
+		return vexDocument{}, false
 	}
 
 	obj, isObj := v.(map[string]any)
 	if !isObj || !truthy(obj["@context"]) || !truthy(obj["statements"]) {
-		return nil, nil, false
+		return vexDocument{}, false
 	}
 
 	compact, err := jsonx.Compact(raw)
 	if err != nil {
-		return nil, nil, false
+		return vexDocument{}, false
 	}
 
-	return v, compact, true
+	return vexDocument{value: v, compact: compact}, true
 }
 
 // truthy is the document check's notion of present: anything but

@@ -166,13 +166,13 @@ func planInputs(
 		return nil, err
 	}
 
-	taken, skipped := derive.Versions(da.prefix, all)
-	in.Taken = taken
+	namespace := derive.ReadNamespace(da.prefix, all)
+	in.Taken = namespace.Versions()
 
 	// Named, never merely dropped: a name checked against a set
 	// something was quietly left out of is a weaker check than the
 	// reader is being shown.
-	for _, tag := range skipped {
+	for _, tag := range namespace.Skipped {
 		out.logf("skipped %q: in the %q namespace but not a version", tag, da.prefix)
 	}
 

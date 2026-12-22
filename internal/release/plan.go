@@ -205,7 +205,7 @@ func Assemble(in *Inputs) (*Plan, error) {
 		return &Plan{Schema: Schema, Release: false, Refusals: refusals}, nil
 	}
 
-	additions, deletions, err := in.contents()
+	commit, err := in.commit(version)
 	if err != nil {
 		return nil, err
 	}
@@ -218,13 +218,9 @@ func Assemble(in *Inputs) (*Plan, error) {
 	return &Plan{
 		Schema: Schema, Release: true,
 		Version: version, Base: base, Tag: tag,
-		Bump:  &Bump{Applied: in.AppliedBump, Requested: in.RequestedBump, Declared: in.Declared},
-		Notes: in.Notes,
-		Commit: &Commit{
-			Subject:   strings.ReplaceAll(in.Subject, VersionToken, version),
-			Additions: additions,
-			Deletions: deletions,
-		},
+		Bump:   &Bump{Applied: in.AppliedBump, Requested: in.RequestedBump, Declared: in.Declared},
+		Notes:  in.Notes,
+		Commit: commit,
 		Branch: &Branch{Name: in.Branch, Staging: in.Staging},
 	}, nil
 }
@@ -275,13 +271,11 @@ func (in *Inputs) refusals(version, tag string) []Refusal {
 	return out
 }
 
-// contents splits the release commit's files into what the tree has
-// and what it no longer does. A named path that is gone is the old half
-// of a rename — a deletion the commit must carry, or the rename never
-// lands.
-//
-//nolint:gocritic // unnamedResult: the additions, then the deletions
-func (in *Inputs) contents() ([]string, []string, error) {
+// commit is the release commit for version, its files split into what
+// the tree has and what it no longer does. A named path that is gone is
+// the old half of a rename — a deletion the commit must carry, or the
+// rename never lands.
+func (in *Inputs) commit(version string) (*Commit, error) {
 	named := make([]string, 0, len(in.MirrorFiles)+len(in.Also)+1)
 	named = append(named, in.MirrorFiles...)
 	named = append(named, in.Also...)
@@ -290,11 +284,8 @@ func (in *Inputs) contents() ([]string, []string, error) {
 		named = append(named, in.Changelog)
 	}
 
-	var (
-		additions []string
-		deletions []string
-		seen      = map[string]bool{}
-	)
+	commit := &Commit{Subject: strings.ReplaceAll(in.Subject, VersionToken, version)}
+	seen := map[string]bool{}
 
 	for _, path := range named {
 		if path == "" || seen[path] {
@@ -308,7 +299,7 @@ func (in *Inputs) contents() ([]string, []string, error) {
 		// something no commit can carry — and joining it to the root
 		// would produce a plausible path pointing somewhere else.
 		if filepath.IsAbs(path) || strings.HasPrefix(filepath.Clean(path), "..") {
-			return nil, nil, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"release: %q is not a path inside the tree — a release commit carries tree-relative files", path,
 			)
 		}
@@ -317,18 +308,18 @@ func (in *Inputs) contents() ([]string, []string, error) {
 
 		switch {
 		case err == nil && info.IsDir():
-			return nil, nil, fmt.Errorf("release: %s is a directory, not a release commit's content", path)
+			return nil, fmt.Errorf("release: %s is a directory, not a release commit's content", path)
 		case err == nil:
-			additions = append(additions, path)
+			commit.Additions = append(commit.Additions, path)
 		case os.IsNotExist(err):
-			deletions = append(deletions, path)
+			commit.Deletions = append(commit.Deletions, path)
 		default:
-			return nil, nil, fmt.Errorf("release: reading %s: %w", path, err)
+			return nil, fmt.Errorf("release: reading %s: %w", path, err)
 		}
 	}
 
-	sort.Strings(additions)
-	sort.Strings(deletions)
+	sort.Strings(commit.Additions)
+	sort.Strings(commit.Deletions)
 
-	return additions, deletions, nil
+	return commit, nil
 }

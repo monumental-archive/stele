@@ -303,17 +303,17 @@ func decodeLink(note []byte) (*chain.Note, bool) {
 // types, the source resource — and returns the classification, the
 // ledger interpretation and the facts the level computation reads.
 func (w *walker) verifyLink(rev string, link *chain.Note) (*TipFacts, Signing, bool, error) {
-	stmtBytes, digest, err := decodeHalf(rev, "provenance", link.Provenance)
+	half, err := decodeHalf(rev, "provenance", link.Provenance)
 	if err != nil {
 		return nil, Signing{}, false, err
 	}
 
-	signing, err := w.sign.Classify(rev, link.Provenance.Bundle, digest)
+	signing, err := w.sign.Classify(rev, link.Provenance.Bundle, half.digest)
 	if err != nil {
 		return nil, Signing{}, false, fmt.Errorf("verify: link at %s: provenance refused: %w", rev, err)
 	}
 
-	provStmt, err := parseHalf(rev, "provenance", stmtBytes)
+	provStmt, err := parseHalf(rev, "provenance", half.statement)
 	if err != nil {
 		return nil, Signing{}, false, err
 	}
@@ -395,29 +395,34 @@ func (w *walker) halfRef(rev, name string, env *chain.Envelope) Ref {
 // signed encoding: a statement re-labelled as another document kind
 // fails here, not in a consumer's assumption.
 func (w *walker) verifyHalf(rev, name string, env *chain.Envelope, id trust.Identity) (*intoto.Statement, error) {
-	stmtBytes, digest, err := decodeHalf(rev, name, env)
+	half, err := decodeHalf(rev, name, env)
 	if err != nil {
 		return nil, err
 	}
 
-	if _, verr := w.bv.Blob(env.Bundle, id, digest); verr != nil {
+	if _, verr := w.bv.Blob(env.Bundle, id, half.digest); verr != nil {
 		return nil, fmt.Errorf("verify: link at %s: %s refused: %w", rev, name, verr)
 	}
 
-	return parseHalf(rev, name, stmtBytes)
+	return parseHalf(rev, name, half.statement)
 }
 
-// decodeHalf reads one half's exact statement bytes and the digest
-// its signature covers: the DSSE pre-authentication encoding.
-//
-//nolint:gocritic // unnamedResult: the pair is documented above — the statement bytes and the covered digest
-func decodeHalf(rev, name string, env *chain.Envelope) ([]byte, string, error) {
+// decodedHalf is one half's exact statement bytes and the digest its
+// signature covers: that of their DSSE pre-authentication encoding.
+type decodedHalf struct {
+	statement []byte
+	digest    string
+}
+
+// decodeHalf reads one half out of its envelope, before its signature
+// is verified.
+func decodeHalf(rev, name string, env *chain.Envelope) (decodedHalf, error) {
 	stmtBytes, err := dsse.DecodeBase64(*env.Statement)
 	if err != nil {
-		return nil, "", fmt.Errorf("verify: link at %s: %s statement: %w", rev, name, err)
+		return decodedHalf{}, fmt.Errorf("verify: link at %s: %s statement: %w", rev, name, err)
 	}
 
-	return stmtBytes, sha256Hex(dsse.PAE(*env.PayloadType, stmtBytes)), nil
+	return decodedHalf{statement: stmtBytes, digest: sha256Hex(dsse.PAE(*env.PayloadType, stmtBytes))}, nil
 }
 
 // parseHalf decodes and validates a half's statement — called only

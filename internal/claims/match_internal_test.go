@@ -38,12 +38,12 @@ func matchJSON(t *testing.T, matcher, candidate string) (string, bool, string) {
 		t.Fatalf("candidate: %v", err)
 	}
 
-	w, matched, reason := m.match(c, "")
-	if !matched {
-		return "", false, reason
+	result := m.match(c, "")
+	if !result.matched {
+		return "", false, result.why
 	}
 
-	raw, err := jsonx.Marshal(w)
+	raw, err := jsonx.Marshal(result.witness)
 	if err != nil {
 		t.Fatalf("marshal witness: %v", err)
 	}
