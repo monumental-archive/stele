@@ -6,7 +6,6 @@ package cli
 import (
 	"bytes"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -328,7 +327,8 @@ func TestPolicyFlagLoad(t *testing.T) {
 
 	missing := filepath.Join(t.TempDir(), "policy.json")
 	malformed := writePolicy(t, `{"issuer": "https://token.example.com"}`)
-	good := writePolicy(t, "{"+minimalMembers+"}")
+	smallest := "{" + minimalMembers + "}"
+	good := writePolicy(t, smallest)
 
 	for _, tt := range []struct{ name, path, want string }{
 		{"a missing file", missing, "reading the policy (--policy): open " + missing + ": no such file or directory"},
@@ -358,7 +358,7 @@ func TestPolicyFlagLoad(t *testing.T) {
 		t.Fatalf("read = %v", err)
 	}
 
-	if want, rerr := os.ReadFile(good); rerr != nil || !bytes.Equal(raw, want) { //nolint:gosec // a test-owned path
-		t.Errorf("read = %q, want the file's bytes (%v)", raw, rerr)
+	if string(raw) != smallest {
+		t.Errorf("read = %q, want the document as written: %q", raw, smallest)
 	}
 }
