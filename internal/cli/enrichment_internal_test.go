@@ -18,7 +18,6 @@ import (
 	"github.com/monumental-archive/stele/internal/enrichment"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
-	"github.com/monumental-archive/stele/internal/policy"
 )
 
 const (
@@ -26,11 +25,11 @@ const (
 	enrMachinery = "2222222222222222222222222222222222222222"
 )
 
-// enrPolicy is a verify policy owing the canon's enrichment names.
+// enrPolicy is a policy owing the canon's enrichment names.
 func enrPolicy(build bool) string {
 	doc := fmt.Sprintf(`{"schema": %d, "issuer": "https://token.example.com",
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
-	    "verdict": {"verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml"}}`, policy.Schema)
+	    "verdict": {"verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml"}}`, jsonx.Epoch)
 
 	if build {
 		doc += `, "build": {
@@ -58,9 +57,9 @@ func newEnrWorld(t *testing.T) *enrWorld {
 	files := filepath.Join("snap", "acme", "widget", "files", enrSource)
 
 	writeTree(t, dir, map[string]string{
-		"canon/slsa/verify-policy.json": enrPolicy(true),
-		"canon/slsa/no-build.json":      enrPolicy(false),
-		"canon/mise/mise.lock":          "lock",
+		"canon/slsa/policy.json":   enrPolicy(true),
+		"canon/slsa/no-build.json": enrPolicy(false),
+		"canon/mise/mise.lock":     "lock",
 		"canon/docker/pgrx-base-images.toml": "[build]\n\"14\" = \"postgres:14@sha256:aa\"\n" +
 			"[smoke]\n\"14\" = \"postgres:14-t@sha256:bb\"\n",
 		"outside.json":                         enrPolicy(true),
@@ -73,7 +72,7 @@ func newEnrWorld(t *testing.T) *enrWorld {
 
 	return &enrWorld{
 		tree:   filepath.Join(dir, "canon"),
-		policy: filepath.Join(dir, "canon", "slsa", "verify-policy.json"),
+		policy: filepath.Join(dir, "canon", "slsa", "policy.json"),
 		snap:   filepath.Join(dir, "snap"),
 	}
 }
@@ -145,7 +144,7 @@ func TestEmitEnrichment(t *testing.T) {
 		},
 		"policy.uri": {
 			*pred.Policy.URI,
-			"https://github.com/acme/canon/blob/" + enrMachinery + "/slsa/verify-policy.json",
+			"https://github.com/acme/canon/blob/" + enrMachinery + "/slsa/policy.json",
 		},
 		"policy.sha256":    {pred.Policy.Digest["sha256"], sha256Of(policyBytes)},
 		"policy.gitCommit": {pred.Policy.Digest["gitCommit"], enrMachinery},

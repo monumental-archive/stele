@@ -169,7 +169,7 @@ func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, reads *re
 		// deep verdict half cannot run, and saying so is the honest
 		// output — a skip that logs is a bounded walk, a skip that
 		// does not is a green lie.
-		w.log("assert: evidence: %s — the verify policy declares no trust.verdict; deep verdict check skipped", subject)
+		w.log("assert: evidence: %s — the policy declares no trust.verdict; deep verdict check skipped", subject)
 
 		return nil
 	}
@@ -605,8 +605,8 @@ type AssetReader interface {
 }
 
 // PinRoots is what resolving a release's signing pins needs: the tag
-// resolver, the roots the verify policy's trust identities name, and
-// the release workflow the assert policy declares (stele#448). Built
+// resolver, the roots the policy's trust identities name, and
+// the release workflow the policy declares (stele#448). Built
 // by NewPinRoots, so the walk and the verb derive the roots from the
 // identities one way (stele#447).
 type PinRoots struct {
@@ -619,13 +619,13 @@ type PinRoots struct {
 	// identity is templated to the repository under verification, so
 	// pins derive from each release's own tag, no machinery hop.
 	SelfSigned bool
-	// Publish is the assert policy's evidence.publish: where a release
+	// Publish is the policy's evidence.publish: where a release
 	// is published from. Every caller sets it from the policy it
 	// holds; nil is the policy declaring none.
 	Publish *PublishPolicy
 }
 
-// NewPinRoots derives the pin-resolution roots from the verify policy's
+// NewPinRoots derives the pin-resolution roots from the policy's
 // trust identities. verifierWorkflow is empty when the policy declares
 // no verdict obligation; the machinery repository is then unknown, and
 // no release is read as the machinery's own.
@@ -685,7 +685,7 @@ func (r *PinRoots) Resolve(f FileReader, owner, repo, tag string) (verify.Pins, 
 	if pub == nil {
 		return verify.Pins{}, errors.New("no evidence.publish is declared and the signer identity is not" +
 			" templated — the release workflow is undeclared, so the pins cannot be derived;" +
-			" the publisher's assert policy declares it")
+			" the publisher's policy declares it")
 	}
 
 	if owner == r.MachineryOwner && repo == r.MachineryRepo {
@@ -902,7 +902,7 @@ func selfCall(stub []byte, subject string) (string, error) {
 
 // FullDepth is everything the full-depth leg needs beyond the walk:
 // the engine (behind the seam) and the pin-resolution roots derived
-// from the VERIFY policy — the machinery repository is the verifier
+// from the policy — the machinery repository is the verifier
 // workflow's own, a fact of the identity, not a second declaration.
 type FullDepth struct {
 	// PinRoots resolves each release's pins — the one derivation the
@@ -910,7 +910,7 @@ type FullDepth struct {
 	PinRoots
 
 	Verifier DeepVerifier
-	// VerdictDeclared reports whether the verify policy declares a
+	// VerdictDeclared reports whether the policy declares a
 	// trust.verdict — undeclared, the deep verdict half skips with a
 	// log line, never a silent pass and never a refusal of the walk.
 	VerdictDeclared bool

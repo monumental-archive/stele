@@ -97,7 +97,7 @@ type levelArgs struct {
 	notesRef    string
 	tag         string
 	shieldPath  string
-	policyPath  string
+	policy      policyFlag
 	jsonOut     bool
 	root        rootFlags
 	owner, name string
@@ -215,8 +215,8 @@ func parseLevelArgs(track string, args []string, stderr io.Writer) (*levelArgs, 
 	fs.StringVar(&la.ref, "ref", defaultBranch, "fully qualified branch ref to measure")
 	fs.StringVar(&la.notesRef, "notes-ref", defaultNotesRef, "fully qualified notes ref carrying the source chain")
 	fs.StringVar(&la.tag, "tag", "", "release to measure (default: the repository's highest released version)")
-	fs.StringVar(&la.policyPath, "policy", "",
-		"assert policy whose declared population scopes --org (membership only: no declaration reaches a verdict)")
+	la.policy.register(fs,
+		", whose declared population scopes --org (membership only: no declaration reaches a verdict)")
 	la.root.register(fs)
 
 	if err := fs.Parse(args); err != nil {
@@ -236,7 +236,7 @@ func parseLevelArgs(track string, args []string, stderr io.Writer) (*levelArgs, 
 		// Two populations is two questions; answering one and labelling
 		// it the other is how a measurement stops meaning anything.
 		return fail("--repo and --org name two different populations — choose one")
-	case la.repo != "" && la.policyPath != "":
+	case la.repo != "" && la.policy.path != "":
 		// A declared population is a statement about an organisation's
 		// listing. Over the one repository a caller named, it can only
 		// veto the question that was asked — so it is refused rather
@@ -337,15 +337,15 @@ type enumerated struct {
 func (la *levelArgs) members(forge gh.Forge) (*enumerated, error) {
 	var declared *population.Declaration
 
-	if la.policyPath != "" {
-		pol, err := loadAssertPolicy(la.policyPath)
+	if la.policy.path != "" {
+		doc, err := la.policy.load()
 		if err != nil {
 			// Named here, because this cause travels IN the sealed
 			// report and the document carries no other verb.
 			return nil, fmt.Errorf("level: %w", err)
 		}
 
-		declared = pol.Population
+		declared = doc.Population
 	}
 
 	pop, err := resolvePopulation(population.Scope{Org: la.org}, forge, declared)

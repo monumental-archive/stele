@@ -18,6 +18,7 @@ import (
 	"github.com/monumental-archive/stele/internal/dsse"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/provenance"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/trust"
@@ -30,7 +31,7 @@ const (
 	deepSourceRev    = "9999999999999999999999999999999999999999"
 
 	deepVerifyPolicyJSON = `{
-  "schema": 9,
+  "schema": 10,
   "issuer": "https://token.example.com",
   "trust": {
     "provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
@@ -176,10 +177,12 @@ func engineForge() *fakeForge {
 func TestEvidenceReadsTheForgeOncePerRelease(t *testing.T) {
 	t.Parallel()
 
-	vp, err := policy.Load(strings.NewReader(deepVerifyPolicyJSON))
+	loaded, err := policyfile.Load([]byte(deepVerifyPolicyJSON))
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	vp := loaded.Verify()
 
 	f := engineForge()
 	pol := mustPolicy(t, strings.Replace(sourcePolicyJSON("1.70.0", `{"widget": "v0.1.0"}`),

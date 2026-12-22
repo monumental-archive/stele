@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/workflow"
 )
@@ -154,7 +155,8 @@ var (
 // sections a row is about.
 func storePolicy(sections ...string) string {
 	return `{
-  "schema": 9,
+  "schema": 10,
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": "https://token.actions.githubusercontent.com",
   "evidence": {
     "sbomSuffix": ".spdx.json",
@@ -229,7 +231,7 @@ func runStoreWalk(
 ) *report.Report {
 	t.Helper()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(policyJSON))
+	pol, err := loadPolicy(policyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -621,7 +623,7 @@ func TestAPassingPinIsStillRecorded(t *testing.T) {
 
 	ref := "docker.io/library/debian:trixie@" + baseDigest
 
-	pol, err := assert.LoadPolicy(strings.NewReader(baseOnlyPolicyJSON))
+	pol, err := loadPolicy(baseOnlyPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -650,7 +652,7 @@ func TestAPassingPinIsStillRecorded(t *testing.T) {
 	}
 }
 
-// TestProvenanceScopeRefusesAnUnparsablePattern: LoadPolicy refuses an
+// TestProvenanceScopeRefusesAnUnparsablePattern: Load refuses an
 // unparsable pinPattern, so the walk's own compile is reachable only
 // through a hand-built Policy — and it must REFUSE there rather than
 // panic, because a walk that dies mid-population reports nothing at
@@ -658,7 +660,7 @@ func TestAPassingPinIsStillRecorded(t *testing.T) {
 func TestProvenanceScopeRefusesAnUnparsablePattern(t *testing.T) {
 	t.Parallel()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(provenanceOnlyPolicyJSON))
+	pol, err := loadPolicy(provenanceOnlyPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -784,14 +786,14 @@ func TestSharedSignerScope(t *testing.T) {
 	})
 }
 
-// TestSharedSignerScopeRefusesAnUnparsableRule: LoadPolicy refuses a
+// TestSharedSignerScopeRefusesAnUnparsableRule: Load refuses a
 // ref rule that does not compile, so the walk's own compile is
 // reachable only through a hand-built Policy — and it must REFUSE there
 // rather than panic.
 func TestSharedSignerScopeRefusesAnUnparsableRule(t *testing.T) {
 	t.Parallel()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(sharedOnlyPolicyJSON))
+	pol, err := loadPolicy(sharedOnlyPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -815,7 +817,7 @@ func TestSharedSignerScopeRefusesAnUnparsableRule(t *testing.T) {
 func TestJudgeBaseRefusesAPinFileScope(t *testing.T) {
 	t.Parallel()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(baseOnlyPolicyJSON))
+	pol, err := loadPolicy(baseOnlyPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -909,9 +911,9 @@ func TestStrangerScopedPolicy(t *testing.T) {
         "predicateType": "https://stranger.example/base-ok/v2"
       }`))
 
-	pol, err := assert.LoadPolicy(strings.NewReader(stranger))
+	pol, err := loadPolicy(stranger)
 	if err != nil {
-		t.Fatalf("LoadPolicy: %v — a stranger's shape must not need this engine edited", err)
+		t.Fatalf("Load: %v — a stranger's shape must not need this engine edited", err)
 	}
 
 	scopes := pol.Evidence.BaseImages.Scopes
@@ -921,37 +923,18 @@ func TestStrangerScopedPolicy(t *testing.T) {
 	}
 }
 
-// TestStorePolicyRefusals pins the schema guards: the halves cannot be
-// declared without the issuer that makes them verifiable.
+// TestStorePolicyRefusals pins the continuous half's own guards.
 func TestStorePolicyRefusals(t *testing.T) {
 	t.Parallel()
 
-	withoutIssuer := func(doc string) string {
-		return strings.Replace(doc, `"issuer": "https://token.actions.githubusercontent.com",`, "", 1)
-	}
-
-	for _, doc := range []string{storePolicyJSON, provenanceOnlyPolicyJSON, sharedOnlyPolicyJSON} {
-		if _, err := assert.LoadPolicy(strings.NewReader(withoutIssuer(doc))); err == nil || err.Error() !=
-			"assert: policy: issuer is required when evidence.continuous or an evidence.baseImages scope is declared" {
-			t.Fatalf("error = %v, want the issuer refusal", err)
-		}
-	}
-
-	// Only an attestation has an issuer: a section of upstream entries
-	// alone judges unsigned provenance, and owes none.
-	upstreamOnly := withoutIssuer(storePolicy(`"baseImages": {"upstream": [` + pgEntry + `]}`))
-	if _, err := assert.LoadPolicy(strings.NewReader(upstreamOnly)); err != nil {
-		t.Fatalf("an upstream-only section without an issuer = %v, want it loaded", err)
-	}
-
 	badPattern := strings.Replace(storePolicyJSON, `sign\\.yml@([0-9a-f]{40})`, `sign(`, 1)
-	if _, err := assert.LoadPolicy(strings.NewReader(badPattern)); err == nil ||
+	if _, err := loadPolicy(badPattern); err == nil ||
 		!strings.Contains(err.Error(), "signerPinPattern") {
 		t.Fatalf("error = %v, want the pattern refusal", err)
 	}
 
 	missing := strings.Replace(storePolicyJSON, `"registry": "ghcr.io",`, "", 1)
-	if _, err := assert.LoadPolicy(strings.NewReader(missing)); err == nil ||
+	if _, err := loadPolicy(missing); err == nil ||
 		!strings.Contains(err.Error(), "registry") {
 		t.Fatalf("error = %v, want the missing-field refusal", err)
 	}
@@ -1170,13 +1153,13 @@ func TestBaseImageScopeRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := assert.LoadPolicy(strings.NewReader(tc.doc))
+			_, err := loadPolicy(tc.doc)
 			if err == nil {
-				t.Fatalf("LoadPolicy accepted %s", tc.name)
+				t.Fatalf("Load accepted %s", tc.name)
 			}
 
 			if !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("LoadPolicy = %v, want it to name %q", err, tc.want)
+				t.Fatalf("Load = %v, want it to name %q", err, tc.want)
 			}
 		})
 	}
@@ -1199,33 +1182,34 @@ func TestBaseImagesEpochBothDirections(t *testing.T) {
 	t.Run("the old block at the old epoch refuses as a version", func(t *testing.T) {
 		t.Parallel()
 
-		doc := strings.Replace(storePolicy(oldShape), `"schema": 9`, `"schema": 6`, 1)
+		doc := strings.Replace(storePolicy(oldShape), `"schema": 10`, `"schema": 6`, 1)
 
-		_, err := assert.LoadPolicy(strings.NewReader(doc))
-		if err == nil || !strings.Contains(err.Error(), "schema 6 is not the implemented schema 9") {
-			t.Fatalf("LoadPolicy = %v, want the version gate to fire first", err)
+		_, err := loadPolicy(doc)
+		want := fmt.Sprintf("schema 6 is not the implemented schema %d", jsonx.Epoch)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("Load = %v, want the version gate to fire first", err)
 		}
 	})
 
 	t.Run("the old block at the new epoch names the key that moved", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := assert.LoadPolicy(strings.NewReader(storePolicy(oldShape)))
+		_, err := loadPolicy(storePolicy(oldShape))
 		if err == nil {
-			t.Fatal("LoadPolicy accepted the pre-scopes block at the new epoch")
+			t.Fatal("Load accepted the pre-scopes block at the new epoch")
 		}
 
 		if !strings.Contains(err.Error(), `unknown field "pinFile"`) {
-			t.Fatalf("LoadPolicy = %v, want the refusal to name the key that is no longer read", err)
+			t.Fatalf("Load = %v, want the refusal to name the key that is no longer read", err)
 		}
 	})
 
 	t.Run("the scoped shape at the new epoch loads", func(t *testing.T) {
 		t.Parallel()
 
-		pol, err := assert.LoadPolicy(strings.NewReader(bothKindsPolicyJSON))
+		pol, err := loadPolicy(bothKindsPolicyJSON)
 		if err != nil {
-			t.Fatalf("LoadPolicy = %v, want the reshaped section to load", err)
+			t.Fatalf("Load = %v, want the reshaped section to load", err)
 		}
 
 		if got := len(pol.Evidence.BaseImages.Scopes); got != 2 {

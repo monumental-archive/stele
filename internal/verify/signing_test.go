@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -47,12 +48,12 @@ func changedPolicy(t *testing.T, until string) *policy.Policy {
 
 	doc := strings.Replace(policyJSON, old, `"identity": "`+sharedSAN+`", `+legacy, 1)
 
-	p, err := policy.Load(strings.NewReader(doc))
+	d, err := policyfile.Load([]byte(doc))
 	if err != nil {
-		t.Fatalf("policy.Load = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
-	return p
+	return d.Verify()
 }
 
 // signed is one link's signer and the instant the log observed it.

@@ -26,10 +26,10 @@ const deriveSignerDigest = "signer-digest"
 
 // signerDigestArgs is everything the mode reads.
 type signerDigestArgs struct {
-	policyPath string
-	workflows  string
-	workflow   string
-	repo       string
+	policy    policyFlag
+	workflows string
+	workflow  string
+	repo      string
 }
 
 // parseSignerDigestArgs reads the flag surface. Exactly one of --workflows
@@ -42,8 +42,8 @@ func parseSignerDigestArgs(args []string, stderr io.Writer) (*signerDigestArgs, 
 
 	fs := flag.NewFlagSet("stele derive "+deriveSignerDigest, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&sa.policyPath, "policy", "",
-		"the verify policy; its trust.provenance.signerWorkflow names the workflow whose pin is derived (required)")
+	sa.policy.register(fs,
+		"; its trust.provenance.signerWorkflow names the workflow whose pin is derived (required)")
 	fs.StringVar(&sa.workflows, "workflows", "",
 		"a workflows directory: every .yml and .yaml file in it is read (one of --workflows, --workflow)")
 	fs.StringVar(&sa.workflow, "workflow", "",
@@ -58,7 +58,7 @@ func parseSignerDigestArgs(args []string, stderr io.Writer) (*signerDigestArgs, 
 	var refusal error
 
 	switch {
-	case sa.policyPath == "":
+	case sa.policy.path == "":
 		refusal = errors.New("--policy is required")
 	case sa.workflows != "" && sa.workflow != "":
 		refusal = errors.New("--workflows and --workflow are exclusive — one names the tree")
@@ -81,7 +81,7 @@ func parseSignerDigestArgs(args []string, stderr io.Writer) (*signerDigestArgs, 
 // caller reads the value with nothing to strip; what it was derived
 // from goes to the log.
 func runDeriveSignerDigest(sa *signerDigestArgs, doc io.Writer, out *latch) error {
-	target, err := signerWorkflow(sa.policyPath, sa.repo)
+	target, err := signerWorkflow(&sa.policy, sa.repo)
 	if err != nil {
 		return err
 	}
@@ -107,19 +107,13 @@ func runDeriveSignerDigest(sa *signerDigestArgs, doc io.Writer, out *latch) erro
 
 // signerWorkflow reads the policy's signer workflow, expanded for the
 // repository when the policy states it as a role.
-func signerWorkflow(path, repo string) (string, error) {
-	f, err := os.Open(path) //nolint:gosec // G304: the path is the --policy flag; reading it is the feature
-	if err != nil {
-		return "", fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
-	}
-	defer f.Close() //nolint:errcheck // read-only close
-
-	p, err := policy.Load(f)
+func signerWorkflow(policyAt *policyFlag, repo string) (string, error) {
+	doc, err := policyAt.load()
 	if err != nil {
 		return "", fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
 	}
 
-	target, err := expandSigner(p, repo)
+	target, err := expandSigner(doc.Verify(), repo)
 	if err != nil {
 		return "", fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
 	}

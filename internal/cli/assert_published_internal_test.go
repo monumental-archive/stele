@@ -60,7 +60,6 @@ func newPubFixture(t *testing.T) *pubFixture {
 	dir := t.TempDir()
 	evidence := `"evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
 	  "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json", "classes": {"a": {"bundles": ["b"]}}}`
-	schema := fmt.Sprintf(`"schema": %d`, assert.PolicySchema)
 
 	f := &pubFixture{
 		dir:      dir,
@@ -71,12 +70,12 @@ func newPubFixture(t *testing.T) *pubFixture {
 	}
 
 	writeTree(t, dir, map[string]string{
-		"policy.json": `{` + schema + `, ` + evidence + `, "published": {"registries": [
+		"policy.json": `{` + minimalMembers + `, ` + evidence + `, "published": {"registries": [
 		  {"extension": ".crate", "coordinate": "file",
 		   "url": "https://crates.example/crates/{name}/{name}-{version}.crate"},
 		  {"extension": ".tgz", "coordinate": "declared",
 		   "url": "https://npm.example/{name}/-/{basename}-{version}.tgz"}]}}`,
-		"bare.json":       `{` + schema + `, ` + evidence + `}`,
+		"bare.json":       `{` + minimalMembers + `, ` + evidence + `}`,
 		"subjects.sha256": pubA + "  widget-1.0.0.crate\n" + pubB + "  acme-widget-1.0.0.tgz\n",
 		"images.json":     `[{"image": "ghcr.io/acme/widget", "tag": "1.0.0", "digest": "sha256:` + pubA + `"}]`,
 		"empty.sha256":    "",
@@ -158,7 +157,7 @@ func TestAssertPublishedInputRefusals(t *testing.T) {
 		{
 			"a policy the loader refuses",
 			[]string{"--policy", f.subjects, "--repo", "a/b", "--subjects", f.subjects},
-			"assert: policy:",
+			": policy: jsonx: decode:",
 		},
 		{
 			"a policy with no published section",

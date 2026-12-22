@@ -72,11 +72,12 @@ func (p *packageFlags) Set(v string) error {
 
 // publishedArgs is everything the target reads.
 type publishedArgs struct {
-	policyPath, repo, releaseTag string
-	subjectsPath, imagesPath     string
-	mode, out, debtPath          string
-	rehearsal, jsonOut           bool
-	packages                     packageFlags
+	policy                   policyFlag
+	repo, releaseTag         string
+	subjectsPath, imagesPath string
+	mode, out, debtPath      string
+	rehearsal, jsonOut       bool
+	packages                 packageFlags
 }
 
 // assertPublished runs the published-bytes proof.
@@ -85,8 +86,7 @@ func assertPublished(args []string, stdout, stderr io.Writer) int {
 
 	flags := flag.NewFlagSet("stele assert published", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&pa.policyPath, "policy", "",
-		"path to the committed assert policy; its published section says which registry serves which file (required)")
+	pa.policy.register(flags, "; its published section says which registry serves which file (required)")
 	flags.StringVar(&pa.repo, "repo", "", "owner/name whose release this is, named in the report (required)")
 	flags.StringVar(&pa.releaseTag, "release-tag", "",
 		"declares that a file no registry claims is an asset of this published release; without it, such a "+
@@ -164,7 +164,7 @@ func assertPublished(args []string, stdout, stderr io.Writer) int {
 // check holds the flag surface together before anything is read.
 func (pa *publishedArgs) check() error {
 	switch {
-	case pa.policyPath == "":
+	case pa.policy.path == "":
 		return errors.New("--policy is required")
 	case !strings.Contains(pa.repo, "/"):
 		return errors.New("--repo must be owner/name")
@@ -184,16 +184,12 @@ func (pa *publishedArgs) check() error {
 // load reads the policy and the two subject inputs; an empty proof
 // refuses here, before any store is asked.
 func (pa *publishedArgs) load() (*assert.Policy, []published.File, []published.Image, error) {
-	pf, err := os.Open(pa.policyPath)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("reading the policy: %w", err)
-	}
-	defer pf.Close() //nolint:errcheck // read-only close
-
-	pol, err := assert.LoadPolicy(pf)
+	doc, err := pa.policy.load()
 	if err != nil {
 		return nil, nil, nil, err
 	}
+
+	pol := doc.Assert()
 
 	if pol.Published == nil {
 		return nil, nil, nil, errors.New("the policy declares no published section — which registry serves" +

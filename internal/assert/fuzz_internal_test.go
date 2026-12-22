@@ -1,15 +1,13 @@
-// Fuzz targets for the assert verb's foreign-byte readers (#38):
-// bundle assets are JSONL somebody else wrote and the assert policy
-// is a stranger's committed data. Both seeds are real org artifacts —
-// a live bundle line and the canon's committed policy — never
-// invented shapes. The debt file's target moved to internal/report
-// with the parser (#147).
+// Fuzz target for the assert verb's foreign-byte reader (#38): bundle
+// assets are JSONL somebody else wrote. The seed is a real org artifact,
+// a live bundle line, never an invented shape. The debt file's target is
+// internal/report's, with the parser (#147), and the policy's is
+// internal/policyfile's, with the loader.
 
 package assert
 
 import (
 	"os"
-	"strings"
 	"testing"
 )
 
@@ -22,18 +20,6 @@ func fuzzSeed(f *testing.F, path string) {
 	}
 
 	f.Add(b)
-}
-
-func FuzzLoadPolicy(f *testing.F) {
-	fuzzSeed(f, "testdata/policy-seed.json")
-	f.Add([]byte(`{"schema": 9, "evidence": {}}`))
-	f.Add([]byte(`null`))
-
-	f.Fuzz(func(_ *testing.T, data []byte) {
-		if _, err := LoadPolicy(strings.NewReader(string(data))); err != nil {
-			return // a refusal is an answer; only a panic is a finding
-		}
-	})
 }
 
 func FuzzSubjectDigests(f *testing.F) {

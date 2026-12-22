@@ -32,48 +32,16 @@ func (noPins) TagCommit(_, _, _ string) (string, error) {
 	return "", errors.New("this test resolves no release pin")
 }
 
-func TestLoadFullDepth(t *testing.T) {
-	t.Parallel()
-
-	t.Run("an unreadable verify policy refuses", func(t *testing.T) {
-		t.Parallel()
-
-		if _, _, err := loadFullDepth("/no/such/verify-policy.json", nil, noPins{}, false, nil); err == nil {
-			t.Fatal("loadFullDepth accepted a missing verify policy")
-		}
-	})
-
-	t.Run("a malformed verify policy refuses", func(t *testing.T) {
-		t.Parallel()
-
-		p := filepath.Join(t.TempDir(), "vp.json")
-		if err := os.WriteFile(p, []byte(`{"schema": 9}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		if _, _, err := loadFullDepth(p, nil, noPins{}, false, nil); err == nil {
-			t.Fatal("loadFullDepth accepted a policy with no trust section")
-		}
-	})
-}
-
-// TestLoadFullDepthHappyPath proves the wiring assembles when the
-// trust authority is readable — the crypto seam is swapped, the
-// policy is real.
+// TestLoadFullDepthHappyPath proves the wiring assembles over the
+// policy's trust identities — the crypto seam is swapped, the policy is
+// real.
 func TestLoadFullDepthHappyPath(t *testing.T) {
-	dir := t.TempDir()
-
-	vp := filepath.Join(dir, "vp.json")
-	if err := os.WriteFile(vp, []byte(testPolicy), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	orig := newBundleVerifier
 	newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return attestorBV{}, nil }
 
 	t.Cleanup(func() { newBundleVerifier = orig })
 
-	full, _, err := loadFullDepth(vp, []byte(`{"any": "bytes"}`), noPins{}, false, nil)
+	full, _, err := loadFullDepth(loadTestPolicy(t), []byte(`{"any": "bytes"}`), noPins{}, false, nil)
 	if err != nil {
 		t.Fatalf("loadFullDepth = %v", err)
 	}
@@ -150,10 +118,10 @@ func deepWorld(t *testing.T, rewrite func(files map[string]string)) ([]string, s
 		}
 	}
 
-	vp := filepath.Join(dir, "vp.json")
-	if err := os.WriteFile(vp, []byte(testPolicy), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// The walk's evidence section beside the trust identities the engine
+	// judges by: one document, as an auditing adopter commits it.
+	evidence := mustMarshal(t, policyObject(t, mustRead(t, policyPath))["evidence"])
+	stageFile(t, policyPath, withSections(t, testPolicy, `"evidence": `+string(evidence)))
 
 	root := filepath.Join(dir, "root.json")
 	if err := os.WriteFile(root, []byte(`{}`), 0o600); err != nil {
@@ -175,7 +143,7 @@ func deepWorld(t *testing.T, rewrite func(files map[string]string)) ([]string, s
 
 	return []string{
 		"assert", "evidence", "--org", "acme", "--policy", policyPath,
-		"--trusted-root", root, "--verify-policy", vp, "--depth", "full",
+		"--trusted-root", root, "--depth", "full",
 	}, snap
 }
 
@@ -261,12 +229,7 @@ func TestAssertEvidenceExcusalIsWritten(t *testing.T) {
 func TestEngineVerifierFailsClosed(t *testing.T) {
 	t.Parallel()
 
-	vp, err := policy.Load(strings.NewReader(testPolicy))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	ev := &engineVerifier{vp: vp, bv: attestorBV{}}
+	ev := &engineVerifier{vp: loadTestPolicy(t), bv: attestorBV{}}
 	store := verify.NewStoreView(scriptedStore{})
 	c := verify.Coords{Owner: "acme", Repo: "widget", Tag: "v1.0.0"}
 	pins := verify.Pins{Machinery: strings.Repeat("a", 40), Signer: strings.Repeat("b", 40)}
@@ -374,8 +337,6 @@ func blindBaseApproval(t *testing.T, respond http.HandlerFunc, says string) {
 				`"pinFile": "docker/base-images.toml", "attestorRepo": ".github", `+
 				`"attestorIdentity": "https://github.com/acme/.github/.github/workflows/base-attest.yml@refs/heads/main", `+
 				`"predicateType": "https://acme.example/attestations/base-image-approval/v1"}]}}}`, 1)
-		scoped = strings.Replace(scoped, `{"schema": 9, `,
-			`{"schema": 9, "issuer": "https://token.actions.githubusercontent.com", `, 1)
 
 		if scoped == files["policy.json"] {
 			t.Fatal("the fixture policy changed shape — the base-scope rewrite matched nothing")

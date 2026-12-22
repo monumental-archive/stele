@@ -128,7 +128,7 @@ func (s storeWalk) run(t *testing.T, j *report.Journal) (*report.Report, error) 
 func mustPolicy(t *testing.T, raw string) *assert.Policy {
 	t.Helper()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(raw))
+	pol, err := loadPolicy(raw)
 	if err != nil {
 		t.Fatal(err)
 	}

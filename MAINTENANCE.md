@@ -30,10 +30,10 @@ the same statement as this one and tested against it.
 | `stele verify` | published evidence, judged as a stranger would, fail-closed |
 | `stele verify release` | every attestation of one release against the pinned signer identity, the verifying-artifacts comparisons, subject coverage, the release decision |
 | `stele verify vsa` | the published verdict, as the spec's consumer procedure |
-| `stele verify source-vsa` | a release tag's source verdict, from the release asset the assert policy names, against the tag's commit and its chain link now |
+| `stele verify source-vsa` | a release tag's source verdict, from the release asset the policy names, against the tag's commit and its chain link now |
 | `stele verify chain` | the source chain: coverage tip→genesis, and the ledger |
 | `stele verify repro` | the reproducibility rebuild's typed verdict, one finding per artifact that failed to reproduce; `--classes` is its pre-release form, the first build against the rebuild |
-| `stele verify base` | every base a build is about to instantiate, judged under the one declaration in the assert policy that claims it — a first-party scope's provenance, or an upstream entry's declared source — and a reference nothing claims named as not judged |
+| `stele verify base` | every base a build is about to instantiate, judged under the one declaration in the policy that claims it — a first-party scope's provenance, or an upstream entry's declared source — and a reference nothing claims named as not judged |
 | `stele verify policy` | one committed policy document run through this engine's own loader, offline: exit 0 if it loads, else the loader's refusal verbatim |
 | `stele derive` | facts turned into claims |
 | `stele derive version` | the release a history's conventional commits call for, within one tag namespace; `--release-as` declares one instead, judged against the derived base and the names the namespace has taken |
@@ -42,14 +42,14 @@ the same statement as this one and tested against it.
 | `stele derive release-plan` | the release decisions as one document a forge executor runs: version, notes, commit contents, branch, tag; `--prepare` writes the tree it names |
 | `stele derive sbom` | an artifact's inventory (SPDX 2.3), or the release view folded from per-artifact documents |
 | `stele derive facts` | the OCI image metadata one release asserts on its images |
-| `stele derive vex` | this release's coverage document, findings joined to recorded decisions; the base-layer ecosystems and the author read from the assert policy, the inventories given as pairs or found in a directory |
+| `stele derive vex` | this release's coverage document, findings joined to recorded decisions; the base-layer ecosystems and the author read from the policy, the inventories given as pairs or found in a directory |
 | `stele derive claims` | the control claims for one branch, matched by rule content against the forge's live enforcement state |
 | `stele derive vex-subjects` | the signing plan for one or more VEX decisions: per decision, the releases it reaches and the subjects a claim about it is signed over, or why it is refused; `--unsigned-only` omits what the attestation store already holds |
 | `stele derive signer-digest` | the one commit a workflow tree pins its trusted signer at, from the `uses:` lines the platform runs |
 | `stele derive inventories` | a release's every inventory in one call — per-artifact documents from the judged plans and the view folded from them, the shipped binaries' own, or the forge's dependency graph — and the decision's inventory list |
-| `stele derive inventory-plan` | a build leg's inventory plan, by the inventory kind its class declares in the assert policy: one entry per packaged crate, or one per variant cell, named under the class's planned prefix |
+| `stele derive inventory-plan` | a build leg's inventory plan, by the inventory kind its class declares in the policy: one entry per packaged crate, or one per variant cell, named under the class's planned prefix |
 | `stele derive population` | the population every assert target enumerates, printed per member with its resolved tracks and the reconciliation by name; with `--repo --tracks`, one repository's membership and track agreement |
-| `stele derive classes` | the evidence classes a release request declares, each validated against the assert policy's declared `evidence.classes` and expanded as its `declares` say |
+| `stele derive classes` | the evidence classes a release request declares, each validated against the policy's declared `evidence.classes` and expanded as its `declares` say |
 | `stele derive subjects` | the digests a build's provenance names, against the legs its matrix planned: flat and grouped by leg, or a registry class's image digests |
 | `stele assert` | evidence against a declaration |
 | `stele assert image-facts` | a published image's annotations and labels equal the resolved facts map |
@@ -70,7 +70,7 @@ the same statement as this one and tested against it.
 | `stele emit` | the JSON that gets signed |
 | `stele emit chain` | source-chain links for the pushed revision and any holes earlier lapses left; `--no-append` signs and writes them to a directory without touching the ledger |
 | `stele emit chain-append` | the push half: links `emit chain --no-append` wrote, each verified as `verify chain` would and proven to extend the ledger's current tip, appended and pushed with no signing identity |
-| `stele emit vsa` | the build-track VSA predicate, from a full release verification; when the assert policy owes a source verdict, the published one must bind the release's own commit |
+| `stele emit vsa` | the build-track VSA predicate, from a full release verification; when the policy owes a source verdict, the published one must bind the release's own commit |
 | `stele emit source-vsa` | the release tag's signed source verdict, from the tag and its target's chain link alone — no release read, so it runs before one exists; the policy pinned as a commit, or as `--policy-ref`/`--policy-repo`/`--policy-tree` resolved as `emit vsa` resolves it |
 | `stele emit decision` | the release decision a commit point signs — its predicate and the sha256 subject lines it covers, refused unless every required proof succeeded |
 | `stele emit manifest` | the release evidence manifest: the declared contract a stranger reads at the tag |
@@ -125,9 +125,8 @@ than best-efforting it ([docs/versioning.md](docs/versioning.md)).
 
 | Schema | Spec |
 | --- | --- |
-| the verify policy | [docs/policy-schema.md](docs/policy-schema.md) |
-| the assert policy | [docs/assert-policy-schema.md](docs/assert-policy-schema.md) |
-| the inventory plan | [docs/assert-policy-schema.md](docs/assert-policy-schema.md#the-inventory-plan) |
+| the policy document | [docs/policy-schema.md](docs/policy-schema.md) |
+| the inventory plan | [docs/policy-schema.md](docs/policy-schema.md#the-inventory-plan) |
 | the build-enrichment predicate | read, never written: the canon's verification control plane signs it |
 
 ## The formats this tool emits
@@ -141,10 +140,10 @@ breaking change costs the most.
 | --- | --- |
 | the source-chain note (v3) | [docs/chain-format.md](docs/chain-format.md) |
 | the VSA predicate | `slsa.dev/verification_summary/v1`, the published spec; its URI is accounted for in [docs/versioning.md](docs/versioning.md) |
-| the release evidence manifest | [docs/assert-policy-schema.md](docs/assert-policy-schema.md) |
+| the release evidence manifest | [docs/policy-schema.md](docs/policy-schema.md#the-release-evidence-manifest) |
 | the report document (`--json`) | [docs/report-schema.md](docs/report-schema.md) |
-| the judged plan set (`assert plans --out`) | [docs/assert-policy-schema.md](docs/assert-policy-schema.md#the-inventory-plan) |
-| the inventory plan (`derive inventory-plan`) | [docs/assert-policy-schema.md](docs/assert-policy-schema.md#the-inventory-plan) |
+| the judged plan set (`assert plans --out`) | [docs/policy-schema.md](docs/policy-schema.md#the-inventory-plan) |
+| the inventory plan (`derive inventory-plan`) | [docs/policy-schema.md](docs/policy-schema.md#the-inventory-plan) |
 | the release plan (`derive release-plan`) | [docs/release-plan.md](docs/release-plan.md) |
 | the subject lines (`derive subjects`) | [docs/subjects.md](docs/subjects.md) |
 | the shields.io endpoint document (`level --shield`) | [docs/level.md](docs/level.md) |

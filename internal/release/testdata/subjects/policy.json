@@ -1,5 +1,9 @@
 {
-  "schema": 9,
+  "schema": 10,
+  "issuer": "https://token.example.com",
+  "trust": {
+    "provenance": { "signerWorkflow": "acme/signer/.github/workflows/sign.yml" }
+  },
   "population": { "repositories": [{ "repo": "example" }] },
   "evidence": {
     "sbomSuffix": ".spdx.json",

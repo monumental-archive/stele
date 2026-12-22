@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -42,7 +42,7 @@ var (
 )
 
 const policyJSON = `{
-  "schema": 9,
+  "schema": 10,
   "issuer": "` + issuer + `",
   "trust": {
     "provenance": {"signerWorkflow": "` + signerWF + `"},
@@ -92,12 +92,12 @@ const policyJSON = `{
 func loadPolicy(t *testing.T) *policy.Policy {
 	t.Helper()
 
-	p, err := policy.Load(strings.NewReader(policyJSON))
+	d, err := policyfile.Load([]byte(policyJSON))
 	if err != nil {
-		t.Fatalf("policy.Load = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
-	return p
+	return d.Verify()
 }
 
 // mustJSON marshals through jsonx — the module's one JSON boundary.

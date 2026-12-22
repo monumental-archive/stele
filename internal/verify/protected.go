@@ -50,7 +50,7 @@ func NewProtectedChains(
 // whose walk refused is named only when no branch holds the link.
 func (c *ProtectedChains) Link(commit string) (*TipFacts, error) {
 	if c.p.Source == nil {
-		return nil, errors.New("the verify policy declares no source section — it protects no branch to find a link on")
+		return nil, errors.New("the policy declares no source section — it protects no branch to find a link on")
 	}
 
 	var refused []error

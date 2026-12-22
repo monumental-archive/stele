@@ -21,7 +21,9 @@ import (
 )
 
 const inventoriesPolicy = `{
-  "schema": 9,
+  "schema": 10,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -380,7 +382,7 @@ func TestDeriveInventoriesRefusals(t *testing.T) {
 
 				return inventoriesArgsFor(t, "zig-lib", out)
 			},
-			want: `derive inventories: class "zig-lib" is not declared in the assert policy`,
+			want: `derive inventories: class "zig-lib" is not declared in the policy`,
 		},
 		{
 			name: "a class declaring no inventory",
@@ -534,7 +536,7 @@ func TestDeriveInventoriesTrackedReadFailure(t *testing.T) {
 // TestDeriveInventoriesUsage: every usage refusal, by message.
 func TestDeriveInventoriesUsage(t *testing.T) {
 	policy := writeInventoryPlanPolicy(t, inventoriesPolicy)
-	notAPolicy := writeInventoryPlanPolicy(t, `{"schema": 9}`)
+	notAPolicy := writeInventoryPlanPolicy(t, `{"schema": 10}`)
 
 	base := func(drop string, extra ...string) []string {
 		args := []string{"inventories"}

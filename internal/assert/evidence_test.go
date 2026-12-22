@@ -24,7 +24,9 @@ import (
 )
 
 const testPolicyJSON = `{
-  "schema": 9,
+  "schema": 10,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -56,7 +58,7 @@ const subjectDigest = "555555555555555555555555555555555555555555555555555555555
 func loadTestPolicy(t *testing.T) *assert.Policy {
 	t.Helper()
 
-	p, err := assert.LoadPolicy(strings.NewReader(testPolicyJSON))
+	p, err := loadPolicy(testPolicyJSON)
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}
@@ -351,7 +353,7 @@ func runEvidenceWith(t *testing.T, f *fakeForge, debt []report.Exception, policy
 	t.Helper()
 	t.Helper()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(policyJSON))
+	pol, err := loadPolicy(policyJSON)
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}

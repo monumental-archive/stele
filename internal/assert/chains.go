@@ -48,7 +48,7 @@ type ChainVerifier interface {
 const assertionUnactivated = "unactivated"
 
 // Chains walks the population and seals the coverage verdict.
-// notesRef and refs come from the verify policy's source section —
+// notesRef and refs come from the policy's source section —
 // the ONE declaration of where the ledger lives and which branches
 // it covers; restating them here would be a second source of truth.
 // runFacts are the caller's facts about the run itself — the trust
@@ -79,7 +79,7 @@ func Chains(
 	// condition rather than a guess.
 	for _, e := range cp.Exceptions {
 		j.Except(
-			report.Declared(org+"/"+*e.Repo, assertionUnactivated, "assert policy chains.exceptions: "+*e.Reason),
+			report.Declared(org+"/"+*e.Repo, assertionUnactivated, "policy chains.exceptions: "+*e.Reason),
 		)
 	}
 

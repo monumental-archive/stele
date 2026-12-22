@@ -139,10 +139,10 @@ func (c cosignSigner) Sign(payload []byte) ([]byte, error) {
 
 // emitArgs is everything the four modes read, parsed in one place.
 type emitArgs struct {
-	policyPath string
-	root       rootFlags
-	repo       string
-	mode       string
+	policy policyFlag
+	root   rootFlags
+	repo   string
+	mode   string
 
 	// chain
 	gitDir       string
@@ -175,8 +175,7 @@ type emitArgs struct {
 	pin         policyPin
 
 	// vsa and source-vsa: the source verdict (stele#391, stele#468),
-	// owed when the assert policy declares it
-	assertPolicy     string
+	// owed when the policy declares it
 	machineryVersion string
 	sourceVerdictIn  string
 	sourceEnvelope   []byte
@@ -184,7 +183,10 @@ type emitArgs struct {
 	issuer           string
 	rootJSON         []byte
 
+	// The document's sections: p is what the engines judge by,
+	// declared what a release owes.
 	p             *policy.Policy
+	declared      *assert.Policy
 	coords        verify.Coords
 	subjectList   []verify.Subject
 	sbomList      []verify.Subject
@@ -218,8 +220,7 @@ predecessor proven the ledger's tip, then pushed; a
 rejected push refuses (re-run the signing job)`),
 			shared(emitVSA, `run release verification in full and render the
 build-track VSA predicate the workflow signs; when the
-assert policy owes a source verdict, the published one
-must bind the commit the release was built from`),
+policy owes a source verdict, the published one must bind the commit the release was built from`),
 			shared(emitSourceVSA, `the release tag's source verdict: the tag proven, the
 link at its target, signed and self-proved — reading no
 release, so it runs before one exists`),
@@ -278,7 +279,7 @@ func parseEmitArgs(mode string, args []string, stderr io.Writer) (*emitArgs, int
 
 	fs := flag.NewFlagSet("stele emit "+mode, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&ea.policyPath, "policy", "", "path to the committed verify policy (required)")
+	ea.policy.register(fs, " (required)")
 	ea.root.register(fs)
 	fs.StringVar(&ea.repo, "repo", "", "owner/repo being attested (required)")
 
@@ -352,20 +353,16 @@ func (ea *emitArgs) load(stderr io.Writer) int {
 
 	ea.coords = verify.Coords{Owner: owner, Repo: repo, Tag: ea.tag}
 
-	if ea.policyPath == "" {
+	if ea.policy.path == "" {
 		return fail(errors.New("--policy is required"))
 	}
 
-	pf, err := os.Open(ea.policyPath)
+	doc, err := ea.policy.load()
 	if err != nil {
 		return fail(err)
 	}
-	defer pf.Close() //nolint:errcheck // read-only close
 
-	ea.p, err = policy.Load(pf)
-	if err != nil {
-		return fail(err)
-	}
+	ea.p, ea.declared, ea.issuer = doc.Verify(), doc.Assert(), *doc.Issuer
 
 	rootJSON, err := ea.root.resolve()
 	if err != nil {
@@ -407,10 +404,12 @@ func registerLedgerFlags(fs *flag.FlagSet, ea *emitArgs) {
 			"tree has no identity to inherit and the author lands in a permanent ledger")
 }
 
-// loadTree refuses the repository flags' contradictions — the same
-// rule for both chain halves.
+// loadTree refuses the repository flags' contradictions, and a policy
+// that names no ledger — the same rules for both chain halves.
 func (ea *emitArgs) loadTree() error {
 	switch {
+	case ea.p.Source == nil:
+		return errors.New("the policy declares no source section — it names the ledger the chain is kept in")
 	case ea.clone != "" && ea.gitDir != "":
 		return errors.New("--git-dir cannot accompany --clone — the engine materializes its own scratch " +
 			"repository, and a caller-named path is the restated preparation --clone exists to remove")

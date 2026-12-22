@@ -1,7 +1,7 @@
 // `derive subjects`: the digests a build's provenance names, computed
 // against the legs its matrix planned (stele#393). What one planned
 // leg leaves behind is the class's subject shape, declared on its
-// assert-policy entry (stele#442) and judged by internal/release; this
+// evidence.classes entry (stele#442) and judged by internal/release; this
 // file is the argument surface and the placement, nothing else.
 //
 // The planned legs arrive as DATA, the build workflow's own `expected`
@@ -18,7 +18,6 @@ import (
 	"io"
 	"os"
 
-	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/release"
 )
@@ -28,7 +27,7 @@ const deriveSubjects = "subjects"
 
 // subjectsArgs is the mode's whole argument surface.
 type subjectsArgs struct {
-	policy         string
+	policy         policyFlag
 	class          string
 	expected       string
 	dir            string
@@ -47,8 +46,7 @@ func parseSubjectsArgs(args []string, stderr io.Writer) (*subjectsArgs, int) {
 
 	flags := flag.NewFlagSet("stele derive subjects", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&sa.policy, "policy", "",
-		"path to the assert policy declaring the class's subject shape (required)")
+	sa.policy.register(flags, ", declaring the class's subject shape (required)")
 	flags.StringVar(&sa.class, "class", "", "the evidence class whose build this is (required)")
 	flags.StringVar(&sa.expected, "expected", "",
 		"path to the planned legs, the build matrix's JSON list of strings; /dev/stdin reads a pipe (required)")
@@ -74,7 +72,7 @@ func parseSubjectsArgs(args []string, stderr io.Writer) (*subjectsArgs, int) {
 	switch {
 	case flags.NArg() > 0:
 		return sa, usageFail(fmt.Sprintf("unexpected argument %q", flags.Arg(0)))
-	case sa.policy == "":
+	case sa.policy.path == "":
 		return sa, usageFail("--policy is required")
 	case sa.class == "":
 		return sa, usageFail("--class is required")
@@ -84,7 +82,7 @@ func parseSubjectsArgs(args []string, stderr io.Writer) (*subjectsArgs, int) {
 		return sa, usageFail("--dir is required")
 	}
 
-	shape, err := subjectShape(sa.policy, sa.class)
+	shape, err := subjectShape(&sa.policy, sa.class)
 	if err != nil {
 		return sa, usageFail(err.Error())
 	}
@@ -111,31 +109,30 @@ func parseSubjectsArgs(args []string, stderr io.Writer) (*subjectsArgs, int) {
 	return sa, exitOK
 }
 
-// subjectShape loads the assert policy and compiles the class's
+// subjectShape loads the policy and compiles the class's
 // declared subject shape. A class the policy does not declare, and a
 // class declared with no shape, each refuse by name: the subjects of
 // a build are never assumed.
-func subjectShape(path, class string) (*release.Compiled, error) {
-	pf, err := os.Open(path) //nolint:gosec // the policy path is operator-supplied by design
-	if err != nil {
-		return nil, fmt.Errorf("reading the policy: %w", err)
-	}
-	defer pf.Close() //nolint:errcheck // read-only close
-
-	pol, err := assert.LoadPolicy(pf)
+func subjectShape(policyAt *policyFlag, class string) (*release.Compiled, error) {
+	pol, err := policyAt.load()
 	if err != nil {
 		return nil, err
 	}
 
-	c, ok := pol.Evidence.Classes[class]
+	ev, err := pol.Assert().EvidenceSection()
+	if err != nil {
+		return nil, err
+	}
+
+	c, ok := ev.Classes[class]
 	if !ok {
-		return nil, fmt.Errorf("class %q is not declared in %s's evidence.classes", class, path)
+		return nil, fmt.Errorf("class %q is not declared in %s's evidence.classes", class, policyAt.path)
 	}
 
 	if c.Subjects == nil {
 		return nil, fmt.Errorf(
 			"evidence.classes.%s in %s declares no subjects — what its build leaves behind is declared, never assumed",
-			class, path,
+			class, policyAt.path,
 		)
 	}
 

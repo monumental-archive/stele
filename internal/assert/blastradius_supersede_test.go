@@ -50,7 +50,7 @@ func supersedingPolicy(t *testing.T) *assert.Policy {
 		`"osEcosystems": ["debian", "alpine"],`,
 		`"osEcosystems": ["debian", "alpine"], "supported": "latest-release",`, 1)
 
-	pol, err := assert.LoadPolicy(strings.NewReader(doc))
+	pol, err := loadPolicy(doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestBlastRadiusSupportedRefusal(t *testing.T) {
 		`"osEcosystems": ["debian", "alpine"],`,
 		`"osEcosystems": ["debian", "alpine"], "supported": "two-latest",`, 1)
 
-	_, err := assert.LoadPolicy(strings.NewReader(doc))
+	_, err := loadPolicy(doc)
 	if err == nil || !strings.Contains(err.Error(), `blastRadius.supported is "two-latest"`) {
 		t.Fatalf("error = %v, want the unknown-window refusal", err)
 	}
@@ -440,18 +440,18 @@ func TestBlastRadiusVEXKeys(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := assert.LoadPolicy(strings.NewReader(with(tt.keys)))
+			_, err := loadPolicy(with(tt.keys))
 
 			if tt.want == "" {
 				if err != nil {
-					t.Fatalf("LoadPolicy = %v", err)
+					t.Fatalf("Load = %v", err)
 				}
 
 				return
 			}
 
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("LoadPolicy = %v, want %q", err, tt.want)
+				t.Fatalf("Load = %v, want %q", err, tt.want)
 			}
 		})
 	}

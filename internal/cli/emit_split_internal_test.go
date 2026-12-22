@@ -24,7 +24,6 @@ import (
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/jsonx"
-	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -230,7 +229,7 @@ func (w *splitWorld) chainRun(where []string, rev string, extra ...string) (int,
 		"--rev", rev, "--claims", w.claims,
 		"--actor", "octocat", "--actor-id", "583231",
 		"--machinery-digest", strings.Repeat("b", 40),
-		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/verify-policy.json",
+		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 	}, where...)
 
 	var stdout, stderr bytes.Buffer
@@ -281,10 +280,7 @@ func (w *splitWorld) appendRun(where []string, dir string) (int, string) {
 func (w *splitWorld) walk(t *testing.T, remote string) {
 	t.Helper()
 
-	p, err := policy.Load(strings.NewReader(testPolicy))
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := loadTestPolicy(t)
 
 	r, err := gitrepo.Open(clone(t, remote), *p.Source.NotesRef)
 	if err != nil {

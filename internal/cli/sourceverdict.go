@@ -8,8 +8,8 @@
 // it runs before a release exists, which is the only time a publisher
 // that seals its releases at publish can still attach it.
 //
-// `emit vsa` no longer writes one. Where the assert policy owes a
-// source verdict it reads the PUBLISHED envelope back (`--source-verdict`)
+// `emit vsa` no longer writes one. Where the policy owes a source
+// verdict it reads the PUBLISHED envelope back (`--source-verdict`)
 // through the one read `verify source-vsa` runs, and refuses unless the
 // commit it binds is the one the release's own provenance names — the
 // comparison only the release-verdict leg can make, because only it
@@ -110,14 +110,12 @@ func tagIdentity(sanPattern, issuer string) (trust.TagIdentity, error) {
 // registerSourceVerdictFlags adds the published source verdict's
 // inputs to `emit vsa`.
 func registerSourceVerdictFlags(fs *flag.FlagSet, ea *emitArgs) {
-	fs.StringVar(&ea.assertPolicy, "assert-policy", "",
-		"path to the committed assert policy; when it owes a source verdict for the tag, --source-verdict is "+
-			"read and held against the release's own commit")
 	fs.StringVar(&ea.gitDir, "git-dir", "",
 		"local clone with the protected branches, the notes ref and the tag fetched (required when a source "+
 			"verdict is owed)")
 	fs.StringVar(&ea.sourceVerdictIn, "source-verdict", "",
-		"the source verdict envelope the release published, from `emit source-vsa` (required when one is owed)")
+		"the source verdict envelope the release published, from `emit source-vsa`, read and held against the "+
+			"release's own commit (required when the policy owes one for the tag)")
 	registerMachineryVersion(fs, ea)
 }
 
@@ -126,41 +124,26 @@ func registerSourceVerdictFlags(fs *flag.FlagSet, ea *emitArgs) {
 func registerMachineryVersion(fs *flag.FlagSet, ea *emitArgs) {
 	fs.StringVar(&ea.machineryVersion, "machinery-version", "",
 		"the version of the release machinery this release runs — what evidence.sourceVerdictFromVersion is "+
-			"read against (required when the assert policy declares it)")
+			"read against (required when the policy declares it)")
 }
 
 // registerEmitSourceVSAFlags is `emit source-vsa`'s surface: the tag, the
-// two policies, the clone, and where the envelope goes.
+// clone, and where the envelope goes.
 func registerEmitSourceVSAFlags(fs *flag.FlagSet, ea *emitArgs) {
 	fs.StringVar(&ea.tag, "tag", "", "release tag (required)")
-	fs.StringVar(&ea.assertPolicy, "assert-policy", "",
-		"path to the committed assert policy: its tags section and evidence.sourceVerdictFromVersion (required)")
 	fs.StringVar(&ea.gitDir, "git-dir", "",
 		"local clone with the protected branches, the notes ref and the tag fetched (required)")
 	fs.StringVar(&ea.out, "out", "", "write the signed source verdict envelope here (required)")
 	registerMachineryVersion(fs, ea)
 }
 
-// loadSourceVerdict reads the assert policy for `emit vsa` and decides
-// whether this run owes a source verdict; when it does, the published
+// loadSourceVerdict decides, for `emit vsa`, whether the policy owes a
+// source verdict for this run; when it does, the published
 // envelope and the clone it is read against are required. Not owed,
 // nothing is read and the flag is refused: an envelope nobody owes is
 // a caller that misread its policy.
 func (ea *emitArgs) loadSourceVerdict(fail func(error) int) int {
-	if ea.assertPolicy == "" {
-		if ea.sourceVerdictIn != "" {
-			return fail(errors.New("--source-verdict needs --assert-policy: whether one is owed is that policy's"))
-		}
-
-		return exitOK
-	}
-
-	ap, err := loadAssertPolicy(ea.assertPolicy)
-	if err != nil {
-		return fail(fmt.Errorf("assert policy: %w", err))
-	}
-
-	owed, why, err := ea.sourceVerdictOwed(ap)
+	owed, why, err := ea.sourceVerdictOwed()
 	if err != nil {
 		return fail(err)
 	}
@@ -175,11 +158,11 @@ func (ea *emitArgs) loadSourceVerdict(fail func(error) int) int {
 
 	switch {
 	case ea.p.Source == nil:
-		return fail(errors.New("a source verdict is owed but the verify policy declares no source section"))
+		return fail(errors.New("a source verdict is owed but the policy declares no source section"))
 	case ea.gitDir == "":
-		return fail(errors.New("--git-dir is required: the assert policy owes a source verdict for the tag"))
+		return fail(errors.New("--git-dir is required: the policy owes a source verdict for the tag"))
 	case ea.sourceVerdictIn == "":
-		return fail(errors.New("--source-verdict is required: the assert policy owes a source verdict for the tag, " +
+		return fail(errors.New("--source-verdict is required: the policy owes a source verdict for the tag, " +
 			"and this verdict holds the published one against the release's commit"))
 	}
 
@@ -189,7 +172,7 @@ func (ea *emitArgs) loadSourceVerdict(fail func(error) int) int {
 	}
 
 	ea.sourceEnvelope = env
-	ea.tags = ap.Tags
+	ea.tags = ea.declared.Tags
 
 	return exitOK
 }
@@ -200,35 +183,28 @@ func (ea *emitArgs) loadSourceVSA(fail func(error) int) int {
 	switch {
 	case ea.tag == "":
 		return fail(errors.New("--tag is required"))
-	case ea.assertPolicy == "":
-		return fail(errors.New("--assert-policy is required: its tags section says how the tag is proven"))
 	case ea.gitDir == "":
 		return fail(errors.New("--git-dir is required"))
 	case ea.out == "":
 		return fail(errors.New("--out is required"))
 	case ea.p.Source == nil:
-		return fail(errors.New("the verify policy declares no source section — a source verdict names its resource"))
+		return fail(errors.New("the policy declares no source section — a source verdict names its resource"))
 	}
 
 	if err := ea.pin.load(ea); err != nil {
 		return fail(err)
 	}
 
-	ap, err := loadAssertPolicy(ea.assertPolicy)
-	if err != nil {
-		return fail(fmt.Errorf("assert policy: %w", err))
-	}
-
-	switch {
+	switch ap := ea.declared; {
 	case ap.Tags == nil:
-		return fail(errors.New("the assert policy declares no tags section — a source verdict binds a signed " +
+		return fail(errors.New("the policy declares no tags section — a source verdict binds a signed " +
 			"tag, and this policy owes none"))
-	case ap.Evidence.SourceVerdictFromVersion == nil:
-		return fail(errors.New("the assert policy declares no evidence.sourceVerdictFromVersion — " +
+	case ap.Evidence == nil || ap.Evidence.SourceVerdictFromVersion == nil:
+		return fail(errors.New("the policy declares no evidence.sourceVerdictFromVersion — " +
 			"nobody owes a source verdict"))
 	}
 
-	owed, why, err := ea.sourceVerdictOwed(ap)
+	owed, why, err := ea.sourceVerdictOwed()
 	if err != nil {
 		return fail(err)
 	}
@@ -237,8 +213,7 @@ func (ea *emitArgs) loadSourceVSA(fail func(error) int) int {
 		return fail(fmt.Errorf("%s@%s owes no source verdict: %s", ea.coords.Slug(), ea.tag, why))
 	}
 
-	ea.tags = ap.Tags
-	ea.issuer = *ap.Issuer
+	ea.tags = ea.declared.Tags
 
 	return exitOK
 }
@@ -250,9 +225,15 @@ func (ea *emitArgs) loadSourceVSA(fail func(error) int) int {
 // declares none owes nothing and needs no version.
 //
 //nolint:gocritic // unnamedResult: owed, why, and the refusal
-func (ea *emitArgs) sourceVerdictOwed(ap *assert.Policy) (bool, string, error) {
+func (ea *emitArgs) sourceVerdictOwed() (bool, string, error) {
+	ap := ea.declared
+
+	if ap.Evidence == nil {
+		return false, "the policy declares no evidence section", nil
+	}
+
 	if ap.Evidence.SourceVerdictFromVersion != nil && ea.machineryVersion == "" {
-		return false, "", errors.New("--machinery-version is required: the assert policy declares " +
+		return false, "", errors.New("--machinery-version is required: the policy declares " +
 			"evidence.sourceVerdictFromVersion, which is read against the release machinery's version")
 	}
 

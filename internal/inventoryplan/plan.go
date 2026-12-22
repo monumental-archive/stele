@@ -6,7 +6,7 @@
 // artifact, so the leg states it as data from its own inputs; the
 // prove leg derives the closures from that data.
 //
-// Nothing here knows a class. A class declares in the assert policy
+// Nothing here knows a class. A class declares in the policy
 // which producer kind writes its plan and that kind's parameters (the
 // artifact suffix, the variant templates), and the documents are named
 // under the class's one planned prefix — so the producer and the

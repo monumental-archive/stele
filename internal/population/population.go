@@ -12,8 +12,8 @@
 // a repository owes no EVIDENCE: on the tracks it names, it produces
 // no member, no finding, no count and no cell — silence, because
 // there is nothing to say. An exception (declared elsewhere, in the
-// assert policy and the debt file) says a repository owes something
-// it has not got: dated, removal-conditioned, and loud until
+// policy's chains section and the debt file) says a repository owes
+// something it has not got: dated, removal-conditioned, and loud until
 // resolved. The schema here cannot express the second, which is what
 // keeps "outside the scope" from decaying into "behind on the work".
 //

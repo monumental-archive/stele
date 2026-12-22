@@ -45,7 +45,10 @@ func Evidence(
 	pol *Policy, pop *population.Set, forge gh.Forge, src ContractSource, att Attestor,
 	j *report.Journal, pinFiles map[string][]byte, full *FullDepth, log Logf, runFacts ...report.Fact,
 ) (*report.Report, error) {
-	e := pol.Evidence
+	e, err := pol.EvidenceSection()
+	if err != nil {
+		return nil, fmt.Errorf("assert: %w", err)
+	}
 
 	repos, err := EvidenceSubjects.Enumerate(pop)
 	if err != nil {

@@ -393,7 +393,7 @@ func TestContinuousHalfTears(t *testing.T) {
 		},
 	}
 
-	pol, err := assert.LoadPolicy(strings.NewReader(continuousOnlyPolicyJSON))
+	pol, err := loadPolicy(continuousOnlyPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func TestSignerPinPatternWithoutACaptureGroup(t *testing.T) {
 		`acme/signer/.github/workflows/sign\\.yml@([0-9a-f]{40})`,
 		`acme/signer/.github/workflows/sign\\.yml@[0-9a-f]{40}`, 1)
 
-	pol, err := assert.LoadPolicy(strings.NewReader(groupless))
+	pol, err := loadPolicy(groupless)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -867,7 +867,7 @@ func TestSelfSignedPinsTear(t *testing.T) {
 func TestSignerPinPatternThatDoesNotCompile(t *testing.T) {
 	t.Parallel()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(continuousOnlyPolicyJSON))
+	pol, err := loadPolicy(continuousOnlyPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -891,7 +891,7 @@ func TestSignerPinPatternThatDoesNotCompile(t *testing.T) {
 func TestShortDigestSurvivesWhole(t *testing.T) {
 	t.Parallel()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(continuousOnlyPolicyJSON))
+	pol, err := loadPolicy(continuousOnlyPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -919,11 +919,6 @@ func TestPolicyStructuralRefusals(t *testing.T) {
 		want string
 	}{
 		{
-			name: "no evidence section",
-			doc:  `{"schema": 9}`,
-			want: "evidence is absent",
-		},
-		{
 			name: "a base-approval scope missing a field",
 			doc: strings.Replace(storePolicyJSON,
 				`"pinFile": "docker/base-images.toml"`, `"pinFile": ""`, 1),
@@ -935,13 +930,13 @@ func TestPolicyStructuralRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := assert.LoadPolicy(strings.NewReader(tc.doc))
+			_, err := loadPolicy(tc.doc)
 			if err == nil {
-				t.Fatalf("LoadPolicy accepted %s", tc.name)
+				t.Fatalf("Load accepted %s", tc.name)
 			}
 
 			if !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("LoadPolicy = %v, want it to name %q", err, tc.want)
+				t.Fatalf("Load = %v, want it to name %q", err, tc.want)
 			}
 		})
 	}
@@ -962,7 +957,7 @@ func TestEpochsAgainstAnUnreadableMachineryVersion(t *testing.T) {
 		`"storeVsaFromVersion": "1.13.0",`,
 		`"storeVsaFromVersion": "1.13.0", "decisionFromVersion": "1.23.1",`, 1)
 
-	pol, err := assert.LoadPolicy(strings.NewReader(withDecision))
+	pol, err := loadPolicy(withDecision)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -998,7 +993,7 @@ func TestNoEpochMeansAlways(t *testing.T) {
 
 	noEpoch := strings.Replace(testPolicyJSON, `"storeVsaFromVersion": "1.13.0",`, ``, 1)
 
-	pol, err := assert.LoadPolicy(strings.NewReader(noEpoch))
+	pol, err := loadPolicy(noEpoch)
 	if err != nil {
 		t.Fatal(err)
 	}

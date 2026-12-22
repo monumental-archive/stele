@@ -270,7 +270,7 @@ func evidenceSnapshotWith(t *testing.T, rewrite func(files map[string]string)) (
 			`"class": "oci-image", "target": "linux-amd64"}]}`,
 		"snap/acme/widget/releases/v1.0.0/assets/attestations-image.intoto.jsonl": bundle,
 		"snap/acme/widget/attestations/" + digest + ".json":                       `[` + bundle + `]`,
-		"policy.json": `{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", ` +
+		"policy.json": `{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", ` +
 			`"checksums": "checksums.txt", "umbrellaBundle": "attestations.intoto.jsonl", ` +
 			`"manifestAsset": "evidence-manifest.json", ` +
 			`"publish": {"stubPath": ".github/workflows/publish.yml", "stubUses": "acme/canon/"}, ` +
@@ -322,7 +322,7 @@ func TestAssertEvidenceSnapshotEndToEnd(t *testing.T) {
 // not learned its own population, so it seals CANNOT_JUDGE naming the
 // repository — never a pass over a set nobody enumerated.
 func TestAssertPopulationReconciliation(t *testing.T) {
-	base := `{"schema": 9, %s"evidence": {"sbomSuffix": ".spdx.json", ` +
+	base := `{` + minimalMembers + `, %s"evidence": {"sbomSuffix": ".spdx.json", ` +
 		`"checksums": "checksums.txt", "umbrellaBundle": "attestations.intoto.jsonl", ` +
 		`"manifestAsset": "evidence-manifest.json", ` +
 		`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}}`
@@ -439,7 +439,7 @@ func blastSnapshot(t *testing.T) (string, string, string) {
 		"snap/acme/widget/releases/v1.0.0/assets.json":          `["app.spdx.json"]`,
 		"snap/acme/widget/releases/v1.0.0/assets/app.spdx.json": sbom,
 		"snap/acme/widget/attestations/" + digest + ".json":     `[{"bundle": 1}]`,
-		"policy.json": `{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", ` +
+		"policy.json": `{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", ` +
 			`"checksums": "checksums.txt", "umbrellaBundle": "attestations.intoto.jsonl", ` +
 			`"manifestAsset": "evidence-manifest.json", ` +
 			`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}, ` +
@@ -851,7 +851,8 @@ func storeSnapshot(t *testing.T) (string, string) {
 	dir := filepath.Dir(snap)
 	policy := filepath.Join(dir, "store-policy.json")
 
-	content := `{"schema": 9, "issuer": "https://token.actions.githubusercontent.com",
+	content := `{"schema": 10, "issuer": "https://token.actions.githubusercontent.com",
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 	    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
 	    "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}},
@@ -874,15 +875,10 @@ func TestStoreHalvesDeclared(t *testing.T) {
 	t.Parallel()
 
 	load := func(evidence string) *assert.Policy {
-		pol, err := assert.LoadPolicy(strings.NewReader(`{"schema": 9,
+		return auditPolicy(t, `{`+minimalMembers+`,
 		  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 		    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
-		    "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}` + evidence + `}}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		return pol
+		    "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}`+evidence+`}}`)
 	}
 
 	if storeHalvesDeclared(load("")) {
@@ -981,30 +977,6 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 		}
 	})
 
-	t.Run("full depth without a verify policy refuses by name", func(t *testing.T) {
-		swapOCI(t, cleanOCI())
-
-		root := filepath.Join(t.TempDir(), "root.json")
-		if err := os.WriteFile(root, []byte(`{}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		orig := newBundleVerifier
-		newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return attestorBV{payload: okStatement}, nil }
-
-		t.Cleanup(func() { newBundleVerifier = orig })
-
-		var stdout, stderr bytes.Buffer
-
-		code := Run([]string{
-			"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", snap,
-			"--trusted-root", root, "--depth", "full",
-		}, &stdout, &stderr)
-		if code != exitUsage || !strings.Contains(stderr.String(), "verify-policy") {
-			t.Fatalf("Run = %d, stderr = %q — full depth must not silently run shallow", code, stderr.String())
-		}
-	})
-
 	t.Run("a root plus a present pin file walks clean", func(t *testing.T) {
 		swapOCI(t, cleanOCI())
 
@@ -1075,7 +1047,8 @@ func tagsPolicy(t *testing.T) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), "policy.json")
-	policy := `{"schema": 9, "issuer": "https://token.example.com", ` +
+	policy := `{"schema": 10, "issuer": "https://token.example.com",
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}}, ` +
 		`"evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt", ` +
 		`"umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json", ` +
 		`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}, ` +
@@ -1216,7 +1189,7 @@ func TestNewTagVerifier(t *testing.T) {
 func TestAssertTagsPolicyWithoutSection(t *testing.T) {
 	dir := t.TempDir()
 	policy := filepath.Join(dir, "policy.json")
-	doc := `{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
+	doc := `{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
 	  "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json", 	  "classes": {"a": {"bundles": ["b"]}}}}`
 
 	if err := os.WriteFile(policy, []byte(doc), 0o600); err != nil {

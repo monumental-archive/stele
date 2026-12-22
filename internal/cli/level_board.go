@@ -50,7 +50,7 @@ type boardArgs struct {
 	owner, name string
 	outDir      string
 	published   string
-	policyPath  string
+	policy      policyFlag
 	ref         string
 	notesRef    string
 	root        rootFlags
@@ -238,8 +238,8 @@ func boardExit(kept, drifted int, stderr io.Writer) int {
 func (opts *boardArgs) plan(forge gh.Forge, out *latch) (plan, int) {
 	var declared *population.Declaration
 
-	if opts.policyPath != "" {
-		pol, err := loadAssertPolicy(opts.policyPath)
+	if opts.policy.path != "" {
+		doc, err := opts.policy.load()
 		if err != nil {
 			// This call site's verb, on the one line the cause reaches:
 			// the loader names none, and a board that refused before it
@@ -249,7 +249,7 @@ func (opts *boardArgs) plan(forge gh.Forge, out *latch) (plan, int) {
 			return plan{}, exitBlind
 		}
 
-		declared = pol.Population
+		declared = doc.Population
 	}
 
 	pop, err := resolvePopulation(population.Scope{Org: opts.org, Repo: opts.repo}, forge, declared)
@@ -370,8 +370,8 @@ func parseBoardArgs(args []string, stderr io.Writer) (*boardArgs, int) {
 	fs.StringVar(&opts.published, "published", "",
 		"the board as published: --out-dir (which must be empty) is seeded from it, measured over, and "+
 			"compared with it, every differing cell a finding")
-	fs.StringVar(&opts.policyPath, "policy", "",
-		"assert policy whose declared population scopes the board (membership only: no declaration reaches a verdict)")
+	opts.policy.register(fs,
+		", whose declared population scopes the board (membership only: no declaration reaches a verdict)")
 	fs.StringVar(&opts.ref, "ref", defaultBranch, "fully qualified branch ref to measure")
 	fs.StringVar(&opts.notesRef, "notes-ref", defaultNotesRef, "fully qualified notes ref carrying the source chain")
 	opts.root.register(fs)

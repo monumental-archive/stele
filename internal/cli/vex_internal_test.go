@@ -86,10 +86,10 @@ func vexFixture(t *testing.T, decisions string) string {
 	return dir
 }
 
-// vexPolicy is the assert policy the derivation reads: the base-layer
+// vexPolicy is the policy the derivation reads: the base-layer
 // ecosystems and the author come from blastRadius, the inventory
 // suffix from evidence.
-const vexPolicy = `{"schema": 9,
+const vexPolicy = `{` + minimalMembers + `,
   "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
     "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
     "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}},
@@ -468,7 +468,7 @@ func TestDeriveVEXRefusesABadInstant(t *testing.T) {
 	}
 }
 
-// vexPolicyWith writes an assert policy beside the fixture, replacing
+// vexPolicyWith writes a policy beside the fixture, replacing
 // the blastRadius section.
 func vexPolicyWith(t *testing.T, dir, blastRadius string) string {
 	t.Helper()
@@ -499,7 +499,7 @@ func withPolicy(args []string, path string) []string {
 }
 
 // TestDeriveVEXReadsThePolicy (stele#397): the ecosystems and the
-// author are the assert policy's, and a policy that does not carry
+// author are the policy's, and a policy that does not carry
 // them is refused by name rather than read as an empty answer.
 func TestDeriveVEXReadsThePolicy(t *testing.T) {
 	base := finding("CVE-9", "libc", "1", "Debian:12")
@@ -751,7 +751,7 @@ func TestDeriveVEXSubjectSourceUsage(t *testing.T) {
 }
 
 // TestDeriveVEXRefusesAnUnreadablePolicy: the policy is loaded through
-// the assert loader, whose refusal is the run's.
+// the one loader, whose refusal is the run's.
 func TestDeriveVEXRefusesAnUnreadablePolicy(t *testing.T) {
 	dir := vexFixture(t, "")
 	inv := inventory(t, dir, "a.spdx.json", labelled("A"))
@@ -914,41 +914,18 @@ func TestDeriveVEXIDRefusals(t *testing.T) {
 	}
 }
 
-// writeVerifyPolicy writes the cli fixtures' verify policy, optionally
-// without its build section.
-func writeVerifyPolicy(t *testing.T, dir string, withBuild bool) string {
+// releaseViewPolicy is vexPolicy with the build section that names the
+// release's resource.
+func releaseViewPolicy(t *testing.T) string {
 	t.Helper()
 
-	doc := []byte(testPolicy)
+	build := mustMarshal(t, policyObject(t, testPolicy)["build"])
 
-	if !withBuild {
-		v, err := jsonx.Value(doc)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		m, ok := v.(map[string]any)
-		if !ok {
-			t.Fatal("the test policy is not an object")
-		}
-
-		delete(m, "build")
-
-		if doc, err = jsonx.Marshal(m); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	path := filepath.Join(dir, "verify-policy.json")
-	if err := os.WriteFile(path, doc, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	return path
+	return writePolicy(t, withSections(t, vexPolicy, `"build": `+string(build)))
 }
 
 // TestDeriveVEXReleaseView (stele#397): the view leads under the
-// release's resource — the verify policy's build.resourceUri, equal to
+// release's resource — the policy's build.resourceUri, equal to
 // the purl the canon composes today — and discovery never lists it a
 // second time under its own name.
 func TestDeriveVEXReleaseView(t *testing.T) {
@@ -964,9 +941,8 @@ func TestDeriveVEXReleaseView(t *testing.T) {
 
 	withScanner(t, fakeScanner{})
 
-	args := append(inventoriesArgs(dir, invs),
-		"--repo", "acme/widget", "--version", "1.2.3",
-		"--release-view", view, "--verify-policy", writeVerifyPolicy(t, dir, true))
+	args := append(withPolicy(inventoriesArgs(dir, invs), releaseViewPolicy(t)),
+		"--repo", "acme/widget", "--version", "1.2.3", "--release-view", view)
 
 	var stdout, stderr bytes.Buffer
 
@@ -1005,9 +981,8 @@ func TestDeriveVEXAReleaseDescribedWhole(t *testing.T) {
 
 	withScanner(t, fakeScanner{})
 
-	args := append(inventoriesArgs(dir, invs),
-		"--repo", "acme/widget", "--version", "1.2.3",
-		"--release-view", view, "--verify-policy", writeVerifyPolicy(t, dir, true))
+	args := append(withPolicy(inventoriesArgs(dir, invs), releaseViewPolicy(t)),
+		"--repo", "acme/widget", "--version", "1.2.3", "--release-view", view)
 
 	var stdout, stderr bytes.Buffer
 
@@ -1028,14 +1003,7 @@ func TestDeriveVEXReleaseViewRefusals(t *testing.T) {
 	}
 
 	view := inventory(t, invs, "widget-1.2.3.spdx.json", spdx("widget@v1.2.3"))
-	vp := writeVerifyPolicy(t, dir, true)
-
-	buildless := filepath.Join(t.TempDir(), "x")
-	if err := os.MkdirAll(buildless, 0o750); err != nil {
-		t.Fatal(err)
-	}
-
-	noBuild := writeVerifyPolicy(t, buildless, false)
+	declared := releaseViewPolicy(t)
 
 	coords := []string{"--repo", "acme/widget", "--version", "1.2.3"}
 
@@ -1046,31 +1014,25 @@ func TestDeriveVEXReleaseViewRefusals(t *testing.T) {
 		want  string
 	}{
 		{
-			"a view with no verify policy", append([]string{"--release-view", view}, coords...), exitUsage,
-			"--release-view needs --verify-policy",
+			"a view with no version",
+			[]string{"--release-view", view, "--repo", "acme/widget", "--run", "1"},
+			exitUsage, "--release-view needs --repo and --version",
 		},
 		{
-			"a verify policy with no view", append([]string{"--verify-policy", vp}, coords...), exitUsage,
-			"--verify-policy is read only for --release-view",
+			"a policy naming no release resource",
+			append([]string{"--release-view", view, "--policy", withoutSection(t, declared, "build")}, coords...),
+			exitRefused, "declares no build.resourceUri",
 		},
-		{"a view with no version", []string{
-			"--release-view", view, "--verify-policy", vp, "--repo", "acme/widget",
-			"--run", "1",
-		}, exitUsage, "--release-view needs --repo and --version"},
-		{"an unreadable verify policy", append([]string{"--release-view", view, "--verify-policy", "/nonexistent"},
-			coords...), exitRefused, "derive vex:"},
-		{"a verify policy that does not load", append([]string{
-			"--release-view", view, "--verify-policy",
-			filepath.Join(dir, "policy.json"),
-		}, coords...), exitRefused, "derive vex: verify policy:"},
-		{"a verify policy naming no release resource", append([]string{
-			"--release-view", view, "--verify-policy",
-			noBuild,
-		}, coords...), exitRefused, "declares no build.resourceUri"},
-		{"a view that does not exist", append([]string{
-			"--release-view", filepath.Join(invs, "gone.spdx.json"),
-			"--verify-policy", vp,
-		}, coords...), exitRefused, "--release-view:"},
+		{
+			"a policy with no evidence section to discover the inventories by",
+			append([]string{"--release-view", view, "--policy", withoutSection(t, declared, "evidence")}, coords...),
+			exitRefused, "derive vex: --inventories: the policy declares no evidence section",
+		},
+		{
+			"a view that does not exist",
+			append([]string{"--release-view", filepath.Join(invs, "gone.spdx.json")}, coords...),
+			exitRefused, "--release-view:",
+		},
 	}
 
 	for _, tt := range tests {
@@ -1079,7 +1041,7 @@ func TestDeriveVEXReleaseViewRefusals(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			args := append(inventoriesArgs(dir, invs), tt.extra...)
+			args := append(withPolicy(inventoriesArgs(dir, invs), declared), tt.extra...)
 			if got := runVerb(verbDerive, args, &stdout, &stderr); got != tt.code ||
 				!strings.Contains(stderr.String(), tt.want) {
 				t.Fatalf("derive = %d, stderr %q — want %d and %q", got, stderr.String(), tt.code, tt.want)

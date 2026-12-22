@@ -1,5 +1,5 @@
 // `derive classes`: the evidence classes a release request declares
-// (stele#403). The vocabulary is the assert policy's evidence.classes;
+// (stele#403). The vocabulary is the policy's evidence.classes;
 // this file is the argument surface and the printing, nothing else.
 // What the event is — a tag, a version — stays the workflow's.
 
@@ -19,7 +19,7 @@ const deriveClasses = "classes"
 
 // classesArgs is the mode's whole argument surface.
 type classesArgs struct {
-	policy  string
+	policy  policyFlag
 	classes string
 	given   givenFlag
 }
@@ -66,8 +66,7 @@ func parseClassesArgs(args []string, stderr io.Writer) (*classesArgs, int) {
 
 	flags := flag.NewFlagSet("stele derive classes", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&ca.policy, "policy", "",
-		"path to the assert policy whose evidence.classes is the vocabulary (required)")
+	ca.policy.register(flags, ", whose evidence.classes is the vocabulary (required)")
 	flags.StringVar(&ca.classes, "classes", "", "the requested classes, comma-separated (required)")
 	flags.Var(ca.given, "given",
 		"a request input an expansion turns on, as name=value; repeatable, and an empty value is not given")
@@ -76,7 +75,7 @@ func parseClassesArgs(args []string, stderr io.Writer) (*classesArgs, int) {
 		return nil, exitUsage
 	}
 
-	if ca.policy == "" {
+	if ca.policy.path == "" {
 		if _, err := fmt.Fprintln(stderr, "stele derive classes: --policy is required"); err != nil {
 			return nil, exitIO
 		}
@@ -92,7 +91,7 @@ func parseClassesArgs(args []string, stderr io.Writer) (*classesArgs, int) {
 // classes first, then every declared output key in policy order,
 // always — an output whose expansion did not fire is printed empty.
 func runDeriveClasses(ca *classesArgs, doc io.Writer, out *latch) error {
-	pol, err := loadAssertPolicy(ca.policy)
+	pol, err := ca.policy.load()
 	if err != nil {
 		return fmt.Errorf("derive classes: %w", err)
 	}
@@ -102,7 +101,7 @@ func runDeriveClasses(ca *classesArgs, doc io.Writer, out *latch) error {
 		return fmt.Errorf("derive classes: %w", err)
 	}
 
-	d, err := pol.DeclareClasses(requested, ca.given)
+	d, err := pol.Assert().DeclareClasses(requested, ca.given)
 	if err != nil {
 		return fmt.Errorf("derive classes: %w", err)
 	}

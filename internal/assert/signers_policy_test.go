@@ -3,8 +3,6 @@ package assert_test
 import (
 	"strings"
 	"testing"
-
-	"github.com/monumental-archive/stele/internal/assert"
 )
 
 // TestSignerCertificatesPolicyRefusals: the section is optional, but
@@ -13,7 +11,8 @@ import (
 func TestSignerCertificatesPolicyRefusals(t *testing.T) {
 	t.Parallel()
 
-	const base = `{"schema": 9, "issuer": "https://token.example.com",
+	const base = `{"schema": 10, "issuer": "https://token.example.com",
+	  "trust": {"provenance": {"signerWorkflow": "acme/builder/.github/workflows/build.yml"}},
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
 	    "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json", "classes": {"a": {"bundles": ["b"]}}},
 	  "signerCertificates": {"log": "https://ct.example/2026",
@@ -22,7 +21,7 @@ func TestSignerCertificatesPolicyRefusals(t *testing.T) {
 	      {"workflow": "acme/signer/.github/workflows/sign-source.yml", "callers": ["acme/.github", "acme/tools"]}
 	    ]}}`
 
-	pol, err := assert.LoadPolicy(strings.NewReader(base))
+	pol, err := loadPolicy(base)
 	if err != nil {
 		t.Fatalf("the base policy must load: %v", err)
 	}
@@ -36,10 +35,6 @@ func TestSignerCertificatesPolicyRefusals(t *testing.T) {
 	tests := []struct {
 		name, from, to, want string
 	}{
-		{
-			"issuer missing beside the section", `"issuer": "https://token.example.com",`, ``,
-			"issuer is required when signerCertificates is declared",
-		},
 		{"log absent", `"log": "https://ct.example/2026",`, ``, "signerCertificates.log is absent or empty"},
 		{"log empty", `"log": "https://ct.example/2026"`, `"log": ""`, "signerCertificates.log is absent or empty"},
 		{
@@ -128,7 +123,7 @@ func TestSignerCertificatesPolicyRefusals(t *testing.T) {
 				t.Fatalf("the row's edit %q matched nothing", tt.from)
 			}
 
-			if _, err := assert.LoadPolicy(strings.NewReader(doc)); err == nil || !strings.Contains(err.Error(), tt.want) {
+			if _, err := loadPolicy(doc); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("error = %v, want substring %q", err, tt.want)
 			}
 		})

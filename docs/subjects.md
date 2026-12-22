@@ -7,15 +7,15 @@ pgrx images' "Assemble and refuse a partial set" block, and writes the
 same bytes they wrote.
 
 ```text
-stele derive subjects --policy <assert policy> --class <class>
+stele derive subjects --policy <policy> --class <class>
     --expected <file> --dir <dir>
     [--subjects-out <file> --leg-subjects-out <file>]
     [--registry-subjects-out <file>]
 ```
 
-- `--policy` is the assert policy; `--class` names an entry of its
-  `evidence.classes`, and that entry's `subjects` is the shape judged.
-  A class the policy does not declare, and a class declared with no
+- `--policy` is the policy document; `--class` names an entry of its
+  `evidence.classes`, and that entry's `subjects` is the shape judged. A
+  class the policy does not declare, and a class declared with no
   `subjects`, each refuse by name.
 - `--expected` is the planned legs as data: the matrix's JSON list of
   strings, exactly as the build workflow's plan job states it.
@@ -29,11 +29,11 @@ stele derive subjects --policy <assert policy> --class <class>
 ## The class shapes
 
 What one planned leg must leave behind is the class's subject shape,
-declared on its assert-policy entry
-([assert-policy-schema.md](assert-policy-schema.md), stele#442) and
-nowhere else. No class is the engine's: which classes exist and how
-their assets are named are one organisation's packaging conventions.
-The engine owns the two shape KINDS, because each names a judgment it
+declared on its `evidence.classes` entry
+([policy-schema.md](policy-schema.md#the-evidence-section), stele#442)
+and nowhere else. No class is the engine's: which classes exist and how
+their assets are named are one organisation's packaging conventions. The
+engine owns the two shape KINDS, because each names a judgment it
 computes:
 
 - `files` — a planned entry matching `entry` expands into `assets`,

@@ -38,14 +38,15 @@ const (
 	orgSigner = "monumental-archive/signer/.github/workflows/sign.yml"
 )
 
-// basePolicy is an assert policy declaring the org's first-party scope,
+// basePolicy is a policy declaring the org's first-party scope,
 // a shared signer's requiring the runner environment the recorded
 // certificates state, and the official postgres image upstream.
 func basePolicy() string { return scopedPolicy(orgSigner, "github-hosted") }
 
 // scopedPolicy is basePolicy with the scope's runner environment named.
 func scopedPolicy(signer, runner string) string {
-	return `{"schema": 9, "issuer": "https://token.actions.githubusercontent.com",
+	return `{"schema": 10, "issuer": "https://token.actions.githubusercontent.com",
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 	    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
 	    "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}},
@@ -109,7 +110,7 @@ func runBase(t *testing.T, policyDoc string, args ...string) (int, string, strin
 
 	var stdout, stderr bytes.Buffer
 
-	argv := append([]string{"verify", "base", "--assert-policy", tempFile(t, "assert-policy.json", policyDoc)},
+	argv := append([]string{"verify", "base", "--policy", tempFile(t, "policy.json", policyDoc)},
 		args...)
 	code := Run(argv, &stdout, &stderr)
 
@@ -267,7 +268,8 @@ func TestVerifyBaseRecorded(t *testing.T) {
 // with the identity the schema document's example spells — each
 // repository signing with its own publish workflow at the release tag.
 func documentedPolicy() string {
-	return `{"schema": 9, "issuer": "https://token.actions.githubusercontent.com",
+	return `{"schema": 10, "issuer": "https://token.actions.githubusercontent.com",
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 	    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
 	    "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}},
@@ -442,7 +444,7 @@ func TestVerifyBaseNothingToJudge(t *testing.T) {
 func TestVerifyBaseUsage(t *testing.T) {
 	t.Parallel()
 
-	const noSection = `{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
+	const noSection = `{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 	  "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
 	  "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}}`
 
@@ -462,7 +464,7 @@ func TestVerifyBaseUsage(t *testing.T) {
 			`--bind names group "major" twice — one group, one value`,
 		},
 		{"an unknown flag", "", []string{"--refs", pgBaseRef}, "flag provided but not defined: -refs"},
-		{"a policy that does not load", `{"schema": 9}`, nil, "assert: policy:"},
+		{"a policy that does not load", `{"schema": 10}`, nil, ": policy: issuer must be present"},
 		{"a policy with no base section", noSection, nil, "declares no evidence.baseImages section — there is" +
 			" nothing to judge a base against"},
 		{
@@ -500,13 +502,13 @@ func TestVerifyBaseUsage(t *testing.T) {
 	var stderr bytes.Buffer
 
 	if code := Run([]string{"verify", "base"}, &bytes.Buffer{}, &stderr); code != exitUsage ||
-		stderr.String() != "stele verify base: --assert-policy is required\n" {
+		stderr.String() != "stele verify base: --policy is required\n" {
 		t.Fatalf("no policy: code %d, stderr %q", code, stderr.String())
 	}
 
 	stderr.Reset()
 
-	if code := Run([]string{"verify", "base", "--assert-policy", filepath.Join(t.TempDir(), "absent.json")},
+	if code := Run([]string{"verify", "base", "--policy", filepath.Join(t.TempDir(), "absent.json")},
 		&bytes.Buffer{}, &stderr); code != exitUsage || !strings.Contains(stderr.String(), "absent.json") {
 		t.Fatalf("an absent policy: code %d, stderr %q", code, stderr.String())
 	}
@@ -673,7 +675,7 @@ func TestVerifyBaseWriteFailures(t *testing.T) {
 	swapBaseForge(t, gh.Snapshot{Dir: "testdata/base-images"})
 	swapStatements(t, statementsFor(upstreamPlatforms(pgUpstreamURI)))
 
-	policy := tempFile(t, "assert-policy.json", basePolicy())
+	policy := tempFile(t, "policy.json", basePolicy())
 	root := publicGood(t)
 
 	for _, args := range [][]string{
@@ -685,7 +687,7 @@ func TestVerifyBaseWriteFailures(t *testing.T) {
 		append(refArgs(pgBaseRef), "--facts-out", filepath.Join(t.TempDir(), "facts.json")),
 		append(refArgs(latestRef), "--facts-out", "facts.json"),
 	} {
-		sweepWriteFailures(t, append([]string{"verify", "base", "--assert-policy", policy, "--trusted-root", root},
+		sweepWriteFailures(t, append([]string{"verify", "base", "--policy", policy, "--trusted-root", root},
 			args...))
 	}
 }

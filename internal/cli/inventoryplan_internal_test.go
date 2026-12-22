@@ -1,5 +1,5 @@
 // Wiring tests for `derive inventory-plan` (stele#396): every usage
-// refusal, the planned-prefix read from the assert policy, and the
+// refusal, the planned-prefix read from the policy, and the
 // placement of the plan. The producer's own guards are tabled in
 // internal/release.
 //
@@ -26,7 +26,9 @@ import (
 // class whose binaries carry their own inventory, and a class with no
 // inventory declared.
 const inventoryPlanPolicy = `{
-  "schema": 9,
+  "schema": 10,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -78,7 +80,7 @@ func fixtureCrateDir(t *testing.T) string {
 func writeInventoryPlanPolicy(t *testing.T, body string) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "assert-policy.json")
+	path := filepath.Join(t.TempDir(), "policy.json")
 	if err := os.WriteFile(path, []byte(body), ownerRW); err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +210,7 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 // asserted by message.
 func TestDeriveInventoryPlanRefusals(t *testing.T) {
 	policy := writeInventoryPlanPolicy(t, inventoryPlanPolicy)
-	notAPolicy := writeInventoryPlanPolicy(t, `{"schema": 9}`)
+	notAPolicy := writeInventoryPlanPolicy(t, `{"schema": 10}`)
 
 	tests := []struct {
 		name string
@@ -259,7 +261,7 @@ func TestDeriveInventoryPlanRefusals(t *testing.T) {
 				"inventory-plan", "--class", "rust-crate", "--policy", filepath.Join(t.TempDir(), "absent.json"),
 			},
 			code: exitRefused,
-			want: "derive inventory-plan: open ",
+			want: "derive inventory-plan: reading the policy (--policy): open ",
 		},
 		{
 			name: "a policy that does not load",
@@ -274,7 +276,7 @@ func TestDeriveInventoryPlanRefusals(t *testing.T) {
 				"--policy", writeInventoryPlanPolicy(t, strings.Replace(inventoryPlanPolicy, `"rust-crate"`, `"crates"`, 1)),
 			},
 			code: exitRefused,
-			want: `derive inventory-plan: class "rust-crate" is not declared in the assert policy`,
+			want: `derive inventory-plan: class "rust-crate" is not declared in the policy`,
 		},
 		{
 			name: "a class declaring two planned prefixes refuses at load",

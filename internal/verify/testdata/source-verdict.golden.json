@@ -15,7 +15,7 @@
     "timeVerified": "2026-11-17T12:00:00Z",
     "resourceUri": "git+https://github.com/acme/widget",
     "policy": {
-      "uri": "https://github.com/acme/canon/blob/x/slsa/verify-policy.json",
+      "uri": "https://github.com/acme/canon/blob/x/slsa/policy.json",
       "digest": { "gitCommit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
     },
     "inputAttestations": [

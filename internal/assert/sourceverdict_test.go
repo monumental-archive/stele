@@ -21,11 +21,10 @@ const sourceAsset = "source-verdict.json"
 // from the given machinery version, beside a tags section declaring
 // the given epochs. The fixture release's machinery version is 9.9.9.
 func sourcePolicyJSON(from, epochs string) string {
-	doc := strings.Replace(testPolicyJSON, `"schema": 9,`, `"schema": 9,
-  "issuer": "https://token.example.com",
-  "tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
+	doc := strings.Replace(testPolicyJSON, `"evidence": {`, `"tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
     "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
-    "notesRef": "refs/notes/commits", "epochs": `+epochs+`},`, 1)
+    "notesRef": "refs/notes/commits", "epochs": `+epochs+`},
+  "evidence": {`, 1)
 
 	return strings.Replace(doc, `"storeVsaFromVersion": "1.13.0",`,
 		fmt.Sprintf(`"storeVsaFromVersion": "1.13.0", "sourceVerdictFromVersion": %q, "sourceVerdictBundle": %q,`,
@@ -37,7 +36,7 @@ func sourcePolicyJSON(from, epochs string) string {
 func sourcePolicy(t *testing.T, from string) *assert.Policy {
 	t.Helper()
 
-	p, err := assert.LoadPolicy(strings.NewReader(sourcePolicyJSON(from, `{"widget": "v0.1.0"}`)))
+	p, err := loadPolicy(sourcePolicyJSON(from, `{"widget": "v0.1.0"}`))
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}
@@ -244,12 +243,12 @@ func TestSourceVerdictOwed(t *testing.T) {
 	t.Parallel()
 
 	signing := sourcePolicy(t, "1.70.0")
-	noEpoch, err := assert.LoadPolicy(strings.NewReader(testPolicyJSON))
+	noEpoch, err := loadPolicy(testPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	pending, err := assert.LoadPolicy(strings.NewReader(sourcePolicyJSON("1.70.0", `{"widget": "pending"}`)))
+	pending, err := loadPolicy(sourcePolicyJSON("1.70.0", `{"widget": "pending"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +263,7 @@ func TestSourceVerdictOwed(t *testing.T) {
 	}{
 		{
 			"no epoch declared", noEpoch, "v1.0.0", "9.9.9", false,
-			"the assert policy declares no evidence.sourceVerdictFromVersion",
+			"the policy declares no evidence.sourceVerdictFromVersion",
 		},
 		{
 			"machinery before the epoch", signing, "v1.0.0", "1.69.9", false,
@@ -294,7 +293,7 @@ func TestSourceVerdictOwed(t *testing.T) {
 	// refused at load (the epoch needs the tag obligation), so the arm
 	// is reached only by passing no tags section at all.
 	if owed, why := assert.SourceVerdictOwed(signing.Evidence, nil, "widget", "v1.0.0", "1.70.0"); owed ||
-		why != "the assert policy declares no tags section" {
+		why != "the policy declares no tags section" {
 		t.Fatalf("SourceVerdictOwed without tags = %v %q", owed, why)
 	}
 }

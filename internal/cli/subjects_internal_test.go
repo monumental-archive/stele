@@ -189,7 +189,7 @@ func TestDeriveSubjectsUsage(t *testing.T) {
 		{
 			"a policy that does not load",
 			[]string{"--policy", goPlan, "--class", "go-binary", "--expected", goPlan, "--dir", goDir},
-			"assert: policy: jsonx: decode:",
+			": policy: jsonx: decode:",
 		},
 		{
 			"registry lines asked of a file class",

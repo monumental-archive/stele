@@ -7,10 +7,10 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 )
 
-// inventoryPolicy is a minimal assert policy whose one class, "x",
+// inventoryPolicy is a minimal policy whose one class, "x",
 // carries the given extra members — its assetPrefixes and inventory.
 func inventoryPolicy(members string) string {
-	return `{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
+	return `{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
 	  "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json",
 	  "classes": {"x": {"bundles": ["a.intoto.jsonl"]` + members + `}}}}`
 }
@@ -115,18 +115,18 @@ func TestInventoryDeclarations(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := assert.LoadPolicy(strings.NewReader(inventoryPolicy(tt.members)))
+			_, err := loadPolicy(inventoryPolicy(tt.members))
 
 			if tt.want == "" {
 				if err != nil {
-					t.Fatalf("LoadPolicy = %v, want the declaration to load", err)
+					t.Fatalf("Load = %v, want the declaration to load", err)
 				}
 
 				return
 			}
 
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("LoadPolicy error = %v\nwant it to carry %q", err, tt.want)
+				t.Fatalf("Load error = %v\nwant it to carry %q", err, tt.want)
 			}
 		})
 	}
@@ -137,9 +137,9 @@ func TestInventoryDeclarations(t *testing.T) {
 func TestInventoryTemplates(t *testing.T) {
 	t.Parallel()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(inventoryPolicy(plannedPrefix +
+	pol, err := loadPolicy(inventoryPolicy(plannedPrefix +
 		`, "inventory": {"kind": "variants", "artifact": "{package}_v{variant}", "features": ["v{variant}", "std"],` +
-		` "noDefaultFeatures": false}`)))
+		` "noDefaultFeatures": false}`))
 	if err != nil {
 		t.Fatal(err)
 	}

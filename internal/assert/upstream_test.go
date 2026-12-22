@@ -30,9 +30,9 @@ const (
 func upstreamPolicy(t *testing.T, members string) *assert.Policy {
 	t.Helper()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(storePolicy(`"baseImages": {` + members + `}`)))
+	pol, err := loadPolicy(storePolicy(`"baseImages": {` + members + `}`))
 	if err != nil {
-		t.Fatalf("LoadPolicy = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
 	return pol
@@ -115,9 +115,9 @@ func TestUpstreamRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := assert.LoadPolicy(strings.NewReader(storePolicy(`"baseImages": {` + tt.members + `}`)))
+			_, err := loadPolicy(storePolicy(`"baseImages": {` + tt.members + `}`))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("LoadPolicy = %v, want it to contain %q", err, tt.want)
+				t.Fatalf("Load = %v, want it to contain %q", err, tt.want)
 			}
 		})
 	}
@@ -274,7 +274,7 @@ func TestUpstreamBinds(t *testing.T) {
 	}
 }
 
-// TestUpstreamHandBuilt holds the guards LoadPolicy shadows: an entry
+// TestUpstreamHandBuilt holds the guards Load shadows: an entry
 // built by hand with a pattern that does not compile, or an image that
 // is no reference, refuses rather than judging.
 func TestUpstreamHandBuilt(t *testing.T) {

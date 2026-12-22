@@ -311,11 +311,12 @@ func signerFillers(n int) [][]byte {
 	return out
 }
 
-// signerPolicyFile writes an assert policy watching logURL.
+// signerPolicyFile writes a policy watching logURL.
 func signerPolicyFile(t *testing.T, logURL string) string {
 	t.Helper()
 
-	doc := fmt.Sprintf(`{"schema": 9, "issuer": "https://token.actions.githubusercontent.com",
+	doc := fmt.Sprintf(`{"schema": 10, "issuer": "https://token.actions.githubusercontent.com",
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "population": {"repositories": [{"repo": ".github"}, {"repo": "signer"}]},
   "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt", "umbrellaBundle": "u.jsonl",
     "manifestAsset": "m.json", "classes": {"a": {"bundles": ["b"]}}},
@@ -323,7 +324,7 @@ func signerPolicyFile(t *testing.T, logURL string) string {
     {"workflow": "monumental-archive/signer/.github/workflows/sign.yml", "callers": ["monumental-archive/.github"]}]}}`,
 		logURL)
 
-	path := filepath.Join(t.TempDir(), "assert-policy.json")
+	path := filepath.Join(t.TempDir(), "policy.json")
 	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -501,7 +502,7 @@ func TestAssertSignerCertificatesRefusals(t *testing.T) {
 	}
 
 	noSection := filepath.Join(dir, "no-section.json")
-	if err := os.WriteFile(noSection, []byte(`{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json",
+	if err := os.WriteFile(noSection, []byte(`{`+minimalMembers+`, "evidence": {"sbomSuffix": ".spdx.json",
 	  "checksums": "c.txt", "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json",
 	  "classes": {"a": {"bundles": ["b"]}}}}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -545,7 +546,7 @@ func TestAssertSignerCertificatesRefusals(t *testing.T) {
 		{
 			"a policy that does not load",
 			[]string{"--policy", corrupt, "--checkpoint", fresh, "--org", "a"},
-			"assert: policy:",
+			": policy: ",
 		},
 		{
 			"a policy declaring no watch",
@@ -1044,8 +1045,9 @@ func signingWorld(t *testing.T, deleteSigner, deleteCaller, unreachable bool) (s
 
 	swapForge(t, signingForge(t, run, publish, release))
 
-	policy := filepath.Join(t.TempDir(), "assert-policy.json")
-	if err := os.WriteFile(policy, []byte(fmt.Sprintf(`{"schema": 9,
+	policy := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(policy, []byte(fmt.Sprintf(`{"schema": 10,
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "population": {"repositories": [{"repo": ".github"}, {"repo": "signer"}, {"repo": "widget"}]},
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt", "umbrellaBundle": "u.jsonl",

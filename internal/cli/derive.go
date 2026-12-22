@@ -194,7 +194,7 @@ graph for a tree tracking no manifest — and the list of
 documents the release decision covers on stdout`},
 			{name: deriveInventoryPlan, run: deriveInventoryPlanCmd, about: `a build leg's inventory plan, the document
 assert plans judges, by the kind the class declares in
-the assert policy: one entry per packaged crate, or one
+the policy: one entry per packaged crate, or one
 per variant cell, named under the class's planned prefix`},
 			{name: derivePopulation, run: derivePopulationCmd, about: `the population every assert target walks, printed:
 each member's resolved tracks and the reconciliation
@@ -202,7 +202,7 @@ by name; exit 1 when roster and listing disagree, 4
 when the listing cannot be read. With --repo and
 --tracks: is it a member, and do the tracks match`},
 			{name: deriveClasses, run: deriveClassesCmd, about: `the evidence classes a release request declares: each
-requested class validated against the assert policy's
+requested class validated against the policy's
 evidence.classes and expanded as its declares say,
 printed as classes=<list> and each declared output`},
 		},

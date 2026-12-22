@@ -1,6 +1,6 @@
 // The build-time base gate (stele#402): every reference a build is
 // about to instantiate, judged BEFORE it is instantiated, under the
-// one declaration in the assert policy that claims it — a first-party
+// one declaration in the policy that claims it — a first-party
 // scope's provenance judgment, of whichever kind the scope is, or an
 // official image's published provenance held to its declared source.
 // The corpus walk (assert evidence) applies the same first-party
@@ -234,18 +234,18 @@ func (r *baseRun) judge() {
 // verifyBase runs the build-time base gate.
 func verifyBase(args []string, stdout, stderr io.Writer) int {
 	var (
-		policyPath, factsOut string
-		refs                 baseRefs
-		binds                baseBinds
-		jsonOut              bool
-		root                 rootFlags
+		policyAt policyFlag
+		factsOut string
+		refs     baseRefs
+		binds    baseBinds
+		jsonOut  bool
+		root     rootFlags
 	)
 
 	fs := flag.NewFlagSet("stele verify base", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&policyPath, "assert-policy", "",
-		"the assert policy whose evidence.baseImages declares the first-party scopes and upstream entries a"+
-			" reference is judged under (required)")
+	policyAt.register(fs, ", whose evidence.baseImages declares the first-party scopes and upstream entries a"+
+		" reference is judged under (required)")
 	fs.Var(&refs, "ref",
 		"one base reference the build instantiates, as its build file pins it (image:tag@sha256:…); repeatable."+
 			" Each is judged under the one declaration that claims it, and one nothing claims is named as not"+
@@ -276,11 +276,11 @@ func verifyBase(args []string, stdout, stderr io.Writer) int {
 	switch {
 	case fs.NArg() > 0:
 		return fail(fmt.Sprintf("unexpected argument %q — every reference is passed as --ref", fs.Arg(0)))
-	case policyPath == "":
-		return fail("--assert-policy is required")
+	case policyAt.path == "":
+		return fail("--policy is required")
 	}
 
-	pol, err := loadBasePolicy(policyPath)
+	pol, err := loadBasePolicy(&policyAt)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -353,25 +353,21 @@ func verifyBase(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// loadBasePolicy reads the assert policy and refuses one with no
+// loadBasePolicy reads the policy and refuses one with no
 // evidence.baseImages section: a gate with nothing to judge against
 // would name every reference not judged and pass, and the likelier
 // cause is the wrong policy file.
-func loadBasePolicy(path string) (*assert.Policy, error) {
-	pf, err := os.Open(path) //nolint:gosec // the policy path is operator-supplied by design
-	if err != nil {
-		return nil, err //nolint:wrapcheck // the path is in the message; a prefix would say it twice
-	}
-	defer pf.Close() //nolint:errcheck // read-only close
-
-	pol, err := assert.LoadPolicy(pf)
+func loadBasePolicy(policyAt *policyFlag) (*assert.Policy, error) {
+	doc, err := policyAt.load()
 	if err != nil {
 		return nil, err
 	}
 
-	if pol.Evidence.BaseImages == nil {
+	pol := doc.Assert()
+
+	if pol.Evidence == nil || pol.Evidence.BaseImages == nil {
 		return nil, fmt.Errorf("%s declares no evidence.baseImages section — there is nothing to judge a base"+
-			" against", path)
+			" against", policyAt.path)
 	}
 
 	return pol, nil

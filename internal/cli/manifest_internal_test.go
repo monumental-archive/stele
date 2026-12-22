@@ -30,7 +30,9 @@ import (
 
 // manifestPolicyJSON is the evidence vocabulary the stamping reads.
 const manifestPolicyJSON = `{
-  "schema": 9,
+  "schema": 10,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -76,7 +78,7 @@ func newRelease(t *testing.T, files, bundles map[string]string) releaseFixture {
 	r := releaseFixture{
 		assets:  filepath.Join(root, "dist"),
 		bundles: filepath.Join(root, "bundle"),
-		policy:  filepath.Join(root, "assert-policy.json"),
+		policy:  filepath.Join(root, "policy.json"),
 		tree:    filepath.Join(root, "canon"),
 	}
 
@@ -116,7 +118,7 @@ func newRelease(t *testing.T, files, bundles map[string]string) releaseFixture {
 func (r releaseFixture) args(classes string, extra ...string) []string {
 	return append([]string{
 		"manifest", "--classes", classes, "--store-vsa", "true", "--machinery-tree", r.tree,
-		"--assets-dir", r.assets, "--bundles-dir", r.bundles, "--assert-policy", r.policy,
+		"--assets-dir", r.assets, "--bundles-dir", r.bundles, "--policy", r.policy,
 	}, extra...)
 }
 
@@ -231,8 +233,8 @@ func TestEmitManifestUsage(t *testing.T) {
 			return dropFlag(r.args("go-binary"), "--bundles-dir")
 		}, "--bundles-dir is required"},
 		{"no policy", func(_ *testing.T, r releaseFixture) []string {
-			return dropFlag(r.args("go-binary"), "--assert-policy")
-		}, "--assert-policy is required"},
+			return dropFlag(r.args("go-binary"), "--policy")
+		}, "--policy is required"},
 		{"a stray argument", func(_ *testing.T, r releaseFixture) []string {
 			return append(r.args("go-binary"), "extra")
 		}, `unexpected argument "extra"`},
@@ -240,23 +242,18 @@ func TestEmitManifestUsage(t *testing.T) {
 			return append(r.args("go-binary"), "--assets", "x")
 		}, "flag provided but not defined: -assets"},
 		{"an unreadable policy", func(_ *testing.T, r releaseFixture) []string {
-			return setFlag(r.args("go-binary"), "--assert-policy", "/no/such/policy.json")
+			return setFlag(r.args("go-binary"), "--policy", "/no/such/policy.json")
 		}, "/no/such/policy.json"},
 		{"a policy this build refuses", func(t *testing.T, r releaseFixture) []string {
 			t.Helper()
 
-			return setFlag(r.args("go-binary"), "--assert-policy", filepath.Join(r.tree, "CITATION.cff"))
+			return setFlag(r.args("go-binary"), "--policy", filepath.Join(r.tree, "CITATION.cff"))
 		}, "stele emit manifest: "},
 		{"a policy with no evidence vocabulary", func(t *testing.T, r releaseFixture) []string {
 			t.Helper()
 
-			bare := filepath.Join(t.TempDir(), "policy.json")
-			if err := os.WriteFile(bare, []byte(`{"schema": 9}`), 0o600); err != nil {
-				t.Fatal(err)
-			}
-
-			return setFlag(r.args("go-binary"), "--assert-policy", bare)
-		}, "assert: policy: evidence is absent"},
+			return setFlag(r.args("go-binary"), "--policy", writePolicy(t, "{"+minimalMembers+"}"))
+		}, "stele emit manifest: the policy declares no evidence section"},
 		// Every way the caller's class split can disagree with the
 		// assets the release actually published. Each is a distinct
 		// route to an artifact judged by the wrong population, or by
@@ -540,10 +537,10 @@ func TestEmitManifestTypesTheSourceVerdictEvidence(t *testing.T) {
 	declared := strings.Replace(manifestPolicyJSON, `"storeVsaFromVersion": "1.13.0",`,
 		`"storeVsaFromVersion": "1.13.0", "sourceVerdictFromVersion": "1.40.0", `+
 			`"sourceVerdictBundle": "source-verdict.json",`, 1)
-	declared = strings.Replace(declared, `"schema": 9,`, `"schema": 9, "issuer": "https://token.example.com",
-  "tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
+	declared = strings.Replace(declared, `"evidence": {`, `"tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
     "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
-    "notesRef": "refs/notes/commits", "epochs": {"widget": "v0.1.0"}},`, 1)
+    "notesRef": "refs/notes/commits", "epochs": {"widget": "v0.1.0"}},
+  "evidence": {`, 1)
 
 	if err := os.WriteFile(r.policy, []byte(declared), 0o600); err != nil {
 		t.Fatal(err)

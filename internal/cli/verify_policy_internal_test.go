@@ -10,23 +10,22 @@ package cli
 
 import (
 	"bytes"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// The minimal document of each kind, at the implemented epoch. Both
-// are floors, not samples: every field present is one its loader
-// demands, so a row that breaks one field breaks exactly that field.
+// The smallest document, and the smallest that declares an evidence
+// section, at the implemented epoch. Both are floors, not samples:
+// every field present is one the loader demands, so a row that breaks
+// one field breaks exactly that field.
 const (
-	cleanVerifyPolicy = `{
-	  "schema": 9,
+	cleanPolicy = `{
+	  "schema": 10,
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "trust": {
 	    "provenance": {
@@ -35,8 +34,9 @@ const (
 	  }
 	}`
 
-	cleanAssertPolicy = `{
-	  "schema": 9,
+	cleanEvidencePolicy = `{
+	  "schema": 10,
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "evidence": {
 	    "sbomSuffix": ".spdx.json",
@@ -53,10 +53,11 @@ const (
 // how an adopter asks "does what I committed still load against what
 // I pin", so both directions are measured through it.
 const (
-	// bothScopesAssertPolicy names both mechanisms — the world the
+	// bothScopesPolicy names both mechanisms — the world the
 	// closed four-field block could not describe at any value.
-	bothScopesAssertPolicy = `{
-	  "schema": 9,
+	bothScopesPolicy = `{
+	  "schema": 10,
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "evidence": {
 	    "sbomSuffix": ".spdx.json",
@@ -86,11 +87,12 @@ const (
 	  }
 	}`
 
-	// preScopesAssertPolicy is the block as it stood before the
+	// preScopesPolicy is the block as it stood before the
 	// reshape, at the CURRENT epoch: the document a consumer holds
 	// when the pin moves ahead of the policy edit.
-	preScopesAssertPolicy = `{
-	  "schema": 9,
+	preScopesPolicy = `{
+	  "schema": 10,
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "evidence": {
 	    "sbomSuffix": ".spdx.json",
@@ -108,21 +110,8 @@ const (
 	}`
 )
 
-// writePolicyDoc puts one document on disk and hands back its path.
-func writePolicyDoc(t *testing.T, name, content string) string {
-	t.Helper()
-
-	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatalf("writing %s: %v", name, err)
-	}
-
-	return path
-}
-
 // TestVerifyPolicyMirrorsTheLoader walks the document shapes the
-// command exists to tell apart, for both kinds. The oracle for every
-// refusing row is the loader itself, run here on the same bytes: the
+// command exists to tell apart. The oracle for every refusing row is the loader itself, run here on the same bytes: the
 // command must exit non-zero exactly when the loader errors, and print
 // exactly what it said.
 func TestVerifyPolicyMirrorsTheLoader(t *testing.T) {
@@ -135,54 +124,49 @@ func TestVerifyPolicyMirrorsTheLoader(t *testing.T) {
 	// #107's order, observed from outside.
 	rows := []struct {
 		name    string
-		flag    string
 		content string
 		code    int
 	}{
-		{"a clean verify policy", "--verify-policy", cleanVerifyPolicy, exitOK},
-		{"a clean assert policy", "--assert-policy", cleanAssertPolicy, exitOK},
+		{"the smallest policy", cleanPolicy, exitOK},
+		{"a policy declaring an evidence section", cleanEvidencePolicy, exitOK},
 		{
-			"a verify policy one epoch behind", "--verify-policy",
-			strings.Replace(cleanVerifyPolicy, `"schema": 9`, `"schema": 5`, 1), exitRefused,
-		},
-		{
-			"an assert policy one epoch behind", "--assert-policy",
-			strings.Replace(cleanAssertPolicy, `"schema": 9`, `"schema": 5`, 1), exitRefused,
+			"a policy an epoch behind",
+			strings.Replace(cleanEvidencePolicy, `"schema": 10`, `"schema": 5`, 1), exitRefused,
 		},
 		{
 			// proofFloor as a string is the shape the live incident
 			// carried before it became a floor-with-a-from: right
 			// epoch, wrong type, so only the strict decode can refuse
 			// it.
-			"an assert policy whose proofFloor is a string", "--assert-policy",
-			strings.Replace(cleanAssertPolicy, `"classes"`,
+			"a policy whose proofFloor is a string",
+			strings.Replace(cleanEvidencePolicy, `"classes"`,
 				`"proofFloor": "certificate-transparency", "classes"`, 1), exitRefused,
 		},
 		{
-			"a verify policy declaring a key this engine has no field for", "--verify-policy",
-			strings.Replace(cleanVerifyPolicy, `"schema": 9`, `"schema": 9, "sourceLevel": 4`, 1), exitRefused,
+			"a policy declaring a key this engine has no field for",
+			strings.Replace(cleanPolicy, `"schema": 10`, `"schema": 10, "sourceLevel": 4`, 1), exitRefused,
 		},
 		{
-			"a document carrying no schema at all", "--verify-policy",
-			strings.Replace(cleanVerifyPolicy, `"schema": 9,`, ``, 1), exitRefused,
+			"a document carrying no schema at all",
+			strings.Replace(cleanPolicy, `"schema": 10,`, ``, 1), exitRefused,
 		},
 		// The stele#247 reshape, measured from outside in both
 		// directions: the scoped shape loads at this epoch, and the
 		// block it replaced refuses here rather than at whatever verb
 		// the consumer next runs.
-		{"an assert policy naming both approval scopes", "--assert-policy", bothScopesAssertPolicy, exitOK},
-		{"an assert policy carrying the pre-scopes block", "--assert-policy", preScopesAssertPolicy, exitRefused},
+		{"a policy naming both approval scopes", bothScopesPolicy, exitOK},
+		{"a policy carrying the pre-scopes block", preScopesPolicy, exitRefused},
 	}
 
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
 
-			path := writePolicyDoc(t, "policy.json", row.content)
+			path := writePolicy(t, row.content)
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{"verify", modePolicy, row.flag, path}, &stdout, &stderr)
+			code := Run([]string{"verify", modePolicy, "--policy", path}, &stdout, &stderr)
 			if code != row.code {
 				t.Errorf("exit = %d, want %d (stderr: %s)", code, row.code, stderr.String())
 			}
@@ -191,7 +175,7 @@ func TestVerifyPolicyMirrorsTheLoader(t *testing.T) {
 				t.Errorf("wrote %q to stdout — the load-check answers with its exit status", stdout.String())
 			}
 
-			want := loaderVerdict(t, row.flag, row.content)
+			want := loaderVerdict(row.content)
 
 			switch row.code {
 			case exitOK:
@@ -215,28 +199,15 @@ func TestVerifyPolicyMirrorsTheLoader(t *testing.T) {
 	}
 }
 
-// loaderVerdict runs the engine loader the flag names over the same
-// bytes, and reports its message ("" when it accepts them). This is
-// the oracle: the command is correct when it says what this says.
-func loaderVerdict(t *testing.T, flag, content string) string {
-	t.Helper()
-
-	var err error
-
-	switch flag {
-	case "--assert-policy":
-		_, err = assert.LoadPolicy(strings.NewReader(content))
-	case "--verify-policy":
-		_, err = policy.Load(strings.NewReader(content))
-	default:
-		t.Fatalf("no loader for %q", flag)
+// loaderVerdict runs the engine's loader over the same bytes, and
+// reports its message ("" when it accepts them). This is the oracle:
+// the command is correct when it says what this says.
+func loaderVerdict(content string) string {
+	if _, err := policyfile.Load([]byte(content)); err != nil {
+		return err.Error()
 	}
 
-	if err == nil {
-		return ""
-	}
-
-	return err.Error()
+	return ""
 }
 
 // TestVerifyPolicyRefusesItsOwnUsage covers the branches that answer
@@ -246,24 +217,23 @@ func loaderVerdict(t *testing.T, flag, content string) string {
 func TestVerifyPolicyRefusesItsOwnUsage(t *testing.T) {
 	t.Parallel()
 
-	good := writePolicyDoc(t, "policy.json", cleanVerifyPolicy)
-	assertGood := writePolicyDoc(t, "assert.json", cleanAssertPolicy)
-
 	rows := []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"neither kind named", nil, "one of --assert-policy or --verify-policy is required"},
-		{
-			"both kinds named",
-			[]string{"--verify-policy", good, "--assert-policy", assertGood},
-			"--assert-policy and --verify-policy are exclusive",
-		},
+		{"no policy named", nil, "--policy is required"},
 		{
 			"a path that is not there",
-			[]string{"--verify-policy", filepath.Join(t.TempDir(), "absent.json")},
-			"no such file",
+			[]string{"--policy", filepath.Join(t.TempDir(), "absent.json")},
+			"reading the policy (--policy): ",
+		},
+		{
+			// It opens, on every Unix, and then does not read: the
+			// loader never ran, so it is no document's verdict.
+			"a path that is a directory",
+			[]string{"--policy", t.TempDir()},
+			"is a directory",
 		},
 	}
 
@@ -288,35 +258,6 @@ func TestVerifyPolicyRefusesItsOwnUsage(t *testing.T) {
 				t.Errorf("refusal %q does not name the command that refused", got)
 			}
 		})
-	}
-}
-
-// TestVerifyPolicyReadFailureIsTheLoadersVerdict pins the boundary
-// between the two non-zero answers, which sits where the operating
-// system puts it and not where a reader might guess. A path that does
-// not open never reaches the loader, so it is a usage error; a path
-// that OPENS and then fails to read — a directory, on every Unix — is
-// refused inside the loader, so it is a document verdict and crosses
-// with the loader's own message. The command does not stat the path to
-// pre-empt this: deciding what a readable document is would be an
-// opinion of its own, beside the engine's.
-func TestVerifyPolicyReadFailureIsTheLoadersVerdict(t *testing.T) {
-	t.Parallel()
-
-	var stdout, stderr bytes.Buffer
-
-	code := Run([]string{"verify", modePolicy, "--assert-policy", t.TempDir()}, &stdout, &stderr)
-	if code != exitRefused {
-		t.Errorf("exit = %d, want exitRefused — the loader ran and refused", code)
-	}
-
-	got := stderr.String()
-	if strings.HasPrefix(got, "stele verify policy: ") {
-		t.Errorf("refusal %q wears the command's name — a loader verdict crosses unimproved", got)
-	}
-
-	if !strings.Contains(got, "is a directory") {
-		t.Errorf("refusal %q does not say what went wrong", got)
 	}
 }
 
@@ -366,8 +307,8 @@ func TestVerifyPolicyReachesNothing(t *testing.T) {
 		return nil, errSinkI
 	}
 
-	clean := writePolicyDoc(t, "clean.json", cleanVerifyPolicy)
-	stale := writePolicyDoc(t, "stale.json", strings.Replace(cleanVerifyPolicy, `"schema": 9`, `"schema": 5`, 1))
+	clean := writePolicy(t, cleanPolicy)
+	stale := writePolicy(t, strings.Replace(cleanPolicy, `"schema": 10`, `"schema": 5`, 1))
 
 	for _, row := range []struct {
 		name string
@@ -380,7 +321,7 @@ func TestVerifyPolicyReachesNothing(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if code := Run([]string{"verify", modePolicy, "--verify-policy", row.path}, &stdout, &stderr); code != row.want {
+			if code := Run([]string{"verify", modePolicy, "--policy", row.path}, &stdout, &stderr); code != row.want {
 				t.Errorf("exit = %d, want %d", code, row.want)
 			}
 		})
@@ -391,10 +332,10 @@ func TestVerifyPolicyReachesNothing(t *testing.T) {
 // loader's refusal and the command's own usage error. A clean load
 // writes nothing, so there is no stream on it to fail.
 func TestVerifyPolicyStreamGuards(t *testing.T) {
-	stale := writePolicyDoc(t, "stale.json", strings.Replace(cleanAssertPolicy, `"schema": 9`, `"schema": 5`, 1))
+	stale := writePolicy(t, strings.Replace(cleanEvidencePolicy, `"schema": 10`, `"schema": 5`, 1))
 
 	t.Run("a refused document", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"verify", modePolicy, "--assert-policy", stale})
+		sweepWriteFailures(t, []string{"verify", modePolicy, "--policy", stale})
 	})
 
 	t.Run("a usage refusal", func(t *testing.T) {

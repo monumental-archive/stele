@@ -28,20 +28,19 @@ refusal share one definition.
 ## One epoch for live-read documents
 
 Every stele document that is **read live** carries the SAME number,
-`schema`, currently **9**:
+`schema`, currently **10**:
 
 | document | where |
 | --- | --- |
-| verify policy | `internal/policy`, [policy-schema.md](policy-schema.md) |
-| assert policy | `internal/assert`, [assert-policy-schema.md](assert-policy-schema.md) |
+| policy | `internal/policyfile`, [policy-schema.md](policy-schema.md) |
 | report | `internal/report`, [report-schema.md](report-schema.md) |
 | release plan | `internal/release`, [release-plan.md](release-plan.md) |
 | population | `internal/population`, [population.md](population.md) |
 
-Live-read means nothing historical carries the number: the policies
-are read from the consuming tree as it stands now, and a report or a
-release plan is generated fresh by the run that emits it. Bumping
-them costs a text edit and nothing else.
+Live-read means nothing historical carries the number: the policy is
+read from the consuming tree as it stands now, and a report or a release
+plan is generated fresh by the run that emits it. Bumping them costs a
+text edit and nothing else.
 
 Per-document numbers were considered and rejected. They buy
 tolerance no reader can use — there are no dual readers, so every
@@ -63,15 +62,14 @@ between two releases shares one bump.
 
 ## Asking whether a committed document still loads
 
-A consumer pins a stele and commits policy documents beside it. When
-the pin moves across an epoch bump, those documents stop loading —
-correctly, and loudly, but at the moment some unrelated verb runs.
-The question "does what I committed still load against what I pin?"
-has its own entry point:
+A consumer pins a stele and commits a policy document beside it. When
+the pin moves across an epoch bump, that document stops loading —
+correctly, and loudly, but at the moment some unrelated verb runs. The
+question "does what I committed still load against what I pin?" has its
+own entry point:
 
 ```console
-stele verify policy --assert-policy slsa/assert-policy.json
-stele verify policy --verify-policy slsa/verify-policy.json
+stele verify policy --policy slsa/policy.json
 ```
 
 A document that loads says nothing and exits 0 — silence is the
@@ -79,14 +77,14 @@ whole answer. Any other exit prints the engine's own refusal,
 verbatim:
 
 ```console
-$ stele verify policy --verify-policy slsa/verify-policy.json
-policy: jsonx: schema 8 is not the implemented schema 9 — refusing, never best-efforting
+$ stele verify policy --policy slsa/policy.json
+policy: jsonx: schema 9 is not the implemented schema 10 — refusing, never best-efforting
 ```
 
-The command is offline and side-effect-free: it opens one file, runs
-the loader that the verbs of that document's kind already use, and
-exits. It reaches no network, no repository and no evidence store,
-so it belongs in a lint task rather than an audit.
+The command is offline and side-effect-free: it reads one file, runs the
+loader every policy-reading verb uses, and exits. It reaches no network,
+no repository and no evidence store, so it belongs in a lint task rather
+than an audit.
 
 Two properties are deliberate, and both follow from "one number, one
 definition":
@@ -101,11 +99,9 @@ definition":
   makes a third copy of the definition. The pinned binary is the
   authority; a pin is a pointer to it.
 
-Each policy kind has its own loader (`internal/policy` for the verify
-policy, `internal/assert` for the assert policy), which is why the
-flag names the kind: they share the version gate and nothing else,
-and the check has to BE the loader the verbs use rather than a third
-reader that agrees with them today.
+There is one policy document and one loader (`internal/policyfile`), and
+the check IS that loader, never a second reader that agrees with it
+today.
 
 ## Identifiers written into history keep their own numbers
 
@@ -116,7 +112,7 @@ carrying them already exist and cannot be rewritten on demand:
 | --- | --- |
 | chain note `version` (`internal/chain`, [chain-format.md](chain-format.md)) | Notes live in a walked ledger. Moving the number means re-emitting every link; under one epoch, a report field gaining a key would force a ledger re-emission. |
 | evidence-manifest `schema` (`internal/evidence`) | Manifests are published assets on releases that already shipped. Moving the number orphans every one of them until it is re-emitted, so under one epoch a report field gaining a key would force a re-emission across the corpus. It moved to 2 when entries gained their type (stele#156), to 3 when they gained the class that built them (stele#185), to 4 when they gained the target that produced them (stele#223), and to 5 when a release could name what it published to a registry (stele#329). |
-| signer-certificates checkpoint `schema` (`internal/ctlog`, [assert-policy-schema.md](assert-policy-schema.md#the-signercertificates-section)) | A checkpoint persists between runs wherever its caller keeps it, and is the judged prefix of a log. Under one epoch a policy key change would orphan every watch's checkpoint, and the only way back is a person re-founding it by `--start-at` — a gap in the watch bought by an unrelated key. It is 1 (stele#387). |
+| signer-certificates checkpoint `schema` (`internal/ctlog`, [policy-schema.md](policy-schema.md#the-signercertificates-section)) | A checkpoint persists between runs wherever its caller keeps it, and is the judged prefix of a log. Under one epoch a policy key change would orphan every watch's checkpoint, and the only way back is a person re-founding it by `--start-at` — a gap in the watch bought by an unrelated key. It is 1 (stele#387). |
 
 All three therefore move only when their OWN shape moves, under the
 same rule. History is honest about what it holds; it is never renumbered
@@ -125,17 +121,17 @@ to match a document it has nothing to do with.
 Where the two differ is what can be done about the documents already
 written. A chain note is mutable and unattested, so a number moving
 means re-emitting the ledger. **A published manifest cannot be
-re-emitted at all**: it is an immutable release asset, pinned by
-digest in the release's checksum manifest and attested under the
-signer's identity at release time. So the manifest's number is
-carried by a declared epoch instead — the assert policy's
-`manifestSchemaFromVersion` names the machinery version from which a
-release owes the current schema, below which an older manifest is
-read for exactly what its own schema promised (stele#185). That is
-still not a dual-version reader: every field is decoded one way, and
-the number selects which fields were PROMISED, never how any of them
-is read. The reader refuses a manifest carrying a field its schema
-never had as loudly as one missing a field its schema owed.
+re-emitted at all**: it is an immutable release asset, pinned by digest
+in the release's checksum manifest and attested under the signer's
+identity at release time. So the manifest's number is carried by a
+declared epoch instead — the policy's `manifestSchemaFromVersion` names
+the machinery version from which a release owes the current schema,
+below which an older manifest is read for exactly what its own schema
+promised (stele#185). That is still not a dual-version reader: every
+field is decoded one way, and the number selects which fields were
+PROMISED, never how any of them is read. The reader refuses a manifest
+carrying a field its schema never had as loudly as one missing a field
+its schema owed.
 
 ## Predicate type URIs
 

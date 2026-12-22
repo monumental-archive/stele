@@ -25,7 +25,6 @@ import (
 	"github.com/monumental-archive/stele/internal/claims"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
-	"github.com/monumental-archive/stele/internal/policy"
 )
 
 // deriveClaims is the mode name.
@@ -50,7 +49,7 @@ var newRulesClient = func() *gh.Client {
 
 // claimsArgs is everything `derive claims` reads.
 type claimsArgs struct {
-	policyPath  string
+	policy      policyFlag
 	repo        string
 	branch      string
 	canonRoot   string
@@ -103,8 +102,7 @@ func parseClaimsArgs(args []string, stderr io.Writer) (*claimsArgs, int) {
 
 	flags := flag.NewFlagSet("stele derive claims", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&ca.policyPath, "policy", "",
-		"path to the committed policy whose source.claims declares the control table (required)")
+	ca.policy.register(flags, ", whose source.claims declares the control table (required)")
 	flags.StringVar(&ca.repo, "repo", "", "owner/name whose enforcement state is read (required)")
 	flags.StringVar(&ca.branch, "branch", "", "branch the claims are derived for (required)")
 	flags.StringVar(&ca.canonRoot, "canon-root", "",
@@ -128,7 +126,7 @@ func parseClaimsArgs(args []string, stderr io.Writer) (*claimsArgs, int) {
 	}
 
 	switch {
-	case ca.policyPath == "":
+	case ca.policy.path == "":
 		return ca, usageFail("--policy is required")
 	case ca.repo == "":
 		return ca, usageFail("--repo is required")
@@ -146,7 +144,7 @@ func parseClaimsArgs(args []string, stderr io.Writer) (*claimsArgs, int) {
 // runDeriveClaims loads the table, reads enforcement, and writes the
 // payload.
 func runDeriveClaims(ca *claimsArgs, doc io.Writer, out *latch) error {
-	table, err := claimsTable(ca.policyPath)
+	table, err := claimsTable(&ca.policy)
 	if err != nil {
 		return err
 	}
@@ -206,24 +204,18 @@ func runDeriveClaims(ca *claimsArgs, doc io.Writer, out *latch) error {
 // table, refusing at USE when the section is undeclared — the
 // universality law: absent means the obligation does not exist, and
 // the verb that needs it says so by name.
-func claimsTable(path string) (*claims.Table, error) {
-	f, err := os.Open(path) //nolint:gosec // the policy path is operator-supplied by design
+func claimsTable(policyAt *policyFlag) (*claims.Table, error) {
+	doc, err := policyAt.load()
 	if err != nil {
 		return nil, fmt.Errorf("derive claims: %w", err)
 	}
-	defer f.Close() //nolint:errcheck // read-only close
 
-	pol, err := policy.Load(f)
-	if err != nil {
-		return nil, err
-	}
-
-	if pol.Source == nil || pol.Source.Claims == nil {
+	if doc.Source == nil || doc.Source.Claims == nil {
 		return nil, errors.New("derive claims: the policy declares no source.claims table — the control table is" +
 			" an obligation an org declares, and this one has not")
 	}
 
-	return pol.Source.Claims, nil
+	return doc.Source.Claims, nil
 }
 
 // writeJSONDoc places one document: a named file, or the document

@@ -31,7 +31,7 @@ const baseScopeName = "org-pins"
 func baseImagesPolicy(t *testing.T, pinFile string) *assert.Policy {
 	t.Helper()
 
-	content := `{"schema": 9, "issuer": "https://token.example.com",
+	content := `{` + minimalMembers + `,
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 	    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
 	    "classes": {"oci-image": {"bundles": ["b.jsonl"]}},
@@ -40,12 +40,7 @@ func baseImagesPolicy(t *testing.T, pinFile string) *assert.Policy {
 	      "attestorIdentity": "https://github.com/acme/.github/.github/workflows/base-attest.yml@refs/heads/main",
 	      "predicateType": "https://acme.example/approval/v1"}]}}}`
 
-	pol, err := assert.LoadPolicy(strings.NewReader(content))
-	if err != nil {
-		t.Fatalf("loading the base-images policy: %v", err)
-	}
-
-	return pol
+	return auditPolicy(t, content)
 }
 
 // overridePins spells one --base-pins override for the fixture scope.
@@ -135,7 +130,7 @@ func TestAssertUsageMatrix(t *testing.T) {
 	dir := t.TempDir()
 
 	notAPolicy := filepath.Join(dir, "not-a-policy.json")
-	if err := os.WriteFile(notAPolicy, []byte(`{"schema": 9}`), 0o600); err != nil {
+	if err := os.WriteFile(notAPolicy, []byte(`{"schema": 10}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -173,17 +168,12 @@ func TestAssertUsageMatrix(t *testing.T) {
 			"is not a depth",
 		},
 		{
-			"evidence: full depth without a verify policy",
-			[]string{"assert", "evidence", "--org", "acme", "--policy", evidencePolicy, "--depth", "full"},
-			"--verify-policy is required",
-		},
-		{
 			// A replay of a run whose pins are git objects would fetch
 			// them live (stele#384): refused by name, with what to run.
 			"evidence: full depth will not replay from a snapshot",
 			[]string{
 				"assert", "evidence", "--org", "acme", "--policy", evidencePolicy, "--depth", "full",
-				"--verify-policy", evidencePolicy, "--snapshot", dir,
+				"--snapshot", dir,
 			},
 			"--snapshot cannot replay --depth full: the release pins are read through git, and a snapshot holds" +
 				" no git objects — run --depth full against the live forge, or replay at presence depth",
@@ -192,7 +182,7 @@ func TestAssertUsageMatrix(t *testing.T) {
 			"evidence: full depth will not claim a capture of its pins",
 			[]string{
 				"assert", "evidence", "--org", "acme", "--policy", evidencePolicy, "--depth", "full",
-				"--verify-policy", evidencePolicy, "--capture", dir,
+				"--capture", dir,
 			},
 			"--capture cannot record --depth full: the release pins are read through git, and a capture records" +
 				" no git objects — capture at presence depth, or run --depth full without --capture",
@@ -201,7 +191,7 @@ func TestAssertUsageMatrix(t *testing.T) {
 			"evidence: full depth resolves a root rather than skipping",
 			[]string{
 				"assert", "evidence", "--org", "acme", "--policy", evidencePolicy,
-				"--depth", "full", "--verify-policy", evidencePolicy,
+				"--depth", "full",
 			},
 			"tuf ",
 		},
@@ -213,15 +203,7 @@ func TestAssertUsageMatrix(t *testing.T) {
 		{
 			"evidence: a policy that is not one",
 			[]string{"assert", "evidence", "--org", "acme", "--policy", notAPolicy},
-			"evidence",
-		},
-		{
-			"evidence: full depth over an unreadable verify policy",
-			[]string{
-				"assert", "evidence", "--org", "acme", "--policy", evidencePolicy, "--depth", "full",
-				"--verify-policy", filepath.Join(dir, "absent-vp.json"), "--trusted-root", notAPolicy,
-			},
-			"absent-vp.json",
+			"issuer must be present",
 		},
 		{"blast-radius: a bad flag", []string{"assert", "blast-radius", "--conjure"}, ""},
 		{
@@ -248,12 +230,12 @@ func TestAssertUsageMatrix(t *testing.T) {
 		{
 			"blast-radius: a policy that is not one",
 			[]string{"assert", "blast-radius", "--org", "acme", "--policy", notAPolicy, "--vex", vex},
-			"evidence",
+			"issuer must be present",
 		},
 		{
 			"tags: a policy that is not one",
 			[]string{"assert", "tags", "--org", "acme", "--policy", notAPolicy},
-			"evidence",
+			"issuer must be present",
 		},
 		{
 			"tags: an unreadable trusted root",
@@ -697,7 +679,7 @@ func TestBasePinsNamesADeclaredScope(t *testing.T) {
 func provenanceScopePolicy(t *testing.T) *assert.Policy {
 	t.Helper()
 
-	content := `{"schema": 9, "issuer": "https://token.example.com",
+	content := `{` + minimalMembers + `,
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 	    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
 	    "classes": {"oci-image": {"bundles": ["b.jsonl"]}},
@@ -707,12 +689,7 @@ func provenanceScopePolicy(t *testing.T) *assert.Policy {
 	      "identity": "https://github.com/acme/${repo}/.github/workflows/publish.yml@refs/tags/v${version}",
 	      "predicateType": "https://slsa.dev/provenance/v1"}]}}}`
 
-	pol, err := assert.LoadPolicy(strings.NewReader(content))
-	if err != nil {
-		t.Fatalf("loading the provenance-scope policy: %v", err)
-	}
-
-	return pol
+	return auditPolicy(t, content)
 }
 
 // TestLoadFullDepthRefusesABrokenRoot: the deep leg's own trust
@@ -720,14 +697,7 @@ func provenanceScopePolicy(t *testing.T) *assert.Policy {
 func TestLoadFullDepthRefusesABrokenRoot(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-
-	vp := filepath.Join(dir, "vp.json")
-	if err := os.WriteFile(vp, []byte(testPolicy), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, _, err := loadFullDepth(vp, []byte("not a trusted root"), noPins{}, false, nil); err == nil {
+	if _, _, err := loadFullDepth(loadTestPolicy(t), []byte("not a trusted root"), noPins{}, false, nil); err == nil {
 		t.Fatal("loadFullDepth accepted a root that is not one")
 	}
 }

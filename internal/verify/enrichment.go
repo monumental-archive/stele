@@ -33,7 +33,7 @@ import (
 // keep, applied to the seam itself.
 type EnrichmentDemand struct {
 	// ByArtifact maps a subject's asset NAME to the names that
-	// subject's class owes on top of the verify policy's universal
+	// subject's class owes on top of the policy's universal
 	// required set. A subject absent from the map owes nothing
 	// class-specific, which is what a stranger's read owes and what an
 	// artifact whose class nothing states owes (stele#206).
@@ -59,11 +59,12 @@ func (d *EnrichmentDemand) forArtifact(name string) []string {
 
 // validateDemand refuses an incoherent demand before any subject is
 // judged: extras against an undeclared obligation, or extras outside
-// the closed set, mean the class declarations and the verify policy
+// the closed set, mean the class declarations and build.enrichment
 // have become two truths about one vocabulary. That is a defect in
-// the POLICIES, not a fact about the release — so it is a refusal of
-// the run, distinct in text from any unmet obligation, and it fires
-// at the one place that holds both documents.
+// the POLICY, not a fact about the release — so it is a refusal of
+// the run, distinct in text from any unmet obligation. The document's
+// loader refuses the same contradiction; this holds a demand no loader
+// saw.
 //
 // Every artifact's names are checked, not the first artifact's: a
 // vocabulary that has diverged for one class has diverged, and a walk

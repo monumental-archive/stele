@@ -67,11 +67,11 @@ func (b *buildInputs) Set(v string) error {
 // preReleaseArgs is the pre-release form's surface.
 type preReleaseArgs struct {
 	repo, tag, classes string
-	// policy is the assert policy whose evidence.classes declare each
+	// policy is the document whose evidence.classes declare each
 	// requested class's subject shape: whether it ships files or pushes
 	// to a registry, and how its legs record what they pushed. No class
 	// is named in code (stele#442).
-	policy             string
+	policy             policyFlag
 	first, rebuild     buildInputs
 	rehearsal, jsonOut bool
 }
@@ -201,7 +201,7 @@ func readPreRelease(pa *preReleaseArgs) (*preReleaseRun, *reproRefusal) {
 		// Whether the class is a registry class, and how its digest
 		// files read, is its declaration; a class the policy does not
 		// declare, or declares with no subjects, refuses by name.
-		shape, err := subjectShape(pa.policy, class)
+		shape, err := subjectShape(&pa.policy, class)
 		if err != nil {
 			return nil, &reproRefusal{exitUsage, err.Error()}
 		}

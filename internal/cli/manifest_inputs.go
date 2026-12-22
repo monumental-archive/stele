@@ -322,7 +322,7 @@ func planBundles(bundlesDir string, pol *assert.EvidencePolicy) ([]bundlePlaceme
 		}
 
 		if pol.Classify(dir) != evidence.TypeEvidence {
-			return nil, fmt.Errorf("--bundles-dir: %s is not a name the assert policy's evidence vocabulary"+
+			return nil, fmt.Errorf("--bundles-dir: %s is not a name the policy's evidence vocabulary"+
 				" declares — a provenance placed under it would be typed and judged as a build subject", dir)
 		}
 

@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	sourcePolicyURI = "https://github.com/acme/canon/blob/x/slsa/verify-policy.json"
+	sourcePolicyURI = "https://github.com/acme/canon/blob/x/slsa/policy.json"
 	sourceWhen      = "2026-11-17T12:00:00Z"
 	// verdictSAN is the verdict identity at the machinery pin: the
 	// verifier workflow lives outside the repository under verification,

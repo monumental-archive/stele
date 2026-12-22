@@ -22,9 +22,9 @@ laws it encodes, so a schema change is a reviewed edit here first.
    surplus one means the declaration is stale.
 
    For the org-corpus verbs the subject set is repositories, and it is
-   resolved once — by name, in both directions — before any walk
-   begins ([the `population` section](assert-policy-schema.md#population)).
-   A divergence there is not a finding inside a walk but a refusal to
+   resolved once — by name, in both directions — before any walk begins
+   ([the `population` section](policy-schema.md#population)). A
+   divergence there is not a finding inside a walk but a refusal to
    start one, sealed `CANNOT_JUDGE` with the repositories named: a run
    that does not know its own population cannot judge one.
 
@@ -66,7 +66,7 @@ never null.
 
 ```json
 {
-  "schema": 9,
+  "schema": 10,
   "target": "verify vsa",
   "subject": "acme/widget@v1.2.3",
   "verdict": "PASS | FAIL | CANNOT_JUDGE",
@@ -200,18 +200,17 @@ target, and an empty value would make that claim by accident.
 ### The pre-release form
 
 `--classes` selects the pre-release form (stele#401): the FIRST build
-against the rebuild, before anything is published. Each requested
-class arrives as `--first <class>=<path>` and `--rebuild
-<class>=<path>`, and what each is comes from the class's declared
-`subjects` in the assert policy `--assert-policy` names: a sha256sum
-manifest for a `files` class, and for a `registry` class the
-directory of digest files its legs wrote, read in its declared `form`
-(`document` or `bare-digest`). A class the policy does not declare, or
-declares with no `subjects`, is refused by name. The same
-comparison engine judges it: the first build is the population, and
-each artifact is one typed finding in the same `repro/…` vocabulary,
-where `repro/extra-in-rebuild` reads as "absent from the first build".
-A registry subject is named `<class>/<leg>`, so a finding says which
+against the rebuild, before anything is published. Each requested class
+arrives as `--first <class>=<path>` and `--rebuild <class>=<path>`, and
+what each is comes from the class's declared `subjects` in the policy
+`--policy` names: a sha256sum manifest for a `files` class, and for a
+`registry` class the directory of digest files its legs wrote, read in
+its declared `form` (`document` or `bare-digest`). A class the policy
+does not declare, or declares with no `subjects`, is refused by name.
+The same comparison engine judges it: the first build is the population,
+and each artifact is one typed finding in the same `repro/…` vocabulary,
+where `repro/extra-in-rebuild` reads as "absent from the first build". A
+registry subject is named `<class>/<leg>`, so a finding says which
 architecture or major it is about.
 
 The population is the first build's subjects across the compared
@@ -291,11 +290,11 @@ exactly one document; the exit code contract is unchanged.
 ## What `assert plans` puts in it
 
 The pre-publish inventory-plan judgment
-([assert-policy-schema.md](assert-policy-schema.md#the-inventory-plan))
-seals `judged`: the collapsed, validated plan entries, canonicalised
-and ordered by document. `--out <path>` writes exactly those bytes
-beside the report, on `PASS` alone — the set exists to be iterated,
-and one that failed judgment must not be there to iterate.
+([policy-schema.md](policy-schema.md#the-inventory-plan)) seals
+`judged`: the collapsed, validated plan entries, canonicalised and
+ordered by document. `--out <path>` writes exactly those bytes beside
+the report, on `PASS` alone — the set exists to be iterated, and one
+that failed judgment must not be there to iterate.
 
 ## Deliberately absent
 

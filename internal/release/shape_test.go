@@ -396,7 +396,7 @@ func TestBareDigestHasNoSubjectLines(t *testing.T) {
 
 // forbidden are this organisation's class names and asset-name
 // shapes: none may be written in non-test code (stele#442). They are
-// policy, declared on each class's assert-policy entry.
+// policy, declared on each class's evidence.classes entry.
 var forbidden = []string{
 	"go-binary", "rust-binary", "pgrx-extension", "pgrx-extension-image",
 	"-pg", "-linux-", "-debug",

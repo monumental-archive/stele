@@ -8,7 +8,7 @@
 // workflow passes its facts and writes one line.
 //
 // Which inventory a class owes, and how its documents are named, is
-// the class's own declaration in the assert policy (its inventory kind
+// the class's own declaration in the policy (its inventory kind
 // and parameters, its planned prefixes, the sbomSuffix): no class is
 // named here. This file is the sequence, the refusals the sequence
 // makes, and the placement — nothing else.
@@ -68,7 +68,7 @@ type dependencyGraph interface {
 
 // releaseInventoriesArgs is the mode's whole argument surface.
 type releaseInventoriesArgs struct {
-	policy          string
+	policy          policyFlag
 	classes         string
 	evidenceClasses string
 	machinery       string
@@ -92,7 +92,7 @@ func parseReleaseInventoriesArgs(args []string, stderr io.Writer) (*releaseInven
 
 	flags := flag.NewFlagSet("stele derive inventories", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&ia.policy, "policy", "", "the assert policy: the plans' judgment and the documents' names (required)")
+	ia.policy.register(flags, ": the plans' judgment and the documents' names (required)")
 	flags.StringVar(&ia.classes, "classes", "", "comma-separated classes whose build legs ran (required)")
 	flags.StringVar(&ia.evidenceClasses, "evidence-classes", "",
 		"comma-separated classes the release's evidence declares, which the plans are judged for"+
@@ -128,7 +128,7 @@ func parseReleaseInventoriesArgs(args []string, stderr io.Writer) (*releaseInven
 	}
 
 	switch {
-	case ia.policy == "":
+	case ia.policy.path == "":
 		return ia, usageFail("--policy is required")
 	case strings.Trim(ia.classes, ",") == "":
 		return ia, usageFail("--classes is required — a release that ran no build leg ships nothing to describe")
@@ -159,14 +159,21 @@ type inventoriesRun struct {
 // runDeriveInventories derives the release's inventories and prints
 // the list of documents the release decision covers.
 func runDeriveInventories(ia *releaseInventoriesArgs, doc io.Writer, out *latch) error {
-	pol, err := loadAssertPolicy(ia.policy)
+	loaded, err := ia.policy.load()
 	if err != nil {
 		return fmt.Errorf("derive inventories: %w", err)
 	}
 
-	run := &inventoriesRun{ia: ia, pol: pol, suffix: *pol.Evidence.SBOMSuffix, base: baseName(ia), out: out}
+	pol := loaded.Assert()
 
-	carries, planned, err := judgeClassCombination(pol, splitList(ia.classes))
+	ev, err := pol.EvidenceSection()
+	if err != nil {
+		return fmt.Errorf("derive inventories: %w", err)
+	}
+
+	run := &inventoriesRun{ia: ia, pol: pol, suffix: *ev.SBOMSuffix, base: baseName(ia), out: out}
+
+	carries, planned, err := judgeClassCombination(ev, splitList(ia.classes))
 	if err != nil {
 		return err
 	}
@@ -201,15 +208,15 @@ func runDeriveInventories(ia *releaseInventoriesArgs, doc io.Writer, out *latch)
 // that plan theirs.
 //
 //nolint:gocritic // unnamedResult: the two class sets, documented above
-func judgeClassCombination(pol *assert.Policy, classes []string) ([]string, []string, error) {
+func judgeClassCombination(ev *assert.EvidencePolicy, classes []string) ([]string, []string, error) {
 	var carries, planned []string
 
 	for _, class := range classes {
-		cp, ok := pol.Evidence.Classes[class]
+		cp, ok := ev.Classes[class]
 
 		switch {
 		case !ok:
-			return nil, nil, fmt.Errorf("derive inventories: class %q is not declared in the assert policy", class)
+			return nil, nil, fmt.Errorf("derive inventories: class %q is not declared in the policy", class)
 		case cp.Inventory == nil:
 			return nil, nil, fmt.Errorf("derive inventories: class %q declares no inventory"+
 				" (evidence.classes.%s.inventory) — the release cannot say what it owes", class, class)

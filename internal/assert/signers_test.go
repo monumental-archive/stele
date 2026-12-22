@@ -30,7 +30,7 @@ var captureRoster = []string{".github", "signer", "stele"}
 // oneSigner is the canon's watch: sign.yml, called through the canon.
 var oneSigner = fmt.Sprintf(`[{"workflow": %q, "callers": [%q]}]`, captureSignYML, captureCanon)
 
-// signersPolicy is an assert policy declaring the watch over logURL,
+// signersPolicy is a policy declaring the watch over logURL,
 // with a population of the roster's names.
 func signersPolicy(t *testing.T, logURL, issuer, signers string, roster []string) *assert.Policy {
 	t.Helper()
@@ -48,7 +48,8 @@ func signersPolicyOver(t *testing.T, logURL, issuer, signers, pop string) *asser
 	t.Helper()
 
 	doc := fmt.Sprintf(`{
-  "schema": 9,
+  "schema": 10,
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": %q,
   "population": %s,
   "evidence": {
@@ -61,9 +62,9 @@ func signersPolicyOver(t *testing.T, logURL, issuer, signers, pop string) *asser
   "signerCertificates": {"log": %q, "signers": %s}
 }`, issuer, pop, logURL, signers)
 
-	pol, err := assert.LoadPolicy(strings.NewReader(doc))
+	pol, err := loadPolicy(doc)
 	if err != nil {
-		t.Fatalf("LoadPolicy: %v", err)
+		t.Fatalf("Load: %v", err)
 	}
 
 	return pol

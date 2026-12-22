@@ -97,7 +97,7 @@ func enrInputs(sources []emit.Source) *emit.EnrichmentInputs {
 		ResourceURI:      "pkg:github/acme/widget@v1.0.0",
 		SourceRepository: "https://github.com/acme/widget",
 		SourceRevision:   enrSrc,
-		PolicyURI:        "https://policy.example/verify-policy.json",
+		PolicyURI:        "https://policy.example/policy.json",
 		PolicySHA256:     enrPolSHA,
 		PolicyCommit:     enrCommit,
 		Sources:          sources,
@@ -154,7 +154,7 @@ func TestEnrichmentClaims(t *testing.T) {
 		t.Fatalf("the claim is bound to %q / %q / %q", *pred.ResourceURI, *pred.SourceRevision.URI, pred.Revision())
 	}
 
-	if p := pred.Policy; *p.URI != "https://policy.example/verify-policy.json" ||
+	if p := pred.Policy; *p.URI != "https://policy.example/policy.json" ||
 		p.Digest[intoto.AlgSHA256] != enrPolSHA || p.Digest[intoto.AlgGitCommit] != enrCommit {
 		t.Fatalf("policy descriptor = %v %v", *p.URI, p.Digest)
 	}

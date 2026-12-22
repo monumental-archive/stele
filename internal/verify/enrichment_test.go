@@ -13,6 +13,7 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -36,12 +37,12 @@ func enrichPolicy(t *testing.T) *policy.Policy {
 
 	spliced := strings.Replace(policyJSON, `"runnerEnvironments": ["github-hosted"]`, declared, 1)
 
-	p, err := policy.Load(strings.NewReader(spliced))
+	d, err := policyfile.Load([]byte(spliced))
 	if err != nil {
-		t.Fatalf("policy.Load = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
-	return p
+	return d.Verify()
 }
 
 // enrichWorld is one mutable, fully valid release: a verdict and the
@@ -101,7 +102,7 @@ func enrichStatement(appSHA, revision string) map[string]any {
 				"digest": map[string]any{"gitCommit": revision},
 			},
 			"policy": map[string]any{
-				"uri":    "https://github.com/acme/canon/blob/abc/slsa/verify-policy.json",
+				"uri":    "https://github.com/acme/canon/blob/abc/slsa/policy.json",
 				"digest": map[string]any{"sha256": digestHex([]byte("the policy tree"))},
 			},
 			"resolvedDependencies": []any{
@@ -482,7 +483,7 @@ func TestVSAVerdictOnly(t *testing.T) {
 // TestClassDemand is the class-keyed half (stele#122): names a
 // release's declared evidence classes owe on top of the universal
 // set, and the two-truths refusals that keep the class declarations
-// and the verify policy one vocabulary.
+// and build.enrichment one vocabulary.
 func TestClassDemand(t *testing.T) {
 	t.Parallel()
 

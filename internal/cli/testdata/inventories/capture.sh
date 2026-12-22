@@ -2,7 +2,7 @@
 # Capture one golden set for TestDeriveInventoriesGolden from a
 # release-lab publish run (stele#396): the plan artifacts inside their
 # one-day retention, the shipped inventories, the inputs the run used,
-# the assert policy at its canon pin (plus the canon's inventory
+# the policy at its canon pin (plus the canon's inventory
 # declarations, canon-inventory.json), and cargo metadata for every
 # closure selection the plans name. One command:
 #
@@ -63,14 +63,14 @@ jq -n --arg repo "${repo}" --arg version "${version}" --arg created "${created}"
     evidenceClasses: $evidence, machineryVersion: $machinery, variants: $variants, run: $run}' \
   > "${set_dir}/inputs.json"
 
-# The assert policy at the run's canon pin, on the epoch this stele
+# The policy at the run's canon pin, on the epoch this stele
 # reads, with the canon's inventory declarations.
-gh api "repos/monumental-archive/.github/contents/slsa/assert-policy.json?ref=${canon}" --jq .content \
+gh api "repos/monumental-archive/.github/contents/slsa/policy.json?ref=${canon}" --jq .content \
   | base64 -d \
   | jq --slurpfile inv "${here}/canon-inventory.json" \
-    '.schema = 9 | .evidence.classes |= with_entries(
+    '.schema = 10 | .evidence.classes |= with_entries(
        if $inv[0][.key] then .value.inventory = $inv[0][.key] else . end)' \
-    > "${set_dir}/assert-policy.json"
+    > "${set_dir}/policy.json"
 
 # Cargo metadata for every distinct closure selection, resolved in the
 # released tree exactly as stele's resolver asks for it.
@@ -100,8 +100,8 @@ while IFS= read -r flags; do
 done <<< "${selections}"
 jq . <<< "${index}" > "${set_dir}/cargo/index.json"
 # The two files built here, not recorded, take the org's JSON layout.
-jq . "${set_dir}/assert-policy.json" > "${work}/policy.json"
-mv "${work}/policy.json" "${set_dir}/assert-policy.json"
+jq . "${set_dir}/policy.json" > "${work}/policy.json"
+mv "${work}/policy.json" "${set_dir}/policy.json"
 
 echo "capture: ${set_dir#"${here}"/} from ${url}"
 org_done=1

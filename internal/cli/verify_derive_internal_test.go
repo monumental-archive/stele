@@ -62,10 +62,10 @@ func (b pinBV) Attestation(raw []byte, id trust.Identity, sha string) (*trust.Ve
 }
 
 // derivedWorld stages the deep world and the verify inputs over it,
-// with the pin tags scripted. It returns the verify policy, the
-// trusted root, the publisher's assert policy and the snapshot.
+// with the pin tags scripted: the policy, the trusted root and the
+// snapshot.
 type derivedWorld struct {
-	vp, root, ap, snap string
+	policy, root, snap string
 }
 
 func stageDerived(t *testing.T, tags assert.TagResolver, closeErr error) derivedWorld {
@@ -74,8 +74,7 @@ func stageDerived(t *testing.T, tags assert.TagResolver, closeErr error) derived
 	args, snap := deepWorld(t, nil)
 
 	w := derivedWorld{
-		vp: argValue(t, args, "--verify-policy"), root: argValue(t, args, "--trusted-root"),
-		ap: argValue(t, args, "--policy"), snap: snap,
+		policy: argValue(t, args, "--policy"), root: argValue(t, args, "--trusted-root"), snap: snap,
 	}
 
 	orig := newPinTags
@@ -126,7 +125,7 @@ func stageFile(t *testing.T, path, content string) string {
 
 func (w derivedWorld) vsa(extra ...string) []string {
 	return append([]string{
-		"verify", "vsa", "--policy", w.vp, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",
+		"verify", "vsa", "--policy", w.policy, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",
 	}, extra...)
 }
 
@@ -143,7 +142,7 @@ func TestVerifyDerivesItsPins(t *testing.T) {
 		subjects := stageFile(t, filepath.Join(t.TempDir(), "subjects"), appSHA+"  app.tar.gz\n")
 
 		var stdout, stderr bytes.Buffer
-		if code := Run(w.vsa("--subjects", subjects, "--assert-policy", w.ap), &stdout, &stderr); code != exitOK {
+		if code := Run(w.vsa("--subjects", subjects), &stdout, &stderr); code != exitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
@@ -159,7 +158,7 @@ func TestVerifyDerivesItsPins(t *testing.T) {
 		swap(t, newPinBV(machineryA), scriptedStore{})
 
 		var stdout, stderr bytes.Buffer
-		if code := Run(w.vsa("--assert-policy", w.ap), &stdout, &stderr); code != exitOK {
+		if code := Run(w.vsa(), &stdout, &stderr); code != exitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
@@ -176,7 +175,7 @@ func TestVerifyDerivesItsPins(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		code := Run(w.vsa("--subjects", subjects, "--assert-policy", w.ap, "--machinery-digest", tagC), &stdout, &stderr)
+		code := Run(w.vsa("--subjects", subjects, "--machinery-digest", tagC), &stdout, &stderr)
 		if code != exitRefused {
 			t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitRefused, stderr.String())
 		}
@@ -235,8 +234,8 @@ func TestVerifyAndTheDeepWalkDeriveTheSame(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	code := Run([]string{
-		"assert", "evidence", "--org", "acme", "--policy", w.ap,
-		"--trusted-root", w.root, "--verify-policy", w.vp, "--depth", "full",
+		"assert", "evidence", "--org", "acme", "--policy", w.policy,
+		"--trusted-root", w.root, "--depth", "full",
 	}, &stdout, &stderr)
 	if code != exitOK || deep.calls != 1 {
 		t.Fatalf("walk Run = %d, %d release(s) re-verified\nstdout: %s\nstderr: %s",
@@ -244,8 +243,7 @@ func TestVerifyAndTheDeepWalkDeriveTheSame(t *testing.T) {
 	}
 
 	va, pcode := parseVerifyArgs(modeRelease, []string{
-		"--policy", w.vp, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",
-		"--assert-policy", w.ap,
+		"--policy", w.policy, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",
 	}, &stderr)
 	if pcode != exitOK {
 		t.Fatalf("parseVerifyArgs = %d: %s", pcode, stderr.String())
@@ -280,12 +278,12 @@ type fixedTags struct {
 
 func (f fixedTags) TagCommit(string, string, string) (string, error) { return f.sha, f.err }
 
-// selfAttestingPolicy is the deep world's verify policy with the signer
-// identity templated — every repository signs for itself.
-func selfAttestingPolicy(t *testing.T) string {
+// selfAttesting is the world's policy with the signer identity
+// templated — every repository signs for itself.
+func (w derivedWorld) selfAttesting(t *testing.T) string {
 	t.Helper()
 
-	return stageFile(t, filepath.Join(t.TempDir(), "vp.json"), strings.Replace(testPolicy,
+	return writePolicy(t, strings.Replace(mustRead(t, w.policy),
 		`"acme/signer/.github/workflows/sign.yml"`, `"{owner}/{repo}/.github/workflows/release.yml"`, 1))
 }
 
@@ -299,33 +297,26 @@ func TestVerifyDerivationUsageRefusals(t *testing.T) {
 		want string
 	}{
 		{
-			name: "neither --subjects nor --assert-policy",
-			args: func(w derivedWorld) []string { return w.vsa() },
-			want: "--subjects is required unless --assert-policy",
+			name: "no --subjects, and no evidence section to derive them from",
+			args: func(w derivedWorld) []string { return w.vsa("--policy", writePolicy(t, testPolicy)) },
+			want: "--subjects is required: the policy declares no evidence section",
 		},
 		{
-			name: "release mode: neither --sboms nor --assert-policy",
+			name: "release mode: no --sboms, and no evidence section to derive them from",
 			args: func(w derivedWorld) []string {
 				subjects := stageFile(t, filepath.Join(t.TempDir(), "subjects"), appSHA+"  app.tar.gz\n")
 
 				return []string{
-					"verify", "release", "--policy", w.vp, "--trusted-root", w.root, "--repo", "acme/widget",
-					"--tag", "v1.0.0", "--subjects", subjects,
+					"verify", "release", "--policy", writePolicy(t, testPolicy), "--trusted-root", w.root,
+					"--repo", "acme/widget", "--tag", "v1.0.0", "--subjects", subjects,
 				}
 			},
-			want: "--sboms is required unless --assert-policy",
+			want: "--sboms is required: the policy declares no evidence section",
 		},
 		{
-			name: "an unreadable assert policy",
-			args: func(w derivedWorld) []string { return w.vsa("--assert-policy", "/no/such/assert-policy.json") },
-			want: "/no/such/assert-policy.json",
-		},
-		{
-			name: "an assert policy with no evidence section",
-			args: func(w derivedWorld) []string {
-				return w.vsa("--assert-policy", stageFile(t, filepath.Join(t.TempDir(), "ap.json"), `{"schema": 9}`))
-			},
-			want: "assert policy: assert: policy: evidence is absent",
+			name: "an unreadable policy",
+			args: func(w derivedWorld) []string { return w.vsa("--policy", "/no/such/policy.json") },
+			want: "reading the policy (--policy): open /no/such/policy.json",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -361,7 +352,7 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 				stageFile(t, snapPath(w.snap, "files", "v1.0.0", url.PathEscape(".github/workflows/publish.yml")),
 					"jobs:\n  publish:\n    uses: acme/canon/.github/workflows/publish.yml@v1\n")
 
-				return w.vsa("--assert-policy", w.ap)
+				return w.vsa()
 			},
 			want: []string{
 				"the signing pins of acme/widget@v1.0.0: .github/workflows/publish.yml at v1.0.0 calls " +
@@ -379,7 +370,7 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				return w.vsa("--assert-policy", w.ap)
+				return w.vsa()
 			},
 			want: []string{
 				"the signing pins of acme/widget@v1.0.0: the publish workflow .github/workflows/publish.yml is absent" +
@@ -392,7 +383,8 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 			shape: func(t *testing.T, w derivedWorld) []string {
 				t.Helper()
 
-				return w.vsa("--subjects", stageFile(t, filepath.Join(t.TempDir(), "subjects"), appSHA+"  app.tar.gz\n"))
+				return w.vsa("--policy", writePolicy(t, testPolicy),
+					"--subjects", stageFile(t, filepath.Join(t.TempDir(), "subjects"), appSHA+"  app.tar.gz\n"))
 			},
 			want: []string{
 				"the signing pins of acme/widget@v1.0.0: no evidence.publish is declared and the signer identity" +
@@ -406,8 +398,8 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 				t.Helper()
 
 				return []string{
-					"verify", "vsa", "--policy", selfAttestingPolicy(t), "--trusted-root", w.root,
-					"--repo", "acme/widget", "--tag", "v1.0.0", "--assert-policy", w.ap,
+					"verify", "vsa", "--policy", w.selfAttesting(t), "--trusted-root", w.root,
+					"--repo", "acme/widget", "--tag", "v1.0.0",
 				}
 			},
 			want: []string{"the signing pins of acme/widget@v1.0.0", "no such tag v1.0.0"},
@@ -422,7 +414,7 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				return w.vsa("--assert-policy", w.ap)
+				return w.vsa()
 			},
 			want: []string{"what acme/widget@v1.0.0 shipped: the checksum manifest is unreadable"},
 		},
@@ -455,8 +447,8 @@ func TestVerifyDerivesSelfAttestingPins(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	code := Run([]string{
-		"verify", "vsa", "--policy", selfAttestingPolicy(t), "--trusted-root", w.root, "--repo", "acme/widget",
-		"--tag", "v1.0.0", "--assert-policy", w.ap,
+		"verify", "vsa", "--policy", w.selfAttesting(t), "--trusted-root", w.root, "--repo", "acme/widget",
+		"--tag", "v1.0.0",
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -476,7 +468,7 @@ func TestVerifyDerivationCloseFailure(t *testing.T) {
 	swap(t, newPinBV(machineryA), scriptedStore{})
 
 	var stdout, stderr bytes.Buffer
-	if code := Run(w.vsa("--assert-policy", w.ap), &stdout, &stderr); code != exitOK {
+	if code := Run(w.vsa(), &stdout, &stderr); code != exitOK {
 		t.Fatalf("Run = %d, stderr %s", code, stderr.String())
 	}
 
@@ -494,8 +486,8 @@ func TestVerifyDerivationKeepsExplicitPlan(t *testing.T) {
 	var stderr bytes.Buffer
 
 	va, code := parseVerifyArgs(modeRelease, []string{
-		"--policy", w.vp, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",
-		"--assert-policy", w.ap, "--inventories", plan,
+		"--policy", w.policy, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",
+		"--inventories", plan,
 		"--signer-digest", signerB, "--machinery-digest", machineryA,
 	}, &stderr)
 	if code != exitOK {

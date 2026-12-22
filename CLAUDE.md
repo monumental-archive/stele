@@ -70,7 +70,8 @@ over whole, and only then does the next open. State and next step:
 
 1. **verify — DONE, authoritative** (#3, closed at .github#436):
    `audit:source-vsa` runs this binary; the bash walk is deleted; the
-   org policy is canon `slsa/verify-policy.json`.
+   org policy is canon `slsa/policy.json`, the one policy document every
+   verb reads (#494).
 
 2. **emit — DONE, authoritative** (#21, cut over at .github#437,
    closed at #24): the source-attest action and verify-release.yml
@@ -97,14 +98,13 @@ over whole, and only then does the next open. State and next step:
 4. **assert — DONE, authoritative** (#39 built it as #62/#63/#66,
    #69 landed the cutover): `audit:attestations`,
    `audit:blast-radius` and the image-facts pull-back checks each run
-   one `stele assert` line against canon `slsa/assert-policy.json`;
-   the task-body bash and `assert-image-facts.sh` are deleted. Every
-   target was shadow-proven live before its handover, and the
-   population rule answered a real degraded forge on day one (the
-   2026-08-17 outage's 200-with-`[]` → CANNOT_JUDGE, stele#69). The
-   emit residue moved into the engine: preflight and the
-   reserved-identity guard, which refuses an absent workflow ref
-   (#74).
+   one `stele assert` line against canon `slsa/policy.json`; the
+   task-body bash and `assert-image-facts.sh` are deleted. Every target
+   was shadow-proven live before its handover, and the population rule
+   answered a real degraded forge on day one (the 2026-08-17 outage's
+   200-with-`[]` → CANNOT_JUDGE, stele#69). The emit residue moved into
+   the engine: preflight and the reserved-identity guard, which refuses
+   an absent workflow ref (#74).
 
 5. **derive, the remainder — MECHANISMS BUILT (#40), cutover
    pending**: claims, OCI facts, VEX and the per-artifact SBOM
@@ -119,14 +119,14 @@ over whole, and only then does the next open. State and next step:
 
 6. **the final four — DONE (2026-08-19)**: `assert chains` (#94 at
    #137) retired the last evidence-audit bash's walk (cloneless then;
-   since #384 git fetches the history, with no checkout), with
-   opt-outs as declared policy exceptions that structurally cannot
-   excuse a founded chain's defect; `verify repro` (#96 at #138)
-   typed the reproducibility rebuild's verdict, deliberately unwired
-   from `level` (nothing attests a local rebuild); the adopter guide
-   (#131/#132 at #139) states both policy floors as fenced examples
-   the test suite executes through `policy.Load`. The stele side of
-   the port is COMPLETE; everything remaining is canon-side.
+   since #384 git fetches the history, with no checkout), with opt-outs
+   as declared policy exceptions that structurally cannot excuse a
+   founded chain's defect; `verify repro` (#96 at #138) typed the
+   reproducibility rebuild's verdict, deliberately unwired from `level`
+   (nothing attests a local rebuild); the adopter guide (#131/#132 at
+   #139) states the policy floor and its examples as fences the test
+   suite executes through `policyfile.Load`. The stele side of the port
+   is COMPLETE; everything remaining is canon-side.
 
 7. **`assert permissions` — BUILT (#148), cutover pending**: the last
    judgment-shaped script in the canon
@@ -142,13 +142,13 @@ over whole, and only then does the next open. State and next step:
    all the port being more correct, are recorded on the issue. This
    batches into the same canon handover.
 
-   The canon cutover is deliberately NOT per-leg. One batched
-   handover, filed as .github#545, and inside it the stele pin bump
-   lands BEFORE the policy edit — inverted from the canon's usual
-   policy-then-pin, because `jsonx` disallows unknown fields and
-   `policy.Load` version-gates before strict decode, so a policy
-   declaring a new section against an older pinned stele fails
-   belt-wide with a correct cause and a useless message.
+   The canon cutover is deliberately NOT per-leg. One batched handover,
+   filed as .github#545, and inside it the stele pin bump lands BEFORE
+   the policy edit — inverted from the canon's usual policy-then-pin,
+   because `jsonx` disallows unknown fields and `policyfile.Load`
+   version-gates before strict decode, so a policy declaring a new
+   section against an older pinned stele fails belt-wide with a correct
+   cause and a useless message.
 
 Each handover also moves that mechanism's documentation: the canon doc
 that used to specify the behavior shrinks to org narrative plus a

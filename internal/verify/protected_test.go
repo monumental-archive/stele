@@ -146,7 +146,7 @@ func TestProtectedChainsWithoutASourceSection(t *testing.T) {
 
 	_, err := verify.NewProtectedChains(p, verify.Repository{Owner: "acme", Name: "widget"},
 		branches{}, fakeBV{}, discardLog).Link(revC1)
-	if err == nil || !strings.Contains(err.Error(), "the verify policy declares no source section") {
+	if err == nil || !strings.Contains(err.Error(), "the policy declares no source section") {
 		t.Fatalf("Link = %v, want the section refusal", err)
 	}
 }
