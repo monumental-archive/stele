@@ -196,9 +196,9 @@ func (w *evidenceWalk) release(repo, tag string) error {
 func (w *evidenceWalk) sourceVerdictPresent(repo, tag string, contract *Contract, have map[string]bool) bool {
 	subject := repo + "@" + tag
 
-	if owed, why := SourceVerdictOwed(w.pol, w.tags, repo, tag, contract.MachineryVersion); !owed {
+	if duty := SourceVerdictOwed(w.pol, w.tags, repo, tag, contract.MachineryVersion); !duty.Owed {
 		if w.pol.SourceVerdictFromVersion != nil {
-			w.log("assert: evidence: %s owes no source verdict — %s", subject, why)
+			w.log("assert: evidence: %s owes no source verdict — %s", subject, duty.Why)
 		}
 
 		return false
@@ -291,15 +291,15 @@ func (w *evidenceWalk) requiredAssets(
 	}
 
 	required := w.pol.owedBundles(contract)
-	present, absent := w.pol.presentBundles(required, have)
+	owed := w.pol.presentBundles(required, have)
 
 	for _, b := range required {
-		if c := w.check(subject, b); absent[b] {
+		if c := w.check(subject, b); owed.absent[b] {
 			c.Diverged("the class bundle is absent")
 		}
 	}
 
-	return present
+	return owed.present
 }
 
 // owedBundles names the class bundles the contract owes, in class
@@ -325,30 +325,34 @@ func (e *EvidencePolicy) owedBundles(contract *Contract) []string {
 	return required
 }
 
+// bundleSplit is the class bundles a release owes by whether it carries
+// them: the present ones under the names they ship as, the absent ones
+// as a set.
+type bundleSplit struct {
+	present []string
+	absent  map[string]bool
+}
+
 // presentBundles answers which owed bundles the release carries, and
 // which it does not. One bundle covering the whole release truthfully
 // takes the umbrella name — the single-bundle case.
-//
-//nolint:gocritic // unnamedResult: the present bundles, then the absent ones by name
-func (e *EvidencePolicy) presentBundles(required []string, have map[string]bool) ([]string, map[string]bool) {
+func (e *EvidencePolicy) presentBundles(required []string, have map[string]bool) bundleSplit {
 	umbrella := len(required) == 1 && have[*e.UmbrellaBundle]
 
-	var present []string
-
-	absent := map[string]bool{}
+	split := bundleSplit{absent: map[string]bool{}}
 
 	for _, b := range required {
 		switch {
 		case have[b]:
-			present = append(present, b)
+			split.present = append(split.present, b)
 		case umbrella:
-			present = append(present, *e.UmbrellaBundle)
+			split.present = append(split.present, *e.UmbrellaBundle)
 		default:
-			absent[b] = true
+			split.absent[b] = true
 		}
 	}
 
-	return present, absent
+	return split
 }
 
 // bundleLine is one line of a bundle asset — a Sigstore bundle whose
