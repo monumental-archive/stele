@@ -325,31 +325,42 @@ func sourceSubject(c Coords, stmt *intoto.Statement, commit string) error {
 			c.Tag, got, commit)
 	}
 
+	refs, err := sourceRefs(sub)
+	if err != nil {
+		return fmt.Errorf("verify: source verdict for %s: %w", c.Tag, err)
+	}
+
+	if want := tagRef(c.Tag); len(refs) != 1 || refs[0] != want {
+		return fmt.Errorf("verify: source verdict for %s: sourceRefs names %s, not exactly %s",
+			c.Tag, strconv.Quote(fmt.Sprint(refs)), want)
+	}
+
+	return nil
+}
+
+// sourceRefs reads the refs one subject says it is about — the one
+// reader of the annotation, for a chain link and a source verdict.
+func sourceRefs(sub intoto.ResourceDescriptor) ([]string, error) {
 	if len(sub.Annotations) == 0 {
-		return fmt.Errorf("verify: source verdict for %s: the subject carries no sourceRefs", c.Tag)
+		return nil, errors.New("the subject carries no sourceRefs")
 	}
 
 	annotations, err := jsonx.DecodeBytes[map[string]jsonx.Raw](sub.Annotations)
 	if err != nil {
-		return fmt.Errorf("verify: source verdict for %s: annotations: %w", c.Tag, err)
+		return nil, fmt.Errorf("annotations: %w", err)
 	}
 
 	raw, ok := (*annotations)[sourceRefsKey]
 	if !ok {
-		return fmt.Errorf("verify: source verdict for %s: the subject carries no sourceRefs", c.Tag)
+		return nil, errors.New("the subject carries no sourceRefs")
 	}
 
 	refs, err := jsonx.DecodeBytes[[]string](raw)
 	if err != nil {
-		return fmt.Errorf("verify: source verdict for %s: sourceRefs: %w", c.Tag, err)
+		return nil, fmt.Errorf("sourceRefs: %w", err)
 	}
 
-	if want := tagRef(c.Tag); len(*refs) != 1 || (*refs)[0] != want {
-		return fmt.Errorf("verify: source verdict for %s: sourceRefs names %s, not exactly %s",
-			c.Tag, strconv.Quote(fmt.Sprint(*refs)), want)
-	}
-
-	return nil
+	return *refs, nil
 }
 
 // judgeSourcePredicate runs the VSA's own steps: format, verifier as a

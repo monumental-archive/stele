@@ -1219,10 +1219,17 @@ func assertTags(args []string, stdout, stderr io.Writer) int {
 		out = &latch{w: stderr}
 	}
 
-	// Every branch, every tag and the ledger, commits-only but for the
-	// notes: the ledger annotates branch commits a tag may not reach,
-	// and the policy names no branch to narrow it to (stele#384).
-	git := newGitSession(gitfetch.Want{Heads: true, NotesRef: *pol.Tags.NotesRef, Tags: true}, out.logf)
+	// A policy with no source section protects no branch, so there is no
+	// ledger to read and no link any tag could be witnessed by.
+	var source policy.Source
+	if doc.Source != nil {
+		source = *doc.Source
+	}
+
+	// Every branch, every tag and each ledger, commits-only but for the
+	// notes: whether a linked commit is reachable at all is answered only
+	// from every ref (stele#384, stele#408).
+	git := newGitSession(gitfetch.Want{Heads: true, NotesRefs: ledgerRefs(&source), Tags: true}, out.logf)
 	if cerr := git.Check(); cerr != nil {
 		return usageFail(cerr.Error())
 	}
@@ -1241,7 +1248,7 @@ func assertTags(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 
-	rep, err := assert.Tags(pol, pop, git, tv, j, out.logf, root.facts()...)
+	rep, err := assert.Tags(pol, pop, git, tv, source.ProtectedBranches, j, out.logf, root.facts()...)
 	if out.err != nil {
 		return exitIO
 	}
@@ -1261,9 +1268,9 @@ func assertTags(args []string, stdout, stderr io.Writer) int {
 // assertChains runs the chain-coverage audit (stele#94): the last
 // evidence-audit bash's walk, over the history it fetches itself
 // (stele#384). The policy's chains section carries the declared
-// exceptions; its source section carries where the ledger lives and
-// which branches it covers — one declaration, read here rather than
-// restated.
+// exceptions; its source section carries the protected branches and
+// where each one's ledger lives — one declaration, read here rather
+// than restated.
 func assertChains(args []string, stdout, stderr io.Writer) int {
 	var (
 		jsonOut             bool
@@ -1320,8 +1327,6 @@ func assertChains(args []string, stdout, stderr io.Writer) int {
 		return usageFail("the policy declares no source section — the chain audit needs one")
 	}
 
-	notesRef, refs := *vpol.Source.NotesRef, protectedRefs(vpol.Source)
-
 	rootJSON, err := root.resolve()
 	if err != nil {
 		return usageFail(err.Error())
@@ -1337,9 +1342,11 @@ func assertChains(args []string, stdout, stderr io.Writer) int {
 		out = &latch{w: stderr}
 	}
 
-	// Each protected branch commits-only and the ledger whole, one
+	// Each protected branch commits-only and its ledger whole, one
 	// fetch per repository (stele#384).
-	git := newGitSession(gitfetch.Want{Branches: refs, NotesRef: notesRef}, out.logf)
+	git := newGitSession(
+		gitfetch.Want{Branches: protectedRefs(vpol.Source), NotesRefs: ledgerRefs(vpol.Source)}, out.logf,
+	)
 	if cerr := git.Check(); cerr != nil {
 		return usageFail(cerr.Error())
 	}
@@ -1359,7 +1366,7 @@ func assertChains(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 
-	rep, err := assert.Chains(pol, pop, git, cv, notesRef, refs, j, out.logf, root.facts()...)
+	rep, err := assert.Chains(pol, pop, git, cv, vpol.Source.ProtectedBranches, j, out.logf, root.facts()...)
 	if out.err != nil {
 		return exitIO
 	}
@@ -1380,8 +1387,19 @@ func assertChains(args []string, stdout, stderr io.Writer) int {
 // histories every reader of the source section fetches.
 func protectedRefs(src *policy.Source) []string {
 	refs := make([]string, 0, len(src.ProtectedBranches))
+	for i := range src.ProtectedBranches {
+		refs = append(refs, src.ProtectedBranches[i].Ref())
+	}
+
+	return refs
+}
+
+// ledgerRefs is the notes ref each protected branch keeps its ledger
+// in: what every reader of those histories fetches beside them.
+func ledgerRefs(src *policy.Source) []string {
+	refs := make([]string, 0, len(src.ProtectedBranches))
 	for _, b := range src.ProtectedBranches {
-		refs = append(refs, "refs/heads/"+*b.Name)
+		refs = append(refs, *b.NotesRef)
 	}
 
 	return refs
@@ -1399,18 +1417,13 @@ type chainWalker struct {
 }
 
 // Verify implements assert.ChainVerifier.
-func (c chainWalker) Verify(owner, repo, ref string) (int, error) {
-	r, err := c.git.Repo(owner, repo)
+func (c chainWalker) Verify(owner, repo string, b *policy.ProtectedBranch) (int, error) {
+	h, err := c.git.Snapshot(owner, repo, b.Ref(), *b.NotesRef)
 	if err != nil {
 		return 0, err
 	}
 
-	h, err := r.Snapshot(ref)
-	if err != nil {
-		return 0, err
-	}
-
-	verdict, err := verify.Chain(c.vpol, verify.Repository{Owner: owner, Name: repo}, h, c.bv, c.log)
+	verdict, err := verify.Chain(c.vpol, verify.Repository{Owner: owner, Name: repo}, b, h, c.bv, c.log)
 	if err != nil {
 		return 0, err
 	}

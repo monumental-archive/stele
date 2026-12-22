@@ -52,17 +52,17 @@ var (
 	}
 
 	openEmitGit = func(dir, notesRef, remote, token string) (emit.Git, error) {
-		r, err := gitrepo.Open(dir, notesRef)
+		r, err := gitrepo.Open(dir)
 		if err != nil {
 			return nil, err
 		}
 
-		return emitGit{Repo: r, remote: remote, token: token}, nil
+		return newEmitGit(r, notesRef, remote, token)
 	}
 
 	// cloneEmitGit prepares a scratch tree and fetches exactly the refs
 	// the run needs — the branch under attestation and the ledger the
-	// POLICY names. Separate seam from openEmitGit because it is the
+	// POLICY names for it. Separate seam from openEmitGit because it is the
 	// one that networks, and a run that does not ask for it does not.
 	cloneEmitGit = func(dir, notesRef, remote, token, branch, name, email string) (emit.Git, error) {
 		r, err := gitrepo.Clone(dir, remote, token, name, email, branch, notesRef)
@@ -70,30 +70,62 @@ var (
 			return nil, err
 		}
 
-		if err := r.SetNotesRef(notesRef); err != nil {
-			return nil, err
-		}
-
-		return emitGit{Repo: r, remote: remote, token: token}, nil
+		return newEmitGit(r, notesRef, remote, token)
 	}
 
 	emitNow = time.Now
 )
 
-// emitGit curries the network coordinates onto the repository so the
-// engine only ever says fetch and push.
+// emitGit curries the attested branch's ledger and the network
+// coordinates onto the repository, so the engine only ever says fetch
+// and push. Constructor: newEmitGit.
 type emitGit struct {
 	walkRepo
 
+	// ledger is where notes are written and read back: the branch's own,
+	// or the scratch copy StageNotes put in its place.
+	ledger        *gitrepo.Ledger
 	remote, token string
 }
 
-func (g emitGit) FetchNotes() error { return g.Repo.FetchNotes(g.remote, g.token) }
+func newEmitGit(r *gitrepo.Repo, notesRef, remote, token string) (*emitGit, error) {
+	ledger, err := r.Ledger(notesRef)
+	if err != nil {
+		return nil, err
+	}
 
-func (g emitGit) DryRunPushNotes(rev string) error {
-	return g.Repo.DryRunPushNotes(g.remote, g.token, rev)
+	return &emitGit{Repo: r, ledger: ledger, remote: remote, token: token}, nil
 }
-func (g emitGit) PushNotes() error { return g.Repo.PushNotes(g.remote, g.token) }
+
+func (g *emitGit) Note(rev string) ([]byte, error)       { return g.ledger.Note(rev) }
+func (g *emitGit) AddNote(rev string, note []byte) error { return g.ledger.AddNote(rev, note) }
+func (g *emitGit) FetchNotes() error                     { return g.ledger.FetchNotes(g.remote, g.token) }
+
+func (g *emitGit) PushNotes() error { return g.ledger.PushNotes(g.remote, g.token) }
+
+func (g *emitGit) DryRunPushNotes(rev string) error {
+	return g.ledger.DryRunPushNotes(g.remote, g.token, rev)
+}
+
+// StageNotes implements notesStager: every note from here on is written
+// to a scratch copy of the ledger, until the returned release puts the
+// ledger back and discards the copy.
+func (g *emitGit) StageNotes() (func() error, error) {
+	ledger := g.ledger
+
+	staged, err := ledger.Stage()
+	if err != nil {
+		return nil, err
+	}
+
+	g.ledger = staged.Ledger
+
+	return func() error {
+		g.ledger = ledger
+
+		return staged.Discard()
+	}, nil
+}
 
 // cosignSigner signs by exec'ing cosign sign-blob: the signature and
 // its certificate come from the ambient workflow identity, which is
@@ -392,12 +424,12 @@ func (ea *emitArgs) load(stderr io.Writer) int {
 // where the repository is and how the ledger reaches its remote.
 func registerLedgerFlags(fs *flag.FlagSet, ea *emitArgs) {
 	fs.StringVar(&ea.gitDir, "git-dir", "",
-		"local clone with the branch and notes ref fetched (required without --clone; refused with it)")
+		"local clone with the branch and its notes ref fetched (required without --clone; refused with it)")
 	fs.StringVar(&ea.ref, "ref", "refs/heads/main", "fully qualified protected branch ref")
-	fs.StringVar(&ea.remote, "remote", "origin", "remote the notes ref is fetched from and pushed to")
+	fs.StringVar(&ea.remote, "remote", "origin", "remote the branch's notes ref is fetched from and pushed to")
 	fs.StringVar(&ea.clone, "clone", "",
 		"clone URL: the engine materializes its own scratch repository and fetches the branch under "+
-			"attestation and the ledger this policy names. Omitted, --git-dir must already exist and "+
+			"attestation and the ledger this policy names for it. Omitted, --git-dir must already exist and "+
 			"nothing networks before the push")
 	fs.StringVar(&ea.committer, "committer", "",
 		"name <email> every note this run writes is authored by; required with --clone, since a scratch "+
@@ -731,9 +763,13 @@ func runEmitVSA(ea *emitArgs, out *latch) error {
 //
 //nolint:ireturn // the git seam is the point
 func emitRepo(ea *emitArgs, token, workDir string) (emit.Git, error) {
-	notesRef := *ea.p.Source.NotesRef
+	branch, err := ea.p.Source.Branch(ea.ref)
+	if err != nil {
+		return nil, fmt.Errorf("emit: %w", err)
+	}
+
 	if ea.clone == "" {
-		return openEmitGit(ea.gitDir, notesRef, ea.remote, token)
+		return openEmitGit(ea.gitDir, *branch.NotesRef, ea.remote, token)
 	}
 
 	name, email, err := splitCommitter(ea.committer)
@@ -741,12 +777,9 @@ func emitRepo(ea *emitArgs, token, workDir string) (emit.Git, error) {
 		return nil, err
 	}
 
-	branch := ea.ref
-	if branch == "" {
-		return nil, errors.New("emit: --clone needs --ref: the branch under attestation is what it fetches")
-	}
-
-	return cloneEmitGit(filepath.Join(workDir, "scratch-repo"), notesRef, ea.clone, token, branch, name, email)
+	return cloneEmitGit(
+		filepath.Join(workDir, "scratch-repo"), *branch.NotesRef, ea.clone, token, branch.Ref(), name, email,
+	)
 }
 
 // splitCommitter reads a `Name <email>` identity, returning the name,

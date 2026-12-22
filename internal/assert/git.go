@@ -13,8 +13,8 @@ import (
 )
 
 // GitReader is the per-repository git surface the tag and chain
-// audits read: tag refs, the one tag resolution, the ledger, commit
-// facts and ancestry. A separate seam from gh.Forge — none of it is a
+// audits read: tag refs, the one tag resolution, the ledgers and
+// ancestry. A separate seam from gh.Forge — none of it is a
 // forge read, and a fake that scripts tags should not have to script
 // releases.
 type GitReader interface {
@@ -28,8 +28,6 @@ type GitReader interface {
 	// false when the ref is absent: an empty ledger — an answer, not an
 	// error.
 	ChainNotes(owner, repo, notesRef string) (notes []gitrepo.ChainNote, found bool, err error)
-	// CommitMeta reads one commit's parents and committer time.
-	CommitMeta(owner, repo, rev string) (*gitrepo.CommitMeta, error)
 	// IsAncestor reports whether base is an ancestor of (or is) head.
 	IsAncestor(owner, repo, base, head string) (bool, error)
 	// Reachable reports whether a commit is reachable from some branch

@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/monumental-archive/stele/internal/chain"
@@ -181,8 +180,6 @@ func validateChainInputs(p *policy.Policy, in *ChainInputs) (*policy.ProtectedBr
 		return nil, fmt.Errorf("emit: owner/repo %q/%q is not a plausible repository", in.Owner, in.Repo)
 	case !revRE.MatchString(in.Rev):
 		return nil, fmt.Errorf("emit: revision %q is not a full commit digest", in.Rev)
-	case !refRE.MatchString(in.Ref):
-		return nil, fmt.Errorf("emit: ref %q is not fully qualified", in.Ref)
 	case !revRE.MatchString(in.MachineryRef):
 		return nil, fmt.Errorf(
 			"emit: machinery ref %q is not a commit digest — the policy tree must be pinned by full SHA so the VSA can carry"+
@@ -200,21 +197,12 @@ func validateChainInputs(p *policy.Policy, in *ChainInputs) (*policy.ProtectedBr
 		return nil, err
 	}
 
-	branch := branchName(in.Ref)
-	for i := range p.Source.ProtectedBranches {
-		if *p.Source.ProtectedBranches[i].Name == branch {
-			return &p.Source.ProtectedBranches[i], nil
-		}
+	branch, err := p.Source.Branch(in.Ref)
+	if err != nil {
+		return nil, fmt.Errorf("emit: %w", err)
 	}
 
-	return nil, fmt.Errorf("emit: branch %q is not a protected branch in the policy", branch)
-}
-
-// branchName maps a fully qualified ref to the branch the policy
-// names — the final segment, the same rule the verify verb applies.
-// The ref passed refRE, so a slash is always present.
-func branchName(ref string) string {
-	return ref[strings.LastIndex(ref, "/")+1:]
+	return branch, nil
 }
 
 // chainRun is one emission attempt's state.
@@ -290,7 +278,7 @@ func (e *chainRun) preflight(provePush bool) error {
 // Returns the revisions linked, oldest first; none means the ledger
 // already covers everything and there is nothing to push.
 func (e *chainRun) once() ([]string, error) {
-	h, err := e.g.HistoryAt(e.in.Rev)
+	h, err := e.g.HistoryAt(e.pb, e.in.Rev)
 	if err != nil {
 		return nil, fmt.Errorf("emit: history of %s: %w", e.in.Rev, err)
 	}
@@ -348,7 +336,11 @@ func (e *chainRun) discover(h *chain.History) ([]string, []linkAt, error) {
 	sawLink, genesisFound := false, false
 
 	for c := h.Start(); c != ""; {
-		link, isLink := decodeLink(h.Note(c))
+		link, isLink, err := h.Link(c)
+		if err != nil {
+			return nil, nil, fmt.Errorf("emit: %w", err)
+		}
+
 		if isLink {
 			sawLink = true
 
@@ -356,7 +348,7 @@ func (e *chainRun) discover(h *chain.History) ([]string, []linkAt, error) {
 				links = append(links, linkAt{rev: c, link: link})
 			}
 
-			genesis, gerr := linkIsGenesis(link)
+			genesis, gerr := link.Genesis()
 			if gerr != nil {
 				return nil, nil, fmt.Errorf("emit: link at %s: %w", c, gerr)
 			}
@@ -414,52 +406,6 @@ func (e *chainRun) discover(h *chain.History) ([]string, []linkAt, error) {
 	return heal, links, nil
 }
 
-// decodeLink reports whether note bytes are a chain link — the same
-// deliberately lenient read as the verify walk: scaffolding notes are
-// not links, but once something decodes as a link every subsequent
-// defect refuses.
-func decodeLink(note []byte) (*chain.Note, bool) {
-	if note == nil {
-		return nil, false
-	}
-
-	link, err := jsonx.DecodeBytes[chain.Note](note)
-	if err != nil {
-		return nil, false
-	}
-
-	if err := link.Validate(); err != nil {
-		return nil, false
-	}
-
-	return link, true
-}
-
-// linkIsGenesis reads a validated link's ledger interpretation.
-func linkIsGenesis(link *chain.Note) (bool, error) {
-	stmtBytes, err := dsse.DecodeBase64(*link.Provenance.Statement)
-	if err != nil {
-		return false, fmt.Errorf("provenance statement: %w", err)
-	}
-
-	stmt, err := jsonx.DecodeBytes[intoto.Statement](stmtBytes)
-	if err != nil {
-		return false, fmt.Errorf("provenance statement: %w", err)
-	}
-
-	pred, err := jsonx.DecodeBytes[chain.Predicate](stmt.Predicate)
-	if err != nil {
-		return false, fmt.Errorf("predicate: %w", err)
-	}
-
-	_, genesis, err := pred.Ledger()
-	if err != nil {
-		return false, err
-	}
-
-	return genesis, nil
-}
-
 // verifyTail proves the pre-existing link this run signs on top of,
 // with exactly a stranger's inputs: a published source-signing
 // identity over the exact statement bytes, as the chain verifier's
@@ -484,7 +430,7 @@ func (e *chainRun) verifyTail(links []linkAt) error {
 		return fmt.Errorf("emit: tail at %s: statement: %w", rev, err)
 	}
 
-	if err := subjectNamesRevision(stmt, rev); err != nil {
+	if err := chain.AttestsRevision(stmt, rev); err != nil {
 		return fmt.Errorf("emit: link at %s attests a different revision than the commit it annotates: %w", rev, err)
 	}
 
@@ -550,31 +496,6 @@ func (e *chainRun) judgeOrder(tail verify.Signing, older []linkAt) error {
 	return nil
 }
 
-// subjectNamesRevision requires the statement to attest exactly this
-// revision — content judged, never position.
-func subjectNamesRevision(stmt *intoto.Statement, rev string) error {
-	found := false
-
-	for i, sub := range stmt.Subject {
-		got, ok := sub.Digest[intoto.AlgGitCommit]
-		if !ok {
-			continue
-		}
-
-		if got != rev {
-			return fmt.Errorf("subject[%d] attests %s", i, got)
-		}
-
-		found = true
-	}
-
-	if !found {
-		return errors.New("no subject carries a gitCommit digest")
-	}
-
-	return nil
-}
-
 // link emits one chain link: the provenance statement, its signature,
 // the self-verification with a stranger's inputs, the level computed
 // from the VERIFIED statement, the VSA derived from it, and the note
@@ -624,8 +545,13 @@ func (e *chainRun) link(rev, tail string) error {
 		return fmt.Errorf("emit: reading back the note for %s: %w", rev, err)
 	}
 
-	if _, isLink := decodeLink(stored); !isLink {
-		return fmt.Errorf("emit: the stored note for %s no longer decodes as a link — refusing to extend it", rev)
+	_, isLink, err := chain.Read(stored)
+	if err != nil {
+		return fmt.Errorf("emit: the stored note for %s no longer reads as a link — refusing to extend it: %w", rev, err)
+	}
+
+	if !isLink {
+		return fmt.Errorf("emit: the stored note for %s no longer reads as a link — refusing to extend it", rev)
 	}
 
 	marker := ""

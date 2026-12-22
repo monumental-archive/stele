@@ -15,23 +15,21 @@ import (
 // against it: under refs/notes/ so `git notes --ref` takes it as is.
 const stagingPrefix = "refs/notes/stele-staging-"
 
-// StageNotes points this repository at a scratch copy of its ledger —
-// a fresh notes ref seeded at the ledger's current commit, or absent
-// when the ledger is; one that cannot be read is an error, never staged
-// as absent — so every note written from here on lands
-// there, stored by git exactly as AddNote would store it, while the
-// ledger ref itself never moves. The returned release points the
-// repository back at the ledger and deletes the scratch ref; call it
-// once the staged notes have been read out.
-func (r *Repo) StageNotes() (func() error, error) {
-	ledger := r.notesRef
-	if ledger == "" {
-		return nil, errNoLedger
-	}
+// StagedLedger is a scratch copy of a ledger. Constructor: Ledger.Stage.
+type StagedLedger struct {
+	*Ledger
+}
 
+// Stage makes a scratch copy of the ledger — a fresh notes ref seeded
+// at the ledger's current commit, or absent when the ledger is; one that
+// cannot be read is an error, never staged as absent — so a note written
+// to the copy is stored by git exactly as the ledger would store it,
+// while the ledger ref itself never moves. Discard the copy once the
+// staged notes have been read out.
+func (l *Ledger) Stage() (*StagedLedger, error) {
 	staging := stagingPrefix + strings.ToLower(rand.Text())
 
-	found, err := r.refExists(ledger)
+	found, err := l.repo.refExists(l.ref)
 	if err != nil {
 		return nil, err
 	}
@@ -39,22 +37,19 @@ func (r *Repo) StageNotes() (func() error, error) {
 	// An absent ledger (a chain not yet founded) stages as an absent
 	// scratch ref: the first note written creates it.
 	if found {
-		if _, err := r.git("update-ref", staging, ledger); err != nil {
-			return nil, fmt.Errorf("gitrepo: seeding %s from %s: %w", staging, ledger, err)
+		if _, err := l.repo.git("update-ref", staging, l.ref); err != nil {
+			return nil, fmt.Errorf("gitrepo: seeding %s from %s: %w", staging, l.ref, err)
 		}
 	}
 
-	r.notesRef = staging
+	return &StagedLedger{Ledger: &Ledger{repo: l.repo, ref: staging}}, nil
+}
 
-	release := func() error {
-		r.notesRef = ledger
-
-		if _, err := r.git("update-ref", "-d", staging); err != nil {
-			return fmt.Errorf("gitrepo: deleting %s: %w", staging, err)
-		}
-
-		return nil
+// Discard deletes the scratch ref.
+func (s *StagedLedger) Discard() error {
+	if _, err := s.repo.git("update-ref", "-d", s.ref); err != nil {
+		return fmt.Errorf("gitrepo: deleting %s: %w", s.ref, err)
 	}
 
-	return release, nil
+	return nil
 }

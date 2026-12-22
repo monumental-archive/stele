@@ -475,7 +475,7 @@ func (la *levelArgs) gatherRevisions(ev *level.Evidence, hist *gitrepo.Repo, out
 
 // measureChain measures the branch's source chain from its tip.
 func (la *levelArgs) measureChain(ev *level.Evidence, hist *gitrepo.Repo, measurer verify.Measurer, out *latch) {
-	h, err := hist.Snapshot(la.ref)
+	h, err := hist.Snapshot(la.ref, la.notesRef)
 	if err != nil {
 		out.logf("level: the source chain could not be measured: %v", err)
 
@@ -500,7 +500,7 @@ func (la *levelArgs) measureChain(ev *level.Evidence, hist *gitrepo.Repo, measur
 // sourceWant is what the source track fetches: the measured branch
 // commits-only and the ledger whole.
 func (la *levelArgs) sourceWant() gitfetch.Want {
-	return gitfetch.Want{Branches: []string{la.ref}, NotesRef: la.notesRef}
+	return gitfetch.Want{Branches: []string{la.ref}, NotesRefs: []string{la.notesRef}}
 }
 
 // maxApprovalReads bounds the review-history walk. Two API reads per

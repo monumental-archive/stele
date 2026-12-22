@@ -1,6 +1,7 @@
 package verify_test
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/dsse"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -18,6 +20,11 @@ const (
 	revC2 = "2222222222222222222222222222222222222222"
 	revC3 = "3333333333333333333333333333333333333333"
 	revC9 = "9999999999999999999999999999999999999999"
+)
+
+const (
+	mainRef   = "refs/heads/main"
+	stableRef = "refs/heads/stable"
 )
 
 const linkSAN = "https://github.com/acme/widget/.github/workflows/source-attest.yml@refs/heads/main"
@@ -58,6 +65,19 @@ type chainWorld struct {
 	// is linkSAN. loggedAt scripts the log's observed instant.
 	san      string
 	loggedAt string
+	// ref is the branch every link attests; empty is refs/heads/main.
+	ref string
+}
+
+func (cw chainWorld) attests() string { return cmp.Or(cw.ref, mainRef) }
+
+// subject is the revision, annotated with the branch's ref as the
+// emitter annotates it.
+func (cw chainWorld) subject(rev string) []any {
+	return []any{map[string]any{
+		"digest":      map[string]any{"gitCommit": rev},
+		"annotations": map[string]any{"sourceRefs": []any{cw.attests()}},
+	}}
 }
 
 func (cw chainWorld) signer() string {
@@ -81,7 +101,7 @@ func (cw chainWorld) linkStmt(
 
 	pred := map[string]any{
 		"repository": "acme/widget",
-		"ref":        "refs/heads/main",
+		"ref":        cw.attests(),
 		"commitTime": "2024-05-01T12:00:00Z",
 		"controls":   ctl,
 		ledgerKey:    pointer,
@@ -96,7 +116,7 @@ func (cw chainWorld) linkStmt(
 
 	return map[string]any{
 		"_type":         "https://in-toto.io/Statement/v1",
-		"subject":       []any{map[string]any{"digest": map[string]any{"gitCommit": rev}}},
+		"subject":       cw.subject(rev),
 		"predicateType": sourceType,
 		"predicate":     pred,
 	}
@@ -105,7 +125,7 @@ func (cw chainWorld) linkStmt(
 func (cw chainWorld) vsaStmt(rev string, levels []any) map[string]any {
 	return map[string]any{
 		"_type":         "https://in-toto.io/Statement/v1",
-		"subject":       []any{map[string]any{"digest": map[string]any{"gitCommit": rev}}},
+		"subject":       cw.subject(rev),
 		"predicateType": "https://slsa.dev/verification_summary/v1",
 		"predicate": map[string]any{
 			"verifier":           map[string]any{"id": cw.signer()},
@@ -157,32 +177,56 @@ func (cw chainWorld) note(version int, prov, vsa map[string]any) []byte {
 	})
 }
 
-// defaultChain is the happy world: c2 (tip, v2 link) → c1 (v2
-// genesis), both fully signed, levels claimed at target.
+// ledger is one branch's ledger over these revisions, oldest first: the
+// first founds the chain and each later one names the one before it.
+func (cw chainWorld) ledger(revs ...string) map[string][]byte {
+	notes := map[string][]byte{}
+
+	var pointer map[string]any
+
+	for _, rev := range revs {
+		notes[rev] = cw.note(3,
+			cw.linkStmt(rev, "ledgerPrev", pointer, []string{"ORG_SOURCE_GATED"}, false),
+			cw.vsaStmt(rev, []any{"SLSA_SOURCE_LEVEL_3"}))
+		pointer = map[string]any{"revision": rev, "noteSha256": digestHex(notes[rev])}
+	}
+
+	return notes
+}
+
+// defaultChain is the happy world: c2 (the tip) → c1 (genesis), both
+// fully signed, levels claimed at target.
 func defaultChain(t *testing.T) *chain.History {
 	t.Helper()
 
-	cw := chainWorld{t: t}
-
-	genesis := cw.note(3,
-		cw.linkStmt(revC1, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false),
-		cw.vsaStmt(revC1, []any{"SLSA_SOURCE_LEVEL_3"}))
-
-	tip := cw.note(3,
-		cw.linkStmt(revC2, "ledgerPrev", map[string]any{
-			"revision": revC1, "noteSha256": digestHex(genesis),
-		}, []string{"ORG_SOURCE_GATED"}, false),
-		cw.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
-
-	return line(t, map[string][]byte{revC2: tip, revC1: genesis}, revC2, revC1)
+	return line(t, chainWorld{t: t}.ledger(revC1, revC2), revC2, revC1)
 }
 
 func runChain(t *testing.T, h *chain.History) (*verify.ChainVerdict, error) {
 	t.Helper()
 
+	return runBranch(t, loadPolicy(t), mainRef, h)
+}
+
+// runBranch walks one protected branch of a policy.
+func runBranch(t *testing.T, p *policy.Policy, ref string, h *chain.History) (*verify.ChainVerdict, error) {
+	t.Helper()
+
 	r := verify.Repository{Owner: "acme", Name: "widget"}
 
-	return verify.Chain(loadPolicy(t), r, h, fakeBV{}, discardLog)
+	return verify.Chain(p, r, branch(t, p, ref), h, fakeBV{}, discardLog)
+}
+
+// branch is one protected branch's entry.
+func branch(t *testing.T, p *policy.Policy, ref string) *policy.ProtectedBranch {
+	t.Helper()
+
+	b, err := p.Source.Branch(ref)
+	if err != nil {
+		t.Fatalf("Branch = %v", err)
+	}
+
+	return b
 }
 
 func TestChain(t *testing.T) {
@@ -435,20 +479,6 @@ func TestChainRefusals(t *testing.T) {
 			},
 			"which has no note",
 		},
-		{
-			"an unreachable leaf outside the enumeration refuses",
-			func(t *testing.T) *chain.History {
-				t.Helper()
-				h := defaultChain(t)
-				w := chainWorld{t: t}
-				h = h.WithNote(revC9, w.note(3,
-					w.linkStmt(revC9, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false),
-					w.vsaStmt(revC9, []any{"SLSA_SOURCE_LEVEL_3"})))
-
-				return h
-			},
-			"not enumerated in source.legacyLeaves",
-		},
 	}
 
 	for _, tt := range tests {
@@ -461,54 +491,6 @@ func TestChainRefusals(t *testing.T) {
 				t.Errorf("Chain error = %q, want it to name %q", err, tt.want)
 			}
 		})
-	}
-}
-
-// TestChainEnumeratedLeaf pins the exception path: the ONE v1 leaf
-// the policy enumerates for this repository passes as named history.
-func TestChainEnumeratedLeaf(t *testing.T) {
-	t.Parallel()
-
-	h := defaultChain(t)
-	w := chainWorld{t: t}
-
-	// A v3 link, off the ledger and off the first-parent walk: the ONLY
-	// thing that makes it acceptable is its enumeration in the policy.
-	// (This note was a v1 link until the format retirement, which made
-	// it scaffolding — not a link at all — and the assertion passed for
-	// the wrong reason.)
-	h = h.WithNote(leafRev, w.note(3,
-		w.linkStmt(leafRev, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false),
-		w.vsaStmt(leafRev, []any{"SLSA_SOURCE_LEVEL_3"})))
-
-	verdict, err := runChain(t, h)
-	if err != nil {
-		t.Fatalf("Chain = %v, want the enumerated leaf accepted", err)
-	}
-
-	// The leaf is off the first-parent walk, so it is a ledger member
-	// without being a coverage link.
-	if verdict.Links() != 2 {
-		t.Errorf("Links = %d, want the two links on the walked history", verdict.Links())
-	}
-}
-
-// TestChainUnenumeratedLeafRefused is the other half: the same
-// off-ledger link at a revision the policy does not name must refuse —
-// an exception to a cryptographic walk is itself named, or the ledger
-// forks silently.
-func TestChainUnenumeratedLeafRefused(t *testing.T) {
-	t.Parallel()
-
-	h := defaultChain(t)
-	w := chainWorld{t: t}
-	h = h.WithNote(revC9, w.note(3,
-		w.linkStmt(revC9, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false),
-		w.vsaStmt(revC9, []any{"SLSA_SOURCE_LEVEL_3"})))
-
-	if _, err := runChain(t, h); err == nil ||
-		!strings.Contains(err.Error(), "not enumerated in source.legacyLeaves") {
-		t.Fatalf("Chain = %v, want the unenumerated-leaf refusal", err)
 	}
 }
 

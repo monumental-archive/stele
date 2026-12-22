@@ -44,10 +44,10 @@ func NewProtectedChains(
 	return &ProtectedChains{p: p, repo: r, src: src, bv: bv, log: log}
 }
 
-// Link finds the verified chain link on one commit. A link is one note
-// per commit, so any protected branch whose walk holds it gives the
-// same facts, and the first in the policy's order answers. A branch
-// whose walk refused is named only when no branch holds the link.
+// Link finds the verified chain link on one commit. A commit on two
+// protected branches may carry a link in each one's ledger, attesting
+// that branch's controls, and the first in the policy's order answers.
+// A branch whose walk refused is named only when no branch holds one.
 func (c *ProtectedChains) Link(commit string) (*TipFacts, error) {
 	if c.p.Source == nil {
 		return nil, errors.New("the policy declares no source section — it protects no branch to find a link on")
@@ -81,11 +81,11 @@ func (c *ProtectedChains) Link(commit string) (*TipFacts, error) {
 // every earlier branch has been walked.
 func (c *ProtectedChains) walk(i int) branchWalk {
 	if i == len(c.walks) {
-		ref := "refs/heads/" + *c.p.Source.ProtectedBranches[i].Name
+		b := &c.p.Source.ProtectedBranches[i]
 
-		verdict, err := c.verify(ref)
+		verdict, err := c.verify(b)
 		if err != nil {
-			err = fmt.Errorf("%s: %w", ref, err)
+			err = fmt.Errorf("%s: %w", b.Ref(), err)
 		}
 
 		c.walks = append(c.walks, branchWalk{verdict: verdict, refusal: err})
@@ -95,11 +95,11 @@ func (c *ProtectedChains) walk(i int) branchWalk {
 }
 
 // verify takes one branch's history and walks it.
-func (c *ProtectedChains) verify(ref string) (*ChainVerdict, error) {
-	h, err := c.src.HistoryAt(ref)
+func (c *ProtectedChains) verify(b *policy.ProtectedBranch) (*ChainVerdict, error) {
+	h, err := c.src.HistoryAt(b, b.Ref())
 	if err != nil {
 		return nil, err
 	}
 
-	return Chain(c.p, c.repo, h, c.bv, c.log)
+	return Chain(c.p, c.repo, b, h, c.bv, c.log)
 }

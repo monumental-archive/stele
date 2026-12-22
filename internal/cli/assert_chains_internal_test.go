@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -39,11 +40,11 @@ func chainsWorld(t *testing.T) (*gittest.Repo, string, string) {
 			`"chains": {"exceptions": [{"repo": "lab", "reason": "lab-first activation"}]}, ` +
 			`"source": {` +
 			`"identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main", ` +
-			`"notesRef": "refs/notes/commits", ` +
 			`"provenancePredicateType": "https://example.com/source-provenance/v1", ` +
 			`"propertyPrefix": "ORG_SOURCE_", ` +
 			`"resourceUri": "git+https://github.com/{owner}/{repo}", ` +
-			`"protectedBranches": [{"name": "main", "targetLevel": "SLSA_SOURCE_LEVEL_2", ` +
+			`"protectedBranches": [{"name": "main", "notesRef": "refs/notes/commits", ` +
+			`"targetLevel": "SLSA_SOURCE_LEVEL_2", ` +
 			`"levels": [{"level": "SLSA_SOURCE_LEVEL_2", ` +
 			`"requiredProperties": [{"name": "ORG_SOURCE_GATED", "since": "2026-01-01T00:00:00Z"}]}]}], ` +
 			`"healedContinuity": false, "underclaimLevel": "SLSA_SOURCE_LEVEL_1"}}`,
@@ -144,7 +145,7 @@ func TestAssertChainsWithoutTheProtectedBranchRefuses(t *testing.T) {
 	lab, policy, root := chainsWorld(t)
 	swapChainsBV(t)
 
-	lab.Note("refs/notes/commits", lab.Git("rev-parse", "HEAD"), []byte(linkNoteJSON))
+	lab.Note("refs/notes/commits", lab.Git("rev-parse", "HEAD"), chaintest.Link(chaintest.Founding))
 	lab.Git("branch", "-m", "main", "trunk")
 
 	var stdout, stderr bytes.Buffer
@@ -172,7 +173,7 @@ func TestAssertChainsFoundedButRefusedFails(t *testing.T) {
 	lab, policy, root := chainsWorld(t)
 	swapChainsBV(t)
 
-	lab.Note("refs/notes/commits", lab.Git("rev-parse", "HEAD"), []byte(linkNoteJSON))
+	lab.Note("refs/notes/commits", lab.Git("rev-parse", "HEAD"), chaintest.Link(chaintest.Founding))
 
 	var stdout, stderr bytes.Buffer
 

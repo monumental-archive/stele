@@ -157,11 +157,13 @@ func Append(p *policy.Policy, in *AppendInputs, g LedgerGit, bv verify.BundleVer
 		return errors.New("emit: the policy declares no source section — the chain append needs one")
 	}
 
-	switch {
-	case !nameRE.MatchString(in.Owner) || !nameRE.MatchString(in.Repo):
+	if !nameRE.MatchString(in.Owner) || !nameRE.MatchString(in.Repo) {
 		return fmt.Errorf("emit: owner/repo %q/%q is not a plausible repository", in.Owner, in.Repo)
-	case !refRE.MatchString(in.Ref):
-		return fmt.Errorf("emit: ref %q is not fully qualified", in.Ref)
+	}
+
+	branch, err := p.Source.Branch(in.Ref)
+	if err != nil {
+		return fmt.Errorf("emit: %w", err)
 	}
 
 	if len(in.Links) == 0 {
@@ -170,12 +172,12 @@ func Append(p *policy.Policy, in *AppendInputs, g LedgerGit, bv verify.BundleVer
 		return nil
 	}
 
-	pending, err := layLinks(in, g)
+	pending, err := layLinks(in, branch, g)
 	if err != nil {
 		return err
 	}
 
-	if verr := verifyPending(p, in, pending, bv, log); verr != nil {
+	if verr := verifyPending(p, in, branch, pending, bv, log); verr != nil {
 		return verr
 	}
 
@@ -202,16 +204,20 @@ func Append(p *policy.Policy, in *AppendInputs, g LedgerGit, bv verify.BundleVer
 // under them starts at the newest link's revision, whether or not the
 // branch has moved past it since: that is the chain the append would
 // leave. No signature is checked here: that is the walk's.
-func layLinks(in *AppendInputs, g LedgerGit) (*chain.History, error) {
+func layLinks(in *AppendInputs, branch *policy.ProtectedBranch, g LedgerGit) (*chain.History, error) {
 	newest := in.Links[len(in.Links)-1].Rev
 
-	pending, err := g.HistoryAt(newest)
+	pending, err := g.HistoryAt(branch, newest)
 	if err != nil {
 		return nil, fmt.Errorf("emit: history of %s: %w", newest, err)
 	}
 
 	for _, l := range in.Links {
-		link, isLink := decodeLink(l.Note)
+		link, isLink, err := chain.Read(l.Note)
+		if err != nil {
+			return nil, fmt.Errorf("emit: the link file for %s: %w", l.Rev, err)
+		}
+
 		if !isLink {
 			return nil, fmt.Errorf("emit: the link file for %s is not a chain link", l.Rev)
 		}
@@ -247,11 +253,12 @@ func layLinks(in *AppendInputs, g LedgerGit) (*chain.History, error) {
 // can be checked and its signature is not, so a walk that passed says
 // nothing of it.
 func verifyPending(
-	p *policy.Policy, in *AppendInputs, pending *chain.History, bv verify.BundleVerifier, log Logf,
+	p *policy.Policy, in *AppendInputs, branch *policy.ProtectedBranch, pending *chain.History,
+	bv verify.BundleVerifier, log Logf,
 ) error {
 	repo := verify.Repository{Owner: in.Owner, Name: in.Repo}
 
-	verdict, err := verify.Chain(p, repo, pending, bv, verify.Logf(log))
+	verdict, err := verify.Chain(p, repo, branch, pending, bv, verify.Logf(log))
 	if err != nil {
 		return fmt.Errorf("emit: the links are refused — the verify walk refuses the chain they would extend: %w", err)
 	}
@@ -302,7 +309,7 @@ func linkLedger(link *chain.Note, rev string) (*chain.Pointer, bool, error) {
 		return nil, false, fmt.Errorf("provenance statement: %w", err)
 	}
 
-	if serr := subjectNamesRevision(stmt, rev); serr != nil {
+	if serr := chain.AttestsRevision(stmt, rev); serr != nil {
 		return nil, false, fmt.Errorf("the link attests a different revision than its file names: %w", serr)
 	}
 
@@ -326,7 +333,12 @@ func linkLedger(link *chain.Note, rev string) (*chain.Pointer, bool, error) {
 // The history holds one first-parent line, the newest link's, and a
 // link off it has no predecessor there to judge: it is refused by name.
 func requirePredecessor(h *chain.History, rev string, ptr *chain.Pointer, genesis bool) error {
-	if _, isLink := decodeLink(h.Note(rev)); isLink {
+	_, linked, err := h.Link(rev)
+	if err != nil {
+		return fmt.Errorf("emit: %w", err)
+	}
+
+	if linked {
 		return fmt.Errorf("emit: the ledger moved under this run — %s already carries a link; re-run the signing job",
 			rev)
 	}
@@ -376,9 +388,13 @@ type linkedRevision struct {
 // a link.
 func ledgerTip(h *chain.History, c string) (linkedRevision, error) {
 	for c != "" {
-		note := h.Note(c)
-		if _, isLink := decodeLink(note); isLink {
-			return linkedRevision{revision: c, note: note}, nil
+		_, isLink, err := h.Link(c)
+		if err != nil {
+			return linkedRevision{}, fmt.Errorf("emit: %w", err)
+		}
+
+		if isLink {
+			return linkedRevision{revision: c, note: h.Note(c)}, nil
 		}
 
 		next, err := h.Parent(c)

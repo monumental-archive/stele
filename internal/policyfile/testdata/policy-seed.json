@@ -39,13 +39,13 @@
   },
   "source": {
     "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
-    "notesRef": "refs/notes/commits",
     "provenancePredicateType": "https://monumental-archive.github.io/attestations/source-provenance/v1",
     "propertyPrefix": "ORG_SOURCE_",
     "resourceUri": "git+https://github.com/{owner}/{repo}",
     "protectedBranches": [
       {
         "name": "main",
+        "notesRef": "refs/notes/commits",
         "targetLevel": "SLSA_SOURCE_LEVEL_3",
         "levels": [
           {
@@ -90,13 +90,7 @@
     ],
     "healedContinuity": true,
     "underclaimLevel": "SLSA_SOURCE_LEVEL_2",
-    "legacyLeaves": [
-      {
-        "repository": "monumental-archive/.github",
-        "revision": "e1ad2dde9fd24fc521b4b37453dac052e655212b",
-        "reason": "pre-v2 healed fork, #349 finding 3"
-      }
-    ]
+    "legacyLeaves": []
   },
   "evidence": {
     "sbomSuffix": ".spdx.json",

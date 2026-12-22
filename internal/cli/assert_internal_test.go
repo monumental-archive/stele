@@ -19,6 +19,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
@@ -1033,8 +1034,9 @@ func tagsWorld(t *testing.T) string {
 	genesis := r.Commit("feat: the genesis")
 	target := r.Commit("feat: the release")
 
-	r.Note("refs/notes/commits", genesis, []byte(linkNoteJSON))
-	r.Note("refs/notes/commits", target, []byte(linkNoteJSON))
+	founding := chaintest.Link(chaintest.Founding)
+	r.Note("refs/notes/commits", genesis, founding)
+	r.Note("refs/notes/commits", target, chaintest.Link(chaintest.Following(genesis, founding)))
 	r.Annotated("v1.0.0", target, "release-mint[bot]", true)
 
 	swapGitRemotes(t, map[string]*gittest.Repo{"acme/widget": r})
@@ -1042,30 +1044,16 @@ func tagsWorld(t *testing.T) string {
 	return tagsPolicy(t)
 }
 
-// tagsPolicy writes the tag-audit policy.
+// tagsPolicy writes the tag-audit policy: the test document, which
+// protects main, declaring the tag obligation.
 func tagsPolicy(t *testing.T) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "policy.json")
-	policy := `{"schema": 10, "issuer": "https://token.example.com",
-	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}}, ` +
-		`"evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt", ` +
-		`"umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json", ` +
-		`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}, ` +
-		`"tags": {"tagPattern": "^v[0-9]", "taggerName": "release-mint[bot]", ` +
-		`"identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"}, ` +
-		`"notesRef": "refs/notes/commits", ` +
-		`"epochs": {"widget": "v0.1.0"}}}`
-
-	if err := os.WriteFile(path, []byte(policy), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	return path
+	return writePolicy(t, withSections(t, testPolicy, evidenceDeclaring("")+`, `+
+		`"tags": {"tagPattern": "^v[0-9]", "taggerName": "release-mint[bot]", `+
+		`"identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"}, `+
+		`"epochs": {"widget": "v0.1.0"}}`))
 }
-
-// linkNoteJSON is the chain-link note the fixture ledgers carry.
-const linkNoteJSON = `{"version": 2, "provenance": {"bundle": {}}}`
 
 // scriptedTagVerifier accepts every signature — the trust boundary is
 // proven in internal/trust; the cli layer under test only routes.
@@ -1110,6 +1098,37 @@ func TestAssertTagsEndToEnd(t *testing.T) {
 
 	if !strings.Contains(stdout.String(), "PASS") {
 		t.Errorf("stdout = %q, want the PASS verdict", stdout.String())
+	}
+}
+
+// TestAssertTagsWithoutASourceSection: tags are signed and no branch is
+// protected, so there is no ledger to fetch and no link to witness. The
+// signature is judged and the link is excused, naming why.
+func TestAssertTagsWithoutASourceSection(t *testing.T) {
+	policy := withoutSection(t, tagsWorld(t), "source")
+	swapTagVerifier(t, scriptedTagVerifier{})
+
+	root := filepath.Join(t.TempDir(), "root.json")
+	if err := os.WriteFile(root, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+
+	code := Run([]string{
+		"assert", "tags", "--repo", "acme/widget", "--policy", policy, "--trusted-root", root,
+	}, &stdout, &stderr)
+	if code != exitOK {
+		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
+	}
+
+	for _, want := range []string{
+		"assert: tags: widget@v1.0.0 signature certificate-transparency",
+		"widget@v1.0.0: tag:link unjudgeable — the ledger founds no chain",
+	} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("the run does not say %q:\n%s", want, stdout.String())
+		}
 	}
 }
 

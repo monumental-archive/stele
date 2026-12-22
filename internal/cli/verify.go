@@ -85,13 +85,13 @@ var (
 		return c
 	}
 
-	openHistory = func(dir, notesRef, ref string) (*chain.History, error) {
-		r, err := gitrepo.Open(dir, notesRef)
+	openHistory = func(dir string, b *policy.ProtectedBranch) (*chain.History, error) {
+		r, err := gitrepo.Open(dir)
 		if err != nil {
 			return nil, err
 		}
 
-		return r.Snapshot(ref)
+		return walkRepo{Repo: r}.HistoryAt(b, b.Ref())
 	}
 )
 
@@ -1037,8 +1037,8 @@ func parseVerifyArgs(mode string, args []string, stderr io.Writer) (*verifyArgs,
 	case modeSourceVSA:
 		registerSourceVSAFlags(fs, va)
 	case modeChain:
-		fs.StringVar(&va.gitDir, "git-dir", "", "local clone with the branch and notes ref fetched (required)")
-		fs.StringVar(&va.ref, "ref", "refs/heads/main", "fully qualified branch ref to walk")
+		fs.StringVar(&va.gitDir, "git-dir", "", "local clone with the branch and its notes ref fetched (required)")
+		fs.StringVar(&va.ref, "ref", "refs/heads/main", "fully qualified ref of the protected branch to walk")
 	}
 
 	if err := fs.Parse(args); err != nil {
@@ -1284,16 +1284,17 @@ func runVerify(va *verifyArgs, out *latch) (*verifyOutcome, error) {
 // `stele level source` — one level computation, in the package that
 // owns the ladder.
 func runWalk(va *verifyArgs, out *latch) (*verifyOutcome, error) {
-	if err := verify.QualifiedRef(va.ref); err != nil {
-		return nil, err
+	branch, err := va.p.Source.Branch(va.ref)
+	if err != nil {
+		return nil, fmt.Errorf("verify: %w", err)
 	}
 
-	h, err := openHistory(va.gitDir, *va.p.Source.NotesRef, va.ref)
+	h, err := openHistory(va.gitDir, branch)
 	if err != nil {
 		return nil, err
 	}
 
-	verdict, err := verify.Chain(va.p, va.coords.Repository(), h, va.bv, out.logf)
+	verdict, err := verify.Chain(va.p, va.coords.Repository(), branch, h, va.bv, out.logf)
 	if err != nil {
 		return nil, err
 	}

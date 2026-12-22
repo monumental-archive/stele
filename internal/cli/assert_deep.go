@@ -17,8 +17,10 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
+	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -104,7 +106,7 @@ func loadFullDepth(
 		}
 
 		history = newGitSession(gitfetch.Want{
-			Branches: protectedRefs(vp.Source), NotesRef: *vp.Source.NotesRef, Tags: true,
+			Branches: protectedRefs(vp.Source), NotesRefs: ledgerRefs(vp.Source), Tags: true,
 		}, log)
 	}
 
@@ -307,10 +309,25 @@ func (s *sessionHistories) History(r verify.Repository) (*sourceHistory, error) 
 		return nil, err
 	}
 
-	h := newSourceHistory(s.vp, r, walkRepo{Repo: g}, s.bv, func(string, ...any) {})
+	h := newSourceHistory(s.vp, r, fetchedRepo{Repo: g, session: s.session, of: r}, s.bv, func(string, ...any) {})
 	s.bound[r] = h
 
 	return h, nil
+}
+
+// fetchedRepo is a repository a session fetched, read for its tags and
+// for the histories of its protected branches. A history goes through
+// the session, which knows which ledgers it brought down.
+type fetchedRepo struct {
+	*gitrepo.Repo
+
+	session *gitfetch.Session
+	of      verify.Repository
+}
+
+// HistoryAt implements verify.HistorySource.
+func (r fetchedRepo) HistoryAt(b *policy.ProtectedBranch, start string) (*chain.History, error) {
+	return r.session.Snapshot(r.of.Owner, r.of.Name, start, *b.NotesRef)
 }
 
 // SourceVSA implements assert.DeepVerifier: the one read of a source

@@ -287,7 +287,7 @@ func TestChainExtendsAcrossAnIdentityChange(t *testing.T) {
 			assertNamed(t, lines, "emit: source signing identity changed at ", tt.changed)
 
 			verdict, werr := verify.Chain(p, verify.Repository{Owner: "acme", Name: "widget"},
-				w.g.history(t, "refs/heads/main"), fakeBV{}, discardLog)
+				mainBranch(t, p), w.g.history(t, "refs/heads/main"), fakeBV{}, discardLog)
 			if werr != nil {
 				t.Fatalf("verify.Chain over the extended chain = %v", werr)
 			}

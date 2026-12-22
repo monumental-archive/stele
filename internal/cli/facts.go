@@ -67,7 +67,7 @@ type factsHistory interface {
 //
 //nolint:gochecknoglobals // test seam, written only by test setup
 var openFactsGit = func(dir string) (factsHistory, error) {
-	return gitrepo.Open(dir, notesRefUnused)
+	return gitrepo.Open(dir)
 }
 
 // factsArgs is everything `derive facts` reads.

@@ -26,7 +26,7 @@ func TestTrackedPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r, err := gitrepo.OpenObjects(src.Dir)
+	r, err := gitrepo.Open(src.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}

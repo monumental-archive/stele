@@ -2,7 +2,6 @@ package assert_test
 
 import (
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
 
@@ -18,23 +17,19 @@ const unreachableRev = "0000000000000000000000000000000000000009"
 // unreachableLine is what the run says, once per such link.
 func unreachableLine(rev string) string {
 	return "assert: tags: widget: the ledger links " + rev +
-		", a commit no branch or tag reaches — it witnesses no tag and is not a genesis candidate"
+		", a commit no branch or tag reaches — it witnesses no tag"
 }
 
-// TestTagsGenesisIsTheOldestReachableLink (stele#408): a link no
-// branch or tag reaches stays linked but is never the genesis, even
-// when it is older than every reachable one — read as it was before
-// git held the history, it would have become the genesis and left the
-// tag unwitnessed. The horizon is named from the reachable genesis,
-// the skipped link is named, and the report counts it.
-func TestTagsGenesisIsTheOldestReachableLink(t *testing.T) {
+// TestTagsUnreachableGenesisWitnessesNothing (stele#408): a genesis no
+// branch or tag reaches is an ancestor of no tag's target, so the walk
+// asks nothing of it. Its link stays linked, the run names it and the
+// report counts it; the horizon is named from the genesis that is
+// reachable.
+func TestTagsUnreachableGenesisWitnessesNothing(t *testing.T) {
 	t.Parallel()
 
 	f := preGenesisTags()
-	f.notes["widget"] = append(f.notes["widget"], gitrepo.ChainNote{Rev: unreachableRev, Note: []byte(link)})
-	// Scripted older than the reachable genesis and parentless: were it
-	// a candidate, it would be the genesis.
-	f.meta[unreachableRev] = &gitrepo.CommitMeta{CommitEpoch: 50}
+	f.stable = map[string][]gitrepo.ChainNote{"widget": {{Rev: unreachableRev, Note: foundingLink}}}
 	f.unheld = map[string]bool{unreachableRev: true}
 
 	run := runTagsLogged(t, f, &fakeTagVerifier{})
@@ -47,7 +42,7 @@ func TestTagsGenesisIsTheOldestReachableLink(t *testing.T) {
 
 	want := "the ledger's founded genesis " + genesisRev + " does not reach target " + preGenesisRev
 	if got := doc.Excused[0].Exception.Origin; got != want {
-		t.Fatalf("origin = %q, want %q — the genesis is the oldest REACHABLE link", got, want)
+		t.Fatalf("origin = %q, want %q", got, want)
 	}
 
 	if !slices.Contains(lines, unreachableLine(unreachableRev)) {
@@ -131,44 +126,22 @@ func TestTagsReadsAnAbsentLedgerAsAnEmptyOne(t *testing.T) {
 }
 
 // TestTagsGitFailingStillCannotJudge: only a commit the fetch does not
-// hold is skipped. git failing — on the presence read, or reading a
-// commit it holds — ends the walk, unchanged: the run could not see,
-// which says nothing about the tags.
+// hold is skipped. git failing on the presence read ends the walk: the
+// run could not see, which says nothing about the tags. It names the
+// first revision in id order, on every run (stele#414).
 func TestTagsGitFailingStillCannotJudge(t *testing.T) {
 	t.Parallel()
 
 	failing := errors.New("git cat-file -e: exit status 128: fatal: unable to read the object store")
 
-	for _, tc := range []struct {
-		name   string
-		tamper func(*fakeTags)
-		want   []string
-	}{
-		{
-			name:   "the commit of a held link will not read",
-			tamper: func(f *fakeTags) { delete(f.meta, genesisRev) },
-			want: []string{
-				"assert: commit " + genesisRev + " of acme/widget: no commit meta scripted for " + genesisRev,
-			},
-		},
-		{
-			name:   "the presence read fails",
-			tamper: func(f *fakeTags) { f.torn = map[string]error{"Reachable": failing} },
-			// The first revision in id order, on every run (stele#414).
-			want: []string{"assert: commit " + genesisRev + " of acme/widget: " + failing.Error()},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+	f := conformantTags()
+	f.torn = map[string]error{"Reachable": failing}
 
-			f := conformantTags()
-			tc.tamper(f)
+	want := "assert: commit " + genesisRev + " of acme/widget: " + failing.Error()
 
-			_, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
-				f, &fakeTagVerifier{}, report.NewJournal(), func(string, ...any) {})
-			if err == nil || !slices.Contains(tc.want, err.Error()) {
-				t.Fatalf("Tags = %v, want one of %s", err, fmt.Sprintf("%q", tc.want))
-			}
-		})
+	_, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
+		f, &fakeTagVerifier{}, mainOnly, report.NewJournal(), func(string, ...any) {})
+	if err == nil || err.Error() != want {
+		t.Fatalf("Tags = %v, want %q", err, want)
 	}
 }

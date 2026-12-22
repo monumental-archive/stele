@@ -25,16 +25,12 @@ import (
 // deriveVersion is the mode's name in the dispatch vocabulary.
 const deriveVersion = "version"
 
-// notesRefUnused is passed to gitrepo.Open because the ledger is not
-// this verb's business; the history reads never touch it.
-const notesRefUnused = "refs/notes/commits"
-
 // The derive-side effect seam, swapped only by tests — the same pattern
 // as the verify and emit seams.
 //
 //nolint:gochecknoglobals // test seam, written only by test setup
 var openDeriveGit = func(dir string) (deriveHistory, error) {
-	return gitrepo.Open(dir, notesRefUnused)
+	return gitrepo.Open(dir)
 }
 
 // The forge seam for the ONE question this verb asks a network:

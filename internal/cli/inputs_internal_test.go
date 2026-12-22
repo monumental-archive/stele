@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -341,7 +342,7 @@ func swapHistory(t *testing.T, src verify.HistorySource) {
 	t.Helper()
 
 	orig := openHistory
-	openHistory = func(_, _, ref string) (*chain.History, error) { return src.HistoryAt(ref) }
+	openHistory = func(_ string, b *policy.ProtectedBranch) (*chain.History, error) { return src.HistoryAt(b, b.Ref()) }
 
 	t.Cleanup(func() { openHistory = orig })
 }
@@ -424,7 +425,9 @@ func factOf(doc *jsonReportDoc, name string) string {
 // opened, the walk cannot start.
 type refless struct{}
 
-func (refless) HistoryAt(string) (*chain.History, error) { return nil, errNoSuchRef }
+func (refless) HistoryAt(*policy.ProtectedBranch, string) (*chain.History, error) {
+	return nil, errNoSuchRef
+}
 
 var errNoSuchRef = errors.New("no such ref in this clone")
 
@@ -452,7 +455,8 @@ func TestVerifyWalkRefusesAfterOpening(t *testing.T) {
 
 // TestVerifyChainRefusesAnUnqualifiedRef: git would resolve a bare
 // branch name, and could resolve it to a tag of the same name. The
-// refusal comes before the repository is opened.
+// policy protects refs, so a bare name finds no entry, and the refusal
+// comes before the repository is opened.
 func TestVerifyChainRefusesAnUnqualifiedRef(t *testing.T) {
 	swap(t, scriptedBV{}, scriptedStore{})
 
@@ -465,7 +469,9 @@ func TestVerifyChainRefusesAnUnqualifiedRef(t *testing.T) {
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--git-dir", "never-opened",
 	}, &stdout, &stderr)
-	if code != exitRefused || !strings.Contains(stderr.String(), `ref "main" is not a fully qualified branch ref`) {
+
+	want := `verify: policy: "main" is not a protected branch — source.protectedBranches declares refs/heads/main`
+	if code != exitRefused || !strings.Contains(stderr.String(), want) {
 		t.Fatalf("Run = %d, stderr %q — want the ref refusal", code, stderr.String())
 	}
 }
@@ -503,7 +509,7 @@ func TestEmitVSARefusesAnUnnameablePolicy(t *testing.T) {
 // stream guard.
 func TestLoaderStreamGuards(t *testing.T) {
 	t.Run("a malformed debt file", func(t *testing.T) {
-		_, policy := evidenceSnapshot(t)
+		_, policyPath := evidenceSnapshot(t)
 
 		debt := filepath.Join(t.TempDir(), "debt.txt")
 		if err := os.WriteFile(debt, []byte("no parentheses here\n"), 0o600); err != nil {
@@ -511,12 +517,12 @@ func TestLoaderStreamGuards(t *testing.T) {
 		}
 
 		sweepWriteFailures(t, []string{
-			"assert", "evidence", "--org", "acme", "--policy", policy, "--debt", debt,
+			"assert", "evidence", "--org", "acme", "--policy", policyPath, "--debt", debt,
 		})
 	})
 
 	t.Run("a vex path that is not a directory", func(t *testing.T) {
-		_, policy, _ := blastSnapshot(t)
+		_, policyPath, _ := blastSnapshot(t)
 
 		notADir := filepath.Join(t.TempDir(), "file")
 		if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {
@@ -524,14 +530,14 @@ func TestLoaderStreamGuards(t *testing.T) {
 		}
 
 		sweepWriteFailures(t, []string{
-			"assert", "blast-radius", "--org", "acme", "--policy", policy, "--vex", notADir,
+			"assert", "blast-radius", "--org", "acme", "--policy", policyPath, "--vex", notADir,
 		})
 	})
 
 	t.Run("signing epochs with no trusted root", func(t *testing.T) {
-		policy := tagsPolicy(t)
+		policyPath := tagsPolicy(t)
 
-		sweepWriteFailures(t, []string{"assert", "tags", "--repo", "acme/widget", "--policy", policy})
+		sweepWriteFailures(t, []string{"assert", "tags", "--repo", "acme/widget", "--policy", policyPath})
 	})
 }
 

@@ -136,23 +136,24 @@ func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
 	}
 
 	// Bound as emit binds it: the ledger is policy, the clone is not.
-	if err := r.SetNotesRef(notesRef); err != nil {
-		t.Fatalf("SetNotesRef = %v", err)
+	l, err := r.Ledger(notesRef)
+	if err != nil {
+		t.Fatalf("Ledger = %v", err)
 	}
 
-	if err := r.FetchNotes(remote, tokenUnderTest); err != nil {
+	if err := l.FetchNotes(remote, tokenUnderTest); err != nil {
 		t.Fatalf("FetchNotes = %v", err)
 	}
 
-	if err := r.DryRunPushNotes(remote, tokenUnderTest, tip); err != nil {
+	if err := l.DryRunPushNotes(remote, tokenUnderTest, tip); err != nil {
 		t.Fatalf("DryRunPushNotes = %v", err)
 	}
 
-	if err := r.AddNote(tip, []byte("a note to push")); err != nil {
+	if err := l.AddNote(tip, []byte("a note to push")); err != nil {
 		t.Fatalf("AddNote = %v", err)
 	}
 
-	if err := r.PushNotes(remote, tokenUnderTest); err != nil {
+	if err := l.PushNotes(remote, tokenUnderTest); err != nil {
 		t.Fatalf("PushNotes = %v", err)
 	}
 
@@ -203,19 +204,20 @@ func TestAnAnonymousCallSetsNoCredentialConfig(t *testing.T) {
 		t.Fatalf("Clone = %v", err)
 	}
 
-	if err := r.SetNotesRef(notesRef); err != nil {
-		t.Fatalf("SetNotesRef = %v", err)
+	l, err := r.Ledger(notesRef)
+	if err != nil {
+		t.Fatalf("Ledger = %v", err)
 	}
 
-	if err := r.FetchNotes(remote, ""); err != nil {
+	if err := l.FetchNotes(remote, ""); err != nil {
 		t.Fatalf("FetchNotes = %v", err)
 	}
 
-	if err := r.DryRunPushNotes(remote, "", tip); err != nil {
+	if err := l.DryRunPushNotes(remote, "", tip); err != nil {
 		t.Fatalf("DryRunPushNotes = %v", err)
 	}
 
-	if err := r.PushNotes(remote, ""); err != nil {
+	if err := l.PushNotes(remote, ""); err != nil {
 		t.Fatalf("PushNotes = %v", err)
 	}
 
@@ -339,12 +341,7 @@ func TestGitsOwnTraceCannotPrintTheToken(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
-	if err != nil {
-		t.Fatalf("Open = %v", err)
-	}
-
-	err = r.FetchNotes(srv.URL+"/acme/widget.git", tokenUnderTest)
+	err := ledgerAt(t, fx.dir).FetchNotes(srv.URL+"/acme/widget.git", tokenUnderTest)
 	if err == nil {
 		t.Fatal("FetchNotes fetched from a server that refuses everything")
 	}

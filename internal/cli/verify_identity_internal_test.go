@@ -13,6 +13,7 @@ import (
 	"github.com/monumental-archive/stele/internal/claims"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
 )
@@ -32,9 +33,9 @@ const (
 // twoRevGit is emitRev (root) then tipRev, both on the branch.
 type twoRevGit struct{ fakeEmitGit }
 
-func (g *twoRevGit) HistoryAt(ref string) (*chain.History, error) {
+func (g *twoRevGit) HistoryAt(b *policy.ProtectedBranch, ref string) (*chain.History, error) {
 	if ref == emitRev {
-		return g.fakeEmitGit.HistoryAt(ref)
+		return g.fakeEmitGit.HistoryAt(b, ref)
 	}
 
 	return chaintest.Line(g.notes, tipRev, emitRev)

@@ -66,8 +66,8 @@ func TestSessionFetchesEachRepositoryOnce(t *testing.T) {
 		t.Fatalf("ChainNotes = %v, %v, %v", notes, found, err)
 	}
 
-	if meta, err := s.CommitMeta("acme", "widget", w.merge); err != nil || len(meta.Parents) != 2 {
-		t.Fatalf("CommitMeta = %+v, %v", meta, err)
+	if h, err := s.Snapshot("acme", "widget", "refs/heads/main", notesRef); err != nil || h.Start() != w.tip {
+		t.Fatalf("Snapshot = %+v, %v", h, err)
 	}
 
 	if ok, err := s.IsAncestor("acme", "widget", w.root, w.tip); err != nil || !ok {
@@ -109,7 +109,7 @@ func TestSessionRemembersAFailedFetch(t *testing.T) {
 		"ResolveTag": func() error { _, _, err := s.ResolveTag("acme", "gone", ref); return err },
 		"TagCommit":  func() error { _, err := s.TagCommit("acme", "gone", "v1.0.0"); return err },
 		"ChainNotes": func() error { _, _, err := s.ChainNotes("acme", "gone", notesRef); return err },
-		"CommitMeta": func() error { _, err := s.CommitMeta("acme", "gone", w.tip); return err },
+		"Snapshot":   func() error { _, err := s.Snapshot("acme", "gone", "refs/heads/main", notesRef); return err },
 		"IsAncestor": func() error { _, err := s.IsAncestor("acme", "gone", w.root, w.tip); return err },
 	} {
 		if err := read(); err == nil || !errors.Is(err, ErrFetch) {
@@ -135,10 +135,18 @@ func TestSessionRefusals(t *testing.T) {
 
 	s, fetches, _ := counting(t, &w, everything)
 
+	// Read from the store it would be an empty ledger: a chain nobody
+	// founded, where the truth is that nobody fetched it.
+	const unfetched = `gitfetch: the walk asked for refs/notes/other, but this session fetched ["refs/notes/commits"]`
+
 	_, _, err = s.ChainNotes("acme", "widget", "refs/notes/other")
-	if err == nil ||
-		!strings.Contains(err.Error(), `asked for refs/notes/other, but this session fetched "refs/notes/commits"`) {
-		t.Fatalf("ChainNotes(other ref) = %v", err)
+	if err == nil || err.Error() != unfetched {
+		t.Fatalf("ChainNotes(other ref) = %v, want %q", err, unfetched)
+	}
+
+	if h, err := s.Snapshot("acme", "widget", "refs/heads/main", "refs/notes/other"); err == nil || h != nil ||
+		err.Error() != unfetched {
+		t.Fatalf("Snapshot(other ref) = %v, %v, want %q", h, err, unfetched)
 	}
 
 	if *fetches != 0 {

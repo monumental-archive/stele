@@ -49,12 +49,11 @@ const (
   }`
 	sourceMember = `"source": {
     "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
-    "notesRef": "refs/notes/commits",
     "provenancePredicateType": "https://acme.example/attestations/source-provenance/v1",
     "propertyPrefix": "ACME_SOURCE_",
     "resourceUri": "git+https://github.com/{owner}/{repo}",
     "protectedBranches": [
-      {"name": "main", "targetLevel": "SLSA_SOURCE_LEVEL_3", "levels": [{
+      {"name": "main", "notesRef": "refs/notes/commits", "targetLevel": "SLSA_SOURCE_LEVEL_3", "levels": [{
         "level": "SLSA_SOURCE_LEVEL_3",
         "requiredProperties": [{"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06Z"}]
       }]}
@@ -64,7 +63,7 @@ const (
   }`
 	tagsMember = `"tags": {
     "tagPattern": "^v[0-9]", "taggerName": "mint[bot]", "identityPattern": "^https://github\\.com/acme/",
-    "proofFloor": {"floor": "certificate-transparency"}, "notesRef": "refs/notes/commits",
+    "proofFloor": {"floor": "certificate-transparency"},
     "epochs": {"widget": "v1.0.0"}
   }`
 	publishedMember = `"published": {"registries": [

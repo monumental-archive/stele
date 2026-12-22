@@ -47,7 +47,9 @@ type walkRepo struct {
 }
 
 // HistoryAt implements verify.HistorySource.
-func (r walkRepo) HistoryAt(ref string) (*chain.History, error) { return r.Snapshot(ref) }
+func (r walkRepo) HistoryAt(b *policy.ProtectedBranch, start string) (*chain.History, error) {
+	return r.Snapshot(start, *b.NotesRef)
+}
 
 // sourceTags is the tag half of that read.
 type sourceTags interface {
@@ -59,8 +61,8 @@ type sourceTags interface {
 //
 //nolint:gochecknoglobals // test seams, written only by test setup
 var (
-	openSourceGit = func(dir, notesRef string) (sourceGit, error) {
-		r, err := gitrepo.Open(dir, notesRef)
+	openSourceGit = func(dir string) (sourceGit, error) {
+		r, err := gitrepo.Open(dir)
 		if err != nil {
 			return nil, err
 		}
@@ -103,7 +105,7 @@ func tagIdentity(sanPattern, issuer string) (trust.TagIdentity, error) {
 // inputs to `emit vsa`.
 func registerSourceVerdictFlags(fs *flag.FlagSet, ea *emitArgs) {
 	fs.StringVar(&ea.gitDir, "git-dir", "",
-		"local clone with the protected branches, the notes ref and the tag fetched (required when a source "+
+		"local clone with the protected branches, their notes refs and the tag fetched (required when a source "+
 			"verdict is owed)")
 	fs.StringVar(&ea.sourceVerdictIn, "source-verdict", "",
 		"the source verdict envelope the release published, from `emit source-vsa`, read and held against the "+
@@ -124,7 +126,7 @@ func registerMachineryVersion(fs *flag.FlagSet, ea *emitArgs) {
 func registerEmitSourceVSAFlags(fs *flag.FlagSet, ea *emitArgs) {
 	fs.StringVar(&ea.tag, "tag", "", "release tag (required)")
 	fs.StringVar(&ea.gitDir, "git-dir", "",
-		"local clone with the protected branches, the notes ref and the tag fetched (required)")
+		"local clone with the protected branches, their notes refs and the tag fetched (required)")
 	fs.StringVar(&ea.out, "out", "", "write the signed source verdict envelope here (required)")
 	registerMachineryVersion(fs, ea)
 }
@@ -264,7 +266,7 @@ func runEmitSourceVSA(ea *emitArgs, out *latch) error {
 // target, renders the verdict, signs it and proves the bundle with a
 // stranger's inputs — returning the envelope to write.
 func (ea *emitArgs) sourceVerdict(when, workDir string, out *latch) ([]byte, error) {
-	g, err := openSourceGit(ea.gitDir, *ea.p.Source.NotesRef)
+	g, err := openSourceGit(ea.gitDir)
 	if err != nil {
 		return nil, fmt.Errorf("emit: source verdict: %w", err)
 	}
@@ -428,7 +430,7 @@ func (ea *emitArgs) checkPublishedSourceVerdict(release string, out *latch) erro
 		return nil
 	}
 
-	g, err := openSourceGit(ea.gitDir, *ea.p.Source.NotesRef)
+	g, err := openSourceGit(ea.gitDir)
 	if err != nil {
 		return fmt.Errorf("emit: published source verdict: %w", err)
 	}

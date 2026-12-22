@@ -23,6 +23,7 @@ import (
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/oci"
 	"github.com/monumental-archive/stele/internal/osv"
+	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/standin"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -415,12 +416,17 @@ func TestGitSeamsOpenRealRepositories(t *testing.T) {
 	t.Parallel()
 
 	dir := gitWorld(t)
+	protected := func(name string) *policy.ProtectedBranch {
+		notesRef := "refs/notes/commits"
 
-	if _, err := openHistory(dir, "refs/notes/commits", "refs/heads/main"); err != nil {
+		return &policy.ProtectedBranch{Name: &name, NotesRef: &notesRef}
+	}
+
+	if _, err := openHistory(dir, protected("main")); err != nil {
 		t.Errorf("openHistory over a real clone = %v", err)
 	}
 
-	if h, err := openHistory(dir, "refs/notes/commits", "refs/heads/absent"); err == nil || h != nil {
+	if h, err := openHistory(dir, protected("absent")); err == nil || h != nil {
 		t.Errorf("openHistory at a ref the clone does not have = %v, %v", h, err)
 	}
 
@@ -430,7 +436,7 @@ func TestGitSeamsOpenRealRepositories(t *testing.T) {
 
 	notARepo := t.TempDir()
 
-	if _, err := openHistory(notARepo, "refs/notes/commits", "refs/heads/main"); err == nil {
+	if _, err := openHistory(notARepo, protected("main")); err == nil {
 		t.Error("openHistory accepted a directory that is not a clone")
 	}
 

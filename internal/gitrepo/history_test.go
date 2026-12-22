@@ -86,7 +86,7 @@ func gitIn(t *testing.T, dir string) func(args ...string) string {
 func openHistory(t *testing.T, dir string) *gitrepo.Repo {
 	t.Helper()
 
-	r, err := gitrepo.Open(dir, "refs/notes/commits")
+	r, err := gitrepo.Open(dir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/gittest"
 )
 
@@ -16,11 +15,11 @@ func notesRefs(r *gittest.Repo) string {
 	return r.Git("for-each-ref", "--format=%(refname) %(objectname)", "refs/notes/")
 }
 
-// TestStageNotes: notes written while staged land under a scratch ref
+// TestStage: notes written while staged land under a scratch ref
 // git stores exactly as the ledger would, the ledger never moves, and
-// release leaves no scratch ref behind — with a ledger and without one
+// discarding the copy leaves no scratch ref behind — with a ledger and without one
 // (the chain not yet founded).
-func TestStageNotes(t *testing.T) {
+func TestStage(t *testing.T) {
 	t.Parallel()
 
 	for _, tt := range []struct {
@@ -53,26 +52,23 @@ func stageOnce(t *testing.T, withLedger bool) {
 
 	before := notesRefs(g)
 
-	r, err := gitrepo.Open(g.Dir, notesRef)
+	ledger := ledgerAt(t, g.Dir)
+
+	staged, err := ledger.Stage()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Stage = %v", err)
 	}
 
-	release, err := r.StageNotes()
-	if err != nil {
-		t.Fatalf("StageNotes = %v", err)
-	}
-
-	if aerr := r.AddNote(tip, []byte("staged")); aerr != nil {
+	if aerr := staged.AddNote(tip, []byte("staged")); aerr != nil {
 		t.Fatal(aerr)
 	}
 
-	if staged, nerr := r.Note(tip); nerr != nil || string(staged) != "staged\n" {
-		t.Fatalf("staged note = %q, %v; want git's stored bytes", staged, nerr)
+	if got, nerr := staged.Note(tip); nerr != nil || string(got) != "staged\n" {
+		t.Fatalf("staged note = %q, %v; want git's stored bytes", got, nerr)
 	}
 
 	if withLedger {
-		if seeded, nerr := r.Note(root); nerr != nil || string(seeded) != "founding\n" {
+		if seeded, nerr := staged.Note(root); nerr != nil || string(seeded) != "founding\n" {
 			t.Fatalf("the staged ledger does not carry the ledger's notes: %q, %v", seeded, nerr)
 		}
 	}
@@ -81,23 +77,23 @@ func stageOnce(t *testing.T, withLedger bool) {
 		t.Fatalf("no scratch ref while staged: %q", got)
 	}
 
-	if rerr := release(); rerr != nil {
-		t.Fatalf("release = %v", rerr)
+	if note, nerr := ledger.Note(tip); nerr != nil || note != nil {
+		t.Fatalf("the ledger reads a note written to its copy: %q, %v", note, nerr)
+	}
+
+	if derr := staged.Discard(); derr != nil {
+		t.Fatalf("Discard = %v", derr)
 	}
 
 	if after := notesRefs(g); after != before {
 		t.Fatalf("refs/notes/ moved: before %q, after %q", before, after)
 	}
-
-	if note, nerr := r.Note(tip); nerr != nil || note != nil {
-		t.Fatalf("after release the repository reads the ledger again; got %q, %v", note, nerr)
-	}
 }
 
-// TestStageNotesOfABrokenRef: a ledger git cannot look up is an error
+// TestStageOfABrokenRef: a ledger git cannot look up is an error
 // naming the ref, never staged as a chain not yet founded, and no
 // scratch ref is left behind.
-func TestStageNotesOfABrokenRef(t *testing.T) {
+func TestStageOfABrokenRef(t *testing.T) {
 	t.Parallel()
 
 	for name, file := range brokenLedgers {
@@ -106,12 +102,12 @@ func TestStageNotesOfABrokenRef(t *testing.T) {
 
 			g := gittest.New(t)
 			g.Note(notesRef, g.Commit("one"), []byte("founding"))
-			r := openAt(t, g.Dir)
+			ledger := ledgerAt(t, g.Dir)
 			breakLedger(t, g, file)
 
-			release, err := r.StageNotes()
-			if err == nil || !strings.HasPrefix(err.Error(), "gitrepo: looking up "+notesRef+": ") || release != nil {
-				t.Fatalf("StageNotes = %v, want an error naming %s", err, notesRef)
+			staged, err := ledger.Stage()
+			if err == nil || !strings.HasPrefix(err.Error(), "gitrepo: looking up "+notesRef+": ") || staged != nil {
+				t.Fatalf("Stage = %v, want an error naming %s", err, notesRef)
 			}
 
 			// Read as files: git lists no ref past a corrupt packed-refs.
@@ -123,27 +119,11 @@ func TestStageNotesOfABrokenRef(t *testing.T) {
 	}
 }
 
-// TestStageNotesRefusals: every guard branch — no ledger to stage, a
-// ledger that names no commit, a scratch ref git cannot create, a
-// scratch ref git cannot delete.
-func TestStageNotesRefusals(t *testing.T) {
+// TestStageRefusals: every guard branch — a ledger that names no
+// commit, a scratch ref git cannot create, a scratch ref git cannot
+// delete.
+func TestStageRefusals(t *testing.T) {
 	t.Parallel()
-
-	t.Run("no notes ref", func(t *testing.T) {
-		t.Parallel()
-
-		g := gittest.New(t)
-		g.Commit("one")
-
-		r, err := gitrepo.OpenObjects(g.Dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		if _, err := r.StageNotes(); err == nil || !strings.Contains(err.Error(), "no notes ref") {
-			t.Fatalf("StageNotes = %v, want the no-ledger refusal", err)
-		}
-	})
 
 	t.Run("the ledger names a ref that is gone", func(t *testing.T) {
 		t.Parallel()
@@ -152,9 +132,9 @@ func TestStageNotesRefusals(t *testing.T) {
 		g.Commit("one")
 		g.Git("symbolic-ref", notesRef, "refs/notes/gone")
 
-		_, err := openAt(t, g.Dir).StageNotes()
+		_, err := ledgerAt(t, g.Dir).Stage()
 		if err == nil || !strings.Contains(err.Error(), " from "+notesRef+": ") {
-			t.Fatalf("StageNotes = %v, want the seeding refusal naming the ledger", err)
+			t.Fatalf("Stage = %v, want the seeding refusal naming the ledger", err)
 		}
 	})
 
@@ -166,13 +146,9 @@ func TestStageNotesRefusals(t *testing.T) {
 		g.Git("pack-refs", "--all")
 		lockDir(t, filepath.Join(g.Dir, ".git", "refs", "notes"))
 
-		r, err := gitrepo.Open(g.Dir, notesRef)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		if _, err := r.StageNotes(); err == nil || !strings.Contains(err.Error(), "seeding refs/notes/stele-staging-") {
-			t.Fatalf("StageNotes = %v, want the seeding refusal", err)
+		_, err := ledgerAt(t, g.Dir).Stage()
+		if err == nil || !strings.Contains(err.Error(), "seeding refs/notes/stele-staging-") {
+			t.Fatalf("Stage = %v, want the seeding refusal", err)
 		}
 	})
 
@@ -182,20 +158,15 @@ func TestStageNotesRefusals(t *testing.T) {
 		g := gittest.New(t)
 		g.Note(notesRef, g.Commit("one"), []byte("founding"))
 
-		r, err := gitrepo.Open(g.Dir, notesRef)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		release, err := r.StageNotes()
+		staged, err := ledgerAt(t, g.Dir).Stage()
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		lockDir(t, filepath.Join(g.Dir, ".git", "refs", "notes"))
 
-		if err := release(); err == nil || !strings.Contains(err.Error(), "deleting refs/notes/stele-staging-") {
-			t.Fatalf("release = %v, want the deletion refusal", err)
+		if err := staged.Discard(); err == nil || !strings.Contains(err.Error(), "deleting refs/notes/stele-staging-") {
+			t.Fatalf("Discard = %v, want the deletion refusal", err)
 		}
 	})
 }

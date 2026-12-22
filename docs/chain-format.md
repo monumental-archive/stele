@@ -15,17 +15,21 @@ describe a note the engine refuses.
 
 The universality boundary, stated once: this file specifies the
 **format**. Which predicate type URI names the provenance, which
-identity signs, and which `resourceUri` template the VSA carries are
-policy values (`docs/policy-schema.md`); which refs an organization
-attests, who founded its chains and when, and its heal history are
-that organization's narrative, recorded in its own documentation.
+identity signs, which notes ref holds each protected branch's links, and
+which `resourceUri` template the VSA carries are policy values
+(`docs/policy-schema.md`); which refs an organization attests, who
+founded its chains and when, and its heal history are that
+organization's narrative, recorded in its own documentation.
 Examples below use `acme` placeholders; no organization name is
 normative here.
 
 ## The note
 
-One chain link is one git note on the attested revision in
-`refs/notes/commits`. The note is a JSON document:
+One chain link is one git note on the attested revision, in the notes
+ref the policy declares for the branch the link attests
+(`source.protectedBranches[].notesRef`). Each protected branch has its
+own notes ref: a notes ref holds one note per commit, and a commit on
+two branches owes each of them a link. The note is a JSON document:
 
 ```json note
 {
@@ -54,6 +58,13 @@ One chain link is one git note on the attested revision in
 Anything else — an unknown top-level field, a missing half, an
 undecodable statement — is refused, not tolerated
 (`chain.Note.Validate`, table-tested in `chain_test.go`).
+
+A notes ref may carry notes that are not links (the text a repository
+is seeded with before its chain is founded). What tells them apart is
+`version`: bytes that are not a JSON object carrying it are
+scaffolding, never a link and never an error, and an object that
+carries it claims to be a link, so one the table above refuses is a
+refusal wherever it is read (`chain.Read`, the one reader).
 
 ## The signing rule
 
@@ -87,7 +98,7 @@ Each statement is an in-toto Statement/v1 whose subject is the
 | --- | --- |
 | `subject[].digest.gitCommit` | The attested revision — the source track's subject form. At least one subject must carry it, and it must name the revision the note annotates; content is judged, never array position. |
 | `subject[].uri` | The revision's page for humans (`<server>/<owner>/<repo>/commit/<sha>`). |
-| `subject[].annotations.sourceRefs` | The protected refs this attestation is about, e.g. `["refs/heads/main"]`. |
+| `subject[].annotations.sourceRefs` | The protected ref this attestation is about, as a list of exactly one: `["refs/heads/main"]`. It must be the branch whose ledger holds the link. |
 | `predicateType` | For the provenance half: the policy's `provenancePredicateType` — an org value, not specified here. For the VSA half: `https://slsa.dev/verification_summary/v1`. |
 
 The VSA predicate is the spec's verification summary, derived from
@@ -127,7 +138,7 @@ agreement.
 | Field | Meaning |
 | --- | --- |
 | `repository` | The attested repository, `<server>/<owner>/<repo>`. |
-| `ref` | The protected ref the link attests. |
+| `ref` | The protected ref the link attests, fully qualified. The walk refuses a link that names any ref but the branch it is walking. |
 | `parents` | ALL parent SHAs of the revision (array; more than one for merges; empty array for a root commit — never absent). |
 | `actor.login`, `actor.id` | Who triggered the emitting run. For a healed link this is the actor of the *healing* run, not of the original push: the push actor is unrecoverable once its run is lost, and a guessed value would be worse than an honest one. Consumers wanting push-actor identity gate on `repaired`. |
 | `commitTime` | The revision's committer timestamp (ISO 8601) — a git fact, contemporaneous even when the signature is not. |
@@ -144,6 +155,10 @@ zero — the decode types use pointer fields precisely so that
 distinction survives.
 
 ## The ledger
+
+A ledger is one branch's: every link in the notes ref that branch
+declares. Nothing in it refers to another branch's ledger, and nothing
+is inherited from one.
 
 `ledgerPrev` names the previous **emitted** note — emission order,
 not git ancestry (ancestry travels in `revisionParent` and
@@ -172,8 +187,9 @@ this link was emitted: either the note was rewritten (the notes ref
 is world-readable history; a rewrite is visible) or the chain is
 being presented out of order.
 
-**Genesis.** The chain is founded exactly once: `ledgerPrev` is
-present-and-null on the genesis link and on no other. Genesis is an
+**Genesis.** Each branch's chain is founded exactly once, in its own
+ledger: `ledgerPrev` is present-and-null on the genesis link and on no
+other (`chain.Note.Genesis`). Genesis is an
 explicit founding act, refused forever after on that history — a gap
 is debt, healed by late links extending the tail, never a
 re-founding. An *absent* `ledgerPrev` key is not genesis; it is a
@@ -255,16 +271,20 @@ publish the same notes ref, byte for byte.
 
 ## Verifying a chain
 
-`stele verify` is the reference consumer. It proves two independent
-properties, and names their defects separately:
+`stele verify` is the reference consumer. It walks one protected branch
+over that branch's ledger, and refuses a link that attests any other
+branch, however valid its signatures: the controls it records are not
+this branch's. It proves two independent properties, and names their
+defects separately:
 
 - **Coverage** walks the branch first-parent from tip to the genesis
   link; any revision between links without a link of its own is a
   refusal.
 - **Linkage** walks the ledger via its own pointers, proving each
   step's `noteSha256` against the target's stored note bytes, and
-  requires every ledger member to be reachable — an unreachable
-  member is a silent fork, refused.
+  requires every link in the branch's notes ref to be reachable — an
+  unreachable one is a silent fork, refused unless the policy
+  enumerates it for that branch (`source.legacyLeaves`).
 
 Both halves of every link must verify under one pinned identity:
 `source.identity`, or `source.legacyIdentity` for the links before
@@ -274,8 +294,9 @@ To verify one link by hand, with nothing this tool knows that a
 stranger does not:
 
 ```sh
-git fetch origin '+refs/notes/commits:refs/notes/commits'
-note=$(git notes show <rev>)
+ref='<the notesRef the policy declares for the branch>'
+git fetch origin "+$ref:$ref"
+note=$(git notes --ref "$ref" show <rev>)
 jq -r '.provenance.statement' <<<"$note" | base64 -d > st.json
 jq -c  '.provenance.bundle'   <<<"$note" > pb.json
 # The signature covers PAE(payloadType, statement), not st.json:
@@ -308,4 +329,6 @@ The format's full refusal list, each entry table-tested:
   unknown field in the pointer
 - a statement whose subject does not name the annotated revision
   with a `gitCommit` digest
+- a `ref`, or a `sourceRefs`, that is not exactly the branch whose
+  ledger holds the link
 - unknown fields anywhere a typed decode reads

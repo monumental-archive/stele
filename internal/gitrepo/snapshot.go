@@ -10,14 +10,11 @@ import (
 
 // Snapshot reads the history that starts at a ref or a full revision,
 // as it stands now: the commit, its first-parent line back to a root,
-// and every note on the notes ref. All of it is read here, so a walk
-// costs the same few processes however long the chain is, and a caller
-// that wrote a note and wants it in the history takes a new one.
-func (r *Repo) Snapshot(ref string) (*chain.History, error) {
-	if r.notesRef == "" {
-		return nil, errNoLedger
-	}
-
+// and every note on notesRef, the ledger of the branch it is read for.
+// All of it is read here, so a walk costs the same few processes
+// however long the chain is, and a caller that wrote a note and wants
+// it in the history takes a new one.
+func (r *Repo) Snapshot(ref, notesRef string) (*chain.History, error) {
 	start, err := r.Tip(ref)
 	if err != nil {
 		return nil, err
@@ -34,7 +31,7 @@ func (r *Repo) Snapshot(ref string) (*chain.History, error) {
 	}
 
 	// An absent ledger is a history with no notes.
-	ledger, _, err := r.ChainNotes()
+	ledger, _, err := r.ChainNotes(notesRef)
 	if err != nil {
 		return nil, err
 	}

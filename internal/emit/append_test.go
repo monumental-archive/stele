@@ -172,12 +172,12 @@ type appendGit struct {
 	added     bool
 }
 
-func (g *appendGit) HistoryAt(ref string) (*chain.History, error) {
+func (g *appendGit) HistoryAt(b *policy.ProtectedBranch, ref string) (*chain.History, error) {
 	if g.shortOf != "" {
 		return chain.NewHistory(ref, map[string]string{ref: g.shortOf}, nil)
 	}
 
-	return g.fakeGit.HistoryAt(ref)
+	return g.fakeGit.HistoryAt(b, ref)
 }
 
 func (g *appendGit) IsAncestor(rev, ref string) (bool, error) {
@@ -266,8 +266,9 @@ func TestAppendOverScaffolding(t *testing.T) {
 func leafPolicy(t *testing.T, rev string) *policy.Policy {
 	t.Helper()
 
-	d, err := policyfile.Load([]byte(strings.Replace(policyJSON, `"legacyLeaves": []`,
-		`"legacyLeaves": [{"repository": "acme/widget", "revision": "`+rev+`", "reason": "a known fork"}]`, 1)))
+	leaf := `{"repository": "acme/widget", "branch": "main", "revision": "` + rev + `", "reason": "a known fork"}`
+
+	d, err := policyfile.Load([]byte(strings.Replace(policyJSON, `"legacyLeaves": []`, `"legacyLeaves": [`+leaf+`]`, 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +322,7 @@ func TestAppendRefusals(t *testing.T) {
 				return w.signHalf(t, rev2, false, fixedNow)
 			},
 			in:   func(in *emit.AppendInputs) { in.Ref = "main" },
-			want: `ref "main" is not fully qualified`,
+			want: `emit: policy: "main" is not a protected branch — source.protectedBranches declares refs/heads/main`,
 		},
 		{
 			name: "not a chain link",
@@ -329,6 +330,37 @@ func TestAppendRefusals(t *testing.T) {
 				return []emit.LinkFile{{Rev: rev2, Note: []byte("not a link\n")}}
 			},
 			want: "the link file for " + rev2 + " is not a chain link",
+		},
+		{
+			name: "a malformed link",
+			arrange: func(*testing.T, *world, *appendGit) []emit.LinkFile {
+				return []emit.LinkFile{{Rev: rev2, Note: []byte(`{"version": 2}`)}}
+			},
+			want: "emit: the link file for " + rev2 + ": chain: version 2 is not 3",
+		},
+		{
+			name: "the revision already carries a malformed link",
+			arrange: func(t *testing.T, w *world, g *appendGit) []emit.LinkFile {
+				t.Helper()
+
+				links := w.signHalf(t, rev2, false, fixedNow)
+				g.notes[rev2] = []byte(`{"version": 2}`)
+
+				return links
+			},
+			want: "emit: the note on " + rev2 + " is not a valid link: chain: version 2 is not 3",
+		},
+		{
+			name: "a malformed link below the newest one",
+			arrange: func(t *testing.T, w *world, g *appendGit) []emit.LinkFile {
+				t.Helper()
+
+				links := w.signHalf(t, rev2, false, fixedNow)
+				g.notes[rev1] = []byte(`{"version": 2}`)
+
+				return links
+			},
+			want: "emit: the note on " + rev1 + " is not a valid link: chain: version 2 is not 3",
 		},
 		{
 			name: "the file names another revision than the link attests",

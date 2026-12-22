@@ -20,7 +20,7 @@ type tagWorld struct {
 	root, side, merge, tip string
 	signedRaw              []byte
 	signedSHA, unsignedSHA string
-	linkNote, scaffoldNote []byte
+	jsonNote, scaffoldNote []byte
 }
 
 func newTagWorld(t *testing.T) tagWorld {
@@ -42,9 +42,9 @@ func newTagWorld(t *testing.T) tagWorld {
 	_, w.unsignedSHA = r.Annotated("v0.9.0", w.root, "someone", false)
 	r.Lightweight("v0.1.0", w.root)
 
-	w.linkNote = []byte(`{"version": 3, "provenance": {"bundle": {}}}`)
+	w.jsonNote = []byte(`{"version": 3, "provenance": {"bundle": {}}}`)
 	w.scaffoldNote = []byte("scaffolding, not a link\n")
-	r.Note(notesRef, w.tip, w.linkNote)
+	r.Note(notesRef, w.tip, w.jsonNote)
 	r.Note(notesRef, w.root, w.scaffoldNote)
 
 	return w
@@ -53,7 +53,7 @@ func newTagWorld(t *testing.T) tagWorld {
 func openAt(t *testing.T, dir string) *gitrepo.Repo {
 	t.Helper()
 
-	r, err := gitrepo.Open(dir, notesRef)
+	r, err := gitrepo.Open(dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
@@ -196,7 +196,7 @@ func TestChainNotesReadsTheLedgerWhole(t *testing.T) {
 	w := newTagWorld(t)
 	r := openAt(t, w.repo.Dir)
 
-	got, found, err := r.ChainNotes()
+	got, found, err := r.ChainNotes(notesRef)
 	if err != nil || !found {
 		t.Fatalf("ChainNotes = found %v, %v", found, err)
 	}
@@ -211,14 +211,16 @@ func TestChainNotesReadsTheLedgerWhole(t *testing.T) {
 	}
 
 	// The same bytes Note reads one at a time — one reading, two doors.
+	l := ledgerAt(t, w.repo.Dir)
+
 	for rev, note := range byRev {
-		one, nerr := r.Note(rev)
+		one, nerr := l.Note(rev)
 		if nerr != nil || !bytes.Equal(one, note) {
 			t.Fatalf("Note(%s) = %q, %v; ChainNotes said %q", rev, one, nerr, note)
 		}
 	}
 
-	if !bytes.HasPrefix(byRev[w.tip], w.linkNote) || !bytes.HasPrefix(byRev[w.root], w.scaffoldNote) {
+	if !bytes.HasPrefix(byRev[w.tip], w.jsonNote) || !bytes.HasPrefix(byRev[w.root], w.scaffoldNote) {
 		t.Fatalf("ChainNotes = %q", byRev)
 	}
 }
@@ -231,7 +233,7 @@ func TestChainNotesOfAMissingRef(t *testing.T) {
 	r := gittest.New(t)
 	r.Commit("feat: one")
 
-	got, found, err := openAt(t, r.Dir).ChainNotes()
+	got, found, err := openAt(t, r.Dir).ChainNotes(notesRef)
 	if err != nil || found || got != nil {
 		t.Fatalf("ChainNotes = %v, %v, %v — an absent notes ref is an empty chain", got, found, err)
 	}
@@ -274,72 +276,10 @@ func TestChainNotesOfABrokenRef(t *testing.T) {
 			r := openAt(t, w.repo.Dir)
 			breakLedger(t, w.repo, file)
 
-			got, found, err := r.ChainNotes()
+			got, found, err := r.ChainNotes(notesRef)
 			if err == nil || !strings.HasPrefix(err.Error(), "gitrepo: looking up "+notesRef+": ") || found || got != nil {
 				t.Fatalf("ChainNotes = %v, %v, %v, want an error naming %s", got, found, err, notesRef)
 			}
 		})
-	}
-}
-
-func TestCommitMetaReadsTheObject(t *testing.T) {
-	t.Parallel()
-
-	w := newTagWorld(t)
-	r := openAt(t, w.repo.Dir)
-
-	root, err := r.CommitMeta(w.root)
-	if err != nil {
-		t.Fatalf("CommitMeta = %v", err)
-	}
-
-	// The first LINE, never the first paragraph: a body does not leak in.
-	if len(root.Parents) != 0 || root.CommitEpoch != gittest.Epoch || root.Subject != "feat: the first commit" {
-		t.Fatalf("CommitMeta(root) = %+v", root)
-	}
-
-	merge, err := r.CommitMeta(w.merge)
-	if err != nil {
-		t.Fatalf("CommitMeta = %v", err)
-	}
-
-	if len(merge.Parents) != 2 || merge.Parents[1] != w.side || merge.Subject != "merge the side" {
-		t.Fatalf("CommitMeta(merge) = %+v, want both parents, first-parent first", merge)
-	}
-
-	if _, err := r.CommitMeta(strings.Repeat("0", 40)); err == nil {
-		t.Fatal("CommitMeta invented an absent commit")
-	}
-}
-
-// TestObjectsOnlyRepositoryHasNoLedger: a repository opened for its
-// objects reads tags and commits, and refuses every ledger read by
-// name rather than reading git's default notes ref.
-func TestObjectsOnlyRepositoryHasNoLedger(t *testing.T) {
-	t.Parallel()
-
-	w := newTagWorld(t)
-
-	r, err := gitrepo.OpenObjects(w.repo.Dir)
-	if err != nil {
-		t.Fatalf("OpenObjects = %v", err)
-	}
-
-	if got, terr := r.TagCommit("v1.0.0"); terr != nil || got != w.merge {
-		t.Fatalf("TagCommit = %s, %v", got, terr)
-	}
-
-	for name, read := range map[string]func() error{
-		"Note":       func() error { _, nerr := r.Note(w.tip); return nerr },
-		"ChainNotes": func() error { _, _, nerr := r.ChainNotes(); return nerr },
-	} {
-		if rerr := read(); rerr == nil || !strings.Contains(rerr.Error(), "opened with no notes ref") {
-			t.Errorf("%s = %v, want the missing ledger named", name, rerr)
-		}
-	}
-
-	_, err = gitrepo.OpenObjects(t.TempDir())
-	if err == nil || !strings.Contains(err.Error(), "is not a git repository") {
-		t.Fatalf("OpenObjects(empty dir) = %v, want a refusal", err)
 	}
 }

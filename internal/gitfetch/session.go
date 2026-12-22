@@ -3,9 +3,11 @@ package gitfetch
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 )
 
@@ -16,7 +18,7 @@ import (
 // not see is not fetched again on every read of it.
 //
 // It answers in the vocabulary the walks already judge through — tag
-// refs, tag objects, the ledger, commit facts, ancestry — so the walks
+// refs, tag objects, the ledgers, ancestry — so the walks
 // are unchanged by where the bytes come from.
 type Session struct {
 	// Fetcher runs the fetches; nil means the git on PATH.
@@ -167,15 +169,13 @@ func (s *Session) TagCommit(owner, repo, tag string) (string, error) {
 	return r.TagCommit(tag)
 }
 
-// ChainNotes reads one repository's ledger. The notes ref is the one
+// ChainNotes reads one of a repository's ledgers. The notes ref is one
 // the session fetched: asked for another, it refuses rather than read
 // a ledger it never brought down. found is false when the repository
 // has no such ref.
 func (s *Session) ChainNotes(owner, repo, notesRef string) ([]gitrepo.ChainNote, bool, error) {
-	if notesRef != s.Want.NotesRef {
-		return nil, false, fmt.Errorf(
-			"gitfetch: the walk asked for %s, but this session fetched %q", notesRef, s.Want.NotesRef,
-		)
+	if err := s.fetched(notesRef); err != nil {
+		return nil, false, err
 	}
 
 	r, err := s.Repo(owner, repo)
@@ -183,17 +183,24 @@ func (s *Session) ChainNotes(owner, repo, notesRef string) ([]gitrepo.ChainNote,
 		return nil, false, err
 	}
 
-	return r.ChainNotes()
+	return r.ChainNotes(notesRef)
 }
 
-// CommitMeta reads one commit's parents, time and subject.
-func (s *Session) CommitMeta(owner, repo, rev string) (*gitrepo.CommitMeta, error) {
+// Snapshot reads the history of one repository that starts at a ref,
+// with one of the ledgers the session fetched: asked for another, it
+// refuses, because a ledger never brought down reads as one nobody has
+// founded.
+func (s *Session) Snapshot(owner, repo, ref, notesRef string) (*chain.History, error) {
+	if err := s.fetched(notesRef); err != nil {
+		return nil, err
+	}
+
 	r, err := s.Repo(owner, repo)
 	if err != nil {
 		return nil, err
 	}
 
-	return r.CommitMeta(rev)
+	return r.Snapshot(ref, notesRef)
 }
 
 // IsAncestor reports whether base is an ancestor of (or is) head,
@@ -205,6 +212,15 @@ func (s *Session) IsAncestor(owner, repo, base, head string) (bool, error) {
 	}
 
 	return r.IsAncestor(base, head)
+}
+
+// fetched refuses a ledger this session was not asked to fetch.
+func (s *Session) fetched(notesRef string) error {
+	if !slices.Contains(s.Want.NotesRefs, notesRef) {
+		return fmt.Errorf("gitfetch: the walk asked for %s, but this session fetched %q", notesRef, s.Want.NotesRefs)
+	}
+
+	return nil
 }
 
 func (s *Session) fetcher() *Fetcher {

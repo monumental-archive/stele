@@ -7,11 +7,13 @@ package assert_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/report"
 )
@@ -50,8 +52,8 @@ type fakeChainVerifier struct {
 	calls  []string
 }
 
-func (v *fakeChainVerifier) Verify(_, repo, ref string) (int, error) {
-	v.calls = append(v.calls, repo+" "+ref)
+func (v *fakeChainVerifier) Verify(_, repo string, b *policy.ProtectedBranch) (int, error) {
+	v.calls = append(v.calls, repo+" "+b.Ref())
 
 	if err := v.broken[repo]; err != nil {
 		return 0, err
@@ -61,16 +63,17 @@ func (v *fakeChainVerifier) Verify(_, repo, ref string) (int, error) {
 }
 
 const (
-	notesRef = "refs/notes/commits"
-	mainRef  = "refs/heads/main"
+	notesRef       = "refs/notes/commits"
+	stableNotesRef = "refs/notes/chain/stable"
+	mainRef        = "refs/heads/main"
 )
 
 // oneRepo is the smallest listing a chains walk can cover.
 func oneRepo() *fakeForge { return &fakeForge{repos: []string{"widget"}} }
 
 // chainNotes builds one repo's notes map entry: a link-shaped note.
-func linkNotes() []gitrepo.ChainNote {
-	return []gitrepo.ChainNote{{Rev: linkedRev, Note: []byte(link)}}
+func foundedLedger() []gitrepo.ChainNote {
+	return []gitrepo.ChainNote{{Rev: linkedRev, Note: foundingLink}}
 }
 
 func runChains(
@@ -78,7 +81,7 @@ func runChains(
 ) (*report.Report, error) {
 	t.Helper()
 
-	return assert.Chains(pol, pop, tags, cv, notesRef, []string{mainRef},
+	return assert.Chains(pol, pop, tags, cv, mainOnly,
 		report.NewJournal(), func(string, ...any) {})
 }
 
@@ -86,7 +89,7 @@ func TestChainsVerifiedPopulation(t *testing.T) {
 	t.Parallel()
 
 	forge := &fakeForge{repos: []string{"widget", "lab"}}
-	tags := &fakeTags{notes: map[string][]gitrepo.ChainNote{"widget": linkNotes()}}
+	tags := &fakeTags{notes: map[string][]gitrepo.ChainNote{"widget": foundedLedger()}}
 	cv := &fakeChainVerifier{links: map[string]int{"widget": 3}}
 
 	rep, err := runChains(t, loadChainsPolicy(t), orgPop(t, forge, nil), tags, cv)
@@ -109,7 +112,7 @@ func TestChainsUnactivatedWithoutExceptionIsRed(t *testing.T) {
 	t.Parallel()
 
 	forge := &fakeForge{repos: []string{"widget", "gadget"}}
-	tags := &fakeTags{notes: map[string][]gitrepo.ChainNote{"widget": linkNotes()}}
+	tags := &fakeTags{notes: map[string][]gitrepo.ChainNote{"widget": foundedLedger()}}
 	cv := &fakeChainVerifier{links: map[string]int{"widget": 1}}
 
 	rep, err := runChains(t, loadChainsPolicy(t), orgPop(t, forge, nil), tags, cv)
@@ -135,7 +138,7 @@ func TestChainsOptOutCannotExcuseABrokenChain(t *testing.T) {
 	// assertion alone, so the defect stays red and the excuse goes
 	// stale, both visible.
 	forge := &fakeForge{repos: []string{"lab"}}
-	tags := &fakeTags{notes: map[string][]gitrepo.ChainNote{"lab": linkNotes()}}
+	tags := &fakeTags{notes: map[string][]gitrepo.ChainNote{"lab": foundedLedger()}}
 	cv := &fakeChainVerifier{broken: map[string]error{"lab": errors.New("link 2: signature refused")}}
 
 	rep, err := runChains(t, loadChainsPolicy(t), orgPop(t, forge, nil), tags, cv)
@@ -215,22 +218,17 @@ func TestChainsRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		pol      *assert.Policy
-		notesRef string
-		refs     []string
+		branches []policy.ProtectedBranch
 		want     string
 	}{
-		{
-			name: "no chains section", pol: noSection, notesRef: notesRef, refs: []string{mainRef},
-			want: "no chains section",
-		},
-		{name: "no notes ref", pol: pol, notesRef: "", refs: []string{mainRef}, want: "notes ref"},
-		{name: "no protected branches", pol: pol, notesRef: notesRef, refs: nil, want: "protected branch"},
+		{name: "no chains section", pol: noSection, branches: mainOnly, want: "no chains section"},
+		{name: "no protected branches", pol: pol, want: "protected branch"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			_, rerr := assert.Chains(tc.pol, orgPop(t, oneRepo(), nil),
-				&fakeTags{}, &fakeChainVerifier{}, tc.notesRef, tc.refs, report.NewJournal(), func(string, ...any) {})
+				&fakeTags{}, &fakeChainVerifier{}, tc.branches, report.NewJournal(), func(string, ...any) {})
 			if rerr == nil || !strings.Contains(rerr.Error(), tc.want) {
 				t.Fatalf("Chains = %v, want a refusal naming %q", rerr, tc.want)
 			}
@@ -244,9 +242,73 @@ func TestChainsNotesTearRefusesTheWalk(t *testing.T) {
 	tags := &fakeTags{torn: map[string]error{"ChainNotes": errTorn}}
 
 	_, err := assert.Chains(loadChainsPolicy(t), orgPop(t, oneRepo(), nil),
-		tags, &fakeChainVerifier{}, notesRef, []string{mainRef}, report.NewJournal(), func(string, ...any) {})
+		tags, &fakeChainVerifier{}, mainOnly, report.NewJournal(), func(string, ...any) {})
 	if err == nil || !errors.Is(err, errTorn) {
 		t.Fatalf("Chains = %v, want the tear carried out — partial sight is never a verdict", err)
+	}
+}
+
+// TestChainsJudgesEachBranchByItsOwnLedger: every protected branch
+// founds its own chain in its own ledger, so each is judged by itself —
+// one branch's founding says nothing about another's.
+func TestChainsJudgesEachBranchByItsOwnLedger(t *testing.T) {
+	t.Parallel()
+
+	const (
+		unfounded = ": no chain founded — an unactivated repository is silent by construction, not clean (#266)"
+		malformed = ": the note on " + unlinkedRev + ": chain: version 2 is not 3" +
+			" — earlier formats were retired whole with their ledgers"
+	)
+
+	bad := []gitrepo.ChainNote{{Rev: unlinkedRev, Note: []byte(`{"version": 2}`)}}
+
+	for _, tt := range []struct {
+		name         string
+		main, stable []gitrepo.ChainNote
+		calls        []string
+		want         []report.Finding
+	}{
+		{
+			name: "both founded", main: foundedLedger(), stable: foundedLedger(),
+			calls: []string{"widget " + mainRef, "widget refs/heads/stable"},
+		},
+		{
+			name: "the second branch has not founded its chain", main: foundedLedger(),
+			calls: []string{"widget " + mainRef},
+			want:  []report.Finding{{Subject: "acme/widget", Assertion: "unactivated", Detail: "refs/heads/stable" + unfounded}},
+		},
+		{
+			// The ledger claims a chain, so this is that chain's defect and
+			// never the absence an exception may excuse.
+			name: "the second branch's ledger holds a malformed link", main: foundedLedger(), stable: bad,
+			calls: []string{"widget " + mainRef},
+			want:  []report.Finding{{Subject: "acme/widget", Assertion: "chains", Detail: "refs/heads/stable" + malformed}},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tags := &fakeTags{notes: map[string][]gitrepo.ChainNote{"widget": tt.main}}
+			if tt.stable != nil {
+				tags.stable = map[string][]gitrepo.ChainNote{"widget": tt.stable}
+			}
+
+			cv := &fakeChainVerifier{links: map[string]int{"widget": 1}}
+
+			rep, err := assert.Chains(loadChainsPolicy(t), orgPop(t, oneRepo(), nil), tags, cv, withStable,
+				report.NewJournal(), func(string, ...any) {})
+			if err != nil {
+				t.Fatalf("Chains = %v", err)
+			}
+
+			if !slices.Equal(cv.calls, tt.calls) {
+				t.Errorf("verifier calls = %v, want %v", cv.calls, tt.calls)
+			}
+
+			if !slices.Equal(rep.Findings(), tt.want) {
+				t.Errorf("findings = %+v, want %+v", rep.Findings(), tt.want)
+			}
+		})
 	}
 }
 

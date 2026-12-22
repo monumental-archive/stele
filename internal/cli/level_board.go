@@ -107,7 +107,7 @@ func levelBoard(args []string, stdout, stderr io.Writer) int {
 	// repository fetched once, and the whole of it removed at the end
 	// (stele#384). A run with a source cell and no usable git refuses
 	// before it measures anything.
-	git := newGitSession(gitfetch.Want{Branches: []string{opts.ref}, NotesRef: opts.notesRef}, out.logf)
+	git := newGitSession(gitfetch.Want{Branches: []string{opts.ref}, NotesRefs: []string{opts.notesRef}}, out.logf)
 	if p.hasSource() {
 		if err := git.Check(); err != nil {
 			if _, werr := fmt.Fprintf(stderr, "stele level: %v\n", err); werr != nil {

@@ -49,7 +49,7 @@ var (
 	// trackedManifests answers which dependency manifests the tree's
 	// index tracks.
 	trackedManifests = func(tree string) ([]string, error) {
-		r, err := gitrepo.OpenObjects(tree)
+		r, err := gitrepo.Open(tree)
 		if err != nil {
 			return nil, err
 		}

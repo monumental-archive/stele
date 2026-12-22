@@ -13,6 +13,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,14 +56,19 @@ type sourceWorld struct {
 	lastIdentity trust.TagIdentity
 }
 
-// linkNote renders a version-3 chain link on rev whose two halves the
+// signedLink renders a version-3 chain link on rev whose two halves the
 // truthful verifier accepts under the source identity.
-func (w *sourceWorld) linkNote(t *testing.T, rev string, levels []string) []byte {
+func (w *sourceWorld) signedLink(t *testing.T, rev string, levels []string) []byte {
 	t.Helper()
+
+	subject := []any{map[string]any{
+		"digest":      map[string]any{"gitCommit": rev},
+		"annotations": map[string]any{"sourceRefs": []any{"refs/heads/main"}},
+	}}
 
 	prov := mustMarshal(t, map[string]any{
 		"_type":         "https://in-toto.io/Statement/v1",
-		"subject":       []any{map[string]any{"digest": map[string]any{"gitCommit": rev}}},
+		"subject":       subject,
 		"predicateType": "https://acme.example/attestations/source-provenance/v1",
 		"predicate": map[string]any{
 			"repository": "acme/widget", "ref": "refs/heads/main", "commitTime": "2026-08-01T00:00:00Z",
@@ -73,7 +79,7 @@ func (w *sourceWorld) linkNote(t *testing.T, rev string, levels []string) []byte
 
 	summary := mustMarshal(t, map[string]any{
 		"_type":         "https://in-toto.io/Statement/v1",
-		"subject":       []any{map[string]any{"digest": map[string]any{"gitCommit": rev}}},
+		"subject":       subject,
 		"predicateType": "https://slsa.dev/verification_summary/v1",
 		"predicate": map[string]any{
 			"verifier":           map[string]any{"id": srcLinkSAN},
@@ -134,7 +140,7 @@ func newSourceWorld(t *testing.T) *sourceWorld {
 func (w *sourceWorld) build(t *testing.T) {
 	t.Helper()
 
-	w.repo.Note("refs/notes/commits", w.commit, w.linkNote(t, w.commit, []string{"SLSA_SOURCE_LEVEL_3"}))
+	w.repo.Note("refs/notes/commits", w.commit, w.signedLink(t, w.commit, []string{"SLSA_SOURCE_LEVEL_3"}))
 	w.repo.Annotated(relTag, w.tagged, srcMinter, true)
 
 	swap(t, w.bv, w.store)
@@ -215,7 +221,7 @@ func sourcePolicy(t *testing.T, owed bool, epochs string) string {
 	return writePolicy(t, withSections(t, testPolicy, evidenceDeclaring(epoch)+`, `+
 		`"tags": {"tagPattern": "^v[0-9]", "taggerName": "`+srcMinter+`", `+
 		`"identityPattern": "^https://github\\.com/acme/", `+floor+
-		`"notesRef": "refs/notes/commits", "epochs": `+epochs+`}`))
+		`"epochs": `+epochs+`}`))
 }
 
 // evidenceDeclaring is an evidence section over one class, with the
@@ -338,19 +344,24 @@ func TestEmitSourceVSAWritesTheEnvelopeWithoutARelease(t *testing.T) {
 
 	vp := loadTestPolicy(t)
 
-	r, err := gitrepo.Open(w.repo.Dir, "refs/notes/commits")
+	main, err := vp.Source.Branch("refs/heads/main")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	h, err := r.Snapshot("refs/heads/main")
+	r, err := gitrepo.Open(w.repo.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h, err := walkRepo{Repo: r}.HistoryAt(main, main.Ref())
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	c := verify.Coords{Owner: "acme", Repo: "widget", Tag: relTag}
 
-	walk, err := verify.Chain(vp, c.Repository(), h, w.bv, func(string, ...any) {})
+	walk, err := verify.Chain(vp, c.Repository(), main, h, w.bv, func(string, ...any) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +463,7 @@ func TestEmitSourceVSARefusals(t *testing.T) {
 		},
 		{name: "a protected branch's walk refuses", setup: func(t *testing.T, w *sourceWorld) {
 			t.Helper()
-			w.repo.Note("refs/notes/commits", w.commit, w.linkNote(t, strings.Repeat("e", 40), nil))
+			w.repo.Note("refs/notes/commits", w.commit, w.signedLink(t, strings.Repeat("e", 40), nil))
 		}, code: exitRefused, want: "walks refused: refs/heads/main"},
 		{
 			name: "an unwritable output", extra: []string{"--out", "/nonexistent/dir/source.json"}, code: exitRefused,
@@ -480,7 +491,7 @@ func TestEmitSourceVSARefusals(t *testing.T) {
 				tagger = srcMinter
 			}
 
-			w.repo.Note("refs/notes/commits", w.commit, w.linkNote(t, w.commit, []string{"SLSA_SOURCE_LEVEL_3"}))
+			w.repo.Note("refs/notes/commits", w.commit, w.signedLink(t, w.commit, []string{"SLSA_SOURCE_LEVEL_3"}))
 
 			if tt.setup != nil {
 				tt.setup(t, w)
@@ -1122,7 +1133,7 @@ func TestEngineVerifierSourceVSAWalksTheChainOnce(t *testing.T) {
 			}
 
 			w.repo.Note("refs/notes/commits", w.commit,
-				w.linkNote(t, tt.attested(w.commit), []string{"SLSA_SOURCE_LEVEL_3"}))
+				w.signedLink(t, tt.attested(w.commit), []string{"SLSA_SOURCE_LEVEL_3"}))
 
 			checks := 0
 			ev := deepSource(t, linkCountingBV{BundleVerifier: w.bv, links: &checks},
@@ -1161,7 +1172,7 @@ func TestLoadFullDepthSourceHistory(t *testing.T) {
 	}
 
 	if history == nil || len(history.Want.Branches) != 1 || history.Want.Branches[0] != "refs/heads/main" ||
-		history.Want.NotesRef != "refs/notes/commits" || !history.Want.Tags || history.Want.Shallow {
+		!slices.Equal(history.Want.NotesRefs, []string{"refs/notes/commits"}) || !history.Want.Tags || history.Want.Shallow {
 		t.Fatalf("history session = %+v, want the protected branches, the ledger and the tags, unshallow", history)
 	}
 

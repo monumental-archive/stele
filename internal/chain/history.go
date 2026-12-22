@@ -17,11 +17,11 @@ type Noted struct {
 	Note []byte
 }
 
-// History is one history as it stood when it was read: a revision, its
-// first-parent line, and every note on the ledger, whether or not the
-// note's revision is on the line. It resolves no ref, reads nothing
-// and never changes, so a walk judges one state from start to end.
-// Constructor: NewHistory.
+// History is one branch's history as it stood when it was read: a
+// revision, its first-parent line, and every note on that branch's
+// ledger, whether or not the note's revision is on the line. It
+// resolves no ref, reads nothing and never changes, so a walk judges
+// one state from start to end. Constructor: NewHistory.
 type History struct {
 	start string
 	// parents is the first parent of every revision on the line, ""
@@ -90,6 +90,17 @@ func (h *History) Parent(rev string) (string, error) {
 // Note returns the note on any revision, its bytes exactly as stored,
 // or nil when it has none. Every note was read, so nil is certain.
 func (h *History) Note(rev string) []byte { return bytes.Clone(h.notes[rev]) }
+
+// Link reads the note on a revision as a chain link, through Read: ok
+// is false when the revision carries no note, or one that is not a link.
+func (h *History) Link(rev string) (*Note, bool, error) {
+	link, ok, err := Read(h.notes[rev])
+	if err != nil {
+		return nil, false, fmt.Errorf("the note on %s is not a valid link: %w", rev, err)
+	}
+
+	return link, ok, nil
+}
 
 // Noted lists every revision carrying a note.
 func (h *History) Noted() []string { return slices.Clone(h.noted) }

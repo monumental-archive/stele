@@ -16,7 +16,7 @@ import (
 func snapshotAt(t *testing.T, r *gitrepo.Repo, ref string) *chain.History {
 	t.Helper()
 
-	s, err := r.Snapshot(ref)
+	s, err := r.Snapshot(ref, notesRef)
 	if err != nil {
 		t.Fatalf("Snapshot(%s) = %v", ref, err)
 	}
@@ -108,7 +108,7 @@ func TestSnapshotAnswers(t *testing.T) {
 			// The ledger is whole whatever the line: a note is answered
 			// for a revision off it too, in the bytes git stored.
 			assertNotes(t, s, map[string]string{
-				w.tip: string(w.linkNote) + "\n", w.root: string(w.scaffoldNote), w.side: string(sideNote),
+				w.tip: string(w.jsonNote) + "\n", w.root: string(w.scaffoldNote), w.side: string(sideNote),
 			})
 
 			if got := s.Note(w.merge); got != nil {
@@ -153,6 +153,29 @@ func TestSnapshotDoesNotChange(t *testing.T) {
 	}
 }
 
+// TestSnapshotReadsTheLedgerNamed: one repository, two branches, two
+// ledgers. One commit carries a different note in each, and a history
+// holds the notes of the ref it was read for and none of the other's.
+func TestSnapshotReadsTheLedgerNamed(t *testing.T) {
+	t.Parallel()
+
+	w := newTagWorld(t)
+	w.repo.Note("refs/notes/chain/side", w.root, []byte("side's note"))
+
+	r := openAt(t, w.repo.Dir)
+
+	assertNotes(t, snapshotAt(t, r, "refs/heads/side"), map[string]string{
+		w.tip: string(w.jsonNote) + "\n", w.root: string(w.scaffoldNote),
+	})
+
+	side, err := r.Snapshot("refs/heads/side", "refs/notes/chain/side")
+	if err != nil {
+		t.Fatalf("Snapshot = %v", err)
+	}
+
+	assertNotes(t, side, map[string]string{w.root: "side's note\n"})
+}
+
 // TestSnapshotOfAnUnfoundedLedger: no notes ref on the repository is an
 // empty ledger, never a refusal.
 func TestSnapshotOfAnUnfoundedLedger(t *testing.T) {
@@ -160,12 +183,11 @@ func TestSnapshotOfAnUnfoundedLedger(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(fx.dir, "refs/notes/absent")
+	s, err := openAt(t, fx.dir).Snapshot("refs/heads/main", "refs/notes/absent")
 	if err != nil {
-		t.Fatalf("Open = %v", err)
+		t.Fatalf("Snapshot = %v", err)
 	}
 
-	s := snapshotAt(t, r, "refs/heads/main")
 	if s.Note(fx.tip) != nil || len(s.Noted()) != 0 {
 		t.Errorf("Note = %q, Noted = %v, want an empty ledger", s.Note(fx.tip), s.Noted())
 	}
@@ -186,17 +208,11 @@ func TestSnapshotRefusals(t *testing.T) {
 
 	for _, tt := range []struct {
 		name string
-		open func(dir string) (*gitrepo.Repo, error)
 		// spoil breaks the repository before the read.
 		spoil func(t *testing.T, fx fixture)
 		ref   string
 		want  string
 	}{
-		{
-			name: "a repository opened with no notes ref",
-			open: gitrepo.OpenObjects,
-			want: "gitrepo: this repository was opened with no notes ref, so it has no ledger to read",
-		},
 		{
 			name: "a ref that does not resolve",
 			ref:  "refs/heads/absent",
@@ -237,22 +253,14 @@ func TestSnapshotRefusals(t *testing.T) {
 				tt.spoil(t, fx)
 			}
 
-			open := tt.open
-			if open == nil {
-				open = func(dir string) (*gitrepo.Repo, error) { return gitrepo.Open(dir, notesRef) }
-			}
-
-			r, err := open(fx.dir)
-			if err != nil {
-				t.Fatalf("opening = %v", err)
-			}
+			r := openAt(t, fx.dir)
 
 			ref := tt.ref
 			if ref == "" {
 				ref = "refs/heads/main"
 			}
 
-			s, err := r.Snapshot(ref)
+			s, err := r.Snapshot(ref, notesRef)
 			if err == nil || s != nil || !strings.HasPrefix(err.Error(), tt.want) {
 				t.Fatalf("Snapshot = %v, %v, want a refusal starting %q", s, err, tt.want)
 			}
@@ -281,13 +289,13 @@ func TestSnapshotRefusesALineItCannotRead(t *testing.T) {
 
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
+	r, err := gitrepo.Open(fx.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	want := `gitrepo: rev-list line "not a commit" is not a commit and its parents`
-	if s, err := r.Snapshot("refs/heads/main"); err == nil || s != nil || err.Error() != want {
+	if s, err := r.Snapshot("refs/heads/main", notesRef); err == nil || s != nil || err.Error() != want {
 		t.Fatalf("Snapshot = %v, %v, want %q", s, err, want)
 	}
 }

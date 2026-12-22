@@ -149,7 +149,6 @@ type Source struct {
 	// chain may have been signed under before Identity (stele#389).
 	// Absent, Identity is the only identity a link verifies under.
 	LegacyIdentity          *LegacyIdentity         `json:"legacyIdentity,omitempty"`
-	NotesRef                *string                 `json:"notesRef"`
 	ProvenancePredicateType *string                 `json:"provenancePredicateType"`
 	PropertyPrefix          *string                 `json:"propertyPrefix"`
 	ResourceURI             *placeholder.Repository `json:"resourceUri"`
@@ -186,10 +185,35 @@ func (l *LegacyIdentity) UntilTime() (time.Time, bool) {
 	return l.until, l.Until != nil
 }
 
-// ProtectedBranch is one branch's target level and the per-level
-// claims that establish it.
+// Branch finds the protected branch a fully qualified ref names. A
+// branch is its whole ref: refs/heads/release/1.x and
+// refs/heads/hotfix/1.x are two branches. A ref no entry names is
+// refused with the ones the policy declares.
+func (s *Source) Branch(ref string) (*ProtectedBranch, error) {
+	declared := make([]string, 0, len(s.ProtectedBranches))
+
+	for i := range s.ProtectedBranches {
+		b := &s.ProtectedBranches[i]
+		if b.Ref() == ref {
+			return b, nil
+		}
+
+		declared = append(declared, b.Ref())
+	}
+
+	return nil, fmt.Errorf("policy: %q is not a protected branch — source.protectedBranches declares %s",
+		ref, strings.Join(declared, ", "))
+}
+
+// ProtectedBranch is one branch, where its ledger lives, its target
+// level and the per-level claims that establish it.
 type ProtectedBranch struct {
-	Name        *string `json:"name"`
+	Name *string `json:"name"`
+	// NotesRef is the notes ref this branch's chain links live in. A
+	// notes ref holds one note per commit and one commit can be on two
+	// branches, so no two branches share one: a branch's ledger is
+	// every link in its own ref, and nothing else.
+	NotesRef    *string `json:"notesRef"`
 	TargetLevel *string `json:"targetLevel"`
 	// Levels declares, per level, what establishes it. The judge reads
 	// this rather than fixing requirements to rungs in code: WHICH
@@ -205,6 +229,9 @@ type ProtectedBranch struct {
 	// nobody could.
 	Levels []LevelClaim `json:"levels"`
 }
+
+// Ref is the branch's fully qualified ref.
+func (b *ProtectedBranch) Ref() string { return "refs/heads/" + *b.Name }
 
 // LevelClaim is one level an organization claims, and the properties
 // that establish it at that level.
@@ -226,11 +253,13 @@ type RequiredProperty struct {
 	Evaluator *string `json:"evaluator,omitempty"`
 }
 
-// LegacyLeaf is one ledger member accepted as known history. The
-// revision is the full 40-hex identifier — an exception to a
-// cryptographic walk is itself named cryptographically.
+// LegacyLeaf is one member of one branch's ledger accepted as known
+// history. Branch is a protected branch's name. The revision is the
+// full 40-hex identifier — an exception to a cryptographic walk is
+// itself named cryptographically.
 type LegacyLeaf struct {
 	Repository *string `json:"repository"`
+	Branch     *string `json:"branch"`
 	Revision   *string `json:"revision"`
 	Reason     *string `json:"reason"`
 }
@@ -239,7 +268,10 @@ var (
 	levelRE      = regexp.MustCompile(`^SLSA_[A-Z]+_LEVEL_\d+$`)
 	levelParseRE = regexp.MustCompile(`^SLSA_([A-Z]+)_LEVEL_(\d+)$`)
 	revisionRE   = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	repoRE       = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+	// notesRefRE is one whole ref: it reaches git as a refspec half, so
+	// a wildcard, a colon or a space would name something else.
+	notesRefRE = regexp.MustCompile(`^refs/[^*: ]+$`)
+	repoRE     = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 	// workflowRE is owner/repo/path-to-workflow — the identity shape
 	// every root of trust names.
 	workflowRE = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+\.ya?ml$`)
@@ -555,10 +587,6 @@ func (p *Policy) validateSource() error {
 		return err
 	}
 
-	if s.NotesRef == nil || !strings.HasPrefix(*s.NotesRef, "refs/") {
-		return errors.New("source.notesRef must be present and fully qualified (refs/...)")
-	}
-
 	if s.ProvenancePredicateType == nil || !strings.HasPrefix(*s.ProvenancePredicateType, "https://") {
 		return errors.New("source.provenancePredicateType must be present and an https URI")
 	}
@@ -581,6 +609,10 @@ func (p *Policy) validateSource() error {
 		}
 	}
 
+	if err := validateLedgers(s.ProtectedBranches); err != nil {
+		return err
+	}
+
 	if err := p.validateClaims(); err != nil {
 		return err
 	}
@@ -593,9 +625,51 @@ func (p *Policy) validateSource() error {
 		return err
 	}
 
+	return validateLegacyLeaves(s)
+}
+
+// validateLedgers holds the branches to one entry and one ledger each.
+// Two entries for one branch leave the second read by nothing, and two
+// branches in one notes ref cannot both hold a link on a commit they
+// share.
+func validateLedgers(branches []ProtectedBranch) error {
+	named, ledgers := map[string]int{}, map[string]int{}
+
+	for i, b := range branches {
+		if first, dup := named[*b.Name]; dup {
+			return fmt.Errorf("source.protectedBranches[%d].name is %q, which source.protectedBranches[%d] already"+
+				" declares — one branch, one entry", i, *b.Name, first)
+		}
+
+		if first, dup := ledgers[*b.NotesRef]; dup {
+			return fmt.Errorf("source.protectedBranches[%d].notesRef is %q, which source.protectedBranches[%d] already"+
+				" declares — each branch keeps its ledger in its own notes ref", i, *b.NotesRef, first)
+		}
+
+		named[*b.Name], ledgers[*b.NotesRef] = i, i
+	}
+
+	return nil
+}
+
+// validateLegacyLeaves holds each enumerated leaf to a full coordinate:
+// the repository, the protected branch whose ledger holds it, and the
+// revision. A leaf on a branch nothing protects would be walked by
+// nothing, so it could never be found stale.
+func validateLegacyLeaves(s *Source) error {
 	for i, l := range s.LegacyLeaves {
 		if l.Repository == nil || !repoRE.MatchString(*l.Repository) {
 			return fmt.Errorf("source.legacyLeaves[%d].repository must be owner/repo", i)
+		}
+
+		if l.Branch == nil || *l.Branch == "" {
+			return fmt.Errorf("source.legacyLeaves[%d].branch is absent or empty — a leaf is a member of one"+
+				" branch's ledger", i)
+		}
+
+		if !slices.ContainsFunc(s.ProtectedBranches, func(b ProtectedBranch) bool { return *b.Name == *l.Branch }) {
+			return fmt.Errorf("source.legacyLeaves[%d].branch %q is not the name of a protected branch — no walk"+
+				" would read it", i, *l.Branch)
 		}
 
 		if l.Revision == nil || !revisionRE.MatchString(*l.Revision) {
@@ -684,6 +758,11 @@ func (p *Policy) validateClaims() error {
 func (p *Policy) validateBranch(i int, b ProtectedBranch) error {
 	if b.Name == nil || *b.Name == "" {
 		return fmt.Errorf("source.protectedBranches[%d].name is absent or empty", i)
+	}
+
+	if b.NotesRef == nil || !notesRefRE.MatchString(*b.NotesRef) {
+		return fmt.Errorf("source.protectedBranches[%d].notesRef must be present and fully qualified"+
+			" (refs/...), with no wildcard", i)
 	}
 
 	if err := levelField(fmt.Sprintf("source.protectedBranches[%d].targetLevel", i), b.TargetLevel); err != nil {
