@@ -73,7 +73,12 @@ func runDeriveReleasePlan(ctx context.Context, e *env, da *deriveArgs, doc io.Wr
 		return err
 	}
 
-	in, err := planInputs(ctx, da, d, notes, out)
+	set, err := manifest.Detect(da.gitDir)
+	if err != nil {
+		return err
+	}
+
+	in, err := planInputs(ctx, da, d, set, notes, out)
 	if err != nil {
 		return err
 	}
@@ -96,16 +101,14 @@ func runDeriveReleasePlan(ctx context.Context, e *env, da *deriveArgs, doc io.Wr
 		return err
 	}
 
-	if err := reportPlan(plan, out); err != nil {
-		return err
-	}
+	reportPlan(plan, out)
 
 	// Preparation happens only for a plan that stands. A refused plan
 	// describes a tree state nobody should act on, and writing the
 	// mirrors anyway would be the tool overwriting the very evidence it
 	// just refused on.
 	if da.plan.prepare && plan.Release {
-		if err := preparePlan(ctx, da, d, plan, edit, out); err != nil {
+		if err := preparePlan(ctx, da, d, set, plan, edit, out); err != nil {
 			return err
 		}
 	}
@@ -128,19 +131,14 @@ func runDeriveReleasePlan(ctx context.Context, e *env, da *deriveArgs, doc io.Wr
 }
 
 // planInputs gathers the tree facts the plan is assembled from. The
-// mirrors come from the one detection that also rewrites them, and the
+// mirrors are the one detection --prepare also rewrites, and the
 // names already taken from every tag in the repository — reachability
 // is the right question for measuring a range and the wrong one for
 // minting a name.
 func planInputs(
-	ctx context.Context, da *deriveArgs, d *derived, notes string, out *latch,
+	ctx context.Context, da *deriveArgs, d *derived, set *manifest.Set, notes string, out *latch,
 ) (*release.Inputs, error) {
 	pa := &da.plan
-
-	set, err := manifest.Detect(da.gitDir)
-	if err != nil {
-		return nil, err
-	}
 
 	in := &release.Inputs{
 		Root: da.gitDir, Base: d.base.Version, TagPrefix: da.prefix,
@@ -149,22 +147,17 @@ func planInputs(
 		Also: splitTypes(pa.also), Subject: pa.subject, Branch: pa.branch, Staging: pa.staging,
 	}
 
-	next, releases := d.decision.Next()
-
-	switch {
-	case releases:
+	if next, releases := d.decision.Next(); releases {
 		in.Next = next
 		in.MirrorFiles = set.Files()
 
 		for _, site := range set.Forbidding(in.Base, next) {
 			in.MirrorDrift = append(in.MirrorDrift, site.String())
 		}
-	case len(set.Sites) > 0:
+	} else if _, serr := set.Standing(nil, nil); serr != nil {
 		// Nothing is being cut, so no rewrite can be pending and mirrors
 		// that disagree are an earlier release's wreckage.
-		if _, verr := set.Version(); verr != nil {
-			return nil, verr
-		}
+		return nil, serr
 	}
 
 	all, err := d.history.AllTags(ctx)
@@ -226,24 +219,21 @@ func planSplice(da *deriveArgs, plan *release.Plan) (changelogEdit, error) {
 // text a reviewer approves and the text a release carries cannot be
 // two renderings.
 func preparePlan(
-	ctx context.Context, da *deriveArgs, d *derived, plan *release.Plan, edit changelogEdit, out *latch,
+	ctx context.Context, da *deriveArgs, d *derived, set *manifest.Set,
+	plan *release.Plan, edit changelogEdit, out *latch,
 ) error {
-	set, err := manifest.Detect(da.gitDir)
-	if err != nil {
-		return err
-	}
-
 	if len(set.Sites) > 0 {
 		date := da.notes.date
 		if date == "" {
+			var err error
 			if date, err = d.date(ctx); err != nil {
 				return err
 			}
 		}
 
-		files, rerr := set.Rewrite(plan.Version, date)
-		if rerr != nil {
-			return rerr
+		files, err := set.Rewrite(plan.Version, date)
+		if err != nil {
+			return err
 		}
 
 		out.logf("prepared mirrors: %s", strings.Join(files, " "))
@@ -267,7 +257,7 @@ func preparePlan(
 // key=value shape the other derive modes established. Each refusal is
 // said whole — cause and detail, in the plan's order — so a plan
 // refused for two causes is never fixed one run at a time.
-func reportPlan(plan *release.Plan, out *latch) error {
+func reportPlan(plan *release.Plan, out *latch) {
 	for _, refusal := range plan.Refusals {
 		out.logf("refused=%s: %s", refusal.Cause, refusal.Detail)
 	}
@@ -280,6 +270,4 @@ func reportPlan(plan *release.Plan, out *latch) error {
 		out.logf("declared=%t", plan.Bump.Declared)
 		out.logf("files=%s", strings.Join(plan.Commit.Additions, " "))
 	}
-
-	return nil
 }
