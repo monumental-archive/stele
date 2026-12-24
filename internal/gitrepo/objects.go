@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/monumental-archive/stele/internal/chain"
 )
 
 // The git objects a tag or chain walk judges: tag refs, tag objects
@@ -42,18 +44,6 @@ type TagObject struct {
 	Target    string
 	Payload   []byte
 	Signature []byte
-}
-
-// ChainNote is one note blob keyed by the revision it annotates.
-//
-// Note is the blob's BYTES, and the type says so (stele#193). A note
-// is whatever git stores at that path: chain links are JSON, and the
-// same ledgers carry plain-text scaffolding notes beside them. Every
-// consumer takes these bytes and decides for itself whether they parse
-// (a link) or not (scaffolding); none may assume.
-type ChainNote struct {
-	Rev  string
-	Note []byte
 }
 
 // signatureRE opens a signature block inside a tag object: the
@@ -219,7 +209,7 @@ func (r *Repo) TagCommit(ctx context.Context, name string) (string, error) {
 // The blobs come out of one cat-file batch rather than one process per
 // note: a ledger is hundreds of notes, and the bytes are the same
 // bytes Ledger.Note reads one at a time.
-func (r *Repo) ChainNotes(ctx context.Context, notesRef string) ([]ChainNote, bool, error) {
+func (r *Repo) ChainNotes(ctx context.Context, notesRef string) ([]chain.Noted, bool, error) {
 	ledger, err := r.Ledger(notesRef)
 	if err != nil {
 		return nil, false, err
@@ -274,9 +264,9 @@ func (r *Repo) refExists(ctx context.Context, ref string) (bool, error) {
 // parseNotesList reads `notes list`, which prints one
 // "<note blob> <annotated object>" pair per line, into the notes (bytes
 // still to come) and the blobs to read for them, in the same order.
-func parseNotesList(out []byte) ([]ChainNote, []string, error) {
+func parseNotesList(out []byte) ([]chain.Noted, []string, error) {
 	var (
-		notes []ChainNote
+		notes []chain.Noted
 		blobs []string
 	)
 
@@ -289,7 +279,7 @@ func parseNotesList(out []byte) ([]ChainNote, []string, error) {
 				strings.TrimSpace(line))
 		}
 
-		notes = append(notes, ChainNote{Rev: fields[1]})
+		notes = append(notes, chain.Noted{Rev: fields[1]})
 		blobs = append(blobs, fields[0])
 	}
 

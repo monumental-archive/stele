@@ -32,7 +32,6 @@ import (
 	"strconv"
 
 	"github.com/monumental-archive/stele/internal/chain"
-	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/report"
@@ -139,7 +138,7 @@ func (w *chainsWalk) repo(ctx context.Context, repo string) error {
 // branch judges one repository's chain on one protected branch, against
 // that branch's own ledger. Whatever it finds is a verdict on the
 // repository, never a walk that could not run.
-func (w *chainsWalk) branch(ctx context.Context, repo string, b *policy.ProtectedBranch, notes []gitrepo.ChainNote) {
+func (w *chainsWalk) branch(ctx context.Context, repo string, b *policy.ProtectedBranch, notes []chain.Noted) {
 	subject := w.org + "/" + repo
 
 	isFounded, err := founded(notes)
@@ -171,7 +170,7 @@ func (w *chainsWalk) branch(ctx context.Context, repo string, b *policy.Protecte
 // the one reader of a note, so scaffolding never counts as a founded
 // chain. A malformed link met before any sound one is an error: the
 // ledger claims a chain, and whether it holds one cannot be said.
-func founded(notes []gitrepo.ChainNote) (bool, error) {
+func founded(notes []chain.Noted) (bool, error) {
 	for _, n := range notes {
 		_, isLink, err := chain.Read(n.Note)
 		if err != nil {

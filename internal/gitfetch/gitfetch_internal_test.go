@@ -141,10 +141,10 @@ func TestFetchedHistoryAnswersAsTheSourceDoes(t *testing.T) {
 
 func equal(a, b any) bool {
 	switch x := a.(type) {
-	case []gitrepo.ChainNote:
-		y, ok := b.([]gitrepo.ChainNote)
+	case []chain.Noted:
+		y, ok := b.([]chain.Noted)
 
-		return ok && slices.EqualFunc(x, y, func(p, q gitrepo.ChainNote) bool {
+		return ok && slices.EqualFunc(x, y, func(p, q chain.Noted) bool {
 			return p.Rev == q.Rev && bytes.Equal(p.Note, q.Note)
 		})
 	case []byte:

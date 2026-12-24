@@ -37,12 +37,7 @@ func (r *Repo) Snapshot(ctx context.Context, ref, notesRef string) (*chain.Histo
 		return nil, err
 	}
 
-	notes := make([]chain.Noted, 0, len(ledger))
-	for _, n := range ledger {
-		notes = append(notes, chain.Noted(n))
-	}
-
-	return chain.NewHistory(start, parents, notes)
+	return chain.NewHistory(start, parents, ledger)
 }
 
 // parseFirstParents reads `rev-list --first-parent --parents`: one

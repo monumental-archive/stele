@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/report"
 )
 
@@ -19,12 +19,12 @@ func twoLedgers(target string, reaching bool, linked ...string) *fakeTags {
 	f := conformantTags()
 	f.objects[tagObjSHA].Target = target
 
-	stable := []gitrepo.ChainNote{{Rev: stableGenesis, Note: foundingLink}}
+	stable := []chain.Noted{{Rev: stableGenesis, Note: foundingLink}}
 	for _, rev := range linked {
-		stable = append(stable, gitrepo.ChainNote{Rev: rev, Note: laterLink})
+		stable = append(stable, chain.Noted{Rev: rev, Note: laterLink})
 	}
 
-	f.stable = map[string][]gitrepo.ChainNote{"widget": stable}
+	f.stable = map[string][]chain.Noted{"widget": stable}
 	f.ancestry = map[string]bool{stableGenesis + "..." + target: reaching}
 
 	return f

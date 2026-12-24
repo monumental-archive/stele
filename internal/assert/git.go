@@ -9,6 +9,7 @@ import (
 	"context"
 	"strconv"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/report"
 )
@@ -28,7 +29,7 @@ type GitReader interface {
 	// ChainNotes reads every note blob on the given notes ref. found is
 	// false when the ref is absent: an empty ledger — an answer, not an
 	// error.
-	ChainNotes(ctx context.Context, owner, repo, notesRef string) (notes []gitrepo.ChainNote, found bool, err error)
+	ChainNotes(ctx context.Context, owner, repo, notesRef string) (notes []chain.Noted, found bool, err error)
 	// IsAncestor reports whether base is an ancestor of (or is) head.
 	IsAncestor(ctx context.Context, owner, repo, base, head string) (bool, error)
 	// Reachable reports whether a commit is reachable from some branch

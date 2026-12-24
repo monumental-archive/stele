@@ -10,8 +10,14 @@ import (
 	"slices"
 )
 
-// Noted is one revision and the note on it, its bytes exactly as
-// stored: the ledger's noteSha256 covers the blob, not a reading of it.
+// Noted is one revision and the note on it.
+//
+// Note is the blob's BYTES, exactly as stored, and the type says so
+// (stele#193): the ledger's noteSha256 covers the blob, not a reading
+// of it. A note is whatever git stores at that path: chain links are
+// JSON, and the same ledgers carry plain-text scaffolding notes beside
+// them. Every consumer takes these bytes and decides for itself whether
+// they parse (a link) or not (scaffolding); none may assume.
 type Noted struct {
 	Rev  string
 	Note []byte
