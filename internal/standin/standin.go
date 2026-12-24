@@ -130,11 +130,13 @@ type Spec struct {
 
 // Main is a package's TestMain body: os.Exit(standin.Main(m)).
 func Main(m *testing.M) int {
-	if _, planted := os.LookupEnv(Env); planted {
-		return Act(os.Args[0], os.Args[1:], os.Stdout, os.Stderr)
+	// The suite runs only where this process is known not to be a
+	// stand-in: one that ran it would plant stand-ins of its own.
+	if _, planted := os.LookupEnv(Env); !planted {
+		return m.Run()
 	}
 
-	return m.Run()
+	return Act(os.Args[0], os.Args[1:], os.Stdout, os.Stderr)
 }
 
 // Plant puts a stand-in named name into a fresh temporary directory
