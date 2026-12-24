@@ -14,19 +14,8 @@ over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
 ### Breaking
 
-- the verify policy and the assert policy are one
-document at schema 10, read with `--policy` by every mode.
-`--assert-policy` and `--verify-policy` are removed, and so is
-`evidence.continuous.signerWorkflow`: the signer is
-`trust.provenance.signerWorkflow`.
---------- ([#608](https://github.com/monumental-archive/stele/pull/608))
-- each `source.protectedBranches` entry requires its
-own `notesRef`, and `source.notesRef` and `tags.notesRef` are removed.
-`source.legacyLeaves` moves into the branch's entry, as
-`source.protectedBranches[].legacyLeaves`, and an entry that excuses
-nothing is refused. `verify chain --ref` takes only the full ref of a
-protected branch.
---------- ([#616](https://github.com/monumental-archive/stele/pull/616))
+- the verify policy and the assert policy are one document at schema 10, read with `--policy` by every mode. `--assert-policy` and `--verify-policy` are removed, and so is `evidence.continuous.signerWorkflow`: the signer is `trust.provenance.signerWorkflow`. ([#608](https://github.com/monumental-archive/stele/pull/608))
+- each `source.protectedBranches` entry requires its own `notesRef`, and `source.notesRef` and `tags.notesRef` are removed. `source.legacyLeaves` moves into the branch's entry, as `source.protectedBranches[].legacyLeaves`, and an entry that excuses nothing is refused. `verify chain --ref` takes only the full ref of a protected branch. ([#616](https://github.com/monumental-archive/stele/pull/616))
 
 ### Changed
 

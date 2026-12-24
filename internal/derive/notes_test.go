@@ -176,6 +176,8 @@ func TestRenderLiftsBreakingChanges(t *testing.T) {
 		"feat: an ordinary feature",
 		"feat!: a breaking feature",
 		"docs: a note\n\nBREAKING CHANGE: even a silent type can break",
+		"feat: one flag (#12)\n\nBREAKING CHANGE: the old flag\n- and its alias -\nare gone.",
+		"docs: a footer of spaces\n\nBREAKING CHANGE:   ",
 	))
 	if err != nil {
 		t.Fatalf("Render: %v", err)
@@ -189,7 +191,15 @@ func TestRenderLiftsBreakingChanges(t *testing.T) {
 		t.Fatalf("Render() =\n%s\nwant Breaking before Added", got)
 	}
 
-	for _, want := range []string{"- a breaking feature", "- even a silent type can break", "- an ordinary feature"} {
+	for _, want := range []string{
+		"- a breaking feature\n",
+		"- even a silent type can break\n",
+		// The commit body's wrap is not the sentence's: one entry, one line.
+		"- the old flag - and its alias - are gone. ([#12](https://example.test/o/r/pull/12))\n",
+		// A footer that says nothing leaves the subject to serve.
+		"- a footer of spaces\n",
+		"- an ordinary feature\n",
+	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("Render() =\n%s\nwant it to contain %q", got, want)
 		}

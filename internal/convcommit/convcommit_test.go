@@ -2,6 +2,7 @@ package convcommit_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -275,6 +276,70 @@ Signed-off-by: A Person <a@example.com>`
 			t.Errorf("footer %d = %q: %q, want %q: %q",
 				i, footers[i].Token(), footers[i].Value(), w.token, w.value)
 		}
+	}
+}
+
+// A footer's value is one paragraph: a blank line ends it, and what
+// stands after belongs to no footer until a line that is one. The rule is
+// where a line stands, never what it says, so a separator a forge writes
+// ahead of its own trailers and a line of prose are left out alike.
+func TestFooterValueEndsAtABlankLine(t *testing.T) {
+	type footer struct{ token, value string }
+
+	const twoLines = "the first line\nand the second"
+
+	for _, tc := range []struct {
+		name     string
+		in       string
+		breaking string
+		footers  []footer
+	}{
+		{
+			name: "a separator and trailers after a breaking change",
+			in: "feat: a thing\n\nBREAKING CHANGE: " + twoLines + "\n\n---------\n\n" +
+				"Signed-off-by: A Person <a@example.com>\nCo-authored-by: B Person <b@example.com>\n",
+			breaking: twoLines,
+			footers: []footer{
+				{"BREAKING CHANGE", twoLines},
+				{"Signed-off-by", "A Person <a@example.com>"},
+				{"Co-authored-by", "B Person <b@example.com>"},
+			},
+		},
+		{
+			name:    "prose after a blank line",
+			in:      "fix: a thing\n\nReviewed-by: Z\n\nprose of no footer\nover two lines",
+			footers: []footer{{"Reviewed-by", "Z"}},
+		},
+		{
+			name:    "a separator after a footer that is not breaking",
+			in:      "fix: a thing\n\nRefs: #12\n\n---------\n\nSigned-off-by: A Person <a@example.com>",
+			footers: []footer{{"Refs", "#12"}, {"Signed-off-by", "A Person <a@example.com>"}},
+		},
+		{
+			name:    "a line of spaces is blank",
+			in:      "fix: a thing\n\nRefs: #12\n  \nprose of no footer",
+			footers: []footer{{"Refs", "#12"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			commit, err := convcommit.Parse(tc.in)
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+
+			if got := commit.BreakingDescription(); got != tc.breaking {
+				t.Errorf("BreakingDescription() = %q, want %q", got, tc.breaking)
+			}
+
+			got := make([]footer, 0, len(tc.footers))
+			for _, f := range commit.Footers() {
+				got = append(got, footer{f.Token(), f.Value()})
+			}
+
+			if !slices.Equal(got, tc.footers) {
+				t.Errorf("Footers() = %q, want %q", got, tc.footers)
+			}
+		})
 	}
 }
 

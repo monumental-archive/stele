@@ -220,8 +220,12 @@ func (n *Notes) group(commits []convcommit.Commit) map[string][]entry {
 		// note" under Breaking tells a reader nothing; the footer tells
 		// them what to fix. A break declared by "!" alone has no footer,
 		// and s13 says the subject serves — which is what remains here.
+		//
+		// An entry is one line, so every run of whitespace is one space:
+		// the footer's line breaks are the commit body's layout, and a
+		// line starting in column 0 can be read as Markdown structure.
 		if headline == n.opts.BreakingGroup {
-			if broke := commit.BreakingDescription(); broke != "" {
+			if broke := strings.Join(strings.Fields(commit.BreakingDescription()), " "); broke != "" {
 				e.text = broke
 			}
 		}
