@@ -236,7 +236,7 @@ Refs: #123`
 }
 
 // §8's second separator, and §10's rule that a footer value runs until
-// the next token — including across newlines.
+// the next token — across the newlines of its paragraph.
 func TestFooterSeparatorsAndContinuation(t *testing.T) {
 	const message = `feat: a thing
 
