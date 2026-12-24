@@ -100,12 +100,7 @@ func runDeriveBump(ctx context.Context, e *env, da *deriveArgs, out *latch) erro
 		// finishes an interrupted one). Before a first release, the
 		// mirrors not yet at the one being cut must agree with each
 		// other. Anything else is surfaced, never overwritten.
-		base := ""
-		if d.base.Version != nil {
-			base = d.base.Version.String()
-		}
-
-		if perr := set.Pending(base, next.String()); perr != nil {
+		if perr := set.Pending(d.base.Version, next); perr != nil {
 			return perr
 		}
 

@@ -197,22 +197,24 @@ func TestVersionAgreement(t *testing.T) {
 func TestPending(t *testing.T) {
 	t.Parallel()
 
+	released := semver.MustParse("0.9.0")
+
 	for _, tt := range []struct {
 		name    string
-		base    string
+		base    *semver.Version
 		values  []string
 		refusal string
 	}{
-		{name: "every site at the last release", base: "0.9.0", values: []string{"0.9.0", "0.9.0"}},
-		{name: "every site at the next", base: "0.9.0", values: []string{"0.10.0", "0.10.0"}},
-		{name: "an interrupted rewrite", base: "0.9.0", values: []string{"0.10.0", "0.9.0"}},
+		{name: "every site at the last release", base: released, values: []string{"0.9.0", "0.9.0"}},
+		{name: "every site at the next", base: released, values: []string{"0.10.0", "0.10.0"}},
+		{name: "an interrupted rewrite", base: released, values: []string{"0.10.0", "0.9.0"}},
 		{
-			name: "each site outside the two is named", base: "0.9.0", values: []string{"0.8.0", "0.9.0", "0.8.1"},
+			name: "each site outside the two is named", base: released, values: []string{"0.8.0", "0.9.0", "0.8.1"},
 			refusal: `manifest: mirrors carry f f0 = "0.8.0", f f2 = "0.8.1" but the last release is 0.9.0; ` +
 				"a mirror that moved on its own is evidence, not something to overwrite",
 		},
 		{
-			name: "sites that agree on a third version", base: "0.9.0", values: []string{"0.8.0", "0.8.0"},
+			name: "sites that agree on a third version", base: released, values: []string{"0.8.0", "0.8.0"},
 			refusal: `manifest: mirrors carry f f0 = "0.8.0", f f1 = "0.8.0" but the last release is 0.9.0; ` +
 				"a mirror that moved on its own is evidence, not something to overwrite",
 		},
@@ -239,7 +241,7 @@ func TestPending(t *testing.T) {
 			}
 
 			got := ""
-			if err := set.Pending(tt.base, "0.10.0"); err != nil {
+			if err := set.Pending(tt.base, semver.MustParse("0.10.0")); err != nil {
 				got = err.Error()
 			}
 
@@ -265,19 +267,21 @@ func versioned(values []string) *manifest.Set {
 func TestForbidding(t *testing.T) {
 	t.Parallel()
 
+	released := semver.MustParse("0.9.0")
+
 	for _, tt := range []struct {
 		name   string
-		base   string
+		base   *semver.Version
 		values []string
 		want   []int
 	}{
-		{name: "no sites", base: "0.9.0"},
-		{name: "the last release and the next, in a mix", base: "0.9.0", values: []string{"0.10.0", "0.9.0"}},
+		{name: "no sites", base: released},
+		{name: "the last release and the next, in a mix", base: released, values: []string{"0.10.0", "0.9.0"}},
 		{
-			name: "only the sites that carry neither", base: "0.9.0",
+			name: "only the sites that carry neither", base: released,
 			values: []string{"0.8.0", "0.9.0", "0.10.0", "0.8.1"}, want: []int{0, 3},
 		},
-		{name: "agreeing on a third version", base: "0.9.0", values: []string{"0.8.0", "0.8.0"}, want: []int{0, 1}},
+		{name: "agreeing on a third version", base: released, values: []string{"0.8.0", "0.8.0"}, want: []int{0, 1}},
 		{name: "no release, no sites"},
 		{name: "no release, every site at the next", values: []string{"0.10.0", "0.10.0"}},
 		{name: "no release, one common version", values: []string{"0.0.1", "0.0.1"}},
@@ -302,7 +306,7 @@ func TestForbidding(t *testing.T) {
 				want = append(want, set.Sites[i])
 			}
 
-			if got := set.Forbidding(tt.base, "0.10.0"); !slices.Equal(got, want) {
+			if got := set.Forbidding(tt.base, semver.MustParse("0.10.0")); !slices.Equal(got, want) {
 				t.Errorf("Forbidding = %v, want %v", got, want)
 			}
 		})

@@ -156,12 +156,7 @@ func planInputs(
 		in.Next = next
 		in.MirrorFiles = set.Files()
 
-		base := ""
-		if in.Base != nil {
-			base = in.Base.String()
-		}
-
-		for _, site := range set.Forbidding(base, next.String()) {
+		for _, site := range set.Forbidding(in.Base, next) {
 			in.MirrorDrift = append(in.MirrorDrift, site.String())
 		}
 	case len(set.Sites) > 0:

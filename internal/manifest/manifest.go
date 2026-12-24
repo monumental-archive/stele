@@ -226,7 +226,7 @@ func (s *Set) Version() (string, error) {
 
 // Forbidding is the one judgement of a pending rewrite: the sites that
 // forbid rewriting the mirrors to next, the release being cut, in site
-// order. base is the version last released, empty in a namespace with no
+// order. base is the version last released, nil in a namespace with no
 // release.
 //
 // After a release, a site forbids the rewrite when it carries neither
@@ -236,12 +236,12 @@ func (s *Set) Version() (string, error) {
 // held to one another, and all of them forbid the rewrite when they do
 // not carry one value. A mix of the allowed values is what an
 // interrupted rewrite leaves, and rewriting to next completes it.
-func (s *Set) Forbidding(base, next string) []Site {
-	if base != "" {
-		return outside(s.Sites, base, next)
+func (s *Set) Forbidding(base, next *semver.Version) []Site {
+	if base != nil {
+		return outside(s.Sites, base.String(), next.String())
 	}
 
-	unwritten := outside(s.Sites, next)
+	unwritten := outside(s.Sites, next.String())
 	if slices.ContainsFunc(unwritten, func(site Site) bool { return site.Value != unwritten[0].Value }) {
 		return unwritten
 	}
@@ -251,13 +251,13 @@ func (s *Set) Forbidding(base, next string) []Site {
 
 // Pending is the pre-write check: Forbidding as an error, each site
 // that forbids the rewrite refused by name.
-func (s *Set) Pending(base, next string) error {
+func (s *Set) Pending(base, next *semver.Version) error {
 	forbidding := s.Forbidding(base, next)
 	if len(forbidding) == 0 {
 		return nil
 	}
 
-	if base == "" {
+	if base == nil {
 		_, err := (&Set{Sites: forbidding}).Version()
 
 		return err
