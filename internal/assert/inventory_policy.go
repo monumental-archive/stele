@@ -120,7 +120,6 @@ func inventoryOwns(k InventoryKind) []string {
 func (p *InventoryPolicy) validate(class string, c *ClassPolicy) error {
 	where := "evidence.classes." + class + ".inventory"
 
-	//mutants:equivalent conditional_binary no string sorts before the empty one, so <= "" reads as == "" does
 	if p.Kind == nil || *p.Kind == "" {
 		return fmt.Errorf("%s.kind is absent or empty", where)
 	}
@@ -163,7 +162,6 @@ func (p *InventoryPolicy) validateKind(where string, c *ClassPolicy) error {
 
 	switch *p.Kind {
 	case InventoryCrates:
-		//mutants:equivalent conditional_binary no string sorts before the empty one, so <= "" reads as == "" does
 		if *p.ArtifactSuffix == "" {
 			return fmt.Errorf("%s.artifactSuffix is empty — a source crate's artifact must be named apart from"+
 				" a binary built out of it", where)
