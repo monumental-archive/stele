@@ -3,7 +3,7 @@ package gitrepo
 import (
 	"context"
 	"fmt"
-	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/chain"
@@ -40,10 +40,6 @@ func (r *Repo) Snapshot(ctx context.Context, ref, notesRef string) (*chain.Histo
 	return chain.NewHistory(start, parents, ledger)
 }
 
-// firstParentRE is a commit and its parents: the commit is the first
-// group, its first parent the second, "" at a root.
-var firstParentRE = regexp.MustCompile(`^([0-9a-f]{40})(?: ([0-9a-f]{40})(?: [0-9a-f]{40})*)?$`)
-
 // parseFirstParents reads `rev-list --first-parent --parents`: one
 // line per commit on the line, the commit and then every parent it
 // has, first parent first, so a root is a line of one field.
@@ -51,14 +47,19 @@ func parseFirstParents(out []byte) (map[string]string, error) {
 	parents := map[string]string{}
 
 	for line := range strings.Lines(string(out)) {
-		line = strings.TrimSpace(line)
-
-		revs := firstParentRE.FindStringSubmatch(line)
-		if revs == nil {
-			return nil, fmt.Errorf("gitrepo: rev-list line %q is not a commit and its parents", line)
+		revs := strings.Fields(line)
+		//mutants:equivalent conditional_binary a length is never negative, so <= 0 is == 0
+		if len(revs) == 0 || slices.ContainsFunc(revs, func(rev string) bool { return !revRE.MatchString(rev) }) {
+			return nil, fmt.Errorf("gitrepo: rev-list line %q is not a commit and its parents", strings.TrimSpace(line))
 		}
 
-		parents[revs[1]] = revs[2]
+		first := ""
+		//mutants:equivalent conditional_binary the refusal above has returned for length 0, so != 1 is > 1
+		if len(revs) > 1 {
+			first = revs[1]
+		}
+
+		parents[revs[0]] = first
 	}
 
 	return parents, nil
