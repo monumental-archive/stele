@@ -18,6 +18,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gitfetch"
+	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -550,6 +551,28 @@ func TestCheckedTagsRefusesAnUnusableGit(t *testing.T) {
 	sha, err := ct.TagCommit(t.Context(), "acme", "widget", "v1.0.0")
 	if sha != "" || !errors.Is(err, gitfetch.ErrGit) {
 		t.Fatalf("TagCommit = %q, %v, want the unusable git refused", sha, err)
+	}
+}
+
+// TestCheckedTagsReadsATagThroughAUsableGit: past the check, the answer
+// is the commit the tag names.
+func TestCheckedTagsReadsATagThroughAUsableGit(t *testing.T) {
+	r := gittest.New(t)
+	commit := r.Commit("one")
+	r.Lightweight("v1.0.0", commit)
+
+	s := gitRemotes(t, map[string]*gittest.Repo{"acme/widget": r})(
+		gitfetch.Want{Tags: true, Shallow: true}, t.Logf,
+	)
+
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	if sha, err := (&checkedTags{s: s}).TagCommit(t.Context(), "acme", "widget", "v1.0.0"); err != nil || sha != commit {
+		t.Fatalf("TagCommit = %q, %v, want %s", sha, err, commit)
 	}
 }
 
