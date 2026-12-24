@@ -156,10 +156,9 @@ type fakeForge struct {
 	fileReads  []string // repo:ref:path
 }
 
-// viewOf is the view of a repository's v1.0.0 over a forge, as a run
-// that audits nothing else would build it.
+// viewOf is the view of a repository's v1.0.0 over a forge.
 func viewOf(f *fakeForge, repo string) *assert.ReleaseView {
-	return assert.NewReleaseView(f, assert.NewCommitFiles(f), testOrg, repo, "v1.0.0")
+	return assert.NewReleaseView(f, testOrg, repo, "v1.0.0")
 }
 
 // reads counts how often a recorded list of reads names one thing.

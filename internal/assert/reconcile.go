@@ -72,11 +72,6 @@ type SignerForge interface {
 	OnDefaultBranch(ctx context.Context, owner, repo, sha string) (bool, error)
 }
 
-// commitRE is a full git commit id, in either of git's object formats:
-// what a Build Signer Digest must be, and the only ref the commit-file
-// view answers for.
-var commitRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
-
 // runURIRE is the path of a Run Invocation URI under the forge's web
 // origin: /owner/repo/actions/runs/id, optionally one attempt.
 var runURIRE = regexp.MustCompile(`^/([^/]+)/([^/]+)/actions/runs/([0-9]+)(?:/attempts/[0-9]+)?$`)
@@ -92,9 +87,10 @@ type signer struct {
 }
 
 // reconciler holds the declared signers, the population and the
-// forge, and remembers every completed forge read for the run: a
-// release mints one certificate per signing, and each is reconciled
-// against the same run and files.
+// forge, and remembers each run and each branch question for its own
+// life: a release mints one certificate per signing, and each is
+// reconciled against the same run and commits. The files it reads are
+// all at commits, which the forge's own client remembers.
 type reconciler struct {
 	server  string
 	issuer  string
@@ -102,9 +98,8 @@ type reconciler struct {
 	members map[string]bool
 	forge   SignerForge
 
-	runs     map[string]runRead
-	files    map[string]fileRead
-	branches map[string]bool
+	runs     answers[string, runRead]
+	branches answers[string, bool]
 
 	matches, reconciled int
 }
@@ -114,20 +109,14 @@ type runRead struct {
 	found bool
 }
 
-type fileRead struct {
-	content []byte
-	found   bool
-}
-
 func newReconciler(w *SignerWatch, names []string) *reconciler {
 	r := &reconciler{
 		server:   strings.TrimSuffix(w.Server, "/"),
 		issuer:   *w.Policy.Issuer,
 		members:  map[string]bool{},
 		forge:    w.Forge,
-		runs:     map[string]runRead{},
-		files:    map[string]fileRead{},
-		branches: map[string]bool{},
+		runs:     answers[string, runRead]{},
+		branches: answers[string, bool]{},
 	}
 
 	for _, name := range names {
@@ -309,7 +298,7 @@ func (r *reconciler) reconcile(ctx context.Context, m *signerMatch) (*signerVerd
 	}
 
 	digest := m.ext.BuildSignerDigest
-	if !commitRE.MatchString(digest) {
+	if !gh.IsCommitID(digest) {
 		v.fail(assertSignerInRun, fmt.Sprintf("signer claim unreadable: Build Signer Digest %q is not a commit", digest))
 
 		return v, nil
@@ -384,29 +373,27 @@ func (r *reconciler) readRun(ctx context.Context, v *signerVerdict, m *signerMat
 		return nil, false, nil
 	}
 
-	key := repo + "#" + parts[3]
+	read := r.runs.ask(repo+"#"+parts[3], func() (runRead, error) {
+		run, found, err := r.forge.WorkflowRun(ctx, owner, name, id)
 
-	read, seen := r.runs[key]
-	if !seen {
-		got, exists, rerr := r.forge.WorkflowRun(ctx, owner, name, id)
-		if rerr != nil {
-			return nil, false, fmt.Errorf("reading run %d in %s: %w", id, repo, rerr)
-		}
-
-		read = runRead{run: got, found: exists}
-		r.runs[key] = read
+		return runRead{run: run, found: found}, err
+	})
+	if read.err != nil {
+		return nil, false, fmt.Errorf("reading run %d in %s: %w", id, repo, read.err)
 	}
 
-	if !read.found {
+	if !read.value.found {
 		v.fail(assertSignerRun, fmt.Sprintf("run %d does not exist in %s (never existed, or deleted)", id, repo))
 
 		return nil, false, nil
 	}
 
 	v.check(assertSignerRun)
-	v.held = append(v.held, fmt.Sprintf("run %s (%s, %s)", read.run.HTMLURL, read.run.Path, read.run.Event))
 
-	return read.run, true, nil
+	run := read.value.run
+	v.held = append(v.held, fmt.Sprintf("run %s (%s, %s)", run.HTMLURL, run.Path, run.Event))
+
+	return run, true, nil
 }
 
 // runID reads a run id; the URI pattern has already made it digits, so
@@ -482,9 +469,9 @@ func (r *reconciler) direct(ctx context.Context, v *signerVerdict, run *gh.Workf
 
 	owner, name, _ := strings.Cut(run.Repository, "/")
 
-	content, found, err := r.fileAt(ctx, owner, name, run.Path, run.HeadSHA)
+	content, found, err := r.forge.FileAt(ctx, owner, name, run.Path, run.HeadSHA)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading %s/%s@%s: %w", run.Repository, run.Path, run.HeadSHA, err)
 	}
 
 	where := fmt.Sprintf("%s's %s at %s", run.Repository, run.Path, run.HeadSHA)
@@ -537,9 +524,9 @@ func (r *reconciler) chain(ctx context.Context, v *signerVerdict, cands []candid
 	for _, c := range cands {
 		owner, name, _ := strings.Cut(c.repo, "/")
 
-		content, found, err := r.fileAt(ctx, owner, name, c.path, c.sha)
+		content, found, err := r.forge.FileAt(ctx, owner, name, c.path, c.sha)
 		if err != nil {
-			return err
+			return fmt.Errorf("reading %s/%s@%s: %w", c.repo, c.path, c.sha, err)
 		}
 
 		if !found {
@@ -601,41 +588,17 @@ func callsSigner(content []byte, s *signer, digest string) (bool, error) {
 	return false, nil
 }
 
-// fileAt reads a file at a commit once per run.
-//
-//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (r *reconciler) fileAt(ctx context.Context, owner, repo, path, sha string) ([]byte, bool, error) {
-	key := owner + "/" + repo + "/" + path + "@" + sha
-
-	if read, ok := r.files[key]; ok {
-		return read.content, read.found, nil
-	}
-
-	content, found, err := r.forge.FileAt(ctx, owner, repo, path, sha)
-	if err != nil {
-		return nil, false, fmt.Errorf("reading %s: %w", key, err)
-	}
-
-	r.files[key] = fileRead{content: content, found: found}
-
-	return content, found, nil
-}
-
 func (r *reconciler) onDefaultBranch(ctx context.Context, owner, repo, sha string) (bool, error) {
 	key := owner + "/" + repo + "@" + sha
 
-	if on, ok := r.branches[key]; ok {
-		return on, nil
+	on := r.branches.ask(key, func() (bool, error) {
+		return r.forge.OnDefaultBranch(ctx, owner, repo, sha)
+	})
+	if on.err != nil {
+		return false, fmt.Errorf("asking whether %s is on its default branch: %w", key, on.err)
 	}
 
-	on, err := r.forge.OnDefaultBranch(ctx, owner, repo, sha)
-	if err != nil {
-		return false, fmt.Errorf("asking whether %s is on its default branch: %w", key, err)
-	}
-
-	r.branches[key] = on
-
-	return on, nil
+	return on.value, nil
 }
 
 // renderClaims is the claims a finding carries: what the certificate

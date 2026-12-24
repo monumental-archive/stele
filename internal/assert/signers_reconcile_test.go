@@ -430,7 +430,9 @@ func TestSignerIncompleteForgeRead(t *testing.T) {
 }
 
 // A release mints one certificate per signing, and each is reconciled
-// against the same run, files and commits: the forge is asked once.
+// against the same run and commits: the forge is asked for each once. A
+// file at a commit is the forge client's to remember, so the fake's file
+// reads are not counted.
 func TestSignerReadsTheForgeOncePerFact(t *testing.T) {
 	t.Parallel()
 
@@ -450,8 +452,11 @@ func TestSignerReadsTheForgeOncePerFact(t *testing.T) {
 	}
 
 	seen := map[string]int{}
+
 	for _, key := range h.forge.reads {
-		seen[key]++
+		if !strings.Contains(key, "/contents/") {
+			seen[key]++
+		}
 	}
 
 	for key, n := range seen {

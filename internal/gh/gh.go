@@ -30,6 +30,7 @@
 package gh
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -39,6 +40,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
@@ -503,6 +505,11 @@ type Client struct {
 	// default. A caller with a ladder of its own (ghstore's propagation
 	// wait) sets 1, so the two never multiply into one long silence.
 	Attempts int
+
+	// files is every file read at a full commit id (stele#609). It
+	// lives here, below every reader, so none can ask the forge for
+	// what another already has.
+	files fileMemory
 }
 
 // New builds a live client against the public GitHub API.
@@ -704,36 +711,71 @@ func (c *Client) Asset(ctx context.Context, owner, repo, tag, name string) ([]by
 	return nil, fmt.Errorf("gh: asset %s@%s/%s: after %d attempts: %w", repo, tag, name, transientAttempts, lastErr)
 }
 
-type contentsResponse struct {
-	Content  string `json:"content"`
-	Encoding string `json:"encoding"`
+// commitIDRE is a full git commit id, in either of git's object
+// formats.
+var commitIDRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// IsCommitID reports whether a ref is a full commit id: the one ref
+// that names the same tree for ever. A tag or a branch can move, and an
+// abbreviated id can come to name a second commit.
+func IsCommitID(ref string) bool { return commitIDRE.MatchString(ref) }
+
+// fileMemory remembers the first answer to each question of a file at a
+// commit: its bytes, its absence or the refusal. The zero value is
+// ready to use, and readers on several goroutines share one request.
+type fileMemory struct {
+	mu    sync.Mutex
+	reads map[fileQuestion]func() fileAnswer
 }
 
-// FileAt implements Forge.
+type fileQuestion struct {
+	owner, repo, path, commit string
+}
+
+type fileAnswer struct {
+	content []byte
+	found   bool
+	err     error
+}
+
+// ask gives the remembered answer, reading it on first asking. The lock
+// is not held over the read, so one slow file holds up no other.
+func (m *fileMemory) ask(q fileQuestion, read func() fileAnswer) fileAnswer {
+	m.mu.Lock()
+
+	if m.reads == nil {
+		m.reads = map[fileQuestion]func() fileAnswer{}
+	}
+
+	once, asked := m.reads[q]
+	if !asked {
+		once = sync.OnceValue(read)
+		m.reads[q] = once
+	}
+
+	m.mu.Unlock()
+
+	return once()
+}
+
+// FileAt implements Forge. A file at a full commit id cannot change, so
+// it is asked of the forge once in the client's life, and each caller
+// is given its own copy of the bytes. A file at any other ref is read
+// every time.
 //
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (c *Client) FileAt(ctx context.Context, owner, repo, path, ref string) ([]byte, bool, error) {
-	answer, found, err := c.get(
-		ctx, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/contents/"+path+"?ref="+url.QueryEscape(ref),
-		"application/vnd.github.raw+json",
-	)
-	if err != nil || !found {
-		return nil, false, err
+	if !IsCommitID(ref) {
+		return c.readFile(ctx, owner, repo, path, ref)
 	}
 
-	// With the raw accept type the body IS the file; the JSON envelope
-	// arrives only when a proxy strips the accept header — detect the
-	// envelope by decoding, fall back to raw bytes.
-	if env, derr := jsonx.DecodeForeign[contentsResponse](answer.body); derr == nil && env.Encoding == "base64" {
-		decoded, berr := decodeBase64Lenient(env.Content)
-		if berr != nil {
-			return nil, false, fmt.Errorf("gh: contents of %s/%s:%s: %w", owner, repo, path, berr)
-		}
+	a := c.files.ask(fileQuestion{owner: owner, repo: repo, path: path, commit: ref}, func() fileAnswer {
+		content, found, err := c.readFile(ctx, owner, repo, path, ref)
 
-		return decoded, true, nil
-	}
+		return fileAnswer{content: content, found: found, err: err}
+	})
 
-	return answer.body, true, nil
+	return bytes.Clone(a.content), a.found, a.err
 }
 
 type attestationsResponse struct {
@@ -1036,6 +1078,38 @@ func (c *Client) RawURL(owner, repo, rev, path string) string {
 
 	return fmt.Sprintf("%s/%s/%s/raw/%s/%s", c.Download, url.PathEscape(owner), url.PathEscape(repo),
 		url.PathEscape(rev), escapePath(path))
+}
+
+type contentsResponse struct {
+	Content  string `json:"content"`
+	Encoding string `json:"encoding"`
+}
+
+// readFile asks the forge for a file at a ref.
+//
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (c *Client) readFile(ctx context.Context, owner, repo, path, ref string) ([]byte, bool, error) {
+	answer, found, err := c.get(
+		ctx, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/contents/"+path+"?ref="+url.QueryEscape(ref),
+		"application/vnd.github.raw+json",
+	)
+	if err != nil || !found {
+		return nil, false, err
+	}
+
+	// With the raw accept type the body IS the file; the JSON envelope
+	// arrives only when a proxy strips the accept header — detect the
+	// envelope by decoding, fall back to raw bytes.
+	if env, derr := jsonx.DecodeForeign[contentsResponse](answer.body); derr == nil && env.Encoding == "base64" {
+		decoded, berr := decodeBase64Lenient(env.Content)
+		if berr != nil {
+			return nil, false, fmt.Errorf("gh: contents of %s/%s:%s: %w", owner, repo, path, berr)
+		}
+
+		return decoded, true, nil
+	}
+
+	return answer.body, true, nil
 }
 
 // escapePath escapes a repository-relative path segment by segment.

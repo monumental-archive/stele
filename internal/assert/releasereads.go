@@ -2,7 +2,8 @@
 // contract sources, the walk's legs, subject derivation and pin
 // resolution ask some of the same questions of one release. None of
 // them holds a forge: each is handed the release, and the release asks
-// the forge once for each thing, on first need.
+// the forge once for each thing, on first need. A file at a commit is
+// no one release's: the forge's own client remembers it (stele#609).
 
 package assert
 
@@ -41,9 +42,8 @@ func (m answers[Q, A]) ask(q Q, read func() (A, error)) answer[A] {
 // release's contract is resolved and dropped when the release is done,
 // so a run holds one release's evidence at a time.
 type ReleaseView struct {
-	at      verify.Coords
-	forge   gh.Forge
-	commits *CommitFiles
+	at    verify.Coords
+	forge gh.Forge
 
 	// store is the attestation store, for the presence check and both
 	// halves of the engine.
@@ -56,12 +56,10 @@ type ReleaseView struct {
 }
 
 // NewReleaseView prepares the view of one release, reading nothing.
-// commits is the run's: what it remembers outlives this release.
-func NewReleaseView(forge gh.Forge, commits *CommitFiles, owner, repo, tag string) *ReleaseView {
+func NewReleaseView(forge gh.Forge, owner, repo, tag string) *ReleaseView {
 	return &ReleaseView{
 		at:      verify.Coords{Owner: owner, Repo: repo, Tag: tag},
 		forge:   forge,
-		commits: commits,
 		store:   verify.NewStoreView(forgeStore{forge: forge}),
 		assets:  answers[verify.Coords, []string]{},
 		content: answers[string, []byte]{},
@@ -100,12 +98,11 @@ func (r *ReleaseView) FileAtTag(ctx context.Context, path string) ([]byte, bool,
 	return a.value.content, a.value.found, a.err
 }
 
-// FileAtCommit is a file of any repository at a full commit id, through
-// the run's view of them.
+// FileAtCommit is a file of any repository at a full commit id.
 //
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (r *ReleaseView) FileAtCommit(ctx context.Context, owner, repo, path, sha string) ([]byte, bool, error) {
-	return r.commits.FileAt(ctx, owner, repo, path, sha)
+	return r.forge.FileAt(ctx, owner, repo, path, sha)
 }
 
 // String names the release in full.
@@ -122,48 +119,16 @@ func (r *ReleaseView) signingPins(ctx context.Context, roots *PinRoots) (verify.
 // subject names the release as the walk's findings do.
 func (r *ReleaseView) subject() string { return r.at.Repo + "@" + r.at.Tag }
 
-// FileReader is the one forge read the commit-file view makes: a file
-// at a ref. found=false is the forge's 404 — an answer.
-type FileReader interface {
-	FileAt(ctx context.Context, owner, repo, path, ref string) (content []byte, found bool, err error)
+// fileRead is a file read's answer: the bytes, or found=false for the
+// forge's 404.
+type fileRead struct {
+	content []byte
+	found   bool
 }
 
 // asRead is a file read's answer as one value.
 func asRead(content []byte, found bool, err error) (fileRead, error) {
 	return fileRead{content: content, found: found}, err
-}
-
-// CommitFiles reads each file at a commit once per run: a file at a
-// commit id cannot change, so its first answer is every later one.
-type CommitFiles struct {
-	forge FileReader
-	files answers[commitFile, fileRead]
-}
-
-type commitFile struct {
-	owner, repo, path, sha string
-}
-
-// NewCommitFiles builds the run's view of files at commits.
-func NewCommitFiles(forge FileReader) *CommitFiles {
-	return &CommitFiles{forge: forge, files: answers[commitFile, fileRead]{}}
-}
-
-// FileAt is a file at a full commit id. Any other ref is refused
-// unread: a branch or a tag can move, and an answer remembered for one
-// would outlive its truth.
-//
-//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (c *CommitFiles) FileAt(ctx context.Context, owner, repo, path, sha string) ([]byte, bool, error) {
-	if !commitRE.MatchString(sha) {
-		return nil, false, fmt.Errorf("%s/%s/%s at %q: the ref is not a full commit id", owner, repo, path, sha)
-	}
-
-	a := c.files.ask(commitFile{owner: owner, repo: repo, path: path, sha: sha}, func() (fileRead, error) {
-		return asRead(c.forge.FileAt(ctx, owner, repo, path, sha))
-	})
-
-	return a.value.content, a.value.found, a.err
 }
 
 // classBundle is one class bundle asset as the forge answered for it:

@@ -59,7 +59,6 @@ func Evidence(
 	w := &evidenceWalk{
 		pol: e, tags: pol.Tags, signer: pol.ProvenanceSigner, org: pop.Owner(), subject: pop.Subject(),
 		forge: forge, src: src, attestor: att, full: full, j: j, log: log,
-		commits: NewCommitFiles(forge),
 	}
 
 	if full != nil {
@@ -111,10 +110,7 @@ type evidenceWalk struct {
 	full     *FullDepth
 	// roots are full depth's pin roots with this policy's release
 	// workflow, nil at presence depth.
-	roots *PinRoots
-	// commits is the one thing a release reads through that outlives
-	// the release: the workflow files its pins resolve through.
-	commits *CommitFiles
+	roots   *PinRoots
 	j       *report.Journal
 	log     Logf
 	checked int
@@ -137,7 +133,7 @@ func (w *evidenceWalk) repo(ctx context.Context, repo string) error {
 }
 
 func (w *evidenceWalk) release(ctx context.Context, repo, tag string) error {
-	rel := NewReleaseView(w.forge, w.commits, w.org, repo, tag)
+	rel := NewReleaseView(w.forge, w.org, repo, tag)
 	subject := rel.subject()
 
 	contract, ok, err := w.src.Contract(ctx, rel)

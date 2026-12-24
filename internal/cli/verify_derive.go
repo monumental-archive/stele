@@ -60,8 +60,7 @@ func (va *verifyArgs) sbomsDerived() bool { return va.mode == modeRelease && va.
 func (va *verifyArgs) derive(ctx context.Context, e *env, out *latch) error {
 	// One view of the release for both derivations, so what the pins
 	// read the contract does not read again (stele#579).
-	forge := e.newForge()
-	rel := assert.NewReleaseView(forge, assert.NewCommitFiles(forge), va.coords.Owner, va.coords.Repo, va.tag)
+	rel := assert.NewReleaseView(e.newForge(), va.coords.Owner, va.coords.Repo, va.tag)
 
 	if va.signerPin == "" || va.machineryPin == "" {
 		if err := va.derivePins(ctx, e, rel, out); err != nil {

@@ -215,10 +215,6 @@ func TestEvidenceReadsTheForgeOncePerRelease(t *testing.T) {
 		{"the SBOM's attestations", reads(f.storeReads, documentBytes)},
 		{"the class bundle", reads(f.assetReads, "widget@v1.0.0/"+imageBundle)},
 		{"the publish workflow at the tag", reads(f.fileReads, "widget:v1.0.0:.github/workflows/publish.yml")},
-		{
-			"the machinery workflow at its pin",
-			reads(f.fileReads, "canon:"+machineryPin40+":.github/workflows/publish.yml"),
-		},
 	} {
 		if read.count != 1 {
 			t.Errorf("%s: read %d times, want once", read.what, read.count)
@@ -248,29 +244,6 @@ func TestWorkflowContractReadsTheStubOnce(t *testing.T) {
 
 	if got := reads(f.fileReads, stub); got != 1 {
 		t.Errorf("the publish workflow at the tag: read %d times, want once", got)
-	}
-}
-
-// TestMachineryWorkflowIsReadOncePerPin: a file at a commit cannot
-// change, so two releases whose stubs pin one machinery commit cost one
-// read of its workflow.
-func TestMachineryWorkflowIsReadOncePerPin(t *testing.T) {
-	t.Parallel()
-
-	f := deepForge()
-	f.tags["widget"] = []string{"v1.0.0", "v1.1.0"}
-	f.assets["widget@v1.1.0"] = f.assets["widget@v1.0.0"]
-	f.assetBytes["widget@v1.1.0"] = f.assetBytes["widget@v1.0.0"]
-	f.files["widget:v1.1.0:.github/workflows/publish.yml"] = f.files["widget:v1.0.0:.github/workflows/publish.yml"]
-
-	deep := &fakeDeep{}
-	if rep := runDeepWalk(t, f, deep); rep.Verdict() != report.VerdictPass || len(deep.releasePins) != 2 {
-		t.Fatalf("verdict = %s, %d releases re-verified, want both, findings: %+v",
-			rep.Verdict(), len(deep.releasePins), rep.Findings())
-	}
-
-	if got := reads(f.fileReads, "canon:"+machineryPin40+":.github/workflows/publish.yml"); got != 1 {
-		t.Errorf("the machinery workflow at its pin: read %d times, want once", got)
 	}
 }
 
