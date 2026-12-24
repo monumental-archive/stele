@@ -202,28 +202,37 @@ func detect(files map[string][]byte) (*Set, error) {
 	return set, nil
 }
 
-// Version is the agreement check: every site carries the same version,
-// or the refusal names each one. Mirrors that disagree are evidence
-// that an earlier release went wrong, and this package's discipline is
-// to surface that, never to pick a winner and heal.
+// Agree is the agreement check: the mirrors, if there are any, carry
+// one value, or the refusal names each one. Mirrors that disagree are
+// evidence that an earlier release went wrong, and this package's
+// discipline is to surface that, never to pick a winner and heal.
+func (s *Set) Agree() error {
+	for _, site := range s.Sites {
+		if site.Value != s.Sites[0].Value {
+			return fmt.Errorf(
+				"manifest: mirrors disagree — %s, but %s; "+
+					"a disagreeing mirror is evidence of a broken earlier release, not something to repair here",
+				named(s.Sites[:1]), named(outside(s.Sites, s.Sites[0].Value)),
+			)
+		}
+	}
+
+	return nil
+}
+
+// Version is the one version the mirrors agree on. A tree with no
+// mirrors has none, and is refused.
 func (s *Set) Version() (string, error) {
 	//mutants:equivalent conditional_binary <= 0 is == 0: a length is never negative
 	if len(s.Sites) == 0 {
 		return "", errors.New("manifest: no version mirrors in this tree")
 	}
 
-	version := s.Sites[0].Value
-
-	//mutants:equivalent conditional_binary != 0 is > 0: a length is never negative
-	if disagree := outside(s.Sites, version); len(disagree) > 0 {
-		return "", fmt.Errorf(
-			"manifest: mirrors disagree — %s, but %s; "+
-				"a disagreeing mirror is evidence of a broken earlier release, not something to repair here",
-			named(s.Sites[:1]), named(disagree),
-		)
+	if err := s.Agree(); err != nil {
+		return "", err
 	}
 
-	return version, nil
+	return s.Sites[0].Value, nil
 }
 
 // Forbidding is the one judgement of a pending rewrite: the sites that
@@ -244,7 +253,7 @@ func (s *Set) Forbidding(base, next *semver.Version) []Site {
 	}
 
 	unwritten := outside(s.Sites, next.String())
-	if slices.ContainsFunc(unwritten, func(site Site) bool { return site.Value != unwritten[0].Value }) {
+	if (&Set{Sites: unwritten}).Agree() != nil {
 		return unwritten
 	}
 
@@ -261,9 +270,7 @@ func (s *Set) Pending(base, next *semver.Version) error {
 	}
 
 	if base == nil {
-		_, err := (&Set{Sites: forbidding}).Version()
-
-		return err
+		return (&Set{Sites: forbidding}).Agree()
 	}
 
 	return fmt.Errorf(
@@ -294,7 +301,7 @@ func (s *Set) Standing(base, next *semver.Version) (Standing, error) {
 	}
 
 	if base == nil {
-		if _, err := s.Version(); err != nil {
+		if err := s.Agree(); err != nil {
 			return "", err
 		}
 

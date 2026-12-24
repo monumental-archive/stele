@@ -192,6 +192,44 @@ func TestVersionAgreement(t *testing.T) {
 	})
 }
 
+// TestAgree: whether the mirrors, if there are any, carry one value.
+func TestAgree(t *testing.T) {
+	t.Parallel()
+
+	const evidence = "; a disagreeing mirror is evidence of a broken earlier release, not something to repair here"
+
+	for _, tt := range []struct {
+		name    string
+		values  []string
+		refusal string
+	}{
+		{name: "no mirrors"},
+		{name: "a lone mirror", values: []string{"0.9.0"}},
+		{name: "one value", values: []string{"0.9.0", "0.9.0"}},
+		{
+			name: "every mirror off the first is named", values: []string{"0.9.0", "0.8.0", "0.9.0", "0.10.0"},
+			refusal: `manifest: mirrors disagree — f f0 = "0.9.0", but f f1 = "0.8.0", f f3 = "0.10.0"` + evidence,
+		},
+		{
+			name: "whichever sorts first", values: []string{"0.8.0", "0.9.0"},
+			refusal: `manifest: mirrors disagree — f f0 = "0.8.0", but f f1 = "0.9.0"` + evidence,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := ""
+			if err := versioned(tt.values).Agree(); err != nil {
+				got = err.Error()
+			}
+
+			if got != tt.refusal {
+				t.Errorf("Agree = %q, want %q", got, tt.refusal)
+			}
+		})
+	}
+}
+
 // TestPending: which mirrors a rewrite to 0.10.0 may start from, after
 // a release and before the first.
 func TestPending(t *testing.T) {

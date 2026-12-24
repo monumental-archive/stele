@@ -142,8 +142,8 @@ func judgedMirrors(root, manifestDir string, out *latch) (*manifest.Set, error) 
 		return set, nil
 	}
 
-	if _, serr := set.Standing(nil, nil); serr != nil {
-		return nil, serr
+	if aerr := set.Agree(); aerr != nil {
+		return nil, aerr
 	}
 
 	member, err := manifest.MemberVersion(root, manifestDir)

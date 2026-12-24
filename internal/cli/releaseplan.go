@@ -154,10 +154,10 @@ func planInputs(
 		for _, site := range set.Forbidding(in.Base, next) {
 			in.MirrorDrift = append(in.MirrorDrift, site.String())
 		}
-	} else if _, serr := set.Standing(nil, nil); serr != nil {
+	} else if aerr := set.Agree(); aerr != nil {
 		// Nothing is being cut, so no rewrite can be pending and mirrors
 		// that disagree are an earlier release's wreckage.
-		return nil, serr
+		return nil, aerr
 	}
 
 	all, err := d.history.AllTags(ctx)
