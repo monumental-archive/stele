@@ -30,7 +30,8 @@ document first.
 
 One JSON document, decoded strictly (`internal/jsonx`): a key is
 matched exactly, so an unknown one, or a known one in another letter
-case, is refused, and so is a key stated twice in one object.
+case, is refused, and so is a key stated twice in one object or text
+that is not valid Unicode.
 Must-be-present fields are pointers in the decode type and nil is
 refused — absent and zero never conflate.
 

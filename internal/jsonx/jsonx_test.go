@@ -1,6 +1,7 @@
 package jsonx_test
 
 import (
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -491,6 +492,23 @@ func foreignDecoders() map[string]func([]byte) (*attested, error) {
 	}
 }
 
+// allDecoders is every reader the package has, for the rules that hold
+// whatever the document is read into.
+func allDecoders() map[string]func([]byte) error {
+	decoders := map[string]func([]byte) error{
+		"Value":   func(b []byte) error { _, err := jsonx.Value(b); return err },
+		"Compact": func(b []byte) error { _, err := jsonx.Compact(b); return err },
+	}
+
+	for _, typed := range []map[string]func([]byte) (*attested, error){strictDecoders(), foreignDecoders()} {
+		for name, decode := range typed {
+			decoders[name] = func(b []byte) error { _, err := decode(b); return err }
+		}
+	}
+
+	return decoders
+}
+
 // TestDecodeRefusesAKeyInAnotherCase (stele#650): a key names a field
 // only as the field spells it. To a strict decoder any other spelling is
 // an unknown key; to a foreign one it is an unknown key too, so it is
@@ -535,22 +553,11 @@ func TestDecodeRefusesAKeyInAnotherCase(t *testing.T) {
 func TestDecodeRefusesARepeatedKey(t *testing.T) {
 	t.Parallel()
 
-	decoders := map[string]func([]byte) error{
-		"Value":   func(b []byte) error { _, err := jsonx.Value(b); return err },
-		"Compact": func(b []byte) error { _, err := jsonx.Compact(b); return err },
-	}
-
-	for _, typed := range []map[string]func([]byte) (*attested, error){strictDecoders(), foreignDecoders()} {
-		for name, decode := range typed {
-			decoders[name] = func(b []byte) error { _, err := decode(b); return err }
-		}
-	}
-
 	for _, in := range []string{
 		`{"schema": 1, "attesterId": "a", "attesterId": "a"}`,
 		`{"schema": 1, "attesterId": "a", "attesterId": "b"}`,
 	} {
-		for name, decode := range decoders {
+		for name, decode := range allDecoders() {
 			t.Run(name+"/"+in, func(t *testing.T) {
 				t.Parallel()
 
@@ -626,4 +633,110 @@ func TestDecodeTellsAbsentFromNull(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDecodeRefusesInvalidUnicode (stele#650): a byte or an escape that
+// is no character is refused by every decoder, never read as U+FFFD,
+// which would make two different names one.
+func TestDecodeRefusesInvalidUnicode(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct{ name, in, want string }{
+		{"an invalid byte", "{\"schema\": 1, \"attesterId\": \"\xff\"}", `invalid UTF-8 within "/attesterId"`},
+		{"an unpaired surrogate", `{"schema": 1, "attesterId": "\ud800"}`, "invalid surrogate pair"},
+	} {
+		for name, decode := range allDecoders() {
+			t.Run(tt.name+"/"+name, func(t *testing.T) {
+				t.Parallel()
+
+				err := decode([]byte(tt.in))
+				if err == nil || !strings.Contains(err.Error(), tt.want) {
+					t.Fatalf("%s(%q) = %v, want a refusal naming %q", name, tt.in, err, tt.want)
+				}
+			})
+		}
+	}
+}
+
+// enclosed is a document carried as text inside another, so its own
+// misfit arrives inside the outer one.
+type enclosed struct {
+	Name string `json:"name"`
+}
+
+func (e *enclosed) UnmarshalText(text []byte) error {
+	type plain enclosed
+
+	if err := jsonv2.Unmarshal(text, (*plain)(e)); err != nil {
+		return fmt.Errorf("enclosed: %w", err)
+	}
+
+	return nil
+}
+
+// TestDecodeRefusalSentence (stele#650): what a refusal says is this
+// package's, whole and the same in every process. The library's own
+// sentence is not: it opens with one of two verbs at random.
+func TestDecodeRefusalSentence(t *testing.T) {
+	t.Parallel()
+
+	type leaf struct {
+		Count *int `json:"count"`
+	}
+
+	type document struct {
+		Name  *string   `json:"name"`
+		Leaf  *leaf     `json:"leaf"`
+		Inner *enclosed `json:"inner"`
+	}
+
+	for _, tt := range []struct{ name, in, want string }{
+		{"an unknown key of the document", `{"surprise": 1}`, `unknown object member name "surprise"`},
+		{"an unknown key below it", `{"leaf": {"surprise": 1}}`, `unknown object member name "surprise" within "/leaf"`},
+		{"the document itself", `7`, "JSON number where Go jsonx_test.document is wanted"},
+		{"a string", `{"leaf": {"count": "x"}}`, `JSON string where Go int is wanted within "/leaf/count"`},
+		{"an object", `{"name": {}}`, `JSON object where Go string is wanted within "/name"`},
+		{"an array", `{"name": []}`, `JSON array where Go string is wanted within "/name"`},
+		{
+			"a value of the right kind that does not fit", `{"leaf": {"count": 1.5}}`,
+			`JSON number where Go int is wanted within "/leaf/count": invalid syntax`,
+		},
+		{
+			"a misfit inside a misfit", `{"inner": "{\"name\": 3}"}`,
+			`JSON string where Go jsonx_test.enclosed is wanted within "/inner": ` +
+				`JSON number where Go string is wanted within "/name"`,
+		},
+		{
+			"a repeated key, in the library's words", `{"name": "a", "name": "b"}`,
+			`jsontext: duplicate object member name "name"`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := jsonx.DecodeBytes[document]([]byte(tt.in))
+			if want := "jsonx: decode: " + tt.want; err == nil || err.Error() != want {
+				t.Fatalf("DecodeBytes(%s) = %v\nwant %s", tt.in, err, want)
+			}
+		})
+	}
+
+	t.Run("in a stream, by the value that does not fit", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := jsonx.DecodeForeignStream[document]([]byte(`{"name": "a"} {"name": 3}`))
+		if want := `jsonx: decode stream: value 2: JSON number where Go string is wanted within "/name"`; err == nil ||
+			err.Error() != want {
+			t.Fatalf("DecodeForeignStream = %v\nwant %s", err, want)
+		}
+	})
+
+	t.Run("in the schema gate", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := jsonx.DecodeVersioned[document]([]byte(`{"schema": "1"}`), 1)
+		if want := `jsonx: decode: JSON string where Go int is wanted within "/schema"`; err == nil || err.Error() != want {
+			t.Fatalf("DecodeVersioned = %v\nwant %s", err, want)
+		}
+	})
 }

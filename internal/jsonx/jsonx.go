@@ -17,7 +17,8 @@
 //   - A key matches its field's name exactly, and an object that states
 //     a key twice is refused, whichever function reads it: a document
 //     two parsers can read differently is one two parties can be shown
-//     differently (stele#650).
+//     differently (stele#650). Text that is not valid Unicode is
+//     refused for the same reason, never replaced.
 //   - Trailing data after the value is an error: one document means
 //     one document.
 package jsonx
@@ -55,7 +56,7 @@ func decodeOne[T any](b []byte, what string, opts ...jsonv2.Options) (*T, error)
 
 	value := new(T)
 	if err := jsonv2.UnmarshalDecode(dec, value, opts...); err != nil {
-		return nil, fmt.Errorf("jsonx: %s: %w", what, err)
+		return nil, fmt.Errorf("jsonx: %s: %w", what, refusal(err))
 	}
 
 	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
@@ -63,6 +64,56 @@ func decodeOne[T any](b []byte, what string, opts ...jsonv2.Options) (*T, error)
 	}
 
 	return value, nil
+}
+
+// refusal words why a document was not read. The library's own sentence
+// for a value that does not fit its type opens with a verb it picks at
+// random once per process, and a refusal lands in findings, whose text
+// is the same for the same input: so the sentence is written here, from
+// the error's fields. Any other error (syntax, a repeated key) carries
+// no such verb and is returned as it is.
+func refusal(err error) error {
+	misfit, ok := errors.AsType[*jsonv2.SemanticError](err)
+	if !ok {
+		return err
+	}
+
+	if errors.Is(misfit.Err, jsonv2.ErrUnknownName) {
+		return fmt.Errorf("%w %q%s", jsonv2.ErrUnknownName,
+			misfit.JSONPointer.LastToken(), within(misfit.JSONPointer.Parent()))
+	}
+
+	found := fmt.Sprintf("JSON %s where Go %s is wanted%s",
+		kindName(misfit.JSONKind), misfit.GoType, within(misfit.JSONPointer))
+	if misfit.Err == nil {
+		return errors.New(found)
+	}
+
+	return fmt.Errorf("%s: %w", found, refusal(misfit.Err))
+}
+
+// within places a refusal in the document, and says nothing where the
+// place is the whole document.
+func within(place jsontext.Pointer) string {
+	if place == "" {
+		return ""
+	}
+
+	return fmt.Sprintf(" within %q", string(place))
+}
+
+// kindName is a JSON kind in words: the library spells the two
+// containers as their opening bracket.
+func kindName(kind jsontext.Kind) string {
+	if kind == jsontext.KindBeginObject {
+		return "object"
+	}
+
+	if kind == jsontext.KindBeginArray {
+		return "array"
+	}
+
+	return kind.String()
 }
 
 // DecodeForeign decodes one JSON value from b tolerating unknown
@@ -104,7 +155,7 @@ func DecodeForeignStream[T any](b []byte) ([]T, error) {
 		}
 
 		if err != nil {
-			return nil, fmt.Errorf("jsonx: decode stream: value %d: %w", len(out)+1, err)
+			return nil, fmt.Errorf("jsonx: decode stream: value %d: %w", len(out)+1, refusal(err))
 		}
 
 		out = append(out, value)
@@ -137,7 +188,7 @@ func DecodeVersioned[T any](b []byte, want int) (*T, error) {
 
 	dec := jsontext.NewDecoder(bytes.NewReader(b))
 	if err := jsonv2.UnmarshalDecode(dec, &peek); err != nil {
-		return nil, fmt.Errorf("jsonx: decode: %w", err)
+		return nil, fmt.Errorf("jsonx: decode: %w", refusal(err))
 	}
 
 	switch {

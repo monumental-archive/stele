@@ -334,8 +334,7 @@ func TestDerivePopulationWritesWhereAsked(t *testing.T) {
 
 // popTagsSection declares the tag obligation: release tags are the
 // ones tags.tagPattern selects.
-const popTagsSection = `"issuer": "https://token.example.com",
-  "tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
+const popTagsSection = `"tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
     "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
     "epochs": {"canon": "v0.1.0"}},`
 

@@ -42,7 +42,7 @@ func TestRead(t *testing.T) {
 		},
 		{
 			name: "a key the format does not have", note: strings.Replace(link, `{`, `{"surprise": true, `, 1),
-			want: `chain: jsonx: decode: json: unknown field "surprise"`,
+			want: `chain: jsonx: decode: unknown object member name "surprise"`,
 		},
 		{name: "a valid note", note: link, link: true},
 		{name: "a valid note as git stores it", note: link + "\n", link: true},
@@ -102,7 +102,7 @@ func TestGenesis(t *testing.T) {
 		},
 		{
 			name: "the predicate is not one", note: provenance(`{"predicate": {"surprise": true}}`),
-			want: `chain: provenance predicate: jsonx: decode: json: unknown field "surprise"`,
+			want: `chain: provenance predicate: jsonx: decode: unknown object member name "surprise"`,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
