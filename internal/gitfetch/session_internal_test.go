@@ -40,7 +40,7 @@ func counting(t *testing.T, w *world, want Want) *countedSession {
 		Want: want,
 		Log:  func(format string, args ...any) { s.logged = append(s.logged, fmt.Sprintf(format, args...)) },
 	}
-	t.Cleanup(func() { _ = s.Close() }) //nolint:errcheck // the test's own scratch
+	closeAtEnd(t, s)
 
 	return s
 }
@@ -168,7 +168,7 @@ func TestSessionRemembersEveryRepository(t *testing.T) {
 		},
 		Want: everything,
 	}
-	t.Cleanup(func() { _ = s.Close() }) //nolint:errcheck // the test's own scratch
+	closeAtEnd(t, s)
 
 	for range 2 {
 		for repo, remote := range remotes {
