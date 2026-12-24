@@ -1,6 +1,6 @@
 // Package standin is test support: a stand-in for an external tool
-// (cargo, npm, osv-scanner, cosign) that no test has to write as an
-// executable.
+// (git, cargo, npm, osv-scanner, cosign) that no test has to write, or
+// the repository to track, as an executable.
 //
 // A test that writes a shell script and then execs it races on Linux
 // (stele#320): os.WriteFile holds a write descriptor on the script, a
@@ -9,7 +9,9 @@
 // The race is removed rather than retried around: the stand-in is the
 // test binary itself, reached through a SYMLINK named for the tool.
 // Creating a symlink opens no write descriptor, so there is nothing
-// for a concurrent fork to inherit.
+// for a concurrent fork to inherit. Nor does a test depend on a tracked
+// script's executable bit, which a tool that copies the tree may drop
+// (stele#641).
 //
 // Each package that plants a stand-in calls Main from its TestMain.
 // When the test binary was started as a stand-in, Main acts and the
@@ -18,6 +20,13 @@
 // is read from plain data files beside the symlink — never from the
 // environment, because parallel tests cannot set it — and the stand-in
 // finds them from the name it was started under, os.Args[0].
+//
+// A Spec says what a stand-in does with a call. It holds one answer
+// (output, error output, exit status) per named argument and one for
+// anything else: a call gets the answer of the first of its arguments
+// that names one, and the answer for anything else when none does. Or
+// it passes every call on to a real executable. Either way each call is
+// recorded, and Calls reads the record back.
 package standin
 
 import (
@@ -30,8 +39,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/rootdir"
 )
 
@@ -49,10 +60,13 @@ const (
 	fileMarker     = "marker"
 	fileWriteAfter = "write-after"
 	fileWrite      = "write"
+	fileAnswers    = "answers"
+	filePassOn     = "pass-on"
 
-	// FileArgv is where a stand-in records the arguments it was called
-	// with, one per line, in its own directory.
-	FileArgv = "argv"
+	// fileCalls is where a stand-in records its calls: the arguments of
+	// each as one JSON array, a line per call. Planting creates it empty,
+	// so a stand-in never run is told from a directory that holds none.
+	fileCalls = "calls"
 )
 
 // Exit codes a stand-in uses for its OWN faults, distinct from any
@@ -66,15 +80,34 @@ const (
 // data, never anything executed.
 const ownerRW = 0o600
 
-// Spec is what one stand-in does when run, in this order: record its
-// argv, drop Marker into the directory it was run in, replay Stdout
-// and Stderr, write Write to the path that follows the WriteAfter flag
-// in its argv, and exit with Exit. The zero Spec records its argv and
-// exits 0.
-type Spec struct {
+// Answer is what a stand-in says to one call.
+type Answer struct {
 	Stdout string
 	Stderr string
 	Exit   int
+}
+
+// Spec is what one stand-in does when run, in this order: record its
+// arguments, drop Marker into the directory it was run in, replay its
+// answer's output and error output, write Write to the path that
+// follows the WriteAfter flag in its arguments, and exit with the
+// answer's status. The zero Spec records its arguments and exits 0.
+type Spec struct {
+	// Stdout, Stderr and Exit are the answer for anything else: a call
+	// none of whose arguments names one of Answers.
+	Stdout string
+	Stderr string
+	Exit   int
+
+	// Answers holds one answer per named argument. A call gets the
+	// answer of the first of its arguments that names one.
+	Answers map[string]Answer
+
+	// PassOn, when set, is the path of a real executable that takes the
+	// place of every answer: once the call is recorded and the marker
+	// dropped, the stand-in becomes that executable, run with the same
+	// arguments, streams and environment.
+	PassOn string
 
 	// Marker, when set, is a file name the stand-in creates in its
 	// working directory — the proof of WHERE the tool ran.
@@ -114,6 +147,11 @@ func Plant(tb testing.TB, name string, s *Spec) string {
 		tb.Fatalf("standin: locating the test binary: %v", err)
 	}
 
+	answers, err := jsonx.Marshal(s.Answers)
+	if err != nil {
+		tb.Fatalf("standin: %v", err)
+	}
+
 	dir := tb.TempDir()
 
 	for file, content := range map[string]string{
@@ -123,6 +161,9 @@ func Plant(tb testing.TB, name string, s *Spec) string {
 		fileMarker:     s.Marker,
 		fileWriteAfter: s.WriteAfter,
 		fileWrite:      s.Write,
+		fileAnswers:    string(answers),
+		filePassOn:     s.PassOn,
+		fileCalls:      "",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, file), []byte(content), ownerRW); err != nil {
 			tb.Fatalf("standin: %v", err)
@@ -136,16 +177,35 @@ func Plant(tb testing.TB, name string, s *Spec) string {
 	return dir
 }
 
-// Argv reads back the arguments the stand-in in dir was called with.
+// Calls reads back the arguments of every call the stand-in in dir was
+// given, in the order they came; none when it was never run.
+func Calls(tb testing.TB, dir string) [][]string {
+	tb.Helper()
+
+	raw, err := rootdir.ReadFile(dir, fileCalls)
+	if err != nil {
+		tb.Fatalf("no stand-in was planted in %s: %v", dir, err)
+	}
+
+	calls, err := jsonx.DecodeForeignStream[[]string](raw)
+	if err != nil {
+		tb.Fatalf("the calls recorded in %s: %v", dir, err)
+	}
+
+	return calls
+}
+
+// Argv reads back the arguments of the one call the stand-in in dir was
+// given.
 func Argv(tb testing.TB, dir string) []string {
 	tb.Helper()
 
-	raw, err := rootdir.ReadFile(dir, FileArgv)
-	if err != nil {
-		tb.Fatalf("the stand-in in %s was never run: %v", dir, err)
+	calls := Calls(tb, dir)
+	if len(calls) != 1 {
+		tb.Fatalf("the stand-in in %s was run %d times, not once", dir, len(calls))
 	}
 
-	return strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	return calls[0]
 }
 
 // Act is the stand-in: argv0 is the name it was started under, from
@@ -207,7 +267,9 @@ func act(dir string, args []string, stdout, stderr io.Writer) (int, error) {
 func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (int, error) {
 	files := map[string]string{}
 
-	for _, name := range []string{fileStdout, fileStderr, fileExit, fileMarker, fileWriteAfter, fileWrite} {
+	for _, name := range []string{
+		fileStdout, fileStderr, fileExit, fileMarker, fileWriteAfter, fileWrite, fileAnswers, filePassOn,
+	} {
 		raw, err := root.ReadFile(name)
 		if err != nil {
 			return 0, fmt.Errorf("reading the spec: %w", err)
@@ -221,12 +283,12 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (int, error) 
 		return 0, fmt.Errorf("the exit file: %w", err)
 	}
 
-	var record strings.Builder
-	for _, a := range args {
-		record.WriteString(a + "\n")
+	answers, err := jsonx.DecodeBytes[map[string]Answer]([]byte(files[fileAnswers]))
+	if err != nil {
+		return 0, fmt.Errorf("the answers file: %w", err)
 	}
 
-	if err := root.WriteFile(FileArgv, []byte(record.String()), ownerRW); err != nil {
+	if err := record(root, args); err != nil {
 		return 0, fmt.Errorf("recording argv: %w", err)
 	}
 
@@ -236,11 +298,17 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (int, error) 
 		}
 	}
 
-	if _, err := io.WriteString(stdout, files[fileStdout]); err != nil {
+	if tool := files[filePassOn]; tool != "" {
+		return 0, passOn(tool, args)
+	}
+
+	answer := choose(*answers, args, Answer{Stdout: files[fileStdout], Stderr: files[fileStderr], Exit: exit})
+
+	if _, err := io.WriteString(stdout, answer.Stdout); err != nil {
 		return 0, fmt.Errorf("replaying stdout: %w", err)
 	}
 
-	if _, err := io.WriteString(stderr, files[fileStderr]); err != nil {
+	if _, err := io.WriteString(stderr, answer.Stderr); err != nil {
 		return 0, fmt.Errorf("replaying stderr: %w", err)
 	}
 
@@ -250,7 +318,47 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (int, error) 
 		}
 	}
 
-	return exit, nil
+	return answer.Exit, nil
+}
+
+// record appends one call to the stand-in's record in a single write,
+// so calls made at the same time each keep a line of their own.
+func record(root *os.Root, args []string) error {
+	line, err := jsonx.Marshal(args)
+	if err != nil {
+		return err
+	}
+
+	f, err := root.OpenFile(fileCalls, os.O_APPEND|os.O_WRONLY, ownerRW)
+	if err != nil {
+		return fmt.Errorf("opening the record: %w", err)
+	}
+
+	_, err = f.Write(append(line, '\n'))
+
+	return errors.Join(err, f.Close())
+}
+
+// choose is the answer of the first of args that names one, and other
+// when none does.
+func choose(answers map[string]Answer, args []string, other Answer) Answer {
+	for _, arg := range args {
+		if answer, named := answers[arg]; named {
+			return answer
+		}
+	}
+
+	return other
+}
+
+// passOn replaces this process with tool, so that the tool's streams,
+// its exit status and the signals it is sent are its own. It returns
+// only when the tool could not be started.
+func passOn(tool string, args []string) error {
+	//nolint:gosec // G204: the executable the test named, with the arguments its caller gave
+	err := syscall.Exec(tool, append([]string{tool}, args...), os.Environ())
+
+	return fmt.Errorf("passing the call on to %s: %w", tool, err)
 }
 
 // writeAfter writes content to the path that follows flag in args.

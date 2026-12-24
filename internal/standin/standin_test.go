@@ -3,10 +3,13 @@ package standin_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -80,6 +83,178 @@ func TestBareNameResolvesThroughPATH(t *testing.T) {
 	}
 }
 
+// TestTheAnswerIsTheFirstNamedArguments: a call gets the answer of the
+// first of its arguments that names one, and the answer for anything
+// else when none does.
+func TestTheAnswerIsTheFirstNamedArguments(t *testing.T) {
+	t.Parallel()
+
+	version := standin.Answer{Stdout: "tool 1.0\n"}
+	push := standin.Answer{Stderr: "refused\n", Exit: 4}
+	other := standin.Answer{Stdout: "o", Stderr: "e", Exit: 9}
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		want standin.Answer
+	}{
+		{name: "a named argument first", args: []string{"version", "--short"}, want: version},
+		{name: "a named argument after others", args: []string{"-C", "dir", "push"}, want: push},
+		{name: "no named argument", args: []string{"-C", "dir", "pull"}, want: other},
+		{name: "no argument at all", want: other},
+		{name: "two named arguments, the first wins", args: []string{"push", "version"}, want: push},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := standin.Plant(t, "tool", &standin.Spec{
+				Stdout: other.Stdout, Stderr: other.Stderr, Exit: other.Exit,
+				Answers: map[string]standin.Answer{"version": version, "push": push},
+			})
+
+			var stdout, stderr bytes.Buffer
+
+			code := standin.Act(filepath.Join(dir, "tool"), tt.args, &stdout, &stderr)
+			if got := (standin.Answer{Stdout: stdout.String(), Stderr: stderr.String(), Exit: code}); got != tt.want {
+				t.Fatalf("the answer to %q = %+v, want %+v", tt.args, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestACallIsPassedOn: the real tool runs with the call's own arguments
+// and input, its output and exit status are the caller's, and the call
+// is recorded.
+func TestACallIsPassedOn(t *testing.T) {
+	t.Parallel()
+
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := standin.Plant(t, "tool", &standin.Spec{Stdout: "never said", PassOn: sh})
+	args := []string{"-c", `cat; echo "$1" >&2; exit 5`, "sh", "a b"}
+
+	var stdout, stderr bytes.Buffer
+
+	cmd := exec.CommandContext(t.Context(), filepath.Join(dir, "tool"), args...)
+	cmd.Stdin = strings.NewReader("the input")
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); cmd.ProcessState.ExitCode() != 5 {
+		t.Fatalf("Run = %v (stderr %q), want the real tool's exit 5", err, stderr.String())
+	}
+
+	if stdout.String() != "the input" || stderr.String() != "a b\n" {
+		t.Errorf("streams = %q / %q", stdout.String(), stderr.String())
+	}
+
+	if got := standin.Argv(t, dir); !slices.Equal(got, args) {
+		t.Errorf("argv = %q, want %q", got, args)
+	}
+}
+
+// TestEveryCallIsRecorded: a record per call, in order, each argument
+// whole whatever it holds, and none before the first.
+func TestEveryCallIsRecorded(t *testing.T) {
+	t.Parallel()
+
+	dir := standin.Plant(t, "tool", &standin.Spec{})
+	if got := standin.Calls(t, dir); len(got) != 0 {
+		t.Fatalf("calls before the first = %q", got)
+	}
+
+	want := [][]string{{"init", "two\nlines", ""}, {"fetch"}}
+	for _, args := range want {
+		if code := standin.Act(filepath.Join(dir, "tool"), args, io.Discard, io.Discard); code != 0 {
+			t.Fatalf("Act = %d", code)
+		}
+	}
+
+	if got := standin.Calls(t, dir); !slices.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+}
+
+// refusal is a testing.TB that keeps what a reader refused with.
+type refusal struct {
+	testing.TB
+
+	said string
+}
+
+func (*refusal) Helper() {}
+
+func (r *refusal) Fatalf(format string, args ...any) {
+	r.said = fmt.Sprintf(format, args...)
+
+	runtime.Goexit()
+}
+
+// TestReadersRefuse: a record that cannot answer the question fails the
+// test that asked, and never reads as a stand-in nobody ran.
+func TestReadersRefuse(t *testing.T) {
+	t.Parallel()
+
+	calls := func(tb testing.TB, dir string) { tb.Helper(); standin.Calls(tb, dir) }
+	argv := func(tb testing.TB, dir string) { tb.Helper(); standin.Argv(tb, dir) }
+
+	for _, tt := range []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		read  func(tb testing.TB, dir string)
+		says  string
+	}{
+		{
+			name:  "a directory nothing was planted in",
+			setup: func(t *testing.T, dir string) { t.Helper(); remove(t, filepath.Join(dir, "calls")) },
+			read:  calls, says: "no stand-in was planted",
+		},
+		{
+			name:  "a record that is not calls",
+			setup: func(t *testing.T, dir string) { t.Helper(); write(t, filepath.Join(dir, "calls"), "fetch\n") },
+			read:  calls, says: "the calls recorded in",
+		},
+		{
+			name:  "the one call of a stand-in never run",
+			setup: func(*testing.T, string) {},
+			read:  argv, says: "was run 0 times, not once",
+		},
+		{
+			name: "the one call of a stand-in run twice",
+			setup: func(t *testing.T, dir string) {
+				t.Helper()
+				write(t, filepath.Join(dir, "calls"), "[\"a\"]\n[\"b\"]\n")
+			},
+			read: argv, says: "was run 2 times, not once",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := standin.Plant(t, "tool", &standin.Spec{})
+			tt.setup(t, dir)
+
+			r := &refusal{TB: t}
+			done := make(chan struct{})
+
+			go func() {
+				defer close(done)
+
+				tt.read(r, dir)
+			}()
+
+			<-done
+
+			if !strings.Contains(r.said, tt.says) {
+				t.Fatalf("refusal = %q, want it to say %q", r.said, tt.says)
+			}
+		})
+	}
+}
+
 // failWriter refuses every write.
 type failWriter struct{}
 
@@ -126,10 +301,31 @@ func TestStandInGuards(t *testing.T) {
 			want: 126, says: "the exit file",
 		},
 		{
+			name: "an answers file that is not answers is a broken spec",
+			setup: func(t *testing.T, dir string) (string, []string) {
+				t.Helper()
+				write(t, filepath.Join(dir, "answers"), "version")
+
+				return filepath.Join(dir, "tool"), nil
+			},
+			want: 126, says: "the answers file",
+		},
+		{
+			name: "a call passed on to a tool that is not there",
+			setup: func(t *testing.T, dir string) (string, []string) {
+				t.Helper()
+				write(t, filepath.Join(dir, "pass-on"), filepath.Join(dir, "absent"))
+
+				return filepath.Join(dir, "tool"), nil
+			},
+			want: 126, says: "passing the call on to",
+		},
+		{
 			name: "an argv record that cannot be written",
 			setup: func(t *testing.T, dir string) (string, []string) {
 				t.Helper()
-				mkdir(t, filepath.Join(dir, "argv"))
+				remove(t, filepath.Join(dir, "calls"))
+				mkdir(t, filepath.Join(dir, "calls"))
 
 				return filepath.Join(dir, "tool"), nil
 			},
