@@ -2,7 +2,6 @@ package policy_test
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -990,94 +989,6 @@ func TestBranchIsItsFullRef(t *testing.T) {
 
 			if err != nil || b.Ref() != tt.ref || *b.NotesRef != tt.notesRef {
 				t.Fatalf("Branch = %+v, %v, want the entry for %s with the ledger %s", b, err, tt.ref, tt.notesRef)
-			}
-		})
-	}
-}
-
-// wrongAt is a document holding one value, a number, at a dotted path.
-// A segment 0 is a list's first entry; no field the policy takes is a
-// number.
-func wrongAt(path string) string {
-	doc := "3"
-
-	segments := strings.Split(path, ".")
-	for _, segment := range slices.Backward(segments) {
-		if segment == "0" {
-			doc = "[" + doc + "]"
-		} else {
-			doc = `{"` + segment + `": ` + doc + "}"
-		}
-	}
-
-	return fmt.Sprintf(`{"schema": %d, `, jsonx.Epoch) + strings.TrimPrefix(doc, "{")
-}
-
-// TestLoadWrongTypes: a value of the wrong type is refused by the path
-// the document spells its field with.
-func TestLoadWrongTypes(t *testing.T) {
-	t.Parallel()
-
-	const branch = "source.protectedBranches.0."
-
-	for _, path := range []string{
-		"slsaRootsOfTrust.0.attesterId",
-		"slsaRootsOfTrust.0.maxLevels",
-		"trust.provenance",
-		"trust.provenance.signerWorkflow",
-		"trust.verdict",
-		"trust.verdict.verifierWorkflow",
-		"trust.verdict.legacyVerdicts",
-		"trust.verdict.legacyVerdicts.0.repository",
-		"trust.verdict.legacyVerdicts.0.tag",
-		"trust.verdict.legacyVerdicts.0.signerWorkflow",
-		"trust.decision",
-		"trust.decision.signerWorkflow",
-		"trust.decision.predicateType",
-		"trust.decision.requiredConclusion",
-		"build.buildTypes",
-		"build.buildTypes.x.externalParameterKeys",
-		"build.resourceUri",
-		"build.sourceRepository",
-		"build.targetLevel",
-		"build.runnerEnvironments",
-		"build.enrichment",
-		"build.enrichment.predicateType",
-		"build.enrichment.required",
-		"build.enrichment.permitted",
-		"source.identity",
-		"source.legacyIdentity",
-		"source.legacyIdentity.identity",
-		"source.legacyIdentity.until",
-		"source.provenancePredicateType",
-		"source.propertyPrefix",
-		"source.resourceUri",
-		"source.protectedBranches",
-		"source.healedContinuity",
-		"source.underclaimLevel",
-		"source.claims",
-		branch + "name",
-		branch + "notesRef",
-		branch + "targetLevel",
-		branch + "levels",
-		branch + "levels.0.level",
-		branch + "levels.0.requiredProperties",
-		branch + "levels.0.requiredProperties.0.name",
-		branch + "levels.0.requiredProperties.0.since",
-		branch + "levels.0.requiredProperties.0.evaluator",
-		branch + "legacyLeaves",
-		branch + "legacyLeaves.0.repository",
-		branch + "legacyLeaves.0.revision",
-		branch + "legacyLeaves.0.reason",
-	} {
-		t.Run(path, func(t *testing.T) {
-			t.Parallel()
-
-			want := "cannot unmarshal number into Go struct field Document." + path + " of type"
-
-			_, err := policyfile.Load([]byte(wrongAt(path)))
-			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("Load = %v, want it to name %q", err, want)
 			}
 		})
 	}

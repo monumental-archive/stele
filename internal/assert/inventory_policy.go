@@ -152,13 +152,11 @@ func (p *InventoryPolicy) validate(class string, c *ClassPolicy) error {
 func (p *InventoryPolicy) validateKind(where string, c *ClassPolicy) error {
 	planned := c.plannedPrefixes()
 
-	//mutants:equivalent conditional_binary a length is never negative, so != 0 reads as > 0 does
-	if !p.Kind.Planned() && len(planned) > 0 {
+	switch {
+	case !p.Kind.Planned() && len(planned) > 0:
 		return fmt.Errorf("%s.kind %q owes no plan, but the class declares planned prefixes (%s)",
 			where, *p.Kind, strings.Join(planned, ", "))
-	}
-
-	if p.Kind.Produces() && len(planned) != 1 {
+	case p.Kind.Produces() && len(planned) != 1:
 		return fmt.Errorf("%s.kind %q writes the plan under the class's one planned prefix, and the class"+
 			" declares %d", where, *p.Kind, len(planned))
 	}

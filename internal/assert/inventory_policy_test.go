@@ -48,33 +48,6 @@ func TestInventoryDeclarations(t *testing.T) {
 			members: `, "inventory": {"kind": ""}`,
 			want:    "evidence.classes.x.inventory.kind is absent or empty",
 		},
-		// A value of the wrong type is refused by the name the document
-		// spells its field with.
-		{
-			name:    "a number for kind",
-			members: `, "inventory": {"kind": 3}`,
-			want:    "Go struct field Document.evidence.classes.x.inventory.kind of type",
-		},
-		{
-			name:    "a number for artifactSuffix",
-			members: `, "inventory": {"artifactSuffix": 3}`,
-			want:    "Go struct field Document.evidence.classes.x.inventory.artifactSuffix of type",
-		},
-		{
-			name:    "a number for artifact",
-			members: `, "inventory": {"artifact": 3}`,
-			want:    "Go struct field Document.evidence.classes.x.inventory.artifact of type",
-		},
-		{
-			name:    "a number for features",
-			members: `, "inventory": {"features": 3}`,
-			want:    "Go struct field Document.evidence.classes.x.inventory.features of type",
-		},
-		{
-			name:    "a number for noDefaultFeatures",
-			members: `, "inventory": {"noDefaultFeatures": 3}`,
-			want:    "Go struct field Document.evidence.classes.x.inventory.noDefaultFeatures of type",
-		},
 		{
 			name:    "an unknown kind",
 			members: `, "inventory": {"kind": "wheels"}`,

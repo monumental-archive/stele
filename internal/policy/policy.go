@@ -518,12 +518,10 @@ func (p *Policy) validateBuild() error {
 // empty are different mistakes and are refused apart; an empty entry
 // would admit a certificate that states no runner environment at all.
 func runnerEnvironments(envs []string) error {
-	if envs == nil {
+	switch {
+	case envs == nil:
 		return errors.New("build.runnerEnvironments is absent — the runner stance is declared, never defaulted")
-	}
-
-	//mutants:equivalent conditional_binary a length is never negative, so <= 0 reads as == 0 does
-	if len(envs) == 0 {
+	case len(envs) == 0:
 		return errors.New("build.runnerEnvironments is empty — a policy admitting no runner environment" +
 			" admits no release")
 	}
@@ -562,12 +560,10 @@ func (p *Policy) validateEnrichment() error {
 
 	for _, list := range [][]string{e.Required, e.Permitted} {
 		for _, name := range list {
-			//mutants:equivalent conditional_binary no string sorts before the empty one, so <= "" reads as == "" does
-			if name == "" {
+			switch {
+			case name == "":
 				return errors.New("build.enrichment names an empty dependency name")
-			}
-
-			if seen[name] {
+			case seen[name]:
 				return fmt.Errorf(
 					"build.enrichment names %q twice — required and permitted are one closed set, and a name is in it once",
 					name,
