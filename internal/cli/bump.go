@@ -32,9 +32,12 @@ type bumpArgs struct {
 // refusal is the flags' own contradictions, nil when they stand.
 func (b *bumpArgs) refusal() error {
 	switch {
+	//mutants:equivalent conditional_binary 8 != > no string sorts before the empty one
+	//mutants:equivalent conditional_binary 26 != > no string sorts before the empty one
 	case (b.expect != "" || b.manifestDir != "") && !b.check:
 		return errors.New("--expect and --manifest-dir judge, so they need --check; a rewrite takes its version" +
 			" from history")
+	//mutants:equivalent conditional_binary 7 != > no string sorts before the empty one
 	case b.expect != "":
 		// Strict: a mirror carries 1.2.3, never v1.2.3, so a stated
 		// version spelled with the tag's prefix could never agree.
@@ -54,6 +57,7 @@ func runDeriveBump(ctx context.Context, e *env, da *deriveArgs, out *latch) erro
 
 	// A stated version needs no history: it is the whole question, so
 	// the tree is read and git is not.
+	//mutants:equivalent conditional_binary 19 != > no string sorts before the empty one
 	if bump.check && bump.expect != "" {
 		set, err := judgedMirrors(da.gitDir, bump.manifestDir, out)
 		if err != nil {
@@ -94,6 +98,7 @@ func runDeriveBump(ctx context.Context, e *env, da *deriveArgs, out *latch) erro
 
 	files := []string{}
 
+	//mutants:equivalent conditional_binary 5 > != a length is never negative
 	if len(set.Sites) > 0 {
 		// Each mirror must carry the last release, or the release being
 		// cut, which is that release's own write (a re-run, or a run that
@@ -105,6 +110,7 @@ func runDeriveBump(ctx context.Context, e *env, da *deriveArgs, out *latch) erro
 		}
 
 		date := bump.date
+		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if date == "" {
 			if date, err = d.date(ctx); err != nil {
 				return err
@@ -138,6 +144,7 @@ func judgedMirrors(root, manifestDir string, out *latch) (*manifest.Set, error) 
 
 	out.logf("kind=%s", set.Kind)
 
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if manifestDir == "" {
 		return set, nil
 	}
@@ -160,6 +167,7 @@ func judgedMirrors(root, manifestDir string, out *latch) (*manifest.Set, error) 
 // expectation with nothing in the tree to hold it against is refused:
 // passing it would be the silent green this check exists to end.
 func runBumpExpect(expect string, set *manifest.Set, out *latch) error {
+	//mutants:equivalent conditional_binary 5 == <= a length is never negative
 	if len(set.Sites) == 0 {
 		return fmt.Errorf("derive bump: --expect %s, but nothing in this tree states a version to hold it against",
 			expect)
