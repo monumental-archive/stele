@@ -30,6 +30,7 @@ var (
 	signerB    = strings.Repeat("b", 40)
 	tagC       = strings.Repeat("c", 40)
 	appSHA     = strings.Repeat("5", 64)
+	sbomSHA    = strings.Repeat("6", 64)
 )
 
 // derivedVSA is the verdict the deep world's release carries.
@@ -86,7 +87,12 @@ func (w *derivedWorld) env(t *testing.T, bv verify.BundleVerifier) *env {
 func stageDerived(t *testing.T, tags assert.TagResolver, closeErr error) *derivedWorld {
 	t.Helper()
 
-	w := stageDeep(t, nil)
+	return derivedOver(t, stageDeep(t, nil), tags, closeErr)
+}
+
+// derivedOver is the derived world over a deep world already staged.
+func derivedOver(t *testing.T, w deepFiles, tags assert.TagResolver, closeErr error) *derivedWorld {
+	t.Helper()
 
 	return &derivedWorld{
 		policy: argValue(t, w.args, "--policy"), root: argValue(t, w.args, "--trusted-root"), snap: w.snap,
@@ -408,6 +414,31 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 			want: []string{"the signing pins of acme/widget@v1.0.0", "no such tag v1.0.0"},
 		},
 		{
+			name: "a release of the machinery's own repository, its self stub undeclared",
+			tags: fixedTags{sha: tagC},
+			shape: func(t *testing.T, w *derivedWorld) []string {
+				t.Helper()
+
+				return []string{
+					"verify", "vsa", "--policy", w.policy, "--trusted-root", w.root, "--repo", "acme/canon",
+					"--tag", "v1.0.0",
+				}
+			},
+			want: []string{
+				"the signing pins of acme/canon@v1.0.0: acme/canon carries its own machinery, and evidence.publish" +
+					" declares no selfStubPath",
+			},
+		},
+		{
+			name: "no resolver to read a tag through",
+			shape: func(t *testing.T, w *derivedWorld) []string {
+				t.Helper()
+
+				return w.vsa()
+			},
+			want: []string{"the signing pins of acme/widget@v1.0.0: pin resolution needs a tag resolver"},
+		},
+		{
 			name: "what the release shipped cannot be read",
 			tags: noPins{},
 			shape: func(t *testing.T, w *derivedWorld) []string {
@@ -516,11 +547,204 @@ func TestVerifyDerivationKeepsExplicitPlan(t *testing.T) {
 func TestCheckedTagsRefusesAnUnusableGit(t *testing.T) {
 	ct := &checkedTags{s: &gitfetch.Session{Fetcher: &gitfetch.Fetcher{Git: filepath.Join(t.TempDir(), "no-git")}}}
 
-	if _, err := ct.TagCommit(t.Context(), "acme", "widget", "v1.0.0"); err == nil {
-		t.Fatal("TagCommit read through a git that does not exist")
+	sha, err := ct.TagCommit(t.Context(), "acme", "widget", "v1.0.0")
+	if sha != "" || !errors.Is(err, gitfetch.ErrGit) {
+		t.Fatalf("TagCommit = %q, %v, want the unusable git refused", sha, err)
+	}
+}
+
+// stageShipped is a release a consumer verifies with no input but its name: an
+// SBOM its class planned, and an owed bundle it does not carry.
+func stageShipped(t *testing.T) *derivedWorld {
+	t.Helper()
+
+	const release = "snap/acme/widget/releases/v1.0.0/"
+
+	deep := stageDeep(t, func(files map[string]string) {
+		files[release+"assets.json"] = `["evidence-manifest.json", "app.spdx.json", "checksums.txt"]`
+		files["policy.json"] = strings.Replace(files["policy.json"], `"bundles": ["attestations-image.intoto.jsonl"]`,
+			`"bundles": ["attestations-image.intoto.jsonl"], "assetPrefixes": [{"prefix": "app.spdx", "planned": true}]`, 1)
+	})
+	stageFile(t, snapPath(deep.snap, "releases", "v1.0.0", "assets", "checksums.txt"),
+		appSHA+"  app.tar.gz\n"+sbomSHA+"  app.spdx.json\n")
+
+	return derivedOver(t, deep, noPins{}, nil)
+}
+
+// TestVerifyDerivesWhatIsAbsent: each input left out is read from the
+// release and stated, each one given is neither, and a mode is asked
+// only for what it reads.
+func TestVerifyDerivesWhatIsAbsent(t *testing.T) {
+	const (
+		signer    = "verify: derived --signer-digest "
+		machinery = "verify: derived --machinery-digest "
+		subject   = "verify: derived subject "
+		asset     = "verify: derived SBOM asset "
+		inventory = "verify: derived planned inventory "
+		absent    = "verify: acme/widget@v1.0.0: the owed class bundle attestations-image.intoto.jsonl is absent" +
+			" — the claim is cross-checked against the bundles present\n"
+	)
+
+	var (
+		app   = verify.Subject{Name: "app.tar.gz", SHA256: appSHA}
+		sbom  = verify.Subject{Name: "app.spdx.json", SHA256: sbomSHA}
+		given = verify.Subject{Name: "given", SHA256: strings.Repeat("7", 64)}
+
+		signerLine    = signer + signerB + "\n"
+		machineryLine = machinery + machineryA + "\n"
+		subjectLine   = subject + appSHA + "  app.tar.gz\n"
+		sbomLine      = asset + sbomSHA + "  app.spdx.json\n"
+		planLine      = inventory + sbomSHA + "  app.spdx.json\n"
+	)
+
+	for _, tc := range []struct {
+		name string
+		mode string
+		// given are the flags the command line carries; a digest is tagC,
+		// a manifest names the one subject.
+		given    []string
+		said     string
+		pins     verify.Pins
+		subjects []verify.Subject
+		sboms    []verify.Subject
+		plan     []verify.Subject
+	}{
+		{
+			name: "release, nothing given", mode: modeRelease,
+			said:     signerLine + machineryLine + absent + subjectLine + sbomLine + planLine,
+			pins:     verify.Pins{Signer: signerB, Machinery: machineryA},
+			subjects: []verify.Subject{app}, sboms: []verify.Subject{sbom}, plan: []verify.Subject{sbom},
+		},
+		{
+			name: "vsa, nothing given", mode: modeVSA,
+			said:     signerLine + machineryLine + absent + subjectLine,
+			pins:     verify.Pins{Signer: signerB, Machinery: machineryA},
+			subjects: []verify.Subject{app},
+		},
+		{
+			name: "the signer digest given", mode: modeVSA, given: []string{"--signer-digest"},
+			said:     machineryLine + absent + subjectLine,
+			pins:     verify.Pins{Signer: tagC, Machinery: machineryA},
+			subjects: []verify.Subject{app},
+		},
+		{
+			name: "the machinery digest given", mode: modeVSA, given: []string{"--machinery-digest"},
+			said:     signerLine + absent + subjectLine,
+			pins:     verify.Pins{Signer: signerB, Machinery: tagC},
+			subjects: []verify.Subject{app},
+		},
+		{
+			name: "both digests and the subjects given", mode: modeRelease,
+			given:    []string{"--signer-digest", "--machinery-digest", "--subjects"},
+			said:     absent + sbomLine + planLine,
+			pins:     verify.Pins{Signer: tagC, Machinery: tagC},
+			subjects: []verify.Subject{given}, sboms: []verify.Subject{sbom}, plan: []verify.Subject{sbom},
+		},
+		{
+			name: "both digests and the SBOMs given", mode: modeRelease,
+			given:    []string{"--signer-digest", "--machinery-digest", "--sboms"},
+			said:     absent + subjectLine,
+			pins:     verify.Pins{Signer: tagC, Machinery: tagC},
+			subjects: []verify.Subject{app}, sboms: []verify.Subject{given},
+		},
+		{
+			name: "both digests and the plan given", mode: modeRelease,
+			given:    []string{"--signer-digest", "--machinery-digest", "--inventories"},
+			said:     absent + subjectLine + sbomLine,
+			pins:     verify.Pins{Signer: tagC, Machinery: tagC},
+			subjects: []verify.Subject{app}, sboms: []verify.Subject{sbom}, plan: []verify.Subject{given},
+		},
+		{
+			name: "everything given", mode: modeRelease,
+			given:    []string{"--signer-digest", "--machinery-digest", "--subjects", "--sboms"},
+			pins:     verify.Pins{Signer: tagC, Machinery: tagC},
+			subjects: []verify.Subject{given}, sboms: []verify.Subject{given},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := stageShipped(t)
+			e := w.env(t, attestorBV{})
+			manifest := stageFile(t, filepath.Join(t.TempDir(), "manifest"), given.SHA256+"  "+given.Name+"\n")
+
+			args := []string{
+				"--policy", w.policy, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",
+			}
+
+			for _, flag := range tc.given {
+				value := manifest
+				if strings.HasSuffix(flag, "-digest") {
+					value = tagC
+				}
+
+				args = append(args, flag, value)
+			}
+
+			va, err := parseVerifyArgs(t.Context(), e, tc.mode, args)
+			if err != nil {
+				t.Fatalf("parseVerifyArgs = %v", err)
+			}
+
+			var out bytes.Buffer
+			if err := va.derive(t.Context(), e, &latch{w: &out}); err != nil {
+				t.Fatalf("derive = %v", err)
+			}
+
+			if out.String() != tc.said {
+				t.Errorf("said:\n%s\nwant:\n%s", out.String(), tc.said)
+			}
+
+			if got := (verify.Pins{Signer: va.signerPin, Machinery: va.machineryPin}); got != tc.pins {
+				t.Errorf("pins = %+v, want %+v", got, tc.pins)
+			}
+
+			if !slices.Equal(va.subjectList, tc.subjects) || !slices.Equal(va.sbomList, tc.sboms) ||
+				!slices.Equal(va.inventoryList, tc.plan) {
+				t.Errorf("subjects %v, SBOMs %v, plan %v, want %v, %v, %v",
+					va.subjectList, va.sbomList, va.inventoryList, tc.subjects, tc.sboms, tc.plan)
+			}
+		})
+	}
+}
+
+// TestSBOMsAreDerivedForAReleaseAlone: no other mode reads them.
+func TestSBOMsAreDerivedForAReleaseAlone(t *testing.T) {
+	for _, mode := range []string{modeRelease, modeVSA, modeSourceVSA, modeChain, modeRepro} {
+		if got := (&verifyArgs{mode: mode}).sbomsDerived(); got != (mode == modeRelease) {
+			t.Errorf("%s: SBOMs derived = %v", mode, got)
+		}
+	}
+}
+
+// TestVerifyDerivesPinsWithNoVerdictTrust: a policy that declares no
+// verdict identity names no machinery repository, and the pins are
+// still the ones the release's own trees state.
+func TestVerifyDerivesPinsWithNoVerdictTrust(t *testing.T) {
+	w := stageDerived(t, noPins{}, nil)
+	e := w.env(t, attestorBV{})
+
+	policy := policyObject(t, mustRead(t, w.policy))
+
+	identities, ok := policy["trust"].(map[string]any)
+	if !ok || identities["verdict"] == nil {
+		t.Fatal("the fixture policy declares no verdict trust to take out")
 	}
 
-	if ct.checked {
-		t.Error("a refused check was remembered as passed")
+	delete(identities, "verdict")
+
+	va, err := parseVerifyArgs(t.Context(), e, modeRelease, []string{
+		"--policy", writePolicy(t, string(mustMarshal(t, policy))), "--trusted-root", w.root,
+		"--repo", "acme/widget", "--tag", "v1.0.0",
+	})
+	if err != nil {
+		t.Fatalf("parseVerifyArgs = %v", err)
+	}
+
+	var out bytes.Buffer
+	if err := va.derive(t.Context(), e, &latch{w: &out}); err != nil {
+		t.Fatalf("derive = %v", err)
+	}
+
+	if va.signerPin != signerB || va.machineryPin != machineryA {
+		t.Errorf("pins = %s, %s, want the trees' own", va.signerPin, va.machineryPin)
 	}
 }
