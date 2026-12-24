@@ -157,12 +157,16 @@ func Plant(tb testing.TB, name string, s *Spec) string {
 // this test binary, and marks the environment its children inherit.
 func plant(dir, name string, s *Spec) error {
 	exe, err := os.Executable()
+	//mutants:equivalent branch_condition 2 err\s!=\snil false os.Executable names any running binary
+	//mutants:equivalent empty_block 16 {...} {} os.Executable names any running binary
 	if err != nil {
 		//mutants:unreachable string_literal 21 "finding\sthis\stest\sbinary:\s%w" "" os.Executable names any running binary
 		return fmt.Errorf("finding this test binary: %w", err)
 	}
 
 	spec, err := jsonx.Marshal(s)
+	//mutants:equivalent branch_condition 2 err\s!=\snil false jsonx.Marshal cannot fail on strings and ints
+	//mutants:equivalent empty_block 16 {...} {} jsonx.Marshal cannot fail on strings and ints
 	if err != nil {
 		//mutants:unreachable string_literal 21 "encoding\sthe\sspec:\s%w" "" jsonx.Marshal cannot fail on strings and ints
 		return fmt.Errorf("encoding the spec: %w", err)
@@ -181,6 +185,8 @@ func plant(dir, name string, s *Spec) error {
 	}
 
 	//mutants:equivalent string_literal 27 "" "mutated" the variable is read for its presence, never its value
+	//mutants:equivalent branch_condition 2 err\s!=\snil false os.Setenv cannot fail on these constants
+	//mutants:equivalent empty_block 43 {...} {} os.Setenv cannot fail on these constants
 	if err := os.Setenv(Env, ""); err != nil {
 		//mutants:unreachable string_literal 21 "marking\sthe\senvironment:\s%w" "" os.Setenv cannot fail on these constants
 		return fmt.Errorf("marking the environment: %w", err)
