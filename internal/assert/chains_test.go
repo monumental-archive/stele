@@ -72,7 +72,7 @@ const (
 // oneRepo is the smallest listing a chains walk can cover.
 func oneRepo() *fakeForge { return &fakeForge{repos: []string{"widget"}} }
 
-// chainNotes builds one repo's notes map entry: a link-shaped note.
+// foundedLedger is a ledger of one note: the link that founds a chain.
 func foundedLedger() []chain.Noted {
 	return []chain.Noted{{Rev: linkedRev, Note: foundingLink}}
 }
