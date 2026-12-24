@@ -207,12 +207,14 @@ func detect(files map[string][]byte) (*Set, error) {
 // that an earlier release went wrong, and this package's discipline is
 // to surface that, never to pick a winner and heal.
 func (s *Set) Version() (string, error) {
+	//mutants:equivalent conditional_binary <= 0 is == 0: a length is never negative
 	if len(s.Sites) == 0 {
 		return "", errors.New("manifest: no version mirrors in this tree")
 	}
 
 	version := s.Sites[0].Value
 
+	//mutants:equivalent conditional_binary != 0 is > 0: a length is never negative
 	if disagree := outside(s.Sites, version); len(disagree) > 0 {
 		return "", fmt.Errorf(
 			"manifest: mirrors disagree — %s, but %s; "+
@@ -253,6 +255,7 @@ func (s *Set) Forbidding(base, next *semver.Version) []Site {
 // that forbids the rewrite refused by name.
 func (s *Set) Pending(base, next *semver.Version) error {
 	forbidding := s.Forbidding(base, next)
+	//mutants:equivalent conditional_binary <= 0 is == 0: a length is never negative
 	if len(forbidding) == 0 {
 		return nil
 	}
@@ -285,6 +288,7 @@ func (s *Set) Pending(base, next *semver.Version) error {
 // called for. So is a mix of base and next, which Forbidding allows: a
 // rewrite can finish an interrupted one, and a gate cannot.
 func (s *Set) Standing(base, next *semver.Version) (Standing, error) {
+	//mutants:equivalent conditional_binary <= 0 is == 0: a length is never negative
 	if len(s.Sites) == 0 {
 		return StandingNoMirrors, nil
 	}
@@ -311,6 +315,7 @@ func (s *Set) Standing(base, next *semver.Version) (Standing, error) {
 
 // Check asserts every version mirror equals expect.
 func (s *Set) Check(expect string) error {
+	//mutants:equivalent conditional_binary != 0 is > 0: a length is never negative
 	if wrong := outside(s.Sites, expect); len(wrong) > 0 {
 		return fmt.Errorf("manifest: mirrors do not carry %q: %s", expect, named(wrong))
 	}
