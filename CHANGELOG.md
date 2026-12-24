@@ -3,8 +3,8 @@
 All notable changes to this project are recorded here.
 
 <!-- rumdl-disable MD013 -->
-<!-- entries are commit subjects, verbatim: a recorded subject's
-length is a fact about history, not prose to reflow -->
+<!-- an entry is a commit subject, or a breaking change's footer on
+one line: a record of history, and neither is prose to reflow -->
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
@@ -14,19 +14,8 @@ over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
 ### Breaking
 
-- the verify policy and the assert policy are one
-document at schema 10, read with `--policy` by every mode.
-`--assert-policy` and `--verify-policy` are removed, and so is
-`evidence.continuous.signerWorkflow`: the signer is
-`trust.provenance.signerWorkflow`.
---------- ([#608](https://github.com/monumental-archive/stele/pull/608))
-- each `source.protectedBranches` entry requires its
-own `notesRef`, and `source.notesRef` and `tags.notesRef` are removed.
-`source.legacyLeaves` moves into the branch's entry, as
-`source.protectedBranches[].legacyLeaves`, and an entry that excuses
-nothing is refused. `verify chain --ref` takes only the full ref of a
-protected branch.
---------- ([#616](https://github.com/monumental-archive/stele/pull/616))
+- the verify policy and the assert policy are one document at schema 10, read with `--policy` by every mode. `--assert-policy` and `--verify-policy` are removed, and so is `evidence.continuous.signerWorkflow`: the signer is `trust.provenance.signerWorkflow`. ([#608](https://github.com/monumental-archive/stele/pull/608))
+- each `source.protectedBranches` entry requires its own `notesRef`, and `source.notesRef` and `tags.notesRef` are removed. `source.legacyLeaves` moves into the branch's entry, as `source.protectedBranches[].legacyLeaves`, and an entry that excuses nothing is refused. `verify chain --ref` takes only the full ref of a protected branch. ([#616](https://github.com/monumental-archive/stele/pull/616))
 
 ### Changed
 

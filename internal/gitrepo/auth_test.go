@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/standin"
 )
 
 // tokenUnderTest is a made-up credential: the value these tests prove
@@ -50,18 +51,16 @@ func TestAFailedCloneNeverPrintsTheToken(t *testing.T) {
 	}
 }
 
-// invocation is one recorded run of the stand-in git.
-type invocation struct {
-	args []string
-	env  []string
+// TestMain lets this test binary serve as its own stand-in git.
+func TestMain(m *testing.M) {
+	os.Exit(standin.Main(m))
 }
 
-// standInGit puts a git first on PATH that records every argument and
-// the whole environment of each run, then hands over to the real git —
-// so the commands under test still do their work, and the record is
-// of exactly what each one was given. Not parallel: PATH is the
-// process's.
-func standInGit(t *testing.T) func() []invocation {
+// plantGit puts a stand-in git first on PATH and returns its directory.
+// A call that names none of answers is passed on to the real git, so
+// the commands under test still do their work. Not parallel: PATH is
+// the process's.
+func plantGit(t *testing.T, answers map[string]standin.Answer) string {
 	t.Helper()
 
 	realGit, err := exec.LookPath("git")
@@ -69,41 +68,10 @@ func standInGit(t *testing.T) func() []invocation {
 		t.Fatalf("no git on PATH: %v", err)
 	}
 
-	bin, record := t.TempDir(), t.TempDir()
-	script := "#!/bin/sh\n" +
-		"n=$(ls '" + record + "' | grep -c '\\.args$')\n" +
-		"printf '%s\\n' \"$@\" > '" + record + "/'\"$n\".args\n" +
-		"env > '" + record + "/'\"$n\".env\n" +
-		"exec '" + realGit + "' \"$@\"\n"
+	dir := standin.Plant(t, "git", &standin.Spec{Answers: answers, PassOn: realGit})
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	return func() []invocation {
-		t.Helper()
-
-		var out []invocation
-
-		for n := 0; ; n++ {
-			args, aerr := os.ReadFile(filepath.Join(record, strconv.Itoa(n)+".args"))
-			if aerr != nil {
-				return out
-			}
-
-			env, eerr := os.ReadFile(filepath.Join(record, strconv.Itoa(n)+".env"))
-			if eerr != nil {
-				t.Fatal(eerr)
-			}
-
-			out = append(out, invocation{
-				args: strings.Split(strings.TrimRight(string(args), "\n"), "\n"),
-				env:  strings.Split(strings.TrimRight(string(env), "\n"), "\n"),
-			})
-		}
-	}
+	return dir
 }
 
 // emitRemote is a remote holding a branch and a ledger: its URL, and
@@ -132,7 +100,7 @@ func emitWorld(t *testing.T) emitRemote {
 // argument. With no token, no credential configuration is set at all.
 func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
 	remote := emitWorld(t)
-	recorded := standInGit(t)
+	git := plantGit(t, nil)
 
 	r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "scratch"), remote.url, tokenUnderTest,
 		"n", "e@example.com", "refs/heads/main", notesRef)
@@ -162,17 +130,17 @@ func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
 		t.Fatalf("PushNotes = %v", err)
 	}
 
-	runs := recorded()
+	runs := standin.Calls(t, git)
 	seen := map[string]int{}
 
 	for _, run := range runs {
-		for _, a := range run.args {
+		for _, a := range run.Args {
 			if strings.Contains(a, tokenUnderTest) || strings.Contains(a, encodedToken()) {
-				t.Fatalf("an argument carried the credential: %q", run.args)
+				t.Fatalf("an argument carried the credential: %q", run.Args)
 			}
 		}
 
-		entry := emitEntry(run.args)
+		entry := emitEntry(run.Args)
 		if entry == "" {
 			assertNoAuth(t, run)
 
@@ -201,7 +169,7 @@ func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
 // file:// remote, a test — leaves the command exactly as it was.
 func TestAnAnonymousCallSetsNoCredentialConfig(t *testing.T) {
 	remote := emitWorld(t)
-	recorded := standInGit(t)
+	git := plantGit(t, nil)
 
 	r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "scratch"), remote.url, "",
 		"n", "e@example.com", "refs/heads/main", notesRef)
@@ -226,7 +194,7 @@ func TestAnAnonymousCallSetsNoCredentialConfig(t *testing.T) {
 		t.Fatalf("PushNotes = %v", err)
 	}
 
-	runs := recorded()
+	runs := standin.Calls(t, git)
 	if len(runs) == 0 {
 		t.Fatal("the stand-in recorded nothing")
 	}
@@ -259,14 +227,14 @@ func emitEntry(args []string) string {
 // encoded credential in exactly one environment value, keyed as the
 // extra header, no raw token anywhere in the environment, and no
 // credential helper or prompt left able to run.
-func assertAuthPairOnly(t *testing.T, entry string, run invocation) {
+func assertAuthPairOnly(t *testing.T, entry string, run standin.Call) {
 	t.Helper()
 
 	header := "AUTHORIZATION: basic " + encodedToken()
 
 	var carriers []string
 
-	for _, kv := range run.env {
+	for _, kv := range run.Env {
 		if strings.Contains(kv, tokenUnderTest) {
 			t.Fatalf("%s: the raw token is in the environment: %q", entry, kv)
 		}
@@ -288,12 +256,12 @@ func assertAuthPairOnly(t *testing.T, entry string, run invocation) {
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_TRACE_REDACT=1",
 	} {
-		if !slices.Contains(run.env, want) {
+		if !slices.Contains(run.Env, want) {
 			t.Fatalf("%s: the environment lacks %q", entry, want)
 		}
 	}
 
-	if !helperEmptied(run.env) {
+	if !helperEmptied(run.Env) {
 		t.Fatalf("%s: no emptied credential.helper in the environment config", entry)
 	}
 }
@@ -318,13 +286,13 @@ func helperEmptied(env []string) bool {
 
 // assertNoAuth holds a command that carries no credential to carrying
 // no credential configuration either.
-func assertNoAuth(t *testing.T, run invocation) {
+func assertNoAuth(t *testing.T, run standin.Call) {
 	t.Helper()
 
-	for _, kv := range run.env {
+	for _, kv := range run.Env {
 		if strings.Contains(kv, "extraheader") || strings.Contains(kv, encodedToken()) ||
 			kv == "GIT_TERMINAL_PROMPT=0" {
-			t.Fatalf("%q ran with credential configuration %q", run.args, kv)
+			t.Fatalf("%q ran with credential configuration %q", run.Args, kv)
 		}
 	}
 }
