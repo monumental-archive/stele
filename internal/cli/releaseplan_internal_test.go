@@ -613,6 +613,11 @@ func TestReleasePlanSaysWhatItDid(t *testing.T) {
 				"wrote the 0.10.0 section to <tree>/CHANGELOG.md\nprepared changelog: CHANGELOG.md\n",
 		},
 		{
+			name: "a prepared tree with mirrors in two files", files: mirrors("0.9.0", "0.9.0", "2026-01-01"),
+			hist: bumpHistory(), args: []string{"--prepare"},
+			says: planned + "files=CITATION.cff Cargo.toml\nprepared mirrors: CITATION.cff Cargo.toml\n",
+		},
+		{
 			name: "a prepared tree with no mirrors and no changelog", hist: bumpHistory(),
 			args: []string{"--prepare"}, says: planned + "files=\n",
 		},
