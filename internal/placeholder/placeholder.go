@@ -95,13 +95,6 @@ type Repository struct{ template }
 // Check refuses a placeholder a repository cannot fill.
 func (r Repository) Check(field string) error { return admit(field, r.text, r.names()) }
 
-// CheckKnown refuses a placeholder that no repository or release field
-// takes: a typo, told apart from a release's placeholder in a field
-// that has no release to fill it from, which is Check's refusal.
-func (r Repository) CheckKnown(field string) error {
-	return admit(field, r.text, Release(r).names())
-}
-
 // For is the value for one repository.
 func (r Repository) For(ownerName, repoName string) string {
 	return fill(r.text, r.names(), ownerName, repoName)

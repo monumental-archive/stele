@@ -874,9 +874,5 @@ func sourceField(name string, v *placeholder.Repository) error {
 		return fmt.Errorf("%s is absent or empty", name)
 	}
 
-	if err := v.CheckKnown(name); err != nil {
-		return err
-	}
-
 	return v.Check(name)
 }

@@ -378,7 +378,7 @@ func TestLoadRefusals(t *testing.T) {
 			"source identity unknown placeholder",
 			`source-attest.yml@refs/heads/main"`,
 			`source-attest.yml@{ref}"`,
-			"unknown placeholder {ref}",
+			"source.identity carries placeholder {ref} — it admits only {owner} {repo}",
 		},
 		{
 			"source predicate not https",
@@ -550,7 +550,7 @@ func TestLoadRefusals(t *testing.T) {
 			`"propertyPrefix": "ACME_SOURCE_"`,
 			`"legacyIdentity": {"identity": "https://github.com/{owner}/{repo}/old.yml@{ref}"},` +
 				` "propertyPrefix": "ACME_SOURCE_"`,
-			"source.legacyIdentity.identity carries unknown placeholder {ref}",
+			"source.legacyIdentity.identity carries placeholder {ref} — it admits only {owner} {repo}",
 		},
 		{
 			"legacy identity is the current identity",

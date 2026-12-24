@@ -186,30 +186,6 @@ func TestVocabularies(t *testing.T) {
 	}
 }
 
-// TestRepositoryCheckKnown: a typo is told apart from a release's
-// placeholder, which is a known one in a field that cannot fill it.
-func TestRepositoryCheckKnown(t *testing.T) {
-	t.Parallel()
-
-	for text, want := range map[string]string{
-		"{owner}/{repo}@{tag}-{version}": "",
-		"{tag}/{ref}":                    "f carries placeholder {ref} — it admits only {owner} {repo} {tag} {version}",
-	} {
-		var v placeholder.Repository
-
-		decoded(t, &v, text)
-
-		got := ""
-		if err := v.CheckKnown("f"); err != nil {
-			got = err.Error()
-		}
-
-		if got != want {
-			t.Errorf("CheckKnown(%q) = %q, want %q", text, got, want)
-		}
-	}
-}
-
 // TestRepositoryQuote: a refusal shows the template unfilled, quoted as
 // every other refused value is.
 func TestRepositoryQuote(t *testing.T) {
