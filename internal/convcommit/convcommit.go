@@ -21,6 +21,12 @@
 //     (ErrNotConventional), never a Commit with an empty type. What to
 //     do with an unconventional commit is a policy judgement, and a
 //     zero-valued Commit would make it look like a decided one.
+//
+// One reading is this package's own. §10 lets a footer's value contain
+// "spaces and newlines" and does not say whether it crosses a blank
+// line. Here a footer's value is its paragraph, the reading git's own
+// trailers have: the value keeps its line breaks and ends at a blank
+// line, and what follows belongs to no footer until a line that is one.
 package convcommit
 
 import (
@@ -39,8 +45,10 @@ var ErrNotConventional = errors.New("convcommit: message has no conventional com
 // A footer token is a word using "-" in place of whitespace (§9),
 // separated by ": " or " #" (§8). "BREAKING CHANGE" is the single
 // exception permitted to carry a space, and only in that exact casing —
-// §15 makes it the one case-sensitive unit in the format.
-var footerRE = regexp.MustCompile(`^(BREAKING CHANGE|[A-Za-z0-9-]+)(: | #)`)
+// §15 makes it the one case-sensitive unit in the format. The "#" of the
+// second separator is captured because it belongs to the value: "Closes
+// #17" has the value "#17", not "17".
+var footerRE = regexp.MustCompile(`^(BREAKING CHANGE|[A-Za-z0-9-]+)(?:: | (#))`)
 
 // The two spellings of a breaking-change footer token (§12, §16), both
 // uppercase by §15.
@@ -62,8 +70,8 @@ type Commit struct {
 	breakingDesc string
 }
 
-// Footer is one trailer: its token as written, and its value with any
-// continuation lines joined.
+// Footer is one trailer: its token as written, and its value, the lines
+// of its paragraph joined by newlines.
 type Footer struct {
 	token string
 	value string
@@ -72,7 +80,8 @@ type Footer struct {
 // Token reports the footer's token as written.
 func (f Footer) Token() string { return f.token }
 
-// Value reports the footer's value, continuation lines included.
+// Value reports the footer's value, the continuation lines of its
+// paragraph included.
 func (f Footer) Value() string { return f.value }
 
 // Parse reads a full commit message — subject line, body and footers.
@@ -115,6 +124,7 @@ func parseHeader(header string) (Commit, error) {
 	}
 
 	description = strings.TrimSpace(description)
+	//mutants:equivalent conditional_binary no string sorts before the empty one
 	if description == "" {
 		return Commit{}, fmt.Errorf("%w: no description after the type", ErrNotConventional)
 	}
@@ -157,6 +167,7 @@ func splitTypeScope(prefix string) (typeScope, error) {
 		}
 
 		ts = typeScope{typ: prefix[:open], scope: prefix[open+1 : len(prefix)-1]}
+		//mutants:equivalent conditional_binary no string sorts before the empty one
 		if ts.scope == "" {
 			return typeScope{}, fmt.Errorf("%w: scope is empty", ErrNotConventional)
 		}
@@ -166,6 +177,7 @@ func splitTypeScope(prefix string) (typeScope, error) {
 		}
 	}
 
+	//mutants:equivalent conditional_binary no string sorts before the empty one
 	if ts.typ == "" {
 		return typeScope{}, fmt.Errorf("%w: no type", ErrNotConventional)
 	}
@@ -194,10 +206,6 @@ func splitTypeScope(prefix string) (typeScope, error) {
 // happens to look like a trailer is therefore read as one — inherent to
 // the format, not a choice made here.
 func parseBody(rest string) (string, []Footer) {
-	if strings.TrimSpace(rest) == "" {
-		return "", nil
-	}
-
 	lines := strings.Split(rest, "\n")
 
 	start := len(lines)
@@ -215,41 +223,29 @@ func parseBody(rest string) (string, []Footer) {
 	return body, parseFooters(lines[start:])
 }
 
-// parseFooters accumulates each trailer's value until the next trailer
-// begins (§10).
+// parseFooters reads each trailer and the lines that continue it. A
+// value ends at the next trailer (§10) or at a blank line, whichever
+// comes first; a line after that blank that is not a trailer belongs to
+// no footer.
 func parseFooters(lines []string) []Footer {
 	var (
 		footers []Footer
-		current *Footer
+		open    bool // the last footer's paragraph has not ended
 	)
 
 	for _, line := range lines {
 		if m := footerRE.FindStringSubmatch(line); m != nil {
-			if current != nil {
-				footers = append(footers, *current)
-			}
-
-			token, sep := m[1], m[2]
-			value := line[len(token)+len(sep):]
-
-			// " #" is a separator whose "#" belongs to the value (§8):
-			// "Closes #17" has the value "#17", not "17".
-			if sep == " #" {
-				value = "#" + value
-			}
-
-			current = &Footer{token: token, value: value}
+			footers = append(footers, Footer{token: m[1], value: m[2] + line[len(m[0]):]})
+			open = true
 
 			continue
 		}
 
-		if current != nil {
-			current.value = strings.TrimRight(current.value+"\n"+line, "\n")
+		//mutants:equivalent conditional_binary no string sorts before the empty one
+		open = open && strings.TrimSpace(line) != ""
+		if open {
+			footers[len(footers)-1].value += "\n" + line
 		}
-	}
-
-	if current != nil {
-		footers = append(footers, *current)
 	}
 
 	return footers
@@ -276,7 +272,8 @@ func (c *Commit) Footers() []Footer { return c.footers }
 // about only one of them.
 func (c *Commit) IsBreaking() bool { return c.breaking }
 
-// BreakingDescription reports the BREAKING CHANGE footer's text. It is
+// BreakingDescription reports the BREAKING CHANGE footer's text, with
+// the line breaks of its paragraph as the commit wrapped them. It is
 // empty for a commit that declared its break with "!" alone, where §13
 // says the commit description serves as the description.
 func (c *Commit) BreakingDescription() string { return c.breakingDesc }
