@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Masterminds/semver/v3"
+
 	"github.com/monumental-archive/stele/internal/manifest"
 )
 
@@ -239,6 +241,16 @@ func TestPending(t *testing.T) {
 	}
 }
 
+// versioned is a set of one site per value, each a field of one file.
+func versioned(values []string) *manifest.Set {
+	set := &manifest.Set{}
+	for i, value := range values {
+		set.Sites = append(set.Sites, manifest.Site{Path: "f", Field: fmt.Sprintf("f%d", i), Value: value})
+	}
+
+	return set
+}
+
 // TestForbidding: the sites that forbid a rewrite to 0.10.0, by the
 // index of each, after a release and before the first.
 func TestForbidding(t *testing.T) {
@@ -269,10 +281,7 @@ func TestForbidding(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			set := &manifest.Set{}
-			for i, value := range tt.values {
-				set.Sites = append(set.Sites, manifest.Site{Path: "f", Field: fmt.Sprintf("f%d", i), Value: value})
-			}
+			set := versioned(tt.values)
 
 			var want []manifest.Site
 			for _, i := range tt.want {
@@ -281,6 +290,71 @@ func TestForbidding(t *testing.T) {
 
 			if got := set.Forbidding(tt.base, "0.10.0"); !slices.Equal(got, want) {
 				t.Errorf("Forbidding = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// TestStanding: what the drift gate finds, with and without a release
+// behind the tree and one called for ahead of it.
+func TestStanding(t *testing.T) {
+	t.Parallel()
+
+	released, called := semver.MustParse("0.9.0"), semver.MustParse("0.10.0")
+
+	for _, tt := range []struct {
+		name       string
+		base, next *semver.Version
+		values     []string
+		want       manifest.Standing
+		refusal    string
+	}{
+		{name: "no mirrors", base: released, next: called, want: manifest.StandingNoMirrors},
+		{name: "no mirrors and no release", want: manifest.StandingNoMirrors},
+		{
+			name: "no release, one common version", next: called,
+			values: []string{"0.0.1", "0.0.1"}, want: manifest.StandingAgreement,
+		},
+		{
+			name: "no release, a common version and the next", next: called, values: []string{"0.0.1", "0.10.0"},
+			refusal: `manifest: mirrors disagree — f f0 = "0.0.1", but f f1 = "0.10.0"; ` +
+				"a disagreeing mirror is evidence of a broken earlier release, not something to repair here",
+		},
+		{
+			name: "every mirror at the last release", base: released, next: called,
+			values: []string{"0.9.0", "0.9.0"}, want: manifest.StandingReleased,
+		},
+		{
+			name: "every mirror at the release the range calls for", base: released, next: called,
+			values: []string{"0.10.0", "0.10.0"}, want: manifest.StandingPending,
+		},
+		{
+			name: "an interrupted rewrite", base: released, next: called, values: []string{"0.9.0", "0.10.0"},
+			refusal: `manifest: mirrors do not carry "0.9.0": f f1 = "0.10.0"`,
+		},
+		{
+			name: "a third version", base: released, next: called, values: []string{"0.8.0", "0.9.0"},
+			refusal: `manifest: mirrors do not carry "0.9.0": f f0 = "0.8.0"`,
+		},
+		{
+			name: "ahead of a range that releases nothing", base: released, values: []string{"0.10.0"},
+			refusal: `manifest: mirrors do not carry "0.9.0": f f0 = "0.10.0"`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			set := versioned(tt.values)
+
+			got, err := set.Standing(tt.base, tt.next)
+
+			refusal := ""
+			if err != nil {
+				refusal = err.Error()
+			}
+
+			if got != tt.want || refusal != tt.refusal {
+				t.Errorf("Standing = %q, %q; want %q, %q", got, refusal, tt.want, tt.refusal)
 			}
 		})
 	}

@@ -39,6 +39,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/Masterminds/semver/v3"
 )
 
 // The manifest kinds this package knows. A closed set, deliberately:
@@ -61,6 +63,30 @@ const (
 	// the release commit carries no version rewrite. A legitimate answer,
 	// stated — not a fallback reached by failing to detect.
 	KindNone = "none"
+)
+
+// Standing is where a tree's mirrors stand between releases, as the
+// drift gate finds them. A tree that stands nowhere is drift, which is
+// an error and never a Standing.
+type Standing string
+
+// The standings a tree can pass the drift gate with, each its own word:
+// a reader must not take one for another.
+const (
+	// StandingNoMirrors is a tree with nothing to drift.
+	StandingNoMirrors Standing = "no-mirrors"
+
+	// StandingAgreement is a namespace with no release: there is no
+	// released version for the mirrors to equal, so they are held only
+	// to one another.
+	StandingAgreement Standing = "agreement-only"
+
+	// StandingReleased is every mirror at the version last released.
+	StandingReleased Standing = "ok"
+
+	// StandingPending is every mirror at the release the range calls
+	// for, written before its tag is minted.
+	StandingPending Standing = "pending"
 )
 
 // The files a detection reads, at the tree root by definition: manifests
@@ -244,9 +270,46 @@ func (s *Set) Pending(base, next string) error {
 	)
 }
 
-// Check asserts every version mirror equals expect — the drift gate a
-// CI run holds between releases, so a mirror edited by hand is caught on
-// the pull request that edits it, not discovered at the next release.
+// Standing is the one judgement of the drift gate a CI run holds
+// between releases, so a mirror edited by hand is caught on the pull
+// request that edits it, not discovered at the next release. base is
+// the version last released and next the one the range calls for, each
+// nil when there is none.
+//
+// Mirrors all at next are not drift: they carry the release being cut,
+// written by the derivation that names it (the Release PR branch, and
+// the merged release commit before phase 2 mints its tag; stele#115). A
+// hand edit passes only by writing exactly what the machinery would
+// have written, at which point it is not drift. Mirrors ahead of a
+// range that releases nothing are refused: that is a bump nothing
+// called for. So is a mix of base and next, which Forbidding allows: a
+// rewrite can finish an interrupted one, and a gate cannot.
+func (s *Set) Standing(base, next *semver.Version) (Standing, error) {
+	if len(s.Sites) == 0 {
+		return StandingNoMirrors, nil
+	}
+
+	if base == nil {
+		if _, err := s.Version(); err != nil {
+			return "", err
+		}
+
+		return StandingAgreement, nil
+	}
+
+	drift := s.Check(base.String())
+
+	switch {
+	case drift == nil:
+		return StandingReleased, nil
+	case next != nil && s.Check(next.String()) == nil:
+		return StandingPending, nil
+	default:
+		return "", drift
+	}
+}
+
+// Check asserts every version mirror equals expect.
 func (s *Set) Check(expect string) error {
 	if wrong := outside(s.Sites, expect); len(wrong) > 0 {
 		return fmt.Errorf("manifest: mirrors do not carry %q: %s", expect, named(wrong))
