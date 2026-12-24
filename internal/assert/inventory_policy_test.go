@@ -44,6 +44,38 @@ func TestInventoryDeclarations(t *testing.T) {
 		},
 		{name: "no kind", members: `, "inventory": {}`, want: "evidence.classes.x.inventory.kind is absent or empty"},
 		{
+			name:    "an empty kind",
+			members: `, "inventory": {"kind": ""}`,
+			want:    "evidence.classes.x.inventory.kind is absent or empty",
+		},
+		// A value of the wrong type is refused by the name the document
+		// spells its field with.
+		{
+			name:    "a number for kind",
+			members: `, "inventory": {"kind": 3}`,
+			want:    "Go struct field Document.evidence.classes.x.inventory.kind of type",
+		},
+		{
+			name:    "a number for artifactSuffix",
+			members: `, "inventory": {"artifactSuffix": 3}`,
+			want:    "Go struct field Document.evidence.classes.x.inventory.artifactSuffix of type",
+		},
+		{
+			name:    "a number for artifact",
+			members: `, "inventory": {"artifact": 3}`,
+			want:    "Go struct field Document.evidence.classes.x.inventory.artifact of type",
+		},
+		{
+			name:    "a number for features",
+			members: `, "inventory": {"features": 3}`,
+			want:    "Go struct field Document.evidence.classes.x.inventory.features of type",
+		},
+		{
+			name:    "a number for noDefaultFeatures",
+			members: `, "inventory": {"noDefaultFeatures": 3}`,
+			want:    "Go struct field Document.evidence.classes.x.inventory.noDefaultFeatures of type",
+		},
+		{
 			name:    "an unknown kind",
 			members: `, "inventory": {"kind": "wheels"}`,
 			want:    `evidence.classes.x.inventory.kind "wheels" is not an inventory kind this stele implements`,
@@ -70,6 +102,13 @@ func TestInventoryDeclarations(t *testing.T) {
 			want:    "unknown field",
 		},
 		{
+			name: "a kind owing no plan beside two planned prefixes",
+			members: `, "assetPrefixes": [{"prefix": "sbom-a-", "planned": true}, {"prefix": "sbom-b-", "planned": true}],` +
+				` "inventory": {"kind": "none"}`,
+			want: `evidence.classes.x.inventory.kind "none" owes no plan, but the class declares planned prefixes` +
+				` (sbom-a-, sbom-b-)`,
+		},
+		{
 			name:    "a kind owing no plan beside planned prefixes",
 			members: plannedPrefix + `, "inventory": {"kind": "none"}`,
 			want:    `evidence.classes.x.inventory.kind "none" owes no plan, but the class declares planned prefixes (sbom-x-)`,
@@ -89,7 +128,8 @@ func TestInventoryDeclarations(t *testing.T) {
 		{
 			name:    "an empty artifact suffix",
 			members: plannedPrefix + `, "inventory": {"kind": "crates", "artifactSuffix": ""}`,
-			want:    "evidence.classes.x.inventory.artifactSuffix is empty",
+			want: "evidence.classes.x.inventory.artifactSuffix is empty — a source crate's artifact must be named" +
+				" apart from a binary built out of it",
 		},
 		{
 			name: "a variants template naming no variant",
@@ -121,6 +161,12 @@ func TestInventoryDeclarations(t *testing.T) {
 				` "features": ["pg{major}"], "noDefaultFeatures": true}`,
 			want: "evidence.classes.x.inventory.features[0] carries placeholder {major} — it admits only {variant}",
 		},
+		{
+			name: "a stranger in the second feature template",
+			members: plannedPrefix + `, "inventory": {"kind": "variants", "artifact": "{package}-{variant}",` +
+				` "features": ["pg{variant}", "pg{major}"], "noDefaultFeatures": true}`,
+			want: "evidence.classes.x.inventory.features[1] carries placeholder {major} — it admits only {variant}",
+		},
 	}
 
 	for _, tt := range tests {
@@ -141,6 +187,26 @@ func TestInventoryDeclarations(t *testing.T) {
 				t.Fatalf("Load error = %v\nwant it to carry %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// TestInventoryKinds: which kinds plan an inventory, and for which of
+// them stele writes the plan. A kind it does not implement does neither.
+func TestInventoryKinds(t *testing.T) {
+	t.Parallel()
+
+	for kind, want := range map[assert.InventoryKind]struct{ planned, produces bool }{
+		assert.InventoryBinaries: {},
+		assert.InventoryNone:     {},
+		assert.InventoryPlanned:  {planned: true},
+		assert.InventoryCrates:   {planned: true, produces: true},
+		assert.InventoryVariants: {planned: true, produces: true},
+		"wheels":                 {},
+	} {
+		if kind.Planned() != want.planned || kind.Produces() != want.produces {
+			t.Errorf("%q: Planned = %t, Produces = %t; want %t, %t",
+				kind, kind.Planned(), kind.Produces(), want.planned, want.produces)
+		}
 	}
 }
 

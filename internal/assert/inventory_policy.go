@@ -120,6 +120,7 @@ func inventoryOwns(k InventoryKind) []string {
 func (p *InventoryPolicy) validate(class string, c *ClassPolicy) error {
 	where := "evidence.classes." + class + ".inventory"
 
+	//mutants:equivalent conditional_binary no string sorts before the empty one, so <= "" reads as == "" does
 	if p.Kind == nil || *p.Kind == "" {
 		return fmt.Errorf("%s.kind is absent or empty", where)
 	}
@@ -151,17 +152,20 @@ func (p *InventoryPolicy) validate(class string, c *ClassPolicy) error {
 func (p *InventoryPolicy) validateKind(where string, c *ClassPolicy) error {
 	planned := c.plannedPrefixes()
 
-	switch {
-	case !p.Kind.Planned() && len(planned) > 0:
+	//mutants:equivalent conditional_binary a length is never negative, so != 0 reads as > 0 does
+	if !p.Kind.Planned() && len(planned) > 0 {
 		return fmt.Errorf("%s.kind %q owes no plan, but the class declares planned prefixes (%s)",
 			where, *p.Kind, strings.Join(planned, ", "))
-	case p.Kind.Produces() && len(planned) != 1:
+	}
+
+	if p.Kind.Produces() && len(planned) != 1 {
 		return fmt.Errorf("%s.kind %q writes the plan under the class's one planned prefix, and the class"+
 			" declares %d", where, *p.Kind, len(planned))
 	}
 
 	switch *p.Kind {
 	case InventoryCrates:
+		//mutants:equivalent conditional_binary no string sorts before the empty one, so <= "" reads as == "" does
 		if *p.ArtifactSuffix == "" {
 			return fmt.Errorf("%s.artifactSuffix is empty — a source crate's artifact must be named apart from"+
 				" a binary built out of it", where)
