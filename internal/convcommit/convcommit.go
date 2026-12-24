@@ -45,8 +45,10 @@ var ErrNotConventional = errors.New("convcommit: message has no conventional com
 // A footer token is a word using "-" in place of whitespace (§9),
 // separated by ": " or " #" (§8). "BREAKING CHANGE" is the single
 // exception permitted to carry a space, and only in that exact casing —
-// §15 makes it the one case-sensitive unit in the format.
-var footerRE = regexp.MustCompile(`^(BREAKING CHANGE|[A-Za-z0-9-]+)(: | #)`)
+// §15 makes it the one case-sensitive unit in the format. The "#" of the
+// second separator is captured because it belongs to the value: "Closes
+// #17" has the value "#17", not "17".
+var footerRE = regexp.MustCompile(`^(BREAKING CHANGE|[A-Za-z0-9-]+)(?:: | (#))`)
 
 // The two spellings of a breaking-change footer token (§12, §16), both
 // uppercase by §15.
@@ -122,6 +124,7 @@ func parseHeader(header string) (Commit, error) {
 	}
 
 	description = strings.TrimSpace(description)
+	//mutants:equivalent conditional_binary no string sorts before the empty one
 	if description == "" {
 		return Commit{}, fmt.Errorf("%w: no description after the type", ErrNotConventional)
 	}
@@ -164,6 +167,7 @@ func splitTypeScope(prefix string) (typeScope, error) {
 		}
 
 		ts = typeScope{typ: prefix[:open], scope: prefix[open+1 : len(prefix)-1]}
+		//mutants:equivalent conditional_binary no string sorts before the empty one
 		if ts.scope == "" {
 			return typeScope{}, fmt.Errorf("%w: scope is empty", ErrNotConventional)
 		}
@@ -173,6 +177,7 @@ func splitTypeScope(prefix string) (typeScope, error) {
 		}
 	}
 
+	//mutants:equivalent conditional_binary no string sorts before the empty one
 	if ts.typ == "" {
 		return typeScope{}, fmt.Errorf("%w: no type", ErrNotConventional)
 	}
@@ -201,10 +206,6 @@ func splitTypeScope(prefix string) (typeScope, error) {
 // happens to look like a trailer is therefore read as one — inherent to
 // the format, not a choice made here.
 func parseBody(rest string) (string, []Footer) {
-	if strings.TrimSpace(rest) == "" {
-		return "", nil
-	}
-
 	lines := strings.Split(rest, "\n")
 
 	start := len(lines)
@@ -233,23 +234,16 @@ func parseFooters(lines []string) []Footer {
 	)
 
 	for _, line := range lines {
-		m := footerRE.FindStringSubmatch(line)
-
-		switch {
-		case m != nil:
-			value := line[len(m[0]):]
-
-			// " #" is a separator whose "#" belongs to the value (§8):
-			// "Closes #17" has the value "#17", not "17".
-			if m[2] == " #" {
-				value = "#" + value
-			}
-
-			footers = append(footers, Footer{token: m[1], value: value})
+		if m := footerRE.FindStringSubmatch(line); m != nil {
+			footers = append(footers, Footer{token: m[1], value: m[2] + line[len(m[0]):]})
 			open = true
-		case strings.TrimSpace(line) == "":
-			open = false
-		case open:
+
+			continue
+		}
+
+		//mutants:equivalent conditional_binary no string sorts before the empty one
+		open = open && strings.TrimSpace(line) != ""
+		if open {
 			footers[len(footers)-1].value += "\n" + line
 		}
 	}

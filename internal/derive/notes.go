@@ -93,6 +93,7 @@ func NewNotes(opts *NotesOptions) (Notes, error) {
 	ordered := make(map[string]bool, len(opts.Order))
 
 	for _, heading := range opts.Order {
+		//mutants:equivalent conditional_binary no string sorts before the empty one
 		if heading == "" {
 			return Notes{}, errors.New("derive: an empty heading cannot be ordered")
 		}
@@ -108,15 +109,13 @@ func NewNotes(opts *NotesOptions) (Notes, error) {
 		// Declared silence, not a forgotten value: mapping a type to the
 		// empty heading says "this type writes no entry" — it needs no
 		// place in the ordering because it renders nothing.
-		if heading == "" {
-			continue
-		}
-
-		if !ordered[heading] {
+		//mutants:equivalent conditional_binary no string sorts before the empty one
+		if heading != "" && !ordered[heading] {
 			return Notes{}, fmt.Errorf("derive: heading %q for type %q appears in no ordering", heading, typ)
 		}
 	}
 
+	//mutants:equivalent conditional_binary no string sorts before the empty one
 	if opts.BreakingGroup != "" && !ordered[opts.BreakingGroup] {
 		return Notes{}, fmt.Errorf("derive: breaking heading %q appears in no ordering", opts.BreakingGroup)
 	}
@@ -165,8 +164,8 @@ func (n *Notes) Render(rel Release, commits []convcommit.Commit) (string, error)
 	b.WriteString(n.heading(rel))
 
 	for _, headline := range n.opts.Order {
-		entries := grouped[headline]
-		if len(entries) == 0 {
+		entries, found := grouped[headline]
+		if !found {
 			continue // an empty section says nothing and reads as an omission
 		}
 
@@ -183,6 +182,9 @@ func (n *Notes) Render(rel Release, commits []convcommit.Commit) (string, error)
 // group sorts commits under their headings, lifting breaking changes out
 // of their type's group. Order within a group is the order the commits
 // landed — the history's own order, not one this package invents.
+//
+// A type with no heading, absent or declared, groups under the empty
+// one, which NewNotes lets no ordering hold: it renders nothing.
 func (n *Notes) group(commits []convcommit.Commit) map[string][]entry {
 	grouped := make(map[string][]entry, len(n.opts.Order))
 
@@ -198,22 +200,15 @@ func (n *Notes) group(commits []convcommit.Commit) map[string][]entry {
 			headline = n.opts.Groups[commit.Type()]
 		}
 
-		// Over unmapped and declared-silent types alike: silence is about
-		// noise, and a breaking change is never noise. A convention that
-		// could silence a break would hide the one fact a reader most
-		// needs and cannot recover.
-		if commit.IsBreaking() && n.opts.BreakingGroup != "" {
-			headline = n.opts.BreakingGroup
-		}
-
-		if headline == "" {
-			continue // a type with no heading, absent or declared, writes no entry
-		}
-
 		// The pull request number lives in the subject whatever the entry
 		// ends up saying, so it is taken from there in every case.
 		e := splitPR(commit.Description())
 
+		// Over unmapped and declared-silent types alike: silence is about
+		// noise, and a breaking change is never noise. A convention that
+		// could silence a break would hide the one fact a reader most
+		// needs and cannot recover.
+		//
 		// Under a breaking heading, a footer-declared break describes
 		// itself: s12 makes the footer the description of what broke,
 		// while the subject describes the change that broke it. "docs: a
@@ -224,7 +219,11 @@ func (n *Notes) group(commits []convcommit.Commit) map[string][]entry {
 		// An entry is one line, so every run of whitespace is one space:
 		// the footer's line breaks are the commit body's layout, and a
 		// line starting in column 0 can be read as Markdown structure.
-		if headline == n.opts.BreakingGroup {
+		//mutants:equivalent conditional_binary no string sorts before the empty one
+		if commit.IsBreaking() && n.opts.BreakingGroup != "" {
+			headline = n.opts.BreakingGroup
+
+			//mutants:equivalent conditional_binary no string sorts before the empty one
 			if broke := strings.Join(strings.Fields(commit.BreakingDescription()), " "); broke != "" {
 				e.text = broke
 			}
@@ -241,29 +240,30 @@ func (n *Notes) group(commits []convcommit.Commit) map[string][]entry {
 func (n *Notes) heading(rel Release) string {
 	tag := rel.TagPrefix + rel.Version.String()
 
-	var href string
+	prefix, target := n.opts.ReleaseURL, tag
 
-	switch {
-	case rel.Previous != nil && n.opts.CompareURL != "":
-		href = n.opts.CompareURL + rel.TagPrefix + rel.Previous.String() + "..." + tag
-	case n.opts.ReleaseURL != "":
-		href = n.opts.ReleaseURL + tag
+	//mutants:equivalent conditional_binary no string sorts before the empty one
+	if rel.Previous != nil && n.opts.CompareURL != "" {
+		prefix, target = n.opts.CompareURL, rel.TagPrefix+rel.Previous.String()+"..."+tag
 	}
 
-	if href == "" {
+	//mutants:equivalent conditional_binary no string sorts before the empty one
+	if prefix == "" {
 		return fmt.Sprintf("## %s - %s\n", rel.Version, rel.Date)
 	}
 
-	return fmt.Sprintf("## [%s](%s) - %s\n", rel.Version, href, rel.Date)
+	return fmt.Sprintf("## [%s](%s) - %s\n", rel.Version, prefix+target, rel.Date)
 }
 
 // line renders one entry, linking its pull request when there is both a
 // number and somewhere to point it.
 func (n *Notes) line(e entry) string {
+	//mutants:equivalent conditional_binary no string sorts before the empty one
 	if e.pr == "" {
 		return "- " + e.text + "\n"
 	}
 
+	//mutants:equivalent conditional_binary no string sorts before the empty one
 	if n.opts.PullURL == "" {
 		return fmt.Sprintf("- %s (#%s)\n", e.text, e.pr)
 	}

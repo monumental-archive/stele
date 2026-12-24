@@ -16,20 +16,24 @@ func TestParseRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		in   string
+		why  string // what follows the sentinel's own words
 	}{
-		{"empty message", ""},
-		{"prose with no colon", "update the readme"},
-		{"merge commit", "Merge branch 'main' into topic"},
-		{"colon with no space", "feat:no space after the colon"},
-		{"revert of a conventional commit is prose", `Revert "feat: add a thing"`},
-		{"no description", "feat: "},
-		{"whitespace-only description", "feat:    "},
-		{"no type", "(api): add a thing"},
-		{"unclosed scope", "feat(api: add a thing"},
-		{"empty scope", "feat(): add a thing"},
-		{"nested parentheses in scope", "feat((api)): add a thing"},
-		{"type carries a space", "my feat: add a thing"},
-		{"type carries punctuation", "feat.: add a thing"},
+		{"empty message", "", ""},
+		{"prose with no colon", "update the readme", ""},
+		{"merge commit", "Merge branch 'main' into topic", ""},
+		{"colon with no space", "feat:no space after the colon", ""},
+		{
+			"revert of a conventional commit is prose", `Revert "feat: add a thing"`,
+			`: type "Revert \"feat" is not a bare word`,
+		},
+		{"no description", "feat: ", ": no description after the type"},
+		{"whitespace-only description", "feat:    ", ": no description after the type"},
+		{"no type", "(api): add a thing", ": no type"},
+		{"unclosed scope", "feat(api: add a thing", ": scope is not closed"},
+		{"empty scope", "feat(): add a thing", ": scope is empty"},
+		{"nested parentheses in scope", "feat((api)): add a thing", ": scope contains parentheses"},
+		{"type carries a space", "my feat: add a thing", `: type "my feat" is not a bare word`},
+		{"type carries punctuation", "feat.: add a thing", `: type "feat." is not a bare word`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := convcommit.Parse(tc.in)
@@ -39,6 +43,10 @@ func TestParseRefuses(t *testing.T) {
 
 			if !errors.Is(err, convcommit.ErrNotConventional) {
 				t.Errorf("Parse(%q) error = %v, want it to wrap ErrNotConventional", tc.in, err)
+			}
+
+			if want := "convcommit: message has no conventional commit header" + tc.why; err.Error() != want {
+				t.Errorf("Parse(%q) error = %q, want %q", tc.in, err, want)
 			}
 		})
 	}
@@ -81,6 +89,10 @@ func TestParseHeader(t *testing.T) {
 		{
 			name: "hyphenated type", in: "build-system: retune",
 			typ: "build-system", desc: "retune",
+		},
+		{
+			name: "a type may hold the first and last of each range", in: "az-AZ-09: retune",
+			typ: "az-az-09", desc: "retune",
 		},
 		{
 			name: "description may contain a colon", in: "docs: release: describe the phases",
@@ -154,6 +166,12 @@ func TestBreakingIsEitherMechanism(t *testing.T) {
 			breaking: true,
 			desc:     "node 6 is end of life.",
 		},
+		{
+			name:     "the first of two breaking footers describes the break",
+			in:       "chore: drop Node\n\nBREAKING CHANGE: node 6 is gone.\nBREAKING CHANGE: so is node 8.",
+			breaking: true,
+			desc:     "node 6 is gone.",
+		},
 		// §15's one exception: BREAKING CHANGE is the single
 		// case-sensitive unit. A lowercase token is an ordinary footer,
 		// and reading it as a break would let a typo mint a major.
@@ -170,6 +188,11 @@ func TestBreakingIsEitherMechanism(t *testing.T) {
 		{
 			name:     "no declaration at all",
 			in:       "fix: a small thing\n\nRefs: #1",
+			breaking: false,
+		},
+		{
+			name:     "a token that sorts before the breaking ones is not one",
+			in:       "fix: a small thing\n\nAcked-by: Z",
 			breaking: false,
 		},
 	} {
