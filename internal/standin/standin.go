@@ -158,11 +158,13 @@ func Plant(tb testing.TB, name string, s *Spec) string {
 func plant(dir, name string, s *Spec) error {
 	exe, err := os.Executable()
 	if err != nil {
+		//mutants:unreachable string_literal 21 "finding\sthis\stest\sbinary:\s%w" "" os.Executable names any running binary
 		return fmt.Errorf("finding this test binary: %w", err)
 	}
 
 	spec, err := jsonx.Marshal(s)
 	if err != nil {
+		//mutants:unreachable string_literal 21 "encoding\sthe\sspec:\s%w" "" jsonx.Marshal cannot fail on strings and ints
 		return fmt.Errorf("encoding the spec: %w", err)
 	}
 
@@ -178,7 +180,9 @@ func plant(dir, name string, s *Spec) error {
 		return fmt.Errorf("linking the test binary: %w", err)
 	}
 
+	//mutants:equivalent string_literal 27 "" "mutated" the variable is read for its presence, never its value
 	if err := os.Setenv(Env, ""); err != nil {
+		//mutants:unreachable string_literal 21 "marking\sthe\senvironment:\s%w" "" os.Setenv cannot fail on these constants
 		return fmt.Errorf("marking the environment: %w", err)
 	}
 
@@ -271,6 +275,7 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (*Answer, err
 		return nil, fmt.Errorf("recording argv: %w", err)
 	}
 
+	//mutants:equivalent conditional_binary 5 != > no string orders before "", so > "" is != ""
 	if spec.Marker != "" {
 		if err := os.WriteFile(spec.Marker, nil, ownerRW); err != nil {
 			return nil, fmt.Errorf("dropping the marker: %w", err)
@@ -279,6 +284,7 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (*Answer, err
 
 	answer := spec.choose(args)
 
+	//mutants:equivalent conditional_binary 5 != > no string orders before "", so > "" is != ""
 	if answer.PassOn != "" {
 		return nil, passOn(answer.PassOn, args)
 	}
@@ -290,6 +296,7 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (*Answer, err
 		return nil, fmt.Errorf("replaying stdout and stderr: %w", err)
 	}
 
+	//mutants:equivalent conditional_binary 5 != > no string orders before "", so > "" is != ""
 	if spec.WriteAfter != "" {
 		if err := writeAfter(args, spec.WriteAfter, spec.Write); err != nil {
 			return nil, err
@@ -302,6 +309,7 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (*Answer, err
 // record appends one call to the stand-in's record. Encode writes the
 // line whole, so calls made at the same time each keep their own.
 func record(root *os.Root, call Call) error {
+	//mutants:equivalent bitwise_binary 37 | ^ the two flags share no bit, so ^ is |
 	f, err := root.OpenFile(fileCalls, os.O_APPEND|os.O_WRONLY, ownerRW)
 	if err != nil {
 		return fmt.Errorf("opening the record: %w", err)
@@ -335,6 +343,7 @@ func passOn(tool string, args []string) error {
 // writeAfter writes content to the path that follows flag in args.
 func writeAfter(args []string, flag, content string) error {
 	i := slices.Index(args, flag)
+	//mutants:equivalent conditional_binary 14 >= == i+1 is never past len(args), so == is >=
 	if i < 0 || i+1 >= len(args) {
 		return errors.New("argv carries no path after " + flag)
 	}
