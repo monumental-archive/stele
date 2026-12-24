@@ -242,11 +242,11 @@ func (s *Set) Forbidding(base, next string) []Site {
 	}
 
 	unwritten := outside(s.Sites, next)
-	if len(unwritten) == 0 || len(outside(unwritten, unwritten[0].Value)) == 0 {
-		return nil
+	if slices.ContainsFunc(unwritten, func(site Site) bool { return site.Value != unwritten[0].Value }) {
+		return unwritten
 	}
 
-	return unwritten
+	return nil
 }
 
 // Pending is the pre-write check: Forbidding as an error, each site
@@ -320,7 +320,8 @@ func (s *Set) Check(expect string) error {
 
 // Files lists the files the sites live in, in a stable order — the list
 // a release commit must contain, produced by the detection rather than
-// maintained beside it.
+// maintained beside it. The date site adds none: it is read only from a
+// file that also carries a version site.
 func (s *Set) Files() []string {
 	seen := make(map[string]bool)
 
@@ -332,10 +333,6 @@ func (s *Set) Files() []string {
 
 			out = append(out, site.Path)
 		}
-	}
-
-	if s.DateSite != nil && !seen[s.DateSite.Path] {
-		out = append(out, s.DateSite.Path)
 	}
 
 	sort.Strings(out)

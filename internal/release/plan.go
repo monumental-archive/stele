@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -231,17 +232,13 @@ func Assemble(in *Inputs) (*Plan, error) {
 func (in *Inputs) refusals(version, tag string) []Refusal {
 	var out []Refusal
 
-	for _, taken := range in.Taken {
-		if taken.Equal(in.Next) {
-			out = append(out, Refusal{
-				Cause: CauseTagTaken,
-				Detail: fmt.Sprintf(
-					"the namespace already carries %s, so minting %s would name one release twice", version, tag,
-				),
-			})
-
-			break
-		}
+	if slices.ContainsFunc(in.Taken, in.Next.Equal) {
+		out = append(out, Refusal{
+			Cause: CauseTagTaken,
+			Detail: fmt.Sprintf(
+				"the namespace already carries %s, so minting %s would name one release twice", version, tag,
+			),
+		})
 	}
 
 	// Which mirrors forbid the release is judged where mirrors are
@@ -267,14 +264,8 @@ func (in *Inputs) refusals(version, tag string) []Refusal {
 // the old half of a rename — a deletion the commit must carry, or the
 // rename never lands.
 func (in *Inputs) commit(version string) (*Commit, error) {
-	named := make([]string, 0, len(in.MirrorFiles)+len(in.Also)+1)
-	named = append(named, in.MirrorFiles...)
-	named = append(named, in.Also...)
-
-	if in.Changelog != "" {
-		named = append(named, in.Changelog)
-	}
-
+	// No changelog is the empty path, which names no file.
+	named := slices.Concat(in.MirrorFiles, in.Also, []string{in.Changelog})
 	commit := &Commit{Subject: strings.ReplaceAll(in.Subject, VersionToken, version)}
 	seen := map[string]bool{}
 

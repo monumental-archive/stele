@@ -50,7 +50,7 @@ func TestDetectKinds(t *testing.T) {
 		{
 			name:  "cargo workspace with citation",
 			files: map[string]string{"Cargo.toml": workspaceToml, "CITATION.cff": citationCff},
-			kind:  manifest.KindCargoWorkspace,
+			kind:  "cargo-workspace",
 			// workspace version, two internal constraints, citation version
 			// — and NOT serde (external) or local-tool (no version).
 			sites: 4,
@@ -58,19 +58,19 @@ func TestDetectKinds(t *testing.T) {
 		{
 			name:  "single crate",
 			files: map[string]string{"Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.9.0\"\n"},
-			kind:  manifest.KindCargoPackage,
+			kind:  "cargo-package",
 			sites: 1,
 		},
 		{
 			name:  "no manifest at all",
 			files: map[string]string{},
-			kind:  manifest.KindNone,
+			kind:  "none",
 			sites: 0,
 		},
 		{
 			name:  "citation only",
 			files: map[string]string{"CITATION.cff": citationCff},
-			kind:  manifest.KindNone,
+			kind:  "none",
 			sites: 1,
 		},
 	} {
@@ -165,9 +165,13 @@ func TestVersionAgreement(t *testing.T) {
 			t.Fatalf("Detect: %v", err)
 		}
 
-		_, err = set.Version()
+		version, err := set.Version()
 		if err == nil || !strings.Contains(err.Error(), "CITATION.cff version = \"0.8.7\"") {
 			t.Fatalf("Version() error = %v, want the disagreeing site named", err)
+		}
+
+		if version != "" {
+			t.Errorf("Version() = %q beside its refusal, want none", version)
 		}
 	})
 
@@ -177,8 +181,13 @@ func TestVersionAgreement(t *testing.T) {
 			t.Fatalf("Detect: %v", err)
 		}
 
-		if _, err := set.Version(); err == nil {
-			t.Fatal("Version() reported a version for a tree with no mirrors")
+		version, err := set.Version()
+		if err == nil || err.Error() != "manifest: no version mirrors in this tree" {
+			t.Errorf("Version() error = %v, want the absence of mirrors said", err)
+		}
+
+		if version != "" {
+			t.Errorf("Version() = %q for a tree with no mirrors, want none", version)
 		}
 	})
 }
@@ -277,6 +286,11 @@ func TestForbidding(t *testing.T) {
 			name:   "no release, every site not yet at the next when they disagree",
 			values: []string{"0.0.1", "0.10.0", "0.0.1", "0.0.2"}, want: []int{0, 2, 3},
 		},
+		{
+			name:   "no release, whichever of the two versions comes first",
+			values: []string{"0.0.2", "0.0.1"}, want: []int{0, 1},
+		},
+		{name: "no release, a lone site not yet at the next", values: []string{"0.10.0", "0.0.1"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -309,11 +323,11 @@ func TestStanding(t *testing.T) {
 		want       manifest.Standing
 		refusal    string
 	}{
-		{name: "no mirrors", base: released, next: called, want: manifest.StandingNoMirrors},
-		{name: "no mirrors and no release", want: manifest.StandingNoMirrors},
+		{name: "no mirrors", base: released, next: called, want: "no-mirrors"},
+		{name: "no mirrors and no release", want: "no-mirrors"},
 		{
 			name: "no release, one common version", next: called,
-			values: []string{"0.0.1", "0.0.1"}, want: manifest.StandingAgreement,
+			values: []string{"0.0.1", "0.0.1"}, want: "agreement-only",
 		},
 		{
 			name: "no release, a common version and the next", next: called, values: []string{"0.0.1", "0.10.0"},
@@ -322,11 +336,11 @@ func TestStanding(t *testing.T) {
 		},
 		{
 			name: "every mirror at the last release", base: released, next: called,
-			values: []string{"0.9.0", "0.9.0"}, want: manifest.StandingReleased,
+			values: []string{"0.9.0", "0.9.0"}, want: "ok",
 		},
 		{
 			name: "every mirror at the release the range calls for", base: released, next: called,
-			values: []string{"0.10.0", "0.10.0"}, want: manifest.StandingPending,
+			values: []string{"0.10.0", "0.10.0"}, want: "pending",
 		},
 		{
 			name: "an interrupted rewrite", base: released, next: called, values: []string{"0.9.0", "0.10.0"},
