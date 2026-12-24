@@ -48,10 +48,12 @@ func contractSources(ev *assert.EvidencePolicy) assert.Sources {
 // subjectsDerived and sbomsDerived report which inputs the run reads
 // from the release rather than from a flag.
 func (va *verifyArgs) subjectsDerived() bool {
+	//mutants:equivalent conditional_binary 9 == <= no string sorts before the empty one
 	return va.subjects == ""
 }
 
 func (va *verifyArgs) sbomsDerived() bool {
+	//mutants:equivalent conditional_binary 35 == <= no string sorts before the empty one
 	return va.mode == modeRelease && va.sboms == ""
 }
 
@@ -62,6 +64,8 @@ func (va *verifyArgs) derive(ctx context.Context, e *env, out *latch) error {
 	// read the contract does not read again (stele#579).
 	rel := assert.NewReleaseView(e.newForge(), va.coords.Owner, va.coords.Repo, va.tag)
 
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
+	//mutants:equivalent conditional_binary 27 == <= no string sorts before the empty one
 	if va.signerPin == "" || va.machineryPin == "" {
 		if err := va.derivePins(ctx, e, rel, out); err != nil {
 			return fmt.Errorf("verify: the signing pins of %s: %w", rel, err)
@@ -94,6 +98,7 @@ func (va *verifyArgs) derive(ctx context.Context, e *env, out *latch) error {
 
 		// An explicit plan is used as given; only an absent one is the
 		// release's own.
+		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if va.inventories == "" {
 			va.inventoryList = in.SBOMs.Planned
 			for _, s := range va.inventoryList {
@@ -138,11 +143,13 @@ func (va *verifyArgs) derivePins(ctx context.Context, e *env, rel *assert.Releas
 		return err
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if va.signerPin == "" {
 		va.signerPin = pins.Signer
 		out.logf("verify: derived --signer-digest %s", va.signerPin)
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if va.machineryPin == "" {
 		va.machineryPin = pins.Machinery
 		out.logf("verify: derived --machinery-digest %s", va.machineryPin)
