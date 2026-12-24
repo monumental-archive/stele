@@ -233,7 +233,7 @@ func preparePlan(
 		return err
 	}
 
-	if len(set.Sites) > 0 || set.DateSite != nil {
+	if len(set.Sites) > 0 {
 		date := da.notes.date
 		if date == "" {
 			if date, err = d.date(ctx); err != nil {

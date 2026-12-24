@@ -31,16 +31,19 @@ type bumpArgs struct {
 
 // refusal is the flags' own contradictions, nil when they stand.
 func (b *bumpArgs) refusal() error {
-	switch {
-	case (b.expect != "" || b.manifestDir != "") && !b.check:
+	if (b.expect != "" || b.manifestDir != "") && !b.check {
 		return errors.New("--expect and --manifest-dir judge, so they need --check; a rewrite takes its version" +
 			" from history")
-	case b.expect != "":
-		// Strict: a mirror carries 1.2.3, never v1.2.3, so a stated
-		// version spelled with the tag's prefix could never agree.
-		if _, err := semver.StrictNewVersion(b.expect); err != nil {
-			return fmt.Errorf("--expect %q is not a version (MAJOR.MINOR.PATCH, no prefix): %w", b.expect, err)
-		}
+	}
+
+	if b.expect == "" {
+		return nil
+	}
+
+	// Strict: a mirror carries 1.2.3, never v1.2.3, so a stated
+	// version spelled with the tag's prefix could never agree.
+	if _, err := semver.StrictNewVersion(b.expect); err != nil {
+		return fmt.Errorf("--expect %q is not a version (MAJOR.MINOR.PATCH, no prefix): %w", b.expect, err)
 	}
 
 	return nil
@@ -94,7 +97,7 @@ func runDeriveBump(ctx context.Context, e *env, da *deriveArgs, out *latch) erro
 
 	files := []string{}
 
-	if len(set.Sites) > 0 || set.DateSite != nil {
+	if len(set.Sites) > 0 {
 		// Each mirror must carry the last release, or the release being
 		// cut, which is that release's own write (a re-run, or a run that
 		// finishes an interrupted one). Before a first release, the
@@ -142,10 +145,8 @@ func judgedMirrors(root, manifestDir string, out *latch) (*manifest.Set, error) 
 		return set, nil
 	}
 
-	if len(set.Sites) > 0 {
-		if _, verr := set.Version(); verr != nil {
-			return nil, verr
-		}
+	if _, serr := set.Standing(nil, nil); serr != nil {
+		return nil, serr
 	}
 
 	member, err := manifest.MemberVersion(root, manifestDir)
