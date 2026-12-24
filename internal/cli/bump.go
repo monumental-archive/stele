@@ -31,19 +31,16 @@ type bumpArgs struct {
 
 // refusal is the flags' own contradictions, nil when they stand.
 func (b *bumpArgs) refusal() error {
-	if (b.expect != "" || b.manifestDir != "") && !b.check {
+	switch {
+	case (b.expect != "" || b.manifestDir != "") && !b.check:
 		return errors.New("--expect and --manifest-dir judge, so they need --check; a rewrite takes its version" +
 			" from history")
-	}
-
-	if b.expect == "" {
-		return nil
-	}
-
-	// Strict: a mirror carries 1.2.3, never v1.2.3, so a stated
-	// version spelled with the tag's prefix could never agree.
-	if _, err := semver.StrictNewVersion(b.expect); err != nil {
-		return fmt.Errorf("--expect %q is not a version (MAJOR.MINOR.PATCH, no prefix): %w", b.expect, err)
+	case b.expect != "":
+		// Strict: a mirror carries 1.2.3, never v1.2.3, so a stated
+		// version spelled with the tag's prefix could never agree.
+		if _, err := semver.StrictNewVersion(b.expect); err != nil {
+			return fmt.Errorf("--expect %q is not a version (MAJOR.MINOR.PATCH, no prefix): %w", b.expect, err)
+		}
 	}
 
 	return nil
