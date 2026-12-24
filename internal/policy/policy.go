@@ -362,6 +362,7 @@ func (p *Policy) validateRoots() error {
 
 		seenAttester[*r.AttesterID] = true
 
+		//mutants:equivalent conditional_binary a length is never negative, so <= 0 reads as == 0 does
 		if len(r.MaxLevels) == 0 {
 			return fmt.Errorf(
 				"slsaRootsOfTrust[%d].maxLevels is absent or empty — an attester trusted to nothing is not a root of trust", i,
@@ -439,7 +440,7 @@ func (p *Policy) validateVerdict() error {
 			return fmt.Errorf("trust.verdict.legacyVerdicts[%d].repository must be owner/repo", i)
 		}
 
-		if lv.Tag == nil || *lv.Tag == "" {
+		if blank(lv.Tag) {
 			return fmt.Errorf("trust.verdict.legacyVerdicts[%d].tag is absent or empty", i)
 		}
 
@@ -468,7 +469,7 @@ func (p *Policy) validateDecision() error {
 		return errors.New("trust.decision.predicateType must be present and an https URI")
 	}
 
-	if p.Trust.Decision.RequiredConclusion == nil || *p.Trust.Decision.RequiredConclusion == "" {
+	if blank(p.Trust.Decision.RequiredConclusion) {
 		return errors.New("trust.decision.requiredConclusion is absent or empty")
 	}
 
@@ -476,6 +477,7 @@ func (p *Policy) validateDecision() error {
 }
 
 func (p *Policy) validateBuild() error {
+	//mutants:equivalent conditional_binary a length is never negative, so <= 0 reads as == 0 does
 	if len(p.Build.BuildTypes) == 0 {
 		return errors.New("build.buildTypes is absent or empty — a verifier accepting no buildType verifies nothing")
 	}
@@ -516,19 +518,19 @@ func (p *Policy) validateBuild() error {
 // empty are different mistakes and are refused apart; an empty entry
 // would admit a certificate that states no runner environment at all.
 func runnerEnvironments(envs []string) error {
-	switch {
-	case envs == nil:
+	if envs == nil {
 		return errors.New("build.runnerEnvironments is absent — the runner stance is declared, never defaulted")
-	case len(envs) == 0:
+	}
+
+	//mutants:equivalent conditional_binary a length is never negative, so <= 0 reads as == 0 does
+	if len(envs) == 0 {
 		return errors.New("build.runnerEnvironments is empty — a policy admitting no runner environment" +
 			" admits no release")
 	}
 
-	for i, env := range envs {
-		if env == "" {
-			return fmt.Errorf("build.runnerEnvironments[%d] is empty — a certificate stating no runner"+
-				" environment is not one this list can name", i)
-		}
+	if i := slices.Index(envs, ""); i >= 0 {
+		return fmt.Errorf("build.runnerEnvironments[%d] is empty — a certificate stating no runner"+
+			" environment is not one this list can name", i)
 	}
 
 	return nil
@@ -549,6 +551,7 @@ func (p *Policy) validateEnrichment() error {
 	// An obligation requiring nothing would let an enrichment
 	// claiming nothing pass, which is the decoration this section
 	// exists to end.
+	//mutants:equivalent conditional_binary a length is never negative, so <= 0 reads as == 0 does
 	if len(e.Required) == 0 {
 		return errors.New(
 			"build.enrichment.required is absent or empty — an obligation requiring nothing is not an obligation",
@@ -559,10 +562,12 @@ func (p *Policy) validateEnrichment() error {
 
 	for _, list := range [][]string{e.Required, e.Permitted} {
 		for _, name := range list {
-			switch {
-			case name == "":
+			//mutants:equivalent conditional_binary no string sorts before the empty one, so <= "" reads as == "" does
+			if name == "" {
 				return errors.New("build.enrichment names an empty dependency name")
-			case seen[name]:
+			}
+
+			if seen[name] {
 				return fmt.Errorf(
 					"build.enrichment names %q twice — required and permitted are one closed set, and a name is in it once",
 					name,
@@ -591,7 +596,7 @@ func (p *Policy) validateSource() error {
 		return errors.New("source.provenancePredicateType must be present and an https URI")
 	}
 
-	if s.PropertyPrefix == nil || *s.PropertyPrefix == "" {
+	if blank(s.PropertyPrefix) {
 		return errors.New("source.propertyPrefix is absent or empty")
 	}
 
@@ -599,6 +604,7 @@ func (p *Policy) validateSource() error {
 		return err
 	}
 
+	//mutants:equivalent conditional_binary a length is never negative, so <= 0 reads as == 0 does
 	if len(s.ProtectedBranches) == 0 {
 		return errors.New("source.protectedBranches is absent or empty — a source policy protecting nothing polices nothing")
 	}
@@ -621,11 +627,7 @@ func (p *Policy) validateSource() error {
 		return errors.New("source.healedContinuity is absent — the stance is declared, never defaulted")
 	}
 
-	if err := levelField("source.underclaimLevel", s.UnderclaimLevel); err != nil {
-		return err
-	}
-
-	return nil
+	return levelField("source.underclaimLevel", s.UnderclaimLevel)
 }
 
 // validateLedgers holds the branches to one entry and one ledger each.
@@ -723,7 +725,7 @@ func (p *Policy) validateClaims() error {
 }
 
 func (p *Policy) validateBranch(i int, b ProtectedBranch) error {
-	if b.Name == nil || *b.Name == "" {
+	if blank(b.Name) {
 		return fmt.Errorf("source.protectedBranches[%d].name is absent or empty", i)
 	}
 
@@ -736,6 +738,7 @@ func (p *Policy) validateBranch(i int, b ProtectedBranch) error {
 		return err
 	}
 
+	//mutants:equivalent conditional_binary a length is never negative, so <= 0 reads as == 0 does
 	if len(b.Levels) == 0 {
 		return fmt.Errorf(
 			"source.protectedBranches[%d].levels is absent or empty"+
@@ -764,7 +767,7 @@ func validateLegacyLeaves(field string, leaves []LegacyLeaf) error {
 			return fmt.Errorf("%s.legacyLeaves[%d].revision must be the full 40-hex identifier", field, i)
 		}
 
-		if l.Reason == nil || *l.Reason == "" {
+		if blank(l.Reason) {
 			return fmt.Errorf("%s.legacyLeaves[%d].reason is absent or empty — a silent exception is silence", field, i)
 		}
 	}
@@ -791,6 +794,7 @@ func validateLevelClaims(field string, levels []LevelClaim, prefix *string) erro
 
 		seen[*lc.Level] = true
 
+		//mutants:equivalent conditional_binary a length is never negative, so <= 0 reads as == 0 does
 		if len(lc.RequiredProperties) == 0 {
 			return fmt.Errorf(
 				"%s.levels[%d].requiredProperties is absent or empty"+
@@ -801,7 +805,7 @@ func validateLevelClaims(field string, levels []LevelClaim, prefix *string) erro
 		for j, rp := range lc.RequiredProperties {
 			where := fmt.Sprintf("%s.levels[%d].requiredProperties[%d]", field, i, j)
 
-			if rp.Name == nil || *rp.Name == "" {
+			if blank(rp.Name) {
 				return fmt.Errorf("%s.name is absent or empty", where)
 			}
 
@@ -820,6 +824,12 @@ func validateLevelClaims(field string, levels []LevelClaim, prefix *string) erro
 	}
 
 	return nil
+}
+
+// blank reports whether a string field is absent or empty.
+func blank(v *string) bool {
+	//mutants:equivalent conditional_binary no string sorts before the empty one, so <= "" reads as == "" does
+	return v == nil || *v == ""
 }
 
 // workflowField refuses an absent or malformed workflow identity.

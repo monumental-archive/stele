@@ -284,7 +284,7 @@ func TestLoadRefusals(t *testing.T) {
 			"verifier workflow absent",
 			`"verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml",`,
 			``,
-			"trust.verdict.verifierWorkflow",
+			"trust.verdict.verifierWorkflow must be present and owner/repo/path-to-workflow",
 		},
 		{
 			"legacy verdict repo malformed",
@@ -298,6 +298,14 @@ func TestLoadRefusals(t *testing.T) {
 			`"tag": "v0.1.0", "signerWorkflow": "acme/signer/.github/workflows/sign.yml"`,
 			`"tag": "v0.1.0", "signerWorkflow": "nope"`,
 			"legacyVerdicts[0].signerWorkflow",
+		},
+		{
+			"the second legacy verdict's signer malformed",
+			`"legacyVerdicts": [`,
+			`"legacyVerdicts": [
+        {"repository": "acme/lab", "tag": "v0.0.9", "signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
+        {"repository": "acme/lab", "tag": "v0.0.8", "signerWorkflow": "nope"},`,
+			"trust.verdict.legacyVerdicts[1].signerWorkflow must be present and owner/repo/path-to-workflow",
 		},
 		{
 			"decision signer malformed",
@@ -353,7 +361,7 @@ func TestLoadRefusals(t *testing.T) {
 			"build level malformed",
 			`"targetLevel": "SLSA_BUILD_LEVEL_3"`,
 			`"targetLevel": "SLSA_BUILD_L3"`,
-			"build.targetLevel",
+			"build.targetLevel must be present and SLSA_<TRACK>_LEVEL_<N>",
 		},
 		{"runner environments absent", `,
     "runnerEnvironments": ["github-hosted"]`, ``, "build.runnerEnvironments is absent"},
@@ -361,13 +369,20 @@ func TestLoadRefusals(t *testing.T) {
 			"runner environments empty",
 			`"runnerEnvironments": ["github-hosted"]`,
 			`"runnerEnvironments": []`,
-			"build.runnerEnvironments is empty",
+			"build.runnerEnvironments is empty — a policy admitting no runner environment admits no release",
+		},
+		{
+			"the first runner environment entry empty",
+			`"runnerEnvironments": ["github-hosted"]`,
+			`"runnerEnvironments": ["", "github-hosted"]`,
+			"build.runnerEnvironments[0] is empty",
 		},
 		{
 			"a runner environment entry empty",
 			`"runnerEnvironments": ["github-hosted"]`,
 			`"runnerEnvironments": ["github-hosted", ""]`,
-			"build.runnerEnvironments[1] is empty",
+			"build.runnerEnvironments[1] is empty — a certificate stating no runner environment" +
+				" is not one this list can name",
 		},
 		{
 			"the retired runner boolean is an unknown key",
@@ -448,7 +463,7 @@ func TestLoadRefusals(t *testing.T) {
           {"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}
         ]}]`,
 			`"levels": []`,
-			"protectedBranches[0].levels is absent or empty",
+			"source.protectedBranches[0].levels is absent or empty — a level established by nothing is claimed by anything",
 		},
 		{
 			"a level claim naming no readable level",
@@ -477,7 +492,7 @@ func TestLoadRefusals(t *testing.T) {
 			"a required property with no name",
 			`{"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}`,
 			`{"name": "", "since": "2026-08-09T16:29:06+01:00"}`,
-			"name is absent or empty",
+			"source.protectedBranches[0].levels[0].requiredProperties[0].name is absent or empty",
 		},
 		{
 			"branch level malformed",
@@ -491,7 +506,8 @@ func TestLoadRefusals(t *testing.T) {
           {"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}
         ]}]`,
 			`"levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": []}]`,
-			"requiredProperties is absent or empty",
+			"source.protectedBranches[0].levels[0].requiredProperties is absent or empty" +
+				" — a level required by nothing is claimed by anything",
 		},
 		{
 			"property outside prefix",
@@ -790,7 +806,7 @@ func TestLoadClaimsTable(t *testing.T) {
 		{
 			"the table's own validation runs at load",
 			`{"properties": [{"name": "ACME_SOURCE_GATED", "scope": "branchRules"}]}`,
-			"declares no match",
+			"source.claims.properties[ACME_SOURCE_GATED] is rules-scoped but declares no match",
 		},
 		{
 			"a matcher outside the language",
