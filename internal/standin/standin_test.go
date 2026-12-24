@@ -262,14 +262,18 @@ func TestANamedArgumentIsAnsweredAndTheRestPassedOn(t *testing.T) {
 
 // refusal is a testing.TB that keeps what a function refused with and,
 // as testing does, the first file on the way there that did not call
-// itself a helper.
+// itself a helper. The temporary directory it gives is dir, so that a
+// test can say what a function finds there.
 type refusal struct {
 	testing.TB
 
+	dir     string
 	helpers map[string]bool
 	said    string
 	file    string
 }
+
+func (r *refusal) TempDir() string { return r.dir }
 
 func (r *refusal) Helper() { r.helpers[callers()[0].Function] = true }
 
@@ -335,7 +339,9 @@ func TestNothingPlantedIsExecutable(t *testing.T) {
 func TestRefusals(t *testing.T) {
 	t.Parallel()
 
-	plant := func(tb testing.TB, _ string) { tb.Helper(); standin.Plant(tb, "absent/tool", &standin.Spec{}) }
+	plant := func(name string) func(testing.TB, string) {
+		return func(tb testing.TB, _ string) { tb.Helper(); standin.Plant(tb, name, &standin.Spec{}) }
+	}
 	calls := func(tb testing.TB, dir string) { tb.Helper(); standin.Calls(tb, dir) }
 	argv := func(tb testing.TB, dir string) { tb.Helper(); standin.Argv(tb, dir) }
 
@@ -348,7 +354,21 @@ func TestRefusals(t *testing.T) {
 		{
 			name:  "a name in a directory that is not there",
 			setup: func(*testing.T, string) {},
-			ask:   plant, says: "standin: planting absent/tool: symlink",
+			ask:   plant("absent/tool"), says: "standin: planting absent/tool: linking the test binary: symlink",
+		},
+		{
+			name:  "a directory that is not there to plant in",
+			setup: func(t *testing.T, dir string) { t.Helper(); removeAll(t, dir) },
+			ask:   plant("tool"), says: "standin: planting tool: writing the spec: open",
+		},
+		{
+			name: "a directory where no record can be created",
+			setup: func(t *testing.T, dir string) {
+				t.Helper()
+				remove(t, filepath.Join(dir, "calls"))
+				mkdir(t, filepath.Join(dir, "calls"))
+			},
+			ask: plant("tool"), says: "standin: planting tool: creating the record: open",
 		},
 		{
 			name:  "a directory nothing was planted in",
@@ -380,7 +400,7 @@ func TestRefusals(t *testing.T) {
 			dir := standin.Plant(t, "tool", &standin.Spec{})
 			tt.setup(t, dir)
 
-			r := &refusal{TB: t, helpers: map[string]bool{}}
+			r := &refusal{TB: t, dir: dir, helpers: map[string]bool{}}
 			done := make(chan struct{})
 
 			go func() {
@@ -567,6 +587,14 @@ func remove(t *testing.T, path string) {
 	t.Helper()
 
 	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func removeAll(t *testing.T, path string) {
+	t.Helper()
+
+	if err := os.RemoveAll(path); err != nil {
 		t.Fatal(err)
 	}
 }

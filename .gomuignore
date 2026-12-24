@@ -3,7 +3,9 @@
 # into the weekly mutation run (.github/workflows/mutants.yml).
 #
 # It holds NO pattern, by rule: a pattern drops whole files from the run
-# and from the count. An equivalent mutant is recorded at its site
-# instead, with its reason:
+# and from the count. A mutant no input can tell from the code, or one
+# on a line no test can run, is recorded at its site instead, by the
+# name the run prints for it (the arrow left out) and with its reason:
 #
-#   //mutants:equivalent <type> <reason>
+#   //mutants:equivalent <type> <column> <original> <written> <reason>
+#   //mutants:unreachable <type> <column> <original> <written> <reason>

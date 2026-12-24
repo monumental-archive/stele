@@ -124,7 +124,6 @@ func parseHeader(header string) (Commit, error) {
 	}
 
 	description = strings.TrimSpace(description)
-	//mutants:equivalent conditional_binary no string sorts before the empty one
 	if description == "" {
 		return Commit{}, fmt.Errorf("%w: no description after the type", ErrNotConventional)
 	}
@@ -167,7 +166,6 @@ func splitTypeScope(prefix string) (typeScope, error) {
 		}
 
 		ts = typeScope{typ: prefix[:open], scope: prefix[open+1 : len(prefix)-1]}
-		//mutants:equivalent conditional_binary no string sorts before the empty one
 		if ts.scope == "" {
 			return typeScope{}, fmt.Errorf("%w: scope is empty", ErrNotConventional)
 		}
@@ -177,7 +175,6 @@ func splitTypeScope(prefix string) (typeScope, error) {
 		}
 	}
 
-	//mutants:equivalent conditional_binary no string sorts before the empty one
 	if ts.typ == "" {
 		return typeScope{}, fmt.Errorf("%w: no type", ErrNotConventional)
 	}
@@ -241,7 +238,6 @@ func parseFooters(lines []string) []Footer {
 			continue
 		}
 
-		//mutants:equivalent conditional_binary no string sorts before the empty one
 		open = open && strings.TrimSpace(line) != ""
 		if open {
 			footers[len(footers)-1].value += "\n" + line
