@@ -129,10 +129,7 @@ func (s *Session) Close() error {
 	var errs []error
 
 	for key, f := range s.repos {
-		if err := f.Close(); err != nil {
-			errs = append(errs, err)
-		}
-
+		errs = append(errs, f.Close())
 		delete(s.repos, key)
 	}
 
