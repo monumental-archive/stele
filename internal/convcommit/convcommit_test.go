@@ -2,6 +2,7 @@ package convcommit_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,20 +16,24 @@ func TestParseRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		in   string
+		why  string // what follows the sentinel's own words
 	}{
-		{"empty message", ""},
-		{"prose with no colon", "update the readme"},
-		{"merge commit", "Merge branch 'main' into topic"},
-		{"colon with no space", "feat:no space after the colon"},
-		{"revert of a conventional commit is prose", `Revert "feat: add a thing"`},
-		{"no description", "feat: "},
-		{"whitespace-only description", "feat:    "},
-		{"no type", "(api): add a thing"},
-		{"unclosed scope", "feat(api: add a thing"},
-		{"empty scope", "feat(): add a thing"},
-		{"nested parentheses in scope", "feat((api)): add a thing"},
-		{"type carries a space", "my feat: add a thing"},
-		{"type carries punctuation", "feat.: add a thing"},
+		{"empty message", "", ""},
+		{"prose with no colon", "update the readme", ""},
+		{"merge commit", "Merge branch 'main' into topic", ""},
+		{"colon with no space", "feat:no space after the colon", ""},
+		{
+			"revert of a conventional commit is prose", `Revert "feat: add a thing"`,
+			`: type "Revert \"feat" is not a bare word`,
+		},
+		{"no description", "feat: ", ": no description after the type"},
+		{"whitespace-only description", "feat:    ", ": no description after the type"},
+		{"no type", "(api): add a thing", ": no type"},
+		{"unclosed scope", "feat(api: add a thing", ": scope is not closed"},
+		{"empty scope", "feat(): add a thing", ": scope is empty"},
+		{"nested parentheses in scope", "feat((api)): add a thing", ": scope contains parentheses"},
+		{"type carries a space", "my feat: add a thing", `: type "my feat" is not a bare word`},
+		{"type carries punctuation", "feat.: add a thing", `: type "feat." is not a bare word`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := convcommit.Parse(tc.in)
@@ -38,6 +43,10 @@ func TestParseRefuses(t *testing.T) {
 
 			if !errors.Is(err, convcommit.ErrNotConventional) {
 				t.Errorf("Parse(%q) error = %v, want it to wrap ErrNotConventional", tc.in, err)
+			}
+
+			if want := "convcommit: message has no conventional commit header" + tc.why; err.Error() != want {
+				t.Errorf("Parse(%q) error = %q, want %q", tc.in, err, want)
 			}
 		})
 	}
@@ -80,6 +89,10 @@ func TestParseHeader(t *testing.T) {
 		{
 			name: "hyphenated type", in: "build-system: retune",
 			typ: "build-system", desc: "retune",
+		},
+		{
+			name: "a type may hold the first and last of each range", in: "az-AZ-09: retune",
+			typ: "az-az-09", desc: "retune",
 		},
 		{
 			name: "description may contain a colon", in: "docs: release: describe the phases",
@@ -153,6 +166,12 @@ func TestBreakingIsEitherMechanism(t *testing.T) {
 			breaking: true,
 			desc:     "node 6 is end of life.",
 		},
+		{
+			name:     "the first of two breaking footers describes the break",
+			in:       "chore: drop Node\n\nBREAKING CHANGE: node 6 is gone.\nBREAKING CHANGE: so is node 8.",
+			breaking: true,
+			desc:     "node 6 is gone.",
+		},
 		// §15's one exception: BREAKING CHANGE is the single
 		// case-sensitive unit. A lowercase token is an ordinary footer,
 		// and reading it as a break would let a typo mint a major.
@@ -169,6 +188,11 @@ func TestBreakingIsEitherMechanism(t *testing.T) {
 		{
 			name:     "no declaration at all",
 			in:       "fix: a small thing\n\nRefs: #1",
+			breaking: false,
+		},
+		{
+			name:     "a token that sorts before the breaking ones is not one",
+			in:       "fix: a small thing\n\nAcked-by: Z",
 			breaking: false,
 		},
 	} {
@@ -235,7 +259,7 @@ Refs: #123`
 }
 
 // §8's second separator, and §10's rule that a footer value runs until
-// the next token — including across newlines.
+// the next token — across the newlines of its paragraph.
 func TestFooterSeparatorsAndContinuation(t *testing.T) {
 	const message = `feat: a thing
 
@@ -275,6 +299,70 @@ Signed-off-by: A Person <a@example.com>`
 			t.Errorf("footer %d = %q: %q, want %q: %q",
 				i, footers[i].Token(), footers[i].Value(), w.token, w.value)
 		}
+	}
+}
+
+// A footer's value is one paragraph: a blank line ends it, and what
+// stands after belongs to no footer until a line that is one. The rule is
+// where a line stands, never what it says, so a separator a forge writes
+// ahead of its own trailers and a line of prose are left out alike.
+func TestFooterValueEndsAtABlankLine(t *testing.T) {
+	type footer struct{ token, value string }
+
+	const twoLines = "the first line\nand the second"
+
+	for _, tc := range []struct {
+		name     string
+		in       string
+		breaking string
+		footers  []footer
+	}{
+		{
+			name: "a separator and trailers after a breaking change",
+			in: "feat: a thing\n\nBREAKING CHANGE: " + twoLines + "\n\n---------\n\n" +
+				"Signed-off-by: A Person <a@example.com>\nCo-authored-by: B Person <b@example.com>\n",
+			breaking: twoLines,
+			footers: []footer{
+				{"BREAKING CHANGE", twoLines},
+				{"Signed-off-by", "A Person <a@example.com>"},
+				{"Co-authored-by", "B Person <b@example.com>"},
+			},
+		},
+		{
+			name:    "prose after a blank line",
+			in:      "fix: a thing\n\nReviewed-by: Z\n\nprose of no footer\nover two lines",
+			footers: []footer{{"Reviewed-by", "Z"}},
+		},
+		{
+			name:    "a separator after a footer that is not breaking",
+			in:      "fix: a thing\n\nRefs: #12\n\n---------\n\nSigned-off-by: A Person <a@example.com>",
+			footers: []footer{{"Refs", "#12"}, {"Signed-off-by", "A Person <a@example.com>"}},
+		},
+		{
+			name:    "a line of spaces is blank",
+			in:      "fix: a thing\n\nRefs: #12\n  \nprose of no footer",
+			footers: []footer{{"Refs", "#12"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			commit, err := convcommit.Parse(tc.in)
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+
+			if got := commit.BreakingDescription(); got != tc.breaking {
+				t.Errorf("BreakingDescription() = %q, want %q", got, tc.breaking)
+			}
+
+			got := make([]footer, 0, len(tc.footers))
+			for _, f := range commit.Footers() {
+				got = append(got, footer{f.Token(), f.Value()})
+			}
+
+			if !slices.Equal(got, tc.footers) {
+				t.Errorf("Footers() = %q, want %q", got, tc.footers)
+			}
+		})
 	}
 }
 

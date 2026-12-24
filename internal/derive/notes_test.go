@@ -38,26 +38,39 @@ func TestNewNotesRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		opts derive.NotesOptions
+		want string
 	}{
-		{name: "empty heading in the ordering", opts: derive.NotesOptions{Order: []string{""}}},
+		{
+			name: "empty heading in the ordering",
+			opts: derive.NotesOptions{Order: []string{""}},
+			want: "derive: an empty heading cannot be ordered",
+		},
 		{
 			name: "heading ordered twice",
 			opts: derive.NotesOptions{Order: []string{"Added", "Added"}},
+			want: `derive: heading "Added" is ordered twice`,
 		},
 		// Refused rather than appended last: silently ordering it is a
 		// decision nobody made, and it would move on the next addition.
 		{
 			name: "a heading appears in no ordering",
 			opts: derive.NotesOptions{Groups: map[string]string{"feat": "Added"}, Order: []string{"Fixed"}},
+			want: `derive: heading "Added" for type "feat" appears in no ordering`,
 		},
 		{
 			name: "the breaking heading appears in no ordering",
 			opts: derive.NotesOptions{Order: []string{"Added"}, BreakingGroup: "Breaking"},
+			want: `derive: breaking heading "Breaking" appears in no ordering`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := derive.NewNotes(&tc.opts); err == nil {
+			_, err := derive.NewNotes(&tc.opts)
+			if err == nil {
 				t.Fatal("NewNotes accepted conventions it cannot render deterministically")
+			}
+
+			if err.Error() != tc.want {
+				t.Errorf("NewNotes error = %q, want %q", err, tc.want)
 			}
 		})
 	}
@@ -114,19 +127,35 @@ func TestDeclaredSilence(t *testing.T) {
 }
 
 func TestRenderRefuses(t *testing.T) {
-	t.Run("conventions not built by NewNotes", func(t *testing.T) {
-		var zero derive.Notes
+	for _, tc := range []struct {
+		name  string
+		notes *derive.Notes
+		rel   derive.Release
+		want  string
+	}{
+		{
+			name:  "conventions not built by NewNotes",
+			notes: &derive.Notes{},
+			rel:   derive.Release{Version: mustVersion(t, "1.0.0")},
+			want:  "derive: notes conventions were not built by NewNotes",
+		},
+		{
+			name:  "no version",
+			notes: testNotes(t),
+			want:  "derive: no version to render notes for",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.notes.Render(tc.rel, nil)
+			if err == nil {
+				t.Fatalf("Render() = %q, want an error", got)
+			}
 
-		if _, err := zero.Render(derive.Release{Version: mustVersion(t, "1.0.0")}, nil); err == nil {
-			t.Fatal("a zero Notes rendered")
-		}
-	})
-
-	t.Run("no version", func(t *testing.T) {
-		if _, err := testNotes(t).Render(derive.Release{}, nil); err == nil {
-			t.Fatal("rendered notes for no version")
-		}
-	})
+			if got != "" || err.Error() != tc.want {
+				t.Errorf("Render() = %q, %q; want no text and %q", got, err, tc.want)
+			}
+		})
+	}
 }
 
 // The shape the corpus renders, reproduced from commits alone.
@@ -176,6 +205,8 @@ func TestRenderLiftsBreakingChanges(t *testing.T) {
 		"feat: an ordinary feature",
 		"feat!: a breaking feature",
 		"docs: a note\n\nBREAKING CHANGE: even a silent type can break",
+		"feat: one flag (#12)\n\nBREAKING CHANGE: the old flag\n- and its alias -\nare gone.",
+		"docs: a footer of spaces\n\nBREAKING CHANGE:   ",
 	))
 	if err != nil {
 		t.Fatalf("Render: %v", err)
@@ -189,7 +220,15 @@ func TestRenderLiftsBreakingChanges(t *testing.T) {
 		t.Fatalf("Render() =\n%s\nwant Breaking before Added", got)
 	}
 
-	for _, want := range []string{"- a breaking feature", "- even a silent type can break", "- an ordinary feature"} {
+	for _, want := range []string{
+		"- a breaking feature\n",
+		"- even a silent type can break\n",
+		// The commit body's wrap is not the sentence's: one entry, one line.
+		"- the old flag - and its alias - are gone. ([#12](https://example.test/o/r/pull/12))\n",
+		// A footer that says nothing leaves the subject to serve.
+		"- a footer of spaces\n",
+		"- an ordinary feature\n",
+	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("Render() =\n%s\nwant it to contain %q", got, want)
 		}
@@ -239,6 +278,36 @@ func TestRenderWithoutLinks(t *testing.T) {
 	}
 
 	want := "## 1.0.1 - 2026-08-16\n\n### Fixed\n\n- repair it (#7)\n- repair another thing\n"
+	if got != want {
+		t.Errorf("Render() =\n%q\nwant\n%q", got, want)
+	}
+}
+
+// With no breaking heading, a break stays in its type's group under its
+// subject; with no compare prefix, a release that has a predecessor
+// links itself.
+func TestRenderWithoutBreakingGroupOrCompareURL(t *testing.T) {
+	n, err := derive.NewNotes(&derive.NotesOptions{
+		Groups:     map[string]string{"feat": "Added"},
+		Order:      []string{"Added"},
+		ReleaseURL: "https://example.test/o/r/releases/tag/",
+	})
+	if err != nil {
+		t.Fatalf("NewNotes: %v", err)
+	}
+
+	got, err := n.Render(derive.Release{
+		Version:   mustVersion(t, "2.0.0"),
+		Previous:  mustVersion(t, "1.0.0"),
+		TagPrefix: "v",
+		Date:      "2026-08-16",
+	}, parseAll(t, "feat: a new flag\n\nBREAKING CHANGE: the old flag is gone"))
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+
+	want := "## [2.0.0](https://example.test/o/r/releases/tag/v2.0.0) - 2026-08-16\n" +
+		"\n### Added\n\n- a new flag\n"
 	if got != want {
 		t.Errorf("Render() =\n%q\nwant\n%q", got, want)
 	}
