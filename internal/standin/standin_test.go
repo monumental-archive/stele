@@ -163,7 +163,7 @@ func TestEveryCallIsRecorded(t *testing.T) {
 
 	dir := standin.Plant(t, "tool", &standin.Spec{})
 	if got := standin.Calls(t, dir); len(got) != 0 {
-		t.Fatalf("calls before the first = %q", got)
+		t.Fatalf("calls before the first = %v", got)
 	}
 
 	want := [][]string{{"init", "two\nlines", ""}, {"fetch"}}
@@ -173,8 +173,89 @@ func TestEveryCallIsRecorded(t *testing.T) {
 		}
 	}
 
-	if got := standin.Calls(t, dir); !slices.EqualFunc(got, want, slices.Equal) {
-		t.Fatalf("calls = %q, want %q", got, want)
+	same := func(c standin.Call, args []string) bool { return slices.Equal(c.Args, args) }
+	if got := standin.Calls(t, dir); !slices.EqualFunc(got, want, same) {
+		t.Fatalf("calls = %v, want %q", got, want)
+	}
+}
+
+// TestACallsEnvironmentIsRecorded: the record holds what the call was
+// started with, each value whole, and a printed call leaves it out.
+func TestACallsEnvironmentIsRecorded(t *testing.T) {
+	t.Parallel()
+
+	dir := standin.Plant(t, "tool", &standin.Spec{})
+	env := []string{standin.Env + "=1", "FIRST=two\nlines", "SECOND="}
+
+	cmd := exec.CommandContext(t.Context(), filepath.Join(dir, "tool"), "push", "a b")
+	cmd.Env = env
+
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Run = %v: %s", err, out)
+	}
+
+	calls := standin.Calls(t, dir)
+	if len(calls) != 1 {
+		t.Fatalf("recorded %d calls, want one", len(calls))
+	}
+
+	if !slices.Equal(calls[0].Env, env) {
+		t.Fatalf("environment = %q, want %q", calls[0].Env, env)
+	}
+
+	if got := fmt.Sprint(calls); got != `[["push" "a b"]]` {
+		t.Fatalf("the calls print as %s, want their arguments alone", got)
+	}
+}
+
+// TestANamedArgumentIsAnsweredAndTheRestPassedOn: passing a call on is
+// an answer like any other, for a named argument or for anything else.
+func TestANamedArgumentIsAnsweredAndTheRestPassedOn(t *testing.T) {
+	t.Parallel()
+
+	echo, err := exec.LookPath("echo")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	canned := standin.Answer{Stdout: "canned\n"}
+
+	for _, tt := range []struct {
+		name string
+		spec standin.Spec
+		args []string
+		want string
+	}{
+		{
+			name: "a named argument answered",
+			spec: standin.Spec{PassOn: echo, Answers: map[string]standin.Answer{"rev-list": canned}},
+			args: []string{"-C", "dir", "rev-list"}, want: "canned\n",
+		},
+		{
+			name: "every other call passed on",
+			spec: standin.Spec{PassOn: echo, Answers: map[string]standin.Answer{"rev-list": canned}},
+			args: []string{"-C", "dir", "fetch"}, want: "-C dir fetch\n",
+		},
+		{
+			name: "a named argument passed on",
+			spec: standin.Spec{Stdout: "canned\n", Answers: map[string]standin.Answer{"fetch": {PassOn: echo}}},
+			args: []string{"-C", "dir", "fetch"}, want: "-C dir fetch\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := standin.Plant(t, "tool", &tt.spec)
+
+			out, err := exec.CommandContext(t.Context(), filepath.Join(dir, "tool"), tt.args...).Output()
+			if err != nil || string(out) != tt.want {
+				t.Fatalf("output = %q, %v, want %q", out, err, tt.want)
+			}
+
+			if got := standin.Argv(t, dir); !slices.Equal(got, tt.args) {
+				t.Fatalf("argv = %q, want %q", got, tt.args)
+			}
+		})
 	}
 }
 
@@ -226,7 +307,7 @@ func TestReadersRefuse(t *testing.T) {
 			name: "the one call of a stand-in run twice",
 			setup: func(t *testing.T, dir string) {
 				t.Helper()
-				write(t, filepath.Join(dir, "calls"), "[\"a\"]\n[\"b\"]\n")
+				write(t, filepath.Join(dir, "calls"), `{"Args":["a"]}{"Args":["b"]}`)
 			},
 			read: argv, says: "was run 2 times, not once",
 		},

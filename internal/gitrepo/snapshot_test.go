@@ -3,7 +3,6 @@ package gitrepo_test
 import (
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/standin"
 )
 
 func snapshotAt(t *testing.T, r *gitrepo.Repo, ref string) *chain.History {
@@ -274,19 +274,7 @@ func TestSnapshotRefusals(t *testing.T) {
 func TestSnapshotRefusesALineItCannotRead(t *testing.T) {
 	fx := repo(t)
 
-	git, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	bin := t.TempDir()
-	script := "#!/bin/sh\ncase \"$*\" in *rev-list*) echo 'not a commit'; exit 0;; esac\nexec '" + git + "' \"$@\"\n"
-
-	if werr := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); werr != nil {
-		t.Fatal(werr)
-	}
-
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	plantGit(t, map[string]standin.Answer{"rev-list": {Stdout: "not a commit\n"}})
 
 	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {

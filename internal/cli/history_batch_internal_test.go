@@ -17,9 +17,9 @@ import (
 )
 
 // gitStarts runs fn with the git on PATH replaced by a stand-in that
-// passes each call on to the real one, and returns the arguments of
-// every git it started.
-func gitStarts(t *testing.T, fn func()) [][]string {
+// passes each call on to the real one, and returns every call it was
+// given.
+func gitStarts(t *testing.T, fn func()) []standin.Call {
 	t.Helper()
 
 	git, err := exec.LookPath("git")
@@ -63,7 +63,7 @@ func (w *splitWorld) linked(t *testing.T, n int) string {
 // TestChainReadsHistoryInBatches: `verify chain` starts as many git
 // processes over a chain of six links as over a chain of three.
 func TestChainReadsHistoryInBatches(t *testing.T) {
-	starts := func(links int) [][]string {
+	starts := func(links int) []standin.Call {
 		w := newSplitWorld(t)
 		dir := clone(t, w.linked(t, links))
 
@@ -87,7 +87,7 @@ func TestChainReadsHistoryInBatches(t *testing.T) {
 
 	three, six := starts(3), starts(6)
 	if len(three) != len(six) {
-		t.Fatalf("verify chain started %d git process(es) over 3 links and %d over 6, want the same:\n%q",
+		t.Fatalf("verify chain started %d git process(es) over 3 links and %d over 6, want the same:\n%v",
 			len(three), len(six), six)
 	}
 }
@@ -96,7 +96,7 @@ func TestChainReadsHistoryInBatches(t *testing.T) {
 // revision starts as many git processes when six linked commits lie
 // between it and genesis as when three do.
 func TestChainEmissionReadsHistoryInBatches(t *testing.T) {
-	starts := func(links int) [][]string {
+	starts := func(links int) []standin.Call {
 		w := newSplitWorld(t)
 		remote := w.linked(t, links)
 		pushed := w.commit(t, "the push")
@@ -114,7 +114,7 @@ func TestChainEmissionReadsHistoryInBatches(t *testing.T) {
 
 	three, six := starts(3), starts(6)
 	if len(three) != len(six) {
-		t.Fatalf("emit chain started %d git process(es) over 3 linked commits and %d over 6, want the same:\n%q",
+		t.Fatalf("emit chain started %d git process(es) over 3 linked commits and %d over 6, want the same:\n%v",
 			len(three), len(six), six)
 	}
 }

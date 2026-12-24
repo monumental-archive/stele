@@ -609,12 +609,12 @@ func TestAFailedCommandNamesItself(t *testing.T) {
 
 			calls := standin.Calls(t, filepath.Dir(git))
 
-			made := slices.IndexFunc(calls, func(args []string) bool { return args[0] == "init" })
+			made := slices.IndexFunc(calls, func(c standin.Call) bool { return c.Args[0] == "init" })
 			if made < 0 {
-				t.Fatalf("git was never asked to init: %q", calls)
+				t.Fatalf("git was never asked to init: %v", calls)
 			}
 
-			if want := strings.ReplaceAll(tc.says, "DIR", calls[made][3]); err.Error() != want {
+			if want := strings.ReplaceAll(tc.says, "DIR", calls[made].Args[3]); err.Error() != want {
 				t.Fatalf("err =\n%s\nwant\n%s", err, want)
 			}
 		})
@@ -741,7 +741,7 @@ func TestTheCredentialTravelsAsAHeaderAndNowhereElse(t *testing.T) {
 		t.Fatalf("Authorization headers = %q, want the basic credential", seen)
 	}
 
-	logged := fmt.Sprintf("%q", standin.Calls(t, filepath.Dir(wrapper)))
+	logged := fmt.Sprint(standin.Calls(t, filepath.Dir(wrapper)))
 
 	if !strings.Contains(logged, "fetch") {
 		t.Fatalf("the wrapper saw no fetch:\n%s", logged)
@@ -830,7 +830,7 @@ func TestNoHelperAndNoPromptRuns(t *testing.T) {
 	}
 
 	if asked := standin.Calls(t, filepath.Dir(asker)); len(asked) != 0 {
-		t.Fatalf("a credential helper or askpass program ran: %q", asked)
+		t.Fatalf("a credential helper or askpass program ran: %v", asked)
 	}
 }
 

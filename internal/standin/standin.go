@@ -24,9 +24,10 @@
 // A Spec says what a stand-in does with a call. It holds one answer
 // (output, error output, exit status) per named argument and one for
 // anything else: a call gets the answer of the first of its arguments
-// that names one, and the answer for anything else when none does. Or
-// it passes every call on to a real executable. Either way each call is
-// recorded, and Calls reads the record back.
+// that names one, and the answer for anything else when none does. An
+// answer can also be to pass the call on to a real executable. Every
+// call is recorded, its arguments and its environment, and Calls reads
+// the record back.
 package standin
 
 import (
@@ -63,9 +64,9 @@ const (
 	fileAnswers    = "answers"
 	filePassOn     = "pass-on"
 
-	// fileCalls is where a stand-in records its calls: the arguments of
-	// each as one JSON array, a line per call. Planting creates it empty,
-	// so a stand-in never run is told from a directory that holds none.
+	// fileCalls is where a stand-in records its calls: each a Call as
+	// JSON, on a line of its own. Planting creates it empty, so a
+	// stand-in never run is told from a directory that holds none.
 	fileCalls = "calls"
 )
 
@@ -85,29 +86,42 @@ type Answer struct {
 	Stdout string
 	Stderr string
 	Exit   int
+
+	// PassOn, when set, is the path of a real executable that answers in
+	// place of the rest: the stand-in becomes it, run with the call's own
+	// arguments, streams and environment.
+	PassOn string
 }
 
-// Spec is what one stand-in does when run, in this order: record its
-// arguments, drop Marker into the directory it was run in, replay its
+// Call is one recorded run of a stand-in: its arguments, and the
+// environment it was started with as "key=value" pairs.
+type Call struct {
+	Args []string
+	Env  []string
+}
+
+// String is the call's arguments, quoted. The environment is left out,
+// so that a test printing its calls never prints a credential the
+// machine's own environment holds.
+func (c Call) String() string { return fmt.Sprintf("%q", c.Args) }
+
+// Spec is what one stand-in does when run, in this order: record the
+// call, drop Marker into the directory it was run in, replay its
 // answer's output and error output, write Write to the path that
 // follows the WriteAfter flag in its arguments, and exit with the
-// answer's status. The zero Spec records its arguments and exits 0.
+// answer's status. An answer that passes the call on takes the place of
+// everything after Marker. The zero Spec records the call and exits 0.
 type Spec struct {
-	// Stdout, Stderr and Exit are the answer for anything else: a call
-	// none of whose arguments names one of Answers.
+	// Stdout, Stderr, Exit and PassOn are the answer for anything else: a
+	// call none of whose arguments names one of Answers.
 	Stdout string
 	Stderr string
 	Exit   int
+	PassOn string
 
 	// Answers holds one answer per named argument. A call gets the
 	// answer of the first of its arguments that names one.
 	Answers map[string]Answer
-
-	// PassOn, when set, is the path of a real executable that takes the
-	// place of every answer: once the call is recorded and the marker
-	// dropped, the stand-in becomes that executable, run with the same
-	// arguments, streams and environment.
-	PassOn string
 
 	// Marker, when set, is a file name the stand-in creates in its
 	// working directory — the proof of WHERE the tool ran.
@@ -177,9 +191,9 @@ func Plant(tb testing.TB, name string, s *Spec) string {
 	return dir
 }
 
-// Calls reads back the arguments of every call the stand-in in dir was
-// given, in the order they came; none when it was never run.
-func Calls(tb testing.TB, dir string) [][]string {
+// Calls reads back every call the stand-in in dir was given, in the
+// order they came; none when it was never run.
+func Calls(tb testing.TB, dir string) []Call {
 	tb.Helper()
 
 	raw, err := rootdir.ReadFile(dir, fileCalls)
@@ -187,7 +201,7 @@ func Calls(tb testing.TB, dir string) [][]string {
 		tb.Fatalf("no stand-in was planted in %s: %v", dir, err)
 	}
 
-	calls, err := jsonx.DecodeForeignStream[[]string](raw)
+	calls, err := jsonx.DecodeForeignStream[Call](raw)
 	if err != nil {
 		tb.Fatalf("the calls recorded in %s: %v", dir, err)
 	}
@@ -205,7 +219,7 @@ func Argv(tb testing.TB, dir string) []string {
 		tb.Fatalf("the stand-in in %s was run %d times, not once", dir, len(calls))
 	}
 
-	return calls[0]
+	return calls[0].Args
 }
 
 // Act is the stand-in: argv0 is the name it was started under, from
@@ -288,7 +302,7 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (int, error) 
 		return 0, fmt.Errorf("the answers file: %w", err)
 	}
 
-	if err := record(root, args); err != nil {
+	if err := record(root, Call{Args: args, Env: os.Environ()}); err != nil {
 		return 0, fmt.Errorf("recording argv: %w", err)
 	}
 
@@ -298,11 +312,13 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (int, error) 
 		}
 	}
 
-	if tool := files[filePassOn]; tool != "" {
-		return 0, passOn(tool, args)
-	}
+	answer := choose(*answers, args, Answer{
+		Stdout: files[fileStdout], Stderr: files[fileStderr], Exit: exit, PassOn: files[filePassOn],
+	})
 
-	answer := choose(*answers, args, Answer{Stdout: files[fileStdout], Stderr: files[fileStderr], Exit: exit})
+	if answer.PassOn != "" {
+		return 0, passOn(answer.PassOn, args)
+	}
 
 	if _, err := io.WriteString(stdout, answer.Stdout); err != nil {
 		return 0, fmt.Errorf("replaying stdout: %w", err)
@@ -323,8 +339,8 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (int, error) 
 
 // record appends one call to the stand-in's record in a single write,
 // so calls made at the same time each keep a line of their own.
-func record(root *os.Root, args []string) error {
-	line, err := jsonx.Marshal(args)
+func record(root *os.Root, call Call) error {
+	line, err := jsonx.Marshal(call)
 	if err != nil {
 		return err
 	}
