@@ -93,7 +93,7 @@ func NewNotes(opts *NotesOptions) (Notes, error) {
 	ordered := make(map[string]bool, len(opts.Order))
 
 	for _, heading := range opts.Order {
-		//mutants:equivalent conditional_binary no string sorts before the empty one
+		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if heading == "" {
 			return Notes{}, errors.New("derive: an empty heading cannot be ordered")
 		}
@@ -109,13 +109,13 @@ func NewNotes(opts *NotesOptions) (Notes, error) {
 		// Declared silence, not a forgotten value: mapping a type to the
 		// empty heading says "this type writes no entry" — it needs no
 		// place in the ordering because it renders nothing.
-		//mutants:equivalent conditional_binary no string sorts before the empty one
+		//mutants:equivalent conditional_binary 6 != > no string sorts before the empty one
 		if heading != "" && !ordered[heading] {
 			return Notes{}, fmt.Errorf("derive: heading %q for type %q appears in no ordering", heading, typ)
 		}
 	}
 
-	//mutants:equivalent conditional_binary no string sorts before the empty one
+	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if opts.BreakingGroup != "" && !ordered[opts.BreakingGroup] {
 		return Notes{}, fmt.Errorf("derive: breaking heading %q appears in no ordering", opts.BreakingGroup)
 	}
@@ -219,11 +219,11 @@ func (n *Notes) group(commits []convcommit.Commit) map[string][]entry {
 		// An entry is one line, so every run of whitespace is one space:
 		// the footer's line breaks are the commit body's layout, and a
 		// line starting in column 0 can be read as Markdown structure.
-		//mutants:equivalent conditional_binary no string sorts before the empty one
+		//mutants:equivalent conditional_binary 29 != > no string sorts before the empty one
 		if commit.IsBreaking() && n.opts.BreakingGroup != "" {
 			headline = n.opts.BreakingGroup
 
-			//mutants:equivalent conditional_binary no string sorts before the empty one
+			//mutants:equivalent conditional_binary 81 != > no string sorts before the empty one
 			if broke := strings.Join(strings.Fields(commit.BreakingDescription()), " "); broke != "" {
 				e.text = broke
 			}
@@ -242,12 +242,12 @@ func (n *Notes) heading(rel Release) string {
 
 	prefix, target := n.opts.ReleaseURL, tag
 
-	//mutants:equivalent conditional_binary no string sorts before the empty one
+	//mutants:equivalent conditional_binary 28 != > no string sorts before the empty one
 	if rel.Previous != nil && n.opts.CompareURL != "" {
 		prefix, target = n.opts.CompareURL, rel.TagPrefix+rel.Previous.String()+"..."+tag
 	}
 
-	//mutants:equivalent conditional_binary no string sorts before the empty one
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if prefix == "" {
 		return fmt.Sprintf("## %s - %s\n", rel.Version, rel.Date)
 	}
@@ -258,12 +258,12 @@ func (n *Notes) heading(rel Release) string {
 // line renders one entry, linking its pull request when there is both a
 // number and somewhere to point it.
 func (n *Notes) line(e entry) string {
-	//mutants:equivalent conditional_binary no string sorts before the empty one
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if e.pr == "" {
 		return "- " + e.text + "\n"
 	}
 
-	//mutants:equivalent conditional_binary no string sorts before the empty one
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if n.opts.PullURL == "" {
 		return fmt.Sprintf("- %s (#%s)\n", e.text, e.pr)
 	}

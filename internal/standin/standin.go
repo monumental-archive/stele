@@ -156,17 +156,43 @@ func Plant(tb testing.TB, name string, s *Spec) string {
 // plant writes the stand-in's data files into dir, then the symlink to
 // this test binary, and marks the environment its children inherit.
 func plant(dir, name string, s *Spec) error {
-	exe, exeErr := os.Executable()
-	spec, specErr := jsonx.Marshal(s)
+	exe, err := os.Executable()
+	//mutants:equivalent branch_condition 2 err\s!=\snil false os.Executable names any running binary
+	//mutants:equivalent empty_block 16 {...} {} os.Executable names any running binary
+	if err != nil {
+		//mutants:unreachable string_literal 21 "finding\sthis\stest\sbinary:\s%w" "" os.Executable names any running binary
+		return fmt.Errorf("finding this test binary: %w", err)
+	}
 
-	return errors.Join(
-		exeErr, specErr,
-		os.WriteFile(filepath.Join(dir, fileSpec), spec, ownerRW),
-		os.WriteFile(filepath.Join(dir, fileCalls), nil, ownerRW),
-		os.Symlink(exe, filepath.Join(dir, name)),
-		//mutants:equivalent string_literal the variable is read for its presence, never its value
-		os.Setenv(Env, ""),
-	)
+	spec, err := jsonx.Marshal(s)
+	//mutants:equivalent branch_condition 2 err\s!=\snil false jsonx.Marshal cannot fail on strings and ints
+	//mutants:equivalent empty_block 16 {...} {} jsonx.Marshal cannot fail on strings and ints
+	if err != nil {
+		//mutants:unreachable string_literal 21 "encoding\sthe\sspec:\s%w" "" jsonx.Marshal cannot fail on strings and ints
+		return fmt.Errorf("encoding the spec: %w", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, fileSpec), spec, ownerRW); err != nil {
+		return fmt.Errorf("writing the spec: %w", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, fileCalls), nil, ownerRW); err != nil {
+		return fmt.Errorf("creating the record: %w", err)
+	}
+
+	if err := os.Symlink(exe, filepath.Join(dir, name)); err != nil {
+		return fmt.Errorf("linking the test binary: %w", err)
+	}
+
+	//mutants:equivalent string_literal 27 "" "mutated" the variable is read for its presence, never its value
+	//mutants:equivalent branch_condition 2 err\s!=\snil false os.Setenv cannot fail on these constants
+	//mutants:equivalent empty_block 43 {...} {} os.Setenv cannot fail on these constants
+	if err := os.Setenv(Env, ""); err != nil {
+		//mutants:unreachable string_literal 21 "marking\sthe\senvironment:\s%w" "" os.Setenv cannot fail on these constants
+		return fmt.Errorf("marking the environment: %w", err)
+	}
+
+	return nil
 }
 
 // Calls reads back every call the stand-in in dir was given, in the
@@ -255,7 +281,7 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (*Answer, err
 		return nil, fmt.Errorf("recording argv: %w", err)
 	}
 
-	//mutants:equivalent conditional_binary no string orders before "", so > "" is != ""
+	//mutants:equivalent conditional_binary 5 != > no string orders before "", so > "" is != ""
 	if spec.Marker != "" {
 		if err := os.WriteFile(spec.Marker, nil, ownerRW); err != nil {
 			return nil, fmt.Errorf("dropping the marker: %w", err)
@@ -264,7 +290,7 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (*Answer, err
 
 	answer := spec.choose(args)
 
-	//mutants:equivalent conditional_binary no string orders before "", so > "" is != ""
+	//mutants:equivalent conditional_binary 5 != > no string orders before "", so > "" is != ""
 	if answer.PassOn != "" {
 		return nil, passOn(answer.PassOn, args)
 	}
@@ -276,7 +302,7 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (*Answer, err
 		return nil, fmt.Errorf("replaying stdout and stderr: %w", err)
 	}
 
-	//mutants:equivalent conditional_binary no string orders before "", so > "" is != ""
+	//mutants:equivalent conditional_binary 5 != > no string orders before "", so > "" is != ""
 	if spec.WriteAfter != "" {
 		if err := writeAfter(args, spec.WriteAfter, spec.Write); err != nil {
 			return nil, err
@@ -289,7 +315,7 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (*Answer, err
 // record appends one call to the stand-in's record. Encode writes the
 // line whole, so calls made at the same time each keep their own.
 func record(root *os.Root, call Call) error {
-	//mutants:equivalent bitwise_binary the two flags share no bit, so ^ is |
+	//mutants:equivalent bitwise_binary 37 | ^ the two flags share no bit, so ^ is |
 	f, err := root.OpenFile(fileCalls, os.O_APPEND|os.O_WRONLY, ownerRW)
 	if err != nil {
 		return fmt.Errorf("opening the record: %w", err)
@@ -323,7 +349,7 @@ func passOn(tool string, args []string) error {
 // writeAfter writes content to the path that follows flag in args.
 func writeAfter(args []string, flag, content string) error {
 	i := slices.Index(args, flag)
-	//mutants:equivalent conditional_binary i+1 is never past len(args), so == is >=
+	//mutants:equivalent conditional_binary 14 >= == i+1 is never past len(args), so == is >=
 	if i < 0 || i+1 >= len(args) {
 		return errors.New("argv carries no path after " + flag)
 	}
