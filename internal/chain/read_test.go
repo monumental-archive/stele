@@ -97,7 +97,8 @@ func TestGenesis(t *testing.T) {
 		},
 		{
 			name: "the statement is not JSON", note: provenance("not json"),
-			want: "chain: provenance statement: jsonx: decode: invalid character 'o' in literal null (expecting 'u')",
+			want: "chain: provenance statement: jsonx: decode: " +
+				"jsontext: invalid character 'o' in literal null (expecting 'u') after offset 1",
 		},
 		{
 			name: "the predicate is not one", note: provenance(`{"predicate": {"surprise": true}}`),

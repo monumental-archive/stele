@@ -1,8 +1,11 @@
 // Package jsonx is the one package in this module permitted to import
-// encoding/json — depguard enforces the boundary (.golangci.yml). The
-// reason is a data property no linter can see: encoding/json silently
-// turns an absent field into a zero value, which is hostile in a tool
-// whose job is asserting that facts are PRESENT. The contract here:
+// encoding/json, its v2 and their jsontext — depguard enforces the
+// boundary (.golangci.yml). The reason is a data property no linter can
+// see: both decoders silently turn an absent field into a zero value,
+// which is hostile in a tool whose job is asserting that facts are
+// PRESENT. Everything read goes through encoding/json/v2; everything
+// written stays on encoding/json, whose bytes are signed and hashed.
+// The contract here:
 //
 //   - Types decoded through this package declare every
 //     must-be-present field as a POINTER, so absent (nil) and zero
@@ -11,6 +14,10 @@
 //   - Unknown fields are an error: evidence formats are closed specs,
 //     and an unrecognised key is a version skew or a forgery signal,
 //     never noise.
+//   - A key matches its field's name exactly, and an object that states
+//     a key twice is refused, whichever function reads it: a document
+//     two parsers can read differently is one two parties can be shown
+//     differently (stele#650).
 //   - Trailing data after the value is an error: one document means
 //     one document.
 package jsonx
@@ -18,6 +25,8 @@ package jsonx
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -35,15 +44,21 @@ type Raw = json.RawMessage
 // DecodeBytes decodes exactly one JSON value from b into a fresh T,
 // rejecting unknown fields and trailing data.
 func DecodeBytes[T any](b []byte) (*T, error) {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
+	return decodeOne[T](b, "decode", jsonv2.RejectUnknownMembers(true))
+}
+
+// decodeOne is the one reader of a whole document: exactly one JSON
+// value from b into a fresh T, and nothing after it. what names the
+// caller's operation in the refusal.
+func decodeOne[T any](b []byte, what string, opts ...jsonv2.Options) (*T, error) {
+	dec := jsontext.NewDecoder(bytes.NewReader(b))
 
 	value := new(T)
-	if err := dec.Decode(value); err != nil {
-		return nil, fmt.Errorf("jsonx: decode: %w", err)
+	if err := jsonv2.UnmarshalDecode(dec, value, opts...); err != nil {
+		return nil, fmt.Errorf("jsonx: %s: %w", what, err)
 	}
 
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
 		return nil, ErrTrailingData
 	}
 
@@ -56,21 +71,11 @@ func DecodeBytes[T any](b []byte) (*T, error) {
 // Evidence formats never come through here; an evidence decoder that
 // shrugged at unknown keys would wave through version skew and
 // forgery signals alike, which is the whole reason DecodeBytes refuses
-// them. Trailing data is still an error: one document means one
-// document.
+// them. Unknown fields are ALL it tolerates: a key in another case is
+// an unknown one, and a repeated key is refused. Trailing data is still
+// an error: one document means one document.
 func DecodeForeign[T any](b []byte) (*T, error) {
-	dec := json.NewDecoder(bytes.NewReader(b))
-
-	value := new(T)
-	if err := dec.Decode(value); err != nil {
-		return nil, fmt.Errorf("jsonx: decode: %w", err)
-	}
-
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, ErrTrailingData
-	}
-
-	return value, nil
+	return decodeOne[T](b, "decode")
 }
 
 // DecodeForeignStream decodes a CONCATENATED stream of JSON values
@@ -86,14 +91,14 @@ func DecodeForeign[T any](b []byte) (*T, error) {
 // partial run as a complete one. The caller gets everything or the
 // failure, never a prefix it cannot tell from the whole.
 func DecodeForeignStream[T any](b []byte) ([]T, error) {
-	dec := json.NewDecoder(bytes.NewReader(b))
+	dec := jsontext.NewDecoder(bytes.NewReader(b))
 
 	var out []T
 
 	for {
 		var value T
 
-		err := dec.Decode(&value)
+		err := jsonv2.UnmarshalDecode(dec, &value)
 		if errors.Is(err, io.EOF) {
 			return out, nil
 		}
@@ -130,8 +135,8 @@ func DecodeVersioned[T any](b []byte, want int) (*T, error) {
 		Schema *int `json:"schema"`
 	}
 
-	dec := json.NewDecoder(bytes.NewReader(b))
-	if err := dec.Decode(&peek); err != nil {
+	dec := jsontext.NewDecoder(bytes.NewReader(b))
+	if err := jsonv2.UnmarshalDecode(dec, &peek); err != nil {
 		return nil, fmt.Errorf("jsonx: decode: %w", err)
 	}
 
@@ -198,19 +203,22 @@ func EncodeIndent(w io.Writer, v any) error {
 // Unknown fields have no meaning here (there is no schema to be
 // unknown to), but trailing data is still an error.
 func Value(b []byte) (any, error) {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return nil, fmt.Errorf("jsonx: value: %w", err)
+	v, err := decodeOne[any](b, "value", jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(keepNumber)))
+	if err != nil {
+		return nil, err
 	}
 
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, ErrTrailingData
+	return *v, nil
+}
+
+// keepNumber types an untyped destination as Number where the next
+// value is a number, and leaves the decoding itself to the package.
+func keepNumber(dec *jsontext.Decoder, v *any) error {
+	if dec.PeekKind() == jsontext.KindNumber {
+		*v = Number("")
 	}
 
-	return v, nil
+	return errors.ErrUnsupported
 }
 
 // Compact renders one JSON value with its insignificant whitespace
@@ -223,12 +231,12 @@ func Compact(b []byte) ([]byte, error) {
 		return nil, err
 	}
 
-	var out bytes.Buffer
-	if err := json.Compact(&out, b); err != nil {
+	out := jsontext.Value(bytes.Clone(b))
+	if err := out.Compact(); err != nil {
 		return nil, fmt.Errorf("jsonx: compact: %w", err)
 	}
 
-	return out.Bytes(), nil
+	return out, nil
 }
 
 // Number is a JSON number in its source spelling — see Value.

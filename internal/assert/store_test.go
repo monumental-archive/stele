@@ -1227,7 +1227,7 @@ func TestBaseImagesEpochBothDirections(t *testing.T) {
 			t.Fatal("Load accepted the pre-scopes block at the new epoch")
 		}
 
-		if !strings.Contains(err.Error(), `unknown field "pinFile"`) {
+		if !strings.Contains(err.Error(), `unknown object member name "pinFile"`) {
 			t.Fatalf("Load = %v, want the refusal to name the key that is no longer read", err)
 		}
 	})

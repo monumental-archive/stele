@@ -226,11 +226,13 @@ copied into this repository.
   looks exactly like success. The failing-writer tests in
   `internal/cli` are the pattern.
 
-- **`encoding/json` only inside `internal/jsonx`** (depguard-enforced).
-  The stdlib decoder turns absent into zero silently; evidence code
-  must distinguish them, so decode types use pointer fields and
-  validation rejects nil explicitly. A function whose answer can be
-  "not there" returns it as `(value, found bool, err error)`, in that
+- **`encoding/json`, its v2 and `jsontext` only inside
+  `internal/jsonx`** (depguard-enforced). Reading goes through v2, so a
+  key matches exactly and a repeated one is refused; writing stays on
+  `encoding/json`. Both decoders turn absent into zero silently;
+  evidence code must distinguish them, so decode types use pointer
+  fields and validation rejects nil explicitly. A function whose answer
+  can be "not there" returns it as `(value, found bool, err error)`, in that
   order and no other way.
 
 - **Pinned build**: `CGO_ENABLED=0`, `GOTOOLCHAIN=local`, `-trimpath`.

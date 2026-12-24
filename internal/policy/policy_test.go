@@ -85,7 +85,7 @@ func mutate(t *testing.T, from, to string) string {
 	return strings.Replace(valid, from, to, 1)
 }
 
-const wantUnknownField = "unknown field"
+const wantUnknownField = "unknown object member name"
 
 func TestLoadValid(t *testing.T) {
 	t.Parallel()
@@ -220,6 +220,18 @@ func TestLoadRefusals(t *testing.T) {
 	}{
 		{"not json at all", valid, "not json", "decode"},
 		{"unknown field", `"schema": 10`, `"schema": 10, "surprise": true`, wantUnknownField},
+		{
+			"a key in another case",
+			`"issuer": "https://token.example.com"`,
+			`"ISSUER": "https://token.example.com"`,
+			`unknown object member name "ISSUER"`,
+		},
+		{
+			"a key stated twice",
+			`"issuer": "https://token.example.com"`,
+			`"issuer": "https://token.example.com", "issuer": "https://token.example.com"`,
+			`duplicate object member name "issuer"`,
+		},
 		{"schema absent", `"schema": 10,`, ``, "schema is absent"},
 		{"schema newer", `"schema": 10`, schemaPlusOne(), "not the implemented schema"},
 		// The gate fires FIRST (stele#107): a schema-1 document
@@ -372,7 +384,7 @@ func TestLoadRefusals(t *testing.T) {
 			"the retired runner boolean is an unknown key",
 			`"runnerEnvironments": ["github-hosted"]`,
 			`"runnerEnvironments": ["github-hosted"], "denySelfHostedRunners": true`,
-			`unknown field "denySelfHostedRunners"`,
+			`unknown object member name "denySelfHostedRunners"`,
 		},
 		{
 			"source identity unknown placeholder",
@@ -425,7 +437,7 @@ func TestLoadRefusals(t *testing.T) {
 			// The one key of the shape before each branch had its own.
 			"one notesRef for the whole section", `"propertyPrefix": "ACME_SOURCE_"`,
 			`"propertyPrefix": "ACME_SOURCE_", "notesRef": "refs/notes/commits"`,
-			`unknown field "notesRef"`,
+			`unknown object member name "notesRef"`,
 		},
 		{
 			"two branches in one notes ref", `"protectedBranches": [`,
@@ -524,7 +536,7 @@ func TestLoadRefusals(t *testing.T) {
 			"legacy leaves for the whole section",
 			`"healedContinuity": true,`,
 			`"healedContinuity": true, "legacyLeaves": [],`,
-			`unknown field "legacyLeaves"`,
+			`unknown object member name "legacyLeaves"`,
 		},
 		{
 			"leaf revision abbreviated",

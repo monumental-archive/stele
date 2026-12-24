@@ -333,7 +333,7 @@ func TestDecodeVersioned(t *testing.T) {
 		},
 		{
 			name:  "matching schema with unknown field is field skew",
-			input: `{"schema": 2, "surprise": true}`, wantErr: "unknown field",
+			input: `{"schema": 2, "surprise": true}`, wantErr: "unknown object member name",
 		},
 		{name: "malformed input rejected", input: `{"schema":`, wantErr: "decode"},
 		{name: "trailing data rejected", input: `{"schema": 2}{"schema": 2}`, wantErr: "trailing data"},
@@ -454,6 +454,175 @@ func TestCompact(t *testing.T) {
 
 			if err != nil || string(got) != tt.want {
 				t.Fatalf("Compact = %q, %v; want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// attested is the document every decoder is fed for the two spelling
+// rules: one tagged key, beside the schema DecodeVersioned gates on.
+type attested struct {
+	Schema     *int    `json:"schema"`
+	AttesterID *string `json:"attesterId"`
+}
+
+// strictDecoders refuse what they do not know; foreignDecoders tolerate
+// an unknown key and nothing else.
+func strictDecoders() map[string]func([]byte) (*attested, error) {
+	return map[string]func([]byte) (*attested, error){
+		"DecodeBytes": jsonx.DecodeBytes[attested],
+		"DecodeVersioned": func(b []byte) (*attested, error) {
+			return jsonx.DecodeVersioned[attested](b, 1)
+		},
+	}
+}
+
+func foreignDecoders() map[string]func([]byte) (*attested, error) {
+	return map[string]func([]byte) (*attested, error){
+		"DecodeForeign": jsonx.DecodeForeign[attested],
+		"DecodeForeignStream": func(b []byte) (*attested, error) {
+			values, err := jsonx.DecodeForeignStream[attested](b)
+			if err != nil {
+				return nil, err
+			}
+
+			return &values[0], nil
+		},
+	}
+}
+
+// TestDecodeRefusesAKeyInAnotherCase (stele#650): a key names a field
+// only as the field spells it. To a strict decoder any other spelling is
+// an unknown key; to a foreign one it is an unknown key too, so it is
+// passed over and never read into the field.
+func TestDecodeRefusesAKeyInAnotherCase(t *testing.T) {
+	t.Parallel()
+
+	for _, key := range []string{"ATTESTERID", "attesterid"} {
+		in := []byte(`{"schema": 1, "` + key + `": "a"}`)
+
+		for name, decode := range strictDecoders() {
+			t.Run(name+"/"+key, func(t *testing.T) {
+				t.Parallel()
+
+				got, err := decode(in)
+				if want := `unknown object member name "` + key + `"`; err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("%s(%s) = %+v, %v; want a refusal naming %q", name, in, got, err, want)
+				}
+			})
+		}
+
+		for name, decode := range foreignDecoders() {
+			t.Run(name+"/"+key, func(t *testing.T) {
+				t.Parallel()
+
+				got, err := decode(in)
+				if err != nil {
+					t.Fatalf("%s(%s) = %v, want the unknown key tolerated", name, in, err)
+				}
+
+				if got.AttesterID != nil {
+					t.Errorf("%s(%s) read %q into the field tagged attesterId, want it unset", name, in, *got.AttesterID)
+				}
+			})
+		}
+	}
+}
+
+// TestDecodeRefusesARepeatedKey (stele#650): an object that states a key
+// twice has no one reading, so no function here reads it, the foreign
+// and the schemaless ones included, however deep the object sits.
+func TestDecodeRefusesARepeatedKey(t *testing.T) {
+	t.Parallel()
+
+	decoders := map[string]func([]byte) error{
+		"Value":   func(b []byte) error { _, err := jsonx.Value(b); return err },
+		"Compact": func(b []byte) error { _, err := jsonx.Compact(b); return err },
+	}
+
+	for _, typed := range []map[string]func([]byte) (*attested, error){strictDecoders(), foreignDecoders()} {
+		for name, decode := range typed {
+			decoders[name] = func(b []byte) error { _, err := decode(b); return err }
+		}
+	}
+
+	for _, in := range []string{
+		`{"schema": 1, "attesterId": "a", "attesterId": "a"}`,
+		`{"schema": 1, "attesterId": "a", "attesterId": "b"}`,
+	} {
+		for name, decode := range decoders {
+			t.Run(name+"/"+in, func(t *testing.T) {
+				t.Parallel()
+
+				err := decode([]byte(in))
+				if want := `duplicate object member name "attesterId"`; err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("%s(%s) = %v, want a refusal naming %q", name, in, err, want)
+				}
+			})
+		}
+	}
+
+	t.Run("in a value a foreign decoder passes over", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := jsonx.DecodeForeign[attested]([]byte(`{"novel": {"k": 1, "k": 2}}`))
+		if want := `duplicate object member name "k"`; err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("DecodeForeign = %+v, %v; want a refusal naming %q", got, err, want)
+		}
+	})
+
+	for name, decode := range strictDecoders() {
+		t.Run("in two cases/"+name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := decode([]byte(`{"schema": 1, "attesterId": "a", "ATTESTERID": "a"}`))
+			if want := `unknown object member name "ATTESTERID"`; err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s = %+v, %v; want a refusal naming %q", name, got, err, want)
+			}
+		})
+	}
+}
+
+// TestDecodeTellsAbsentFromNull: a pointer field is nil for an absent
+// key and for a null one, and a Raw tells the two apart — the
+// distinction a chain link's ledgerPrev is read by.
+func TestDecodeTellsAbsentFromNull(t *testing.T) {
+	t.Parallel()
+
+	type fields struct {
+		Pointer *string   `json:"pointer"`
+		Raw     jsonx.Raw `json:"raw"`
+	}
+
+	for _, tt := range []struct {
+		name, in    string
+		wantPointer string
+		wantNil     bool
+		wantRaw     string
+	}{
+		{name: "absent", in: `{}`, wantNil: true},
+		{name: "null", in: `{"pointer": null, "raw": null}`, wantNil: true, wantRaw: "null"},
+		{name: "a value", in: `{"pointer": "v", "raw": { "k" : 1.0 }}`, wantPointer: "v", wantRaw: `{ "k" : 1.0 }`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := jsonx.DecodeBytes[fields]([]byte(tt.in))
+			if err != nil {
+				t.Fatalf("DecodeBytes(%s) = %v", tt.in, err)
+			}
+
+			switch {
+			case tt.wantNil:
+				if got.Pointer != nil {
+					t.Errorf("Pointer = %q, want nil", *got.Pointer)
+				}
+			case got.Pointer == nil || *got.Pointer != tt.wantPointer:
+				t.Errorf("Pointer = %v, want %q", got.Pointer, tt.wantPointer)
+			}
+
+			if (got.Raw == nil) != (tt.wantRaw == "") || string(got.Raw) != tt.wantRaw {
+				t.Errorf("Raw = %#v (%s), want %q", got.Raw, got.Raw, tt.wantRaw)
 			}
 		})
 	}
