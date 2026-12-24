@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -178,49 +179,110 @@ func TestEveryCallIsRecorded(t *testing.T) {
 	}
 }
 
-// refusal is a testing.TB that keeps what a reader refused with.
+// refusal is a testing.TB that keeps what a function refused with and,
+// as testing does, the first file on the way there that did not call
+// itself a helper.
 type refusal struct {
 	testing.TB
 
-	said string
+	helpers map[string]bool
+	said    string
+	file    string
 }
 
-func (*refusal) Helper() {}
+func (r *refusal) Helper() { r.helpers[callers()[0].Function] = true }
 
 func (r *refusal) Fatalf(format string, args ...any) {
 	r.said = fmt.Sprintf(format, args...)
 
+	blamed := slices.IndexFunc(callers(), func(f runtime.Frame) bool { return !r.helpers[f.Function] })
+	r.file = filepath.Base(callers()[blamed].File)
+
 	runtime.Goexit()
 }
 
-// TestReadersRefuse: a record that cannot answer the question fails the
-// test that asked, and never reads as a stand-in nobody ran.
-func TestReadersRefuse(t *testing.T) {
+// callers is the stack above the method that calls it.
+func callers() []runtime.Frame {
+	pcs := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs)])
+
+	var out []runtime.Frame
+
+	for {
+		frame, more := frames.Next()
+		out = append(out, frame)
+
+		if !more {
+			return out
+		}
+	}
+}
+
+// TestNothingPlantedIsExecutable: the symlink is the one thing planted
+// that can be run, which is what a stand-in is for.
+func TestNothingPlantedIsExecutable(t *testing.T) {
 	t.Parallel()
 
+	dir := standin.Plant(t, "tool", &standin.Spec{})
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]string{}
+
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if info.Mode().IsRegular() {
+			got[entry.Name()] = info.Mode().String()
+		}
+	}
+
+	if want := map[string]string{"spec": "-rw-------", "calls": "-rw-------"}; !maps.Equal(got, want) {
+		t.Fatalf("planted files = %v, want %v", got, want)
+	}
+}
+
+// TestRefusals: a stand-in that cannot be planted, and a record that
+// cannot answer the question, fail the test that asked, at its own line,
+// and never read as a stand-in nobody ran.
+func TestRefusals(t *testing.T) {
+	t.Parallel()
+
+	plant := func(tb testing.TB, _ string) { tb.Helper(); standin.Plant(tb, "absent/tool", &standin.Spec{}) }
 	calls := func(tb testing.TB, dir string) { tb.Helper(); standin.Calls(tb, dir) }
 	argv := func(tb testing.TB, dir string) { tb.Helper(); standin.Argv(tb, dir) }
 
 	for _, tt := range []struct {
 		name  string
 		setup func(t *testing.T, dir string)
-		read  func(tb testing.TB, dir string)
+		ask   func(tb testing.TB, dir string)
 		says  string
 	}{
 		{
+			name:  "a name in a directory that is not there",
+			setup: func(*testing.T, string) {},
+			ask:   plant, says: "standin: planting absent/tool: symlink",
+		},
+		{
 			name:  "a directory nothing was planted in",
 			setup: func(t *testing.T, dir string) { t.Helper(); remove(t, filepath.Join(dir, "calls")) },
-			read:  calls, says: "no stand-in was planted",
+			ask:   calls, says: "no stand-in was planted",
 		},
 		{
 			name:  "a record that is not calls",
 			setup: func(t *testing.T, dir string) { t.Helper(); write(t, filepath.Join(dir, "calls"), "fetch\n") },
-			read:  calls, says: "the calls recorded in",
+			ask:   calls, says: "the calls recorded in",
 		},
 		{
 			name:  "the one call of a stand-in never run",
 			setup: func(*testing.T, string) {},
-			read:  argv, says: "was run 0 times, not once",
+			ask:   argv, says: "was run 0 times, not once",
 		},
 		{
 			name: "the one call of a stand-in run twice",
@@ -228,7 +290,7 @@ func TestReadersRefuse(t *testing.T) {
 				t.Helper()
 				write(t, filepath.Join(dir, "calls"), "[\"a\"]\n[\"b\"]\n")
 			},
-			read: argv, says: "was run 2 times, not once",
+			ask: argv, says: "was run 2 times, not once",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -237,19 +299,23 @@ func TestReadersRefuse(t *testing.T) {
 			dir := standin.Plant(t, "tool", &standin.Spec{})
 			tt.setup(t, dir)
 
-			r := &refusal{TB: t}
+			r := &refusal{TB: t, helpers: map[string]bool{}}
 			done := make(chan struct{})
 
 			go func() {
 				defer close(done)
 
-				tt.read(r, dir)
+				tt.ask(r, dir)
 			}()
 
 			<-done
 
 			if !strings.Contains(r.said, tt.says) {
 				t.Fatalf("refusal = %q, want it to say %q", r.said, tt.says)
+			}
+
+			if r.file != "standin_test.go" {
+				t.Fatalf("the failure is reported in %s, want it in the test that asked", r.file)
 			}
 		})
 	}
@@ -268,6 +334,7 @@ func TestStandInGuards(t *testing.T) {
 
 	tests := []struct {
 		name  string
+		spec  standin.Spec
 		setup func(t *testing.T, dir string) (argv0 string, args []string)
 		dead  string
 		want  int
@@ -281,41 +348,40 @@ func TestStandInGuards(t *testing.T) {
 			want: 125, says: "cannot find myself",
 		},
 		{
+			name: "a directory that cannot be opened",
+			setup: func(t *testing.T, dir string) (string, []string) {
+				t.Helper()
+				chmod(t, dir, 0o300)
+				t.Cleanup(func() { chmod(t, dir, 0o700) })
+
+				return filepath.Join(dir, "tool"), nil
+			},
+			want: 126, says: "standin: opening its directory",
+		},
+		{
 			name: "a missing data file is a broken spec",
 			setup: func(t *testing.T, dir string) (string, []string) {
 				t.Helper()
-				remove(t, filepath.Join(dir, "stdout"))
+				remove(t, filepath.Join(dir, "spec"))
 
 				return filepath.Join(dir, "tool"), nil
 			},
 			want: 126, says: "reading the spec",
 		},
 		{
-			name: "an exit file that is not a number is a broken spec",
+			name: "a data file that is no spec is a broken spec",
 			setup: func(t *testing.T, dir string) (string, []string) {
 				t.Helper()
-				write(t, filepath.Join(dir, "exit"), "zero")
+				write(t, filepath.Join(dir, "spec"), "zero")
 
 				return filepath.Join(dir, "tool"), nil
 			},
-			want: 126, says: "the exit file",
-		},
-		{
-			name: "an answers file that is not answers is a broken spec",
-			setup: func(t *testing.T, dir string) (string, []string) {
-				t.Helper()
-				write(t, filepath.Join(dir, "answers"), "version")
-
-				return filepath.Join(dir, "tool"), nil
-			},
-			want: 126, says: "the answers file",
+			want: 126, says: "decoding the spec",
 		},
 		{
 			name: "a call passed on to a tool that is not there",
-			setup: func(t *testing.T, dir string) (string, []string) {
-				t.Helper()
-				write(t, filepath.Join(dir, "pass-on"), filepath.Join(dir, "absent"))
-
+			spec: standin.Spec{PassOn: "absent/tool"},
+			setup: func(_ *testing.T, dir string) (string, []string) {
 				return filepath.Join(dir, "tool"), nil
 			},
 			want: 126, says: "passing the call on to",
@@ -329,14 +395,12 @@ func TestStandInGuards(t *testing.T) {
 
 				return filepath.Join(dir, "tool"), nil
 			},
-			want: 126, says: "recording argv",
+			want: 126, says: "recording argv: opening the record",
 		},
 		{
 			name: "a marker that cannot be dropped",
-			setup: func(t *testing.T, dir string) (string, []string) {
-				t.Helper()
-				write(t, filepath.Join(dir, "marker"), filepath.Join(dir, "absent", "marker"))
-
+			spec: standin.Spec{Marker: "absent/marker"},
+			setup: func(_ *testing.T, dir string) (string, []string) {
 				return filepath.Join(dir, "tool"), nil
 			},
 			want: 126, says: "dropping the marker",
@@ -357,30 +421,24 @@ func TestStandInGuards(t *testing.T) {
 		},
 		{
 			name: "a write flag with no path after it",
-			setup: func(t *testing.T, dir string) (string, []string) {
-				t.Helper()
-				write(t, filepath.Join(dir, "write-after"), "--bundle")
-
+			spec: standin.Spec{WriteAfter: "--bundle"},
+			setup: func(_ *testing.T, dir string) (string, []string) {
 				return filepath.Join(dir, "tool"), []string{"--bundle"}
 			},
 			want: 126, says: "no path after --bundle",
 		},
 		{
 			name: "a write flag the argv never carries",
-			setup: func(t *testing.T, dir string) (string, []string) {
-				t.Helper()
-				write(t, filepath.Join(dir, "write-after"), "--bundle")
-
+			spec: standin.Spec{WriteAfter: "--bundle"},
+			setup: func(_ *testing.T, dir string) (string, []string) {
 				return filepath.Join(dir, "tool"), []string{"other"}
 			},
 			want: 126, says: "no path after --bundle",
 		},
 		{
 			name: "a write target that cannot be written",
-			setup: func(t *testing.T, dir string) (string, []string) {
-				t.Helper()
-				write(t, filepath.Join(dir, "write-after"), "--bundle")
-
+			spec: standin.Spec{WriteAfter: "--bundle"},
+			setup: func(_ *testing.T, dir string) (string, []string) {
 				return filepath.Join(dir, "tool"), []string{"--bundle", filepath.Join(dir, "absent", "b")}
 			},
 			want: 126, says: "writing after --bundle",
@@ -391,7 +449,7 @@ func TestStandInGuards(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			dir := standin.Plant(t, "tool", &standin.Spec{Stdout: "o", Stderr: "e"})
+			dir := standin.Plant(t, "tool", &tt.spec)
 			argv0, args := tt.setup(t, dir)
 
 			var stdout, stderr bytes.Buffer
@@ -436,6 +494,14 @@ func mkdir(t *testing.T, path string) {
 	t.Helper()
 
 	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func chmod(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+
+	if err := os.Chmod(path, mode); err != nil {
 		t.Fatal(err)
 	}
 }
