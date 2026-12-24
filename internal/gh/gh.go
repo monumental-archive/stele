@@ -693,9 +693,9 @@ func (c *Client) ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]
 func (c *Client) Asset(ctx context.Context, owner, repo, tag, name string) ([]byte, error) {
 	var lastErr error
 
-	for attempt := 1; attempt <= transientAttempts; attempt++ {
-		if attempt > 1 {
-			if err := c.sleep(ctx, RetryWait(lastErr, time.Duration(attempt-1)*transientBackoff)); err != nil {
+	for attempt := range transientAttempts {
+		if attempt > 0 {
+			if err := c.sleep(ctx, RetryWait(lastErr, time.Duration(attempt)*transientBackoff)); err != nil {
 				return nil, fmt.Errorf("gh: asset %s@%s/%s: %w", repo, tag, name, err)
 			}
 		}
@@ -1260,9 +1260,9 @@ func (c *Client) fetch(ctx context.Context, target, what, accept string) (page, 
 		budget = transientAttempts
 	}
 
-	for attempt := 1; attempt <= budget; attempt++ {
-		if attempt > 1 {
-			if err := c.sleep(ctx, RetryWait(lastErr, time.Duration(attempt-1)*transientBackoff)); err != nil {
+	for attempt := range budget {
+		if attempt > 0 {
+			if err := c.sleep(ctx, RetryWait(lastErr, time.Duration(attempt)*transientBackoff)); err != nil {
 				return page{}, false, fmt.Errorf("gh: %s: %w", what, err)
 			}
 		}
@@ -1451,10 +1451,8 @@ func (c *Client) walk(
 ) (bool, error) {
 	target, what := c.Base+query, query
 
-	for page := 1; ; page++ {
-		if page > maxPages {
-			return false, fmt.Errorf("gh: %s: pagination did not converge in %d pages", path, maxPages)
-		}
+	for i := range maxPages {
+		page := i + 1
 
 		answer, found, err := c.fetch(ctx, target, what, "application/vnd.github+json")
 		if err != nil {
@@ -1484,6 +1482,8 @@ func (c *Client) walk(
 
 		target, what = answer.next, answer.next
 	}
+
+	return false, fmt.Errorf("gh: %s: pagination did not converge in %d pages", path, maxPages)
 }
 
 // linkEntry is one <URL>; params entry of a Link header (RFC 8288).
