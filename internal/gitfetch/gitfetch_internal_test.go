@@ -24,6 +24,7 @@ import (
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/gittest"
+	"github.com/monumental-archive/stele/internal/standin"
 )
 
 const notesRef = "refs/notes/commits"
@@ -435,30 +436,16 @@ func TestWantRefusals(t *testing.T) {
 	}
 }
 
-// fakeGit stands in for git with a shell script. The script is data: what
-// runs is one tracked executable, reached through a symlink beside it. A
-// test that wrote the executable itself would race on Linux, where a
-// process forked meanwhile holds it open for writing and running it
-// fails with "text file busy" (stele#320).
-func fakeGit(t *testing.T, body string) string {
+// TestMain lets this test binary serve as its own stand-in git.
+func TestMain(m *testing.M) {
+	os.Exit(standin.Main(m))
+}
+
+// plantGit plants a stand-in git and returns its path.
+func plantGit(t *testing.T, s *standin.Spec) string {
 	t.Helper()
 
-	runner, err := filepath.Abs(filepath.Join("testdata", "fakegit.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "script"), []byte(body+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	path := filepath.Join(dir, "git")
-	if err := os.Symlink(runner, path); err != nil {
-		t.Fatal(err)
-	}
-
-	return path
+	return filepath.Join(standin.Plant(t, "git", s), "git")
 }
 
 // TestGitMissingOrTooOldIsARefusalByName: a machine whose git cannot
@@ -475,18 +462,18 @@ func TestGitMissingOrTooOldIsARefusalByName(t *testing.T) {
 		},
 		{
 			name: "git too old",
-			git:  fakeGit(t, `echo "git version 2.43.7"`),
+			git:  plantGit(t, &standin.Spec{Stdout: "git version 2.43.7\n"}),
 			says: "gitfetch: git 2.43.7 is too old — stele reads git objects with git 2.44.0 or newer",
 		},
 		{
 			name: "a version that names nothing",
-			git:  fakeGit(t, `echo "hello"`),
+			git:  plantGit(t, &standin.Spec{Stdout: "hello\n"}),
 			says: "gitfetch: `git version` answered \"hello\", which names no version — stele reads git objects" +
 				" with git 2.44.0 or newer",
 		},
 		{
 			name: "git that fails",
-			git:  fakeGit(t, `exit 3`),
+			git:  plantGit(t, &standin.Spec{Exit: 3}),
 			says: "exit status 3 — stele reads git objects with git 2.44.0 or newer",
 		},
 	} {
@@ -588,48 +575,46 @@ func TestAFailedFetchCannotJudge(t *testing.T) {
 func TestAFailedCommandNamesItself(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct{ name, fails, says string }{
+	version := standin.Answer{Stdout: "git version " + MinVersion + "\n"}
+
+	for _, tc := range []struct {
+		name string
+		git  standin.Spec
+		says string
+	}{
 		{
-			name:  "a network command that printed nothing",
-			fails: `case "$*" in *ls-remote*) exit 1 ;; esac`,
+			name: "a network command that printed nothing",
+			git:  standin.Spec{Answers: map[string]standin.Answer{"version": version, "ls-remote": {Exit: 1}}},
 			says: "gitfetch: file:///nowhere: the repository's history could not be fetched, which says nothing about" +
 				" the subject: git -C DIR ls-remote --refs origin refs/heads/main: exit status 1",
 		},
 		{
-			name:  "a local command that said why",
-			fails: `echo "fatal: no space left" >&2; exit 128`,
-			says:  "gitfetch: preparing DIR: git init -q --bare DIR: exit status 128: fatal: no space left",
+			name: "a local command that said why",
+			git: standin.Spec{
+				Stderr: "fatal: no space left\n", Exit: 128,
+				Answers: map[string]standin.Answer{"version": version},
+			},
+			says: "gitfetch: preparing DIR: git init -q --bare DIR: exit status 128: fatal: no space left",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			tmp, err := os.OpenRoot(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
+			git := plantGit(t, &tc.git)
 
-			t.Cleanup(func() {
-				if cerr := tmp.Close(); cerr != nil {
-					t.Errorf("closing the test's directory: %v", cerr)
-				}
-			})
-
-			git := fakeGit(t, `[ "$1" = version ] && echo "git version 2.44.0" && exit 0
-[ "$1" = init ] && printf '%s' "$4" > '`+filepath.Join(tmp.Name(), "made")+`'
-`+tc.fails)
-
-			_, err = (&Fetcher{Git: git}).Fetch(t.Context(), "file:///nowhere", "", Want{Branches: []string{"refs/heads/main"}})
+			_, err := (&Fetcher{Git: git}).Fetch(t.Context(), "file:///nowhere", "", Want{Branches: []string{"refs/heads/main"}})
 			if err == nil {
 				t.Fatal("Fetch = nil, want the failed command")
 			}
 
-			dir, rerr := tmp.ReadFile("made")
-			if rerr != nil {
-				t.Fatal(rerr)
+			calls := standin.Calls(t, filepath.Dir(git))
+
+			made := slices.IndexFunc(calls, func(c standin.Call) bool { return c.Args[0] == "init" })
+			if made < 0 {
+				t.Fatalf("git was never asked to init: %v", calls)
 			}
 
-			if want := strings.ReplaceAll(tc.says, "DIR", string(dir)); err.Error() != want {
+			if want := strings.ReplaceAll(tc.says, "DIR", calls[made].Args[3]); err.Error() != want {
 				t.Fatalf("err =\n%s\nwant\n%s", err, want)
 			}
 		})
@@ -735,8 +720,12 @@ func TestTheCredentialTravelsAsAHeaderAndNowhereElse(t *testing.T) {
 	w := newWorld(t)
 	srv := serveGit(t, &w)
 
-	argv := filepath.Join(t.TempDir(), "argv.log")
-	wrapper := fakeGit(t, `printf '%s\n' "$*" >> '`+argv+`'`+"\n"+`exec git "$@"`)
+	git, lookErr := exec.LookPath("git")
+	if lookErr != nil {
+		t.Fatal(lookErr)
+	}
+
+	wrapper := plantGit(t, &standin.Spec{PassOn: git})
 
 	f := fetch(t, &Fetcher{Git: wrapper}, srv.remote(), token, everything)
 
@@ -752,19 +741,16 @@ func TestTheCredentialTravelsAsAHeaderAndNowhereElse(t *testing.T) {
 		t.Fatalf("Authorization headers = %q, want the basic credential", seen)
 	}
 
-	logged, err := os.ReadFile(argv)
-	if err != nil {
-		t.Fatal(err)
-	}
+	logged := fmt.Sprint(standin.Calls(t, filepath.Dir(wrapper)))
 
-	if !strings.Contains(string(logged), "fetch") {
+	if !strings.Contains(logged, "fetch") {
 		t.Fatalf("the wrapper saw no fetch:\n%s", logged)
 	}
 
 	secrets := []string{token, encoded}
 
 	for _, secret := range secrets {
-		if strings.Contains(string(logged), secret) {
+		if strings.Contains(logged, secret) {
 			t.Fatalf("an argument list carried the credential:\n%s", logged)
 		}
 	}
@@ -819,8 +805,7 @@ func TestAPublicFetchSendsNoCredential(t *testing.T) {
 // (an inherited one, or Apple's built-in osxkeychain) and no prompt
 // opens, whatever the operator's environment set up.
 func TestNoHelperAndNoPromptRuns(t *testing.T) {
-	marker := filepath.Join(t.TempDir(), "asked")
-	asker := fakeGit(t, `touch '`+marker+`'; echo secret`)
+	asker := plantGit(t, &standin.Spec{Stdout: "secret\n"})
 
 	t.Setenv("GIT_ASKPASS", asker)
 	t.Setenv("SSH_ASKPASS", asker)
@@ -844,8 +829,8 @@ func TestNoHelperAndNoPromptRuns(t *testing.T) {
 		t.Fatalf("Fetch = %v, want git's own statement that it would not prompt", err)
 	}
 
-	if _, serr := os.Stat(marker); !errors.Is(serr, fs.ErrNotExist) {
-		t.Fatal("a credential helper or askpass program ran")
+	if asked := standin.Calls(t, filepath.Dir(asker)); len(asked) != 0 {
+		t.Fatalf("a credential helper or askpass program ran: %v", asked)
 	}
 }
 
