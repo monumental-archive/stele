@@ -175,6 +175,10 @@ func (p *InventoryPolicy) validateKind(where string, c *ClassPolicy) error {
 			if f == (placeholder.Feature{}) {
 				return fmt.Errorf("%s.features[%d] is empty", where, i)
 			}
+
+			if err := f.Check(fmt.Sprintf("%s.features[%d]", where, i)); err != nil {
+				return err
+			}
 		}
 	case InventoryBinaries, InventoryNone, InventoryPlanned:
 	}

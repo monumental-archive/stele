@@ -79,6 +79,16 @@ func TestVocabularies(t *testing.T) {
 		return v, v.For("ext", "17")
 	}
 
+	feature := func(t *testing.T, text string) (vocabulary, string) {
+		t.Helper()
+
+		var v placeholder.Feature
+
+		decoded(t, &v, text)
+
+		return v, v.For("17")
+	}
+
 	registry := func(t *testing.T, text string) (vocabulary, string) {
 		t.Helper()
 
@@ -100,14 +110,14 @@ func TestVocabularies(t *testing.T) {
 			state:    repository,
 			template: "{owner}/{repo}/.github/workflows/{repo}.yml", want: "acme/widget/.github/workflows/widget.yml",
 			foreign: "{owner}/{repo}@{tag}",
-			refuse:  "f carries placeholder {tag} — it admits only {owner} and {repo}",
+			refuse:  "f carries placeholder {tag} — it admits only {owner} {repo}",
 		},
 		{
 			name:     "a release's",
 			state:    release,
 			template: "pkg:github/{owner}/{repo}@{version}?tag={tag}", want: "pkg:github/acme/widget@1.2.3?tag=v1.2.3",
 			foreign: "{owner}/{repo}/{run}",
-			refuse:  "f carries unknown placeholder {run}",
+			refuse:  "f carries placeholder {run} — it admits only {owner} {repo} {tag} {version}",
 		},
 		{
 			name:     "a release document's",
@@ -128,16 +138,22 @@ func TestVocabularies(t *testing.T) {
 			state:    registry,
 			template: "https://x/{name}/{version}/{basename}/{file}", want: "https://x/@acme/w/1.2.3/w/w-1.2.3.tgz",
 			foreign: "https://x/{file}/{owner}",
-			refuse:  "f carries placeholder {owner} — the vocabulary is {file}, {name}, {version} and {basename}",
+			refuse:  "f carries placeholder {owner} — it admits only {file} {name} {version} {basename}",
 		},
 		{
-			// A name lacking one of its two is what is refused: a third
-			// placeholder beside them is not.
+			// It lacks {variant} too: the stranger is refused first.
 			name:     "a variant's",
 			state:    variant,
 			template: "{package}-pg{variant}", want: "ext-pg17",
 			foreign: "{package}-{run}",
-			refuse:  `f "{package}-{run}" does not name {variant} — one artifact per package per variant`,
+			refuse:  "f carries placeholder {run} — it admits only {package} {variant}",
+		},
+		{
+			name:     "a feature's",
+			state:    feature,
+			template: "pg{variant}", want: "pg17",
+			foreign: "{package}-pg{variant}",
+			refuse:  "f carries placeholder {package} — it admits only {variant}",
 		},
 	}
 
@@ -177,7 +193,7 @@ func TestRepositoryCheckKnown(t *testing.T) {
 
 	for text, want := range map[string]string{
 		"{owner}/{repo}@{tag}-{version}": "",
-		"{tag}/{ref}":                    "f carries unknown placeholder {ref}",
+		"{tag}/{ref}":                    "f carries placeholder {ref} — it admits only {owner} {repo} {tag} {version}",
 	} {
 		var v placeholder.Repository
 
@@ -208,22 +224,53 @@ func TestRepositoryQuote(t *testing.T) {
 	}
 }
 
-// TestFeature: only the variant is filled, and any other text is the
-// feature's own name.
-func TestFeature(t *testing.T) {
+// TestVariantRequires: a name must carry both of its placeholders, and
+// the one it lacks is named.
+func TestVariantRequires(t *testing.T) {
 	t.Parallel()
 
 	for text, want := range map[string]string{
-		"pg{variant}":       "pg17",
-		"std":               "std",
-		"{package}-{owner}": "{package}-{owner}",
+		"{package}":     `f "{package}" does not name {variant} — one artifact per package per variant`,
+		"ext-{variant}": `f "ext-{variant}" does not name {package} — one artifact per package per variant`,
+	} {
+		var v placeholder.Variant
+
+		decoded(t, &v, text)
+
+		if err := v.Check("f"); err == nil || err.Error() != want {
+			t.Errorf("Check(%q) = %v, want %q", text, err, want)
+		}
+	}
+}
+
+// TestFeature: only the variant is filled, any other text is the
+// feature's own name, and any other placeholder is refused.
+func TestFeature(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string]struct{ filled, refusal string }{
+		"pg{variant}": {filled: "pg17"},
+		"std":         {filled: "std"},
+		"{package}-{variant}": {
+			filled:  "{package}-17",
+			refusal: "f carries placeholder {package} — it admits only {variant}",
+		},
 	} {
 		var f placeholder.Feature
 
 		decoded(t, &f, text)
 
-		if got := f.For("17"); got != want {
-			t.Errorf("For(%q) = %q, want %q", text, got, want)
+		if got := f.For("17"); got != want.filled {
+			t.Errorf("For(%q) = %q, want %q", text, got, want.filled)
+		}
+
+		refusal := ""
+		if err := f.Check("f"); err != nil {
+			refusal = err.Error()
+		}
+
+		if refusal != want.refusal {
+			t.Errorf("Check(%q) = %q, want %q", text, refusal, want.refusal)
 		}
 	}
 }

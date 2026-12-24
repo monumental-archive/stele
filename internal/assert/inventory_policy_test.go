@@ -109,6 +109,18 @@ func TestInventoryDeclarations(t *testing.T) {
 				` "features": [""], "noDefaultFeatures": true}`,
 			want: "evidence.classes.x.inventory.features[0] is empty",
 		},
+		{
+			name: "a variants template naming a release's placeholder",
+			members: plannedPrefix + `, "inventory": {"kind": "variants", "artifact": "{package}-{variant}-{tag}",` +
+				` "features": [], "noDefaultFeatures": true}`,
+			want: "evidence.classes.x.inventory.artifact carries placeholder {tag} — it admits only {package} {variant}",
+		},
+		{
+			name: "a feature template naming a stranger",
+			members: plannedPrefix + `, "inventory": {"kind": "variants", "artifact": "{package}-{variant}",` +
+				` "features": ["pg{major}"], "noDefaultFeatures": true}`,
+			want: "evidence.classes.x.inventory.features[0] carries placeholder {major} — it admits only {variant}",
+		},
 	}
 
 	for _, tt := range tests {

@@ -1051,9 +1051,10 @@ undeclared.
   exactly one planned prefix: its documents are named under it.
   `artifactSuffix` names a source crate's artifact apart from a
   binary built out of it (`<crate><artifactSuffix>`). The `artifact`
-  template names `{package}` and `{variant}`; each `features` entry
-  may name `{variant}`; `noDefaultFeatures` is declared, never
-  defaulted. For example:
+  template names `{package}` and `{variant}`, both of them required;
+  each `features` entry may name `{variant}`. In either, a placeholder
+  outside that vocabulary is refused at load. `noDefaultFeatures` is
+  declared, never defaulted. For example:
 
   ```json
   "inventory": {

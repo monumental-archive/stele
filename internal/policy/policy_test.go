@@ -144,7 +144,7 @@ func TestLoadTemplatedIdentities(t *testing.T) {
 
 	const (
 		field     = "trust.provenance.signerWorkflow"
-		admits    = " — it admits only {owner} and {repo}"
+		admits    = " — it admits only {owner} {repo}"
 		malformed = field + " must be present and owner/repo/path-to-workflow"
 	)
 
@@ -190,7 +190,7 @@ func TestLoadTemplatedIdentities(t *testing.T) {
 		}
 
 		for _, ph := range []string{"{tag}", "{version}"} {
-			want := f.field + " carries placeholder " + ph + " — it admits only {owner} and {repo}"
+			want := f.field + " carries placeholder " + ph + " — it admits only {owner} {repo}"
 			if err := load("https://forge.example/{owner}/{repo}@" + ph); err == nil ||
 				!strings.Contains(err.Error(), want) {
 				t.Errorf("Load %s carrying %s = %v, want %q", f.field, ph, err, want)
@@ -340,7 +340,7 @@ func TestLoadRefusals(t *testing.T) {
 			"resourceUri unknown placeholder",
 			`"resourceUri": "pkg:github/{owner}/{repo}@v{version}"`,
 			`"resourceUri": "pkg:github/{blorp}/{repo}@v{version}"`,
-			"unknown placeholder {blorp}",
+			"build.resourceUri carries placeholder {blorp} — it admits only {owner} {repo} {tag} {version}",
 		},
 		{
 			"sourceRepository empty",
