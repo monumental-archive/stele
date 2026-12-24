@@ -151,14 +151,16 @@ func TestAssemble(t *testing.T) {
 					"but the last release is 0.15.0; a mirror that moved on its own is evidence"),
 		},
 		{
-			name: "mirrors ahead of any release are refused",
+			name: "mirrors that disagree before any release are refused, each named",
 			mutate: func(in *release.Inputs) {
 				in.Base = nil
-				in.MirrorDrift = []string{`Cargo.toml package.version = "9.9.9"`}
+				in.MirrorDrift = []string{
+					`Cargo.toml package.version = "0.0.1"`, `CITATION.cff version = "0.0.2"`,
+				}
 			},
 			want: refusedWith(release.CauseMirrorDrift,
-				`the mirrors carry Cargo.toml package.version = "9.9.9" `+
-					"before any release in this namespace; nothing released them"),
+				`the mirrors carry Cargo.toml package.version = "0.0.1", CITATION.cff version = "0.0.2" `+
+					"before any release in this namespace, and they do not agree with each other"),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -167,6 +167,23 @@ func TestReleasePlanCarriesADeclaredVersion(t *testing.T) {
 	}
 }
 
+// TestPlanFirstReleaseFromUntypedMirrors: before a first release a
+// manifest carries a placeholder nobody released, so a tree nobody
+// typed the next version into is planned, as `derive bump` rewrites it.
+func TestPlanFirstReleaseFromUntypedMirrors(t *testing.T) {
+	unreleased := bumpHistory()
+	unreleased.tags = nil
+
+	got := runPlan(t, planTree(t, "0.0.0"), unreleased)
+	if got.code != exitOK {
+		t.Fatalf("release-plan = %d, want %d\nstderr: %s", got.code, exitOK, got.stderr)
+	}
+
+	if got.plan == nil || !got.plan.Release || got.plan.Version != "0.1.0" {
+		t.Errorf("plan = %+v, want the release of 0.1.0", got.plan)
+	}
+}
+
 // Every refusal, and what a refused plan must NOT do: prepare a tree,
 // or carry instructions.
 func TestReleasePlanRefusals(t *testing.T) {
@@ -459,8 +476,9 @@ func TestReleasePlanDerivesTheSameDocumentOnBothLegs(t *testing.T) {
 // TestReleasePlanFinishesAnInterruptedPrepare: some mirrors at the last
 // release and the rest at the one being cut is what an interrupted
 // --prepare leaves, so it is planned, and the leg that writes completes
-// it. Mirrors that disagree in any other way are refused with no file
-// changed. Both legs answer every tree with one document (stele#261).
+// it. Before a first release the placeholder stands where the last
+// release would. Mirrors that disagree in any other way are refused with
+// no file changed. Both legs answer every tree with one document (stele#261).
 func TestReleasePlanFinishesAnInterruptedPrepare(t *testing.T) {
 	unreleased := bumpHistory()
 	unreleased.tags = nil
@@ -501,9 +519,15 @@ func TestReleasePlanFinishesAnInterruptedPrepare(t *testing.T) {
 		},
 		{
 			name:  "before a first release, a version that is not the one being cut",
-			cargo: "0.0.1", citation: "0.1.0", hist: unreleased, code: exitRefused,
-			drift: `the mirrors carry Cargo.toml package.version = "0.0.1" ` +
-				"before any release in this namespace; nothing released them",
+			cargo: "0.0.1", citation: "0.1.0", hist: unreleased, code: exitOK,
+			prepared:  mirrors("0.1.0", "0.1.0", "2026-08-18"),
+			additions: "CITATION.cff Cargo.toml",
+		},
+		{
+			name:  "before a first release, two versions, neither the one being cut",
+			cargo: "0.0.1", citation: "0.0.2", hist: unreleased, code: exitRefused,
+			drift: `the mirrors carry Cargo.toml package.version = "0.0.1", CITATION.cff version = "0.0.2" ` +
+				"before any release in this namespace, and they do not agree with each other",
 		},
 		{
 			// Nothing is being cut, so no rewrite can be pending.

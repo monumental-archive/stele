@@ -150,10 +150,10 @@ type Inputs struct {
 	// MirrorFiles are the version mirrors the release commit carries,
 	// from the one detection that also rewrites them.
 	MirrorFiles []string
-	// MirrorDrift names each mirror that carries neither the last
-	// release nor the one being cut, as `<path> <field> = "<value>"`;
-	// before a first release, each that does not carry the one being
-	// cut. Empty is no drift.
+	// MirrorDrift names each mirror that forbids the release, as
+	// `<path> <field> = "<value>"`, from the one judgement
+	// `derive bump` rewrites by (manifest.Set.Forbidding). Empty is no
+	// drift.
 	MirrorDrift []string
 	// Changelog is the file the notes are spliced into, when the
 	// caller keeps one.
@@ -244,12 +244,11 @@ func (in *Inputs) refusals(version, tag string) []Refusal {
 		}
 	}
 
-	// Each mirror must carry the version last released or the one being
-	// released, which is that release's own write (a re-run, or a run
-	// that finishes an interrupted one). Anything else is a mirror that
-	// moved on its own, which is evidence — surfaced, never overwritten.
+	// Which mirrors forbid the release is judged where mirrors are
+	// defined; this only words it. With no release to have moved from,
+	// the one thing mirrors can show is that they disagree.
 	if len(in.MirrorDrift) > 0 {
-		why := "before any release in this namespace; nothing released them"
+		why := "before any release in this namespace, and they do not agree with each other"
 		if in.Base != nil {
 			why = fmt.Sprintf("but the last release is %s; a mirror that moved on its own is evidence", in.Base)
 		}

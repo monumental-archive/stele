@@ -12,7 +12,8 @@
 // the last release or the release being cut is evidence and is REFUSED,
 // never silently repaired. A mirror already at the release being cut is
 // that release's own write: a rewrite that was interrupted is finished
-// by running it again.
+// by running it again. Before a first release there is no last release
+// to carry, so the mirrors are held to one another (Forbidding).
 //
 // The mechanics follow one rule with two halves — share the definition,
 // never share the derivation. The definition of "where versions live" is
@@ -175,20 +176,6 @@ func detect(files map[string][]byte) (*Set, error) {
 	return set, nil
 }
 
-// Outside is every site that carries none of versions, in site order:
-// the one test of what a mirror may carry, read by every judgement.
-func (s *Set) Outside(versions ...string) []Site {
-	var out []Site
-
-	for _, site := range s.Sites {
-		if !slices.Contains(versions, site.Value) {
-			out = append(out, site)
-		}
-	}
-
-	return out
-}
-
 // Version is the agreement check: every site carries the same version,
 // or the refusal names each one. Mirrors that disagree are evidence
 // that an earlier release went wrong, and this package's discipline is
@@ -200,7 +187,7 @@ func (s *Set) Version() (string, error) {
 
 	version := s.Sites[0].Value
 
-	if disagree := s.Outside(version); len(disagree) > 0 {
+	if disagree := outside(s.Sites, version); len(disagree) > 0 {
 		return "", fmt.Errorf(
 			"manifest: mirrors disagree — %s, but %s; "+
 				"a disagreeing mirror is evidence of a broken earlier release, not something to repair here",
@@ -211,26 +198,41 @@ func (s *Set) Version() (string, error) {
 	return version, nil
 }
 
-// Pending is the pre-write check: every site carries base, the version
-// last released, or next, the one being cut, in any mix — a mix is what
-// an interrupted rewrite leaves, and rewriting to next completes it. A
-// site that carries anything else is refused by name.
+// Forbidding is the one judgement of a pending rewrite: the sites that
+// forbid rewriting the mirrors to next, the release being cut, in site
+// order. base is the version last released, empty in a namespace with no
+// release.
 //
-// An empty base is a namespace with no release: there is no version for
-// the sites not yet at next to equal, so they are held to one another.
-func (s *Set) Pending(base, next string) error {
-	allowed := []string{next}
+// After a release, a site forbids the rewrite when it carries neither
+// base nor next. Before the first, nothing has written the mirrors, so
+// what they carry is a placeholder nobody released and the one thing
+// they can show is that they disagree: the sites not yet at next are
+// held to one another, and all of them forbid the rewrite when they do
+// not carry one value. A mix of the allowed values is what an
+// interrupted rewrite leaves, and rewriting to next completes it.
+func (s *Set) Forbidding(base, next string) []Site {
 	if base != "" {
-		allowed = append(allowed, base)
+		return outside(s.Sites, base, next)
 	}
 
-	outside := s.Outside(allowed...)
-	if len(outside) == 0 {
+	unwritten := outside(s.Sites, next)
+	if len(unwritten) == 0 || len(outside(unwritten, unwritten[0].Value)) == 0 {
+		return nil
+	}
+
+	return unwritten
+}
+
+// Pending is the pre-write check: Forbidding as an error, each site
+// that forbids the rewrite refused by name.
+func (s *Set) Pending(base, next string) error {
+	forbidding := s.Forbidding(base, next)
+	if len(forbidding) == 0 {
 		return nil
 	}
 
 	if base == "" {
-		_, err := (&Set{Sites: outside}).Version()
+		_, err := (&Set{Sites: forbidding}).Version()
 
 		return err
 	}
@@ -238,7 +240,7 @@ func (s *Set) Pending(base, next string) error {
 	return fmt.Errorf(
 		"manifest: mirrors carry %s but the last release is %s; "+
 			"a mirror that moved on its own is evidence, not something to overwrite",
-		named(outside), base,
+		named(forbidding), base,
 	)
 }
 
@@ -246,7 +248,7 @@ func (s *Set) Pending(base, next string) error {
 // CI run holds between releases, so a mirror edited by hand is caught on
 // the pull request that edits it, not discovered at the next release.
 func (s *Set) Check(expect string) error {
-	if wrong := s.Outside(expect); len(wrong) > 0 {
+	if wrong := outside(s.Sites, expect); len(wrong) > 0 {
 		return fmt.Errorf("manifest: mirrors do not carry %q: %s", expect, named(wrong))
 	}
 
@@ -274,6 +276,20 @@ func (s *Set) Files() []string {
 	}
 
 	sort.Strings(out)
+
+	return out
+}
+
+// outside is every one of sites that carries none of versions, in site
+// order: the one test of what a mirror carries, read by every judgement.
+func outside(sites []Site, versions ...string) []Site {
+	var out []Site
+
+	for _, site := range sites {
+		if !slices.Contains(versions, site.Value) {
+			out = append(out, site)
+		}
+	}
 
 	return out
 }

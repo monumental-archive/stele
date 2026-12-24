@@ -156,14 +156,12 @@ func planInputs(
 		in.Next = next
 		in.MirrorFiles = set.Files()
 
-		// The release being cut is one a mirror may carry already: a
-		// re-run, or an interrupted --prepare this one finishes.
-		allowed := []string{next.String()}
+		base := ""
 		if in.Base != nil {
-			allowed = append(allowed, in.Base.String())
+			base = in.Base.String()
 		}
 
-		for _, site := range set.Outside(allowed...) {
+		for _, site := range set.Forbidding(base, next.String()) {
 			in.MirrorDrift = append(in.MirrorDrift, site.String())
 		}
 	case len(set.Sites) > 0:

@@ -2,6 +2,7 @@ package manifest_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -233,6 +234,53 @@ func TestPending(t *testing.T) {
 
 			if got != tt.refusal {
 				t.Errorf("Pending = %q, want %q", got, tt.refusal)
+			}
+		})
+	}
+}
+
+// TestForbidding: the sites that forbid a rewrite to 0.10.0, by the
+// index of each, after a release and before the first.
+func TestForbidding(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		base   string
+		values []string
+		want   []int
+	}{
+		{name: "no sites", base: "0.9.0"},
+		{name: "the last release and the next, in a mix", base: "0.9.0", values: []string{"0.10.0", "0.9.0"}},
+		{
+			name: "only the sites that carry neither", base: "0.9.0",
+			values: []string{"0.8.0", "0.9.0", "0.10.0", "0.8.1"}, want: []int{0, 3},
+		},
+		{name: "agreeing on a third version", base: "0.9.0", values: []string{"0.8.0", "0.8.0"}, want: []int{0, 1}},
+		{name: "no release, no sites"},
+		{name: "no release, every site at the next", values: []string{"0.10.0", "0.10.0"}},
+		{name: "no release, one common version", values: []string{"0.0.1", "0.0.1"}},
+		{name: "no release, one common version and the next", values: []string{"0.0.1", "0.10.0", "0.0.1"}},
+		{
+			name:   "no release, every site not yet at the next when they disagree",
+			values: []string{"0.0.1", "0.10.0", "0.0.1", "0.0.2"}, want: []int{0, 2, 3},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			set := &manifest.Set{}
+			for i, value := range tt.values {
+				set.Sites = append(set.Sites, manifest.Site{Path: "f", Field: fmt.Sprintf("f%d", i), Value: value})
+			}
+
+			var want []manifest.Site
+			for _, i := range tt.want {
+				want = append(want, set.Sites[i])
+			}
+
+			if got := set.Forbidding(tt.base, "0.10.0"); !slices.Equal(got, want) {
+				t.Errorf("Forbidding = %v, want %v", got, want)
 			}
 		})
 	}
