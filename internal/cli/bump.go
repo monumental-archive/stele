@@ -95,11 +95,11 @@ func runDeriveBump(ctx context.Context, e *env, da *deriveArgs, out *latch) erro
 	files := []string{}
 
 	if len(set.Sites) > 0 || set.DateSite != nil {
-		// Each mirror must carry one of exactly two versions: the last
-		// release, or the release being cut, which is that release's own
-		// write (a re-run, or a run that finishes an interrupted one).
-		// Anything else is drift, and drift is surfaced, never
-		// overwritten.
+		// Each mirror must carry the last release, or the release being
+		// cut, which is that release's own write (a re-run, or a run that
+		// finishes an interrupted one). Before a first release, the
+		// mirrors not yet at the one being cut must agree with each
+		// other. Anything else is surfaced, never overwritten.
 		base := ""
 		if d.base.Version != nil {
 			base = d.base.Version.String()
