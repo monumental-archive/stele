@@ -45,6 +45,8 @@ var placeholderRE = regexp.MustCompile(`\{[^{}]*\}`)
 
 // carried lists the placeholders text carries, in the order it carries
 // them.
+//
+//mutants:equivalent boundary_value 80 1 2 regexp returns every match for any negative n
 func carried(text string) []string { return placeholderRE.FindAllString(text, -1) }
 
 // admit refuses the first placeholder text carries outside names. Such
