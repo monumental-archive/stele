@@ -50,6 +50,7 @@ type Document struct {
 	Permissions        *assert.PermissionsPolicy        `json:"permissions,omitempty"`
 	SignerCertificates *assert.SignerCertificatesPolicy `json:"signerCertificates,omitempty"`
 	Population         *population.Declaration          `json:"population,omitempty"`
+	ReleasesFrom       assert.ReleaseStarts             `json:"releasesFrom,omitempty"`
 	BlastRadius        *assert.BlastRadiusPolicy        `json:"blastRadius,omitempty"`
 	DebtFile           *string                          `json:"debtFile,omitempty"`
 }
@@ -85,7 +86,8 @@ func (d *Document) Verify() *policy.Policy {
 func (d *Document) Assert() *assert.Policy {
 	return &assert.Policy{
 		Issuer: d.Issuer, ProvenanceSigner: d.Trust.Provenance.SignerWorkflow,
-		DebtFile: d.DebtFile, Population: d.Population, Evidence: d.Evidence, BlastRadius: d.BlastRadius,
+		DebtFile: d.DebtFile, Population: d.Population, ReleasesFrom: d.ReleasesFrom,
+		Evidence: d.Evidence, BlastRadius: d.BlastRadius,
 		Tags: d.Tags, Chains: d.Chains, Permissions: d.Permissions,
 		SignerCertificates: d.SignerCertificates, Published: d.Published,
 	}

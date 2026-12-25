@@ -55,6 +55,10 @@ type Policy struct {
 	// five. Absent means the default predicate — archived repositories
 	// and forks out, everything else in, on every track.
 	Population *population.Declaration
+	// ReleasesFrom is each repository's first judged release
+	// (stele#677). It sits at the ROOT because every walk over releases
+	// or release tags reads it, whatever section it judges by.
+	ReleasesFrom ReleaseStarts
 	// Evidence declares what a release publishes and how each asset is
 	// named. Absent, whoever needs it asks EvidenceSection, which
 	// refuses by name.
@@ -1460,6 +1464,10 @@ func (p *Policy) Validate() error {
 	}
 
 	if err := p.Population.Validate(); err != nil {
+		return err
+	}
+
+	if err := p.ReleasesFrom.validate(); err != nil {
 		return err
 	}
 

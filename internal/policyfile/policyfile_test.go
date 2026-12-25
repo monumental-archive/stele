@@ -73,9 +73,10 @@ const (
     "log": "https://ct.example/2026",
     "signers": [{"workflow": "acme/signer/.github/workflows/sign.yml", "callers": ["acme/canon"]}]
   }`
-	populationMember  = `"population": {"repositories": [{"repo": "widget"}]}`
-	blastRadiusMember = `"blastRadius": {"osEcosystems": ["debian"]}`
-	debtFileMember    = `"debtFile": "security/debt.txt"`
+	populationMember   = `"population": {"repositories": [{"repo": "widget"}]}`
+	releasesFromMember = `"releasesFrom": {"widget": "v1.0.0"}`
+	blastRadiusMember  = `"blastRadius": {"osEcosystems": ["debian"]}`
+	debtFileMember     = `"debtFile": "security/debt.txt"`
 )
 
 // evidenceMember is an evidence section over one class, with the given
@@ -124,7 +125,7 @@ func TestLoadMinimal(t *testing.T) {
 	}
 
 	if a.Evidence != nil || a.Published != nil || a.Tags != nil || a.Chains != nil || a.Permissions != nil ||
-		a.SignerCertificates != nil || a.Population != nil || a.BlastRadius != nil || a.DebtFile != nil {
+		a.SignerCertificates != nil || a.Population != nil || a.ReleasesFrom != nil || a.BlastRadius != nil || a.DebtFile != nil {
 		t.Errorf("Assert() = %+v, want no section", a)
 	}
 }
@@ -141,7 +142,7 @@ func TestLoadUnion(t *testing.T) {
 		evidenceMember(`"sourceVerdictFromVersion": "1.0.0", "sourceVerdictBundle": "source.json",`,
 			`"enrichment": ["base-images"], `),
 		publishedMember, tagsMember, chainsMember, permissionsMember, signersMember, populationMember,
-		blastRadiusMember, debtFileMember,
+		releasesFromMember, blastRadiusMember, debtFileMember,
 	))
 	if err != nil {
 		t.Fatalf("Load of a document declaring every section = %v", err)
@@ -163,6 +164,7 @@ func TestLoadUnion(t *testing.T) {
 		"permissions":        a.Permissions != nil && a.Permissions == d.Permissions,
 		"signerCertificates": a.SignerCertificates != nil && a.SignerCertificates == d.SignerCertificates,
 		"population":         a.Population != nil && a.Population == d.Population,
+		"releasesFrom":       a.ReleasesFrom["widget"] == "v1.0.0",
 		"blastRadius":        a.BlastRadius != nil && a.BlastRadius == d.BlastRadius,
 		"debtFile":           a.DebtFile != nil && a.DebtFile == d.DebtFile,
 	} {
@@ -206,6 +208,11 @@ func TestLoadRefusals(t *testing.T) {
 			"a section's own rule, in the sections the audits read",
 			document(issuerMember, trustMember, `"permissions": {}`),
 			"policy: permissions.callerDirs is absent or empty — a join with no callers judges nothing",
+		},
+		{
+			"a start that is no version",
+			document(issuerMember, trustMember, `"releasesFrom": {"widget": "v1.0.0", "gadget": "pending"}`),
+			`policy: releasesFrom[gadget] "pending" is not a release version: invalid semantic version`,
 		},
 		{
 			"an enrichment obligation with no identity to prove it under",
