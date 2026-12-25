@@ -21,7 +21,7 @@ import (
 func TestArrayTablesCarryNoVersionSites(t *testing.T) {
 	t.Parallel()
 
-	dir := write(t, map[string]string{
+	dir := tree(t, map[string]string{
 		"Cargo.toml": `[package]
 name = "demo"
 version = "0.9.0"
@@ -67,7 +67,7 @@ func TestDetectRefusesAnUnreadableManifest(t *testing.T) {
 func TestCitationThatIsNotYAML(t *testing.T) {
 	t.Parallel()
 
-	dir := write(t, map[string]string{"CITATION.cff": "title: [unclosed\n"})
+	dir := tree(t, map[string]string{"CITATION.cff": "title: [unclosed\n"})
 
 	if _, err := manifest.Detect(dir); err == nil || !strings.Contains(err.Error(), "parsing CITATION.cff") {
 		t.Fatalf("Detect = %v, want the parse refusal", err)
@@ -83,8 +83,8 @@ func TestRewriteRefusesAValueItCannotReadBack(t *testing.T) {
 	t.Run("a version that escapes its own slot", func(t *testing.T) {
 		t.Parallel()
 
-		dir := write(t, map[string]string{"Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.9.0\"\n"})
-		before := read(t, filepath.Join(dir, "Cargo.toml"))
+		dir := tree(t, map[string]string{"Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.9.0\"\n"})
+		before := read(t, dir, "Cargo.toml")
 
 		set, err := manifest.Detect(dir)
 		if err != nil {
@@ -96,7 +96,7 @@ func TestRewriteRefusesAValueItCannotReadBack(t *testing.T) {
 			t.Fatalf("Rewrite = %v, want the read-back refusal", err)
 		}
 
-		if after := read(t, filepath.Join(dir, "Cargo.toml")); after != before {
+		if after := read(t, dir, "Cargo.toml"); after != before {
 			t.Fatalf("the file changed despite the refusal:\n%s", after)
 		}
 	})
@@ -104,8 +104,8 @@ func TestRewriteRefusesAValueItCannotReadBack(t *testing.T) {
 	t.Run("a date that escapes its own slot", func(t *testing.T) {
 		t.Parallel()
 
-		dir := write(t, map[string]string{"CITATION.cff": citationCff})
-		before := read(t, filepath.Join(dir, "CITATION.cff"))
+		dir := tree(t, map[string]string{"CITATION.cff": citationCff})
+		before := read(t, dir, "CITATION.cff")
 
 		set, err := manifest.Detect(dir)
 		if err != nil {
@@ -117,7 +117,7 @@ func TestRewriteRefusesAValueItCannotReadBack(t *testing.T) {
 			t.Fatalf("Rewrite = %v, want the date read-back refusal", err)
 		}
 
-		if after := read(t, filepath.Join(dir, "CITATION.cff")); after != before {
+		if after := read(t, dir, "CITATION.cff"); after != before {
 			t.Fatalf("the file changed despite the refusal:\n%s", after)
 		}
 	})
@@ -125,12 +125,12 @@ func TestRewriteRefusesAValueItCannotReadBack(t *testing.T) {
 
 // TestRewriteRefusesAVanishedTree: the bytes are prepared in memory and
 // written last, so a tree that disappeared between the read and the
-// write refuses by path — a partially rewritten mirror set is the one
-// state worse than none.
+// write refuses before the first file is touched — a partially rewritten
+// mirror set is the one state worse than none.
 func TestRewriteRefusesAVanishedTree(t *testing.T) {
 	t.Parallel()
 
-	dir := write(t, map[string]string{"Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.9.0\"\n"})
+	dir := tree(t, map[string]string{"Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.9.0\"\n"})
 
 	set, err := manifest.Detect(dir)
 	if err != nil {
@@ -142,7 +142,7 @@ func TestRewriteRefusesAVanishedTree(t *testing.T) {
 	}
 
 	if _, err := set.Rewrite("1.0.0", "2026-01-01"); err == nil ||
-		!strings.Contains(err.Error(), "writing Cargo.toml") {
+		!strings.Contains(err.Error(), "manifest: writing: opening the tree: ") {
 		t.Fatalf("Rewrite = %v, want the write refusal", err)
 	}
 }
@@ -151,7 +151,7 @@ func TestRewriteRefusesAVanishedTree(t *testing.T) {
 // the paths it read, in place — the shape a caller gets by naming the
 // directory it already stands in.
 func TestRewriteInTheWorkingDirectory(t *testing.T) {
-	dir := write(t, map[string]string{"Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.9.0\"\n"})
+	dir := tree(t, map[string]string{"Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.9.0\"\n"})
 	t.Chdir(dir)
 
 	set, err := manifest.Detect("")
@@ -168,19 +168,7 @@ func TestRewriteInTheWorkingDirectory(t *testing.T) {
 		t.Fatalf("files = %v, want the relative path", files)
 	}
 
-	if got := read(t, filepath.Join(dir, "Cargo.toml")); !strings.Contains(got, `version = "1.0.0"`) {
+	if got := read(t, dir, "Cargo.toml"); !strings.Contains(got, `version = "1.0.0"`) {
 		t.Fatalf("Cargo.toml = %q, want the rewritten version", got)
 	}
-}
-
-// read is one file's contents, for before/after comparisons.
-func read(t *testing.T, path string) string {
-	t.Helper()
-
-	b, err := os.ReadFile(path) //nolint:gosec // a path this test just wrote
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return string(b)
 }

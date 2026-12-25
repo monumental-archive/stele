@@ -8,6 +8,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -28,27 +29,24 @@ type factsStub struct {
 	asked   []string
 }
 
-func (s *factsStub) Tip(ref string) (string, error) {
+func (s *factsStub) Tip(_ context.Context, ref string) (string, error) {
 	s.asked = append(s.asked, "tip:"+ref)
 
 	return s.tip, s.tipErr
 }
 
-func (s *factsStub) CommitTime(rev string) (string, error) {
+func (s *factsStub) CommitTime(_ context.Context, rev string) (string, error) {
 	s.asked = append(s.asked, "time:"+rev)
 
 	return s.stamp, s.timeErr
 }
 
-// withFactsHistory swaps the released-checkout seam and records which
-// directory was opened.
-func withFactsHistory(t *testing.T, h *factsStub, openErr error) *string {
-	t.Helper()
-
+// withFactsHistory hands e a scripted released checkout and records
+// which directory was opened.
+func withFactsHistory(e *env, h *factsStub, openErr error) *string {
 	opened := new(string)
-	previous := openFactsGit
 
-	openFactsGit = func(dir string) (factsHistory, error) {
+	e.openFactsGit = func(_ context.Context, dir string) (factsHistory, error) {
 		*opened = dir
 
 		if openErr != nil {
@@ -57,8 +55,6 @@ func withFactsHistory(t *testing.T, h *factsStub, openErr error) *string {
 
 		return h, nil
 	}
-
-	t.Cleanup(func() { openFactsGit = previous })
 
 	return opened
 }
@@ -71,10 +67,10 @@ func goodFactsStub() *factsStub {
 	return &factsStub{tip: factsRev, stamp: "2026-08-18T09:30:00+01:00"}
 }
 
-// withMeta points the metadata seam at a local server. Without it a
+// withMeta points e's metadata client at a local server. Without it a
 // test that supplies no --description reaches the real forge, which
 // is both slow and a test whose result depends on a token.
-func withMeta(t *testing.T, licence, description string) {
+func withMeta(t *testing.T, e *env, licence, description string) {
 	t.Helper()
 
 	mux := http.NewServeMux()
@@ -98,12 +94,9 @@ func withMeta(t *testing.T, licence, description string) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	previous := newMetaClient
-	newMetaClient = func(string) *gh.Client {
+	e.newMetaClient = func(string) *gh.Client {
 		return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client()}
 	}
-
-	t.Cleanup(func() { newMetaClient = previous })
 }
 
 // cargoTree writes a Cargo.toml declaring the given fields.
@@ -152,19 +145,20 @@ func TestDeriveFactsUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tc.args, &stdout, &stderr); got != exitUsage {
-				t.Errorf("deriveCmd(%v) = %d, want %d (stderr: %s)", tc.args, got, exitUsage, stderr.String())
+			if got := runDeriveIn(t, newTestEnv(t), tc.args, &stdout, &stderr); got != exitUsage {
+				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, exitUsage, stderr.String())
 			}
 		})
 	}
 }
 
 // The whole fact set, from a manifest-declaring tree. No forge read
-// happens on this path, which is why no metadata seam is swapped.
+// happens on this path, so the server withMeta scripts holds nothing.
 func TestDeriveFactsFromTheManifest(t *testing.T) {
 	history := goodFactsStub()
-	opened := withFactsHistory(t, history, nil)
-	withMeta(t, "", "")
+	e := newTestEnv(t)
+	opened := withFactsHistory(e, history, nil)
+	withMeta(t, e, "", "")
 
 	tree := cargoTree(t, `[workspace.package]
 license = "Apache-2.0"
@@ -178,8 +172,8 @@ repository = "https://github.com/acme/widget"
 		"--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", tree, "--description", "a widget",
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	out := stdout.String()
@@ -216,8 +210,9 @@ repository = "https://github.com/acme/widget"
 
 // A continuous release renders no version key at all.
 func TestDeriveFactsContinuous(t *testing.T) {
-	withFactsHistory(t, goodFactsStub(), nil)
-	withMeta(t, "", "")
+	e := newTestEnv(t)
+	withFactsHistory(e, goodFactsStub(), nil)
+	withMeta(t, e, "", "")
 
 	tree := cargoTree(t, "[package]\nlicense = \"MIT\"\n")
 
@@ -227,8 +222,8 @@ func TestDeriveFactsContinuous(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", tree,
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if strings.Contains(stdout.String(), "image.version") {
@@ -240,8 +235,9 @@ func TestDeriveFactsContinuous(t *testing.T) {
 // order, so a member resolving `license.workspace = true` gets the
 // same answer stele does.
 func TestDeriveFactsLicencePrecedence(t *testing.T) {
-	withFactsHistory(t, goodFactsStub(), nil)
-	withMeta(t, "", "")
+	e := newTestEnv(t)
+	withFactsHistory(e, goodFactsStub(), nil)
+	withMeta(t, e, "", "")
 
 	tree := cargoTree(t, `[package]
 license = "MIT"
@@ -256,8 +252,8 @@ license = "Apache-2.0"
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", tree,
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if !strings.Contains(stdout.String(), `"Apache-2.0"`) {
@@ -315,8 +311,9 @@ func TestDeriveFactsRefusals(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			withFactsHistory(t, tt.history, tt.openErr)
-			withMeta(t, "", "")
+			e := newTestEnv(t)
+			withFactsHistory(e, tt.history, tt.openErr)
+			withMeta(t, e, "", "")
 
 			dir := cargoTree(t, "[package]\nlicense = \"MIT\"\n")
 			if tt.tree != nil {
@@ -329,8 +326,8 @@ func TestDeriveFactsRefusals(t *testing.T) {
 				"facts", "--archetype", "continuous", "--repo", "acme/widget",
 				"--server-url", forge, "--git-dir", dir,
 			}
-			if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tt.want) {
@@ -345,8 +342,9 @@ func TestDeriveFactsRefusals(t *testing.T) {
 // caller, but the bash conflated them with cwd and stamped a canon
 // commit's timestamp onto every extension image once.
 func TestDeriveFactsSeparatesDateFromDeclaration(t *testing.T) {
-	opened := withFactsHistory(t, goodFactsStub(), nil)
-	withMeta(t, "", "")
+	e := newTestEnv(t)
+	opened := withFactsHistory(e, goodFactsStub(), nil)
+	withMeta(t, e, "", "")
 
 	dated := t.TempDir()
 	declaring := cargoTree(t, "[package]\nlicense = \"MIT\"\n")
@@ -358,8 +356,8 @@ func TestDeriveFactsSeparatesDateFromDeclaration(t *testing.T) {
 		"--server-url", forge,
 		"--git-dir", dated, "--tree", declaring,
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if *opened != dated {
@@ -377,8 +375,9 @@ func TestDeriveFactsSeparatesDateFromDeclaration(t *testing.T) {
 // file that flattens a disjunction to a single id, so a mismatch
 // between them would mean nothing.
 func TestDeriveFactsFallsBackToTheForge(t *testing.T) {
-	withFactsHistory(t, goodFactsStub(), nil)
-	withMeta(t, "Apache-2.0", "from the forge")
+	e := newTestEnv(t)
+	withFactsHistory(e, goodFactsStub(), nil)
+	withMeta(t, e, "Apache-2.0", "from the forge")
 
 	var stdout, stderr bytes.Buffer
 
@@ -387,8 +386,8 @@ func TestDeriveFactsFallsBackToTheForge(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", t.TempDir(),
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	for _, want := range []string{`"org.opencontainers.image.licenses":"Apache-2.0"`, `"from the forge"`} {
@@ -458,8 +457,9 @@ func TestDeriveFactsLicenceFromReuse(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			withFactsHistory(t, goodFactsStub(), nil)
-			withMeta(t, "Apache-2.0", "from the forge")
+			e := newTestEnv(t)
+			withFactsHistory(e, goodFactsStub(), nil)
+			withMeta(t, e, "Apache-2.0", "from the forge")
 
 			var stdout, stderr bytes.Buffer
 
@@ -467,8 +467,8 @@ func TestDeriveFactsLicenceFromReuse(t *testing.T) {
 				"facts", "--archetype", "continuous", "--repo", "acme/widget",
 				"--server-url", forge, "--git-dir", tc.tree(t),
 			}
-			if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-				t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+				t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 			}
 
 			want := `"org.opencontainers.image.licenses":"` + tc.want + `"`
@@ -482,8 +482,9 @@ func TestDeriveFactsLicenceFromReuse(t *testing.T) {
 // An unreadable REUSE.toml refuses the run rather than falling through
 // to the forge the file exists to overrule.
 func TestDeriveFactsRefusesAnUnreadableReuse(t *testing.T) {
-	withFactsHistory(t, goodFactsStub(), nil)
-	withMeta(t, "Apache-2.0", "")
+	e := newTestEnv(t)
+	withFactsHistory(e, goodFactsStub(), nil)
+	withMeta(t, e, "Apache-2.0", "")
 
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "REUSE.toml"), []byte("[[annotations\n"), 0o600); err != nil {
@@ -496,7 +497,7 @@ func TestDeriveFactsRefusesAnUnreadableReuse(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", dir,
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got == exitOK {
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got == exitOK {
 		t.Fatalf("deriveCmd accepted an unreadable REUSE.toml:\n%s", stdout.String())
 	}
 
@@ -508,8 +509,9 @@ func TestDeriveFactsRefusesAnUnreadableReuse(t *testing.T) {
 // A tree declaring nothing, with a forge that detects nothing, has no
 // derivable licence — refused rather than published empty.
 func TestDeriveFactsNoDerivableLicence(t *testing.T) {
-	withFactsHistory(t, goodFactsStub(), nil)
-	withMeta(t, "", "")
+	e := newTestEnv(t)
+	withFactsHistory(e, goodFactsStub(), nil)
+	withMeta(t, e, "", "")
 
 	var stdout, stderr bytes.Buffer
 
@@ -517,8 +519,8 @@ func TestDeriveFactsNoDerivableLicence(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", t.TempDir(),
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d", got, exitRefused)
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d", got, exitRefused)
 	}
 
 	if !strings.Contains(stderr.String(), "no derivable licence") {
@@ -527,19 +529,17 @@ func TestDeriveFactsNoDerivableLicence(t *testing.T) {
 }
 
 // --no-description is the air-gapped spelling: the annotation is
-// omitted and the forge is never asked. The seam fails the test if
+// omitted and the forge is never asked. The client fails the test if
 // touched, so "never" is proven rather than assumed.
 func TestDeriveFactsNoDescriptionNeverAsksTheForge(t *testing.T) {
-	withFactsHistory(t, goodFactsStub(), nil)
+	e := newTestEnv(t)
+	withFactsHistory(e, goodFactsStub(), nil)
 
-	previous := newMetaClient
-	newMetaClient = func(string) *gh.Client {
+	e.newMetaClient = func(string) *gh.Client {
 		t.Error("the forge was asked for a description the caller refused")
 
 		return gh.NewForServer(forge, "")
 	}
-
-	t.Cleanup(func() { newMetaClient = previous })
 
 	tree := cargoTree(t, "[package]\nlicense = \"MIT\"\n")
 
@@ -549,8 +549,8 @@ func TestDeriveFactsNoDescriptionNeverAsksTheForge(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", tree, "--no-description",
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if strings.Contains(stdout.String(), "image.description") {

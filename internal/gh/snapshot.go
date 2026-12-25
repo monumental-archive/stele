@@ -9,6 +9,7 @@
 package gh
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
@@ -42,7 +44,28 @@ func decodeBase64Lenient(s string) ([]byte, error) {
 // from the snapshot is the recorded absence: capture is walk-driven,
 // so the snapshot covers exactly what the walk read.
 type Snapshot struct {
-	Dir string
+	root *os.Root
+}
+
+// OpenSnapshot opens the recording at dir. The replay reads through the
+// one opened directory, so no recorded path leads out of it; Close
+// closes it.
+func OpenSnapshot(dir string) (Snapshot, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("gh: snapshot: %w", err)
+	}
+
+	return Snapshot{root: root}, nil
+}
+
+// Close closes the recording's directory.
+func (s Snapshot) Close() error {
+	if err := s.root.Close(); err != nil {
+		return fmt.Errorf("gh: snapshot: %w", err)
+	}
+
+	return nil
 }
 
 // seg escapes one path segment for the filesystem.
@@ -99,7 +122,7 @@ func decodeInto(raw jsonx.Raw, into any) error {
 }
 
 // ListRepos implements RepoLister.
-func (s Snapshot) ListRepos(org string) ([]Repo, error) {
+func (s Snapshot) ListRepos(_ context.Context, org string) ([]Repo, error) {
 	var out []Repo
 	if err := s.readJSON(filepath.Join(seg(org), "repos.json"), &out); err != nil {
 		return nil, err
@@ -109,7 +132,7 @@ func (s Snapshot) ListRepos(org string) ([]Repo, error) {
 }
 
 // ReleaseTags implements Forge.
-func (s Snapshot) ReleaseTags(owner, repo string) ([]string, error) {
+func (s Snapshot) ReleaseTags(_ context.Context, owner, repo string) ([]string, error) {
 	var out []string
 	if err := s.readJSON(filepath.Join(seg(owner), seg(repo), "tags.json"), &out); err != nil {
 		return nil, err
@@ -119,7 +142,7 @@ func (s Snapshot) ReleaseTags(owner, repo string) ([]string, error) {
 }
 
 // ReleaseAssets implements Forge.
-func (s Snapshot) ReleaseAssets(owner, repo, tag string) ([]string, error) {
+func (s Snapshot) ReleaseAssets(_ context.Context, owner, repo, tag string) ([]string, error) {
 	var out []string
 	if err := s.readJSON(filepath.Join(seg(owner), seg(repo), "releases", seg(tag), "assets.json"), &out); err != nil {
 		return nil, err
@@ -129,7 +152,7 @@ func (s Snapshot) ReleaseAssets(owner, repo, tag string) ([]string, error) {
 }
 
 // ReleaseDate implements Forge.
-func (s Snapshot) ReleaseDate(owner, repo, tag string) (time.Time, error) {
+func (s Snapshot) ReleaseDate(_ context.Context, owner, repo, tag string) (time.Time, error) {
 	var stamped string
 	if err := s.readJSON(filepath.Join(seg(owner), seg(repo), "releases", seg(tag), "published.json"),
 		&stamped); err != nil {
@@ -145,8 +168,8 @@ func (s Snapshot) ReleaseDate(owner, repo, tag string) (time.Time, error) {
 }
 
 // Asset implements Forge.
-func (s Snapshot) Asset(owner, repo, tag, name string) ([]byte, error) {
-	b, err := os.ReadFile(filepath.Join(s.Dir, seg(owner), seg(repo), "releases", seg(tag), "assets", seg(name))) //nolint:lll // the nolint itself is what passes 120 columns
+func (s Snapshot) Asset(_ context.Context, owner, repo, tag, name string) ([]byte, error) {
+	b, err := s.root.ReadFile(filepath.Join(seg(owner), seg(repo), "releases", seg(tag), "assets", seg(name)))
 	if err != nil {
 		return nil, fmt.Errorf("gh: snapshot asset %s@%s/%s: %w", repo, tag, name, err)
 	}
@@ -156,9 +179,9 @@ func (s Snapshot) Asset(owner, repo, tag, name string) ([]byte, error) {
 
 // FileAt implements Forge. Absence is recorded as a missing file.
 //
-//nolint:gocritic // unnamedResult: the Forge interface documents the results
-func (s Snapshot) FileAt(owner, repo, path, ref string) ([]byte, bool, error) {
-	b, rerr := os.ReadFile(filepath.Join(s.Dir, seg(owner), seg(repo), "files", seg(ref), seg(path))) //nolint:lll // the nolint itself is what passes 120 columns
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (s Snapshot) FileAt(_ context.Context, owner, repo, path, ref string) ([]byte, bool, error) {
+	b, rerr := s.root.ReadFile(filepath.Join(seg(owner), seg(repo), "files", seg(ref), seg(path)))
 	if errors.Is(rerr, fs.ErrNotExist) {
 		return nil, false, nil
 	}
@@ -173,9 +196,9 @@ func (s Snapshot) FileAt(owner, repo, path, ref string) ([]byte, bool, error) {
 // Attestations implements Forge. The owner's store (an empty repo)
 // lives at <owner>/attestations/, beside the repositories' directories:
 // a digest's file name can never be one of a repository's own entries.
-func (s Snapshot) Attestations(owner, repo, sha256Hex string) ([]jsonx.Raw, error) {
+func (s Snapshot) Attestations(_ context.Context, owner, repo, sha256Hex string) ([]jsonx.Raw, error) {
 	p := filepath.Join(seg(owner), seg(repo), "attestations", sha256Hex+".json")
-	if _, err := os.Stat(filepath.Join(s.Dir, p)); errors.Is(err, fs.ErrNotExist) {
+	if _, err := s.root.Stat(p); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil // recorded empty store
 	}
 
@@ -188,9 +211,9 @@ func (s Snapshot) Attestations(owner, repo, sha256Hex string) ([]jsonx.Raw, erro
 }
 
 // PackageVersionDigest implements Forge.
-func (s Snapshot) PackageVersionDigest(org, pkg, tag string) (string, error) {
+func (s Snapshot) PackageVersionDigest(_ context.Context, org, pkg, tag string) (string, error) {
 	p := filepath.Join(seg(org), "packages", seg(pkg), seg(tag)+".json")
-	if _, err := os.Stat(filepath.Join(s.Dir, p)); errors.Is(err, fs.ErrNotExist) {
+	if _, err := s.root.Stat(p); errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
 
@@ -203,10 +226,10 @@ func (s Snapshot) PackageVersionDigest(org, pkg, tag string) (string, error) {
 }
 
 // Workflows implements Forge.
-func (s Snapshot) Workflows(owner, repo string) ([]workflow.File, error) {
-	dir := filepath.Join(s.Dir, seg(owner), seg(repo), "workflows")
+func (s Snapshot) Workflows(_ context.Context, owner, repo string) ([]workflow.File, error) {
+	dir := filepath.Join(seg(owner), seg(repo), "workflows")
 
-	entries, err := os.ReadDir(dir)
+	entries, err := fs.ReadDir(s.root.FS(), dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -218,7 +241,7 @@ func (s Snapshot) Workflows(owner, repo string) ([]workflow.File, error) {
 	var out []workflow.File
 
 	for _, e := range entries {
-		b, rerr := os.ReadFile(filepath.Join(dir, e.Name())) //nolint:gosec // the snapshot dir is operator-supplied
+		b, rerr := s.root.ReadFile(filepath.Join(dir, e.Name()))
 		if rerr != nil {
 			return nil, fmt.Errorf("gh: snapshot workflow %s: %w", e.Name(), rerr)
 		}
@@ -230,9 +253,9 @@ func (s Snapshot) Workflows(owner, repo string) ([]workflow.File, error) {
 }
 
 // FailedRuns implements Forge.
-func (s Snapshot) FailedRuns(owner, repo, branch string) ([]string, error) {
+func (s Snapshot) FailedRuns(_ context.Context, owner, repo, branch string) ([]string, error) {
 	p := filepath.Join(seg(owner), seg(repo), "runs", seg(branch)+".json")
-	if _, err := os.Stat(filepath.Join(s.Dir, p)); errors.Is(err, fs.ErrNotExist) {
+	if _, err := s.root.Stat(p); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 
@@ -245,25 +268,85 @@ func (s Snapshot) FailedRuns(owner, repo, branch string) ([]string, error) {
 }
 
 // Capture wraps a live Forge and records every successful answer
-// under Dir, so one run produces the snapshot both shadow legs then
+// in one directory, so one run produces the snapshot both shadow legs then
 // replay. Failures are not recorded: a snapshot holds facts, and a
 // failed read is not a fact about the subject.
 type Capture struct {
-	Live Forge
-	Dir  string
+	live Forge
+	into *captureDir
+}
+
+// NewCapture records live into dir. The directory is made by the first
+// answer written, so a run that records nothing leaves none: an absent
+// recording is refused at replay, where an empty one would replay as a
+// world with nothing in it. Close closes it.
+func NewCapture(live Forge, dir string) Capture {
+	return Capture{live: live, into: &captureDir{path: dir}}
+}
+
+// Close closes the recording's directory; a capture that wrote nothing
+// has none to close.
+func (c Capture) Close() error { return c.into.close() }
+
+// captureDir is the directory a capture writes: made and opened once, by
+// the first write, and held for the rest, so that none lands outside
+// it, where no replay would read it.
+type captureDir struct {
+	path string
+
+	mu   sync.Mutex
+	root *os.Root
+}
+
+// open is the directory, opened, and made first when it is absent.
+func (d *captureDir) open() (*os.Root, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.root != nil {
+		return d.root, nil
+	}
+
+	if err := os.MkdirAll(d.path, dirPerm); err != nil {
+		return nil, fmt.Errorf("making the directory: %w", err)
+	}
+
+	root, err := os.OpenRoot(d.path)
+	if err != nil {
+		return nil, fmt.Errorf("opening the directory: %w", err)
+	}
+
+	d.root = root
+
+	return root, nil
+}
+
+func (d *captureDir) close() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.root == nil {
+		return nil
+	}
+
+	if err := d.root.Close(); err != nil {
+		return fmt.Errorf("gh: capture: %w", err)
+	}
+
+	return nil
 }
 
 // ListRepos implements RepoLister. Capture wraps a live LISTER here,
 // not the Forge: the listing is the one read that is not a Forge read
 // (stele#153), so a capture over a forge that cannot list records
 // everything else and says so by absence.
-func (c Capture) ListRepos(org string) ([]Repo, error) {
-	lister, ok := c.Live.(RepoLister)
+func (c Capture) ListRepos(ctx context.Context, org string) ([]Repo, error) {
+	lister, ok := c.live.(RepoLister)
 	if !ok {
 		return nil, errors.New("gh: this forge cannot list an organisation")
 	}
 
-	out, err := lister.ListRepos(org)
+	out, err := lister.ListRepos(ctx, org)
 	if err != nil {
 		return nil, err
 	}
@@ -276,8 +359,8 @@ func (c Capture) ListRepos(org string) ([]Repo, error) {
 }
 
 // ReleaseTags implements Forge.
-func (c Capture) ReleaseTags(owner, repo string) ([]string, error) {
-	out, err := c.Live.ReleaseTags(owner, repo)
+func (c Capture) ReleaseTags(ctx context.Context, owner, repo string) ([]string, error) {
+	out, err := c.live.ReleaseTags(ctx, owner, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -290,8 +373,8 @@ func (c Capture) ReleaseTags(owner, repo string) ([]string, error) {
 }
 
 // ReleaseAssets implements Forge.
-func (c Capture) ReleaseAssets(owner, repo, tag string) ([]string, error) {
-	out, err := c.Live.ReleaseAssets(owner, repo, tag)
+func (c Capture) ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]string, error) {
+	out, err := c.live.ReleaseAssets(ctx, owner, repo, tag)
 	if err != nil {
 		return nil, err
 	}
@@ -304,8 +387,8 @@ func (c Capture) ReleaseAssets(owner, repo, tag string) ([]string, error) {
 }
 
 // ReleaseDate implements Forge.
-func (c Capture) ReleaseDate(owner, repo, tag string) (time.Time, error) {
-	out, err := c.Live.ReleaseDate(owner, repo, tag)
+func (c Capture) ReleaseDate(ctx context.Context, owner, repo, tag string) (time.Time, error) {
+	out, err := c.live.ReleaseDate(ctx, owner, repo, tag)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -319,8 +402,8 @@ func (c Capture) ReleaseDate(owner, repo, tag string) (time.Time, error) {
 }
 
 // Asset implements Forge.
-func (c Capture) Asset(owner, repo, tag, name string) ([]byte, error) {
-	out, err := c.Live.Asset(owner, repo, tag, name)
+func (c Capture) Asset(ctx context.Context, owner, repo, tag, name string) ([]byte, error) {
+	out, err := c.live.Asset(ctx, owner, repo, tag, name)
 	if err != nil {
 		return nil, err
 	}
@@ -336,9 +419,9 @@ func (c Capture) Asset(owner, repo, tag, name string) ([]byte, error) {
 // FileAt implements Forge. Only presence is recorded; replay treats a
 // missing file as the recorded absence.
 //
-//nolint:gocritic // unnamedResult: the Forge interface documents the results
-func (c Capture) FileAt(owner, repo, path, ref string) ([]byte, bool, error) {
-	out, found, err := c.Live.FileAt(owner, repo, path, ref)
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (c Capture) FileAt(ctx context.Context, owner, repo, path, ref string) ([]byte, bool, error) {
+	out, found, err := c.live.FileAt(ctx, owner, repo, path, ref)
 	if err != nil || !found {
 		return out, found, err
 	}
@@ -351,8 +434,8 @@ func (c Capture) FileAt(owner, repo, path, ref string) ([]byte, bool, error) {
 }
 
 // Attestations implements Forge.
-func (c Capture) Attestations(owner, repo, sha256Hex string) ([]jsonx.Raw, error) {
-	out, err := c.Live.Attestations(owner, repo, sha256Hex)
+func (c Capture) Attestations(ctx context.Context, owner, repo, sha256Hex string) ([]jsonx.Raw, error) {
+	out, err := c.live.Attestations(ctx, owner, repo, sha256Hex)
 	if err != nil {
 		return nil, err
 	}
@@ -369,8 +452,8 @@ func (c Capture) Attestations(owner, repo, sha256Hex string) ([]jsonx.Raw, error
 }
 
 // PackageVersionDigest implements Forge.
-func (c Capture) PackageVersionDigest(org, pkg, tag string) (string, error) {
-	out, err := c.Live.PackageVersionDigest(org, pkg, tag)
+func (c Capture) PackageVersionDigest(ctx context.Context, org, pkg, tag string) (string, error) {
+	out, err := c.live.PackageVersionDigest(ctx, org, pkg, tag)
 	if err != nil || out == "" {
 		return out, err
 	}
@@ -383,8 +466,8 @@ func (c Capture) PackageVersionDigest(org, pkg, tag string) (string, error) {
 }
 
 // Workflows implements Forge.
-func (c Capture) Workflows(owner, repo string) ([]workflow.File, error) {
-	out, err := c.Live.Workflows(owner, repo)
+func (c Capture) Workflows(ctx context.Context, owner, repo string) ([]workflow.File, error) {
+	out, err := c.live.Workflows(ctx, owner, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -403,8 +486,8 @@ func (c Capture) Workflows(owner, repo string) ([]workflow.File, error) {
 }
 
 // FailedRuns implements Forge.
-func (c Capture) FailedRuns(owner, repo, branch string) ([]string, error) {
-	out, err := c.Live.FailedRuns(owner, repo, branch)
+func (c Capture) FailedRuns(ctx context.Context, owner, repo, branch string) ([]string, error) {
+	out, err := c.live.FailedRuns(ctx, owner, repo, branch)
 	if err != nil {
 		return nil, err
 	}
@@ -417,9 +500,9 @@ func (c Capture) FailedRuns(owner, repo, branch string) ([]string, error) {
 }
 
 func (s Snapshot) readJSON(path string, into any) error {
-	b, err := os.ReadFile(filepath.Join(s.Dir, path)) //nolint:gosec // the snapshot dir is operator-supplied by design
+	b, err := s.readRaw(path)
 	if err != nil {
-		return fmt.Errorf("gh: snapshot %s: %w", path, err)
+		return err
 	}
 
 	decoded, err := jsonx.DecodeBytes[jsonx.Raw](b)
@@ -444,13 +527,16 @@ func (c Capture) writeJSON(path string, v any) error {
 }
 
 func (c Capture) writeFile(path string, b []byte) error {
-	full := filepath.Join(c.Dir, path)
-
-	if err := os.MkdirAll(filepath.Dir(full), dirPerm); err != nil {
+	root, err := c.into.open()
+	if err != nil {
 		return fmt.Errorf("gh: capture %s: %w", path, err)
 	}
 
-	if err := os.WriteFile(full, b, filePerm); err != nil {
+	if err := root.MkdirAll(filepath.Dir(path), dirPerm); err != nil {
+		return fmt.Errorf("gh: capture %s: %w", path, err)
+	}
+
+	if err := root.WriteFile(path, b, filePerm); err != nil {
 		return fmt.Errorf("gh: capture %s: %w", path, err)
 	}
 

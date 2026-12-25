@@ -27,7 +27,7 @@ const valid = `{
 func decode(t *testing.T, doc string) *intoto.Statement {
 	t.Helper()
 
-	s, err := jsonx.Decode[intoto.Statement](strings.NewReader(doc))
+	s, err := jsonx.DecodeBytes[intoto.Statement]([]byte(doc))
 	if err != nil {
 		t.Fatalf("Decode = %v", err)
 	}
@@ -129,7 +129,7 @@ func TestStrictDecode(t *testing.T) {
 
 	doc := strings.Replace(valid, `"predicate":`, `"surprise": 1, "predicate":`, 1)
 
-	if _, err := jsonx.Decode[intoto.Statement](strings.NewReader(doc)); err == nil {
+	if _, err := jsonx.DecodeBytes[intoto.Statement]([]byte(doc)); err == nil {
 		t.Fatal("Decode accepted an unknown statement field")
 	}
 }

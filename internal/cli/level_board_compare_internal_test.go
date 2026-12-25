@@ -17,14 +17,14 @@ import (
 
 // publishedBoard is the board a previous run published, over the same
 // fixture org.
-func publishedBoard(t *testing.T) string {
+func publishedBoard(t *testing.T, e *env) string {
 	t.Helper()
 
 	dir := filepath.Join(t.TempDir(), "published")
 
 	var stdout, stderr bytes.Buffer
 
-	if got := Run([]string{"level", "--org", "acme", "--out-dir", dir}, &stdout, &stderr); got != exitOK {
+	if got := runIn(t, e, []string{"level", "--org", "acme", "--out-dir", dir}, &stdout, &stderr); got != exitOK {
 		t.Fatalf("publishing the fixture board = %d\nstderr: %s", got, stderr.String())
 	}
 
@@ -53,7 +53,7 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		// published returns the published board's directory.
-		published func(t *testing.T) string
+		published func(t *testing.T, e *env) string
 		code      int
 		drift     []string
 		quiet     bool
@@ -67,10 +67,10 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 		},
 		{
 			name: "a measured cell never published",
-			published: func(t *testing.T) string {
+			published: func(t *testing.T, e *env) string {
 				t.Helper()
 
-				dir := publishedBoard(t)
+				dir := publishedBoard(t, e)
 				for _, suffix := range []string{".report.json", ".shield.json"} {
 					if err := os.Remove(cellPath(dir, "widget", "build", suffix)); err != nil {
 						t.Fatal(err)
@@ -84,10 +84,10 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 		},
 		{
 			name: "a differing cell names both messages",
-			published: func(t *testing.T) string {
+			published: func(t *testing.T, e *env) string {
 				t.Helper()
 
-				dir := publishedBoard(t)
+				dir := publishedBoard(t, e)
 				writeCellFile(t, cellPath(dir, "widget", "build", ".shield.json"),
 					`{"schemaVersion":1,"label":"SLSA Build","message":"stale","color":"lightgrey"}`+"\n")
 
@@ -98,10 +98,10 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 		},
 		{
 			name: "a published cell outside the population",
-			published: func(t *testing.T) string {
+			published: func(t *testing.T, e *env) string {
 				t.Helper()
 
-				dir := publishedBoard(t)
+				dir := publishedBoard(t, e)
 				writeCellFile(t, cellPath(dir, "retired", "build", ".shield.json"), proven)
 				writeCellFile(t, cellPath(dir, "retired", "build", ".report.json"), "{}")
 
@@ -112,10 +112,10 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 		},
 		{
 			name: "a previously judged cell that cannot be judged",
-			published: func(t *testing.T) string {
+			published: func(t *testing.T, e *env) string {
 				t.Helper()
 
-				dir := publishedBoard(t)
+				dir := publishedBoard(t, e)
 				writeCellFile(t, cellPath(dir, "widget", "source", ".shield.json"), proven)
 
 				return dir
@@ -135,14 +135,14 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			swapLevelSeams(t, &levelForge{repos: []string{"widget"}}, nil)
+			e := levelEnv(t, &levelForge{repos: []string{"widget"}}, nil)
 
-			published := tt.published(t)
+			published := tt.published(t, e)
 			measured := filepath.Join(t.TempDir(), "measured")
 
 			var stdout, stderr bytes.Buffer
 
-			got := Run([]string{"level", "--org", "acme", "--out-dir", measured, "--published", published},
+			got := runIn(t, e, []string{"level", "--org", "acme", "--out-dir", measured, "--published", published},
 				&stdout, &stderr)
 			if got != tt.code {
 				t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", got, tt.code, stdout.String(), stderr.String())
@@ -169,9 +169,9 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 // directory compared with itself, and a measured directory that
 // already holds another run's cells.
 func TestLevelBoardCompareRefusals(t *testing.T) {
-	swapLevelSeams(t, &levelForge{repos: []string{"widget"}}, nil)
+	e := levelEnv(t, &levelForge{repos: []string{"widget"}}, nil)
 
-	published := publishedBoard(t)
+	published := publishedBoard(t, e)
 
 	busy := t.TempDir()
 	writeCellFile(t, filepath.Join(busy, "stray"), "")
@@ -207,7 +207,7 @@ func TestLevelBoardCompareRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := Run(tt.args, &stdout, &stderr); got != tt.code {
+			if got := runIn(t, e, tt.args, &stdout, &stderr); got != tt.code {
 				t.Fatalf("Run = %d, want %d\nstderr: %s", got, tt.code, stderr.String())
 			}
 

@@ -21,6 +21,7 @@
 package assert
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -29,6 +30,7 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/evidence"
+	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/provenance"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/workflow"
@@ -41,16 +43,24 @@ import (
 type DeepVerifier interface {
 	// Release proves the release; decision=false runs the provenance
 	// half alone (pre-decision-epoch history verifies what it can).
-	Release(c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins, decision bool) error
+	// Both halves read the store through the walk's one view of the
+	// release (stele#574).
+	Release(
+		ctx context.Context, c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
+		store *verify.StoreView, decision bool,
+	) error
 	// VSA proves the store-resident verdict over every subject;
 	// a nil demand leaves a declared enrichment obligation unasked
 	// (pre-enrichment-epoch history proves what it can), and a
 	// non-nil one carries the class-keyed names this release owes on
 	// top of the universal set.
-	VSA(c verify.Coords, subjects []verify.Subject, pins verify.Pins, demand *verify.EnrichmentDemand) error
+	VSA(
+		ctx context.Context, c verify.Coords, subjects []verify.Subject, pins verify.Pins,
+		store *verify.StoreView, demand *verify.EnrichmentDemand,
+	) error
 	// SourceVSA proves one release tag's source verdict (stele#391)
 	// from the asset's bytes: the read `verify source-vsa` runs.
-	SourceVSA(c verify.Coords, envelope []byte, pins verify.Pins) error
+	SourceVSA(ctx context.Context, c verify.Coords, envelope []byte, pins verify.Pins) error
 }
 
 // The two halves of the deep leg, as an unseen read names them.
@@ -67,14 +77,14 @@ const (
 // apply to them exactly as to presence findings; everything else is
 // the release engine's own refusal under the "deep" assertion,
 // excusable only by a written debt line naming it.
-func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, bundles []string) error {
-	subject := repo + "@" + tag
+func (w *evidenceWalk) fullDepth(ctx context.Context, rel *ReleaseView, contract *Contract, bundles []string) error {
+	subject := rel.subject()
 
 	// One check for the deep release leg, taken before its outcome is
 	// known: the three ways it can fail are one obligation.
 	deep := w.check(subject, "deep")
 
-	pinned, err := w.checksumPins(repo, tag)
+	pinned, err := w.pol.checksumPins(ctx, rel)
 	if err != nil {
 		if unseen(err) {
 			return blind(deepRelease, subject, "checksum manifest", err)
@@ -85,12 +95,12 @@ func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, bundles [
 		return nil
 	}
 
-	files, sboms := w.checksumSubjects(pinned)
+	split := w.pol.splitChecksumPins(pinned)
 
 	// What the release published somewhere other than its assets
 	// (stele#329): no checksum manifest can name it, so it is read
 	// from the document that can.
-	registry, unplaced, err := w.registrySubjects(repo, tag, contract, files, bundles)
+	registry, err := w.registrySubjects(subject, contract, split.files, rel.classBundles(ctx, bundles))
 	if err != nil {
 		if unseen(err) {
 			return blind(deepRelease, subject, "class bundles", err)
@@ -101,7 +111,7 @@ func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, bundles [
 		return nil
 	}
 
-	subjects := slices.Concat(files, registry)
+	subjects := slices.Concat(split.files, registry.placed, registry.unplaced)
 	if len(subjects) == 0 {
 		deep.Diverged(w.pol.namesNoSubjects(contract))
 
@@ -114,7 +124,7 @@ func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, bundles [
 	// cause, and `deep` has already spoken for it.
 	w.checksumAgreement(subject, contract, pinned)
 
-	pins, err := w.resolvePins(repo, tag)
+	pins, err := rel.signingPins(ctx, w.roots)
 	if err != nil {
 		if unseen(err) {
 			return blind(deepRelease, subject, "signing pins", err)
@@ -125,8 +135,6 @@ func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, bundles [
 		return nil
 	}
 
-	c := verify.Coords{Owner: w.org, Repo: repo, Tag: tag}
-
 	if !contract.Decision {
 		w.log("assert: evidence: %s predates the decision epoch — deep release check bounded to provenance", subject)
 	}
@@ -135,10 +143,10 @@ func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, bundles [
 	// release planned to inventory, recovered from the obligations its
 	// classes owed at its own machinery version — derived once, beside
 	// the vocabulary it reads, never re-spelled here.
-	planned := w.pol.PlannedInventories(contract, sboms)
+	planned := w.pol.PlannedInventories(contract, split.sboms)
 
 	if rerr := w.full.Verifier.Release(
-		c, subjects, verify.SBOMs{Assets: sboms, Planned: planned}, pins, contract.Decision,
+		ctx, rel.at, subjects, verify.SBOMs{Assets: split.sboms, Planned: planned}, pins, rel.store, contract.Decision,
 	); rerr != nil {
 		if unseen(rerr) {
 			return blind(deepRelease, subject, "release attestations", rerr)
@@ -161,7 +169,7 @@ func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, bundles [
 		// deep verdict half cannot run, and saying so is the honest
 		// output — a skip that logs is a bounded walk, a skip that
 		// does not is a green lie.
-		w.log("assert: evidence: %s — the verify policy declares no trust.verdict; deep verdict check skipped", subject)
+		w.log("assert: evidence: %s — the policy declares no trust.verdict; deep verdict check skipped", subject)
 
 		return nil
 	}
@@ -177,10 +185,10 @@ func (w *evidenceWalk) fullDepth(repo, tag string, contract *Contract, bundles [
 		return nil
 	}
 
-	demand := w.enrichmentDemand(subject, contract, slices.Concat(files, placed(registry, unplaced)), unplaced)
+	demand := w.enrichmentDemand(subject, contract, slices.Concat(split.files, registry.placed), registry.unplaced)
 
 	vc := w.check(subject, "vsa:deep")
-	if verr := w.full.Verifier.VSA(c, subjects, pins, demand); verr != nil {
+	if verr := w.full.Verifier.VSA(ctx, rel.at, subjects, pins, rel.store, demand); verr != nil {
 		if unseen(verr) {
 			return blind(deepVerdict, subject, "verification summaries", verr)
 		}
@@ -246,13 +254,8 @@ func (w *evidenceWalk) enrichmentDemand(
 // and verify. Lines that pin nothing (blank, commentary, a digest
 // that is not one) are not part of the document's claim and are
 // skipped once, here.
-func (w *evidenceWalk) checksumPins(repo, tag string) ([]verify.Subject, error) {
-	return w.pol.readChecksumPins(w.forge, w.org, repo, tag)
-}
-
-// readChecksumPins is checksumPins' reading, reachable without a walk.
-func (e *EvidencePolicy) readChecksumPins(f AssetReader, owner, repo, tag string) ([]verify.Subject, error) {
-	raw, err := f.Asset(owner, repo, tag, *e.Checksums)
+func (e *EvidencePolicy) checksumPins(ctx context.Context, rel *ReleaseView) ([]verify.Subject, error) {
+	raw, err := rel.Asset(ctx, *e.Checksums)
 	if err != nil {
 		return nil, fmt.Errorf("the checksum manifest is unreadable: %w", err)
 	}
@@ -328,7 +331,15 @@ func (e *EvidencePolicy) checksumDisagreement(contract *Contract, pinned []verif
 	return details
 }
 
-// checksumSubjects classifies the checksum manifest's pins into the
+// checksumSplit is the checksum manifest's pins by what they are to
+// the verify engine: the files it verifies as subjects, and the SBOMs
+// it reads as the decision's candidates.
+type checksumSplit struct {
+	files []verify.Subject
+	sboms []verify.Subject
+}
+
+// splitChecksumPins classifies the checksum manifest's pins into the
 // verify engine's subject list — the same manifest a stranger pins
 // bytes against. SBOM candidates are the subset carrying the policy's
 // SBOM suffix.
@@ -338,18 +349,8 @@ func (e *EvidencePolicy) checksumDisagreement(contract *Contract, pinned []verif
 // in a registry pins only documents, correctly (stele#329). Whether
 // the release names any subject at all is asked once, by the caller,
 // with both halves in hand.
-//
-//nolint:gocritic // unnamedResult: subjects then sboms, documented above
-func (w *evidenceWalk) checksumSubjects(pinned []verify.Subject) ([]verify.Subject, []verify.Subject) {
-	return w.pol.splitChecksumPins(pinned)
-}
-
-// splitChecksumPins is checksumSubjects' classification, reachable
-// without a walk.
-//
-//nolint:gocritic // unnamedResult: subjects then sboms, as checksumSubjects documents
-func (e *EvidencePolicy) splitChecksumPins(pinned []verify.Subject) ([]verify.Subject, []verify.Subject) {
-	var subjects, sboms []verify.Subject
+func (e *EvidencePolicy) splitChecksumPins(pinned []verify.Subject) checksumSplit {
+	var split checksumSplit
 
 	for _, s := range pinned {
 		// The checksum manifest pins evidence documents beside the
@@ -362,14 +363,22 @@ func (e *EvidencePolicy) splitChecksumPins(pinned []verify.Subject) ([]verify.Su
 		// and this walk needs the subset by name.
 		switch {
 		case strings.HasSuffix(s.Name, *e.SBOMSuffix):
-			sboms = append(sboms, s)
+			split.sboms = append(split.sboms, s)
 		case e.Classify(s.Name) == evidence.TypeEvidence:
 		default:
-			subjects = append(subjects, s)
+			split.files = append(split.files, s)
 		}
 	}
 
-	return subjects, sboms
+	return split
+}
+
+// registrySplit is a release's registry subjects by whether a source
+// attributed them: all of them are placed where the contract named
+// them, and none where they were read back out of the bundles.
+type registrySplit struct {
+	placed   []verify.Subject
+	unplaced []verify.Subject
 }
 
 // registrySubjects answers what the release published somewhere other
@@ -390,21 +399,17 @@ func (e *EvidencePolicy) splitChecksumPins(pinned []verify.Subject) ([]verify.Su
 // document that names these subjects, so they are read from there, and
 // the walk says so per release. That is history proving what it CAN
 // prove: an immutable manifest cannot be re-emitted, and refusing the
-// release would red it forever for a format it was never offered. The
-// second return names those subjects, because nothing attributed them
-// to a class and the demand derivation must narrow rather than accuse.
-//
-//nolint:gocritic // unnamedResult: the registry subjects, then the ones no source placed — named above
+// release would red it forever for a format it was never offered.
+// Those subjects are unplaced, because nothing attributed them to a
+// class and the demand derivation must narrow rather than accuse.
 func (w *evidenceWalk) registrySubjects(
-	repo, tag string, contract *Contract, files []verify.Subject, bundles []string,
-) ([]verify.Subject, []verify.Subject, error) {
-	subject := repo + "@" + tag
-
-	attested, err := w.provenanceSubjects(repo, tag, bundles)
+	subject string, contract *Contract, files []verify.Subject, bundles []classBundle,
+) (registrySplit, error) {
+	attested, err := readProvenanceSubjects(bundles)
 	if err != nil && unseen(err) {
 		// A bundle the run could not read is not a cross-check that
 		// failed: the release's claim was never held against anything.
-		return nil, nil, err
+		return registrySplit{}, err
 	}
 
 	if contract.Registered {
@@ -422,11 +427,11 @@ func (w *evidenceWalk) registrySubjects(
 			}
 		}
 
-		return contract.RegistrySubjects, nil, nil
+		return registrySplit{placed: contract.RegistrySubjects}, nil
 	}
 
 	if err != nil {
-		return nil, nil, err
+		return registrySplit{}, err
 	}
 
 	derived := derivedRegistry(files, attested)
@@ -436,7 +441,7 @@ func (w *evidenceWalk) registrySubjects(
 			subject, registrySource(contract), len(derived))
 	}
 
-	return derived, derived, nil
+	return registrySplit{unplaced: derived}, nil
 }
 
 // derivedRegistry is what the release's provenance attests beyond the
@@ -511,44 +516,26 @@ func unclaimed(attested []verify.Subject, claimed map[string]bool) []string {
 	return out
 }
 
-// placed is the registry subjects a source attributed: all of them
-// where the contract named them, none where they were read back out of
-// the bundles.
-func placed(registry, unplaced []verify.Subject) []verify.Subject {
-	if len(unplaced) > 0 {
-		return nil
-	}
-
-	return registry
-}
-
-// provenanceSubjects reads every subject the release's present class
+// readProvenanceSubjects reads every subject the release's present class
 // bundles attest PROVENANCE over, named and digested. Provenance only:
 // its subjects are the artifacts of the build by definition, while a
 // verdict or a triage statement riding the same asset is a claim about
 // them and names nothing new.
 //
-// The bundles are the ones the presence leg already judged — the same
-// list, so the two legs cannot disagree about which assets carry the
-// release's evidence.
-func (w *evidenceWalk) provenanceSubjects(repo, tag string, bundles []string) ([]verify.Subject, error) {
-	return readProvenanceSubjects(w.forge, w.org, repo, tag, bundles)
-}
-
-// readProvenanceSubjects is provenanceSubjects' reading, reachable
-// without a walk.
-func readProvenanceSubjects(f AssetReader, owner, repo, tag string, bundles []string) ([]verify.Subject, error) {
+// It takes the assets as their caller read them. The walk hands it the
+// ones the presence leg judged — the same answers, so the two legs
+// cannot disagree about what the release's evidence says.
+func readProvenanceSubjects(bundles []classBundle) ([]verify.Subject, error) {
 	var out []verify.Subject
 
-	for _, asset := range bundles {
-		raw, err := f.Asset(owner, repo, tag, asset)
-		if err != nil {
-			return nil, fmt.Errorf("%s is unreadable: %w", asset, err)
+	for _, b := range bundles {
+		if b.err != nil {
+			return nil, fmt.Errorf("%s is unreadable: %w", b.name, b.err)
 		}
 
-		subjects, err := bundleSubjects(raw)
+		subjects, err := bundleSubjects(b.raw)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", asset, err)
+			return nil, fmt.Errorf("%s: %w", b.name, err)
 		}
 
 		out = append(out, subjects...)
@@ -584,30 +571,9 @@ func bundleSubjects(raw []byte) ([]verify.Subject, error) {
 	return out, err
 }
 
-// resolvePins derives the machinery and signer pins for one release —
-// the walk's call into the one derivation.
-func (w *evidenceWalk) resolvePins(repo, tag string) (verify.Pins, error) {
-	roots := w.full.PinRoots
-	roots.Publish = w.pol.Publish
-
-	return roots.Resolve(w.forge, w.org, repo, tag)
-}
-
-// FileReader is the one forge read pin resolution makes: a workflow
-// file at a ref. found=false is the forge's 404 — an answer.
-type FileReader interface {
-	FileAt(owner, repo, path, ref string) (content []byte, found bool, err error)
-}
-
-// AssetReader is the one forge read subject derivation makes per
-// document: a release asset's bytes.
-type AssetReader interface {
-	Asset(owner, repo, tag, name string) ([]byte, error)
-}
-
 // PinRoots is what resolving a release's signing pins needs: the tag
-// resolver, the roots the verify policy's trust identities name, and
-// the release workflow the assert policy declares (stele#448). Built
+// resolver, the roots the policy's trust identities name, and
+// the release workflow the policy declares (stele#448). Built
 // by NewPinRoots, so the walk and the verb derive the roots from the
 // identities one way (stele#447).
 type PinRoots struct {
@@ -615,22 +581,23 @@ type PinRoots struct {
 	// the same resolution the tag audit uses (stele#384).
 	Tags                          TagResolver
 	MachineryOwner, MachineryRepo string
-	SignerWorkflow                string
+	SignerWorkflow                placeholder.Repository
 	// SelfSigned marks the self-attesting topology: the signer
 	// identity is templated to the repository under verification, so
 	// pins derive from each release's own tag, no machinery hop.
 	SelfSigned bool
-	// Publish is the assert policy's evidence.publish: where a release
+	// Publish is the policy's evidence.publish: where a release
 	// is published from. Every caller sets it from the policy it
 	// holds; nil is the policy declaring none.
 	Publish *PublishPolicy
 }
 
-// NewPinRoots derives the pin-resolution roots from the verify policy's
+// NewPinRoots derives the pin-resolution roots from the policy's
 // trust identities. verifierWorkflow is empty when the policy declares
-// no verdict obligation; the machinery repository is then unknown, and
-// no release is read as the machinery's own.
-func NewPinRoots(tags TagResolver, verifierWorkflow, signerWorkflow string) (PinRoots, error) {
+// no verdict obligation, and a role when each repository verifies its
+// own releases: neither names one machinery repository, so it is then
+// unknown, and no release is read as the machinery's own.
+func NewPinRoots(tags TagResolver, verifierWorkflow, signerWorkflow placeholder.Repository) (PinRoots, error) {
 	const ownerRepoPath = 3
 
 	if tags == nil {
@@ -640,16 +607,19 @@ func NewPinRoots(tags TagResolver, verifierWorkflow, signerWorkflow string) (Pin
 	roots := PinRoots{
 		Tags:           tags,
 		SignerWorkflow: signerWorkflow,
-		SelfSigned:     strings.Contains(signerWorkflow, "{"),
+		SelfSigned:     signerWorkflow.Templated(),
 	}
 
-	if verifierWorkflow == "" {
+	if verifierWorkflow == (placeholder.Repository{}) || verifierWorkflow.Templated() {
 		return roots, nil
 	}
 
-	parts := strings.SplitN(verifierWorkflow, "/", ownerRepoPath)
+	// A literal, so it is filled with nothing.
+	literal := verifierWorkflow.For("", "")
+
+	parts := strings.SplitN(literal, "/", ownerRepoPath)
 	if len(parts) < ownerRepoPath {
-		return PinRoots{}, fmt.Errorf("verifier workflow %q does not name owner/repo/path", verifierWorkflow)
+		return PinRoots{}, fmt.Errorf("verifier workflow %q does not name owner/repo/path", literal)
 	}
 
 	roots.MachineryOwner, roots.MachineryRepo = parts[0], parts[1]
@@ -667,14 +637,14 @@ func NewPinRoots(tags TagResolver, verifierWorkflow, signerWorkflow string) (Pin
 // (workflow.PinnedCommit). The machinery repository's own releases
 // run at the tag: their declared self stub calls the machinery
 // locally.
-func (r *PinRoots) Resolve(f FileReader, owner, repo, tag string) (verify.Pins, error) {
+func (r *PinRoots) Resolve(ctx context.Context, rel *ReleaseView) (verify.Pins, error) {
 	// The self-attesting topology (#82): a templated signer identity
 	// means every repository signs for itself — there is no foreign
 	// machinery tree to hop through, and both pins ARE the release
 	// commit: the certificate names the repo's own workflow at the
 	// tag, and its signer digest is the tag's commit.
 	if r.SelfSigned {
-		sha, err := r.Tags.TagCommit(owner, repo, tag)
+		sha, err := r.Tags.TagCommit(ctx, rel.at.Owner, rel.at.Repo, rel.at.Tag)
 		if err != nil {
 			return verify.Pins{}, fmt.Errorf("the tag's commit is unreadable: %w", err)
 		}
@@ -686,24 +656,24 @@ func (r *PinRoots) Resolve(f FileReader, owner, repo, tag string) (verify.Pins, 
 	if pub == nil {
 		return verify.Pins{}, errors.New("no evidence.publish is declared and the signer identity is not" +
 			" templated — the release workflow is undeclared, so the pins cannot be derived;" +
-			" the publisher's assert policy declares it")
+			" the publisher's policy declares it")
 	}
 
-	if owner == r.MachineryOwner && repo == r.MachineryRepo {
-		return r.ownMachinery(f, owner, repo, tag)
+	if rel.at.Owner == r.MachineryOwner && rel.at.Repo == r.MachineryRepo {
+		return r.ownMachinery(ctx, rel)
 	}
 
-	stub, err := readStub(f, owner, repo, *pub.StubPath, tag)
+	stub, err := readStub(ctx, rel, *pub.StubPath)
 	if err != nil {
 		return verify.Pins{}, err
 	}
 
-	call, err := stubCall(stub, *pub.StubUses, *pub.StubPath+" at "+tag)
+	call, err := stubCall(stub, *pub.StubUses, *pub.StubPath+" at "+rel.at.Tag)
 	if err != nil {
 		return verify.Pins{}, err
 	}
 
-	signer, err := r.signerAt(f, call.Owner, call.Repo, call.Path, call.Version)
+	signer, err := r.signerAt(ctx, rel, call.Owner, call.Repo, call.Path, call.Version)
 	if err != nil {
 		return verify.Pins{}, err
 	}
@@ -714,28 +684,28 @@ func (r *PinRoots) Resolve(f FileReader, owner, repo, tag string) (verify.Pins, 
 // ownMachinery resolves a release of the machinery repository itself:
 // its machinery pin is the tag's commit, and the workflow its declared
 // self stub calls locally carries the signer pin at that commit.
-func (r *PinRoots) ownMachinery(f FileReader, owner, repo, tag string) (verify.Pins, error) {
+func (r *PinRoots) ownMachinery(ctx context.Context, rel *ReleaseView) (verify.Pins, error) {
 	if r.Publish.SelfStubPath == nil {
-		return verify.Pins{}, fmt.Errorf("%s/%s carries its own machinery, and evidence.publish declares no"+
-			" selfStubPath — the stub its releases run is undeclared", owner, repo)
+		return verify.Pins{}, fmt.Errorf("%s carries its own machinery, and evidence.publish declares no"+
+			" selfStubPath — the stub its releases run is undeclared", rel.at.Slug())
 	}
 
-	sha, err := r.Tags.TagCommit(owner, repo, tag)
+	sha, err := r.Tags.TagCommit(ctx, rel.at.Owner, rel.at.Repo, rel.at.Tag)
 	if err != nil {
 		return verify.Pins{}, fmt.Errorf("the tag's commit is unreadable: %w", err)
 	}
 
-	self, err := readStub(f, owner, repo, *r.Publish.SelfStubPath, tag)
+	self, err := readStub(ctx, rel, *r.Publish.SelfStubPath)
 	if err != nil {
 		return verify.Pins{}, err
 	}
 
-	path, err := selfCall(self, *r.Publish.SelfStubPath+" at "+tag)
+	path, err := selfCall(self, *r.Publish.SelfStubPath+" at "+rel.at.Tag)
 	if err != nil {
 		return verify.Pins{}, err
 	}
 
-	signer, err := r.signerAt(f, owner, repo, path, sha)
+	signer, err := r.signerAt(ctx, rel, rel.at.Owner, rel.at.Repo, path, sha)
 	if err != nil {
 		return verify.Pins{}, err
 	}
@@ -746,15 +716,15 @@ func (r *PinRoots) ownMachinery(f FileReader, owner, repo, tag string) (verify.P
 // readStub reads a declared stub at the tag. Absent is its own
 // refusal: a release with no stub has no release workflow to read,
 // which is not a stub that pins badly.
-func readStub(f FileReader, owner, repo, path, tag string) ([]byte, error) {
-	stub, ok, err := f.FileAt(owner, repo, path, tag)
+func readStub(ctx context.Context, rel *ReleaseView, path string) ([]byte, error) {
+	stub, ok, err := rel.FileAtTag(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("the publish workflow at the tag is unreadable: %w", err)
 	}
 
 	if !ok {
 		return nil, fmt.Errorf("the publish workflow %s is absent at %s — the release names no workflow it was"+
-			" published through", path, tag)
+			" published through", path, rel.at.Tag)
 	}
 
 	return stub, nil
@@ -762,8 +732,8 @@ func readStub(f FileReader, owner, repo, path, tag string) ([]byte, error) {
 
 // signerAt reads the machinery workflow a stub called, at the commit it
 // called it, and derives the signer pin from its job-level calls.
-func (r *PinRoots) signerAt(f FileReader, owner, repo, path, pin string) (string, error) {
-	content, ok, err := f.FileAt(owner, repo, path, pin)
+func (r *PinRoots) signerAt(ctx context.Context, rel *ReleaseView, owner, repo, path, pin string) (string, error) {
+	content, ok, err := rel.FileAtCommit(ctx, owner, repo, path, pin)
 	if err != nil {
 		return "", fmt.Errorf("the machinery publish workflow at %.12s is unreadable: %w", pin, err)
 	}
@@ -774,7 +744,8 @@ func (r *PinRoots) signerAt(f FileReader, owner, repo, path, pin string) (string
 
 	subject := fmt.Sprintf("the machinery publish workflow %s/%s/%s at %.12s", owner, repo, path, pin)
 
-	signer, err := workflow.PinnedCommit([]workflow.File{{Name: path, Content: content}}, r.SignerWorkflow, subject)
+	signer, err := workflow.PinnedCommit([]workflow.File{{Name: path, Content: content}},
+		r.SignerWorkflow.For(rel.at.Owner, rel.at.Repo), subject)
 	if err != nil {
 		return "", fmt.Errorf("the provenance identity cannot be derived: %w", err)
 	}
@@ -903,7 +874,7 @@ func selfCall(stub []byte, subject string) (string, error) {
 
 // FullDepth is everything the full-depth leg needs beyond the walk:
 // the engine (behind the seam) and the pin-resolution roots derived
-// from the VERIFY policy — the machinery repository is the verifier
+// from the policy — the machinery repository is the verifier
 // workflow's own, a fact of the identity, not a second declaration.
 type FullDepth struct {
 	// PinRoots resolves each release's pins — the one derivation the
@@ -911,7 +882,7 @@ type FullDepth struct {
 	PinRoots
 
 	Verifier DeepVerifier
-	// VerdictDeclared reports whether the verify policy declares a
+	// VerdictDeclared reports whether the policy declares a
 	// trust.verdict — undeclared, the deep verdict half skips with a
 	// log line, never a silent pass and never a refusal of the walk.
 	VerdictDeclared bool
@@ -920,7 +891,9 @@ type FullDepth struct {
 // NewFullDepth derives the pin-resolution roots from the verify
 // policy's trust identities. verifierWorkflow is empty when the
 // policy declares no verdict obligation.
-func NewFullDepth(v DeepVerifier, tags TagResolver, verifierWorkflow, signerWorkflow string) (*FullDepth, error) {
+func NewFullDepth(
+	v DeepVerifier, tags TagResolver, verifierWorkflow, signerWorkflow placeholder.Repository,
+) (*FullDepth, error) {
 	if tags == nil {
 		return nil, errors.New("full depth needs a tag resolver: the pins are read through git")
 	}
@@ -930,7 +903,7 @@ func NewFullDepth(v DeepVerifier, tags TagResolver, verifierWorkflow, signerWork
 		return nil, err
 	}
 
-	return &FullDepth{Verifier: v, PinRoots: roots, VerdictDeclared: verifierWorkflow != ""}, nil
+	return &FullDepth{Verifier: v, PinRoots: roots, VerdictDeclared: verifierWorkflow != (placeholder.Repository{})}, nil
 }
 
 // SBOMSuffix reports the policy's SBOM asset suffix — the naming
@@ -942,13 +915,6 @@ func (p *Policy) SBOMSuffix() string {
 	}
 
 	return *p.Evidence.SBOMSuffix
-}
-
-// ReleaseForge is what deriving one release's verify inputs reads: the
-// release's asset listing and each asset's bytes.
-type ReleaseForge interface {
-	AssetReader
-	ReleaseAssets(owner, repo, tag string) ([]string, error)
 }
 
 // ReleaseInputs is what one published release states about itself, as
@@ -976,23 +942,21 @@ type ReleaseInputs struct {
 // cross-check the claim — the attestations themselves are the
 // engine's to fetch and prove, from the store.
 func (e *EvidencePolicy) DeriveRelease(
-	f ReleaseForge, src ContractSource, owner, repo, tag string, log Logf,
+	ctx context.Context, rel *ReleaseView, src ContractSource, log Logf,
 ) (*ReleaseInputs, error) {
-	subject := owner + "/" + repo + "@" + tag
-
-	contract, ok, err := src.Contract(owner, repo, tag)
+	contract, ok, err := src.Contract(ctx, rel)
 	if err != nil {
 		return nil, err
 	}
 
 	if !ok {
 		return nil, fmt.Errorf("no evidence contract speaks for %s — neither %s nor a publish workflow"+
-			" at the tag says what the release shipped", subject, *e.ManifestAsset)
+			" at the tag says what the release shipped", rel, *e.ManifestAsset)
 	}
 
-	assets, err := f.ReleaseAssets(owner, repo, tag)
+	assets, err := rel.Assets(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("the assets of %s are unreadable: %w", subject, err)
+		return nil, fmt.Errorf("the assets of %s are unreadable: %w", rel, err)
 	}
 
 	have := make(map[string]bool, len(assets))
@@ -1000,18 +964,18 @@ func (e *EvidencePolicy) DeriveRelease(
 		have[a] = true
 	}
 
-	present, absent := e.presentBundles(e.owedBundles(contract), have)
-	for _, b := range slices.Sorted(maps.Keys(absent)) {
+	owed := e.presentBundles(e.owedBundles(contract), have)
+	for _, b := range slices.Sorted(maps.Keys(owed.absent)) {
 		log("%s: the owed class bundle %s is absent — the claim is cross-checked against the bundles present",
-			subject, b)
+			rel, b)
 	}
 
-	pinned, err := e.readChecksumPins(f, owner, repo, tag)
+	pinned, err := e.checksumPins(ctx, rel)
 	if err != nil {
 		return nil, err
 	}
 
-	files, sboms := e.splitChecksumPins(pinned)
+	split := e.splitChecksumPins(pinned)
 
 	if contract.Pinned {
 		if details := e.checksumDisagreement(contract, pinned); len(details) > 0 {
@@ -1019,15 +983,15 @@ func (e *EvidencePolicy) DeriveRelease(
 		}
 	}
 
-	attested, err := readProvenanceSubjects(f, owner, repo, tag, present)
+	attested, err := readProvenanceSubjects(rel.classBundles(ctx, owed.present))
 	if err != nil {
 		return nil, err
 	}
 
-	registry := derivedRegistry(files, attested)
+	registry := derivedRegistry(split.files, attested)
 
 	if contract.Registered {
-		claimed := subjectSet(slices.Concat(files, contract.RegistrySubjects))
+		claimed := subjectSet(slices.Concat(split.files, contract.RegistrySubjects))
 		if stray := unclaimed(attested, claimed); len(stray) > 0 {
 			return nil, errors.New(e.strayMessage(stray))
 		}
@@ -1035,13 +999,13 @@ func (e *EvidencePolicy) DeriveRelease(
 		registry = contract.RegistrySubjects
 	}
 
-	subjects := slices.Concat(files, registry)
+	subjects := slices.Concat(split.files, registry)
 	if len(subjects) == 0 {
 		return nil, errors.New(e.namesNoSubjects(contract))
 	}
 
 	return &ReleaseInputs{
 		Subjects: subjects,
-		SBOMs:    verify.SBOMs{Assets: sboms, Planned: e.PlannedInventories(contract, sboms)},
+		SBOMs:    verify.SBOMs{Assets: split.sboms, Planned: e.PlannedInventories(contract, split.sboms)},
 	}, nil
 }

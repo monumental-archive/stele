@@ -33,7 +33,7 @@ import (
 // keep, applied to the seam itself.
 type EnrichmentDemand struct {
 	// ByArtifact maps a subject's asset NAME to the names that
-	// subject's class owes on top of the verify policy's universal
+	// subject's class owes on top of the policy's universal
 	// required set. A subject absent from the map owes nothing
 	// class-specific, which is what a stranger's read owes and what an
 	// artifact whose class nothing states owes (stele#206).
@@ -57,46 +57,25 @@ func (d *EnrichmentDemand) forArtifact(name string) []string {
 	return d.ByArtifact[name]
 }
 
-// validateDemand refuses an incoherent demand before any subject is
-// judged: extras against an undeclared obligation, or extras outside
-// the closed set, mean the class declarations and the verify policy
-// have become two truths about one vocabulary. That is a defect in
-// the POLICIES, not a fact about the release — so it is a refusal of
-// the run, distinct in text from any unmet obligation, and it fires
-// at the one place that holds both documents.
-//
-// Every artifact's names are checked, not the first artifact's: a
-// vocabulary that has diverged for one class has diverged, and a walk
-// that stopped at the first entry would pass whichever release
-// happened to list its sound class first.
+// validateDemand refuses extras against an undeclared obligation before
+// any subject is judged: a class demands what no obligation covers. That
+// is a defect in the POLICY, not a fact about the release — so it is a
+// refusal of the run, distinct in text from any unmet obligation. That
+// the names sit inside the declared closed set is the document's rule,
+// held where it loads (internal/policyfile) and nowhere else.
 func validateDemand(e *policy.Enrichment, demand *EnrichmentDemand) error {
-	names := demand.demanded()
-	if len(names) == 0 {
-		return nil
-	}
-
-	if e == nil {
+	if names := demand.demanded(); e == nil && len(names) > 0 {
 		return fmt.Errorf(
 			"verify: the demand requires enrichment names %v but the policy declares no build.enrichment — "+
 				"a class demands what no obligation covers", names,
 		)
 	}
 
-	for _, n := range names {
-		if !e.Permits(n) {
-			return fmt.Errorf(
-				"verify: the demand requires enrichment name %q, which the policy neither requires nor permits — "+
-					"class expectations and the closed set have diverged", n,
-			)
-		}
-	}
-
 	return nil
 }
 
 // demanded is every name the demand asks of any artifact, sorted and
-// deduplicated — the vocabulary the closed set is judged against, in
-// one spelling so the refusal text does not depend on map order.
+// deduplicated, so the refusal text does not depend on map order.
 func (d *EnrichmentDemand) demanded() []string {
 	if d == nil {
 		return nil
@@ -158,7 +137,7 @@ func judgeEnrichment(
 		)
 	}
 
-	if srcRepo := expand(*p.Build.SourceRepository, c); *pred.SourceRevision.URI != srcRepo {
+	if srcRepo := p.Build.SourceRepository.For(c.Owner, c.Repo, c.Tag, c.Version()); *pred.SourceRevision.URI != srcRepo {
 		return nil, fmt.Errorf(
 			"verify: %s: enrichment binds to source repository %q, expected %q",
 			s.Name, *pred.SourceRevision.URI, srcRepo,
@@ -207,9 +186,9 @@ func enrichmentPredicate(s Subject, payload []byte, predicateType string) (*enri
 //
 // extras are the per-class half of the obligation (stele#122), taken
 // for THIS artifact alone (stele#206): the names its own class owes on
-// top of the universal set. validateDemand already proved them a
-// subset of the closed set, so they extend only what is required,
-// never what is allowed.
+// top of the universal set. They extend only what is required, never
+// what is allowed: the claim is held to the closed set whatever they
+// name.
 func judgeNames(e *policy.Enrichment, extras []string, pred *enrichment.Predicate, s Subject) error {
 	claimed := make(map[string]bool, len(pred.ResolvedDependencies))
 

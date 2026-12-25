@@ -56,6 +56,10 @@ func assertOneFinding(t *testing.T, rep *report.Report, at, which int, condition
 		t.Fatalf("%d findings, want exactly one on %s: %+v", len(findings), condition, findings)
 	}
 
+	if m, r := fact(t, rep, "matches"), fact(t, rep, "reconciled"); m != "1" || r != "0" {
+		t.Errorf("%s matched and %s reconciled, want the one match and none reconciled", m, r)
+	}
+
 	f := findings[0]
 
 	if f.Subject != fmt.Sprintf("CT index %d", at) || f.Assertion != condition {
@@ -175,6 +179,34 @@ func TestSignerConditions(t *testing.T) {
 				captureSignYML, otherSHA, releaseSigner),
 		},
 		{
+			name:  "the signer called at two digests, neither the certificate's",
+			which: releaseIndex,
+			edit: func(h *harness) {
+				h.forge.callSigner(otherSHA, vexSigner, otherSHA)
+			},
+			condition: "signer-in-run",
+			message: fmt.Sprintf("the run called %s at %s, %s, the certificate says %s (CT index",
+				captureSignYML, otherSHA, vexSigner, releaseSigner),
+		},
+		{
+			name:      "the signer not called at all",
+			which:     releaseIndex,
+			edit:      func(h *harness) { h.forge.callSigner() },
+			condition: "signer-in-run",
+			message: fmt.Sprintf("the run called %s at no commit, the certificate says %s (CT index",
+				captureSignYML, releaseSigner),
+		},
+		{
+			name:  "a callers repository named with no workflow",
+			which: releaseIndex,
+			edit: func(h *harness) {
+				run := h.forge.editRelease()
+				run.Referenced[0].Path = captureCanon + "@" + otherSHA
+			},
+			condition: "foreign",
+			message:   "the run called " + captureCanon + "@" + otherSHA + ", which is neither",
+		},
+		{
 			name:  "the callers' workflows off the default branch",
 			which: releaseIndex,
 			edit: func(h *harness) {
@@ -193,7 +225,8 @@ func TestSignerConditions(t *testing.T) {
 				h.forge.putFile(captureCanon, path, releaseSHA, strings.ReplaceAll(text, releaseSigner, otherSHA))
 			},
 			condition: "chain",
-			message:   fmt.Sprintf("no callers workflow the run used calls %s@%s", captureSignYML, releaseSigner),
+			message: fmt.Sprintf("no callers workflow the run used calls %s@%s (CT index",
+				captureSignYML, releaseSigner),
 		},
 		{
 			name:  "a repository outside the callers calls the signer itself",
@@ -430,7 +463,9 @@ func TestSignerIncompleteForgeRead(t *testing.T) {
 }
 
 // A release mints one certificate per signing, and each is reconciled
-// against the same run, files and commits: the forge is asked once.
+// against the same run and commits: the forge is asked for each once. A
+// file at a commit is the forge client's to remember, so the fake's file
+// reads are not counted.
 func TestSignerReadsTheForgeOncePerFact(t *testing.T) {
 	t.Parallel()
 
@@ -450,8 +485,11 @@ func TestSignerReadsTheForgeOncePerFact(t *testing.T) {
 	}
 
 	seen := map[string]int{}
+
 	for _, key := range h.forge.reads {
-		seen[key]++
+		if !strings.Contains(key, "/contents/") {
+			seen[key]++
+		}
 	}
 
 	for key, n := range seen {
@@ -466,16 +504,137 @@ func TestSignerReadsTheForgeOncePerFact(t *testing.T) {
 func TestSignerIdentityIsSubjectAndIssuer(t *testing.T) {
 	t.Parallel()
 
-	h := reconcileHarness(t, releaseIndex)
-	h.pol = signersPolicy(t, h.log.url(), "https://issuer.example", oneSigner, captureRoster)
+	for _, issuer := range []string{"https://issuer.example", "https://uissuer.example"} {
+		t.Run(issuer, func(t *testing.T) {
+			t.Parallel()
 
-	rep, err := h.run(0)
-	if err != nil {
-		t.Fatal(err)
+			h := reconcileHarness(t, releaseIndex)
+			h.pol = signersPolicy(t, h.log.url(), issuer, oneSigner, captureRoster)
+
+			rep, err := h.run(0)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if rep.Verdict() != report.VerdictPass || fact(t, rep, "matches") != "0" {
+				t.Fatalf("verdict %s with %s matches, want PASS over none", rep.Verdict(), fact(t, rep, "matches"))
+			}
+		})
 	}
+}
 
-	if rep.Verdict() != report.VerdictPass || fact(t, rep, "matches") != "0" {
-		t.Fatalf("verdict %s with %s matches, want PASS over none", rep.Verdict(), fact(t, rep, "matches"))
+// A caller file that cannot be read does not end the search: a later
+// one that pins the signer still carries the chain.
+func TestSignerChainPassesOverUnreadCallers(t *testing.T) {
+	t.Parallel()
+
+	const first = ".github/workflows/assemble-oci-index.yml"
+
+	for name, edit := range map[string]func(f *captureForge){
+		"absent":         func(f *captureForge) { f.absent[fileKey(captureCanon, first, releaseSHA)] = true },
+		"does not parse": func(f *captureForge) { f.putFile(captureCanon, first, releaseSHA, "jobs: [") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := reconcileHarness(t, releaseIndex)
+			edit(h.forge)
+
+			rep, err := h.run(0)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if rep.Verdict() != report.VerdictPass || fact(t, rep, "reconciled") != "1" {
+				t.Fatalf("verdict %s, findings %+v, want the chain carried by publish.yml", rep.Verdict(), rep.Findings())
+			}
+		})
+	}
+}
+
+// Every condition the reconciliation reached is recorded as checked,
+// and one it did not reach is not: an exception for a condition that
+// held is stale, and one for a condition nothing asked is not.
+func TestSignerConditionsChecked(t *testing.T) {
+	t.Parallel()
+
+	const stele = "monumental-archive/stele"
+
+	conditions := []string{"run", "foreign", "signer-in-run", "caller-branch", "chain", "direct", "signer-branch"}
+
+	for _, tc := range []struct {
+		name string
+		edit func(h *harness)
+		// failed are the conditions that failed, unasked the ones never
+		// reached; every other condition held.
+		failed, unasked []string
+	}{
+		{name: "a run of a callers repository", unasked: []string{"direct"}},
+		{
+			name: "a run outside the callers",
+			edit: func(h *harness) {
+				run := h.forge.editRelease()
+				run.Repository.FullName = stele
+				h.forge.putFile(stele, run.Path, run.HeadSHA, "on: push\njobs: {}\n")
+			},
+		},
+		{
+			name: "a run that used no callers workflow",
+			edit: func(h *harness) {
+				run := h.forge.editRelease()
+				run.Repository.FullName = stele
+				h.forge.putFile(stele, run.Path, run.HeadSHA, "on: push\njobs: {}\n")
+
+				run.Referenced = run.Referenced[:0]
+				h.forge.callSigner(releaseSigner)
+			},
+			failed: []string{"chain"}, unasked: []string{"caller-branch"},
+		},
+		{
+			name:    "a run that does not exist",
+			edit:    func(h *harness) { delete(h.forge.runs, runKey(captureCanon, releaseRun)) },
+			failed:  []string{"run"},
+			unasked: []string{"foreign", "signer-in-run", "caller-branch", "chain", "direct"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := reconcileHarness(t, releaseIndex)
+			if tc.edit != nil {
+				tc.edit(h)
+			}
+
+			var held []string
+
+			for _, c := range conditions {
+				h.declared = append(h.declared, report.Declared(fmt.Sprintf("CT index %d", releaseAt), c, "debt.txt"))
+
+				if !slices.Contains(tc.failed, c) && !slices.Contains(tc.unasked, c) {
+					held = append(held, c)
+				}
+			}
+
+			rep, err := h.run(0)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			doc := encodeReport(t, rep)
+
+			var stale, unasked []string
+			for _, e := range doc.Stale {
+				stale = append(stale, e.Assertion)
+			}
+
+			for _, e := range doc.Unexercised {
+				unasked = append(unasked, e.Assertion)
+			}
+
+			if !slices.Equal(stale, held) || !slices.Equal(unasked, tc.unasked) {
+				t.Errorf("held %v and never asked %v, want %v and %v", stale, unasked, held, tc.unasked)
+			}
+		})
 	}
 }
 
@@ -526,8 +685,19 @@ func TestSignerFileShapes(t *testing.T) {
 				h.forge.absent[fileKey(captureCanon, ".github/workflows/publish.yml", releaseSHA)] = true
 			},
 			condition: "chain",
-			message: fmt.Sprintf("(%s/.github/workflows/publish.yml@%s is absent)",
-				captureCanon, releaseSHA),
+			message: fmt.Sprintf("no callers workflow the run used calls %s@%s "+
+				"(%s/.github/workflows/publish.yml@%s is absent)",
+				captureSignYML, releaseSigner, captureCanon, releaseSHA),
+		},
+		{
+			name: "the only pinning candidate and another are absent",
+			edit: func(h *harness) {
+				h.forge.absent[fileKey(captureCanon, ".github/workflows/attach-release.yml", releaseSHA)] = true
+				h.forge.absent[fileKey(captureCanon, ".github/workflows/publish.yml", releaseSHA)] = true
+			},
+			condition: "chain",
+			message: fmt.Sprintf("(%[1]s/.github/workflows/attach-release.yml@%[2]s is absent; "+
+				"%[1]s/.github/workflows/publish.yml@%[2]s is absent)", captureCanon, releaseSHA),
 		},
 		{
 			name: "the only pinning candidate does not parse",

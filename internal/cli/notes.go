@@ -6,8 +6,11 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/derive"
@@ -37,6 +40,7 @@ func parseGroups(s string) (map[string]string, error) {
 
 	for pair := range strings.SplitSeq(s, ",") {
 		pair = strings.TrimSpace(pair)
+		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if pair == "" {
 			continue
 		}
@@ -62,8 +66,8 @@ func parseGroups(s string) (map[string]string, error) {
 
 // runDeriveNotes derives the release, renders its section, and either
 // prints it or splices it into a changelog.
-func runDeriveNotes(da *deriveArgs, na *notesArgs, out *latch) error {
-	d, err := deriveRelease(da, out)
+func runDeriveNotes(ctx context.Context, e *env, da *deriveArgs, out *latch) error {
+	d, err := deriveRelease(ctx, e, da, out)
 	if err != nil {
 		return err
 	}
@@ -75,18 +79,19 @@ func runDeriveNotes(da *deriveArgs, na *notesArgs, out *latch) error {
 		return nil
 	}
 
-	section, err := renderNotes(da, na, d)
+	section, err := renderNotes(ctx, da, d)
 	if err != nil {
 		return err
 	}
 
-	if na.changelog == "" {
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
+	if da.notes.changelog == "" {
 		out.logf("%s", strings.TrimRight(section, "\n"))
 
 		return nil
 	}
 
-	return splice(na.changelog, section, next.String(), derive.Tag(da.prefix, next), out)
+	return splice(da.notes.changelog, section, next.String(), derive.Tag(da.prefix, next), out)
 }
 
 // renderNotes renders one release's changelog section. Shared with the
@@ -98,7 +103,9 @@ func runDeriveNotes(da *deriveArgs, na *notesArgs, out *latch) error {
 // A range that releases nothing renders nothing, and says so through
 // the empty string rather than an error: there is no defect in a quiet
 // range.
-func renderNotes(da *deriveArgs, na *notesArgs, d *derived) (string, error) {
+func renderNotes(ctx context.Context, da *deriveArgs, d *derived) (string, error) {
+	na := da.notes
+
 	next, releases := d.decision.Next()
 	if !releases {
 		return "", nil
@@ -122,11 +129,12 @@ func renderNotes(da *deriveArgs, na *notesArgs, d *derived) (string, error) {
 	}
 
 	date := na.date
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if date == "" {
 		// The ref's own committer date, never a wall clock: a renderer
 		// that reads the time renders a different document every run, and
 		// the release date IS the date of what is being released.
-		if date, err = d.date(); err != nil {
+		if date, err = d.date(ctx); err != nil {
 			return "", err
 		}
 	}
@@ -136,6 +144,7 @@ func renderNotes(da *deriveArgs, na *notesArgs, d *derived) (string, error) {
 		Previous:  d.base.Version,
 		TagPrefix: da.prefix,
 		Date:      date,
+		Records:   d.records,
 	}, d.commits)
 }
 
@@ -166,9 +175,9 @@ func splice(path, section, version, tag string, out *latch) error {
 // disagreement is exactly what a gate passing green on a tree whose
 // release leg refuses is made of.
 func spliced(path, section, version, tag string) ([]byte, error) {
-	existing, err := os.ReadFile(path) //nolint:gosec // a path the operator named
+	existing, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 	if err != nil {
-		return nil, fmt.Errorf("derive notes: reading %s: %w", path, err)
+		return nil, fmt.Errorf("derive notes: reading the changelog (--changelog): %w", err)
 	}
 
 	// Refused, not overwritten and not appended twice. A changelog with
@@ -193,6 +202,7 @@ func spliced(path, section, version, tag string) ([]byte, error) {
 	// A file with no preamble gets none invented for it: writing the
 	// separator unconditionally would start an adopted empty changelog
 	// with two blank lines, which is what first-line lint rules refuse.
+	//mutants:equivalent conditional_binary 51 != > no string sorts before the empty one
 	if before := strings.TrimRight(at.before, "\n"); before != "" {
 		b.WriteString(before)
 		b.WriteString("\n\n")
@@ -211,8 +221,8 @@ func spliced(path, section, version, tag string) ([]byte, error) {
 
 // writeSpliced places the computed content and says so.
 func writeSpliced(path string, content []byte, version string, out *latch) error {
-	if err := os.WriteFile(path, content, ownerRW); err != nil {
-		return fmt.Errorf("derive notes: writing %s: %w", path, err)
+	if err := writeDoc("--changelog", path, ownerRW, verbatim(content)); err != nil {
+		return fmt.Errorf("derive notes: writing the changelog: %w", err)
 	}
 
 	out.logf("wrote the %s section to %s", version, path)
@@ -229,43 +239,16 @@ type split struct {
 	found    bool
 }
 
-// mentionsVersion reports whether the line carries any needle as a
+// mentionsVersion reports whether the line carries any of the names as a
 // whole token — bounded on each side by a character that could not be
 // part of a version. SemVer's alphabet (§9, §10) is alphanumerics,
 // ".", "-" and "+"; anything else, or the line's edge, delimits.
-func mentionsVersion(line string, needles ...string) bool {
-	for _, needle := range needles {
-		for from := 0; ; {
-			at := strings.Index(line[from:], needle)
-			if at < 0 {
-				break
-			}
+func mentionsVersion(line string, names ...string) bool {
+	const edge = `[^0-9A-Za-z.+-]`
 
-			at += from
-
-			end := at + len(needle)
-			if (at == 0 || !isVersionChar(line[at-1])) &&
-				(end == len(line) || !isVersionChar(line[end])) {
-				return true
-			}
-
-			from = at + 1
-		}
-	}
-
-	return false
-}
-
-// isVersionChar reports whether b can appear inside a semantic version.
-func isVersionChar(b byte) bool {
-	switch {
-	case b >= '0' && b <= '9', b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z':
-		return true
-	case b == '.', b == '-', b == '+':
-		return true
-	default:
-		return false
-	}
+	return slices.ContainsFunc(names, func(name string) bool {
+		return regexp.MustCompile(`(^|` + edge + `)` + regexp.QuoteMeta(name) + `($|` + edge + `)`).MatchString(line)
+	})
 }
 
 // cutAtFirstSection splits a changelog at its newest section heading.

@@ -7,18 +7,20 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/monumental-archive/stele/internal/verify"
+	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/policy"
 )
 
 // TestVerifyInputRefusals walks every file input of the release modes.
 // The trusted-root row runs with the REAL constructor in place, because
-// that guard is the only one a swapped seam hides.
+// that guard is the only one a scripted verifier hides.
 func TestVerifyInputRefusals(t *testing.T) {
 	px := files(t)
 
@@ -42,7 +44,7 @@ func TestVerifyInputRefusals(t *testing.T) {
 		name    string
 		args    []string
 		want    string
-		theReal bool // run without the swapped trust seam
+		theReal bool // run without the scripted verifier
 	}{
 		{
 			name: "a trusted root that is not one",
@@ -80,13 +82,14 @@ func TestVerifyInputRefusals(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			if !tc.theReal {
-				swap(t, scriptedBV{}, scriptedStore{})
+				e = scriptedEnv(t, scriptedBV{}, scriptedStore{})
 			}
 
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(tc.args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, e, tc.args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
 			}
 
@@ -99,11 +102,11 @@ func TestVerifyInputRefusals(t *testing.T) {
 	// Blank lines are the manifest format's own noise — sha256sum
 	// output ends in one — so they are skipped, not refused.
 	t.Run("blank lines in a manifest are skipped", func(t *testing.T) {
-		swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+		e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
 
 		var stdout, stderr bytes.Buffer
 
-		code := Run(append([]string{"verify", "vsa", "--subjects", blank}, base...), &stdout, &stderr)
+		code := runIn(t, e, append([]string{"verify", "vsa", "--subjects", blank}, base...), &stdout, &stderr)
 		if code != exitOK {
 			t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 		}
@@ -114,13 +117,13 @@ func TestVerifyInputRefusals(t *testing.T) {
 // reports what it HAD under test — one branch ref — because a
 // population of zero would seal CANNOT_JUDGE and hide the refusal.
 func TestVerifyWalkRefusalSealsTheBranchPopulation(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "chain", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--git-dir", t.TempDir(),
@@ -145,7 +148,7 @@ func TestEmitInputRefusals(t *testing.T) {
 	px := files(t)
 
 	notAPolicy := filepath.Join(t.TempDir(), "not-a-policy.json")
-	if err := os.WriteFile(notAPolicy, []byte(`{"schema": 9}`), 0o600); err != nil {
+	if err := os.WriteFile(notAPolicy, []byte(`{"schema": 11}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -187,13 +190,14 @@ func TestEmitInputRefusals(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			if !tc.theReal {
-				swap(t, scriptedBV{}, scriptedStore{})
+				e = scriptedEnv(t, scriptedBV{}, scriptedStore{})
 			}
 
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(tc.args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, e, tc.args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
 			}
 
@@ -208,10 +212,10 @@ func TestEmitInputRefusals(t *testing.T) {
 // staging directory, so a run that cannot make one must refuse before
 // anything is signed — never sign into a path that does not exist.
 func TestEmitChainUnwritableStaging(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
-	swapEmit(t, &fakeEmitGit{notes: map[string][]byte{}}, nil)
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e.emitsChain(t, &fakeEmitGit{notes: map[string][]byte{}}, nil)
 
-	px, claims := emitFiles(t)
+	px := emitFiles(t)
 
 	// TMPDIR is where MkdirTemp looks; a path that is not there makes
 	// the staging directory impossible.
@@ -219,7 +223,7 @@ func TestEmitChainUnwritableStaging(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run(chainArgs(px, claims), &stdout, &stderr)
+	code := runIn(t, e, chainArgs(px), &stdout, &stderr)
 	if code != exitRefused || !strings.Contains(stderr.String(), "staging directory") {
 		t.Fatalf("Run = %d, stderr %q — want the staging refusal", code, stderr.String())
 	}
@@ -229,32 +233,32 @@ func TestEmitChainUnwritableStaging(t *testing.T) {
 // emission, a refused one, and the usage refusals.
 func TestEmitStreamGuards(t *testing.T) {
 	t.Run("a passing chain emission", func(t *testing.T) {
-		swap(t, scriptedBV{}, scriptedStore{})
+		e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 		g := &fakeEmitGit{notes: map[string][]byte{}}
-		swapEmit(t, g, nil)
+		e.emitsChain(t, g, nil)
 
-		px, claims := emitFiles(t)
+		px := emitFiles(t)
 
 		// A genesis emission appends a note, and a second genesis over
 		// the same history is refused by design — so each attempt gets
 		// a fresh history.
-		sweepWriteFailuresReseeding(t, chainArgs(px, claims), func() {
+		sweepReseeding(t, e, chainArgs(px), func() {
 			g.notes = map[string][]byte{}
 		})
 	})
 
 	t.Run("a refused chain emission", func(t *testing.T) {
-		swap(t, scriptedBV{}, scriptedStore{})
-		swapEmit(t, nil, errors.New("not a repository"))
+		e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+		e.emitsChain(t, nil, errors.New("not a repository"))
 
-		px, claims := emitFiles(t)
-		sweepWriteFailures(t, chainArgs(px, claims))
+		px := emitFiles(t)
+		sweepIn(t, e, chainArgs(px))
 	})
 
 	t.Run("a usage refusal", func(t *testing.T) {
-		swap(t, scriptedBV{}, scriptedStore{})
-		sweepWriteFailures(t, []string{"emit", "vsa", "--repo", "solo"})
+		e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+		sweepIn(t, e, []string{"emit", "vsa", "--repo", "solo"})
 	})
 }
 
@@ -264,13 +268,14 @@ func TestEmitStreamGuards(t *testing.T) {
 func TestDeriveVersionPrereleaseBase(t *testing.T) {
 	hist := releaseHistory()
 	hist.tags = []string{"v1.0.0-rc.1"}
-	withHistory(t, hist, nil)
+	e := newTestEnv(t)
+	withHistory(e, hist, nil)
 
 	var stdout, stderr bytes.Buffer
 
-	code := deriveCmd([]string{"version", "--git-dir", "."}, &stdout, &stderr)
+	code := runDeriveIn(t, e, []string{"version", "--git-dir", "."}, &stdout, &stderr)
 	if code != exitRefused || !strings.Contains(stderr.String(), "prerelease") {
-		t.Fatalf("deriveCmd = %d, stderr %q — want the prerelease refusal", code, stderr.String())
+		t.Fatalf("derive = %d, stderr %q — want the prerelease refusal", code, stderr.String())
 	}
 }
 
@@ -281,25 +286,29 @@ func TestDeriveStreamGuardsOverAFailingHistory(t *testing.T) {
 	t.Run("version", func(t *testing.T) {
 		hist := releaseHistory()
 		hist.tagsErr = errors.New("git said no")
-		withHistory(t, hist, nil)
-		sweepWriteFailures(t, []string{"derive", "version", "--git-dir", "."})
+		e := newTestEnv(t)
+		withHistory(e, hist, nil)
+		sweepIn(t, e, []string{"derive", "version", "--git-dir", "."})
 	})
 
 	t.Run("notes", func(t *testing.T) {
 		hist := releaseHistory()
 		hist.tagsErr = errors.New("git said no")
-		withHistory(t, hist, nil)
-		sweepWriteFailures(t, []string{"derive", "notes", "--git-dir", "."})
+		e := newTestEnv(t)
+		withHistory(e, hist, nil)
+		sweepIn(t, e, []string{"derive", "notes", "--git-dir", "."})
 	})
 
 	t.Run("a passing notes render", func(t *testing.T) {
-		withHistory(t, releaseHistory(), nil)
-		sweepWriteFailures(t, []string{"derive", "notes", "--git-dir", "."})
+		e := newTestEnv(t)
+		withHistory(e, releaseHistory(), nil)
+		sweepIn(t, e, []string{"derive", "notes", "--git-dir", "."})
 	})
 
 	t.Run("a passing version derivation", func(t *testing.T) {
-		withHistory(t, releaseHistory(), nil)
-		sweepWriteFailures(t, []string{"derive", "version", "--git-dir", "."})
+		e := newTestEnv(t)
+		withHistory(e, releaseHistory(), nil)
+		sweepIn(t, e, []string{"derive", "version", "--git-dir", "."})
 	})
 }
 
@@ -334,44 +343,32 @@ func TestNotesRenderRefusals(t *testing.T) {
 	})
 }
 
-// swapHistory points the chain walk at a scripted history for one
-// test, leaving the other seams as swap() installed them.
-func swapHistory(t *testing.T, h verify.History) {
-	t.Helper()
-
-	orig := openHistory
-	openHistory = func(string, string) (verify.History, error) { return h, nil }
-
-	t.Cleanup(func() { openHistory = orig })
-}
-
 // TestChainWalkAcceptsWhatTheEmitterWrote is the cross-leg law in one
 // test: the note this binary's emit verb appends is the note its
 // verify verb walks. The world is the emitter's own — no
 // hand-assembled link — so a format change that broke one leg and not
 // the other would fail here rather than in a ledger.
 func TestChainWalkAcceptsWhatTheEmitterWrote(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
 
 	g := &fakeEmitGit{notes: map[string][]byte{}}
-	swapEmit(t, g, nil)
+	e.emitsChain(t, g, nil)
 
-	px, claims := emitFiles(t)
+	px := emitFiles(t)
 
 	var emitOut, emitErr bytes.Buffer
 
-	if code := Run(chainArgs(px, claims), &emitOut, &emitErr); code != exitOK {
+	if code := runIn(t, e, chainArgs(px), &emitOut, &emitErr); code != exitOK {
 		t.Fatalf("emitting the genesis link = %d, stderr: %s", code, emitErr.String())
 	}
 
-	// The emitter's own history is the walker's: Tip, Parent, Note and
-	// Noted are the four reads both legs share.
-	swapHistory(t, g)
+	// The emitter's own history is the walker's.
+	e.walks(g)
 
 	t.Run("chain reports the link count", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		code := Run([]string{
+		code := runIn(t, e, []string{
 			"verify", "chain", "--json",
 			"--policy", px.policy, "--trusted-root", px.root,
 			"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",
@@ -393,7 +390,7 @@ func TestChainWalkAcceptsWhatTheEmitterWrote(t *testing.T) {
 	t.Run("chain mode reports no level", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		code := Run([]string{
+		code := runIn(t, e, []string{
 			"verify", "chain", "--json",
 			"--policy", px.policy, "--trusted-root", px.root,
 			"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",
@@ -419,37 +416,58 @@ func factOf(doc *jsonReportDoc, name string) string {
 	return ""
 }
 
-// failingTip is a history whose ref cannot be resolved: the clone
+// refless is a repository whose ref cannot be resolved: the clone
 // opened, the walk cannot start.
-type failingTip struct{ verify.History }
+type refless struct{}
 
-func (failingTip) Tip(string) (string, error) { return "", errNoSuchRef }
-
-func (failingTip) Parent(string) (string, error) { return "", nil }
-func (failingTip) Note(string) ([]byte, error)   { return nil, nil }
-func (failingTip) Noted() ([]string, error)      { return nil, nil }
+func (refless) HistoryAt(context.Context, *policy.ProtectedBranch, string) (*chain.History, error) {
+	return nil, errNoSuchRef
+}
 
 var errNoSuchRef = errors.New("no such ref in this clone")
 
 // TestVerifyWalkRefusesAfterOpening separates the two ways a walk
 // fails: the clone that cannot be opened (covered elsewhere) and the
 // clone that opens and then refuses. Both must exit as refusals, and
-// the second is the one a swapped-open seam hides.
+// the second is the one a scripted opener hides.
 func TestVerifyWalkRefusesAfterOpening(t *testing.T) {
-	swap(t, scriptedBV{}, scriptedStore{})
-	swapHistory(t, failingTip{})
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e.walks(refless{})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "chain",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",
 	}, &stdout, &stderr)
 	if code != exitRefused || !strings.Contains(stderr.String(), "no such ref") {
 		t.Fatalf("Run = %d, stderr %q — want the walk refusal", code, stderr.String())
+	}
+}
+
+// TestVerifyChainRefusesAnUnqualifiedRef: git would resolve a bare
+// branch name, and could resolve it to a tag of the same name. The
+// policy protects refs, so a bare name finds no entry, and the refusal
+// comes before the repository is opened.
+func TestVerifyChainRefusesAnUnqualifiedRef(t *testing.T) {
+	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+
+	px := files(t)
+
+	var stdout, stderr bytes.Buffer
+
+	code := runIn(t, e, []string{
+		"verify", "chain", "--ref", "main",
+		"--policy", px.policy, "--trusted-root", px.root,
+		"--repo", "acme/widget", "--git-dir", "never-opened",
+	}, &stdout, &stderr)
+
+	want := `verify: policy: "main" is not a protected branch — source.protectedBranches declares refs/heads/main`
+	if code != exitRefused || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("Run = %d, stderr %q — want the ref refusal", code, stderr.String())
 	}
 }
 
@@ -462,18 +480,18 @@ func TestVerifyWalkRefusesAfterOpening(t *testing.T) {
 // cannot say refuses rather than emitting a verdict nobody can check.
 func TestEmitVSARefusesAnUnnameablePolicy(t *testing.T) {
 	w := newReleaseWorld(t)
-	swap(t, w.bv, w.store)
+	e := scriptedEnv(t, w.bv, w.store)
 
 	px := files(t)
-	subjects, sboms := w.manifests(t)
+	manifests := w.manifests(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"emit", "vsa",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,
-		"--subjects", subjects, "--sboms", sboms,
+		"--subjects", manifests.subjects, "--sboms", manifests.sboms,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
 	if code != exitRefused || !strings.Contains(stderr.String(), "predicate") {
@@ -486,35 +504,35 @@ func TestEmitVSARefusesAnUnnameablePolicy(t *testing.T) {
 // stream guard.
 func TestLoaderStreamGuards(t *testing.T) {
 	t.Run("a malformed debt file", func(t *testing.T) {
-		_, policy := evidenceSnapshot(t)
+		policyPath := evidenceSnapshot(t).policy
 
 		debt := filepath.Join(t.TempDir(), "debt.txt")
 		if err := os.WriteFile(debt, []byte("no parentheses here\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 
-		sweepWriteFailures(t, []string{
-			"assert", "evidence", "--org", "acme", "--policy", policy, "--debt", debt,
+		sweepIn(t, newTestEnv(t), []string{
+			"assert", "evidence", "--org", "acme", "--policy", policyPath, "--debt", debt,
 		})
 	})
 
 	t.Run("a vex path that is not a directory", func(t *testing.T) {
-		_, policy, _ := blastSnapshot(t)
+		policyPath := blastSnapshot(t).policy
 
 		notADir := filepath.Join(t.TempDir(), "file")
 		if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 
-		sweepWriteFailures(t, []string{
-			"assert", "blast-radius", "--org", "acme", "--policy", policy, "--vex", notADir,
+		sweepIn(t, newTestEnv(t), []string{
+			"assert", "blast-radius", "--org", "acme", "--policy", policyPath, "--vex", notADir,
 		})
 	})
 
 	t.Run("signing epochs with no trusted root", func(t *testing.T) {
-		policy := tagsPolicy(t)
+		policyPath := tagsPolicy(t)
 
-		sweepWriteFailures(t, []string{"assert", "tags", "--repo", "acme/widget", "--policy", policy})
+		sweepIn(t, newTestEnv(t), []string{"assert", "tags", "--repo", "acme/widget", "--policy", policyPath})
 	})
 }
 
@@ -526,5 +544,5 @@ func TestDeriveSBOMStreamGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sweepWriteFailures(t, []string{"derive", "sbom", notABinary})
+	sweepIn(t, newTestEnv(t), []string{"derive", "sbom", notABinary})
 }

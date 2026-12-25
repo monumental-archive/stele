@@ -15,10 +15,10 @@
 package gh
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 
@@ -30,12 +30,12 @@ import (
 type RulesReader interface {
 	// BranchRules returns the effective rules for one branch, every
 	// contributing ruleset already merged by the forge.
-	BranchRules(owner, repo, branch string) ([]byte, error)
+	BranchRules(ctx context.Context, owner, repo, branch string) ([]byte, error)
 	// Rulesets lists the repository's rulesets, inherited ones
 	// included.
-	Rulesets(owner, repo string) ([]byte, error)
+	Rulesets(ctx context.Context, owner, repo string) ([]byte, error)
 	// Ruleset returns one ruleset's full detail.
-	Ruleset(owner, repo string, id int64) ([]byte, error)
+	Ruleset(ctx context.Context, owner, repo string, id int64) ([]byte, error)
 }
 
 // rulesBase is the path prefix every read below shares.
@@ -50,10 +50,10 @@ func rulesBase(owner, repo string) string {
 // an empty rule set. Conflating them is exactly what the claims
 // engine's blindness guard exists to prevent, and the distinction has
 // to survive this far down to be available up there.
-func (c *Client) BranchRules(owner, repo, branch string) ([]byte, error) {
+func (c *Client) BranchRules(ctx context.Context, owner, repo, branch string) ([]byte, error) {
 	path := rulesBase(owner, repo) + "/rules/branches/" + url.PathEscape(branch)
 
-	pages, err := c.paged(path)
+	pages, err := c.paged(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -63,10 +63,10 @@ func (c *Client) BranchRules(owner, repo, branch string) ([]byte, error) {
 
 // Rulesets implements RulesReader. includes_parents brings in the
 // org-level rulesets, which is where the tag controls live.
-func (c *Client) Rulesets(owner, repo string) ([]byte, error) {
+func (c *Client) Rulesets(ctx context.Context, owner, repo string) ([]byte, error) {
 	path := rulesBase(owner, repo) + "/rulesets"
 
-	pages, err := c.paged(path, "includes_parents=true")
+	pages, err := c.paged(ctx, path, "includes_parents=true")
 	if err != nil {
 		return nil, err
 	}
@@ -78,10 +78,10 @@ func (c *Client) Rulesets(owner, repo string) ([]byte, error) {
 // never an empty answer: it means the credential cannot see org-level
 // ruleset content, and a derivation that read that as absence would
 // drop exactly the controls it could not see.
-func (c *Client) Ruleset(owner, repo string, id int64) ([]byte, error) {
+func (c *Client) Ruleset(ctx context.Context, owner, repo string, id int64) ([]byte, error) {
 	path := rulesBase(owner, repo) + "/rulesets/" + strconv.FormatInt(id, 10)
 
-	body, _, ok, err := c.get(path, ghJSON)
+	answer, ok, err := c.get(ctx, path, ghJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (c *Client) Ruleset(owner, repo string, id int64) ([]byte, error) {
 		return nil, fmt.Errorf("gh: %s: not found", path)
 	}
 
-	return body, nil
+	return answer.body, nil
 }
 
 // mergeArrays folds a paginated listing into one JSON array. The
@@ -133,23 +133,23 @@ func rulesPath(owner, repo string, parts ...string) string {
 }
 
 // BranchRules implements RulesReader.
-func (s Snapshot) BranchRules(owner, repo, branch string) ([]byte, error) {
+func (s Snapshot) BranchRules(_ context.Context, owner, repo, branch string) ([]byte, error) {
 	return s.readRaw(rulesPath(owner, repo, "branches", seg(branch)+".json"))
 }
 
 // Rulesets implements RulesReader.
-func (s Snapshot) Rulesets(owner, repo string) ([]byte, error) {
+func (s Snapshot) Rulesets(_ context.Context, owner, repo string) ([]byte, error) {
 	return s.readRaw(rulesPath(owner, repo, "rulesets.json"))
 }
 
 // Ruleset implements RulesReader.
-func (s Snapshot) Ruleset(owner, repo string, id int64) ([]byte, error) {
+func (s Snapshot) Ruleset(_ context.Context, owner, repo string, id int64) ([]byte, error) {
 	return s.readRaw(rulesPath(owner, repo, "rulesets", strconv.FormatInt(id, 10)+".json"))
 }
 
-// readRaw replays one recorded rules read.
+// readRaw replays one recorded read.
 func (s Snapshot) readRaw(path string) ([]byte, error) {
-	b, err := os.ReadFile(filepath.Join(s.Dir, path)) //nolint:gosec // the snapshot dir is operator-supplied by design
+	b, err := s.root.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("gh: snapshot %s: %w", path, err)
 	}
@@ -158,21 +158,21 @@ func (s Snapshot) readRaw(path string) ([]byte, error) {
 }
 
 // BranchRules implements RulesReader.
-func (c Capture) BranchRules(owner, repo, branch string) ([]byte, error) {
+func (c Capture) BranchRules(ctx context.Context, owner, repo, branch string) ([]byte, error) {
 	return c.captureRaw(rulesPath(owner, repo, "branches", seg(branch)+".json"),
-		func(r RulesReader) ([]byte, error) { return r.BranchRules(owner, repo, branch) })
+		func(r RulesReader) ([]byte, error) { return r.BranchRules(ctx, owner, repo, branch) })
 }
 
 // Rulesets implements RulesReader.
-func (c Capture) Rulesets(owner, repo string) ([]byte, error) {
+func (c Capture) Rulesets(ctx context.Context, owner, repo string) ([]byte, error) {
 	return c.captureRaw(rulesPath(owner, repo, "rulesets.json"),
-		func(r RulesReader) ([]byte, error) { return r.Rulesets(owner, repo) })
+		func(r RulesReader) ([]byte, error) { return r.Rulesets(ctx, owner, repo) })
 }
 
 // Ruleset implements RulesReader.
-func (c Capture) Ruleset(owner, repo string, id int64) ([]byte, error) {
+func (c Capture) Ruleset(ctx context.Context, owner, repo string, id int64) ([]byte, error) {
 	return c.captureRaw(rulesPath(owner, repo, "rulesets", strconv.FormatInt(id, 10)+".json"),
-		func(r RulesReader) ([]byte, error) { return r.Ruleset(owner, repo, id) })
+		func(r RulesReader) ([]byte, error) { return r.Ruleset(ctx, owner, repo, id) })
 }
 
 // captureRaw performs one live rules read and records its bytes.
@@ -195,7 +195,7 @@ func (c Capture) captureRaw(path string, read func(RulesReader) ([]byte, error))
 //
 //nolint:ireturn // the reader seam is the point
 func (c Capture) rulesLive() RulesReader {
-	rr, ok := c.Live.(RulesReader)
+	rr, ok := c.live.(RulesReader)
 	if !ok {
 		return failingRulesReader{}
 	}
@@ -209,12 +209,14 @@ type failingRulesReader struct{}
 
 var errNotRulesReader = errors.New("gh: capture wraps a Forge that is not a RulesReader")
 
-func (failingRulesReader) BranchRules(string, string, string) ([]byte, error) {
+func (failingRulesReader) BranchRules(context.Context, string, string, string) ([]byte, error) {
 	return nil, errNotRulesReader
 }
 
-func (failingRulesReader) Rulesets(string, string) ([]byte, error) { return nil, errNotRulesReader }
+func (failingRulesReader) Rulesets(context.Context, string, string) ([]byte, error) {
+	return nil, errNotRulesReader
+}
 
-func (failingRulesReader) Ruleset(string, string, int64) ([]byte, error) {
+func (failingRulesReader) Ruleset(context.Context, string, string, int64) ([]byte, error) {
 	return nil, errNotRulesReader
 }

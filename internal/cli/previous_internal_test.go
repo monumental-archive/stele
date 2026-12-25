@@ -26,7 +26,7 @@ import (
 // carries a release, a 404 for every tag that does not. Nothing else
 // is served, so a run that asked a question this test did not
 // anticipate fails rather than passing on a default.
-func withReleases(t *testing.T, bodies map[string]string) {
+func withReleases(t *testing.T, e *env, bodies map[string]string) {
 	t.Helper()
 
 	mux := http.NewServeMux()
@@ -48,20 +48,9 @@ func withReleases(t *testing.T, bodies map[string]string) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	swapReleaseClient(t, func() *gh.Client {
+	e.newClient = func() *gh.Client {
 		return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client()}
-	})
-}
-
-// swapReleaseClient installs a forge seam for one test and restores
-// the real one after.
-func swapReleaseClient(t *testing.T, build func() *gh.Client) {
-	t.Helper()
-
-	previous := newReleaseClient
-	newReleaseClient = build
-
-	t.Cleanup(func() { newReleaseClient = previous })
+	}
 }
 
 // The release body edtf's extension tarballs actually hang on,
@@ -203,26 +192,27 @@ func TestDeriveVersionPreviousBlock(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			withHistory(t, tc.hist, nil)
+			e := newTestEnv(t)
+			withHistory(e, tc.hist, nil)
 
 			if tc.releases != nil {
-				withReleases(t, tc.releases)
+				withReleases(t, e, tc.releases)
 			} else {
-				// No forge is named in these rows, so touching the seam
+				// No forge is named in these rows, so asking for one
 				// at all is the defect: an offline derivation that
 				// dialled out would be a different command.
-				swapReleaseClient(t, func() *gh.Client {
+				e.newClient = func() *gh.Client {
 					t.Error("the forge was asked although no repository was named")
 
 					return gh.New("")
-				})
+				}
 			}
 
 			var stdout, stderr bytes.Buffer
 
 			args := append([]string{"version", "--git-dir", "."}, tc.args...)
-			if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitOK, stderr.String())
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitOK, stderr.String())
 			}
 
 			for _, want := range append(tc.alsoWant, tc.want) {
@@ -238,7 +228,8 @@ func TestDeriveVersionPreviousBlock(t *testing.T) {
 // publishing "no release" as a derived fact when what happened is
 // that nobody could see — the absence a consumer would then act on.
 func TestDeriveVersionRefusesAnUnreadableForge(t *testing.T) {
-	withHistory(t, &stubHistory{
+	e := newTestEnv(t)
+	withHistory(e, &stubHistory{
 		tags:     []string{"v1.2.3"},
 		commits:  []string{"a"},
 		messages: map[string]string{"a": "fix: repair it"},
@@ -252,15 +243,15 @@ func TestDeriveVersionRefusesAnUnreadableForge(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	swapReleaseClient(t, func() *gh.Client {
+	e.newClient = func() *gh.Client {
 		return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client()}
-	})
+	}
 
 	var stdout, stderr bytes.Buffer
 
 	args := []string{"version", "--git-dir", ".", "--repo", "acme/widget"}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "the release on v1.2.3") {
@@ -275,13 +266,14 @@ func TestDeriveVersionRefusesAnUnreadableForge(t *testing.T) {
 }
 
 func TestDeriveVersionRepoMustBeOwnerName(t *testing.T) {
-	withHistory(t, &stubHistory{}, nil)
+	e := newTestEnv(t)
+	withHistory(e, &stubHistory{}, nil)
 
 	var stdout, stderr bytes.Buffer
 
 	args := []string{"version", "--git-dir", ".", "--repo", "widget"}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitUsage {
-		t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitUsage, stderr.String())
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitUsage {
+		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitUsage, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "--repo must be owner/name") {
@@ -295,12 +287,13 @@ func TestDeriveVersionRepoMustBeOwnerName(t *testing.T) {
 func TestPreviousRepoFlagIsVersionOnly(t *testing.T) {
 	for _, mode := range []string{"notes", "bump", "release-plan"} {
 		t.Run(mode, func(t *testing.T) {
-			withHistory(t, &stubHistory{}, nil)
+			e := newTestEnv(t)
+			withHistory(e, &stubHistory{}, nil)
 
 			var stdout, stderr bytes.Buffer
 
 			args := []string{mode, "--git-dir", ".", "--repo", "acme/widget"}
-			if got := deriveCmd(args, &stdout, &stderr); got != exitUsage {
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitUsage {
 				t.Errorf("deriveCmd %s --repo = %d, want %d (stderr: %s)",
 					mode, got, exitUsage, stderr.String())
 			}

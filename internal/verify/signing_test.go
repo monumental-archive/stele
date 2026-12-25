@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -47,12 +49,12 @@ func changedPolicy(t *testing.T, until string) *policy.Policy {
 
 	doc := strings.Replace(policyJSON, old, `"identity": "`+sharedSAN+`", `+legacy, 1)
 
-	p, err := policy.Load(strings.NewReader(doc))
+	d, err := policyfile.Load([]byte(doc))
 	if err != nil {
-		t.Fatalf("policy.Load = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
-	return p
+	return d.Verify()
 }
 
 // signed is one link's signer and the instant the log observed it.
@@ -69,14 +71,11 @@ func chainRev(i int) string   { return strings.Repeat(strconv.Itoa(i+1), 40) }
 // signedChain builds a linear chain, GENESIS FIRST: link i sits on
 // chainRev(i), its ledger pointer names link i-1's stored bytes, and
 // both halves are signed by links[i].
-func signedChain(t *testing.T, links ...signed) fakeHistory {
+func signedChain(t *testing.T, links ...signed) *chain.History {
 	t.Helper()
 
-	h := fakeHistory{
-		tips:    map[string]string{"refs/heads/main": chainRev(len(links) - 1)},
-		parents: map[string]string{},
-		notes:   map[string][]byte{},
-	}
+	notes := map[string][]byte{}
+	revs := make([]string, 0, len(links))
 
 	for i, l := range links {
 		cw := chainWorld{t: t, san: l.san, loggedAt: l.loggedAt}
@@ -86,16 +85,18 @@ func signedChain(t *testing.T, links ...signed) fakeHistory {
 
 		if i > 0 {
 			prev := chainRev(i - 1)
-			h.parents[rev] = prev
-			pointer = map[string]any{"revision": prev, "noteSha256": digestHex(h.notes[prev])}
+			pointer = map[string]any{"revision": prev, "noteSha256": digestHex(notes[prev])}
 		}
 
-		h.notes[rev] = cw.note(3,
+		revs = append(revs, rev)
+		notes[rev] = cw.note(3,
 			cw.linkStmt(rev, "ledgerPrev", pointer, []string{"ORG_SOURCE_GATED"}, false),
 			cw.vsaStmt(rev, []any{"SLSA_SOURCE_LEVEL_3"}))
 	}
 
-	return h
+	slices.Reverse(revs)
+
+	return line(t, notes, revs[0], revs[1:]...)
 }
 
 // TestChainSourceIdentityChange holds the rule row by row: every row
@@ -215,8 +216,10 @@ func TestChainSourceIdentityChange(t *testing.T) {
 
 			logf := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
 
-			verdict, err := verify.Chain(tt.policy(t), verify.Coords{Owner: "acme", Repo: "widget"},
-				"refs/heads/main", signedChain(t, tt.links...), fakeBV{}, logf)
+			p := tt.policy(t)
+
+			verdict, err := verify.Chain(p, verify.Repository{Owner: "acme", Name: "widget"},
+				branch(t, p, mainRef), signedChain(t, tt.links...), fakeBV{}, logf)
 
 			if len(tt.want) > 0 {
 				if err == nil {

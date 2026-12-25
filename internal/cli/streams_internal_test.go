@@ -45,25 +45,33 @@ func (w *nthFailWriter) Write(p []byte) (int, error) {
 
 var errSinkI = io.ErrClosedPipe
 
-// sweepWriteFailures runs argv once per write the command makes,
-// failing exactly one write each time — every stdout write, then every
-// stderr write. Every run must exit exitIO.
-func sweepWriteFailures(t *testing.T, argv []string) {
+// sweepIn runs argv in e once per write the command makes, failing
+// exactly one write each time — every stdout write, then every stderr
+// write. Every run must exit exitIO.
+func sweepIn(t *testing.T, e *env, argv []string) {
 	t.Helper()
-	sweepWriteFailuresReseeding(t, argv, func() {})
+	sweepReseeding(t, e, argv, func() {})
 }
 
-// sweepWriteFailuresReseeding is the same sweep for commands whose
-// world one run changes — an emitter that appends a note cannot be run
-// twice against the same history, so reseed rebuilds it before each
-// attempt.
-func sweepWriteFailuresReseeding(t *testing.T, argv []string, reseed func()) {
+// sweepReseeding is the same sweep for commands whose world one run
+// changes — an emitter that appends a note cannot be run twice against
+// the same history, so reseed rebuilds it before each attempt.
+func sweepReseeding(t *testing.T, e *env, argv []string, reseed func()) {
 	t.Helper()
 
-	reseed()
+	sweep(t, argv, func(stdout, stderr io.Writer) int {
+		reseed()
+
+		return runIn(t, e, argv, stdout, stderr)
+	})
+}
+
+// sweep fails each write one run of argv makes, in turn.
+func sweep(t *testing.T, argv []string, run func(stdout, stderr io.Writer) int) {
+	t.Helper()
 
 	var outCount, errCount countingWriter
-	Run(argv, &outCount, &errCount)
+	run(&outCount, &errCount)
 
 	if outCount.n+errCount.n == 0 {
 		t.Fatalf("Run(%v) wrote nothing — a sweep over no writes proves nothing", argv)
@@ -74,15 +82,13 @@ func sweepWriteFailuresReseeding(t *testing.T, argv []string, reseed func()) {
 		total int
 		run   func(fail, sink io.Writer) int
 	}{
-		{"stdout", outCount.n, func(fail, sink io.Writer) int { return Run(argv, fail, sink) }},
-		{"stderr", errCount.n, func(fail, sink io.Writer) int { return Run(argv, sink, fail) }},
+		{"stdout", outCount.n, func(fail, sink io.Writer) int { return run(fail, sink) }},
+		{"stderr", errCount.n, func(fail, sink io.Writer) int { return run(sink, fail) }},
 	}
 
 	for _, s := range streams {
 		for n := range s.total {
 			var sink bytes.Buffer
-
-			reseed()
 
 			if code := s.run(&nthFailWriter{n: n}, &sink); code != exitIO {
 				t.Errorf("%v: %s write %d failed but Run = %d, want exitIO", argv, s.name, n, code)
@@ -104,33 +110,33 @@ func TestVerifyStreamGuards(t *testing.T) {
 	}
 
 	t.Run("a passing vsa run", func(t *testing.T) {
-		swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
-		sweepWriteFailures(t, append([]string{"verify", "vsa"}, base...))
+		e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+		sweepIn(t, e, append([]string{"verify", "vsa"}, base...))
 	})
 
 	t.Run("a passing vsa run as json", func(t *testing.T) {
-		swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
-		sweepWriteFailures(t, append([]string{"verify", "vsa", "--json"}, base...))
+		e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+		sweepIn(t, e, append([]string{"verify", "vsa", "--json"}, base...))
 	})
 
 	t.Run("a refused release run", func(t *testing.T) {
-		swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{err: errSinkI})
-		sweepWriteFailures(t, append([]string{"verify", "release", "--sboms", px.subjects}, base...))
+		e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{err: errSinkI})
+		sweepIn(t, e, append([]string{"verify", "release", "--sboms", px.subjects}, base...))
 	})
 
 	t.Run("a refused release run as json", func(t *testing.T) {
-		swap(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{err: errSinkI})
-		sweepWriteFailures(t, append([]string{"verify", "release", "--json", "--sboms", px.subjects}, base...))
+		e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{err: errSinkI})
+		sweepIn(t, e, append([]string{"verify", "release", "--json", "--sboms", px.subjects}, base...))
 	})
 
 	t.Run("a usage refusal", func(t *testing.T) {
-		swap(t, scriptedBV{}, scriptedStore{})
-		sweepWriteFailures(t, []string{"verify", "vsa", "--policy", px.policy, "--trusted-root", px.root})
+		e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+		sweepIn(t, e, []string{"verify", "vsa", "--policy", px.policy, "--trusted-root", px.root})
 	})
 
 	t.Run("a chain walk that cannot open history", func(t *testing.T) {
-		swap(t, scriptedBV{}, scriptedStore{})
-		sweepWriteFailures(t, []string{
+		e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+		sweepIn(t, e, []string{
 			"verify", "chain", "--policy", px.policy, "--trusted-root", px.root,
 			"--repo", "acme/widget", "--git-dir", t.TempDir(),
 		})
@@ -142,186 +148,213 @@ func TestVerifyStreamGuards(t *testing.T) {
 // many lines are written and therefore how many guards exist.
 func TestAssertStreamGuards(t *testing.T) {
 	t.Run("image-facts passing", func(t *testing.T) {
-		swapOCI(t, cleanOCI())
+		e := newTestEnv(t)
+		e.pulls(cleanOCI())
 		setImageFactsEnv(t, `{"rev": "abc"}`)
-		sweepWriteFailures(t, []string{"assert", "image-facts"})
+		sweepIn(t, e, []string{"assert", "image-facts"})
 	})
 
 	t.Run("image-facts drifted", func(t *testing.T) {
-		swapOCI(t, cleanOCI())
+		e := newTestEnv(t)
+		e.pulls(cleanOCI())
 		setImageFactsEnv(t, `{"rev": "zzz"}`)
-		sweepWriteFailures(t, []string{"assert", "image-facts"})
+		sweepIn(t, e, []string{"assert", "image-facts"})
 	})
 
 	t.Run("image-facts blind", func(t *testing.T) {
-		swapOCI(t, scriptedOCI{indexErr: errSinkI})
+		e := newTestEnv(t)
+		e.pulls(scriptedOCI{indexErr: errSinkI})
 		setImageFactsEnv(t, `{"rev": "abc"}`)
-		sweepWriteFailures(t, []string{"assert", "image-facts"})
+		sweepIn(t, e, []string{"assert", "image-facts"})
 	})
 
 	t.Run("image-facts blind as json", func(t *testing.T) {
-		swapOCI(t, scriptedOCI{indexErr: errSinkI})
+		e := newTestEnv(t)
+		e.pulls(scriptedOCI{indexErr: errSinkI})
 		setImageFactsEnv(t, `{"rev": "abc"}`)
-		sweepWriteFailures(t, []string{"assert", "image-facts", "--json"})
+		sweepIn(t, e, []string{"assert", "image-facts", "--json"})
 	})
 
 	t.Run("image-facts missing env", func(t *testing.T) {
-		swapOCI(t, cleanOCI())
+		e := newTestEnv(t)
+		e.pulls(cleanOCI())
 		t.Setenv("IMAGE", "")
 		t.Setenv("DIGEST", "")
 		t.Setenv("FACTS", "")
-		sweepWriteFailures(t, []string{"assert", "image-facts"})
+		sweepIn(t, e, []string{"assert", "image-facts"})
 	})
 
 	t.Run("evidence over a snapshot", func(t *testing.T) {
-		snap, policy := evidenceSnapshot(t)
-		sweepWriteFailures(t, []string{"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", snap})
+		e := newTestEnv(t)
+		snap := evidenceSnapshot(t)
+		sweepIn(t, e, []string{"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir})
 	})
 
 	t.Run("evidence usage refusal", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"assert", "evidence"})
+		e := newTestEnv(t)
+		sweepIn(t, e, []string{"assert", "evidence"})
 	})
 
 	t.Run("evidence walk torn", func(t *testing.T) {
-		_, policy := evidenceSnapshot(t)
-		sweepWriteFailures(t, []string{
+		e := newTestEnv(t)
+		policy := evidenceSnapshot(t).policy
+		sweepIn(t, e, []string{
 			"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", t.TempDir(),
 		})
 	})
 
 	t.Run("blast-radius over a snapshot", func(t *testing.T) {
-		snap, policy, vex := blastSnapshot(t)
-		swapScanner(t, cliScanner{out: `{"results": []}`})
-		sweepWriteFailures(t, []string{
-			"assert", "blast-radius", "--org", "acme", "--policy", policy, "--vex", vex, "--snapshot", snap,
+		e := newTestEnv(t)
+		blast := blastSnapshot(t)
+		withScanner(e, cliScanner{out: `{"results": []}`})
+		sweepIn(t, e, []string{
+			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex, "--snapshot", blast.dir,
 		})
 	})
 
 	t.Run("blast-radius usage refusal", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"assert", "blast-radius"})
+		e := newTestEnv(t)
+		sweepIn(t, e, []string{"assert", "blast-radius"})
 	})
 
 	t.Run("blast-radius walk torn", func(t *testing.T) {
-		_, policy, vex := blastSnapshot(t)
-		swapScanner(t, cliScanner{out: `{"results": []}`})
-		sweepWriteFailures(t, []string{
-			"assert", "blast-radius", "--org", "acme", "--policy", policy, "--vex", vex,
+		e := newTestEnv(t)
+		blast := blastSnapshot(t)
+		withScanner(e, cliScanner{out: `{"results": []}`})
+		sweepIn(t, e, []string{
+			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex,
 			"--snapshot", t.TempDir(),
 		})
 	})
 
 	t.Run("tags over a fetched history", func(t *testing.T) {
-		policy := tagsWorld(t)
-		swapTagVerifier(t, scriptedTagVerifier{})
+		e := newTestEnv(t)
+		policy := tagsWorld(t, e)
+		e.provesTags(scriptedTagVerifier{})
 		root := filepath.Join(t.TempDir(), "root.json")
 
 		if err := os.WriteFile(root, []byte(`{}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 
-		sweepWriteFailures(t, []string{
+		sweepIn(t, e, []string{
 			"assert", "tags", "--repo", "acme/widget", "--policy", policy, "--trusted-root", root,
 		})
 	})
 
 	t.Run("tags usage refusal", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"assert", "tags"})
+		e := newTestEnv(t)
+		sweepIn(t, e, []string{"assert", "tags"})
 	})
 
 	t.Run("tags walk torn", func(t *testing.T) {
+		e := newTestEnv(t)
 		// A repository whose history is not there to fetch.
-		swapGitRemotes(t, nil)
+		e.fetches(t, nil)
 		policy := tagsPolicy(t)
-		swapTagVerifier(t, scriptedTagVerifier{})
+		e.provesTags(scriptedTagVerifier{})
 		root := filepath.Join(t.TempDir(), "root.json")
 
 		if err := os.WriteFile(root, []byte(`{}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 
-		sweepWriteFailures(t, []string{
+		sweepIn(t, e, []string{
 			"assert", "tags", "--repo", "acme/widget", "--policy", policy, "--trusted-root", root,
 		})
 	})
 
 	t.Run("plans passing", func(t *testing.T) {
-		policy, plan := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
-		sweepWriteFailures(t, []string{
-			"assert", "plans", "--policy", policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0", plan,
+		e := newTestEnv(t)
+		plans := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
+		sweepIn(t, e, []string{
+			"assert", "plans", "--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan,
 		})
 	})
 
 	t.Run("plans drifted", func(t *testing.T) {
-		policy, plan := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-cargo-lab-wasm"}]`)
-		sweepWriteFailures(t, []string{
-			"assert", "plans", "--policy", policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0", plan,
+		e := newTestEnv(t)
+		plans := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-cargo-lab-wasm"}]`)
+		sweepIn(t, e, []string{
+			"assert", "plans", "--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan,
 		})
 	})
 
 	t.Run("plans drifted as json", func(t *testing.T) {
-		policy, plan := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-cargo-lab-wasm"}]`)
-		sweepWriteFailures(t, []string{
-			"assert", "plans", "--json", "--policy", policy,
-			"--classes", "wasm-npm", "--machinery-version", "1.43.0", plan,
+		e := newTestEnv(t)
+		plans := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-cargo-lab-wasm"}]`)
+		sweepIn(t, e, []string{
+			"assert", "plans", "--json", "--policy", plans.policy,
+			"--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan,
 		})
 	})
 
 	t.Run("plans usage refusal", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"assert", "plans"})
+		e := newTestEnv(t)
+		sweepIn(t, e, []string{"assert", "plans"})
 	})
 
 	t.Run("permissions passing", func(t *testing.T) {
-		policy, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
-		sweepWriteFailures(t, []string{
-			"assert", "permissions", "--policy", policy, "--tree", root, "--callers", root,
+		e := newTestEnv(t)
+		checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
+		sweepIn(t, e, []string{
+			"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root, "--callers", checkout.root,
 		})
 	})
 
 	t.Run("permissions short of the ask", func(t *testing.T) {
-		policy, root := permissionsCheckout(t, permissionsCLIShortCaller)
-		sweepWriteFailures(t, []string{
-			"assert", "permissions", "--policy", policy, "--tree", root, "--callers", root,
+		e := newTestEnv(t)
+		checkout := permissionsCheckout(t, permissionsCLIShortCaller)
+		sweepIn(t, e, []string{
+			"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root, "--callers", checkout.root,
 		})
 	})
 
 	t.Run("permissions short of the ask as json", func(t *testing.T) {
-		policy, root := permissionsCheckout(t, permissionsCLIShortCaller)
-		sweepWriteFailures(t, []string{
-			"assert", "permissions", "--json", "--policy", policy, "--tree", root, "--callers", root,
+		e := newTestEnv(t)
+		checkout := permissionsCheckout(t, permissionsCLIShortCaller)
+		sweepIn(t, e, []string{
+			"assert", "permissions", "--json", "--policy", checkout.policy, "--tree", checkout.root, "--callers", checkout.root,
 		})
 	})
 
 	t.Run("permissions usage refusal", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"assert", "permissions"})
+		e := newTestEnv(t)
+		sweepIn(t, e, []string{"assert", "permissions"})
 	})
 
 	t.Run("permissions policy refusal", func(t *testing.T) {
-		sweepWriteFailures(t, []string{
+		e := newTestEnv(t)
+		sweepIn(t, e, []string{
 			"assert", "permissions", "--policy", filepath.Join(t.TempDir(), "ghost.json"),
 		})
 	})
 
 	t.Run("permissions walk torn", func(t *testing.T) {
-		policy, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
-		sweepWriteFailures(t, []string{
-			"assert", "permissions", "--policy", policy, "--tree", root, "--org", "acme",
+		e := newTestEnv(t)
+		checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
+		sweepIn(t, e, []string{
+			"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root, "--org", "acme",
 			"--snapshot", t.TempDir(),
 		})
 	})
 
 	t.Run("permissions engine refusal", func(t *testing.T) {
-		policy, root := permissionsCheckout(t, permissionsCLIGrantingCaller)
-		sweepWriteFailures(t, []string{
-			"assert", "permissions", "--policy", policy, "--tree", emptyTreeCheckout(t), "--callers", root,
+		e := newTestEnv(t)
+		checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
+		sweepIn(t, e, []string{
+			"assert", "permissions", "--policy", checkout.policy, "--tree", emptyTreeCheckout(t), "--callers", checkout.root,
 		})
 	})
 
 	t.Run("an unknown target", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"assert", "conjure"})
+		e := newTestEnv(t)
+		sweepIn(t, e, []string{"assert", "conjure"})
 	})
 
 	t.Run("no target", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"assert"})
+		e := newTestEnv(t)
+		sweepIn(t, e, []string{"assert"})
 	})
 }
 
@@ -329,22 +362,22 @@ func TestAssertStreamGuards(t *testing.T) {
 // two modes' refusals.
 func TestDeriveStreamGuards(t *testing.T) {
 	t.Run("no mode", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"derive"})
+		sweepIn(t, newTestEnv(t), []string{"derive"})
 	})
 
 	t.Run("an unknown mode", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"derive", "conjure"})
+		sweepIn(t, newTestEnv(t), []string{"derive", "conjure"})
 	})
 
 	t.Run("version without a clone", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"derive", "version"})
+		sweepIn(t, newTestEnv(t), []string{"derive", "version"})
 	})
 
 	t.Run("notes without a clone", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"derive", "notes"})
+		sweepIn(t, newTestEnv(t), []string{"derive", "notes"})
 	})
 
 	t.Run("sbom without a binary", func(t *testing.T) {
-		sweepWriteFailures(t, []string{"derive", "sbom"})
+		sweepIn(t, newTestEnv(t), []string{"derive", "sbom"})
 	})
 }

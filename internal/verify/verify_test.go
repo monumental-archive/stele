@@ -2,11 +2,11 @@ package verify_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +14,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -42,7 +43,7 @@ var (
 )
 
 const policyJSON = `{
-  "schema": 9,
+  "schema": 11,
   "issuer": "` + issuer + `",
   "trust": {
     "provenance": {"signerWorkflow": "` + signerWF + `"},
@@ -67,13 +68,13 @@ const policyJSON = `{
   },
   "source": {
     "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
-    "notesRef": "refs/notes/commits",
     "provenancePredicateType": "` + sourceType + `",
     "propertyPrefix": "ORG_SOURCE_",
     "resourceUri": "git+https://github.com/{owner}/{repo}",
     "protectedBranches": [
       {
         "name": "main",
+        "notesRef": "refs/notes/commits",
         "targetLevel": "SLSA_SOURCE_LEVEL_3",
         "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
           {"name": "ORG_SOURCE_GATED", "since": "2020-01-01T00:00:00Z"},
@@ -82,22 +83,19 @@ const policyJSON = `{
       }
     ],
     "healedContinuity": true,
-    "underclaimLevel": "SLSA_SOURCE_LEVEL_2",
-    "legacyLeaves": [
-      {"repository": "acme/widget", "revision": "` + leafRev + `", "reason": "pre-v2 healed fork"}
-    ]
+    "underclaimLevel": "SLSA_SOURCE_LEVEL_2"
   }
 }`
 
 func loadPolicy(t *testing.T) *policy.Policy {
 	t.Helper()
 
-	p, err := policy.Load(strings.NewReader(policyJSON))
+	d, err := policyfile.Load([]byte(policyJSON))
 	if err != nil {
-		t.Fatalf("policy.Load = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
-	return p
+	return d.Verify()
 }
 
 // mustJSON marshals through jsonx — the module's one JSON boundary.
@@ -252,7 +250,7 @@ type fakeStore struct {
 	bundles map[string][]verify.StoredBundle
 }
 
-func (s fakeStore) Bundles(_, sha256Hex string) ([]verify.StoredBundle, error) {
+func (s fakeStore) Bundles(_ context.Context, _, sha256Hex string) ([]verify.StoredBundle, error) {
 	got, ok := s.bundles[sha256Hex]
 	if !ok {
 		return nil, fakeError("no attestations for " + sha256Hex)
@@ -260,6 +258,9 @@ func (s fakeStore) Bundles(_, sha256Hex string) ([]verify.StoredBundle, error) {
 
 	return got, nil
 }
+
+// view is a fresh read-once view of the store, as a run builds one.
+func (s fakeStore) view() *verify.StoreView { return verify.NewStoreView(s) }
 
 func discardLog(string, ...any) {}
 

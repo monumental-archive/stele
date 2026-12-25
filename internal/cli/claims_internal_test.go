@@ -12,24 +12,27 @@ package cli
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/claims"
+	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
 // claimsPolicy is a minimal valid policy carrying a two-property
 // table: one matched against branch rules, one carried by the gate.
 const claimsPolicy = `{
-  "schema": 9,
+  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "source": {
     "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
-    "notesRef": "refs/notes/commits",
     "provenancePredicateType": "https://acme.example/attestations/source-provenance/v1",
     "propertyPrefix": "ACME_SOURCE_",
     "resourceUri": "git+https://github.com/{owner}/{repo}",
@@ -40,7 +43,7 @@ const claimsPolicy = `{
        "file": "mise/config.toml", "tablePath": ["tasks", "lint:dco"]}
     ]},
     "protectedBranches": [
-      {"name": "main", "targetLevel": "SLSA_SOURCE_LEVEL_3",
+      {"name": "main", "notesRef": "refs/notes/commits", "targetLevel": "SLSA_SOURCE_LEVEL_3",
        "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
          {"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}
        ]}]}
@@ -125,8 +128,8 @@ func TestDeriveClaimsUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tc.args, &stdout, &stderr); got != exitUsage {
-				t.Errorf("deriveCmd(%v) = %d, want %d (stderr: %s)", tc.args, got, exitUsage, stderr.String())
+			if got := runDeriveIn(t, newTestEnv(t), tc.args, &stdout, &stderr); got != exitUsage {
+				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, exitUsage, stderr.String())
 			}
 		})
 	}
@@ -163,8 +166,8 @@ func TestDeriveClaimsNeedsTheReviewedTree(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tc.args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runDeriveIn(t, newTestEnv(t), tc.args, &stdout, &stderr); got != exitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -193,8 +196,8 @@ func TestDeriveClaimsUndeclaredTable(t *testing.T) {
 	args := []string{
 		"claims", "--policy", bare, "--repo", "acme/widget", "--branch", "main", "--snapshot", f.snapshot,
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+	if got := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "declares no source.claims table") {
@@ -209,8 +212,8 @@ func TestDeriveClaimsEndToEnd(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(f.args(), &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, newTestEnv(t), f.args(), &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	payload, err := jsonx.DecodeBytes[claims.Payload](stdout.Bytes())
@@ -236,11 +239,11 @@ func TestDeriveClaimsWritesOut(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(f.args("--out", out), &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, newTestEnv(t), f.args("--out", out), &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
-	body, err := os.ReadFile(out) //nolint:gosec // the path is this test's own temp dir
+	body, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,8 +261,8 @@ func TestDeriveClaimsBlindReadRefuses(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(f.args(), &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d", got, exitRefused)
+	if got := runDeriveIn(t, newTestEnv(t), f.args(), &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d", got, exitRefused)
 	}
 
 	if !strings.Contains(stderr.String(), "blind read") {
@@ -268,6 +271,43 @@ func TestDeriveClaimsBlindReadRefuses(t *testing.T) {
 
 	if stdout.Len() != 0 {
 		t.Fatalf("a refused derivation still wrote a payload: %q", stdout.String())
+	}
+}
+
+// With no snapshot named, the rules are the live forge's, through a
+// capture or not: a forge that will not answer refuses the run.
+func TestDeriveClaimsReadsTheLiveForge(t *testing.T) {
+	f := newClaimsFixture(t)
+	asked := 0
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(srv.Close)
+
+	e := newTestEnv(t)
+	e.newClient = func() *gh.Client { return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client()} }
+
+	args := []string{
+		"claims", "--policy", f.policy, "--repo", "acme/widget", "--branch", "main",
+		"--canon-root", f.canon, "--canon-digest", "canonref",
+	}
+
+	for name, extra := range map[string][]string{
+		"live": nil, "captured": {"--capture", t.TempDir()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asked = 0
+
+			var stdout, stderr bytes.Buffer
+
+			code := runDeriveIn(t, e, append(slices.Clone(args), extra...), &stdout, &stderr)
+			if code != exitRefused || asked == 0 || !strings.Contains(stderr.String(), "403") {
+				t.Fatalf("derive = %d after %d request(s), stderr %q", code, asked, stderr.String())
+			}
+		})
 	}
 }
 
@@ -280,14 +320,27 @@ func TestTreeDirConfinesReads(t *testing.T) {
 	write(t, filepath.Join(root, "inside.toml"), "[tasks]\n")
 	write(t, filepath.Join(filepath.Dir(root), "outside.toml"), "[tasks]\n")
 
-	tree := treeDir{root: root, ref: "r"}
+	opened, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if cerr := opened.Close(); cerr != nil {
+			t.Error(cerr)
+		}
+	})
+
+	tree := treeDir{root: opened, ref: "r"}
 
 	if _, ok, err := tree.File("inside.toml"); err != nil || !ok {
 		t.Fatalf("File(inside) = %v, %v", ok, err)
 	}
 
-	if _, _, err := tree.File("../outside.toml"); err == nil {
-		t.Fatal("File(../outside.toml) = nil error, want a refusal")
+	const want = "claims: reading ../outside.toml from the reviewed tree (--canon-root): " +
+		"openat ../outside.toml: path escapes from parent"
+	if _, _, err := tree.File("../outside.toml"); err == nil || err.Error() != want {
+		t.Fatalf("File(../outside.toml) = %v, want %q", err, want)
 	}
 
 	if _, ok, err := tree.File("absent.toml"); err != nil || ok {

@@ -10,6 +10,7 @@
 package vexsubjects
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -33,10 +34,10 @@ type Store interface {
 	// Attestations returns the bundles stored for one digest; an
 	// empty answer is the store's 404, and an error is a read that
 	// failed.
-	Attestations(owner, repo, sha256Hex string) ([]jsonx.Raw, error)
+	Attestations(ctx context.Context, owner, repo, sha256Hex string) ([]jsonx.Raw, error)
 	// DefaultBranch reads the store's repository; found=false is the
 	// forge's 404 for the repository itself.
-	DefaultBranch(owner, repo string) (string, bool, error)
+	DefaultBranch(ctx context.Context, owner, repo string) (string, bool, error)
 }
 
 // DecisionFile is one decision document as the caller read it.
@@ -118,9 +119,9 @@ var ErrStoreUnreadable = errors.New("vexsubjects: the attestation store's reposi
 // digest that carries nothing with the same 404, so "404 means nothing
 // stored" holds only once the repository is known readable. A control
 // read that fails refuses the whole plan.
-func (pl *Planner) Plan(files []DecisionFile) (*Plan, error) {
+func (pl *Planner) Plan(ctx context.Context, files []DecisionFile) (*Plan, error) {
 	if pl.UnsignedOnly {
-		if err := pl.controlRead(); err != nil {
+		if err := pl.controlRead(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -128,19 +129,19 @@ func (pl *Planner) Plan(files []DecisionFile) (*Plan, error) {
 	plan := &Plan{Cells: []Cell{}, Held: []string{}, Refused: []Refusal{}}
 
 	for _, f := range files {
-		pl.one(plan, f)
+		pl.one(ctx, plan, f)
 	}
 
 	return plan, nil
 }
 
 // controlRead proves the store's repository is readable.
-func (pl *Planner) controlRead() error {
+func (pl *Planner) controlRead(ctx context.Context) error {
 	if pl.Store == nil || pl.StoreOwner == "" || pl.StoreRepo == "" {
 		return errors.New("vexsubjects: omitting held decisions needs the store to ask: none was named")
 	}
 
-	_, found, err := pl.Store.DefaultBranch(pl.StoreOwner, pl.StoreRepo)
+	_, found, err := pl.Store.DefaultBranch(ctx, pl.StoreOwner, pl.StoreRepo)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrStoreUnreadable, err)
 	}
@@ -153,7 +154,7 @@ func (pl *Planner) controlRead() error {
 }
 
 // one places a single decision in the plan.
-func (pl *Planner) one(plan *Plan, f DecisionFile) {
+func (pl *Planner) one(ctx context.Context, plan *Plan, f DecisionFile) {
 	refuse := func(reason string, cannotJudge bool) {
 		plan.Refused = append(plan.Refused, Refusal{Decision: f.Path, Reason: reason, CannotJudge: cannotJudge})
 		pl.logf("derive: vex-subjects: %s: refused: %s", f.Path, reason)
@@ -165,7 +166,7 @@ func (pl *Planner) one(plan *Plan, f DecisionFile) {
 		return
 	}
 
-	want, predicate, ok := openVEX(f.Raw)
+	decision, ok := openVEX(f.Raw)
 	if !ok {
 		refuse(f.Path+" is not an OpenVEX document", false)
 
@@ -196,7 +197,7 @@ func (pl *Planner) one(plan *Plan, f DecisionFile) {
 	}
 
 	if pl.UnsignedOnly {
-		held, herr := pl.held(doc, want)
+		held, herr := pl.held(ctx, doc, decision.value)
 		if herr != nil {
 			refuse(f.Path+": the attestation store could not be read — refusing to read that as unsigned: "+
 				herr.Error(), true)
@@ -216,7 +217,7 @@ func (pl *Planner) one(plan *Plan, f DecisionFile) {
 		Decision:  f.Path,
 		Slug:      slug(f.Path),
 		Subjects:  manifest(doc.Subjects),
-		Predicate: string(predicate),
+		Predicate: string(decision.compact),
 		Releases:  doc.Releases,
 	})
 
@@ -229,28 +230,32 @@ func (pl *Planner) one(plan *Plan, f DecisionFile) {
 	pl.logf("derive: vex-subjects: signing %s over %d subject(s)", f.Path, len(doc.Subjects))
 }
 
-// openVEX reports whether a document is OpenVEX — an object carrying
-// both an @context and statements — and returns it as a value for the
-// store comparison and compacted for the signer.
-//
-//nolint:gocritic // unnamedResult: the value, its compact bytes, and whether it is OpenVEX at all
-func openVEX(raw []byte) (any, []byte, bool) {
+// vexDocument is one OpenVEX document in the two forms a plan reads:
+// decoded for the store comparison, and compacted for the signer.
+type vexDocument struct {
+	value   any
+	compact []byte
+}
+
+// openVEX reads raw as an OpenVEX document. ok=false means it is not
+// one: OpenVEX is an object carrying both an @context and statements.
+func openVEX(raw []byte) (vexDocument, bool) {
 	v, err := jsonx.Value(raw)
 	if err != nil {
-		return nil, nil, false
+		return vexDocument{}, false
 	}
 
 	obj, isObj := v.(map[string]any)
 	if !isObj || !truthy(obj["@context"]) || !truthy(obj["statements"]) {
-		return nil, nil, false
+		return vexDocument{}, false
 	}
 
 	compact, err := jsonx.Compact(raw)
 	if err != nil {
-		return nil, nil, false
+		return vexDocument{}, false
 	}
 
-	return v, compact, true
+	return vexDocument{value: v, compact: compact}, true
 }
 
 // truthy is the document check's notion of present: anything but
@@ -279,14 +284,14 @@ func truthy(v any) bool {
 // It can be wrong in one direction only. A miss signs again, which
 // costs a run; a hit is a positive match on bytes the store returned;
 // a read that fails is an error, never either.
-func (pl *Planner) held(doc *Document, want any) (bool, error) {
+func (pl *Planner) held(ctx context.Context, doc *Document, want any) (bool, error) {
 	probes := []string{doc.Subjects[0].SHA256}
 	if last := doc.Subjects[len(doc.Subjects)-1].SHA256; last != probes[0] {
 		probes = append(probes, last)
 	}
 
 	for _, digest := range probes {
-		bundles, err := pl.Store.Attestations(pl.StoreOwner, pl.StoreRepo, digest)
+		bundles, err := pl.Store.Attestations(ctx, pl.StoreOwner, pl.StoreRepo, digest)
 		if err != nil {
 			return false, err
 		}

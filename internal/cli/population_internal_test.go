@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -27,7 +28,7 @@ type popForge struct {
 	listErr error
 }
 
-func (f *popForge) ListRepos(string) ([]gh.Repo, error) { return f.repos, f.listErr }
+func (f *popForge) ListRepos(context.Context, string) ([]gh.Repo, error) { return f.repos, f.listErr }
 
 // popOrg is three live repositories, an archive and a fork.
 func popOrg() *popForge {
@@ -48,17 +49,17 @@ const popRoster = `"population": {"repositories": [
     {"repo": "signer", "tracks": ["source"], "reason": "the signing workflow repository"}
   ]},`
 
-// popPolicy writes an assert policy carrying the given population
+// popPolicy writes a policy carrying the given population
 // section ("" for none).
 func popPolicy(t *testing.T, section string) string {
 	t.Helper()
 
-	doc := `{"schema": 9, ` + section + `
+	doc := `{` + minimalMembers + `, ` + section + `
   "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
     "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
     "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}}`
 
-	path := filepath.Join(t.TempDir(), "assert-policy.json")
+	path := filepath.Join(t.TempDir(), "policy.json")
 	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -66,13 +67,14 @@ func popPolicy(t *testing.T, section string) string {
 	return path
 }
 
-func swapPopForge(t *testing.T, f gh.Forge) {
+// popEnv is an environment whose forge is f.
+func popEnv(t *testing.T, f gh.Forge) *env {
 	t.Helper()
 
-	orig := newForge
-	newForge = func() gh.Forge { return f }
+	e := newTestEnv(t)
+	e.newForge = func() gh.Forge { return f }
 
-	t.Cleanup(func() { newForge = orig })
+	return e
 }
 
 type popRun struct {
@@ -80,10 +82,12 @@ type popRun struct {
 	stdout, stderr string
 }
 
-func derivePop(args ...string) popRun {
+func derivePop(t *testing.T, e *env, args ...string) popRun {
+	t.Helper()
+
 	var stdout, stderr bytes.Buffer
 
-	code := deriveCmd(append([]string{"population"}, args...), &stdout, &stderr)
+	code := runDeriveIn(t, e, append([]string{"population"}, args...), &stdout, &stderr)
 
 	return popRun{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
@@ -102,9 +106,9 @@ func decodePop(t *testing.T, s string) population.Document {
 // TestDerivePopulationPrintsTheSet: the organisation's population, one
 // member per declared repository with its resolved tracks.
 func TestDerivePopulationPrintsTheSet(t *testing.T) {
-	swapPopForge(t, popOrg())
+	e := popEnv(t, popOrg())
 
-	run := derivePop("--policy", popPolicy(t, popRoster), "--org", "acme")
+	run := derivePop(t, e, "--policy", popPolicy(t, popRoster), "--org", "acme")
 	if run.code != exitOK {
 		t.Fatalf("code = %d, stderr %q", run.code, run.stderr)
 	}
@@ -126,16 +130,16 @@ func TestDerivePopulationPrintsTheSet(t *testing.T) {
 // through — returns for the same forge and policy.
 func TestDerivePopulationIsTheAssertPopulation(t *testing.T) {
 	f := popOrg()
-	swapPopForge(t, f)
+	e := popEnv(t, f)
 
 	policyPath := popPolicy(t, popRoster)
 
-	pol, err := loadAssertPolicy(policyPath)
+	pol, err := (&policyFlag{path: policyPath}).load()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	set, err := resolvePopulation(population.Scope{Org: "acme"}, f, pol.Population)
+	set, err := resolvePopulation(t.Context(), population.Scope{Org: "acme"}, f, pol.Population)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +149,7 @@ func TestDerivePopulationIsTheAssertPopulation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	run := derivePop("--policy", policyPath, "--org", "acme")
+	run := derivePop(t, e, "--policy", policyPath, "--org", "acme")
 	if strings.TrimSpace(run.stdout) != string(want) {
 		t.Fatalf("printed %s\nassert's %s", run.stdout, want)
 	}
@@ -185,9 +189,9 @@ func TestDerivePopulationExitCodes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			swapPopForge(t, tt.forge)
+			e := popEnv(t, tt.forge)
 
-			run := derivePop("--policy", popPolicy(t, tt.section), "--org", "acme")
+			run := derivePop(t, e, "--policy", popPolicy(t, tt.section), "--org", "acme")
 			if run.code != tt.code || !strings.Contains(run.stderr, tt.want) {
 				t.Fatalf("code = %d, stderr %q — want %d and %q", run.code, run.stderr, tt.code, tt.want)
 			}
@@ -198,9 +202,9 @@ func TestDerivePopulationExitCodes(t *testing.T) {
 // TestDerivePopulationPrintsTheDisagreement: a refused reconciliation
 // still prints both directions, and no members.
 func TestDerivePopulationPrintsTheDisagreement(t *testing.T) {
-	swapPopForge(t, &popForge{repos: []gh.Repo{{Name: "canon"}, {Name: "lab"}, {Name: "new"}}})
+	e := popEnv(t, &popForge{repos: []gh.Repo{{Name: "canon"}, {Name: "lab"}, {Name: "new"}}})
 
-	run := derivePop("--policy", popPolicy(t, popRoster), "--org", "acme")
+	run := derivePop(t, e, "--policy", popPolicy(t, popRoster), "--org", "acme")
 	if run.code != exitRefused {
 		t.Fatalf("code = %d, stderr %q", run.code, run.stderr)
 	}
@@ -215,7 +219,7 @@ func TestDerivePopulationPrintsTheDisagreement(t *testing.T) {
 // TestDerivePopulationOneRepository: the --repo question's pass and its
 // refusals by name.
 func TestDerivePopulationOneRepository(t *testing.T) {
-	swapPopForge(t, popOrg())
+	e := popEnv(t, popOrg())
 
 	declared := popPolicy(t, popRoster)
 	undeclared := popPolicy(t, "")
@@ -254,7 +258,7 @@ func TestDerivePopulationOneRepository(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			run := derivePop("--policy", tt.policy, "--repo", tt.repo, "--tracks", tt.tracks)
+			run := derivePop(t, e, "--policy", tt.policy, "--repo", tt.repo, "--tracks", tt.tracks)
 			if run.code != tt.code || !strings.Contains(run.stderr, tt.want) {
 				t.Fatalf("code = %d, stderr %q — want %d and %q", run.code, run.stderr, tt.code, tt.want)
 			}
@@ -271,7 +275,7 @@ func TestDerivePopulationOneRepository(t *testing.T) {
 
 // TestDerivePopulationUsage: the flag surface's refusals.
 func TestDerivePopulationUsage(t *testing.T) {
-	swapPopForge(t, popOrg())
+	e := popEnv(t, popOrg())
 
 	policy := popPolicy(t, popRoster)
 
@@ -295,7 +299,7 @@ func TestDerivePopulationUsage(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			run := derivePop(tt.args...)
+			run := derivePop(t, e, tt.args...)
 			if run.code != exitUsage || !strings.Contains(run.stderr, tt.want) {
 				t.Fatalf("code = %d, stderr %q — want %q", run.code, run.stderr, tt.want)
 			}
@@ -306,23 +310,23 @@ func TestDerivePopulationUsage(t *testing.T) {
 // TestDerivePopulationWritesWhereAsked: --out writes the document; a
 // path that cannot be written is the stream failure's code.
 func TestDerivePopulationWritesWhereAsked(t *testing.T) {
-	swapPopForge(t, popOrg())
+	e := popEnv(t, popOrg())
 
 	policy := popPolicy(t, popRoster)
 	out := filepath.Join(t.TempDir(), "population.json")
 
-	if run := derivePop("--policy", policy, "--org", "acme", "--out", out); run.code != exitOK || run.stdout != "" {
+	if run := derivePop(t, e, "--policy", policy, "--org", "acme", "--out", out); run.code != exitOK || run.stdout != "" {
 		t.Fatalf("run = %+v", run)
 	}
 
-	b, err := os.ReadFile(out) //nolint:gosec // a path this test named
+	b, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	decodePop(t, string(b))
 
-	run := derivePop("--policy", policy, "--org", "acme", "--out", filepath.Join(t.TempDir(), "no", "such", "x"))
+	run := derivePop(t, e, "--policy", policy, "--org", "acme", "--out", filepath.Join(t.TempDir(), "no", "such", "x"))
 	if run.code != exitIO {
 		t.Fatalf("code = %d, want %d", run.code, exitIO)
 	}
@@ -330,10 +334,9 @@ func TestDerivePopulationWritesWhereAsked(t *testing.T) {
 
 // popTagsSection declares the tag obligation: release tags are the
 // ones tags.tagPattern selects.
-const popTagsSection = `"issuer": "https://token.example.com",
-  "tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
+const popTagsSection = `"tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
     "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
-    "notesRef": "refs/notes/commits", "epochs": {"canon": "v0.1.0"}},`
+    "epochs": {"canon": "v0.1.0"}},`
 
 // popTagWorld serves the three members as real repositories: canon
 // tagged v1.0.0, lab tagged only "nightly" (no release tag), signer
@@ -362,10 +365,10 @@ func popVisibleOrg() *popForge {
 // member's visibility is the listing's word, and releaseTags says
 // whether it carries a tag tags.tagPattern selects.
 func TestDerivePopulationReleaseTagsAndVisibility(t *testing.T) {
-	swapPopForge(t, popVisibleOrg())
-	swapGitRemotes(t, popTagWorld(t))
+	e := popEnv(t, popVisibleOrg())
+	e.newGitSession = gitRemotes(t, popTagWorld(t))
 
-	run := derivePop("--policy", popPolicy(t, popTagsSection+popRoster), "--org", "acme")
+	run := derivePop(t, e, "--policy", popPolicy(t, popTagsSection+popRoster), "--org", "acme")
 	if run.code != exitOK {
 		t.Fatalf("code = %d, stderr %q", run.code, run.stderr)
 	}
@@ -389,10 +392,10 @@ func TestDerivePopulationReleaseTagsAndVisibility(t *testing.T) {
 // TestDerivePopulationNoTagsSectionAsksNoTags: with no tags section the
 // field is absent — never false — and no repository is fetched.
 func TestDerivePopulationNoTagsSectionAsksNoTags(t *testing.T) {
-	swapPopForge(t, popVisibleOrg())
-	swapGitRemotes(t, nil) // every fetch would fail
+	e := popEnv(t, popVisibleOrg())
+	e.newGitSession = gitRemotes(t, nil) // every fetch would fail
 
-	run := derivePop("--policy", popPolicy(t, popRoster), "--org", "acme")
+	run := derivePop(t, e, "--policy", popPolicy(t, popRoster), "--org", "acme")
 	if run.code != exitOK {
 		t.Fatalf("code = %d, stderr %q", run.code, run.stderr)
 	}
@@ -408,13 +411,13 @@ func TestDerivePopulationNoTagsSectionAsksNoTags(t *testing.T) {
 // read makes the run exit 4 with the member named — whether it has
 // released is unknown, not no.
 func TestDerivePopulationUnreadableTags(t *testing.T) {
-	swapPopForge(t, popVisibleOrg())
+	e := popEnv(t, popVisibleOrg())
 
 	world := popTagWorld(t)
 	delete(world, "acme/lab")
-	swapGitRemotes(t, world)
+	e.newGitSession = gitRemotes(t, world)
 
-	run := derivePop("--policy", popPolicy(t, popTagsSection+popRoster), "--org", "acme")
+	run := derivePop(t, e, "--policy", popPolicy(t, popTagsSection+popRoster), "--org", "acme")
 	if run.code != exitBlind ||
 		!strings.Contains(run.stderr, "the tags of acme/lab could not be read — whether it has released is unknown, not no") {
 		t.Fatalf("code = %d, stderr %q", run.code, run.stderr)
@@ -428,16 +431,13 @@ func TestDerivePopulationUnreadableTags(t *testing.T) {
 // TestDerivePopulationUnusableGit: a machine whose git cannot fetch is
 // CANNOT_JUDGE for the release-tag answer.
 func TestDerivePopulationUnusableGit(t *testing.T) {
-	swapPopForge(t, popVisibleOrg())
+	e := popEnv(t, popVisibleOrg())
 
-	orig := newGitSession
-	newGitSession = func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
+	e.newGitSession = func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
 		return &gitfetch.Session{Fetcher: &gitfetch.Fetcher{Git: "/nonexistent/git"}, Want: want, Log: log}
 	}
 
-	t.Cleanup(func() { newGitSession = orig })
-
-	run := derivePop("--policy", popPolicy(t, popTagsSection+popRoster), "--org", "acme")
+	run := derivePop(t, e, "--policy", popPolicy(t, popTagsSection+popRoster), "--org", "acme")
 	if run.code != exitBlind || !strings.Contains(run.stderr, "release tags cannot be read") {
 		t.Fatalf("code = %d, stderr %q", run.code, run.stderr)
 	}
@@ -446,10 +446,12 @@ func TestDerivePopulationUnusableGit(t *testing.T) {
 // TestDerivePopulationOneRepositoryFetchesNothing: the --repo question
 // is answered without reading any tag.
 func TestDerivePopulationOneRepositoryFetchesNothing(t *testing.T) {
-	swapPopForge(t, popVisibleOrg())
-	swapGitRemotes(t, nil)
+	e := popEnv(t, popVisibleOrg())
+	e.newGitSession = gitRemotes(t, nil)
 
-	run := derivePop("--policy", popPolicy(t, popTagsSection+popRoster), "--repo", "acme/signer", "--tracks", "source")
+	policy := popPolicy(t, popTagsSection+popRoster)
+
+	run := derivePop(t, e, "--policy", policy, "--repo", "acme/signer", "--tracks", "source")
 	if run.code != exitOK {
 		t.Fatalf("code = %d, stderr %q", run.code, run.stderr)
 	}
@@ -457,4 +459,33 @@ func TestDerivePopulationOneRepositoryFetchesNothing(t *testing.T) {
 	if m := decodePop(t, run.stdout).Members[0]; m.ReleaseTags != nil || m.Visibility != "" {
 		t.Fatalf("member = %+v — the single-repository answer reads no listing and no tag", m)
 	}
+}
+
+// TestDerivePopulationTagPatternThatDoesNotCompile: the loader refuses
+// such a policy first, so the guard is met directly.
+func TestDerivePopulationTagPatternThatDoesNotCompile(t *testing.T) {
+	err := markReleaseTags(t.Context(), popEnv(t, popVisibleOrg()), &population.Document{}, "(")
+
+	var usage usageError
+	if !errors.As(err, &usage) || !strings.HasPrefix(err.Error(), "derive population: tags.tagPattern: ") {
+		t.Fatalf("markReleaseTags = %v, want a usage error naming the pattern", err)
+	}
+}
+
+// TestDerivePopulationStreamGuards sweeps the writes of the two runs
+// that say something on stderr: a refusal after the document, and a
+// member whose tags cannot be read.
+func TestDerivePopulationStreamGuards(t *testing.T) {
+	t.Run("a disagreement", func(t *testing.T) {
+		e := popEnv(t, &popForge{repos: []gh.Repo{{Name: "canon"}}})
+		sweepIn(t, e, []string{"derive", "population", "--policy", popPolicy(t, popRoster), "--org", "acme"})
+	})
+
+	t.Run("unreadable tags", func(t *testing.T) {
+		e := popEnv(t, popVisibleOrg())
+		e.newGitSession = gitRemotes(t, nil)
+		sweepIn(t, e, []string{
+			"derive", "population", "--policy", popPolicy(t, popTagsSection+popRoster), "--org", "acme",
+		})
+	})
 }

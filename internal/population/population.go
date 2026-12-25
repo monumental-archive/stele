@@ -12,8 +12,8 @@
 // a repository owes no EVIDENCE: on the tracks it names, it produces
 // no member, no finding, no count and no cell — silence, because
 // there is nothing to say. An exception (declared elsewhere, in the
-// assert policy and the debt file) says a repository owes something
-// it has not got: dated, removal-conditioned, and loud until
+// policy's chains section and the debt file) says a repository owes
+// something it has not got: dated, removal-conditioned, and loud until
 // resolved. The schema here cannot express the second, which is what
 // keeps "outside the scope" from decaying into "behind on the work".
 //
@@ -67,6 +67,7 @@
 package population
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -565,7 +566,7 @@ func defaultIn(r gh.Repo) bool { return !r.Archived && !r.Fork }
 //
 // This is the only enumeration in the tool. Everything downstream
 // receives the Set.
-func (s Scope) Resolve(lister gh.RepoLister, d *Declaration) (*Set, error) {
+func (s Scope) Resolve(ctx context.Context, lister gh.RepoLister, d *Declaration) (*Set, error) {
 	// Validated HERE as well as at policy load, so this package is
 	// total over its own inputs: every read below dereferences a
 	// declaration's pointer fields, and a package that panics on a
@@ -590,7 +591,7 @@ func (s Scope) Resolve(lister gh.RepoLister, d *Declaration) (*Set, error) {
 		return nil, fmt.Errorf("population: this forge cannot list %s", s.Org)
 	}
 
-	listed, err := lister.ListRepos(s.Org)
+	listed, err := lister.ListRepos(ctx, s.Org)
 	if err != nil {
 		return nil, fmt.Errorf("population: listing %s: %w", s.Org, err)
 	}

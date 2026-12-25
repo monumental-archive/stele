@@ -1,8 +1,8 @@
-// What the swappable seams are when nobody has swapped them.
+// What a command is handed when no test has scripted it.
 //
 // Every verb here reaches the network, the toolchain or the working
-// tree through a package-level variable that tests replace. That makes
-// the tests hermetic and leaves exactly one thing unasserted: the
+// tree through a constructor that tests replace: a field of env. That
+// makes the tests hermetic and leaves exactly one thing unasserted: the
 // PRODUCTION value. A stub left behind as a default would not fail a
 // single test in this package — every one of them installs its own —
 // and would ship a binary that derives empty inventories, reads no
@@ -19,22 +19,25 @@
 package cli
 
 import (
+	"io"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/pkgtime"
 )
 
-// TestSeamsDefaultToProduction: each seam, unswapped, is the real
+// TestNewEnvIsProduction: each constructor, unreplaced, is the real
 // thing rather than nil or a stand-in.
-func TestSeamsDefaultToProduction(t *testing.T) {
-	if _, ok := newVEXScanner().(osv.Runner); !ok {
-		t.Errorf("newVEXScanner = %T, want the osv-scanner binary", newVEXScanner())
+func TestNewEnvIsProduction(t *testing.T) {
+	e := newEnv(io.Discard, io.Discard)
+
+	if _, ok := e.newScanner().(osv.Runner); !ok {
+		t.Errorf("newScanner = %T, want the osv-scanner binary", e.newScanner())
 	}
 
-	resolver, ok := newPkgTime().(*pkgtime.Client)
+	resolver, ok := e.newPkgTime().(*pkgtime.Client)
 	if !ok {
-		t.Fatalf("newPkgTime = %T, want the registry client", newPkgTime())
+		t.Fatal("newPkgTime is not the registry client")
 	}
 
 	// The registry the package doc rests its trust argument on: the
@@ -44,7 +47,7 @@ func TestSeamsDefaultToProduction(t *testing.T) {
 		t.Errorf("newPkgTime resolves against %q", resolver.GoProxy)
 	}
 
-	if newForge() == nil {
+	if e.newForge() == nil {
 		t.Error("newForge produced no forge client")
 	}
 }
@@ -69,12 +72,14 @@ func TestForgeClientsReadEitherTokenSpelling(t *testing.T) {
 			t.Setenv("GITHUB_TOKEN", tt.github)
 			t.Setenv("GH_TOKEN", tt.gh)
 
-			if got := newRulesClient(); got == nil {
-				t.Fatal("newRulesClient produced no client")
+			e := newEnv(io.Discard, io.Discard)
+
+			if got := e.newClient().Token; got != tt.plain {
+				t.Errorf("newClient's token = %q, want %q", got, tt.plain)
 			}
 
-			if got := newMetaClient("https://github.example"); got == nil {
-				t.Fatal("newMetaClient produced no client")
+			if got := e.newMetaClient("https://github.example").Token; got != tt.plain {
+				t.Errorf("newMetaClient's token = %q, want %q", got, tt.plain)
 			}
 		})
 	}
@@ -87,7 +92,7 @@ func TestForgeClientsReadEitherTokenSpelling(t *testing.T) {
 func TestOpenFactsGitReadsARealCheckout(t *testing.T) {
 	t.Parallel()
 
-	if _, err := openFactsGit(t.TempDir()); err == nil {
+	if _, err := newEnv(io.Discard, io.Discard).openFactsGit(t.Context(), t.TempDir()); err == nil {
 		t.Error("openFactsGit accepted a directory git does not recognise")
 	}
 }

@@ -19,7 +19,9 @@ import (
 )
 
 const permissionsPolicyJSON = `{
-  "schema": 9,
+  "schema": 11,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -36,7 +38,9 @@ const permissionsPolicyJSON = `{
 // localOnlyPolicyJSON declares no reusable tree: the adopter whose
 // reusable workflows all live beside their callers.
 const localOnlyPolicyJSON = `{
-  "schema": 9,
+  "schema": 11,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -66,7 +70,7 @@ jobs:
 func loadPermissionsPolicy(t *testing.T, doc string) *assert.Policy {
 	t.Helper()
 
-	p, err := assert.LoadPolicy(strings.NewReader(doc))
+	p, err := loadPolicy(doc)
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}
@@ -477,13 +481,13 @@ func TestPermissionsPolicyRefusals(t *testing.T) {
     "callerDirs": [".github/workflows", "workflow-templates"]
   }`, `"permissions": `+tt.section, 1)
 
-			_, err := assert.LoadPolicy(strings.NewReader(doc))
+			_, err := loadPolicy(doc)
 			if err == nil {
-				t.Fatal("LoadPolicy accepted a malformed permissions section")
+				t.Fatal("Load accepted a malformed permissions section")
 			}
 
 			if !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("LoadPolicy = %v, want it to name %q", err, tt.want)
+				t.Fatalf("Load = %v, want it to name %q", err, tt.want)
 			}
 		})
 	}

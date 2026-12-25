@@ -13,6 +13,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,62 +27,59 @@ const deriveSignerDigest = "signer-digest"
 
 // signerDigestArgs is everything the mode reads.
 type signerDigestArgs struct {
-	policyPath string
-	workflows  string
-	workflow   string
-	repo       string
+	policy    policyFlag
+	workflows string
+	workflow  string
+	repo      string
 }
 
 // parseSignerDigestArgs reads the flag surface. Exactly one of --workflows
 // and --workflow names the tree: a directory is a repository's whole
 // workflow set, a file is the one workflow a caller is running.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseSignerDigestArgs(args []string, stderr io.Writer) (*signerDigestArgs, int) {
+func parseSignerDigestArgs(e *env, args []string) (*signerDigestArgs, error) {
 	sa := &signerDigestArgs{}
 
-	fs := flag.NewFlagSet("stele derive "+deriveSignerDigest, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.StringVar(&sa.policyPath, "policy", "",
-		"the verify policy; its trust.provenance.signerWorkflow names the workflow whose pin is derived (required)")
-	fs.StringVar(&sa.workflows, "workflows", "",
+	flags := flag.NewFlagSet("stele derive "+deriveSignerDigest, flag.ContinueOnError)
+	sa.policy.register(flags,
+		"; its trust.provenance.signerWorkflow names the workflow whose pin is derived (required)")
+	flags.StringVar(&sa.workflows, "workflows", "",
 		"a workflows directory: every .yml and .yaml file in it is read (one of --workflows, --workflow)")
-	fs.StringVar(&sa.workflow, "workflow", "",
+	flags.StringVar(&sa.workflow, "workflow", "",
 		"one workflow file — the calling workflow's own text (one of --workflows, --workflow)")
-	fs.StringVar(&sa.repo, "repo", "",
+	flags.StringVar(&sa.repo, "repo", "",
 		"owner/repo the policy's {owner} and {repo} expand to; required when the signer workflow is templated")
 
-	if err := fs.Parse(args); err != nil {
-		return nil, exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return nil, err
 	}
 
-	var refusal error
+	if err := sa.check(); err != nil {
+		return nil, usageOf(flags.Name(), err)
+	}
 
+	return sa, nil
+}
+
+// check refuses a run that does not state its inputs, or states two
+// that contradict each other.
+func (sa *signerDigestArgs) check() error {
 	switch {
-	case sa.policyPath == "":
-		refusal = errors.New("--policy is required")
+	case sa.policy.path == "":
+		return errors.New("--policy is required")
 	case sa.workflows != "" && sa.workflow != "":
-		refusal = errors.New("--workflows and --workflow are exclusive — one names the tree")
+		return errors.New("--workflows and --workflow are exclusive — one names the tree")
 	case sa.workflows == "" && sa.workflow == "":
-		refusal = errors.New("one of --workflows or --workflow is required")
+		return errors.New("one of --workflows or --workflow is required")
 	}
 
-	if refusal != nil {
-		if _, err := fmt.Fprintf(stderr, "stele derive %s: %v\n", deriveSignerDigest, refusal); err != nil {
-			return nil, exitIO
-		}
-
-		return nil, exitUsage
-	}
-
-	return sa, exitOK
+	return nil
 }
 
 // runDeriveSignerDigest derives the pin and prints it alone, so a
 // caller reads the value with nothing to strip; what it was derived
 // from goes to the log.
 func runDeriveSignerDigest(sa *signerDigestArgs, doc io.Writer, out *latch) error {
-	target, err := signerWorkflow(sa.policyPath, sa.repo)
+	target, err := signerWorkflow(&sa.policy, sa.repo)
 	if err != nil {
 		return err
 	}
@@ -107,19 +105,13 @@ func runDeriveSignerDigest(sa *signerDigestArgs, doc io.Writer, out *latch) erro
 
 // signerWorkflow reads the policy's signer workflow, expanded for the
 // repository when the policy states it as a role.
-func signerWorkflow(path, repo string) (string, error) {
-	f, err := os.Open(path) //nolint:gosec // G304: the path is the --policy flag; reading it is the feature
-	if err != nil {
-		return "", fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
-	}
-	defer f.Close() //nolint:errcheck // read-only close
-
-	p, err := policy.Load(f)
+func signerWorkflow(policyAt *policyFlag, repo string) (string, error) {
+	doc, err := policyAt.load()
 	if err != nil {
 		return "", fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
 	}
 
-	target, err := expandSigner(p, repo)
+	target, err := expandSigner(doc.Verify(), repo)
 	if err != nil {
 		return "", fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
 	}
@@ -128,20 +120,18 @@ func signerWorkflow(path, repo string) (string, error) {
 }
 
 // expandSigner is the policy's signer workflow for one repository: a
-// role ({owner}/{repo}/...) names that repository's own workflow. One
-// expansion, shared by every leg that derives the signer's pin.
+// role ({owner}/{repo}/...) names that repository's own workflow, so it
+// needs one named; a literal needs none.
 func expandSigner(p *policy.Policy, repo string) (string, error) {
-	target := *p.Trust.Provenance.SignerWorkflow
-	if !strings.Contains(target, "{") {
-		return target, nil
-	}
+	signer := p.Trust.Provenance.SignerWorkflow
 
 	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
-		return "", fmt.Errorf("the policy's signer workflow %q is a role, so --repo owner/repo must say whose", target)
+	if signer.Templated() && (!ok || owner == "" || name == "" || strings.Contains(name, "/")) {
+		return "", fmt.Errorf("the policy's signer workflow %s is a role, so --repo owner/repo must say whose",
+			signer.Quote())
 	}
 
-	return strings.NewReplacer("{owner}", owner, "{repo}", name).Replace(target), nil
+	return signer.For(owner, name), nil
 }
 
 // tree reads the named workflows and says what they are, for the
@@ -150,13 +140,13 @@ func (sa *signerDigestArgs) tree() ([]workflow.File, string, error) {
 	if sa.workflow != "" {
 		content, err := os.ReadFile(sa.workflow)
 		if err != nil {
-			return nil, "", fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
+			return nil, "", fmt.Errorf("derive %s: reading the workflow (--workflow): %w", deriveSignerDigest, err)
 		}
 
 		return []workflow.File{{Name: filepath.Base(sa.workflow), Content: content}}, sa.workflow, nil
 	}
 
-	files, err := readWorkflowDir(sa.workflows)
+	files, err := readWorkflowDir("--workflows", sa.workflows)
 	if err != nil {
 		return nil, "", fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
 	}
@@ -164,28 +154,41 @@ func (sa *signerDigestArgs) tree() ([]workflow.File, string, error) {
 	return files, sa.workflows, nil
 }
 
-// readWorkflowDir reads a workflows directory. The platform keeps a
+// readWorkflowDir reads the workflows directory flagName named. The platform keeps a
 // repository's workflows in one flat directory, so the set is that
 // directory's YAML files and nothing beneath it — in name order, which
 // ReadDir already gives.
-func readWorkflowDir(dir string) ([]workflow.File, error) {
-	entries, err := os.ReadDir(dir)
+func readWorkflowDir(flagName, dir string) ([]workflow.File, error) {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, fmt.Errorf("reading the workflows: %w", err)
+		return nil, fmt.Errorf("reading the workflows (%s): %w", flagName, err)
+	}
+
+	files, err := regularWorkflows(root)
+	if err = errors.Join(err, root.Close()); err != nil {
+		return nil, fmt.Errorf("reading the workflows (%s): %w", flagName, err)
+	}
+
+	return files, nil
+}
+
+// regularWorkflows is readWorkflowDir inside the directory, opened.
+func regularWorkflows(root *os.Root) ([]workflow.File, error) {
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return nil, fmt.Errorf("listing them: %w", err)
 	}
 
 	var files []workflow.File
 
 	for _, e := range entries {
-		ext := filepath.Ext(e.Name())
-		if !e.Type().IsRegular() || (ext != ".yml" && ext != ".yaml") {
+		if !e.Type().IsRegular() || !isWorkflowName(e.Name()) {
 			continue
 		}
 
-		//nolint:gosec // G304: the directory is the caller's flag; reading its workflows is the feature
-		content, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		content, err := root.ReadFile(e.Name())
 		if err != nil {
-			return nil, fmt.Errorf("reading %s: %w", e.Name(), err)
+			return nil, fmt.Errorf("reading %s: %w", filepath.Join(root.Name(), e.Name()), err)
 		}
 
 		files = append(files, workflow.File{Name: e.Name(), Content: content})

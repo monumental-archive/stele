@@ -2,6 +2,7 @@ package assert_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -57,6 +58,9 @@ type fakeLog struct {
 	served        uint64
 	onEntriesSent func(served uint64)
 }
+
+// maxLogRequests is more requests than any test's run makes of one log.
+const maxLogRequests = 200
 
 // fakeLogTime is the moment every tree head this log signs carries.
 var fakeLogTime = time.Date(2026, 11, 17, 13, 21, 0, 0, time.UTC)
@@ -180,6 +184,14 @@ func (l *fakeLog) seen() []string {
 func (l *fakeLog) serve(w http.ResponseWriter, r *http.Request) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+
+	// A reader that never gets on would be answered for ever: past more
+	// requests than any test's run makes, it is refused.
+	if len(l.requests) >= maxLogRequests {
+		http.Error(w, "too many requests for one test", http.StatusBadRequest)
+
+		return
+	}
 
 	q := r.URL.Query()
 
@@ -372,12 +384,14 @@ func (c *fakeClock) Now() time.Time {
 	return c.now
 }
 
-func (c *fakeClock) Sleep(d time.Duration) {
+func (c *fakeClock) Sleep(_ context.Context, d time.Duration) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	c.slept = append(c.slept, d)
 	c.now = c.now.Add(d)
+
+	return nil
 }
 
 func (c *fakeClock) Slept() []time.Duration {

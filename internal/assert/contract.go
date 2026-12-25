@@ -13,13 +13,13 @@
 package assert
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/evidence"
-	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/workflow"
 )
@@ -126,7 +126,7 @@ type ArtifactDemand struct {
 // or no manifest at all — the fallback is to owe nothing
 // class-specific, never to owe everything: the never-overclaim rule the
 // manifest epoch itself applies. Those artifacts stay held to the
-// verify policy's universal required set in full; only the per-class
+// policy's universal required set in full; only the per-class
 // half is excused, and every excused name is named.
 //
 // Where the manifest could attribute and did not, the artifact is a
@@ -163,18 +163,26 @@ func (e *EvidencePolicy) EnrichmentDemand(c *Contract, subjects, unplaced []veri
 	}
 
 	for _, s := range subjects {
-		owed, defect := e.artifactOwes(c, s.Name, declared)
+		owed := e.artifactOwes(c, s.Name, declared)
 
-		if defect != "" {
-			out.Defects = append(out.Defects, ArtifactNote{Artifact: s.Name, Detail: defect})
+		if owed.defect != "" {
+			out.Defects = append(out.Defects, ArtifactNote{Artifact: s.Name, Detail: owed.defect})
 		}
 
-		if len(owed) > 0 {
-			out.Demand.ByArtifact[s.Name] = owed
+		if len(owed.names) > 0 {
+			out.Demand.ByArtifact[s.Name] = owed.names
 		}
 	}
 
 	return out
+}
+
+// artifactOwed is what one artifact owes its enrichment claims, and
+// the defect in its attribution. An empty defect means the attribution
+// held.
+type artifactOwed struct {
+	names  []string
+	defect string
 }
 
 // artifactOwes answers for ONE artifact of an attributing manifest:
@@ -184,12 +192,7 @@ func (e *EvidencePolicy) EnrichmentDemand(c *Contract, subjects, unplaced []veri
 // not say" is leniency, and the fallback for "the manifest did not
 // say" must not be, or a manifest earns leniency by omitting the field
 // that would have cost it.
-// It returns what the artifact owes and, where the attribution is
-// broken, the defect to report; an empty defect means the attribution
-// held.
-//
-//nolint:gocritic // unnamedResult: what it owes, then the defect — named in the doc
-func (e *EvidencePolicy) artifactOwes(c *Contract, artifact string, declared []string) ([]string, string) {
+func (e *EvidencePolicy) artifactOwes(c *Contract, artifact string, declared []string) artifactOwed {
 	class, named := c.ArtifactClasses[artifact]
 
 	switch {
@@ -198,24 +201,24 @@ func (e *EvidencePolicy) artifactOwes(c *Contract, artifact string, declared []s
 		// manifest attributes it to nothing: two documents the same
 		// publisher wrote in the same breath, disagreeing about what the
 		// release shipped.
-		return declared, fmt.Sprintf(
+		return artifactOwed{names: declared, defect: fmt.Sprintf(
 			"schema %d attributes every artifact to a class and this one to none%s",
 			c.ManifestSchema, heldTo(declared),
-		)
+		)}
 	case !e.definesClass(class):
-		return declared, fmt.Sprintf(
+		return artifactOwed{names: declared, defect: fmt.Sprintf(
 			"built by class %q, which the policy does not define%s", class, heldTo(declared),
-		)
+		)}
 	}
 
 	// Sorted for the same reason the union is: what one artifact owes is
 	// a set, and a set has one spelling — so which unmet name a refusal
 	// reports does not depend on the order the policy happened to list
 	// them in.
-	owed := slices.Clone(e.Classes[class].Enrichment)
-	slices.Sort(owed)
+	names := slices.Clone(e.Classes[class].Enrichment)
+	slices.Sort(names)
 
-	return owed, ""
+	return artifactOwed{names: names}
 }
 
 // heldTo names the set a broken attribution leaves an artifact held
@@ -337,9 +340,10 @@ func (e *EvidencePolicy) PlannedInventories(c *Contract, sboms []verify.Subject)
 // ContractSource resolves one release's contract. ok=false means the
 // source has no contract for this release — the caller may fall
 // through to the next source, and a release no source can speak for
-// is legacy.
+// is legacy. A source holds no forge: it reads the release it is handed,
+// so what it reads no later reader asks for again (stele#579).
 type ContractSource interface {
-	Contract(owner, repo, tag string) (c *Contract, ok bool, err error)
+	Contract(ctx context.Context, rel *ReleaseView) (c *Contract, ok bool, err error)
 }
 
 // ManifestSource reads the release's own evidence manifest asset.
@@ -358,16 +362,15 @@ type ContractSource interface {
 // published are classified from the vocabulary the policy declares
 // (Classify) and read from the checksum manifest, not from entries.
 type ManifestSource struct {
-	Forge  gh.Forge
 	Policy *EvidencePolicy
 	Asset  string
 }
 
 // Contract implements ContractSource.
-func (m ManifestSource) Contract(owner, repo, tag string) (*Contract, bool, error) {
-	assets, err := m.Forge.ReleaseAssets(owner, repo, tag)
+func (m ManifestSource) Contract(ctx context.Context, rel *ReleaseView) (*Contract, bool, error) {
+	assets, err := rel.Assets(ctx)
 	if err != nil {
-		return nil, false, fmt.Errorf("assert: contract of %s/%s@%s: %w", owner, repo, tag, err)
+		return nil, false, fmt.Errorf("assert: contract of %s: %w", rel, err)
 	}
 
 	found := slices.Contains(assets, m.Asset)
@@ -376,9 +379,9 @@ func (m ManifestSource) Contract(owner, repo, tag string) (*Contract, bool, erro
 		return nil, false, nil
 	}
 
-	raw, err := m.Forge.Asset(owner, repo, tag, m.Asset)
+	raw, err := rel.Asset(ctx, m.Asset)
 	if err != nil {
-		return nil, false, fmt.Errorf("assert: manifest of %s/%s@%s: %w", owner, repo, tag, err)
+		return nil, false, fmt.Errorf("assert: manifest of %s: %w", rel, err)
 	}
 
 	// Decoded through the ONE manifest definition — the same package
@@ -387,7 +390,7 @@ func (m ManifestSource) Contract(owner, repo, tag string) (*Contract, bool, erro
 	// (internal/evidence).
 	doc, err := evidence.Parse(raw)
 	if err != nil {
-		return nil, false, fmt.Errorf("assert: manifest of %s/%s@%s: %w", owner, repo, tag, err)
+		return nil, false, fmt.Errorf("assert: manifest of %s: %w", rel, err)
 	}
 
 	origin := "manifest " + m.Asset
@@ -402,8 +405,8 @@ func (m ManifestSource) Contract(owner, repo, tag string) (*Contract, bool, erro
 	if !doc.Current() {
 		if m.Policy.manifestSchema(*doc.MachineryVersion) {
 			return nil, false, fmt.Errorf(
-				"assert: manifest of %s/%s@%s: schema %d, but machinery %s owes schema %d",
-				owner, repo, tag, *doc.Schema, *doc.MachineryVersion, evidence.Schema,
+				"assert: manifest of %s: schema %d, but machinery %s owes schema %d",
+				rel, *doc.Schema, *doc.MachineryVersion, evidence.Schema,
 			)
 		}
 
@@ -466,22 +469,21 @@ func registrySubjects(entries []evidence.Asset) []verify.Subject {
 // itself where there is none. A policy declaring no evidence.publish
 // names no release workflow, and this adapter then speaks for nothing.
 type WorkflowSource struct {
-	Forge  gh.Forge
 	Policy *EvidencePolicy
 }
 
 var classesRE = regexp.MustCompile(`(?m)^[^#\n]*classes:\s*(.+)$`)
 
 // Contract implements ContractSource.
-func (w WorkflowSource) Contract(owner, repo, tag string) (*Contract, bool, error) {
+func (w WorkflowSource) Contract(ctx context.Context, rel *ReleaseView) (*Contract, bool, error) {
 	pub := w.Policy.Publish
 	if pub == nil {
 		return nil, false, nil
 	}
 
-	wf, ok, err := w.Forge.FileAt(owner, repo, *pub.StubPath, tag)
+	wf, ok, err := rel.FileAtTag(ctx, *pub.StubPath)
 	if err != nil {
-		return nil, false, fmt.Errorf("assert: workflow contract of %s/%s@%s: %w", owner, repo, tag, err)
+		return nil, false, fmt.Errorf("assert: workflow contract of %s: %w", rel, err)
 	}
 
 	if !ok {
@@ -493,9 +495,9 @@ func (w WorkflowSource) Contract(owner, repo, tag string) (*Contract, bool, erro
 			return nil, false, nil
 		}
 
-		wf, ok, err = w.Forge.FileAt(owner, repo, *pub.SelfStubPath, tag)
+		wf, ok, err = rel.FileAtTag(ctx, *pub.SelfStubPath)
 		if err != nil {
-			return nil, false, fmt.Errorf("assert: workflow contract of %s/%s@%s: %w", owner, repo, tag, err)
+			return nil, false, fmt.Errorf("assert: workflow contract of %s: %w", rel, err)
 		}
 
 		if !ok {
@@ -516,7 +518,7 @@ func (w WorkflowSource) Contract(owner, repo, tag string) (*Contract, bool, erro
 	// The machinery version pinned at the tag decides the verdict
 	// obligation's shape; a repository carrying its own machinery uses
 	// a local reference, so its version is the tag itself.
-	machineryVersion := strings.TrimPrefix(tag, "v")
+	machineryVersion := rel.at.Version()
 	if v, found := pinVersion(wf, *pub.StubUses); found {
 		machineryVersion = v
 	}
@@ -531,7 +533,7 @@ func (w WorkflowSource) Contract(owner, repo, tag string) (*Contract, bool, erro
 		Decision:         w.Policy.decision(machineryVersion),
 		Enrichment:       w.Policy.enrichment(machineryVersion),
 		MachineryVersion: machineryVersion,
-		Origin:           "publish workflow at " + tag,
+		Origin:           "publish workflow at " + rel.at.Tag,
 	}, true, nil
 }
 
@@ -606,9 +608,9 @@ func splitClasses(raw string) []string {
 type Sources []ContractSource
 
 // Contract implements ContractSource.
-func (s Sources) Contract(owner, repo, tag string) (*Contract, bool, error) {
+func (s Sources) Contract(ctx context.Context, rel *ReleaseView) (*Contract, bool, error) {
 	for _, src := range s {
-		c, ok, err := src.Contract(owner, repo, tag)
+		c, ok, err := src.Contract(ctx, rel)
 		if err != nil {
 			return nil, false, err
 		}

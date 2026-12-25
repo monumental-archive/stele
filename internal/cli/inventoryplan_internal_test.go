@@ -1,5 +1,5 @@
 // Wiring tests for `derive inventory-plan` (stele#396): every usage
-// refusal, the planned-prefix read from the assert policy, and the
+// refusal, the planned-prefix read from the policy, and the
 // placement of the plan. The producer's own guards are tabled in
 // internal/release.
 //
@@ -26,7 +26,9 @@ import (
 // class whose binaries carry their own inventory, and a class with no
 // inventory declared.
 const inventoryPlanPolicy = `{
-  "schema": 9,
+  "schema": 11,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -67,7 +69,6 @@ func fixtureCrateDir(t *testing.T) string {
 	}
 
 	dir := t.TempDir()
-	//nolint:gosec // G703: the path is the test's own temp dir; the fixture's bytes are content, not a path
 	if err := os.WriteFile(filepath.Join(dir, "Cargo.toml"), manifest, ownerRW); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func fixtureCrateDir(t *testing.T) string {
 func writeInventoryPlanPolicy(t *testing.T, body string) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "assert-policy.json")
+	path := filepath.Join(t.TempDir(), "policy.json")
 	if err := os.WriteFile(path, []byte(body), ownerRW); err != nil {
 		t.Fatal(err)
 	}
@@ -130,8 +131,8 @@ func TestDeriveInventoryPlanWritesTheShellsBytes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tt.args, &stdout, &stderr); got != exitOK {
-				t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+			if got := runDeriveIn(t, newTestEnv(t), tt.args, &stdout, &stderr); got != exitOK {
+				t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 			}
 
 			want, err := os.ReadFile(tt.golden)
@@ -162,11 +163,11 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		if got := deriveCmd(append(cratesArgs(policy), "--out", out), &stdout, &stderr); got != exitOK {
-			t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+		if got := runDeriveIn(t, newTestEnv(t), append(cratesArgs(policy), "--out", out), &stdout, &stderr); got != exitOK {
+			t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 		}
 
-		got, err := os.ReadFile(out) //nolint:gosec // the test's own temp file
+		got, err := os.ReadFile(out)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -186,11 +187,12 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		if got := deriveCmd(append(cratesArgs(policy), "--out", out), &stdout, &stderr); got != exitRefused {
-			t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+		args := append(cratesArgs(policy), "--out", out)
+		if got := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); got != exitRefused {
+			t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 		}
 
-		if !strings.Contains(stderr.String(), "derive inventory-plan: open ") {
+		if !strings.Contains(stderr.String(), "derive inventory-plan: --out: open ") {
 			t.Errorf("stderr = %q, want the write refusal", stderr.String())
 		}
 	})
@@ -198,8 +200,8 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 	t.Run("a failing stdout", func(t *testing.T) {
 		var stderr bytes.Buffer
 
-		if got := deriveCmd(cratesArgs(policy), failWriterI{}, &stderr); got != exitIO {
-			t.Fatalf("deriveCmd = %d, want %d", got, exitIO)
+		if got := runDeriveIn(t, newTestEnv(t), cratesArgs(policy), failWriterI{}, &stderr); got != exitIO {
+			t.Fatalf("derive = %d, want %d", got, exitIO)
 		}
 	})
 }
@@ -208,7 +210,7 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 // asserted by message.
 func TestDeriveInventoryPlanRefusals(t *testing.T) {
 	policy := writeInventoryPlanPolicy(t, inventoryPlanPolicy)
-	notAPolicy := writeInventoryPlanPolicy(t, `{"schema": 9}`)
+	notAPolicy := writeInventoryPlanPolicy(t, `{"schema": 11}`)
 
 	tests := []struct {
 		name string
@@ -259,7 +261,7 @@ func TestDeriveInventoryPlanRefusals(t *testing.T) {
 				"inventory-plan", "--class", "rust-crate", "--policy", filepath.Join(t.TempDir(), "absent.json"),
 			},
 			code: exitRefused,
-			want: "derive inventory-plan: open ",
+			want: "derive inventory-plan: reading the policy (--policy): open ",
 		},
 		{
 			name: "a policy that does not load",
@@ -274,7 +276,7 @@ func TestDeriveInventoryPlanRefusals(t *testing.T) {
 				"--policy", writeInventoryPlanPolicy(t, strings.Replace(inventoryPlanPolicy, `"rust-crate"`, `"crates"`, 1)),
 			},
 			code: exitRefused,
-			want: `derive inventory-plan: class "rust-crate" is not declared in the assert policy`,
+			want: `derive inventory-plan: class "rust-crate" is not declared in the policy`,
 		},
 		{
 			name: "a class declaring two planned prefixes refuses at load",
@@ -303,8 +305,8 @@ func TestDeriveInventoryPlanRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tt.args, &stdout, &stderr); got != tt.code {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, tt.code, stderr.String())
+			if got := runDeriveIn(t, newTestEnv(t), tt.args, &stdout, &stderr); got != tt.code {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, tt.code, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tt.want) {
@@ -323,8 +325,8 @@ func TestDeriveInventoryPlanFollowsAPolicyRename(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(cratesArgs(renamed), &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, newTestEnv(t), cratesArgs(renamed), &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if !strings.Contains(stdout.String(), `"doc": "sbom-crates-edtf-crate"`) ||

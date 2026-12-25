@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,18 +13,23 @@ import (
 	"github.com/monumental-archive/stele/internal/gitrepo"
 )
 
+// countedSession is a session, how many times it has fetched, and the
+// lines it has logged.
+type countedSession struct {
+	*Session
+
+	fetches int
+	logged  []string
+}
+
 // counting is a session over one world whose fetches are counted.
-//
-//nolint:gocritic // unnamedResult: the session, its fetch count, its log
-func counting(t *testing.T, w *world, want Want) (*Session, *int, *[]string) {
+func counting(t *testing.T, w *world, want Want) *countedSession {
 	t.Helper()
 
-	fetches := 0
-	logged := []string{}
-
-	s := &Session{
+	s := &countedSession{}
+	s.Session = &Session{
 		Remote: func(owner, repo string) string {
-			fetches++
+			s.fetches++
 
 			if owner != "acme" || repo != "widget" {
 				return "file://" + filepath.Join(t.TempDir(), "nothing-here")
@@ -32,11 +38,11 @@ func counting(t *testing.T, w *world, want Want) (*Session, *int, *[]string) {
 			return w.src.URL()
 		},
 		Want: want,
-		Log:  func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) },
+		Log:  func(format string, args ...any) { s.logged = append(s.logged, fmt.Sprintf(format, args...)) },
 	}
-	t.Cleanup(func() { _ = s.Close() }) //nolint:errcheck // the test's own scratch
+	closeAtEnd(t, s)
 
-	return s, &fetches, &logged
+	return s
 }
 
 // TestSessionFetchesEachRepositoryOnce: a walk reads one repository
@@ -45,37 +51,41 @@ func TestSessionFetchesEachRepositoryOnce(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
-	s, fetches, _ := counting(t, &w, everything)
+	s := counting(t, &w, everything)
 
-	refs, err := s.TagRefs("acme", "widget")
+	refs, err := s.TagRefs(t.Context(), "acme", "widget")
 	if err != nil || len(refs) != 3 {
 		t.Fatalf("TagRefs = %v, %v", refs, err)
 	}
 
+	targets := map[string]string{"v1.0.0": w.merge, "v0.9.0": w.root, "v0.1.0": w.root}
+
 	for _, ref := range refs {
-		if _, _, err := s.ResolveTag("acme", "widget", ref); err != nil {
-			t.Fatalf("ResolveTag(%s) = %v", ref.Name, err)
+		target, obj, err := s.ResolveTag(t.Context(), "acme", "widget", ref)
+		if err != nil || target != targets[ref.Name] || (obj != nil) != ref.Annotated {
+			t.Fatalf("ResolveTag(%s) = %q, %+v, %v, want %s", ref.Name, target, obj, err, targets[ref.Name])
 		}
 	}
 
-	if got, err := s.TagCommit("acme", "widget", "v1.0.0"); err != nil || got != w.merge {
+	if got, err := s.TagCommit(t.Context(), "acme", "widget", "v1.0.0"); err != nil || got != w.merge {
 		t.Fatalf("TagCommit = %s, %v", got, err)
 	}
 
-	if notes, err := s.ChainNotes("acme", "widget", notesRef); err != nil || len(notes) != 2 {
-		t.Fatalf("ChainNotes = %v, %v", notes, err)
+	if notes, found, err := s.ChainNotes(t.Context(), "acme", "widget", notesRef); err != nil || !found ||
+		len(notes) != 2 {
+		t.Fatalf("ChainNotes = %v, %v, %v", notes, found, err)
 	}
 
-	if meta, err := s.CommitMeta("acme", "widget", w.merge); err != nil || len(meta.Parents) != 2 {
-		t.Fatalf("CommitMeta = %+v, %v", meta, err)
+	if h, err := s.Snapshot(t.Context(), "acme", "widget", "refs/heads/main", notesRef); err != nil || h.Start() != w.tip {
+		t.Fatalf("Snapshot = %+v, %v", h, err)
 	}
 
-	if ok, err := s.IsAncestor("acme", "widget", w.root, w.tip); err != nil || !ok {
+	if ok, err := s.IsAncestor(t.Context(), "acme", "widget", w.root, w.tip); err != nil || !ok {
 		t.Fatalf("IsAncestor = %v, %v", ok, err)
 	}
 
-	if *fetches != 1 {
-		t.Fatalf("fetched %d times, want once", *fetches)
+	if s.fetches != 1 {
+		t.Fatalf("fetched %d times, want once", s.fetches)
 	}
 
 	if s.IgnoredFilter("acme", "widget") || s.FilterIgnored() != 0 {
@@ -95,30 +105,101 @@ func TestSessionFetchesEachRepositoryOnce(t *testing.T) {
 
 // TestSessionRemembersAFailedFetch: a repository the run could not
 // see is not fetched again on every read, and every read of it says
-// so in the fetch's own words.
+// so in the fetch's own words and answers nothing beside them.
 func TestSessionRemembersAFailedFetch(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
-	s, fetches, _ := counting(t, &w, everything)
+	s := counting(t, &w, everything)
 
 	ref := gitrepo.TagRef{Name: "v1.0.0", ObjectSHA: w.signedSHA, Annotated: true}
 
-	for name, read := range map[string]func() error{
-		"TagRefs":    func() error { _, err := s.TagRefs("acme", "gone"); return err },
-		"ResolveTag": func() error { _, _, err := s.ResolveTag("acme", "gone", ref); return err },
-		"TagCommit":  func() error { _, err := s.TagCommit("acme", "gone", "v1.0.0"); return err },
-		"ChainNotes": func() error { _, err := s.ChainNotes("acme", "gone", notesRef); return err },
-		"CommitMeta": func() error { _, err := s.CommitMeta("acme", "gone", w.tip); return err },
-		"IsAncestor": func() error { _, err := s.IsAncestor("acme", "gone", w.root, w.tip); return err },
+	// Each read says whether it answered anything beside its error.
+	for name, read := range map[string]func() (bool, error){
+		"TagRefs": func() (bool, error) {
+			refs, err := s.TagRefs(t.Context(), "acme", "gone")
+			return refs != nil, err
+		},
+		"ResolveTag": func() (bool, error) {
+			target, obj, err := s.ResolveTag(t.Context(), "acme", "gone", ref)
+			return target != "" || obj != nil, err
+		},
+		"TagCommit": func() (bool, error) {
+			target, err := s.TagCommit(t.Context(), "acme", "gone", "v1.0.0")
+			return target != "", err
+		},
+		"ChainNotes": func() (bool, error) {
+			notes, found, err := s.ChainNotes(t.Context(), "acme", "gone", notesRef)
+			return notes != nil || found, err
+		},
+		"Snapshot": func() (bool, error) {
+			h, err := s.Snapshot(t.Context(), "acme", "gone", "refs/heads/main", notesRef)
+			return h != nil, err
+		},
+		"IsAncestor": func() (bool, error) {
+			return s.IsAncestor(t.Context(), "acme", "gone", w.root, w.tip)
+		},
 	} {
-		if err := read(); err == nil || !errors.Is(err, ErrFetch) {
-			t.Errorf("%s = %v, want the failed fetch", name, err)
+		if answered, err := read(); answered || !errors.Is(err, ErrFetch) {
+			t.Errorf("%s = answered %v, %v, want the failed fetch alone", name, answered, err)
 		}
 	}
 
-	if *fetches != 1 {
-		t.Fatalf("fetched %d times, want once", *fetches)
+	if s.fetches != 1 {
+		t.Fatalf("fetched %d times, want once", s.fetches)
+	}
+}
+
+// TestSessionRemembersEveryRepository: what one repository's fetch came
+// to is kept when another's is added, fetched and failed alike.
+func TestSessionRemembersEveryRepository(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	gone := "file://" + filepath.Join(t.TempDir(), "nothing-here")
+	remotes := map[string]string{"widget": w.src.URL(), "gadget": w.src.URL(), "gone": gone, "lost": gone}
+	fetches := map[string]int{}
+
+	s := &Session{
+		Remote: func(_, repo string) string {
+			fetches[repo]++
+
+			return remotes[repo]
+		},
+		Want: everything,
+	}
+	closeAtEnd(t, s)
+
+	for range 2 {
+		for repo, remote := range remotes {
+			if _, err := s.Repo(t.Context(), "acme", repo); errors.Is(err, ErrFetch) != (remote == gone) {
+				t.Fatalf("Repo(%s) = %v", repo, err)
+			}
+		}
+	}
+
+	if want := map[string]int{"widget": 1, "gadget": 1, "gone": 1, "lost": 1}; !maps.Equal(fetches, want) {
+		t.Fatalf("fetches = %v, want each repository once", fetches)
+	}
+}
+
+// TestSessionCloseSaysWhatItLeftBehind: every repository that could not
+// be removed is named, and the session is done with it all the same.
+func TestSessionCloseSaysWhatItLeftBehind(t *testing.T) {
+	t.Parallel()
+
+	// os.RemoveAll refuses a path that ends in a dot.
+	one, two := t.TempDir()+"/.", t.TempDir()+"/."
+	s := &Session{repos: map[string]*Fetched{"acme/widget": {dir: one}, "acme/gadget": {dir: two}}}
+
+	err := s.Close()
+	if err == nil || !strings.Contains(err.Error(), "gitfetch: removing "+one+": ") ||
+		!strings.Contains(err.Error(), "gitfetch: removing "+two+": ") {
+		t.Fatalf("Close = %v, want both directories named", err)
+	}
+
+	if err := s.Close(); err != nil {
+		t.Fatalf("a second Close = %v, want nothing left to remove", err)
 	}
 }
 
@@ -127,29 +208,38 @@ func TestSessionRefusals(t *testing.T) {
 
 	w := newWorld(t)
 
-	_, err := (&Session{Want: everything}).Repo("acme", "widget")
+	_, err := (&Session{Want: everything}).Repo(t.Context(), "acme", "widget")
 	if err == nil ||
 		!strings.Contains(err.Error(), "names no remote") {
 		t.Fatalf("Repo without a remote = %v", err)
 	}
 
-	s, fetches, _ := counting(t, &w, everything)
+	s := counting(t, &w, everything)
 
-	_, err = s.ChainNotes("acme", "widget", "refs/notes/other")
-	if err == nil ||
-		!strings.Contains(err.Error(), `asked for refs/notes/other, but this session fetched "refs/notes/commits"`) {
-		t.Fatalf("ChainNotes(other ref) = %v", err)
+	// Read from the store it would be an empty ledger: a chain nobody
+	// founded, where the truth is that nobody fetched it.
+	const unfetched = `gitfetch: the walk asked for refs/notes/other, but this session fetched ["refs/notes/commits"]`
+
+	notes, found, err := s.ChainNotes(t.Context(), "acme", "widget", "refs/notes/other")
+	if err == nil || notes != nil || found || err.Error() != unfetched {
+		t.Fatalf("ChainNotes(other ref) = %v, %v, %v, want %q", notes, found, err, unfetched)
 	}
 
-	if *fetches != 0 {
+	h, err := s.Snapshot(t.Context(), "acme", "widget", "refs/heads/main", "refs/notes/other")
+	if err == nil || h != nil || err.Error() != unfetched {
+		t.Fatalf("Snapshot(other ref) = %v, %v, want %q", h, err, unfetched)
+	}
+
+	if s.fetches != 0 {
 		t.Fatal("a refused read fetched anyway")
 	}
 
-	if err := (&Session{Fetcher: &Fetcher{Git: filepath.Join(t.TempDir(), "no-git")}}).Check(); !errors.Is(err, ErrGit) {
+	err = (&Session{Fetcher: &Fetcher{Git: filepath.Join(t.TempDir(), "no-git")}}).Check(t.Context())
+	if !errors.Is(err, ErrGit) {
 		t.Fatalf("Check = %v, want the git refusal", err)
 	}
 
-	if err := (&Session{}).Check(); err != nil {
+	if err := (&Session{}).Check(t.Context()); err != nil {
 		t.Fatalf("Check = %v on a machine whose git runs this suite", err)
 	}
 }
@@ -162,9 +252,9 @@ func TestSessionCountsAndSaysAnIgnoredFilter(t *testing.T) {
 	w := newWorld(t)
 	w.src.Git("config", "uploadpack.allowFilter", "false")
 
-	s, _, logged := counting(t, &w, everything)
+	s := counting(t, &w, everything)
 
-	if _, err := s.Repo("acme", "widget"); err != nil {
+	if _, err := s.Repo(t.Context(), "acme", "widget"); err != nil {
 		t.Fatalf("Repo = %v", err)
 	}
 
@@ -175,9 +265,9 @@ func TestSessionCountsAndSaysAnIgnoredFilter(t *testing.T) {
 	const said = "gitfetch: acme/widget ignored the commits-only filter — the walk is still correct," +
 		" the download was larger"
 
-	if s.FilterIgnored() != 1 || len(*logged) != 2 ||
-		!strings.HasPrefix((*logged)[0], "gitfetch: acme/widget fetched in ") || (*logged)[1] != said {
-		t.Fatalf("FilterIgnored = %d, logged %q", s.FilterIgnored(), *logged)
+	if s.FilterIgnored() != 1 || len(s.logged) != 2 ||
+		!strings.HasPrefix(s.logged[0], "gitfetch: acme/widget fetched in ") || s.logged[1] != said {
+		t.Fatalf("FilterIgnored = %d, logged %q", s.FilterIgnored(), s.logged)
 	}
 }
 

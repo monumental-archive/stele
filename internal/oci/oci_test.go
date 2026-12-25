@@ -129,7 +129,7 @@ func TestIndexServesTheManifestBytes(t *testing.T) {
 
 	w := newWorld(t)
 
-	got, err := oci.Client{}.Index(w.repo, w.pushIndex())
+	got, err := oci.Client{}.Index(t.Context(), w.repo, w.pushIndex())
 	if err != nil {
 		t.Fatalf("Index = %v", err)
 	}
@@ -147,7 +147,7 @@ func TestIndexServesTheManifestBytes(t *testing.T) {
 		t.Fatalf("manifests = %d, want the one child pushed", len(parsed.Manifests))
 	}
 
-	if _, err := (oci.Client{}).ConfigLabels(w.repo, parsed.Manifests[0].Digest.String()); err != nil {
+	if _, err := (oci.Client{}).ConfigLabels(t.Context(), w.repo, parsed.Manifests[0].Digest.String()); err != nil {
 		t.Errorf("the child the index names does not resolve: %v", err)
 	}
 }
@@ -165,7 +165,7 @@ func TestConfigLabels(t *testing.T) {
 		w := newWorld(t)
 		digest := w.pushImage(map[string]string{"org.opencontainers.image.revision": "cafe"})
 
-		got, err := oci.Client{}.ConfigLabels(w.repo, digest)
+		got, err := oci.Client{}.ConfigLabels(t.Context(), w.repo, digest)
 		if err != nil {
 			t.Fatalf("ConfigLabels = %v", err)
 		}
@@ -180,7 +180,7 @@ func TestConfigLabels(t *testing.T) {
 
 		w := newWorld(t)
 
-		got, err := oci.Client{}.ConfigLabels(w.repo, w.pushImage(nil))
+		got, err := oci.Client{}.ConfigLabels(t.Context(), w.repo, w.pushImage(nil))
 		if err != nil {
 			t.Fatalf("ConfigLabels = %v", err)
 		}
@@ -221,13 +221,13 @@ func TestRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			if _, err := (oci.Client{}).Index(w.repo, tc.digest); err == nil {
+			if _, err := (oci.Client{}).Index(t.Context(), w.repo, tc.digest); err == nil {
 				t.Error("Index accepted what it must refuse")
 			} else if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("Index = %v, want it to name %q", err, tc.want)
 			}
 
-			_, err := (oci.Client{}).ConfigLabels(w.repo, tc.digest)
+			_, err := (oci.Client{}).ConfigLabels(t.Context(), w.repo, tc.digest)
 			if err == nil {
 				t.Fatal("ConfigLabels accepted what it must refuse")
 			}
@@ -245,11 +245,11 @@ func TestRefusals(t *testing.T) {
 
 		headless := w.pushConfiglessManifest()
 
-		if _, err := (oci.Client{}).Index(w.repo, headless); err != nil {
+		if _, err := (oci.Client{}).Index(t.Context(), w.repo, headless); err != nil {
 			t.Errorf("Index = %v — the manifest itself is intact", err)
 		}
 
-		_, err := (oci.Client{}).ConfigLabels(w.repo, headless)
+		_, err := (oci.Client{}).ConfigLabels(t.Context(), w.repo, headless)
 		if err == nil || !strings.Contains(err.Error(), "config of") {
 			t.Fatalf("ConfigLabels = %v, want the config refusal", err)
 		}
@@ -311,7 +311,7 @@ func TestResolveNamesWhatTheTagHolds(t *testing.T) {
 		w := newWorld(t)
 		pushed := w.pushImage(nil)
 
-		got, err := oci.Client{}.Resolve(w.repo, "latest")
+		got, err := oci.Client{}.Resolve(t.Context(), w.repo, "latest")
 		if err != nil {
 			t.Fatalf("Resolve = %v", err)
 		}
@@ -327,7 +327,7 @@ func TestResolveNamesWhatTheTagHolds(t *testing.T) {
 		w := newWorld(t)
 		pushed := w.pushIndex()
 
-		got, err := oci.Client{}.Resolve(w.repo, "index")
+		got, err := oci.Client{}.Resolve(t.Context(), w.repo, "index")
 		if err != nil {
 			t.Fatalf("Resolve = %v", err)
 		}
@@ -343,7 +343,7 @@ func TestResolveNamesWhatTheTagHolds(t *testing.T) {
 		w := newWorld(t)
 		w.pushImage(nil) // the repository exists; this tag does not
 
-		got, err := oci.Client{}.Resolve(w.repo, "rolling")
+		got, err := oci.Client{}.Resolve(t.Context(), w.repo, "rolling")
 		if err != nil {
 			t.Fatalf("Resolve = %v, want an absence rather than a failure", err)
 		}
@@ -356,7 +356,7 @@ func TestResolveNamesWhatTheTagHolds(t *testing.T) {
 	t.Run("a reference that is not a tag at all", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := (oci.Client{}).Resolve("NOT A REGISTRY", "rolling"); err == nil {
+		if _, err := (oci.Client{}).Resolve(t.Context(), "NOT A REGISTRY", "rolling"); err == nil {
 			t.Error("Resolve accepted a reference no registry could serve")
 		}
 	})
@@ -364,7 +364,7 @@ func TestResolveNamesWhatTheTagHolds(t *testing.T) {
 	t.Run("a registry that is not there", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := (oci.Client{}).Resolve("localhost:1/app", "rolling"); err == nil {
+		if _, err := (oci.Client{}).Resolve(t.Context(), "localhost:1/app", "rolling"); err == nil {
 			t.Error("Resolve reported an absence for a registry it never reached")
 		}
 	})

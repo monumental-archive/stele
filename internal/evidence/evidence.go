@@ -1,6 +1,6 @@
 // Package evidence holds the release evidence manifest: the ONE
 // definition of the document `stele emit manifest` writes and the
-// assert contract reader decodes (docs/assert-policy-schema.md).
+// assert contract reader decodes (docs/policy-schema.md).
 //
 // It exists because the two legs must agree on what the manifest IS —
 // field names, required-ness, the semver rule on machineryVersion —

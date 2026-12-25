@@ -46,16 +46,24 @@ type History interface {
 	Revisions(ref string, since time.Time) ([]Revision, error)
 }
 
+// Judgment is what an evaluator concludes: whether the property holds,
+// and why. There is no third answer, because an evaluator is handed
+// everything it reads.
+type Judgment struct {
+	Held bool
+	// Reason is required in both directions: a proof that cannot say
+	// what it proved is not evidence.
+	Reason string
+}
+
 // Evaluator proves one property over a continuity window. Pure: it
 // receives the revisions and returns a judgment, so every branch of
 // every evaluator is reachable from a table test with no repository.
 type Evaluator interface {
 	// Name is the policy-facing name of this evaluator.
 	Name() string
-	// Evaluate reports whether the property holds over these
-	// revisions, and why. The reason is required in both directions:
-	// a proof that cannot say what it proved is not evidence.
-	Evaluate(revs []Revision) (bool, string)
+	// Evaluate judges the property over these revisions.
+	Evaluate(revs []Revision) Judgment
 }
 
 // evaluators is the closed built-in vocabulary. A policy naming
@@ -98,18 +106,20 @@ type linearHistory struct{}
 
 func (linearHistory) Name() string { return "linear-history" }
 
-//nolint:gocritic // unnamedResult: held then why, the Evaluator contract
-func (linearHistory) Evaluate(revs []Revision) (bool, string) {
+func (linearHistory) Evaluate(revs []Revision) Judgment {
 	for _, r := range revs {
 		if r.Parents > 1 {
-			return false, fmt.Sprintf(
+			return Judgment{Reason: fmt.Sprintf(
 				"revision %.12s has %d parents — a merge commit makes every unreviewed topic-branch"+
 					" revision reachable from this branch", r.ID, r.Parents,
-			)
+			)}
 		}
 	}
 
-	return true, fmt.Sprintf("every one of %d revision(s) in the window has a single parent", len(revs))
+	return Judgment{
+		Held:   true,
+		Reason: fmt.Sprintf("every one of %d revision(s) in the window has a single parent", len(revs)),
+	}
 }
 
 // conventionalHistory proves that every revision's subject parses as a
@@ -125,13 +135,15 @@ type conventionalHistory struct{}
 
 func (conventionalHistory) Name() string { return "conventional-history" }
 
-//nolint:gocritic // unnamedResult: held then why, the Evaluator contract
-func (conventionalHistory) Evaluate(revs []Revision) (bool, string) {
+func (conventionalHistory) Evaluate(revs []Revision) Judgment {
 	for _, r := range revs {
 		if _, err := convcommit.Parse(r.Subject); err != nil {
-			return false, fmt.Sprintf("revision %.12s: %v", r.ID, err)
+			return Judgment{Reason: fmt.Sprintf("revision %.12s: %v", r.ID, err)}
 		}
 	}
 
-	return true, fmt.Sprintf("every one of %d revision(s) in the window parses as a conventional commit", len(revs))
+	return Judgment{
+		Held:   true,
+		Reason: fmt.Sprintf("every one of %d revision(s) in the window parses as a conventional commit", len(revs)),
+	}
 }

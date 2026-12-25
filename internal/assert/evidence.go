@@ -16,6 +16,7 @@
 package assert
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -26,9 +27,9 @@ import (
 	"github.com/monumental-archive/stele/internal/dsse"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/report"
-	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/vsa"
 )
 
@@ -42,10 +43,13 @@ var hex64OnlyRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // — the trust material it held, which the walk cannot know and the
 // document must record.
 func Evidence(
-	pol *Policy, pop *population.Set, forge gh.Forge, src ContractSource, att Attestor,
+	ctx context.Context, pol *Policy, pop *population.Set, forge gh.Forge, src ContractSource, att Attestor,
 	j *report.Journal, pinFiles map[string][]byte, full *FullDepth, log Logf, runFacts ...report.Fact,
 ) (*report.Report, error) {
-	e := pol.Evidence
+	e, err := pol.EvidenceSection()
+	if err != nil {
+		return nil, fmt.Errorf("assert: %w", err)
+	}
 
 	repos, err := EvidenceSubjects.Enumerate(pop)
 	if err != nil {
@@ -53,30 +57,37 @@ func Evidence(
 	}
 
 	w := &evidenceWalk{
-		pol: e, tags: pol.Tags, org: pop.Owner(), subject: pop.Subject(),
+		pol: e, tags: pol.Tags, signer: pol.ProvenanceSigner, org: pop.Owner(), subject: pop.Subject(),
 		forge: forge, src: src, attestor: att, full: full, j: j, log: log,
 	}
 
+	if full != nil {
+		roots := full.PinRoots
+		roots.Publish = e.Publish
+		w.roots = &roots
+	}
+
 	for _, repo := range repos {
-		if err := w.repo(repo); err != nil {
+		if err := w.repo(ctx, repo); err != nil {
 			return nil, err
 		}
 
-		if err := w.continuous(repo); err != nil {
+		if err := w.continuous(ctx, repo); err != nil {
 			return nil, err
 		}
 
-		if err := w.baseImagesInRepo(repo); err != nil {
+		if err := w.baseImagesInRepo(ctx, repo); err != nil {
 			return nil, err
 		}
 	}
 
-	if err := w.baseImagesInCheckout(pinFiles); err != nil {
+	if err := w.baseImagesInCheckout(ctx, pinFiles); err != nil {
 		return nil, err
 	}
 
 	facts := append(append([]report.Fact{}, runFacts...),
 		report.Fact{Name: "releasesChecked", Value: strconv.Itoa(w.checked)})
+	//mutants:equivalent conditional_binary 5 > != a length is never below zero
 	if len(w.legacy) > 0 {
 		facts = append(facts, report.Fact{Name: "legacyReleases", Value: strings.Join(w.legacy, " ")})
 	}
@@ -88,28 +99,33 @@ func Evidence(
 }
 
 type evidenceWalk struct {
-	pol      *EvidencePolicy
-	tags     *TagsPolicy
+	pol  *EvidencePolicy
+	tags *TagsPolicy
+	// signer is the provenance signer a rolling image is held to.
+	signer   *placeholder.Repository
 	org      string
 	subject  string
 	forge    gh.Forge
 	src      ContractSource
 	attestor Attestor
 	full     *FullDepth
-	j        *report.Journal
-	log      Logf
-	checked  int
-	legacy   []string
+	// roots are full depth's pin roots with this policy's release
+	// workflow, nil at presence depth.
+	roots   *PinRoots
+	j       *report.Journal
+	log     Logf
+	checked int
+	legacy  []string
 }
 
-func (w *evidenceWalk) repo(repo string) error {
-	tags, err := w.forge.ReleaseTags(w.org, repo)
+func (w *evidenceWalk) repo(ctx context.Context, repo string) error {
+	tags, err := w.forge.ReleaseTags(ctx, w.org, repo)
 	if err != nil {
 		return fmt.Errorf("assert: releases of %s/%s: %w", w.org, repo, err)
 	}
 
 	for _, tag := range tags {
-		if err := w.release(repo, tag); err != nil {
+		if err := w.release(ctx, repo, tag); err != nil {
 			return err
 		}
 	}
@@ -117,10 +133,11 @@ func (w *evidenceWalk) repo(repo string) error {
 	return nil
 }
 
-func (w *evidenceWalk) release(repo, tag string) error {
-	subject := repo + "@" + tag
+func (w *evidenceWalk) release(ctx context.Context, repo, tag string) error {
+	rel := NewReleaseView(w.forge, w.org, repo, tag)
+	subject := rel.subject()
 
-	contract, ok, err := w.src.Contract(w.org, repo, tag)
+	contract, ok, err := w.src.Contract(ctx, rel)
 	if err != nil {
 		return err
 	}
@@ -135,9 +152,9 @@ func (w *evidenceWalk) release(repo, tag string) error {
 		return nil
 	}
 
-	assets, err := w.forge.ReleaseAssets(w.org, repo, tag)
+	assets, err := rel.Assets(ctx)
 	if err != nil {
-		return fmt.Errorf("assert: assets of %s/%s@%s: %w", w.org, repo, tag, err)
+		return fmt.Errorf("assert: assets of %s: %w", rel, err)
 	}
 
 	w.checked++
@@ -149,20 +166,20 @@ func (w *evidenceWalk) release(repo, tag string) error {
 	}
 
 	bundles := w.requiredAssets(subject, contract, assets, have)
-	sourceVerdict := w.sourceVerdictPresent(repo, tag, contract, have)
+	sourceVerdict := w.sourceVerdictPresent(rel, contract, have)
 
 	if contract.StoreVSA {
-		if err := w.storeVerdicts(repo, tag, bundles); err != nil {
+		if err := w.storeVerdicts(ctx, rel, rel.classBundles(ctx, bundles)); err != nil {
 			return err
 		}
 	}
 
 	if w.full != nil {
-		if err := w.fullDepth(repo, tag, contract, bundles); err != nil {
+		if err := w.fullDepth(ctx, rel, contract, bundles); err != nil {
 			return err
 		}
 
-		return w.sourceVerdictDeep(repo, tag, sourceVerdict)
+		return w.sourceVerdictDeep(ctx, rel, sourceVerdict)
 	}
 
 	return nil
@@ -175,12 +192,12 @@ func (w *evidenceWalk) release(repo, tag string) error {
 // repository signs this tag — a tag nobody signed cannot be bound by
 // a verdict, so a repository declared unsigned, or a tag before its
 // repository's signing epoch, owes none.
-func (w *evidenceWalk) sourceVerdictPresent(repo, tag string, contract *Contract, have map[string]bool) bool {
-	subject := repo + "@" + tag
+func (w *evidenceWalk) sourceVerdictPresent(rel *ReleaseView, contract *Contract, have map[string]bool) bool {
+	subject := rel.subject()
 
-	if owed, why := SourceVerdictOwed(w.pol, w.tags, repo, tag, contract.MachineryVersion); !owed {
+	if duty := SourceVerdictOwed(w.pol, w.tags, rel.at.Repo, rel.at.Tag, contract.MachineryVersion); !duty.Owed {
 		if w.pol.SourceVerdictFromVersion != nil {
-			w.log("assert: evidence: %s owes no source verdict — %s", subject, why)
+			w.log("assert: evidence: %s owes no source verdict — %s", subject, duty.Why)
 		}
 
 		return false
@@ -201,16 +218,16 @@ func (w *evidenceWalk) sourceVerdictPresent(repo, tag string, contract *Contract
 // verify engine — the single-release read a stranger runs, the same
 // depth split the release decision has: presence asks that it exists,
 // full depth that it verifies.
-func (w *evidenceWalk) sourceVerdictDeep(repo, tag string, present bool) error {
+func (w *evidenceWalk) sourceVerdictDeep(ctx context.Context, rel *ReleaseView, present bool) error {
 	if !present {
 		return nil
 	}
 
-	subject := repo + "@" + tag
+	subject := rel.subject()
 	asset := *w.pol.SourceVerdictBundle
 	c := w.check(subject, asset+":deep")
 
-	envelope, err := w.forge.Asset(w.org, repo, tag, asset)
+	envelope, err := rel.Asset(ctx, asset)
 	if err != nil {
 		if unseen(err) {
 			return blind(deepSourceVerdict, subject, asset, err)
@@ -221,7 +238,7 @@ func (w *evidenceWalk) sourceVerdictDeep(repo, tag string, present bool) error {
 		return nil
 	}
 
-	pins, err := w.resolvePins(repo, tag)
+	pins, err := rel.signingPins(ctx, w.roots)
 	if err != nil {
 		if unseen(err) {
 			return blind(deepSourceVerdict, subject, "signing pins", err)
@@ -232,8 +249,7 @@ func (w *evidenceWalk) sourceVerdictDeep(repo, tag string, present bool) error {
 		return nil
 	}
 
-	coords := verify.Coords{Owner: w.org, Repo: repo, Tag: tag}
-	if verr := w.full.Verifier.SourceVSA(coords, envelope, pins); verr != nil {
+	if verr := w.full.Verifier.SourceVSA(ctx, rel.at, envelope, pins); verr != nil {
 		if unseen(verr) {
 			return blind(deepSourceVerdict, subject, "source verdict", verr)
 		}
@@ -262,8 +278,6 @@ func (w *evidenceWalk) requiredAssets(
 		cp, ok := w.pol.Classes[class]
 		if c := w.check(subject, "class:"+class); !ok {
 			c.Diverged("the contract names a class the policy does not define")
-
-			continue
 		}
 
 		for _, prefix := range cp.owedPrefixes(contract.MachineryVersion) {
@@ -274,15 +288,15 @@ func (w *evidenceWalk) requiredAssets(
 	}
 
 	required := w.pol.owedBundles(contract)
-	present, absent := w.pol.presentBundles(required, have)
+	owed := w.pol.presentBundles(required, have)
 
 	for _, b := range required {
-		if c := w.check(subject, b); absent[b] {
+		if c := w.check(subject, b); owed.absent[b] {
 			c.Diverged("the class bundle is absent")
 		}
 	}
 
-	return present
+	return owed.present
 }
 
 // owedBundles names the class bundles the contract owes, in class
@@ -293,11 +307,7 @@ func (e *EvidencePolicy) owedBundles(contract *Contract) []string {
 	var required []string
 
 	for _, class := range contract.Classes {
-		cp, ok := e.Classes[class]
-		if !ok {
-			continue
-		}
-
+		cp := e.Classes[class]
 		required = append(required, cp.Bundles...)
 
 		if !contract.StoreVSA {
@@ -308,30 +318,35 @@ func (e *EvidencePolicy) owedBundles(contract *Contract) []string {
 	return required
 }
 
+// bundleSplit is the class bundles a release owes by whether it carries
+// them: the present ones under the names they ship as, the absent ones
+// as a set.
+type bundleSplit struct {
+	present []string
+	absent  map[string]bool
+}
+
 // presentBundles answers which owed bundles the release carries, and
 // which it does not. One bundle covering the whole release truthfully
 // takes the umbrella name — the single-bundle case.
-//
-//nolint:gocritic // unnamedResult: the present bundles, then the absent ones by name
-func (e *EvidencePolicy) presentBundles(required []string, have map[string]bool) ([]string, map[string]bool) {
+func (e *EvidencePolicy) presentBundles(required []string, have map[string]bool) bundleSplit {
+	//mutants:equivalent conditional_binary 14 == <= with nothing owed, nothing below asks for the umbrella
 	umbrella := len(required) == 1 && have[*e.UmbrellaBundle]
 
-	var present []string
-
-	absent := map[string]bool{}
+	split := bundleSplit{absent: map[string]bool{}}
 
 	for _, b := range required {
 		switch {
 		case have[b]:
-			present = append(present, b)
+			split.present = append(split.present, b)
 		case umbrella:
-			present = append(present, *e.UmbrellaBundle)
+			split.present = append(split.present, *e.UmbrellaBundle)
 		default:
-			absent[b] = true
+			split.absent[b] = true
 		}
 	}
 
-	return present, absent
+	return split
 }
 
 // bundleLine is one line of a bundle asset — a Sigstore bundle whose
@@ -355,25 +370,24 @@ type stmtSubjects struct {
 
 // storeVerdicts asserts a store-resident VSA over every subject the
 // present bundles cover.
-func (w *evidenceWalk) storeVerdicts(repo, tag string, bundles []string) error {
-	subject := repo + "@" + tag
+func (w *evidenceWalk) storeVerdicts(ctx context.Context, rel *ReleaseView, bundles []classBundle) error {
+	subject := rel.subject()
 	seen := map[string]bool{}
 
-	for _, asset := range bundles {
-		readable := w.check(subject, asset+":unreadable")
+	for _, bundle := range bundles {
+		readable := w.check(subject, bundle.name+":unreadable")
 
-		raw, err := w.forge.Asset(w.org, repo, tag, asset)
-		if err != nil {
-			if unseen(err) {
-				return blind("store verdicts", subject, asset, err)
+		if bundle.err != nil {
+			if unseen(bundle.err) {
+				return blind("store verdicts", subject, bundle.name, bundle.err)
 			}
 
-			readable.Diverged(err.Error())
+			readable.Diverged(bundle.err.Error())
 
 			continue
 		}
 
-		digests, err := subjectDigests(raw)
+		digests, err := subjectDigests(bundle.raw)
 		if err != nil {
 			readable.Diverged(err.Error())
 
@@ -387,7 +401,7 @@ func (w *evidenceWalk) storeVerdicts(repo, tag string, bundles []string) error {
 
 			seen[d] = true
 
-			ok, err := w.storeHasVSA(repo, d)
+			ok, err := w.storeHasVSA(ctx, rel, d)
 			if err != nil {
 				return err
 			}
@@ -398,6 +412,7 @@ func (w *evidenceWalk) storeVerdicts(repo, tag string, bundles []string) error {
 		}
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= a length is never below zero
 	if len(w.vsaFindings(subject)) == 0 {
 		return nil
 	}
@@ -408,9 +423,9 @@ func (w *evidenceWalk) storeVerdicts(repo, tag string, bundles []string) error {
 	// publish is policy data: without it any failed run would excuse,
 	// so one flaky unrelated workflow on a tag would mute a genuinely
 	// missing verdict.
-	failed, err := w.forge.FailedRuns(w.org, repo, tag)
+	failed, err := w.forge.FailedRuns(ctx, w.org, rel.at.Repo, rel.at.Tag)
 	if err != nil {
-		return fmt.Errorf("assert: run history of %s/%s@%s: %w", w.org, repo, tag, err)
+		return fmt.Errorf("assert: run history of %s: %w", rel, err)
 	}
 
 	culprit, ok := w.burnedBy(failed)
@@ -420,7 +435,7 @@ func (w *evidenceWalk) storeVerdicts(repo, tag string, bundles []string) error {
 
 	for _, f := range w.vsaFindings(subject) {
 		w.j.Except(report.Derived(subject, f,
-			fmt.Sprintf("burned release: the %s run failed on %s (#378)", culprit, tag)))
+			fmt.Sprintf("burned release: the %s run failed on %s (#378)", culprit, rel.at.Tag)))
 	}
 
 	return nil
@@ -432,6 +447,7 @@ func (w *evidenceWalk) storeVerdicts(repo, tag string, bundles []string) error {
 // policy field exists.
 func (w *evidenceWalk) burnedBy(failed []string) (string, bool) {
 	for _, name := range failed {
+		//mutants:equivalent conditional_binary 6 == <= a length is never below zero
 		if len(w.pol.PublishWorkflows) == 0 {
 			return name, true
 		}
@@ -459,14 +475,14 @@ func (w *evidenceWalk) vsaFindings(subject string) []string {
 // storeHasVSA peeks the stored bundles for one digest for a VSA
 // predicate type. Presence depth: the cryptographic judgment is the
 // full-depth leg (#4), which reuses the verify engine.
-func (w *evidenceWalk) storeHasVSA(repo, digest string) (bool, error) {
-	stored, err := w.forge.Attestations(w.org, repo, digest)
+func (w *evidenceWalk) storeHasVSA(ctx context.Context, rel *ReleaseView, digest string) (bool, error) {
+	stored, err := rel.store.Bundles(ctx, rel.at.Slug(), digest)
 	if err != nil {
 		return false, fmt.Errorf("assert: store for sha256:%s: %w", digest, err)
 	}
 
-	for _, raw := range stored {
-		line, err := jsonx.DecodeForeign[bundleLine](raw)
+	for _, sb := range stored {
+		line, err := jsonx.DecodeForeign[bundleLine](sb.Bundle)
 		if err != nil || line.DSSEEnvelope == nil || line.DSSEEnvelope.Payload == nil {
 			continue
 		}
@@ -491,7 +507,7 @@ func subjectDigests(raw []byte) ([]string, error) {
 
 	err := eachStatement(raw, func(_ int, stmt *stmtSubjects) error {
 		for _, s := range stmt.Subject {
-			if d, ok := s.Digest["sha256"]; ok && hex64OnlyRE.MatchString(d) {
+			if d := s.Digest["sha256"]; hex64OnlyRE.MatchString(d) {
 				out = append(out, d)
 			}
 		}
@@ -515,6 +531,7 @@ func eachStatement(raw []byte, visit func(line int, stmt *stmtSubjects) error) e
 	lines := 0
 
 	for line := range strings.SplitSeq(string(raw), "\n") {
+		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -540,6 +557,7 @@ func eachStatement(raw []byte, visit func(line int, stmt *stmtSubjects) error) e
 		}
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= lines are counted up from none
 	if lines == 0 {
 		return errors.New("the bundle asset is empty")
 	}

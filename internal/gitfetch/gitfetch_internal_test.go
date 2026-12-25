@@ -2,26 +2,30 @@ package gitfetch
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
-	//nolint:gosec // G504 is httpoxy, fixed in Go 1.6.3; the toolchain is pinned far past it, and this serves a test's own git
 	"net/http/cgi"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/gittest"
+	"github.com/monumental-archive/stele/internal/standin"
 )
 
 const notesRef = "refs/notes/commits"
@@ -50,8 +54,8 @@ func newWorld(t *testing.T) world {
 	w.merge = r.Git("rev-parse", "HEAD")
 	w.tip = r.Commit("docs: the tip")
 
-	_, w.signedSHA = r.Annotated("v1.0.0", w.merge, "tag-mint[bot]", true)
-	_, w.unsignedSHA = r.Annotated("v0.9.0", w.root, "someone", false)
+	w.signedSHA = r.Annotated("v1.0.0", w.merge, "tag-mint[bot]", true).SHA
+	w.unsignedSHA = r.Annotated("v0.9.0", w.root, "someone", false).SHA
 	r.Lightweight("v0.1.0", w.root)
 
 	w.link = []byte(`{"version": 3, "provenance": {"bundle": {}}}`)
@@ -61,17 +65,29 @@ func newWorld(t *testing.T) world {
 	return w
 }
 
-var everything = Want{Branches: []string{"refs/heads/main"}, NotesRef: notesRef, Tags: true}
+var everything = Want{Branches: []string{"refs/heads/main"}, NotesRefs: []string{notesRef}, Tags: true}
+
+// closeAtEnd closes what a test opened when the test ends, and fails
+// the test if it cannot be closed.
+func closeAtEnd(t *testing.T, c io.Closer) {
+	t.Helper()
+
+	t.Cleanup(func() {
+		if err := c.Close(); err != nil {
+			t.Errorf("Close = %v", err)
+		}
+	})
+}
 
 func fetch(t *testing.T, f *Fetcher, remote, token string, want Want) *Fetched {
 	t.Helper()
 
-	got, err := f.Fetch(remote, token, want)
+	got, err := f.Fetch(t.Context(), remote, token, want)
 	if err != nil {
 		t.Fatalf("Fetch = %v", err)
 	}
 
-	t.Cleanup(func() { _ = got.Close() }) //nolint:errcheck // the test's own scratch
+	closeAtEnd(t, got)
 
 	return got
 }
@@ -87,7 +103,7 @@ func TestFetchedHistoryAnswersAsTheSourceDoes(t *testing.T) {
 	w := newWorld(t)
 	got := fetch(t, &Fetcher{}, w.src.URL(), "", everything).Repo
 
-	want, err := gitrepo.Open(w.src.Dir, notesRef)
+	want, err := gitrepo.Open(t.Context(), w.src.Dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
@@ -107,35 +123,42 @@ func TestFetchedHistoryAnswersAsTheSourceDoes(t *testing.T) {
 		}
 	}
 
-	same("Tip", func(r *gitrepo.Repo) (any, error) { return r.Tip("refs/heads/main") })
-	same("Noted", func(r *gitrepo.Repo) (any, error) { return r.Noted() })
-	same("ChainNotes", func(r *gitrepo.Repo) (any, error) { return r.ChainNotes() })
-	same("TagRefs", func(r *gitrepo.Repo) (any, error) { return r.TagRefs() })
-	same("Revisions", func(r *gitrepo.Repo) (any, error) { return r.Revisions("refs/heads/main", time.Time{}) })
+	same("Tip", func(r *gitrepo.Repo) (any, error) { return r.Tip(t.Context(), "refs/heads/main") })
+	same("Snapshot", func(r *gitrepo.Repo) (any, error) { return r.Snapshot(t.Context(), "refs/heads/main", notesRef) })
+	same("ChainNotes", func(r *gitrepo.Repo) (any, error) {
+		notes, found, err := r.ChainNotes(t.Context(), notesRef)
+		if !found {
+			t.Error("ChainNotes found no ledger")
+		}
+
+		return notes, err
+	})
+	same("TagRefs", func(r *gitrepo.Repo) (any, error) { return r.TagRefs(t.Context()) })
+	same("Revisions", func(r *gitrepo.Repo) (any, error) {
+		return r.Revisions(t.Context(), "refs/heads/main", time.Time{})
+	})
 
 	for _, rev := range []string{w.root, w.source, w.merge, w.tip} {
-		same("Parent "+rev, func(r *gitrepo.Repo) (any, error) { return r.Parent(rev) })
-		same("Note "+rev, func(r *gitrepo.Repo) (any, error) { return r.Note(rev) })
-		same("CommitMeta "+rev, func(r *gitrepo.Repo) (any, error) { return r.CommitMeta(rev) })
-		same("IsAncestor "+rev, func(r *gitrepo.Repo) (any, error) { return r.IsAncestor(w.root, rev) })
-		same("IsAncestor back "+rev, func(r *gitrepo.Repo) (any, error) { return r.IsAncestor(rev, w.root) })
+		same("Parents "+rev, func(r *gitrepo.Repo) (any, error) { return r.Parents(t.Context(), rev) })
+		same("IsAncestor "+rev, func(r *gitrepo.Repo) (any, error) { return r.IsAncestor(t.Context(), w.root, rev) })
+		same("IsAncestor back "+rev, func(r *gitrepo.Repo) (any, error) { return r.IsAncestor(t.Context(), rev, w.root) })
 	}
 
 	for _, tag := range []string{"v0.1.0", "v0.9.0", "v1.0.0"} {
-		same("TagCommit "+tag, func(r *gitrepo.Repo) (any, error) { return r.TagCommit(tag) })
+		same("TagCommit "+tag, func(r *gitrepo.Repo) (any, error) { return r.TagCommit(t.Context(), tag) })
 	}
 
 	for _, sha := range []string{w.signedSHA, w.unsignedSHA} {
-		same("TagObject "+sha, func(r *gitrepo.Repo) (any, error) { return r.TagObject(sha) })
+		same("TagObject "+sha, func(r *gitrepo.Repo) (any, error) { return r.TagObject(t.Context(), sha) })
 	}
 }
 
 func equal(a, b any) bool {
 	switch x := a.(type) {
-	case []gitrepo.ChainNote:
-		y, ok := b.([]gitrepo.ChainNote)
+	case []chain.Noted:
+		y, ok := b.([]chain.Noted)
 
-		return ok && slices.EqualFunc(x, y, func(p, q gitrepo.ChainNote) bool {
+		return ok && slices.EqualFunc(x, y, func(p, q chain.Noted) bool {
 			return p.Rev == q.Rev && bytes.Equal(p.Note, q.Note)
 		})
 	case []byte:
@@ -147,10 +170,6 @@ func equal(a, b any) bool {
 
 		return ok && x.Tagger == y.Tagger && x.Target == y.Target &&
 			bytes.Equal(x.Payload, y.Payload) && bytes.Equal(x.Signature, y.Signature)
-	case *gitrepo.CommitMeta:
-		y, ok := b.(*gitrepo.CommitMeta)
-
-		return ok && x.CommitEpoch == y.CommitEpoch && x.Subject == y.Subject && slices.Equal(x.Parents, y.Parents)
 	case []gitrepo.TagRef:
 		y, ok := b.([]gitrepo.TagRef)
 
@@ -163,6 +182,8 @@ func equal(a, b any) bool {
 		y, ok := b.([]string)
 
 		return ok && slices.Equal(x, y)
+	case *chain.History:
+		return reflect.DeepEqual(a, b)
 	default:
 		return a == b
 	}
@@ -172,7 +193,7 @@ func equal(a, b any) bool {
 func objects(t *testing.T, dir string) map[string][]string {
 	t.Helper()
 
-	cmd := exec.Command("git", "-C", dir, //nolint:gosec,noctx // fixed executable, test-owned args
+	cmd := exec.CommandContext(t.Context(), "git", "-C", dir,
 		"cat-file", "--batch-all-objects", "--batch-check=%(objecttype) %(objectname)")
 	cmd.Env = gitrepo.Env()
 
@@ -252,7 +273,7 @@ func TestFetchedRepositoryIsNotShallow(t *testing.T) {
 	w := newWorld(t)
 	f := fetch(t, &Fetcher{}, w.src.URL(), "", everything)
 
-	cmd := exec.Command("git", "-C", f.dir, "rev-parse", "--is-shallow-repository") //nolint:gosec,noctx // test-owned
+	cmd := exec.CommandContext(t.Context(), "git", "-C", f.dir, "rev-parse", "--is-shallow-repository")
 	cmd.Env = gitrepo.Env()
 
 	out, err := cmd.Output()
@@ -260,7 +281,7 @@ func TestFetchedRepositoryIsNotShallow(t *testing.T) {
 		t.Fatalf("is-shallow-repository = %q, %v — want false", out, err)
 	}
 
-	if _, err := f.Repo.Revisions("refs/heads/main", time.Time{}); err != nil {
+	if _, err := f.Repo.Revisions(t.Context(), "refs/heads/main", time.Time{}); err != nil {
 		t.Fatalf("Revisions = %v — the history read refused the fetched repository", err)
 	}
 }
@@ -280,25 +301,21 @@ func TestFetchedReadsNeverNetwork(t *testing.T) {
 
 	r := f.Repo
 
-	if _, err := r.Revisions("refs/heads/main", time.Time{}); err != nil {
+	if _, err := r.Revisions(t.Context(), "refs/heads/main", time.Time{}); err != nil {
 		t.Fatalf("Revisions = %v", err)
 	}
 
-	if _, err := r.ChainNotes(); err != nil {
-		t.Fatalf("ChainNotes = %v", err)
+	if _, found, err := r.ChainNotes(t.Context(), notesRef); err != nil || !found {
+		t.Fatalf("ChainNotes = found %v, %v", found, err)
 	}
 
-	if _, err := r.TagCommit("v1.0.0"); err != nil {
+	if _, err := r.TagCommit(t.Context(), "v1.0.0"); err != nil {
 		t.Fatalf("TagCommit = %v", err)
-	}
-
-	if _, err := r.CommitMeta(w.tip); err != nil {
-		t.Fatalf("CommitMeta = %v", err)
 	}
 
 	// A read that needs a withheld object refuses rather than fetching
 	// it: the source tree is not there, and nothing goes to get it.
-	if _, err := r.Tip(w.source + "^{tree}"); err == nil {
+	if _, err := r.Tip(t.Context(), w.source+"^{tree}"); err == nil {
 		t.Fatal("a source tree answered from a commits-only fetch")
 	}
 }
@@ -310,7 +327,7 @@ func TestCloseLeavesNothingBehind(t *testing.T) {
 
 	w := newWorld(t)
 
-	f, err := (&Fetcher{}).Fetch(w.src.URL(), "", everything)
+	f, err := (&Fetcher{}).Fetch(t.Context(), w.src.URL(), "", everything)
 	if err != nil {
 		t.Fatalf("Fetch = %v", err)
 	}
@@ -334,19 +351,43 @@ func TestAbsentRefsAreAnswers(t *testing.T) {
 	r.Commit("feat: one")
 
 	f := fetch(t, &Fetcher{}, r.URL(), "", Want{
-		Branches: []string{"refs/heads/main", "refs/heads/release"}, NotesRef: notesRef,
+		Branches: []string{"refs/heads/main", "refs/heads/release"}, NotesRefs: []string{notesRef},
 	})
 
-	if notes, err := f.Repo.ChainNotes(); err != nil || notes != nil {
-		t.Fatalf("ChainNotes = %v, %v — an absent ledger is an empty chain", notes, err)
+	if notes, found, err := f.Repo.ChainNotes(t.Context(), notesRef); err != nil || found || notes != nil {
+		t.Fatalf("ChainNotes = %v, %v, %v — an absent ledger is an empty chain", notes, found, err)
 	}
 
-	if _, err := f.Repo.Tip("refs/heads/release"); err == nil {
+	if _, err := f.Repo.Tip(t.Context(), "refs/heads/release"); err == nil {
 		t.Fatal("Tip invented a branch the remote does not have")
 	}
 
-	if _, err := f.Repo.Tip("refs/heads/main"); err != nil {
+	if _, err := f.Repo.Tip(t.Context(), "refs/heads/main"); err != nil {
 		t.Fatalf("Tip(main) = %v", err)
+	}
+}
+
+// TestEveryLedgerIsFetched: a want names one ledger per protected
+// branch. Each the remote has is fetched whole, and one it lacks is an
+// empty ledger that costs the others nothing.
+func TestEveryLedgerIsFetched(t *testing.T) {
+	t.Parallel()
+
+	const stable, absent = "refs/notes/chain/stable", "refs/notes/chain/absent"
+
+	w := newWorld(t)
+	w.src.Note(stable, w.root, []byte("stable's note"))
+
+	want := everything
+	want.NotesRefs = []string{absent, notesRef, stable}
+
+	r := fetch(t, &Fetcher{}, w.src.URL(), "", want).Repo
+
+	for ref, held := range map[string]int{notesRef: 2, stable: 1, absent: 0} {
+		notes, found, err := r.ChainNotes(t.Context(), ref)
+		if err != nil || len(notes) != held || found != (held > 0) {
+			t.Errorf("ChainNotes(%s) = %d note(s), found %v, %v, want %d", ref, len(notes), found, err, held)
+		}
 	}
 }
 
@@ -358,12 +399,12 @@ func TestShallowWantFetchesTheTagAlone(t *testing.T) {
 	w := newWorld(t)
 	f := fetch(t, &Fetcher{}, w.src.URL(), "", Want{Tags: true, Shallow: true})
 
-	if got, err := f.Repo.TagCommit("v1.0.0"); err != nil || got != w.merge {
+	if got, err := f.Repo.TagCommit(t.Context(), "v1.0.0"); err != nil || got != w.merge {
 		t.Fatalf("TagCommit = %s, %v", got, err)
 	}
 
-	if _, err := f.Repo.Noted(); err == nil {
-		t.Fatal("a fetch with no ledger read one")
+	if _, found, err := f.Repo.ChainNotes(t.Context(), notesRef); err != nil || found {
+		t.Fatalf("ChainNotes = found %v, %v — the want named no ledger, so none was fetched", found, err)
 	}
 
 	if got := objects(t, f.dir); len(got["commit"]) != 2 || len(got["tag"]) != 2 {
@@ -392,15 +433,15 @@ func TestWantRefusals(t *testing.T) {
 			says: "is not a fully qualified",
 		},
 		{
-			name: "a short notes ref", want: Want{Tags: true, NotesRef: "commits"},
+			name: "a short notes ref", want: Want{Tags: true, NotesRefs: []string{notesRef, "commits"}},
 			says: `notes ref "commits" is not fully qualified`,
 		},
-		{name: "a ledger alone", want: Want{NotesRef: notesRef}, says: "names no branch and no tag"},
+		{name: "a ledger alone", want: Want{NotesRefs: []string{notesRef}}, says: "names no branch and no tag"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := (&Fetcher{}).Fetch("file:///nowhere", "", tc.want)
+			_, err := (&Fetcher{}).Fetch(t.Context(), "file:///nowhere", "", tc.want)
 			if err == nil || !strings.Contains(err.Error(), tc.says) {
 				t.Fatalf("Fetch = %v, want %q", err, tc.says)
 			}
@@ -408,18 +449,16 @@ func TestWantRefusals(t *testing.T) {
 	}
 }
 
-// fakeGit writes an executable standing in for git.
-func fakeGit(t *testing.T, body string) string {
+// TestMain lets this test binary serve as its own stand-in git.
+func TestMain(m *testing.M) {
+	os.Exit(standin.Main(m))
+}
+
+// plantGit plants a stand-in git and returns its path.
+func plantGit(t *testing.T, s *standin.Spec) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "git")
-
-	//nolint:gosec // G306: an executable by design, in the test's own directory
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	return path
+	return filepath.Join(standin.Plant(t, "git", s), "git")
 }
 
 // TestGitMissingOrTooOldIsARefusalByName: a machine whose git cannot
@@ -436,25 +475,25 @@ func TestGitMissingOrTooOldIsARefusalByName(t *testing.T) {
 		},
 		{
 			name: "git too old",
-			git:  fakeGit(t, `echo "git version 2.43.7"`),
+			git:  plantGit(t, &standin.Spec{Stdout: "git version 2.43.7\n"}),
 			says: "gitfetch: git 2.43.7 is too old — stele reads git objects with git 2.44.0 or newer",
 		},
 		{
 			name: "a version that names nothing",
-			git:  fakeGit(t, `echo "hello"`),
+			git:  plantGit(t, &standin.Spec{Stdout: "hello\n"}),
 			says: "gitfetch: `git version` answered \"hello\", which names no version — stele reads git objects" +
 				" with git 2.44.0 or newer",
 		},
 		{
 			name: "git that fails",
-			git:  fakeGit(t, `exit 3`),
+			git:  plantGit(t, &standin.Spec{Exit: 3}),
 			says: "exit status 3 — stele reads git objects with git 2.44.0 or newer",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := (&Fetcher{Git: tc.git}).Fetch("file:///nowhere", "", everything)
+			_, err := (&Fetcher{Git: tc.git}).Fetch(t.Context(), "file:///nowhere", "", everything)
 			if err == nil || !strings.Contains(err.Error(), tc.says) || !errors.Is(err, ErrGit) {
 				t.Fatalf("Fetch = %v, want %q", err, tc.says)
 			}
@@ -506,7 +545,7 @@ func TestARemoteIgnoringTheFilterIsReported(t *testing.T) {
 		t.Fatal("FilterIgnored = false, want the ignored filter reported")
 	}
 
-	if got, err := f.Repo.TagCommit("v1.0.0"); err != nil || got != w.merge {
+	if got, err := f.Repo.TagCommit(t.Context(), "v1.0.0"); err != nil || got != w.merge {
 		t.Fatalf("TagCommit = %s, %v — the walk must still be correct", got, err)
 	}
 }
@@ -520,9 +559,13 @@ func TestAFailedFetchCannotJudge(t *testing.T) {
 	var slept []time.Duration
 
 	remote := "file://" + filepath.Join(t.TempDir(), "absent.git")
-	f := &Fetcher{Sleep: func(d time.Duration) { slept = append(slept, d) }}
+	f := &Fetcher{Sleep: func(_ context.Context, d time.Duration) error {
+		slept = append(slept, d)
 
-	_, err := f.Fetch(remote, "", everything)
+		return nil
+	}}
+
+	_, err := f.Fetch(t.Context(), remote, "", everything)
 	if err == nil || !errors.Is(err, ErrFetch) || errors.Is(err, gh.ErrThrottled) {
 		t.Fatalf("Fetch = %v, want a failed fetch", err)
 	}
@@ -535,6 +578,59 @@ func TestAFailedFetchCannotJudge(t *testing.T) {
 
 	if len(slept) != 0 {
 		t.Fatalf("slept %v — an absent repository is not retried", slept)
+	}
+}
+
+// TestAFailedCommandNamesItself: a git that stops before saying why is
+// named by the command that ran, and a git that did say keeps its own
+// words. DIR stands for the temporary repository, whose name only the
+// run knows.
+func TestAFailedCommandNamesItself(t *testing.T) {
+	t.Parallel()
+
+	version := standin.Answer{Stdout: "git version " + MinVersion + "\n"}
+
+	for _, tc := range []struct {
+		name string
+		git  standin.Spec
+		says string
+	}{
+		{
+			name: "a network command that printed nothing",
+			git:  standin.Spec{Answers: map[string]standin.Answer{"version": version, "ls-remote": {Exit: 1}}},
+			says: "gitfetch: file:///nowhere: the repository's history could not be fetched, which says nothing about" +
+				" the subject: git -C DIR ls-remote --refs origin refs/heads/main: exit status 1",
+		},
+		{
+			name: "a local command that said why",
+			git: standin.Spec{
+				Stderr: "fatal: no space left\n", Exit: 128,
+				Answers: map[string]standin.Answer{"version": version},
+			},
+			says: "gitfetch: preparing DIR: git init -q --bare DIR: exit status 128: fatal: no space left",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			git := plantGit(t, &tc.git)
+
+			_, err := (&Fetcher{Git: git}).Fetch(t.Context(), "file:///nowhere", "", Want{Branches: []string{"refs/heads/main"}})
+			if err == nil {
+				t.Fatal("Fetch = nil, want the failed command")
+			}
+
+			calls := standin.Calls(t, filepath.Dir(git))
+
+			made := slices.IndexFunc(calls, func(c standin.Call) bool { return c.Args[0] == "init" })
+			if made < 0 {
+				t.Fatalf("git was never asked to init: %v", calls)
+			}
+
+			if want := strings.ReplaceAll(tc.says, "DIR", calls[made].Args[3]); err.Error() != want {
+				t.Fatalf("err =\n%s\nwant\n%s", err, want)
+			}
+		})
 	}
 }
 
@@ -580,7 +676,7 @@ func serveGit(t *testing.T, w *world) *gitServer {
 	root := t.TempDir()
 	w.src.Git("clone", "-q", "--bare", w.src.Dir, filepath.Join(root, "repo.git"))
 
-	cmd := exec.Command("git", "-C", filepath.Join(root, "repo.git"), //nolint:gosec,noctx // test-owned
+	cmd := exec.CommandContext(t.Context(), "git", "-C", filepath.Join(root, "repo.git"),
 		"fetch", "-q", w.src.Dir, "+refs/notes/*:refs/notes/*", "+refs/tags/*:refs/tags/*")
 	cmd.Env = gitrepo.Env()
 
@@ -589,8 +685,7 @@ func serveGit(t *testing.T, w *world) *gitServer {
 	}
 
 	for _, kv := range [][2]string{{"uploadpack.allowFilter", "true"}, {"http.receivepack", "false"}} {
-		//nolint:gosec,noctx // fixed executable, test-owned args
-		c := exec.Command("git", "-C", filepath.Join(root, "repo.git"), "config", kv[0], kv[1])
+		c := exec.CommandContext(t.Context(), "git", "-C", filepath.Join(root, "repo.git"), "config", kv[0], kv[1])
 		c.Env = gitrepo.Env()
 
 		if out, err := c.CombinedOutput(); err != nil {
@@ -598,7 +693,7 @@ func serveGit(t *testing.T, w *world) *gitServer {
 		}
 	}
 
-	execPath, err := exec.Command("git", "--exec-path").Output() //nolint:noctx // test-owned
+	execPath, err := exec.CommandContext(t.Context(), "git", "--exec-path").Output()
 	if err != nil {
 		t.Fatalf("git --exec-path: %v", err)
 	}
@@ -633,17 +728,21 @@ func (s *gitServer) remote() string { return s.URL + "/repo.git" }
 // and never the argument list nor any file in the fetched repository
 // (both read, stele#384 item 4).
 func TestTheCredentialTravelsAsAHeaderAndNowhereElse(t *testing.T) {
-	const token = "ghs_THE-TOKEN-UNDER-TEST" //nolint:gosec // G101: a made-up value, the one this test proves never leaks
+	const token = "ghs_THE-TOKEN-UNDER-TEST"
 
 	w := newWorld(t)
 	srv := serveGit(t, &w)
 
-	argv := filepath.Join(t.TempDir(), "argv.log")
-	wrapper := fakeGit(t, `printf '%s\n' "$*" >> '`+argv+`'`+"\n"+`exec git "$@"`)
+	git, lookErr := exec.LookPath("git")
+	if lookErr != nil {
+		t.Fatal(lookErr)
+	}
+
+	wrapper := plantGit(t, &standin.Spec{PassOn: git})
 
 	f := fetch(t, &Fetcher{Git: wrapper}, srv.remote(), token, everything)
 
-	if got, err := f.Repo.TagCommit("v1.0.0"); err != nil || got != w.merge {
+	if got, err := f.Repo.TagCommit(t.Context(), "v1.0.0"); err != nil || got != w.merge {
 		t.Fatalf("TagCommit over HTTP = %s, %v", got, err)
 	}
 
@@ -655,19 +754,16 @@ func TestTheCredentialTravelsAsAHeaderAndNowhereElse(t *testing.T) {
 		t.Fatalf("Authorization headers = %q, want the basic credential", seen)
 	}
 
-	logged, err := os.ReadFile(argv) //nolint:gosec // test-owned path
-	if err != nil {
-		t.Fatal(err)
-	}
+	logged := fmt.Sprint(standin.Calls(t, filepath.Dir(wrapper)))
 
-	if !strings.Contains(string(logged), "fetch") {
+	if !strings.Contains(logged, "fetch") {
 		t.Fatalf("the wrapper saw no fetch:\n%s", logged)
 	}
 
 	secrets := []string{token, encoded}
 
 	for _, secret := range secrets {
-		if strings.Contains(string(logged), secret) {
+		if strings.Contains(logged, secret) {
 			t.Fatalf("an argument list carried the credential:\n%s", logged)
 		}
 	}
@@ -677,7 +773,7 @@ func TestTheCredentialTravelsAsAHeaderAndNowhereElse(t *testing.T) {
 			return err
 		}
 
-		content, rerr := os.ReadFile(path) //nolint:gosec // the fetched repository's own files
+		content, rerr := os.ReadFile(path)
 		if rerr != nil {
 			return fmt.Errorf("reading %s: %w", path, rerr)
 		}
@@ -722,8 +818,7 @@ func TestAPublicFetchSendsNoCredential(t *testing.T) {
 // (an inherited one, or Apple's built-in osxkeychain) and no prompt
 // opens, whatever the operator's environment set up.
 func TestNoHelperAndNoPromptRuns(t *testing.T) {
-	marker := filepath.Join(t.TempDir(), "asked")
-	asker := fakeGit(t, `touch '`+marker+`'; echo secret`)
+	asker := plantGit(t, &standin.Spec{Stdout: "secret\n"})
 
 	t.Setenv("GIT_ASKPASS", asker)
 	t.Setenv("SSH_ASKPASS", asker)
@@ -738,7 +833,7 @@ func TestNoHelperAndNoPromptRuns(t *testing.T) {
 		return true
 	})
 
-	_, err := (&Fetcher{}).Fetch(srv.remote(), "", everything)
+	_, err := (&Fetcher{}).Fetch(t.Context(), srv.remote(), "", everything)
 	if err == nil || !errors.Is(err, ErrFetch) {
 		t.Fatalf("Fetch = %v, want the refused fetch", err)
 	}
@@ -747,8 +842,8 @@ func TestNoHelperAndNoPromptRuns(t *testing.T) {
 		t.Fatalf("Fetch = %v, want git's own statement that it would not prompt", err)
 	}
 
-	if _, serr := os.Stat(marker); !errors.Is(serr, fs.ErrNotExist) {
-		t.Fatal("a credential helper or askpass program ran")
+	if asked := standin.Calls(t, filepath.Dir(asker)); len(asked) != 0 {
+		t.Fatalf("a credential helper or askpass program ran: %v", asked)
 	}
 }
 
@@ -770,7 +865,11 @@ func TestAThrottledFetchIsTypedAndRetried(t *testing.T) {
 
 	var slept []time.Duration
 
-	_, err := (&Fetcher{Sleep: func(d time.Duration) { slept = append(slept, d) }}).Fetch(srv.remote(), "", everything)
+	_, err := (&Fetcher{Sleep: func(_ context.Context, d time.Duration) error {
+		slept = append(slept, d)
+
+		return nil
+	}}).Fetch(t.Context(), srv.remote(), "", everything)
 	if err == nil || !errors.Is(err, gh.ErrThrottled) || !errors.Is(err, ErrFetch) {
 		t.Fatalf("Fetch = %v, want a throttled, failed fetch", err)
 	}
@@ -816,9 +915,13 @@ func TestAFailingHostIsRetriedAndARefusalIsNot(t *testing.T) {
 
 			var slept []time.Duration
 
-			f := &Fetcher{Sleep: func(d time.Duration) { slept = append(slept, d) }}
+			f := &Fetcher{Sleep: func(_ context.Context, d time.Duration) error {
+				slept = append(slept, d)
 
-			_, err := f.Fetch(srv.remote(), "", everything)
+				return nil
+			}}
+
+			_, err := f.Fetch(t.Context(), srv.remote(), "", everything)
 			if err == nil || !errors.Is(err, ErrFetch) || errors.Is(err, gh.ErrThrottled) {
 				t.Fatalf("Fetch = %v, want a failed fetch that is not a throttle", err)
 			}
@@ -862,7 +965,7 @@ func TestFetchShallowTagsFromATaglessRemote(t *testing.T) {
 
 			f := fetch(t, &Fetcher{}, r.URL(), "", Want{Tags: true, Shallow: true})
 
-			refs, err := f.Repo.TagRefs()
+			refs, err := f.Repo.TagRefs(t.Context())
 			if err != nil {
 				t.Fatalf("TagRefs = %v", err)
 			}
@@ -880,5 +983,23 @@ func TestFetchShallowTagsFromATaglessRemote(t *testing.T) {
 				t.Fatalf("objects = %v, want %d commit(s): the tagged one and nothing behind it", got, tt.commits)
 			}
 		})
+	}
+}
+
+// TestWhatAnInterruptedGitPrintedIsNotWhyItStopped: a host's failure on
+// stderr is retried only when git itself ended on it.
+func TestWhatAnInterruptedGitPrintedIsNotWhyItStopped(t *testing.T) {
+	t.Parallel()
+
+	said := []byte("error: RPC failed; HTTP 503 curl 22\n")
+
+	if err := classify(said, fmt.Errorf("git fetch: %w", context.Canceled)); retryable(err) ||
+		!errors.Is(err, context.Canceled) {
+		t.Errorf("an interrupted git = %v, want the context's error and no retry", err)
+	}
+
+	failed := exec.CommandContext(t.Context(), "false").Run()
+	if err := classify(said, failed); !retryable(err) {
+		t.Errorf("a git its host failed = %v, want an error to retry", err)
 	}
 }

@@ -45,7 +45,7 @@ import (
 
 // SurfaceKind names one publish surface this engine knows how to
 // look at. The kinds are code and their parameters are policy — the
-// standard/convention split the assert policy's base-approval scopes
+// standard/convention split the policy's base-approval scopes
 // already take (stele#247).
 type SurfaceKind string
 

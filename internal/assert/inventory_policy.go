@@ -16,6 +16,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/monumental-archive/stele/internal/placeholder"
 )
 
 // InventoryKind names one inventory judgment this engine implements.
@@ -41,12 +43,6 @@ const (
 	InventoryVariants InventoryKind = "variants"
 )
 
-// The placeholders a variants template may name.
-const (
-	placeholderPackage = "{package}"
-	placeholderVariant = "{variant}"
-)
-
 // InventoryPolicy is a class's inventory declaration: the kind, and
 // that kind's parameters, flat on the declaration because it IS one
 // kind's declaration.
@@ -59,10 +55,10 @@ type InventoryPolicy struct {
 	ArtifactSuffix *string `json:"artifactSuffix,omitempty"`
 	// Artifact is the artifact-name template for one variant, naming
 	// {package} and {variant} (variants).
-	Artifact *string `json:"artifact,omitempty"`
+	Artifact *placeholder.Variant `json:"artifact,omitempty"`
 	// Features are the cargo feature templates one variant is built
 	// with; each may name {variant} (variants).
-	Features []string `json:"features,omitempty"`
+	Features []placeholder.Feature `json:"features,omitempty"`
 	// NoDefaultFeatures states whether a variant is built with the
 	// default features off — declared, never defaulted (variants).
 	NoDefaultFeatures *bool `json:"noDefaultFeatures,omitempty"`
@@ -77,14 +73,14 @@ func (k InventoryKind) Planned() bool { return k == InventoryPlanned || k.Produc
 // VariantArtifact renders the variants template for one package and
 // one variant.
 func (p *InventoryPolicy) VariantArtifact(pkg, variant string) string {
-	return strings.NewReplacer(placeholderPackage, pkg, placeholderVariant, variant).Replace(*p.Artifact)
+	return p.Artifact.For(pkg, variant)
 }
 
 // VariantFeatures renders the feature templates for one variant.
 func (p *InventoryPolicy) VariantFeatures(variant string) []string {
 	out := make([]string, 0, len(p.Features))
 	for _, f := range p.Features {
-		out = append(out, strings.ReplaceAll(f, placeholderVariant, variant))
+		out = append(out, f.For(variant))
 	}
 
 	return out
@@ -124,6 +120,7 @@ func inventoryOwns(k InventoryKind) []string {
 func (p *InventoryPolicy) validate(class string, c *ClassPolicy) error {
 	where := "evidence.classes." + class + ".inventory"
 
+	//mutants:equivalent conditional_binary 22 == <= no string sorts before the empty one
 	if p.Kind == nil || *p.Kind == "" {
 		return fmt.Errorf("%s.kind is absent or empty", where)
 	}
@@ -156,6 +153,7 @@ func (p *InventoryPolicy) validateKind(where string, c *ClassPolicy) error {
 	planned := c.plannedPrefixes()
 
 	switch {
+	//mutants:equivalent conditional_binary 28 > != a length is never negative
 	case !p.Kind.Planned() && len(planned) > 0:
 		return fmt.Errorf("%s.kind %q owes no plan, but the class declares planned prefixes (%s)",
 			where, *p.Kind, strings.Join(planned, ", "))
@@ -166,21 +164,23 @@ func (p *InventoryPolicy) validateKind(where string, c *ClassPolicy) error {
 
 	switch *p.Kind {
 	case InventoryCrates:
+		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if *p.ArtifactSuffix == "" {
 			return fmt.Errorf("%s.artifactSuffix is empty — a source crate's artifact must be named apart from"+
 				" a binary built out of it", where)
 		}
 	case InventoryVariants:
-		for _, ph := range []string{placeholderPackage, placeholderVariant} {
-			if !strings.Contains(*p.Artifact, ph) {
-				return fmt.Errorf("%s.artifact %q does not name %s — one artifact per package per variant",
-					where, *p.Artifact, ph)
-			}
+		if err := p.Artifact.Check(where + ".artifact"); err != nil {
+			return err
 		}
 
 		for i, f := range p.Features {
-			if f == "" {
+			if f == (placeholder.Feature{}) {
 				return fmt.Errorf("%s.features[%d] is empty", where, i)
+			}
+
+			if err := f.Check(fmt.Sprintf("%s.features[%d]", where, i)); err != nil {
+				return err
 			}
 		}
 	case InventoryBinaries, InventoryNone, InventoryPlanned:

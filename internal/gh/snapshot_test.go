@@ -5,6 +5,7 @@
 package gh_test
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -22,11 +23,11 @@ import (
 // scriptedForge is the "live" side for capture tests.
 type scriptedForge struct{ noDigest bool }
 
-func (scriptedForge) ListRepos(string) ([]gh.Repo, error) {
+func (scriptedForge) ListRepos(context.Context, string) ([]gh.Repo, error) {
 	return []gh.Repo{{Name: "widget"}, {Name: "gadget"}}, nil
 }
 
-func (scriptedForge) ReleaseTags(_, repo string) ([]string, error) {
+func (scriptedForge) ReleaseTags(_ context.Context, _, repo string) ([]string, error) {
 	if repo == "widget" {
 		return []string{"v1.0.0"}, nil
 	}
@@ -34,18 +35,20 @@ func (scriptedForge) ReleaseTags(_, repo string) ([]string, error) {
 	return nil, nil
 }
 
-func (scriptedForge) ReleaseAssets(_, _, _ string) ([]string, error) {
+func (scriptedForge) ReleaseAssets(_ context.Context, _, _, _ string) ([]string, error) {
 	return []string{"checksums.txt"}, nil
 }
 
-func (scriptedForge) ReleaseDate(_, _, _ string) (time.Time, error) {
+func (scriptedForge) ReleaseDate(_ context.Context, _, _, _ string) (time.Time, error) {
 	return time.Unix(0, 0).UTC(), nil
 }
 
-func (scriptedForge) Asset(_, _, _, _ string) ([]byte, error) { return []byte("digest  name\n"), nil }
+func (scriptedForge) Asset(_ context.Context, _, _, _, _ string) ([]byte, error) {
+	return []byte("digest  name\n"), nil
+}
 
-//nolint:gocritic // unnamedResult: the Forge interface documents the results
-func (scriptedForge) FileAt(_, _, path, _ string) ([]byte, bool, error) {
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (scriptedForge) FileAt(_ context.Context, _, _, path, _ string) ([]byte, bool, error) {
 	if path == "present.yml" {
 		return []byte("jobs: {}\n"), true, nil
 	}
@@ -53,7 +56,7 @@ func (scriptedForge) FileAt(_, _, path, _ string) ([]byte, bool, error) {
 	return nil, false, nil
 }
 
-func (scriptedForge) Attestations(_, _, digest string) ([]jsonx.Raw, error) {
+func (scriptedForge) Attestations(_ context.Context, _, _, digest string) ([]jsonx.Raw, error) {
 	switch digest {
 	case "aa":
 		return []jsonx.Raw{jsonx.Raw(`{"bundle": 1}`)}, nil
@@ -68,7 +71,7 @@ func (scriptedForge) Attestations(_, _, digest string) ([]jsonx.Raw, error) {
 
 // noDigest makes the rolling tag point at nothing — the answer a
 // capture must record as an absence rather than a file.
-func (f scriptedForge) PackageVersionDigest(_, _, _ string) (string, error) {
+func (f scriptedForge) PackageVersionDigest(_ context.Context, _, _, _ string) (string, error) {
 	if f.noDigest {
 		return "", nil
 	}
@@ -76,93 +79,137 @@ func (f scriptedForge) PackageVersionDigest(_, _, _ string) (string, error) {
 	return "sha256:" + strings.Repeat("a", 64), nil
 }
 
-func (scriptedForge) Workflows(_, _ string) ([]workflow.File, error) {
+func (scriptedForge) Workflows(_ context.Context, _, _ string) ([]workflow.File, error) {
 	return []workflow.File{{Name: "ci.yml", Content: []byte("jobs: {}\n")}}, nil
 }
 
-func (scriptedForge) FailedRuns(_, _, _ string) ([]string, error) { return []string{"publish"}, nil }
+func (scriptedForge) FailedRuns(_ context.Context, _, _, _ string) ([]string, error) {
+	return []string{"publish"}, nil
+}
+
+// openSnapshot opens the recording at dir for the test's life.
+func openSnapshot(t *testing.T, dir string) gh.Snapshot {
+	t.Helper()
+
+	s, err := gh.OpenSnapshot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	return s
+}
+
+// newCapture records live at dir for the test's life.
+func newCapture(t *testing.T, live gh.Forge, dir string) gh.Capture {
+	t.Helper()
+
+	c := gh.NewCapture(live, dir)
+
+	t.Cleanup(func() {
+		if err := c.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	return c
+}
 
 func TestCaptureThenReplay(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	rec := gh.Capture{Live: scriptedForge{}, Dir: dir}
+	rec := newCapture(t, scriptedForge{}, dir)
 
 	// Drive every read once through the capture.
-	if _, err := rec.ListRepos("acme"); err != nil {
+	if _, err := rec.ListRepos(t.Context(), "acme"); err != nil {
 		t.Fatal(err)
 	}
 
 	for _, call := range []func() error{
-		func() error { _, err := rec.ReleaseTags("acme", "widget"); return err },
-		func() error { _, err := rec.ReleaseAssets("acme", "widget", "v1.0.0"); return err },
-		func() error { _, err := rec.Asset("acme", "widget", "v1.0.0", "checksums.txt"); return err },
-		func() error { _, _, err := rec.FileAt("acme", "widget", "present.yml", "v1.0.0"); return err },
-		func() error { _, _, err := rec.FileAt("acme", "widget", "absent.yml", "v1.0.0"); return err },
-		func() error { _, err := rec.Attestations("acme", "widget", "aa"); return err },
-		func() error { _, err := rec.Attestations("acme", "widget", "bb"); return err },
-		func() error { _, err := rec.FailedRuns("acme", "widget", "v1.0.0"); return err },
-		func() error { _, err := rec.PackageVersionDigest("acme", "widget", "latest"); return err },
-		func() error { _, err := rec.Workflows("acme", "widget"); return err },
+		func() error { _, err := rec.ReleaseTags(t.Context(), "acme", "widget"); return err },
+		func() error { _, err := rec.ReleaseAssets(t.Context(), "acme", "widget", "v1.0.0"); return err },
+		func() error {
+			_, err := rec.Asset(t.Context(), "acme", "widget", "v1.0.0", "checksums.txt")
+			return err
+		},
+		func() error {
+			_, _, err := rec.FileAt(t.Context(), "acme", "widget", "present.yml", "v1.0.0")
+			return err
+		},
+		func() error {
+			_, _, err := rec.FileAt(t.Context(), "acme", "widget", "absent.yml", "v1.0.0")
+			return err
+		},
+		func() error { _, err := rec.Attestations(t.Context(), "acme", "widget", "aa"); return err },
+		func() error { _, err := rec.Attestations(t.Context(), "acme", "widget", "bb"); return err },
+		func() error { _, err := rec.FailedRuns(t.Context(), "acme", "widget", "v1.0.0"); return err },
+		func() error { _, err := rec.PackageVersionDigest(t.Context(), "acme", "widget", "latest"); return err },
+		func() error { _, err := rec.Workflows(t.Context(), "acme", "widget"); return err },
 	} {
 		if err := call(); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	snap := gh.Snapshot{Dir: dir}
+	snap := openSnapshot(t, dir)
 
-	repos, err := snap.ListRepos("acme")
+	repos, err := snap.ListRepos(t.Context(), "acme")
 	if err != nil || !reflect.DeepEqual(repos, []gh.Repo{{Name: "widget"}, {Name: "gadget"}}) {
 		t.Fatalf("ListRepos = %v, %v", repos, err)
 	}
 
-	tags, err := snap.ReleaseTags("acme", "widget")
+	tags, err := snap.ReleaseTags(t.Context(), "acme", "widget")
 	if err != nil || !reflect.DeepEqual(tags, []string{"v1.0.0"}) {
 		t.Fatalf("ReleaseTags = %v, %v", tags, err)
 	}
 
-	asset, err := snap.Asset("acme", "widget", "v1.0.0", "checksums.txt")
+	asset, err := snap.Asset(t.Context(), "acme", "widget", "v1.0.0", "checksums.txt")
 	if err != nil || string(asset) != "digest  name\n" {
 		t.Fatalf("Asset = %q, %v", asset, err)
 	}
 
-	if _, ok, ferr := snap.FileAt("acme", "widget", "present.yml", "v1.0.0"); !ok || ferr != nil {
+	if _, ok, ferr := snap.FileAt(t.Context(), "acme", "widget", "present.yml", "v1.0.0"); !ok || ferr != nil {
 		t.Fatalf("present file: ok=%v err=%v", ok, ferr)
 	}
 
-	if _, ok, ferr := snap.FileAt("acme", "widget", "absent.yml", "v1.0.0"); ok || ferr != nil {
+	if _, ok, ferr := snap.FileAt(t.Context(), "acme", "widget", "absent.yml", "v1.0.0"); ok || ferr != nil {
 		t.Fatalf("absent file: ok=%v err=%v, want recorded absence", ok, ferr)
 	}
 
-	stored, err := snap.Attestations("acme", "widget", "aa")
+	stored, err := snap.Attestations(t.Context(), "acme", "widget", "aa")
 	if err != nil || len(stored) != 1 {
 		t.Fatalf("Attestations aa = %v, %v", stored, err)
 	}
 
-	if empty, aerr := snap.Attestations("acme", "widget", "bb"); aerr != nil || len(empty) != 0 {
+	if empty, aerr := snap.Attestations(t.Context(), "acme", "widget", "bb"); aerr != nil || len(empty) != 0 {
 		t.Fatalf("Attestations bb = %v, %v, want the recorded empty store", empty, aerr)
 	}
 
-	digest, err := snap.PackageVersionDigest("acme", "widget", "latest")
+	digest, err := snap.PackageVersionDigest(t.Context(), "acme", "widget", "latest")
 	if err != nil || digest != "sha256:"+strings.Repeat("a", 64) {
 		t.Fatalf("PackageVersionDigest = %q, %v", digest, err)
 	}
 
-	if absent, aerr := snap.PackageVersionDigest("acme", "widget", "no-such"); aerr != nil || absent != "" {
+	if absent, aerr := snap.PackageVersionDigest(t.Context(), "acme", "widget", "no-such"); aerr != nil || absent != "" {
 		t.Fatalf("uncaptured tag = %q, %v — a recorded absence", absent, aerr)
 	}
 
-	wf, err := snap.Workflows("acme", "widget")
+	wf, err := snap.Workflows(t.Context(), "acme", "widget")
 	if err != nil || len(wf) != 1 {
 		t.Fatalf("Workflows = %v, %v", wf, err)
 	}
 
-	if none, werr := snap.Workflows("acme", "ghost"); werr != nil || none != nil {
+	if none, werr := snap.Workflows(t.Context(), "acme", "ghost"); werr != nil || none != nil {
 		t.Fatalf("uncaptured workflows = %v, %v — a recorded absence", none, werr)
 	}
 
-	failed, err := snap.FailedRuns("acme", "widget", "v1.0.0")
+	failed, err := snap.FailedRuns(t.Context(), "acme", "widget", "v1.0.0")
 	if err != nil || len(failed) != 1 || failed[0] != "publish" {
 		t.Fatalf("FailedRuns = %v, %v", failed, err)
 	}
@@ -176,7 +223,7 @@ func TestCaptureThenReplayOwnerStore(t *testing.T) {
 
 	dir := t.TempDir()
 
-	if _, err := (gh.Capture{Live: scriptedForge{}, Dir: dir}).Attestations("acme", "", "aa"); err != nil {
+	if _, err := newCapture(t, scriptedForge{}, dir).Attestations(t.Context(), "acme", "", "aa"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -184,7 +231,7 @@ func TestCaptureThenReplayOwnerStore(t *testing.T) {
 		t.Fatalf("the owner's store was not recorded at acme/attestations/aa.json: %v", err)
 	}
 
-	owned, err := gh.Snapshot{Dir: dir}.Attestations("acme", "", "aa")
+	owned, err := openSnapshot(t, dir).Attestations(t.Context(), "acme", "", "aa")
 	if err != nil || len(owned) != 1 {
 		t.Fatalf("owner Attestations aa = %v, %v", owned, err)
 	}
@@ -196,13 +243,13 @@ func TestCaptureThenReplayOwnerStore(t *testing.T) {
 func TestSnapshotMissingListing(t *testing.T) {
 	t.Parallel()
 
-	snap := gh.Snapshot{Dir: t.TempDir()}
+	snap := openSnapshot(t, t.TempDir())
 
-	if _, err := snap.ListRepos("acme"); err == nil {
+	if _, err := snap.ListRepos(t.Context(), "acme"); err == nil {
 		t.Fatal("an uncaptured listing did not refuse")
 	}
 
-	if _, err := snap.ReleaseTags("acme", "widget"); err == nil {
+	if _, err := snap.ReleaseTags(t.Context(), "acme", "widget"); err == nil {
 		t.Fatal("uncaptured tags did not refuse")
 	}
 }
@@ -226,13 +273,13 @@ func TestSnapshotReleaseAssetsReplay(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	rec := gh.Capture{Live: scriptedForge{}, Dir: dir}
+	rec := newCapture(t, scriptedForge{}, dir)
 
-	if _, err := rec.ReleaseAssets("acme", "widget", "v1.0.0"); err != nil {
+	if _, err := rec.ReleaseAssets(t.Context(), "acme", "widget", "v1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 
-	assets, err := gh.Snapshot{Dir: dir}.ReleaseAssets("acme", "widget", "v1.0.0")
+	assets, err := openSnapshot(t, dir).ReleaseAssets(t.Context(), "acme", "widget", "v1.0.0")
 	if err != nil || len(assets) != 1 || assets[0] != "checksums.txt" {
 		t.Fatalf("ReleaseAssets = %v, %v", assets, err)
 	}
@@ -249,41 +296,41 @@ func TestCaptureUnwritableDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rec := gh.Capture{Live: scriptedForge{}, Dir: filepath.Join(blocker, "nested")}
+	rec := newCapture(t, scriptedForge{}, filepath.Join(blocker, "nested"))
 
-	if _, err := rec.ListRepos("acme"); err == nil {
+	if _, err := rec.ListRepos(t.Context(), "acme"); err == nil {
 		t.Fatal("Repos capture into an unwritable dir did not refuse")
 	}
 
-	if _, err := rec.ReleaseTags("acme", "widget"); err == nil {
+	if _, err := rec.ReleaseTags(t.Context(), "acme", "widget"); err == nil {
 		t.Fatal("ReleaseTags capture did not refuse")
 	}
 
-	if _, err := rec.ReleaseAssets("acme", "widget", "v1.0.0"); err == nil {
+	if _, err := rec.ReleaseAssets(t.Context(), "acme", "widget", "v1.0.0"); err == nil {
 		t.Fatal("ReleaseAssets capture did not refuse")
 	}
 
-	if _, err := rec.Asset("acme", "widget", "v1.0.0", "checksums.txt"); err == nil {
+	if _, err := rec.Asset(t.Context(), "acme", "widget", "v1.0.0", "checksums.txt"); err == nil {
 		t.Fatal("Asset capture did not refuse")
 	}
 
-	if _, _, err := rec.FileAt("acme", "widget", "present.yml", "v1.0.0"); err == nil {
+	if _, _, err := rec.FileAt(t.Context(), "acme", "widget", "present.yml", "v1.0.0"); err == nil {
 		t.Fatal("FileAt capture did not refuse")
 	}
 
-	if _, err := rec.Attestations("acme", "widget", "aa"); err == nil {
+	if _, err := rec.Attestations(t.Context(), "acme", "widget", "aa"); err == nil {
 		t.Fatal("Attestations capture did not refuse")
 	}
 
-	if _, err := rec.PackageVersionDigest("acme", "widget", "latest"); err == nil {
+	if _, err := rec.PackageVersionDigest(t.Context(), "acme", "widget", "latest"); err == nil {
 		t.Fatal("PackageVersionDigest capture did not refuse")
 	}
 
-	if _, err := rec.Workflows("acme", "widget"); err == nil {
+	if _, err := rec.Workflows(t.Context(), "acme", "widget"); err == nil {
 		t.Fatal("Workflows capture did not refuse")
 	}
 
-	if _, err := rec.FailedRuns("acme", "widget", "v1.0.0"); err == nil {
+	if _, err := rec.FailedRuns(t.Context(), "acme", "widget", "v1.0.0"); err == nil {
 		t.Fatal("FailedRuns capture did not refuse")
 	}
 }
@@ -302,7 +349,7 @@ func TestSnapshotCorruptFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := (gh.Snapshot{Dir: dir}).ListRepos("acme"); err == nil {
+	if _, err := openSnapshot(t, dir).ListRepos(t.Context(), "acme"); err == nil {
 		t.Fatal("a corrupt snapshot listing did not refuse")
 	}
 }
@@ -311,26 +358,40 @@ func TestSnapshotCorruptFile(t *testing.T) {
 // its error.
 type snapshotRead struct {
 	name string
-	call func(gh.Snapshot) error
+	call func(context.Context, gh.Snapshot) error
 }
 
 // everySnapshotRead is the whole replay surface, once each.
 func everySnapshotRead() []snapshotRead {
 	return []snapshotRead{
-		{"ListRepos", func(s gh.Snapshot) error { _, err := s.ListRepos("acme"); return err }},
-		{"ReleaseTags", func(s gh.Snapshot) error { _, err := s.ReleaseTags("acme", "widget"); return err }},
-		{"ReleaseAssets", func(s gh.Snapshot) error {
-			_, err := s.ReleaseAssets("acme", "widget", "v1.0.0")
+		{"ListRepos", func(ctx context.Context, s gh.Snapshot) error {
+			_, err := s.ListRepos(ctx, "acme")
 
 			return err
 		}},
-		{"Attestations", func(s gh.Snapshot) error { _, err := s.Attestations("acme", "widget", "aa"); return err }},
-		{"PackageVersionDigest", func(s gh.Snapshot) error {
-			_, err := s.PackageVersionDigest("acme", "widget", "latest")
+		{"ReleaseTags", func(ctx context.Context, s gh.Snapshot) error {
+			_, err := s.ReleaseTags(ctx, "acme", "widget")
 
 			return err
 		}},
-		{"FailedRuns", func(s gh.Snapshot) error { _, err := s.FailedRuns("acme", "widget", "v1.0.0"); return err }},
+		{"ReleaseAssets", func(ctx context.Context, s gh.Snapshot) error {
+			_, err := s.ReleaseAssets(ctx, "acme", "widget", "v1.0.0")
+
+			return err
+		}},
+		{"Attestations", func(ctx context.Context, s gh.Snapshot) error {
+			_, err := s.Attestations(ctx, "acme", "widget", "aa")
+			return err
+		}},
+		{"PackageVersionDigest", func(ctx context.Context, s gh.Snapshot) error {
+			_, err := s.PackageVersionDigest(ctx, "acme", "widget", "latest")
+
+			return err
+		}},
+		{"FailedRuns", func(ctx context.Context, s gh.Snapshot) error {
+			_, err := s.FailedRuns(ctx, "acme", "widget", "v1.0.0")
+			return err
+		}},
 	}
 }
 
@@ -341,15 +402,15 @@ func captureWholeSeam(t *testing.T) string {
 	t.Helper()
 
 	dir := t.TempDir()
-	rec := gh.Capture{Live: scriptedForge{}, Dir: dir}
+	rec := newCapture(t, scriptedForge{}, dir)
 
 	for _, call := range []func() error{
-		func() error { _, err := rec.ListRepos("acme"); return err },
-		func() error { _, err := rec.ReleaseTags("acme", "widget"); return err },
-		func() error { _, err := rec.ReleaseAssets("acme", "widget", "v1.0.0"); return err },
-		func() error { _, err := rec.Attestations("acme", "widget", "aa"); return err },
-		func() error { _, err := rec.PackageVersionDigest("acme", "widget", "latest"); return err },
-		func() error { _, err := rec.FailedRuns("acme", "widget", "v1.0.0"); return err },
+		func() error { _, err := rec.ListRepos(t.Context(), "acme"); return err },
+		func() error { _, err := rec.ReleaseTags(t.Context(), "acme", "widget"); return err },
+		func() error { _, err := rec.ReleaseAssets(t.Context(), "acme", "widget", "v1.0.0"); return err },
+		func() error { _, err := rec.Attestations(t.Context(), "acme", "widget", "aa"); return err },
+		func() error { _, err := rec.PackageVersionDigest(t.Context(), "acme", "widget", "latest"); return err },
+		func() error { _, err := rec.FailedRuns(t.Context(), "acme", "widget", "v1.0.0"); return err },
 	} {
 		if err := call(); err != nil {
 			t.Fatalf("capturing: %v", err)
@@ -397,7 +458,7 @@ func TestSnapshotRefusesTypeConfusedFiles(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
 
-			if err := r.call(gh.Snapshot{Dir: dir}); err == nil {
+			if err := r.call(t.Context(), openSnapshot(t, dir)); err == nil {
 				t.Fatalf("%s accepted a number where its own shape belongs", r.name)
 			}
 		})
@@ -411,7 +472,7 @@ func TestSnapshotRefusesTypeConfusedFiles(t *testing.T) {
 func TestSnapshotUncapturedReads(t *testing.T) {
 	t.Parallel()
 
-	snap := gh.Snapshot{Dir: t.TempDir()}
+	snap := openSnapshot(t, t.TempDir())
 
 	for _, r := range everySnapshotRead() {
 		switch r.name {
@@ -422,7 +483,7 @@ func TestSnapshotUncapturedReads(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
 
-			if err := r.call(snap); err == nil {
+			if err := r.call(t.Context(), snap); err == nil {
 				t.Fatalf("%s replayed a read the capture never made", r.name)
 			}
 		})
@@ -431,11 +492,11 @@ func TestSnapshotUncapturedReads(t *testing.T) {
 	t.Run("recorded absences replay as answers", func(t *testing.T) {
 		t.Parallel()
 
-		if runs, err := snap.FailedRuns("acme", "widget", "v1.0.0"); err != nil || runs != nil {
+		if runs, err := snap.FailedRuns(t.Context(), "acme", "widget", "v1.0.0"); err != nil || runs != nil {
 			t.Errorf("FailedRuns = %v, %v — an uncaptured run list is the recorded empty", runs, err)
 		}
 
-		if _, err := snap.Asset("acme", "widget", "v1.0.0", "checksums.txt"); err == nil {
+		if _, err := snap.Asset(t.Context(), "acme", "widget", "v1.0.0", "checksums.txt"); err == nil {
 			t.Error("an uncaptured asset replayed as bytes — a missing artifact is not an empty one")
 		}
 	})
@@ -469,17 +530,17 @@ func TestSnapshotUnreadablePaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snap := gh.Snapshot{Dir: dir}
+	snap := openSnapshot(t, dir)
 
-	if _, ok, err := snap.FileAt("acme", "widget", "ci.yml", "v1.0.0"); err == nil {
+	if _, ok, err := snap.FileAt(t.Context(), "acme", "widget", "ci.yml", "v1.0.0"); err == nil {
 		t.Errorf("FileAt = %v, %v — a directory is not a recorded file", ok, err)
 	}
 
-	if _, err := snap.Workflows("acme", "widget"); err == nil {
+	if _, err := snap.Workflows(t.Context(), "acme", "widget"); err == nil {
 		t.Error("Workflows read a file as a directory")
 	}
 
-	if _, err := snap.Workflows("acme", "gadget"); err == nil {
+	if _, err := snap.Workflows(t.Context(), "acme", "gadget"); err == nil {
 		t.Error("Workflows read a directory as a workflow")
 	}
 }
@@ -489,23 +550,44 @@ type failingForge struct{}
 
 var errForgeDown = errors.New("the forge is down")
 
-func (failingForge) ListRepos(string) ([]gh.Repo, error)            { return nil, errForgeDown }
-func (failingForge) ReleaseTags(_, _ string) ([]string, error)      { return nil, errForgeDown }
-func (failingForge) ReleaseAssets(_, _, _ string) ([]string, error) { return nil, errForgeDown }
-func (failingForge) Asset(_, _, _, _ string) ([]byte, error)        { return nil, errForgeDown }
-func (failingForge) ReleaseDate(_, _, _ string) (time.Time, error) {
+func (failingForge) ListRepos(context.Context, string) ([]gh.Repo, error) { return nil, errForgeDown }
+
+func (failingForge) ReleaseTags(_ context.Context, _, _ string) ([]string, error) {
+	return nil, errForgeDown
+}
+
+func (failingForge) ReleaseAssets(_ context.Context, _, _, _ string) ([]string, error) {
+	return nil, errForgeDown
+}
+
+func (failingForge) Asset(_ context.Context, _, _, _, _ string) ([]byte, error) {
+	return nil, errForgeDown
+}
+
+func (failingForge) ReleaseDate(_ context.Context, _, _, _ string) (time.Time, error) {
 	return time.Time{}, errForgeDown
 }
 
-//nolint:gocritic // unnamedResult: the Forge interface documents the results
-func (failingForge) FileAt(_, _, _, _ string) ([]byte, bool, error) { return nil, false, errForgeDown }
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (failingForge) FileAt(_ context.Context, _, _, _, _ string) ([]byte, bool, error) {
+	return nil, false, errForgeDown
+}
 
-func (failingForge) Attestations(_, _, _ string) ([]jsonx.Raw, error) { return nil, errForgeDown }
-func (failingForge) PackageVersionDigest(_, _, _ string) (string, error) {
+func (failingForge) Attestations(_ context.Context, _, _, _ string) ([]jsonx.Raw, error) {
+	return nil, errForgeDown
+}
+
+func (failingForge) PackageVersionDigest(_ context.Context, _, _, _ string) (string, error) {
 	return "", errForgeDown
 }
-func (failingForge) Workflows(_, _ string) ([]workflow.File, error) { return nil, errForgeDown }
-func (failingForge) FailedRuns(_, _, _ string) ([]string, error)    { return nil, errForgeDown }
+
+func (failingForge) Workflows(_ context.Context, _, _ string) ([]workflow.File, error) {
+	return nil, errForgeDown
+}
+
+func (failingForge) FailedRuns(_ context.Context, _, _, _ string) ([]string, error) {
+	return nil, errForgeDown
+}
 
 // TestCaptureRecordsNoFailures pins the documented stance: a snapshot
 // holds FACTS, and a failed read is not a fact about the subject. So
@@ -515,25 +597,28 @@ func TestCaptureRecordsNoFailures(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	rec := gh.Capture{Live: failingForge{}, Dir: dir}
+	rec := newCapture(t, failingForge{}, dir)
 
 	reads := []struct {
 		name string
 		call func() error
 	}{
-		{"ListRepos", func() error { _, err := rec.ListRepos("acme"); return err }},
-		{"ReleaseTags", func() error { _, err := rec.ReleaseTags("acme", "widget"); return err }},
-		{"ReleaseAssets", func() error { _, err := rec.ReleaseAssets("acme", "widget", "v1.0.0"); return err }},
-		{"Asset", func() error { _, err := rec.Asset("acme", "widget", "v1.0.0", "checksums.txt"); return err }},
-		{"FileAt", func() error { _, _, err := rec.FileAt("acme", "widget", "ci.yml", "v1.0.0"); return err }},
-		{"Attestations", func() error { _, err := rec.Attestations("acme", "widget", "aa"); return err }},
+		{"ListRepos", func() error { _, err := rec.ListRepos(t.Context(), "acme"); return err }},
+		{"ReleaseTags", func() error { _, err := rec.ReleaseTags(t.Context(), "acme", "widget"); return err }},
+		{"ReleaseAssets", func() error { _, err := rec.ReleaseAssets(t.Context(), "acme", "widget", "v1.0.0"); return err }},
+		{"Asset", func() error {
+			_, err := rec.Asset(t.Context(), "acme", "widget", "v1.0.0", "checksums.txt")
+			return err
+		}},
+		{"FileAt", func() error { _, _, err := rec.FileAt(t.Context(), "acme", "widget", "ci.yml", "v1.0.0"); return err }},
+		{"Attestations", func() error { _, err := rec.Attestations(t.Context(), "acme", "widget", "aa"); return err }},
 		{"PackageVersionDigest", func() error {
-			_, err := rec.PackageVersionDigest("acme", "widget", "latest")
+			_, err := rec.PackageVersionDigest(t.Context(), "acme", "widget", "latest")
 
 			return err
 		}},
-		{"Workflows", func() error { _, err := rec.Workflows("acme", "widget"); return err }},
-		{"FailedRuns", func() error { _, err := rec.FailedRuns("acme", "widget", "v1.0.0"); return err }},
+		{"Workflows", func() error { _, err := rec.Workflows(t.Context(), "acme", "widget"); return err }},
+		{"FailedRuns", func() error { _, err := rec.FailedRuns(t.Context(), "acme", "widget", "v1.0.0"); return err }},
 	}
 
 	for _, r := range reads {
@@ -560,9 +645,9 @@ func TestCaptureRecordsNoAbsence(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	rec := gh.Capture{Live: scriptedForge{noDigest: true}, Dir: dir}
+	rec := newCapture(t, scriptedForge{noDigest: true}, dir)
 
-	got, err := rec.PackageVersionDigest("acme", "widget", "latest")
+	got, err := rec.PackageVersionDigest(t.Context(), "acme", "widget", "latest")
 	if err != nil || got != "" {
 		t.Fatalf("PackageVersionDigest = %q, %v", got, err)
 	}
@@ -584,9 +669,9 @@ func TestCaptureRecordsNoAbsence(t *testing.T) {
 func TestCaptureRefusesUnrenderableBytes(t *testing.T) {
 	t.Parallel()
 
-	rec := gh.Capture{Live: scriptedForge{}, Dir: t.TempDir()}
+	rec := newCapture(t, scriptedForge{}, t.TempDir())
 
-	if _, err := rec.Attestations("acme", "widget", "unrenderable"); err == nil {
+	if _, err := rec.Attestations(t.Context(), "acme", "widget", "unrenderable"); err == nil {
 		t.Fatal("the capture recorded bytes it cannot render")
 	}
 }
@@ -603,9 +688,92 @@ func TestCaptureFileInTheWayOfAFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rec := gh.Capture{Live: scriptedForge{}, Dir: dir}
+	rec := newCapture(t, scriptedForge{}, dir)
 
-	if _, err := rec.ListRepos("acme"); err == nil {
+	if _, err := rec.ListRepos(t.Context(), "acme"); err == nil {
 		t.Fatal("the capture wrote a file over a directory")
+	}
+}
+
+// TestOpenRecordingRefuses: a recording whose directory cannot be
+// opened refuses: a snapshot at once, a capture at its first write.
+func TestOpenRecordingRefuses(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	locked := filepath.Join(t.TempDir(), "locked")
+	if err := os.Mkdir(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	write := func(dir string) error {
+		_, err := newCapture(t, scriptedForge{}, dir).ListRepos(t.Context(), "acme")
+
+		return err
+	}
+
+	_, absent := gh.OpenSnapshot(filepath.Join(t.TempDir(), "none"))
+
+	for _, tt := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"an absent snapshot", absent, "gh: snapshot: open "},
+		{"a capture that cannot be made", write(file), "gh: capture acme/repos.json: making the directory: mkdir "},
+		{"a capture that cannot be opened", write(locked), "gh: capture acme/repos.json: opening the directory: open "},
+	} {
+		if tt.err == nil || !strings.HasPrefix(tt.err.Error(), tt.want) {
+			t.Errorf("%s: err = %v, want prefix %q", tt.name, tt.err, tt.want)
+		}
+	}
+}
+
+// TestRecordingStaysInside: neither a replay nor a capture follows a
+// symlink out of its directory, on any of the paths that open one.
+func TestRecordingStaysInside(t *testing.T) {
+	t.Parallel()
+
+	outside := t.TempDir()
+	for _, p := range []string{"rules", "workflows", "attestations"} {
+		if err := os.MkdirAll(filepath.Join(outside, "widget", p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for p, content := range map[string]string{
+		"repos.json": `[]`, "widget/rules/rulesets.json": `[]`,
+		"widget/workflows/ci.yml": "jobs: {}\n", "widget/attestations/aa.json": `[]`,
+	} {
+		if err := os.WriteFile(filepath.Join(outside, filepath.FromSlash(p)), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dir := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(dir, "acme")); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, rec := openSnapshot(t, dir), newCapture(t, scriptedForge{}, dir)
+
+	for name, call := range map[string]func() error{
+		"a listing":        func() error { _, err := snap.ListRepos(t.Context(), "acme"); return err },
+		"a rules read":     func() error { _, err := snap.Rulesets(t.Context(), "acme", "widget"); return err },
+		"a directory":      func() error { _, err := snap.Workflows(t.Context(), "acme", "widget"); return err },
+		"a recorded store": func() error { _, err := snap.Attestations(t.Context(), "acme", "widget", "aa"); return err },
+		"a capture":        func() error { _, err := rec.ReleaseTags(t.Context(), "acme", "widget"); return err },
+	} {
+		if err := call(); err == nil || !strings.Contains(err.Error(), "path escapes from parent") {
+			t.Errorf("%s: err = %v, want the escape refused", name, err)
+		}
+	}
+
+	if _, err := os.Stat(filepath.Join(outside, "widget", "tags.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the capture wrote outside its directory: %v", err)
 	}
 }

@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+
+	"github.com/monumental-archive/stele/internal/proc"
 )
 
 // ErrZeroPackages reports an SBOM that parsed to zero packages — a
@@ -23,7 +25,7 @@ var ErrZeroPackages = errors.New("osv: the SBOM parsed to zero packages")
 
 // Scanner scans one SBOM's bytes and returns the scanner's JSON.
 type Scanner interface {
-	Scan(sbom []byte) ([]byte, error)
+	Scan(ctx context.Context, sbom []byte) ([]byte, error)
 }
 
 // zeroPackagesExit is osv-scanner's exit code for an input that
@@ -41,7 +43,7 @@ type Runner struct {
 
 // Scan implements Scanner: the SBOM bytes go to a scratch file (the
 // scanner reads paths), the JSON report comes back.
-func (r Runner) Scan(sbom []byte) ([]byte, error) {
+func (r Runner) Scan(ctx context.Context, sbom []byte) ([]byte, error) {
 	bin := r.Bin
 	if bin == "" {
 		bin = "osv-scanner"
@@ -64,13 +66,11 @@ func (r Runner) Scan(sbom []byte) ([]byte, error) {
 
 	var stdout bytes.Buffer
 
-	// The CLI has no cancellation surface; context.Background is the
-	// honest parent.
 	//nolint:gosec // the binary name is operator configuration
-	cmd := exec.CommandContext(context.Background(), bin, "scan", "source", "-L", f.Name(), "--format", "json")
+	cmd := exec.CommandContext(ctx, bin, "scan", "source", "-L", f.Name(), "--format", "json")
 	cmd.Stdout = &stdout
 
-	err = cmd.Run()
+	err = proc.Run(ctx, cmd)
 
 	var exitErr *exec.ExitError
 

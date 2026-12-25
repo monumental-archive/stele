@@ -4,6 +4,7 @@
 package assert_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -22,7 +23,7 @@ type storeShaped struct {
 	asked []string
 }
 
-func (s *storeShaped) Verify(owner, repo, _ string, _ []assert.Candidate, _ string) error {
+func (s *storeShaped) Verify(_ context.Context, owner, repo, _ string, _ []assert.Candidate, _ string) error {
 	s.asked = append(s.asked, owner+"/"+repo)
 
 	if s.held[owner+"/"+repo] {

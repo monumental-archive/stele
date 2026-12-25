@@ -233,15 +233,15 @@ func keyParts(it unstable.Iterator) []string {
 // alternative — the bash's — is `taplo get` in one place and version
 // regexes in another.
 //
-//nolint:gocritic // unnamedResult: the value, whether it was declared, and any error
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func CargoPackageField(root, field string) (string, bool, error) {
-	data, err := os.ReadFile(filepath.Join(root, cargoFile)) //nolint:gosec // a tree the operator named
+	data, err := readIn(root, cargoFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", false, nil
 	}
 
 	if err != nil {
-		return "", false, fmt.Errorf("manifest: reading %s: %w", cargoFile, err)
+		return "", false, fmt.Errorf("manifest: %w", err)
 	}
 
 	records, err := cargoRecords(data)
@@ -281,31 +281,20 @@ func stringField(records []record, key []string) (string, bool) {
 // The site names the file the version was read from, so a refusal
 // points at the line that carries it.
 func MemberVersion(root, dir string) (Site, error) {
-	absRoot, err := filepath.Abs(root)
+	member, err := memberPath(root, dir)
 	if err != nil {
-		return Site{}, fmt.Errorf("manifest: %w", err)
-	}
-
-	member := dir
-	if !filepath.IsAbs(member) {
-		member = filepath.Join(absRoot, member)
-	}
-
-	if rel, rerr := filepath.Rel(absRoot, member); rerr != nil || rel == ".." ||
-		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return Site{}, fmt.Errorf("manifest: %s is outside the tree at %s — the package judged is the tree's", dir,
-			root)
+		return Site{}, err
 	}
 
 	path := filepath.Join(member, cargoFile)
 
-	data, err := os.ReadFile(path) //nolint:gosec // a directory inside the tree the operator named
+	data, err := readIn(root, path)
 	if errors.Is(err, os.ErrNotExist) {
 		return Site{}, fmt.Errorf("manifest: no %s at %s — the package to judge is not there", cargoFile, dir)
 	}
 
 	if err != nil {
-		return Site{}, fmt.Errorf("manifest: reading %s: %w", path, err)
+		return Site{}, fmt.Errorf("manifest: %w", err)
 	}
 
 	records, _, err := cargoDocument(data)
@@ -326,7 +315,28 @@ func MemberVersion(root, dir string) (Site, error) {
 			shown)
 	}
 
-	return workspaceVersion(absRoot, member, records, shown)
+	return workspaceVersion(root, member, records, shown)
+}
+
+// memberPath is dir as a path inside the tree at root. A relative dir
+// is already relative to the tree; an absolute one has to lie in it.
+func memberPath(root, dir string) (string, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("manifest: %w", err)
+	}
+
+	member := dir
+	if !filepath.IsAbs(member) {
+		member = filepath.Join(absRoot, member)
+	}
+
+	rel, err := filepath.Rel(absRoot, member)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("manifest: %s is outside the tree at %s — the package judged is the tree's", dir, root)
+	}
+
+	return rel, nil
 }
 
 // inheritsVersion reports `version.workspace = true` under [package].
@@ -349,7 +359,9 @@ func workspaceVersion(root, member string, records []record, shown string) (Site
 		return Site{}, fmt.Errorf("manifest: %s inherits its version: %w", shown, err)
 	}
 
-	data, err := os.ReadFile(filepath.Join(wsDir, cargoFile)) //nolint:gosec // inside the tree, found above
+	path := filepath.Join(wsDir, cargoFile)
+
+	data, err := readIn(root, path)
 	if err != nil {
 		return Site{}, fmt.Errorf("manifest: %s inherits its version: %w", shown, err)
 	}
@@ -362,10 +374,10 @@ func workspaceVersion(root, member string, records []record, shown string) (Site
 	site, ok := versionSite(wsRecords, workspaceTable, packageTable)
 	if !ok {
 		return Site{}, fmt.Errorf("manifest: %s inherits its version, but its workspace root %s carries no"+
-			" workspace.package.version", shown, relTo(root, filepath.Join(wsDir, cargoFile)))
+			" workspace.package.version", shown, path)
 	}
 
-	site.Path = relTo(root, filepath.Join(wsDir, cargoFile))
+	site.Path = path
 	site.Field += ", inherited by " + shown
 
 	return site, nil
@@ -374,14 +386,15 @@ func workspaceVersion(root, member string, records []record, shown string) (Site
 // workspaceRoot is the directory a member's workspace lives in: the
 // one its package.workspace names, or the nearest directory — the
 // member's own first, as Cargo searches — whose Cargo.toml declares
-// [workspace], no higher than root.
+// [workspace], no higher than the tree. member and the answer are paths
+// inside the tree.
 func workspaceRoot(root, member string, records []record) (string, error) {
 	if named, ok := stringField(records, []string{packageTable, workspaceTable}); ok {
 		return filepath.Join(member, named), nil
 	}
 
 	for dir := member; ; dir = filepath.Dir(dir) {
-		declares, err := declaresWorkspace(filepath.Join(dir, cargoFile))
+		declares, err := declaresWorkspace(root, filepath.Join(dir, cargoFile))
 		if err != nil {
 			return "", err
 		}
@@ -390,22 +403,22 @@ func workspaceRoot(root, member string, records []record) (string, error) {
 			return dir, nil
 		}
 
-		if dir == root || dir == filepath.Dir(dir) {
+		if dir == filepath.Dir(dir) {
 			return "", errors.New("no enclosing Cargo.toml in the tree declares [workspace]")
 		}
 	}
 }
 
-// declaresWorkspace reports whether a Cargo.toml declares a
-// [workspace] table; an absent file declares nothing.
-func declaresWorkspace(path string) (bool, error) {
-	data, err := os.ReadFile(path) //nolint:gosec // a directory inside the tree, on the walk up
+// declaresWorkspace reports whether the Cargo.toml at a path inside the
+// tree declares a [workspace] table; an absent file declares nothing.
+func declaresWorkspace(root, path string) (bool, error) {
+	data, err := readIn(root, path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 
 	if err != nil {
-		return false, fmt.Errorf("reading %s: %w", path, err)
+		return false, err
 	}
 
 	records, tables, err := cargoDocument(data)
@@ -420,14 +433,4 @@ func declaresWorkspace(path string) (bool, error) {
 	}
 
 	return slices.ContainsFunc(records, func(r record) bool { return r.key[0] == workspaceTable }), nil
-}
-
-// relTo renders path relative to root for a refusal, or as it is when
-// it is not under root.
-func relTo(root, path string) string {
-	if rel, err := filepath.Rel(root, path); err == nil {
-		return rel
-	}
-
-	return path
 }

@@ -2,12 +2,16 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// stubHistory is the derive verb's history seam. Every read can be made
+// stubHistory is the history a derive mode is handed. Every read can be made
 // to fail independently, because a guard that fires only when git is
 // unhappy is the least exercised code here.
 type stubHistory struct {
@@ -23,13 +27,13 @@ type stubHistory struct {
 	commitTime string
 }
 
-func (s *stubHistory) Tags(string) ([]string, error) { return s.tags, s.tagsErr }
+func (s *stubHistory) Tags(context.Context, string) ([]string, error) { return s.tags, s.tagsErr }
 
 // AllTags answers the names-taken question. It defaults to the
 // reachable set: a stub whose two answers differ is stating a
 // maintenance branch, and every test that does not say so means the
 // ordinary repository where they agree.
-func (s *stubHistory) AllTags() ([]string, error) {
+func (s *stubHistory) AllTags(context.Context) ([]string, error) {
 	if s.allTagsErr != nil {
 		return nil, s.allTagsErr
 	}
@@ -41,11 +45,22 @@ func (s *stubHistory) AllTags() ([]string, error) {
 	return s.tags, nil
 }
 
-func (s *stubHistory) Commits(_, _ string, _ ...string) ([]string, error) {
+func (s *stubHistory) Commits(_ context.Context, _, _ string, _ ...string) ([]string, error) {
 	return s.commits, s.revsErr
 }
 
-func (s *stubHistory) CommitTime(string) (string, error) {
+// PathsBetween and FileAt answer for a repository that keeps no records:
+// the rows that measure one read a real repository.
+func (s *stubHistory) PathsBetween(context.Context, string, string, ...string) ([]string, error) {
+	return nil, nil
+}
+
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (s *stubHistory) FileAt(context.Context, string, string) ([]byte, bool, error) {
+	return nil, false, nil
+}
+
+func (s *stubHistory) CommitTime(context.Context, string) (string, error) {
 	if s.timeErr != nil {
 		return "", s.timeErr
 	}
@@ -53,7 +68,7 @@ func (s *stubHistory) CommitTime(string) (string, error) {
 	return s.commitTime, nil
 }
 
-func (s *stubHistory) Message(rev string) (string, error) {
+func (s *stubHistory) Message(_ context.Context, rev string) (string, error) {
 	if s.msgErr != nil {
 		return "", s.msgErr
 	}
@@ -61,32 +76,142 @@ func (s *stubHistory) Message(rev string) (string, error) {
 	return s.messages[rev], nil
 }
 
-// withHistory swaps the seam for one test and restores it after.
-func withHistory(t *testing.T, h deriveHistory, err error) {
+// withHistory hands e a scripted history to derive from.
+func withHistory(e *env, h deriveHistory, err error) {
+	e.openDeriveGit = func(context.Context, string) (deriveHistory, error) { return h, err }
+}
+
+// runDeriveIn runs `stele derive` in e.
+func runDeriveIn(t *testing.T, e *env, args []string, stdout, stderr io.Writer) int {
 	t.Helper()
 
-	previous := openDeriveGit
-	openDeriveGit = func(string) (deriveHistory, error) { return h, err }
-
-	t.Cleanup(func() { openDeriveGit = previous })
+	return runIn(t, e, append([]string{verbDerive}, args...), stdout, stderr)
 }
 
 func TestDeriveCmdUsage(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		args []string
-		want int
+		want string
 	}{
-		{name: "no mode", args: nil, want: exitUsage},
-		{name: "unknown mode", args: []string{"nonsense"}, want: exitUsage},
-		{name: "no git dir", args: []string{"version"}, want: exitUsage},
-		{name: "unknown flag", args: []string{"version", "--nope"}, want: exitUsage},
+		{name: "no mode", want: "stele derive: a mode is required: "},
+		{name: "unknown mode", args: []string{"nonsense"}, want: `stele derive: unknown mode "nonsense"`},
+		{name: "no git dir", args: []string{"version"}, want: "stele derive version: --git-dir is required\n"},
+		{
+			name: "unknown flag", args: []string{"version", "--nope"},
+			want: "stele derive version: flag provided but not defined: -nope\n",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tc.args, &stdout, &stderr); got != tc.want {
-				t.Errorf("deriveCmd(%v) = %d, want %d (stderr: %s)", tc.args, got, tc.want, stderr.String())
+			got := runDeriveIn(t, newTestEnv(t), tc.args, &stdout, &stderr)
+			if got != exitUsage || !strings.HasPrefix(stderr.String(), tc.want) {
+				t.Errorf("derive(%v) = %d, %q; want %d and %q", tc.args, got, stderr.String(), exitUsage, tc.want)
+			}
+		})
+	}
+}
+
+// TestDeriveHelp holds what the verb says of itself: the synopsis of its
+// modes, and the flags of each mode this file declares, whose defaults
+// are conventions a caller that passes none relies on. A text changed on
+// purpose is changed in its golden under testdata/derive-help too.
+func TestDeriveHelp(t *testing.T) {
+	t.Parallel()
+
+	golden := func(name string) string {
+		return readFile(t, filepath.Join("testdata", "derive-help", name+".golden"))
+	}
+
+	if got, want := deriveCommand().synopsis(), golden("synopsis"); got != want {
+		t.Errorf("synopsis =\n%s\nwant\n%s", got, want)
+	}
+
+	for _, mode := range []string{deriveVersion, deriveNotes, deriveBump, deriveReleasePlan, deriveCommit} {
+		var stdout, stderr bytes.Buffer
+
+		if code := runDeriveIn(t, newTestEnv(t), []string{mode, "-h"}, &stdout, &stderr); code != exitOK {
+			t.Fatalf("derive %s -h = %d, want %d (stderr: %s)", mode, code, exitOK, stderr.String())
+		}
+
+		// The flag package indents with a tab, which no text file of this
+		// tree holds.
+		got := strings.ReplaceAll(stdout.String(), "\t", "    ")
+		if want := golden(mode); got != want {
+			t.Errorf("derive %s -h =\n%s\nwant\n%s", mode, got, want)
+		}
+	}
+}
+
+// rangeHistory keeps the range it was asked for.
+type rangeHistory struct {
+	*stubHistory
+
+	asked []string
+}
+
+func (r *rangeHistory) Commits(ctx context.Context, from, to string, paths ...string) ([]string, error) {
+	r.asked = append([]string{from, to}, paths...)
+
+	return r.stubHistory.Commits(ctx, from, to, paths...)
+}
+
+// The range is what decides the version, so what git is asked for is
+// held: from the base's tag, or from the beginning where nothing is
+// released, to the ref, within the paths the component owns.
+func TestDeriveAsksForTheRangeSinceTheBase(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		tags []string
+		want []string
+	}{
+		{name: "since the base's tag", tags: []string{"v1.2.3"}, want: []string{"v1.2.3", "HEAD"}},
+		{name: "from the beginning", want: []string{"", "HEAD"}},
+		{
+			name: "to a named ref, within paths", tags: []string{"v1.2.3"},
+			args: []string{"--ref", "release/1.x", "--paths", "core, docs"},
+			want: []string{"v1.2.3", "release/1.x", "core", "docs"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, hist := newTestEnv(t), &rangeHistory{stubHistory: &stubHistory{tags: tc.tags}}
+			withHistory(e, hist, nil)
+
+			var stdout, stderr bytes.Buffer
+
+			args := append([]string{"version", "--git-dir", "."}, tc.args...)
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitOK, stderr.String())
+			}
+
+			if !slices.Equal(hist.asked, tc.want) {
+				t.Errorf("the range asked for = %q, want %q", hist.asked, tc.want)
+			}
+		})
+	}
+}
+
+// A date that cannot be read is no date: nothing stands in for it.
+func TestDerivedDateRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hist *stubHistory
+		want string
+	}{
+		{name: "git cannot say", hist: &stubHistory{timeErr: errors.New("git said no")}, want: "git said no"},
+		{
+			name: "what git says is no date", hist: &stubHistory{commitTime: "2026"},
+			want: `derive: main reported no usable commit date ("2026"): `,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &derived{history: tc.hist, ref: "main"}
+
+			got, err := d.date(t.Context())
+			if got != "" || err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+				t.Errorf("date() = %q, %v; want no date and %q", got, err, tc.want)
 			}
 		})
 	}
@@ -128,13 +253,14 @@ func TestDeriveRefusals(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			withHistory(t, tc.hist, tc.open)
+			e := newTestEnv(t)
+			withHistory(e, tc.hist, tc.open)
 
 			var stdout, stderr bytes.Buffer
 
 			args := append([]string{"version", "--git-dir", "."}, tc.args...)
-			if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.match) {
@@ -167,7 +293,8 @@ func TestDeriveVersionReports(t *testing.T) {
 				commits:  []string{"a"},
 				messages: map[string]string{"a": "fix: repair it"},
 			},
-			want: []string{"base 1.2.3", "bump=patch", "version=1.2.4", "tag=v1.2.4"},
+			want:     []string{"base 1.2.3", "bump=patch\n", "version=1.2.4", "tag=v1.2.4"},
+			unwanted: []string{"not conventional"},
 		},
 		{
 			name: "nothing to release",
@@ -224,13 +351,14 @@ func TestDeriveVersionReports(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			withHistory(t, tc.hist, nil)
+			e := newTestEnv(t)
+			withHistory(e, tc.hist, nil)
 
 			var stdout, stderr bytes.Buffer
 
 			args := append([]string{"version", "--git-dir", "."}, tc.args...)
-			if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitOK, stderr.String())
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitOK, stderr.String())
 			}
 
 			for _, want := range tc.want {
@@ -250,15 +378,16 @@ func TestDeriveVersionReports(t *testing.T) {
 
 // A tool that fails to say what it derived must not report success.
 func TestDeriveWriterFailure(t *testing.T) {
-	withHistory(t, &stubHistory{
+	e := newTestEnv(t)
+	withHistory(e, &stubHistory{
 		commits:  []string{"a"},
 		messages: map[string]string{"a": "feat: the first thing"},
 	}, nil)
 
 	var stderr bytes.Buffer
 
-	if got := deriveCmd([]string{"version", "--git-dir", "."}, failWriterI{}, &stderr); got != exitIO {
-		t.Errorf("deriveCmd = %d, want %d", got, exitIO)
+	if got := runDeriveIn(t, e, []string{"version", "--git-dir", "."}, failWriterI{}, &stderr); got != exitIO {
+		t.Errorf("derive = %d, want %d", got, exitIO)
 	}
 }
 
@@ -379,15 +508,16 @@ func TestDeriveVersionReleaseAs(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			withHistory(t, tc.hist, nil)
+			e := newTestEnv(t)
+			withHistory(e, tc.hist, nil)
 
 			var stdout, stderr bytes.Buffer
 
-			code := deriveCmd(append([]string{"version", "--git-dir", "."}, tc.args...), &stdout, &stderr)
+			code := runDeriveIn(t, e, append([]string{"version", "--git-dir", "."}, tc.args...), &stdout, &stderr)
 
 			if tc.refus != "" {
 				if code != exitRefused {
-					t.Fatalf("deriveCmd = %d, want %d (stdout: %s)", code, exitRefused, stdout.String())
+					t.Fatalf("derive = %d, want %d (stdout: %s)", code, exitRefused, stdout.String())
 				}
 
 				if !strings.Contains(stderr.String(), tc.refus) {
@@ -398,7 +528,7 @@ func TestDeriveVersionReleaseAs(t *testing.T) {
 			}
 
 			if code != exitOK {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", code, exitOK, stderr.String())
+				t.Fatalf("derive = %d, want %d (stderr: %s)", code, exitOK, stderr.String())
 			}
 
 			for _, want := range tc.want {

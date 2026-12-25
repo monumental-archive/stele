@@ -7,23 +7,61 @@
 package convcommit_test
 
 import (
+	"errors"
+	"regexp"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/convcommit"
 )
+
+// breakingLineRE finds a line below the header that starts with a
+// breaking token and its separator, or the token and colon git leaves
+// where the separator ended the line. The header is not one of them:
+// "BREAKING-CHANGE: x" on the first line is a commit type (§1).
+var breakingLineRE = regexp.MustCompile(`\nBREAKING[ -]CHANGE:(?: |\r?\n|$)`)
+
+// oneLineRE is one line of text, or none: no whitespace and no control
+// character but single spaces, each between two others.
+var oneLineRE = regexp.MustCompile(`^(?:[^\pZ\p{Cc}]+(?: [^\pZ\p{Cc}]+)*)?$`)
 
 func FuzzParse(f *testing.F) {
 	f.Add("feat(assert): re-verify the corpus with --depth full (#78)\n\nBody text.\n\nCloses #4.")
 	f.Add("fix(assert): retry transport, split classes, narrow the burn (#70)")
 	f.Add("chore: release v0.5.0 (#72)")
 	f.Add("feat!: breaking\n\nBREAKING CHANGE: the flag is gone")
+	f.Add("feat: replace the flag\n\nBREAKING CHANGE: \nthe old flag is gone\n")
+	f.Add("feat: replace the flag\n\nBREAKING CHANGE:\nthe old flag is gone\n")
+	f.Add("feat: replace the flag\n\nBREAKING-CHANGE:\n  the old flag is gone\n")
+	f.Add("feat!: replace the flag\n\nBREAKING CHANGE: the old flag is gone.\n" +
+		"BREAKING CHANGE: the config key is renamed.\n")
+	f.Add("feat: replace the flag\n\nBREAKING CHANGE: a break.\nRelease-Note:\n  a note\n")
+	f.Add("BREAKING-CHANGE: a type, not a footer")
 	f.Add("revert: \"feat(x): y\"")
+	f.Add("feat(x\rbreaking=true): y")
+	f.Add("feat(\x1b[31mx): one\x1cthing\u2028## [9.9.9] - forged")
+	f.Add("feat(\u00a0): \x00")
 	f.Add("not a conventional message at all")
 	f.Add("")
 
-	f.Fuzz(func(_ *testing.T, message string) {
-		if _, err := convcommit.Parse(message); err != nil {
-			return // a refusal is an answer; only a panic is a finding
+	f.Fuzz(func(t *testing.T, message string) {
+		commit, err := convcommit.Parse(message)
+		if err != nil {
+			// A refusal is an answer, and there is one kind of it.
+			if !errors.Is(err, convcommit.ErrNotConventional) {
+				t.Errorf("Parse(%q) error = %v, want it to wrap ErrNotConventional", message, err)
+			}
+
+			return
+		}
+
+		for _, value := range []string{commit.Scope(), commit.Description()} {
+			if !oneLineRE.MatchString(value) {
+				t.Errorf("Parse(%q) holds %q, want one line of text", message, value)
+			}
+		}
+
+		if breakingLineRE.MatchString(message) && !commit.IsBreaking() {
+			t.Errorf("Parse(%q) declares a break and IsBreaking() = false", message)
 		}
 	})
 }

@@ -7,10 +7,11 @@
 package verify
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
-	"sort"
 
 	"github.com/monumental-archive/stele/internal/enrichment"
 	"github.com/monumental-archive/stele/internal/intoto"
@@ -24,18 +25,13 @@ import (
 // every subject. Constructor: VSA, alone.
 type VSAVerdict struct {
 	levels         []string
-	subjects       int
 	sourceRevision string
 }
 
-// Levels reports the verified levels the VSA claimed — already
-// checked to contain the policy's target.
-func (v *VSAVerdict) Levels() []string {
-	out := make([]string, len(v.levels))
-	copy(out, v.levels)
-
-	return out
-}
+// Levels reports the levels every subject's verdict claims, sorted —
+// already checked to contain the policy's target. A fold across
+// subjects, never a loop survivor.
+func (v *VSAVerdict) Levels() []string { return slices.Clone(v.levels) }
 
 // SourceRevision is the commit the release was built from, as the
 // verified enrichment claims it — empty when the policy declares no
@@ -44,78 +40,46 @@ func (v *VSAVerdict) Levels() []string {
 // fold across subjects, never a loop survivor.
 func (v *VSAVerdict) SourceRevision() string { return v.sourceRevision }
 
-// SubjectLevels pairs one release subject with the levels its
-// verified verdict claimed, and the attester that claimed them.
-// Constructor: VSALevels, alone — the levels here have been through
-// every step of the spec's procedure except the last.
-type SubjectLevels struct {
-	subject    Subject
-	levels     []string
-	attesterID string
-}
-
-// Subject is the release subject these levels were claimed for.
-func (s *SubjectLevels) Subject() Subject { return s.subject }
-
-// Levels are the claimed levels, copied.
-func (s *SubjectLevels) Levels() []string {
-	out := make([]string, len(s.levels))
-	copy(out, s.levels)
-
-	return out
-}
-
-// AttesterID is the verifier.id the verdict claimed — asserted to BE
-// the signing identity, which is what makes it a trust-map key.
-func (s *SubjectLevels) AttesterID() string { return s.attesterID }
-
-// VSALevels runs the spec's verification procedure over every
-// subject's published verdict and returns what each one CLAIMED,
-// plus the one source revision the enrichment claims name — steps 1
-// through 6, stopping before step 7. The last step compares the
-// claim with an expectation, and the two callers want different
-// things from it: `verify vsa` demands the target level and refuses
-// otherwise, `stele level` computes what the claim supports. Proving
-// and demanding are split so an underclaim stays computable instead
-// of becoming an error.
+// VSA verifies the published verdict over every subject of one
+// release: the spec's seven steps and, where the policy declares one,
+// the enrichment claim beside each verdict. The enrichment proof is
+// part of this procedure and not a second entry point, so no caller
+// can take the verdict and decline the obligation (#86).
 //
-// THE INVARIANT OF THIS SPLIT: every PROVING obligation lives here,
-// and only the comparison with an expectation lives in VSA. A leg
-// that proves less than `verify vsa` proves would be an opt-out path
-// around an obligation deliberately placed inside the engine — which
-// is exactly what putting the enrichment leg inside VSA was for
-// (#86). The enrichment proof is therefore on THIS side of the
-// split, and `stele level build` passes the empty demand: a
-// stranger's read owes the whole universal obligation.
+// Steps 1 through 6 prove what every subject's verdict claims, and
+// only then does step 7 hold each claim to the policy's target level:
+// a release with an unproven subject is refused for that, never for
+// the level another subject claims.
 //
 // demand carries what this release's artifacts owe their enrichment
 // claims (three states, documented on EnrichmentDemand).
-func VSALevels(
-	p *policy.Policy, c Coords, subjects []Subject, pins Pins,
-	store Store, bv BundleVerifier, log Logf, demand *EnrichmentDemand,
-) ([]SubjectLevels, string, error) {
+func VSA(
+	ctx context.Context, p *policy.Policy, c Coords, subjects []Subject, pins Pins,
+	store *StoreView, bv BundleVerifier, log Logf, demand *EnrichmentDemand,
+) (*VSAVerdict, error) {
 	switch {
 	case p.Trust.Verdict == nil:
-		return nil, "", errors.New("verify: the policy declares no trust.verdict — vsa verification needs one")
+		return nil, errors.New("verify: the policy declares no trust.verdict — vsa verification needs one")
 	case p.Build == nil:
-		return nil, "", errors.New("verify: the policy declares no build section — vsa verification needs one")
+		return nil, errors.New("verify: the policy declares no build section — vsa verification needs one")
 	}
 
 	if err := validateInputs(c, subjects, pins); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 
 	// An incoherent demand is a defect in the POLICIES, refused
 	// before any subject is judged — never a finding pinned on a
 	// release that did nothing wrong.
 	if err := validateDemand(p.Build.Enrichment, demand); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 
 	root := verdictIdentity(p, c, pins)
-	resource := expand(*p.Build.ResourceURI, c)
+	resource := p.Build.ResourceURI.For(c.Owner, c.Repo, c.Tag, c.Version())
 
-	out := make([]SubjectLevels, 0, len(subjects))
+	// What each subject's verdict claims, in subject order.
+	claimed := make([][]string, 0, len(subjects))
 
 	// Revisions are accumulated as a set: the claimed source commit
 	// is a fold over every subject, so disagreement is a refusal and
@@ -123,12 +87,12 @@ func VSALevels(
 	revisions := map[string]bool{}
 
 	for _, s := range subjects {
-		got, pred, err := vsaForSubject(p, c, s, root, resource, store, bv, demand)
+		levels, pred, err := vsaForSubject(ctx, p, c, s, root, resource, store, bv, demand)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 
-		out = append(out, SubjectLevels{subject: s, levels: got, attesterID: root.uri})
+		claimed = append(claimed, levels)
 
 		if pred != nil {
 			revisions[pred.Revision()] = true
@@ -137,41 +101,23 @@ func VSALevels(
 
 	revision, err := oneEnrichmentRevision(revisions)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 
 	log("verify: vsa %s@%s: verdict verified over %d subject(s)", c.Slug(), c.Tag, len(subjects))
 
-	return out, revision, nil
-}
-
-// VSA verifies the published verdict over every subject of one
-// release: VSALevels' six steps and the enrichment proof, plus the
-// spec's step 7 — every subject's verdict must claim the policy's
-// target level.
-func VSA(
-	p *policy.Policy, c Coords, subjects []Subject, pins Pins,
-	store Store, bv BundleVerifier, log Logf, demand *EnrichmentDemand,
-) (*VSAVerdict, error) {
-	claimed, revision, err := VSALevels(p, c, subjects, pins, store, bv, log, demand)
-	if err != nil {
-		return nil, err
-	}
-
-	var levels []string
-
 	want := *p.Build.TargetLevel
 
-	for i := range claimed {
+	for i, s := range subjects {
 		// The spec's step 7 verbatim: verifiedLevels contains the
 		// expected value. The one-per-track rule already held above, so
 		// containment cannot be a lower level smuggled beside a higher.
-		if !slices.Contains(claimed[i].levels, want) {
-			return nil, fmt.Errorf("verify: %s: verifiedLevels does not claim %s", claimed[i].subject.Name, want)
+		if !slices.Contains(claimed[i], want) {
+			return nil, fmt.Errorf("verify: %s: verifiedLevels does not claim %s", s.Name, want)
 		}
-
-		levels = claimed[i].levels
 	}
+
+	levels := commonLevels(claimed)
 
 	log("verify: vsa %s@%s: verdict claims %v", c.Slug(), c.Tag, levels)
 
@@ -179,7 +125,26 @@ func VSA(
 		log("verify: vsa %s@%s: enrichment verified, source revision %s", c.Slug(), c.Tag, revision)
 	}
 
-	return &VSAVerdict{levels: levels, subjects: len(claimed), sourceRevision: revision}, nil
+	return &VSAVerdict{levels: levels, sourceRevision: revision}, nil
+}
+
+// commonLevels folds the subjects' level lists into the set of values
+// present in every one of them, sorted, so neither the subjects' order
+// nor any one list's order reaches the result.
+func commonLevels(claimed [][]string) []string {
+	common := map[string]bool{}
+
+	for _, levels := range claimed {
+		for _, level := range levels {
+			common[level] = true
+		}
+	}
+
+	for _, levels := range claimed {
+		maps.DeleteFunc(common, func(level string, _ bool) bool { return !slices.Contains(levels, level) })
+	}
+
+	return slices.Sorted(maps.Keys(common))
 }
 
 // oneEnrichmentRevision collapses the per-subject claims into the one
@@ -187,21 +152,14 @@ func VSA(
 // subjects means the enrichment describes two builds, which is not a
 // fact about this release.
 func oneEnrichmentRevision(revisions map[string]bool) (string, error) {
-	switch len(revisions) {
+	got := slices.Sorted(maps.Keys(revisions))
+
+	switch len(got) {
 	case 0:
 		return "", nil
 	case 1:
-		for rev := range revisions {
-			return rev, nil
-		}
+		return got[0], nil
 	}
-
-	got := make([]string, 0, len(revisions))
-	for rev := range revisions {
-		got = append(got, rev)
-	}
-
-	sort.Strings(got)
 
 	return "", fmt.Errorf(
 		"verify: the release's enrichment claims name %d source revisions %v — one release was built from one commit",
@@ -215,11 +173,11 @@ func oneEnrichmentRevision(revisions map[string]bool) (string, error) {
 // signer. A release absent from the list verifies under the current
 // root or refuses, loudly; try-each is unrepresentable.
 func verdictIdentity(p *policy.Policy, c Coords, pins Pins) verdictRoot {
-	workflow, pin := expandWorkflow(*p.Trust.Verdict.VerifierWorkflow, c), pins.Machinery
+	workflow, pin := p.Trust.Verdict.VerifierWorkflow.For(c.Owner, c.Repo), pins.Machinery
 
 	for _, lv := range p.Trust.Verdict.LegacyVerdicts {
 		if *lv.Repository == c.Slug() && *lv.Tag == c.Tag {
-			workflow, pin = expandWorkflow(*lv.SignerWorkflow, c), pins.Signer
+			workflow, pin = lv.SignerWorkflow.For(c.Owner, c.Repo), pins.Signer
 
 			break
 		}
@@ -235,7 +193,7 @@ func verdictIdentity(p *policy.Policy, c Coords, pins Pins) verdictRoot {
 	return verdictRoot{
 		id:  trust.Identity{SAN: workflowSAN(workflow, identityRef(workflow, c, pin)), Issuer: *p.Issuer},
 		pin: pin,
-		uri: serverURL + "/" + expandWorkflow(*p.Trust.Verdict.VerifierWorkflow, c),
+		uri: serverURL + "/" + p.Trust.Verdict.VerifierWorkflow.For(c.Owner, c.Repo),
 	}
 }
 
@@ -258,10 +216,10 @@ type verdictRoot struct {
 // anywhere in a subject's store is a refusal, which is the stance the
 // provenance pass already takes over the same bundles.
 func vsaForSubject(
-	p *policy.Policy, c Coords, s Subject, root verdictRoot, resource string,
-	store Store, bv BundleVerifier, demand *EnrichmentDemand,
+	ctx context.Context, p *policy.Policy, c Coords, s Subject, root verdictRoot, resource string,
+	store *StoreView, bv BundleVerifier, demand *EnrichmentDemand,
 ) ([]string, *enrichment.Predicate, error) {
-	bundles, err := store.Bundles(c.Slug(), s.SHA256)
+	bundles, err := store.Bundles(ctx, c.Slug(), s.SHA256)
 	if err != nil {
 		return nil, nil, fmt.Errorf("verify: %s: no attestation retrievable: %w", s.Name, err)
 	}
@@ -297,7 +255,7 @@ func vsaForSubject(
 		return nil, nil, fmt.Errorf("verify: %s: no verdict found for this subject", s.Name)
 	}
 
-	levels, err := judgeVSA(p, s, *verdict, root, resource, bv)
+	levels, err := judgeVSA(s, *verdict, root, resource, bv)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -339,8 +297,7 @@ func peekPredicateType(s Subject, sb StoredBundle, bv BundleVerifier) (string, e
 // verifier identity as a tautology with the certificate, resource,
 // result, and levels.
 func judgeVSA(
-	_ *policy.Policy, s Subject, sb StoredBundle, root verdictRoot, resource string,
-	bv BundleVerifier,
+	s Subject, sb StoredBundle, root verdictRoot, resource string, bv BundleVerifier,
 ) ([]string, error) {
 	verified, err := bv.Attestation(sb.Bundle, root.id, s.SHA256)
 	if err != nil {

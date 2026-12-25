@@ -8,6 +8,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/placeholder/placeholdertest"
 	"github.com/monumental-archive/stele/internal/report"
 )
 
@@ -21,11 +22,10 @@ const sourceAsset = "source-verdict.json"
 // from the given machinery version, beside a tags section declaring
 // the given epochs. The fixture release's machinery version is 9.9.9.
 func sourcePolicyJSON(from, epochs string) string {
-	doc := strings.Replace(testPolicyJSON, `"schema": 9,`, `"schema": 9,
-  "issuer": "https://token.example.com",
-  "tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
+	doc := strings.Replace(testPolicyJSON, `"evidence": {`, `"tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
     "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
-    "notesRef": "refs/notes/commits", "epochs": `+epochs+`},`, 1)
+    "epochs": `+epochs+`},
+  "evidence": {`, 1)
 
 	return strings.Replace(doc, `"storeVsaFromVersion": "1.13.0",`,
 		fmt.Sprintf(`"storeVsaFromVersion": "1.13.0", "sourceVerdictFromVersion": %q, "sourceVerdictBundle": %q,`,
@@ -37,7 +37,7 @@ func sourcePolicyJSON(from, epochs string) string {
 func sourcePolicy(t *testing.T, from string) *assert.Policy {
 	t.Helper()
 
-	p, err := assert.LoadPolicy(strings.NewReader(sourcePolicyJSON(from, `{"widget": "v0.1.0"}`)))
+	p, err := loadPolicy(sourcePolicyJSON(from, `{"widget": "v0.1.0"}`))
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}
@@ -147,7 +147,8 @@ func TestEvidenceSourceVerdictDeep(t *testing.T) {
 		deep := &fakeDeep{}
 
 		rep := runDeepWalkPolicy(t, deepForge(), deep, sourcePolicy(t, "1.70.0"))
-		if !hasFinding(rep, sourceAsset, "absent") || len(deep.sourceEnvelopes) != 0 {
+		if !hasFinding(rep, sourceAsset, "absent") || hasFinding(rep, sourceAsset+":deep", "") ||
+			len(deep.sourceEnvelopes) != 0 {
 			t.Fatalf("findings = %+v, reads %d — want presence alone", rep.Findings(), len(deep.sourceEnvelopes))
 		}
 	})
@@ -205,6 +206,10 @@ func TestEvidenceSourceVerdictBlind(t *testing.T) {
 		{"the asset read is forbidden", func(f *fakeForge, _ *fakeDeep) {
 			f.assetErr = map[string]error{"widget@v1.0.0/" + sourceAsset: forbidden}
 		}, "deep source verdict check of widget@v1.0.0: the credential cannot read widget@v1.0.0's " + sourceAsset},
+		{"the pins' read is forbidden, and the release check had none to make", func(f *fakeForge, _ *fakeDeep) {
+			delete(f.assetBytes["widget@v1.0.0"], "checksums.txt")
+			f.fileAtErr = map[string]error{"widget:v1.0.0:.github/workflows/publish.yml": forbidden}
+		}, "deep source verdict check of widget@v1.0.0: the credential cannot read widget@v1.0.0's signing pins"},
 		{"the engine's read is forbidden", func(_ *fakeForge, d *fakeDeep) {
 			d.sourceErr = forbidden
 		}, "deep source verdict check of widget@v1.0.0: the credential cannot read widget@v1.0.0's source verdict"},
@@ -220,14 +225,15 @@ func TestEvidenceSourceVerdictBlind(t *testing.T) {
 			pol := sourcePolicy(t, "1.70.0")
 
 			full, err := assert.NewFullDepth(deep, f,
-				"acme/canon/.github/workflows/verify-release.yml", "acme/signer/.github/workflows/sign.yml")
+				placeholdertest.Repository(t, "acme/canon/.github/workflows/verify-release.yml"),
+				placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+			src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-			_, err = assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+			_, err = assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 				report.NewJournal(), nil, full, func(string, ...any) {})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Evidence = %v, want %q", err, tt.want)
@@ -244,12 +250,12 @@ func TestSourceVerdictOwed(t *testing.T) {
 	t.Parallel()
 
 	signing := sourcePolicy(t, "1.70.0")
-	noEpoch, err := assert.LoadPolicy(strings.NewReader(testPolicyJSON))
+	noEpoch, err := loadPolicy(testPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	pending, err := assert.LoadPolicy(strings.NewReader(sourcePolicyJSON("1.70.0", `{"widget": "pending"}`)))
+	pending, err := loadPolicy(sourcePolicyJSON("1.70.0", `{"widget": "pending"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +270,7 @@ func TestSourceVerdictOwed(t *testing.T) {
 	}{
 		{
 			"no epoch declared", noEpoch, "v1.0.0", "9.9.9", false,
-			"the assert policy declares no evidence.sourceVerdictFromVersion",
+			"the policy declares no evidence.sourceVerdictFromVersion",
 		},
 		{
 			"machinery before the epoch", signing, "v1.0.0", "1.69.9", false,
@@ -283,9 +289,9 @@ func TestSourceVerdictOwed(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			owed, why := assert.SourceVerdictOwed(tt.pol.Evidence, tt.pol.Tags, "widget", tt.tag, tt.machinery)
-			if owed != tt.owed || why != tt.why {
-				t.Fatalf("SourceVerdictOwed = %v %q, want %v %q", owed, why, tt.owed, tt.why)
+			got := assert.SourceVerdictOwed(tt.pol.Evidence, tt.pol.Tags, "widget", tt.tag, tt.machinery)
+			if got.Owed != tt.owed || got.Why != tt.why {
+				t.Fatalf("SourceVerdictOwed = %v %q, want %v %q", got.Owed, got.Why, tt.owed, tt.why)
 			}
 		})
 	}
@@ -293,8 +299,8 @@ func TestSourceVerdictOwed(t *testing.T) {
 	// A policy owing nothing because it declares no tags section is
 	// refused at load (the epoch needs the tag obligation), so the arm
 	// is reached only by passing no tags section at all.
-	if owed, why := assert.SourceVerdictOwed(signing.Evidence, nil, "widget", "v1.0.0", "1.70.0"); owed ||
-		why != "the assert policy declares no tags section" {
-		t.Fatalf("SourceVerdictOwed without tags = %v %q", owed, why)
+	if got := assert.SourceVerdictOwed(signing.Evidence, nil, "widget", "v1.0.0", "1.70.0"); got.Owed ||
+		got.Why != "the policy declares no tags section" {
+		t.Fatalf("SourceVerdictOwed without tags = %v %q", got.Owed, got.Why)
 	}
 }

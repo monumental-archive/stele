@@ -1,16 +1,16 @@
 // `emit decision`: the release decision a commit point signs
 // (stele#399). Its own flag surface, like `emit manifest`: it reads
-// the verify policy only for trust.decision and needs no trusted
+// the policy only for trust.decision and needs no trusted
 // root, repository or pins — it judges proof results the
 // orchestration hands it and hashes the documents they covered.
 
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 
@@ -23,7 +23,7 @@ const emitDecision = "decision"
 
 // decisionArgs is everything `emit decision` reads.
 type decisionArgs struct {
-	policyPath   string
+	policy       policyFlag
 	in           emit.DecisionInputs
 	predicateOut string
 	subjectsOut  string
@@ -60,22 +60,18 @@ func (f *lineFlag) Set(v string) error {
 }
 
 // emitDecisionCmd runs `stele emit decision`.
-func emitDecisionCmd(args []string, stdout, stderr io.Writer) int {
-	da, code := parseDecisionArgs(args, stderr)
-	if code != exitOK {
-		return code
+func emitDecisionCmd(ctx context.Context, e *env, args []string) error {
+	da, err := parseDecisionArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	out := &latch{w: stdout}
-
-	return finishDerive(runEmitDecision(da, out), out, stderr)
+	return e.lines(func(out *latch) error { return runEmitDecision(ctx, e, da, out) })
 }
 
 // parseDecisionArgs parses the flags and loads the policy — every
 // usage refusal lands here, before anything is hashed or written.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseDecisionArgs(args []string, stderr io.Writer) (*decisionArgs, int) {
+func parseDecisionArgs(e *env, args []string) (*decisionArgs, error) {
 	da := &decisionArgs{}
 
 	var (
@@ -84,9 +80,7 @@ func parseDecisionArgs(args []string, stderr io.Writer) (*decisionArgs, int) {
 	)
 
 	fs := flag.NewFlagSet("stele emit decision", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.StringVar(&da.policyPath, "policy", "",
-		"the verify policy (required); its trust.decision names the predicate type and the conclusion")
+	da.policy.register(fs, " (required); its trust.decision names the predicate type and the conclusion")
 	fs.StringVar(&da.in.Tag, "tag", "", "the release tag the decision opens (this, or --stream)")
 	fs.BoolVar(&da.in.Stream, "stream", false, "the decision is for a stream: a publish with no tag")
 	fs.StringVar(&da.in.Classes, "classes", "", "the evidence classes being published, as recorded (required)")
@@ -102,27 +96,23 @@ func parseDecisionArgs(args []string, stderr io.Writer) (*decisionArgs, int) {
 	fs.StringVar(&da.predicateOut, "predicate-out", "", "file the decision predicate is written to (required)")
 	fs.StringVar(&da.subjectsOut, "subjects-out", "", "file the sha256 subject lines are written to (required)")
 
-	if err := fs.Parse(args); err != nil {
-		return nil, exitUsage
+	if err := e.parse(fs, args); err != nil {
+		return nil, err
 	}
 
 	da.in.Proofs, da.in.Also = proofs, also
 
 	if err := da.load(); err != nil {
-		if _, werr := fmt.Fprintf(stderr, "stele emit decision: %v\n", err); werr != nil {
-			return nil, exitIO
-		}
-
-		return nil, exitUsage
+		return nil, usageOf(fs.Name(), err)
 	}
 
-	return da, exitOK
+	return da, nil
 }
 
 // load requires the flags and reads the policy.
 func (da *decisionArgs) load() error {
 	switch {
-	case da.policyPath == "":
+	case da.policy.path == "":
 		return errors.New("--policy is required")
 	case da.in.Covered == "":
 		return errors.New("--covered is required")
@@ -130,32 +120,36 @@ func (da *decisionArgs) load() error {
 		return errors.New("--predicate-out and --subjects-out are both required — the signer reads the two together")
 	}
 
-	pf, err := os.Open(da.policyPath)
+	doc, err := da.policy.load()
 	if err != nil {
-		return fmt.Errorf("policy: %w", err)
+		return err
 	}
-	defer pf.Close() //nolint:errcheck // read-only close
 
-	da.p, err = policy.Load(pf)
+	da.p = doc.Verify()
 
-	return err
+	return nil
 }
 
 // runEmitDecision assembles the decision and writes both files, or
 // neither. Its one stdout line is `predicate-type=<uri>`, shaped for a
 // workflow step's outputs, so the signer is handed the type the policy
 // names rather than a second copy of it.
-func runEmitDecision(da *decisionArgs, out *latch) error {
-	d, err := emit.Decide(da.p, &da.in, emitNow)
+func runEmitDecision(ctx context.Context, e *env, da *decisionArgs, out *latch) error {
+	d, err := emit.Decide(da.p, &da.in, e.clock)
 	if err != nil {
 		return err
 	}
 
-	if err := os.WriteFile(da.subjectsOut, d.Subjects, ownerRW); err != nil {
+	// An interrupted run opens nothing.
+	if err := interrupted(ctx); err != nil {
+		return err
+	}
+
+	if err := writeDoc("--subjects-out", da.subjectsOut, ownerRW, verbatim(d.Subjects)); err != nil {
 		return fmt.Errorf("emit: writing the subjects: %w", err)
 	}
 
-	if err := os.WriteFile(da.predicateOut, d.Predicate, ownerRW); err != nil {
+	if err := writeDoc("--predicate-out", da.predicateOut, ownerRW, verbatim(d.Predicate)); err != nil {
 		_ = os.Remove(da.subjectsOut) //nolint:errcheck // best-effort: the run refuses either way
 
 		return fmt.Errorf("emit: writing the predicate: %w", err)

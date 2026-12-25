@@ -1,5 +1,11 @@
 {
-  "schema": 9,
+  "schema": 11,
+  "issuer": "https://token.actions.githubusercontent.com",
+  "trust": {
+    "provenance": {
+      "signerWorkflow": "monumental-archive/signer/.github/workflows/sign.yml"
+    }
+  },
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",

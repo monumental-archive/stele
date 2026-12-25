@@ -12,6 +12,7 @@
 package gh_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -89,6 +90,19 @@ func TestThrottledClassifiesOneResponse(t *testing.T) {
 			status:  http.StatusForbidden,
 			headers: map[string]string{"X-RateLimit-Remaining": "4799"},
 			body:    forbiddenBody,
+		},
+		{
+			name:    "the last request of a budget is not a spent one",
+			status:  http.StatusForbidden,
+			headers: map[string]string{"X-RateLimit-Remaining": "1"},
+			body:    forbiddenBody,
+		},
+		{
+			name:    "a budget overspent is spent",
+			status:  http.StatusForbidden,
+			headers: map[string]string{"X-RateLimit-Remaining": "-1"},
+			body:    forbiddenBody,
+			want:    true,
 		},
 		{
 			name:    "a counter that will not parse is no counter",
@@ -225,7 +239,11 @@ func newProbe(t *testing.T, refuse int, respond func(http.ResponseWriter)) *prob
 	c.Download = srv.URL
 	// The clock is the assertion, not wall time: a ladder that honours
 	// the host's wait and one that ignores it differ only here.
-	c.Sleep = func(d time.Duration) { p.waits = append(p.waits, d) }
+	c.Sleep = func(_ context.Context, d time.Duration) error {
+		p.waits = append(p.waits, d)
+
+		return nil
+	}
 	p.client = c
 
 	return p
@@ -327,7 +345,7 @@ func TestThrottleJoinsTheLadder(t *testing.T) {
 
 			p := newProbe(t, tc.refuse, tc.respond)
 
-			repos, err := p.client.ListRepos("acme")
+			repos, err := p.client.ListRepos(t.Context(), "acme")
 
 			switch {
 			case tc.found && (err != nil || len(repos) != 1):
@@ -445,7 +463,7 @@ func TestRateLimitWaitComesFromTheResponse(t *testing.T) {
 
 			p := newProbe(t, tc.refuse, tc.respond)
 
-			repos, err := p.client.ListRepos("acme")
+			repos, err := p.client.ListRepos(t.Context(), "acme")
 
 			switch {
 			case tc.found && (err != nil || len(repos) != 1):
@@ -511,9 +529,13 @@ func TestAssetRateLimitHonoursTheNamedWait(t *testing.T) {
 	ownTransport(c, srv)
 	c.Base = srv.URL
 	c.Download = srv.URL
-	c.Sleep = func(d time.Duration) { waits = append(waits, d) }
+	c.Sleep = func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
 
-	body, err := c.Asset("acme", "widget", "v1.0.0", "app.bin")
+		return nil
+	}
+
+	body, err := c.Asset(t.Context(), "acme", "widget", "v1.0.0", "app.bin")
 	if err != nil || string(body) != "asset bytes" {
 		t.Fatalf("Asset = %q, %v — a rate-limited download must not end the walk", body, err)
 	}
@@ -546,7 +568,7 @@ func TestThrottleIsNotTheForbiddenSentinel(t *testing.T) {
 
 			p := newProbe(t, 99, tc.respond)
 
-			_, err := p.client.ListRepos("acme")
+			_, err := p.client.ListRepos(t.Context(), "acme")
 
 			if got := errors.Is(err, gh.ErrForbidden); got != tc.forbidden {
 				t.Fatalf("errors.Is(%v, ErrForbidden) = %v, want %v", err, got, tc.forbidden)
@@ -570,7 +592,7 @@ func TestThrottledCaptureRecordsNothing(t *testing.T) {
 	p := newProbe(t, 99, secondaryLimit403)
 	into := filepath.Join(t.TempDir(), "capture")
 
-	_, err := (gh.Capture{Live: p.client, Dir: into}).ListRepos("acme")
+	_, err := newCapture(t, p.client, into).ListRepos(t.Context(), "acme")
 	if err == nil || !strings.Contains(err.Error(), "throttled this walk") {
 		t.Fatalf("ListRepos = %v, want the throttle refusal", err)
 	}
@@ -609,9 +631,13 @@ func TestAssetThrottleIsRetried(t *testing.T) {
 	ownTransport(c, srv)
 	c.Base = srv.URL
 	c.Download = srv.URL
-	c.Sleep = func(d time.Duration) { waits = append(waits, d) }
+	c.Sleep = func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
 
-	body, err := c.Asset("acme", "widget", "v1.0.0", "app.bin")
+		return nil
+	}
+
+	body, err := c.Asset(t.Context(), "acme", "widget", "v1.0.0", "app.bin")
 	if err != nil || string(body) != "asset bytes" {
 		t.Fatalf("Asset = %q, %v — a throttled download must not end the walk", body, err)
 	}
@@ -651,7 +677,7 @@ func primaryLimit(w http.ResponseWriter) {
 	h.Set("X-Ratelimit-Reset", "1377013266")
 	h.Set("X-Ratelimit-Resource", "core")
 	w.WriteHeader(http.StatusForbidden)
-	//nolint:errcheck,gosec // test server write
+	//nolint:errcheck // test server write
 	w.Write([]byte(`{"message":"API rate limit exceeded for xxx.xxx.xxx.xxx. (But here's the good news:` +
 		` Authenticated requests get a higher rate limit. Check out the documentation for more details.)",` +
 		`"documentation_url":"https://docs.github.com/rest/overview/rate-limits-for-the-rest-api"}`))
@@ -664,7 +690,7 @@ func secondaryLimit(w http.ResponseWriter) {
 	h.Set("X-Ratelimit-Remaining", "4799")
 	h.Set("X-Ratelimit-Resource", "core")
 	w.WriteHeader(http.StatusForbidden)
-	//nolint:errcheck,gosec // test server write
+	//nolint:errcheck // test server write
 	w.Write([]byte(secondaryBody))
 }
 
@@ -693,14 +719,14 @@ func TestAttestationStoreThrottleIsTyped(t *testing.T) {
 		{name: "a 403 with neither mark", respond: func(w http.ResponseWriter) {
 			w.Header().Set("X-Ratelimit-Remaining", "4799")
 			w.WriteHeader(http.StatusForbidden)
-			//nolint:errcheck,gosec // test server write
+			//nolint:errcheck // test server write
 			w.Write([]byte(forbiddenBody))
 		}, forbidden: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			srv := httptest.NewServer(upTo(ladderEnd, func(w http.ResponseWriter, _ *http.Request) {
 				tc.respond(w)
 			}))
 			t.Cleanup(srv.Close)
@@ -708,9 +734,9 @@ func TestAttestationStoreThrottleIsTyped(t *testing.T) {
 			c := gh.New("")
 			c.HTTP = srv.Client()
 			c.Base = srv.URL
-			c.Sleep = func(time.Duration) {}
+			c.Sleep = noWait
 
-			_, err := c.Attestations("acme", "widget", strings.Repeat("8", 64))
+			_, err := c.Attestations(t.Context(), "acme", "widget", strings.Repeat("8", 64))
 			if err == nil {
 				t.Fatal("Attestations answered where the store refused")
 			}
@@ -826,7 +852,7 @@ func TestThrottleRefusalPrintsItsEvidence(t *testing.T) {
 				writeBody(w, []byte(tc.body))
 			})
 
-			_, err := p.client.ListRepos("acme")
+			_, err := p.client.ListRepos(t.Context(), "acme")
 			if err == nil {
 				t.Fatal("ListRepos answered where the forge throttled")
 			}
@@ -859,7 +885,7 @@ func TestThrottleRefusalNeverPrintsACredential(t *testing.T) {
 		w.WriteHeader(http.StatusForbidden)
 	})
 
-	_, err := p.client.ListRepos("acme")
+	_, err := p.client.ListRepos(t.Context(), "acme")
 	if err == nil || !errors.Is(err, gh.ErrThrottled) {
 		t.Fatalf("ListRepos = %v, want the throttle refusal", err)
 	}
@@ -1000,11 +1026,13 @@ func TestRetryAfterIsTheOneReading(t *testing.T) {
 		want        time.Duration
 	}{
 		{name: "a named wait", value: "60", want: 60 * time.Second},
+		{name: "the shortest wait there is", value: "1", want: time.Second},
 		{name: "surrounding space is no part of the number", value: " 45 ", want: 45 * time.Second},
 		{name: "absent names no wait", value: ""},
 		{name: "a value that will not parse names no wait", value: "in a little while"},
 		{name: "zero names no wait", value: "0"},
 		{name: "a negative wait names none", value: "-30"},
+		{name: "a number too large to read names no wait", value: "9223372036854775808"},
 		{name: "past the bound is clamped", value: "86400", want: 120 * time.Second},
 		{name: "an overflowing wait is clamped, not inverted", value: "9223372036854775807", want: 120 * time.Second},
 	} {
@@ -1020,6 +1048,22 @@ func TestRetryAfterIsTheOneReading(t *testing.T) {
 				t.Fatalf("RetryAfter(%q) = %v, want %v", tc.value, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestThrottleReadsAResetOfAnyWidth: a reset is a whole 64-bit number of
+// seconds, so the smallest that 63 bits do not hold still prints an
+// instant beside it.
+func TestThrottleReadsAResetOfAnyWidth(t *testing.T) {
+	t.Parallel()
+
+	const reset = "4611686018427387904"
+
+	header := http.Header{}
+	header.Set("X-Ratelimit-Reset", reset)
+
+	if got := gh.ThrottleEvidence(header).String(); !strings.Contains(got, `x-ratelimit-reset: "`+reset+`" (`) {
+		t.Fatalf("String() = %s, want an instant beside the reset", got)
 	}
 }
 

@@ -16,9 +16,9 @@
 package emit
 
 import (
+	"context"
 	"fmt"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/monumental-archive/stele/internal/claims"
@@ -35,14 +35,16 @@ type Git interface {
 	GitLedger
 }
 
-// GitReader is the history read half — the verify walk's surface.
+// GitReader is the read half: the history a walk reads, taken whole
+// before the walk starts, and the store's own answer about one
+// revision. Note is the read that sees what this run wrote; a history
+// already taken never does.
 type GitReader interface {
-	Tip(ref string) (string, error)
-	Parent(rev string) (string, error)
-	Parents(rev string) ([]string, error)
-	Note(rev string) ([]byte, error)
-	CommitTime(rev string) (string, error)
-	IsAncestor(rev, ref string) (bool, error)
+	verify.HistorySource
+	Parents(ctx context.Context, rev string) ([]string, error)
+	Note(ctx context.Context, rev string) ([]byte, error)
+	CommitTime(ctx context.Context, rev string) (string, error)
+	IsAncestor(ctx context.Context, rev, ref string) (bool, error)
 }
 
 // GitLedger is the write-and-prove half: note writes, the notes-ref
@@ -50,21 +52,21 @@ type GitReader interface {
 // the storage identity is usable, DryRunPushNotes proves the push
 // can land before signing mints anything irreversible (#236).
 type GitLedger interface {
-	AddNote(rev string, note []byte) error
-	FetchNotes() error
-	PushNotes() error
-	CommitterIdent() error
-	DryRunPushNotes(rev string) error
+	AddNote(ctx context.Context, rev string, note []byte) error
+	FetchNotes(ctx context.Context) error
+	PushNotes(ctx context.Context) error
+	CommitterIdent(ctx context.Context) error
+	DryRunPushNotes(ctx context.Context, rev string) error
 }
 
 // Signer signs one payload and returns the Sigstore bundle JSON. The
 // production implementation execs cosign under the workflow's OIDC
 // identity; the engine never holds key material or a certificate.
 type Signer interface {
-	Sign(payload []byte) ([]byte, error)
+	Sign(ctx context.Context, payload []byte) ([]byte, error)
 	// Check proves the signing tool is present and executable before
 	// the run makes any irreversible mark.
-	Check() error
+	Check(ctx context.Context) error
 }
 
 // BlobVerifier is the self-check boundary: every bundle this engine
@@ -84,15 +86,8 @@ const serverURL = "https://github.com"
 
 var (
 	revRE  = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	refRE  = regexp.MustCompile(`^refs/.+$`)
 	nameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
-
-// expand substitutes the policy template vocabulary — the same closed
-// set the verify engine substitutes, nothing else.
-func expand(tmpl, owner, repo string) string {
-	return strings.NewReplacer("{owner}", owner, "{repo}", repo).Replace(tmpl)
-}
 
 // level computes the honest source level for one revision — the same
 // rule the verify engine applies to a tip link, shared by intent so

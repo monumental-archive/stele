@@ -13,6 +13,7 @@
 package assert_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/placeholder/placeholdertest"
 	"github.com/monumental-archive/stele/internal/report"
 )
 
@@ -42,9 +44,9 @@ func liveRefusal(t *testing.T, respond func(http.ResponseWriter)) error {
 	c := gh.New("")
 	c.HTTP = srv.Client()
 	c.Base = srv.URL
-	c.Sleep = func(time.Duration) {}
+	c.Sleep = func(context.Context, time.Duration) error { return nil }
 
-	_, err := c.Attestations("acme", ".github", strings.Repeat("8", 64))
+	_, err := c.Attestations(t.Context(), "acme", ".github", strings.Repeat("8", 64))
 	if err == nil {
 		t.Fatal("the scripted store answered — the row would prove nothing")
 	}
@@ -61,7 +63,7 @@ func liveRefusal(t *testing.T, respond func(http.ResponseWriter)) error {
 func secondaryLimitResponse(w http.ResponseWriter) {
 	w.Header().Set("X-Ratelimit-Remaining", "4799")
 	w.WriteHeader(http.StatusForbidden)
-	//nolint:errcheck,gosec // test server write
+	//nolint:errcheck // test server write
 	w.Write([]byte(`{"message":"You have exceeded a secondary rate limit. Please wait a few minutes` +
 		` before you try again.","documentation_url":"https://docs.github.com/rest/overview/` +
 		`rate-limits-for-the-rest-api#about-secondary-rate-limits"}`))
@@ -78,12 +80,9 @@ type storeWalk struct {
 	attestor *fakeAttestor
 	pins     map[string][]byte
 	deep     *fakeDeep
-	// source, when set, is the forge the contract is read from — so a
-	// row can refuse the walk's own read of a listing the contract
-	// source also makes, and reach the second of the two.
-	source *fakeForge
-	// workflowSource stacks the legacy adapter behind the manifest.
-	workflowSource bool
+	// contract is where the contract is read from; the manifest alone
+	// when empty.
+	contract assert.Sources
 	// selfSigned runs the deep leg under a templated signer identity:
 	// pins come from the tag's own commit, the one deep read of it.
 	selfSigned bool
@@ -100,7 +99,8 @@ func (s storeWalk) run(t *testing.T, j *report.Journal) (*report.Report, error) 
 			verifier, signer = "", "{owner}/{repo}/.github/workflows/release.yml"
 		}
 
-		fd, err := assert.NewFullDepth(s.deep, s.forge, verifier, signer)
+		fd, err := assert.NewFullDepth(s.deep, s.forge,
+			placeholdertest.Repository(t, verifier), placeholdertest.Repository(t, signer))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -108,27 +108,19 @@ func (s storeWalk) run(t *testing.T, j *report.Journal) (*report.Report, error) 
 		full = fd
 	}
 
-	source := s.forge
-	if s.source != nil {
-		source = s.source
+	src := s.contract
+	if len(src) == 0 {
+		src = manifestOnly(s.policy)
 	}
 
-	src := assert.Sources{
-		assert.ManifestSource{Forge: source, Policy: s.policy.Evidence, Asset: "evidence-manifest.json"},
-	}
-
-	if s.workflowSource {
-		src = append(src, assert.WorkflowSource{Forge: source, Policy: s.policy.Evidence})
-	}
-
-	return assert.Evidence(s.policy, orgPop(t, s.forge, nil), s.forge, src, s.attestor,
+	return assert.Evidence(t.Context(), s.policy, orgPop(t, s.forge, nil), s.forge, src, s.attestor,
 		j, s.pins, full, func(string, ...any) {})
 }
 
 func mustPolicy(t *testing.T, raw string) *assert.Policy {
 	t.Helper()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(raw))
+	pol, err := loadPolicy(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +145,9 @@ type storeSite struct {
 	owes []string
 }
 
+// The two full-depth class-bundle rows run on a release that predates
+// store verdicts: the presence leg asks nothing of its bundles, so the
+// deep leg is the first to meet the refusal.
 func storeSites() []storeSite {
 	basePins := pinsFor([]byte("images = [\n  \"docker.io/library/debian:trixie@" + baseDigest + "\",\n]\n"))
 
@@ -267,7 +262,8 @@ func storeSites() []storeSite {
 				t.Helper()
 
 				f := deepForge()
-				f.lateAssetErr = map[string]error{"widget@v1.0.0/" + imageBundle: refusal}
+				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset([]string{"oci-image"}, false)
+				f.assetErr = map[string]error{"widget@v1.0.0/" + imageBundle: refusal}
 
 				return storeWalk{policy: loadTestPolicy(t), forge: f, attestor: &fakeAttestor{}, deep: &fakeDeep{}}
 			},
@@ -280,8 +276,9 @@ func storeSites() []storeSite {
 				t.Helper()
 
 				f := deepForge()
-				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = classlessManifest()
-				f.lateAssetErr = map[string]error{"widget@v1.0.0/" + imageBundle: refusal}
+				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = strings.Replace(classlessManifest(),
+					`"storeVsa": true`, `"storeVsa": false`, 1)
+				f.assetErr = map[string]error{"widget@v1.0.0/" + imageBundle: refusal}
 
 				return storeWalk{policy: enrichedDeepPolicy(t), forge: f, attestor: &fakeAttestor{}, deep: &fakeDeep{}}
 			},
@@ -408,6 +405,12 @@ func noManifest(f *fakeForge) {
 		func(a string) bool { return a == "evidence-manifest.json" })
 }
 
+// bothSources is the shipped composition: the manifest, then the legacy
+// adapter behind it.
+func bothSources(pol *assert.Policy) assert.Sources {
+	return append(manifestOnly(pol), assert.WorkflowSource{Policy: pol.Evidence})
+}
+
 // returningSites are the walk's forge reads that never had a FAIL
 // path: any error they meet ends the walk. They sit in the forbidden
 // table beside storeSites so that table covers every forge read the
@@ -458,10 +461,18 @@ func returningSites() []storeSite {
 
 				f := completeRelease()
 				f.torn = map[string]error{"ReleaseAssets": refusal}
+				f.files = map[string]string{
+					"widget:v1.0.0:.github/workflows/publish.yml": "jobs:\n  publish:\n    with:\n      classes: oci-image\n",
+				}
 
-				// The contract is read from an untorn copy, so the
-				// walk's second listing is the one that refuses.
-				return storeWalk{policy: loadTestPolicy(t), forge: f, source: completeRelease(), attestor: &fakeAttestor{}}
+				// The workflow is the contract, so the walk is the first
+				// to ask for the listing.
+				pol := loadTestPolicy(t)
+
+				return storeWalk{
+					policy: pol, forge: f, attestor: &fakeAttestor{},
+					contract: assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}},
+				}
 			},
 			says: []string{"assets of acme/widget@v1.0.0"},
 		},
@@ -474,7 +485,9 @@ func returningSites() []storeSite {
 				noManifest(f)
 				file("widget:v1.0.0:.github/workflows/publish.yml")(f, refusal)
 
-				return storeWalk{policy: loadTestPolicy(t), forge: f, attestor: &fakeAttestor{}, workflowSource: true}
+				pol := loadTestPolicy(t)
+
+				return storeWalk{policy: pol, forge: f, attestor: &fakeAttestor{}, contract: bothSources(pol)}
 			},
 			says: []string{"workflow contract of acme/widget@v1.0.0"},
 		},
@@ -490,7 +503,9 @@ func returningSites() []storeSite {
 				}
 				file("widget:v1.0.0:.github/workflows/self-publish.yml")(f, refusal)
 
-				return storeWalk{policy: loadTestPolicy(t), forge: f, attestor: &fakeAttestor{}, workflowSource: true}
+				pol := loadTestPolicy(t)
+
+				return storeWalk{policy: pol, forge: f, attestor: &fakeAttestor{}, contract: bothSources(pol)}
 			},
 			says: []string{"workflow contract of acme/widget@v1.0.0"},
 		},

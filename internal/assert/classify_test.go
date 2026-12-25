@@ -10,7 +10,6 @@ package assert_test
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
@@ -22,7 +21,9 @@ import (
 // declared evidence suffix, per-class bundles, a legacy VSA bundle,
 // and a prefixed asset.
 const classifyPolicyJSON = `{
-  "schema": 9,
+  "schema": 11,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -47,7 +48,7 @@ const classifyPolicyJSON = `{
 func classifyPolicy(t *testing.T) *assert.EvidencePolicy {
 	t.Helper()
 
-	p, err := assert.LoadPolicy(strings.NewReader(classifyPolicyJSON))
+	p, err := loadPolicy(classifyPolicyJSON)
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}
@@ -187,7 +188,8 @@ func TestClassifyIsEpochFree(t *testing.T) {
 // verdict declared (stele#471): the epoch, the asset name, and the tag
 // obligation the epoch needs.
 const sourceVerdictPolicyJSON = `{
-  "schema": 9,
+  "schema": 11,
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": "https://token.example.com",
   "evidence": {
     "sbomSuffix": ".spdx.json",
@@ -200,7 +202,7 @@ const sourceVerdictPolicyJSON = `{
   },
   "tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
     "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
-    "notesRef": "refs/notes/commits", "epochs": {"widget": "v0.1.0"}}
+    "epochs": {"widget": "v0.1.0"}}
 }`
 
 // TestClassifyTheSourceVerdict (stele#471): the declared source-verdict
@@ -211,7 +213,7 @@ const sourceVerdictPolicyJSON = `{
 func TestClassifyTheSourceVerdict(t *testing.T) {
 	t.Parallel()
 
-	declared, err := assert.LoadPolicy(strings.NewReader(sourceVerdictPolicyJSON))
+	declared, err := loadPolicy(sourceVerdictPolicyJSON)
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}

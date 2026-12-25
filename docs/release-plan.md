@@ -47,7 +47,9 @@ not have.
 the release produces a plan carrying `refusals` and no instructions —
 no commit, no branch, no tag — so an executor cannot half-run it. The
 process still exits 1: the document is for the reader, the exit code
-for the caller.
+for the caller. The progress stream says every refusal whole, one
+`refused=<cause>: <detail>` line each in the plan's order, so a plan
+refused for two causes is fixed in one round (stele#543).
 
 The two are different questions and get different answers: an input
 that makes a plan impossible to STATE (an unreadable tree, a subject
@@ -62,12 +64,13 @@ decisions.
 
 ```json
 {
-  "schema": 9,
+  "schema": 11,
   "release": true,
   "version": "0.16.0",
   "base": "0.15.0",
   "tag": "v0.16.0",
   "bump": { "applied": "minor", "requested": "minor", "declared": false },
+  "records": [{ "path": "api/v1.txt", "recorded": 104, "lost": 0 }],
   "notes": "## [0.16.0](…) - 2026-08-20\n\n### Added\n\n- …\n",
   "commit": {
     "subject": "chore: release v0.16.0",
@@ -94,11 +97,48 @@ decisions.
   (stele#146). A release nobody derived is a different fact from one
   the range called for, and a reader shown only the number cannot tell
   them apart.
+- `records` — the compatibility records the range was measured against,
+  the same value `derive version` prints as `records=`: in path order,
+  each file the last release's tag holds under a `--compat-record`
+  pathspec, how many lines it `recorded` and how many of those `--ref`
+  has `lost`. A record is a tracked file of promises, one a line. It is
+  compared as a set of lines and never parsed: order, line ends and
+  empty lines are not read, a changed line is the old one lost, and an
+  added one asks for nothing. A file that is gone, or that a symlink
+  replaced, has lost every line. One line lost votes major beside the
+  commits, whatever they were typed for, and the 0.x rule and
+  `--release-as` treat that vote as they treat a commit's. The key is
+  absent when no record is declared, and empty when the pathspecs match
+  nothing or nothing has been released. It is a measurement and no
+  instruction, so a refused plan and a quiet one carry it too.
 - `notes` — the changelog section, rendered once. The section spliced
   into the changelog and the body a release is published with are this
   one string, so the text a reviewer approves and the text that ships
   cannot be two renderings of the same range made at different
   moments.
+  An entry is `- **<scope>:** <text> (<pull requests>)`. A commit's
+  own entries say what it changed: one for each `Release-Note` footer
+  that says something (the token in any case), in the order written,
+  or, with none, one whose text is the subject. They stand under the
+  heading `--groups` gives the commit's type, and a type with no
+  heading prints none. Its break entries say what it broke: one for
+  each `BREAKING CHANGE` footer that says something, under the
+  breaking heading, whatever the type. A breaking commit with no break
+  entry (`!` alone, or footers that are all blank) puts its own
+  entries under the breaking heading instead. With `--breaking-group`
+  empty there are no break entries, and every commit's own stand under
+  its type.
+  The scope is left out where the commit names none, and on an own
+  entry whose heading a scoped `--groups` key chose, which already
+  says it; a break entry always prints it. Under a heading the
+  unscoped entries come first, then the scopes in byte order, and one
+  scope's entries in the order they landed. Entries with the same
+  scope and text are one entry carrying every pull request.
+  After every commit's entry the breaking heading has one for each
+  record that lost lines, in path order, whether or not a commit named
+  the break:
+  ``- `api/v1.txt`: 19 of the 104 lines v0.15.0 recorded are changed or
+  gone``. The path stands in a code span, so nothing in it is markup.
 - `commit.subject` — the `--subject` template with `{version}`
   substituted. The tag leg compares a candidate commit's subject
   against this rendering, so one template decides both the writing and
@@ -127,24 +167,25 @@ the org.
 
 ```json
 {
-  "schema": 9,
+  "schema": 11,
   "release": false,
   "refusals": [
-    { "cause": "mirror-drift", "detail": "the mirrors carry \"0.14.7\" but the last release is 0.15.0 …" }
+    { "cause": "mirror-drift", "detail": "the mirrors carry Cargo.toml package.version = \"0.14.7\" but the last release is 0.15.0 …" }
   ]
 }
 ```
 
 | cause | the state, and what it would burn |
 | --- | --- |
-| `mirror-drift` | the version mirrors carry neither the last release nor the one being cut. A mirror that moved on its own is evidence of a broken earlier release; surfaced, never overwritten. |
+| `mirror-drift` | a version mirror carries neither the last release nor the one being cut, or, before a first release, mirrors not yet at the one being cut that disagree with each other; the detail names each such mirror. A mirror that moved on its own is evidence of a broken earlier release; surfaced, never overwritten. A tree where some mirrors carry the last release and the rest the one being cut is an interrupted `--prepare`, and is planned: running it again finishes it. |
 | `tag-taken` | the namespace already carries this version. The base is the highest version *reachable* from the ref, so a maintenance branch can derive a name another line already published — and a tag is an immutable name. |
 
 ## Flags
 
 `stele derive release-plan --git-dir <tree>` takes the version flags
 every derive mode of this family takes (`--ref --tag-prefix --paths
---minor-types --silent-types --zero-major-bumps-minor --release-as`),
+--compat-record --minor-types --silent-types --zero-major-bumps-minor
+--release-as`),
 the notes flags (`--groups --group-order --breaking-group
 --compare-url --release-url --pull-url --date --changelog`), and its
 own:
@@ -157,6 +198,11 @@ own:
 | `--also` | further files the release commit carries — the lockfiles an ecosystem's own derivation refreshes beside the mirrors. Declared, never guessed. |
 | `--prepare` | write the tree the plan names. Off by default: a plan states, and the caller asks for the writing. |
 | `--out` | where the document goes; empty prints it to stdout. |
+
+`--compat-record <pathspec>` is repeatable, and its value is git's own
+pattern language, so one pattern can name every record a repository
+keeps. With `--breaking-group` empty it is refused: a break it measures
+needs a heading to print under.
 
 Every value above is an org convention, which is why every one is a
 flag: a branch name or a subject line in this tool's code would be one

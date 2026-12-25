@@ -15,6 +15,7 @@
 package verify
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -51,7 +52,7 @@ type SourceVerdict struct {
 // name — the caller found none — and so does a tag pointing anywhere
 // but the commit the release was built from.
 func NewSourceVerdict(c Coords, release, target string, tag *trust.TagVerdict, link *TipFacts) (*SourceVerdict, error) {
-	if err := validateCoords(c, true); err != nil {
+	if err := validateCoords(c); err != nil {
 		return nil, err
 	}
 
@@ -111,9 +112,9 @@ func (v *SourceVerdict) Statement(
 	}
 
 	pred, err := vsa.New(
-		serverURL+"/"+expandWorkflow(*p.Trust.Verdict.VerifierWorkflow, c),
+		serverURL+"/"+p.Trust.Verdict.VerifierWorkflow.For(c.Owner, c.Repo),
 		timeVerified,
-		expand(*p.Source.ResourceURI, c),
+		p.Source.ResourceURI.For(c.Owner, c.Repo),
 		policyURI, machineryDigest,
 		vsa.ResultPassed,
 		v.levels,
@@ -134,7 +135,7 @@ func (v *SourceVerdict) Statement(
 		return nil, fmt.Errorf("verify: source verdict predicate: %w", err)
 	}
 
-	annotations, err := jsonx.Marshal(map[string][]string{sourceRefsKey: {tagRef(v.tag)}})
+	annotations, err := jsonx.Marshal(map[string][]string{chain.SourceRefsKey: {tagRef(v.tag)}})
 	if err != nil {
 		return nil, fmt.Errorf("verify: source verdict annotations: %w", err)
 	}
@@ -173,10 +174,6 @@ func SourceVerdictEnvelope(stmt, bundle []byte) ([]byte, error) {
 	return jsonx.Marshal(chain.Envelope{PayloadType: &ptype, Statement: &encoded, Bundle: bundle})
 }
 
-// sourceRefsKey is the subject annotation naming the refs a source
-// verdict speaks for — the key the chain's own links carry.
-const sourceRefsKey = "sourceRefs"
-
 // tagRef is the fully qualified ref of one tag.
 func tagRef(tag string) string { return "refs/tags/" + tag }
 
@@ -191,21 +188,24 @@ type SourceVSAVerdict struct {
 func (v *SourceVSAVerdict) Commit() string { return v.commit }
 
 // Levels are the levels the verdict claimed, each within what the
-// commit's link shows.
+// link it names shows.
 func (v *SourceVSAVerdict) Levels() []string { return slices.Clone(v.levels) }
 
 // SourceVSA reads one source verdict for a tag: the signature under
 // the verdict identity at the machinery pin, over PAE of the exact
 // statement; a single subject whose gitCommit digest is the tag's
 // commit; `sourceRefs` naming exactly that tag; the predicate's
-// verifier, resource and result; and levels no higher than the
-// commit's link shows now (link: the walk's verified facts for that
-// commit, nil when none). Epoch-free: whether a release OWES one is
-// the corpus walk's question.
+// verifier, resource and result; and levels no higher than the link it
+// was minted from shows. That link is the one a declared branch's
+// ledger holds on the commit whose halves are the verdict's
+// inputAttestations: a commit may carry a link in several ledgers, and
+// what another branch attests about it is no part of this verdict.
+// Epoch-free: whether a release OWES one is the corpus walk's question.
 func SourceVSA(
-	p *policy.Policy, c Coords, pins Pins, commit string, link *TipFacts, envelope []byte, bv BundleVerifier,
+	ctx context.Context, p *policy.Policy, c Coords, pins Pins, commit string, chains *ProtectedChains,
+	envelope []byte, bv BundleVerifier,
 ) (*SourceVSAVerdict, error) {
-	if err := validateCoords(c, true); err != nil {
+	if err := validateCoords(c); err != nil {
 		return nil, err
 	}
 
@@ -215,11 +215,6 @@ func SourceVSA(
 
 	if !hex40RE.MatchString(pins.Machinery) {
 		return nil, errors.New("verify: machinery digest is not a 40-hex commit")
-	}
-
-	if link == nil {
-		return nil, fmt.Errorf("verify: source verdict for %s: commit %s carries no verified chain link today — "+
-			"there is no level the verdict could be held within", c.Tag, commit)
 	}
 
 	stmt, err := openSourceVerdict(c, sourceVerdictRoot(p, c, pins), envelope, bv)
@@ -240,11 +235,33 @@ func SourceVSA(
 		return nil, jerr
 	}
 
+	link, err := chains.named(ctx, commit, attestedHalves(pred))
+	if err != nil {
+		return nil, fmt.Errorf("verify: source verdict for %s: %w", c.Tag, err)
+	}
+
 	if lerr := levelsWithin(pred.VerifiedLevels, link.vsaLevels); lerr != nil {
 		return nil, fmt.Errorf("verify: source verdict for %s: %w", c.Tag, lerr)
 	}
 
 	return &SourceVSAVerdict{commit: commit, levels: slices.Clone(pred.VerifiedLevels)}, nil
+}
+
+// attestedHalves is a verdict's inputAttestations as the addresses the
+// walk gives a link's halves, so the two are compared as values.
+func attestedHalves(pred *vsa.Predicate) []Ref {
+	halves := make([]Ref, 0, len(pred.InputAttestations))
+
+	for _, in := range pred.InputAttestations {
+		half := Ref{SHA256: in.Digest[intoto.AlgSHA256]}
+		if in.URI != nil {
+			half.URI = *in.URI
+		}
+
+		halves = append(halves, half)
+	}
+
+	return halves
 }
 
 // sourceVerdictRoot is the identity a source verdict verifies under:
@@ -253,7 +270,7 @@ func SourceVSA(
 // source verdict, and a source verdict signed by a legacy root is not
 // one this tool ever emitted.
 func sourceVerdictRoot(p *policy.Policy, c Coords, pins Pins) verdictRoot {
-	workflow := expandWorkflow(*p.Trust.Verdict.VerifierWorkflow, c)
+	workflow := p.Trust.Verdict.VerifierWorkflow.For(c.Owner, c.Repo)
 
 	return verdictRoot{
 		id:  trust.Identity{SAN: workflowSAN(workflow, identityRef(workflow, c, pins.Machinery)), Issuer: *p.Issuer},
@@ -325,28 +342,14 @@ func sourceSubject(c Coords, stmt *intoto.Statement, commit string) error {
 			c.Tag, got, commit)
 	}
 
-	if len(sub.Annotations) == 0 {
-		return fmt.Errorf("verify: source verdict for %s: the subject carries no sourceRefs", c.Tag)
-	}
-
-	annotations, err := jsonx.DecodeBytes[map[string]jsonx.Raw](sub.Annotations)
+	refs, err := chain.SourceRefs(sub)
 	if err != nil {
-		return fmt.Errorf("verify: source verdict for %s: annotations: %w", c.Tag, err)
+		return fmt.Errorf("verify: source verdict for %s: %w", c.Tag, err)
 	}
 
-	raw, ok := (*annotations)[sourceRefsKey]
-	if !ok {
-		return fmt.Errorf("verify: source verdict for %s: the subject carries no sourceRefs", c.Tag)
-	}
-
-	refs, err := jsonx.DecodeBytes[[]string](raw)
-	if err != nil {
-		return fmt.Errorf("verify: source verdict for %s: sourceRefs: %w", c.Tag, err)
-	}
-
-	if want := tagRef(c.Tag); len(*refs) != 1 || (*refs)[0] != want {
+	if want := tagRef(c.Tag); len(refs) != 1 || refs[0] != want {
 		return fmt.Errorf("verify: source verdict for %s: sourceRefs names %s, not exactly %s",
-			c.Tag, strconv.Quote(fmt.Sprint(*refs)), want)
+			c.Tag, strconv.Quote(fmt.Sprint(refs)), want)
 	}
 
 	return nil
@@ -365,7 +368,7 @@ func judgeSourcePredicate(p *policy.Policy, c Coords, pins Pins, pred *vsa.Predi
 			c.Tag, *pred.Verifier.ID, root.uri)
 	}
 
-	if want := expand(*p.Source.ResourceURI, c); *pred.ResourceURI != want {
+	if want := p.Source.ResourceURI.For(c.Owner, c.Repo); *pred.ResourceURI != want {
 		return fmt.Errorf("verify: source verdict for %s: names resource %q, expected %q", c.Tag, *pred.ResourceURI, want)
 	}
 

@@ -8,9 +8,9 @@ somewhere else in another language.
 
 What the join MEANS for a report — the exact `(advisory, package,
 version)` triple, the empty set deciding nothing, a matched decision
-appearing as a declared exception and an unmatched one as stale — is
-in [assert-policy-schema.md](assert-policy-schema.md). This document
-is narrower, and answers two questions:
+appearing as a declared exception and an unmatched one as stale — is in
+[policy-schema.md](policy-schema.md#the-blastradius-section). This
+document is narrower, and answers two questions:
 
 1. Given a finding and a decision, when are their package identities
    equal?

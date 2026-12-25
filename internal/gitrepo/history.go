@@ -1,6 +1,7 @@
 package gitrepo
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -40,8 +41,8 @@ func (e *ShallowError) Error() string {
 }
 
 // requireFullHistory refuses a repository whose history is truncated.
-func (r *Repo) requireFullHistory() error {
-	out, err := r.git("rev-parse", "--is-shallow-repository")
+func (r *Repo) requireFullHistory(ctx context.Context) error {
+	out, err := r.git(ctx, "rev-parse", "--is-shallow-repository")
 	if err != nil {
 		return fmt.Errorf("gitrepo: checking clone depth: %w", err)
 	}
@@ -68,12 +69,12 @@ func (r *Repo) requireFullHistory() error {
 // project that has never released is a fact, not a failure. That is
 // exactly why the shallow guard runs first — without it, "no tags" would
 // also be what a truncated fetch says.
-func (r *Repo) Tags(ref string) ([]string, error) {
-	if err := r.requireFullHistory(); err != nil {
+func (r *Repo) Tags(ctx context.Context, ref string) ([]string, error) {
+	if err := r.requireFullHistory(ctx); err != nil {
 		return nil, err
 	}
 
-	out, err := r.git("for-each-ref", "--merged="+ref, "--format=%(refname:strip=2)", "refs/tags")
+	out, err := r.git(ctx, "for-each-ref", "--merged="+ref, "--format=%(refname:strip=2)", "refs/tags")
 	if err != nil {
 		return nil, fmt.Errorf("gitrepo: listing tags reachable from %s: %w", ref, err)
 	}
@@ -99,12 +100,12 @@ func (r *Repo) Tags(ref string) ([]string, error) {
 // on another branch has taken one just as firmly. A 1.x maintenance
 // branch bases at v1.4.2 with v2.0.0 published elsewhere — reachability
 // is right for the first question and blind for the second.
-func (r *Repo) AllTags() ([]string, error) {
-	if err := r.requireFullHistory(); err != nil {
+func (r *Repo) AllTags(ctx context.Context) ([]string, error) {
+	if err := r.requireFullHistory(ctx); err != nil {
 		return nil, err
 	}
 
-	out, err := r.git("for-each-ref", "--format=%(refname:strip=2)", "refs/tags")
+	out, err := r.git(ctx, "for-each-ref", "--format=%(refname:strip=2)", "refs/tags")
 	if err != nil {
 		return nil, fmt.Errorf("gitrepo: listing tags: %w", err)
 	}
@@ -126,8 +127,8 @@ func (r *Repo) AllTags() ([]string, error) {
 // %B and not %s: the subject alone loses the body, and a BREAKING CHANGE
 // footer lives in the body. A reader given only subjects cannot see half
 // of the two ways Conventional Commits declares a break.
-func (r *Repo) Message(rev string) (string, error) {
-	out, err := r.git("show", "-s", "--format=%B", rev+"^{commit}")
+func (r *Repo) Message(ctx context.Context, rev string) (string, error) {
+	out, err := r.git(ctx, "show", "-s", "--format=%B", rev+"^{commit}")
 	if err != nil {
 		return "", fmt.Errorf("gitrepo: message of %s: %w", rev, err)
 	}
@@ -161,8 +162,8 @@ func (r *Repo) Message(rev string) (string, error) {
 // — so plain `rev-list <span> -- <paths>` loses every merge, and with
 // them the one place a break hides. --full-history is what turns the
 // simplification off, and it is passed exactly when a pathspec is.
-func (r *Repo) Commits(from, to string, paths ...string) ([]string, error) {
-	if err := r.requireFullHistory(); err != nil {
+func (r *Repo) Commits(ctx context.Context, from, to string, paths ...string) ([]string, error) {
+	if err := r.requireFullHistory(ctx); err != nil {
 		return nil, err
 	}
 
@@ -177,7 +178,7 @@ func (r *Repo) Commits(from, to string, paths ...string) ([]string, error) {
 		args = append(args, paths...)
 	}
 
-	out, err := r.git(args...)
+	out, err := r.git(ctx, args...)
 	if err != nil {
 		return nil, fmt.Errorf("gitrepo: listing commits over %s: %w", span, err)
 	}
@@ -222,8 +223,8 @@ type Revision struct {
 // a merge commit must be visible AS a merge here, and a first-parent
 // walk that also reported one parent per commit would hide exactly the
 // property an evaluator is looking for.
-func (r *Repo) Revisions(ref string, since time.Time) ([]Revision, error) {
-	if err := r.requireFullHistory(); err != nil {
+func (r *Repo) Revisions(ctx context.Context, ref string, since time.Time) ([]Revision, error) {
+	if err := r.requireFullHistory(ctx); err != nil {
 		return nil, err
 	}
 
@@ -234,7 +235,7 @@ func (r *Repo) Revisions(ref string, since time.Time) ([]Revision, error) {
 	// joined into one line, which is not the subject a reader of the
 	// message sees, and not the one the forge's own reader served
 	// (stele#384).
-	out, err := r.git("log", "-z", "--first-parent", "--format=%H"+sep+"%P"+sep+"%cI"+sep+"%B", ref)
+	out, err := r.git(ctx, "log", "-z", "--first-parent", "--format=%H"+sep+"%P"+sep+"%cI"+sep+"%B", ref)
 	if err != nil {
 		return nil, fmt.Errorf("gitrepo: reading revisions of %s: %w", ref, err)
 	}

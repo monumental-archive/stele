@@ -1,12 +1,13 @@
 // The full-depth wiring: the walk's DeepVerifier seam filled with the
-// real verify engine, reading the store through the same forge the
-// walk uses — so a snapshot replay re-verifies the exact bytes the
+// real verify engine, reading the store through the view the walk
+// hands it — so a snapshot replay re-verifies the exact bytes the
 // capture run saw, and the single-engine law holds (assert judges
 // through the code path a stranger runs, never a private copy).
 
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -17,23 +18,22 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// newDeepVerifier builds the full-depth options from the verify
-// policy's trust identities. Swappable in tests.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var newDeepVerifier = func(
-	vp *policy.Policy, forge gh.Forge, tags assert.TagResolver, bv verify.BundleVerifier, history sourceHistories,
+// engineFullDepth builds the full-depth options from the policy's trust
+// identities.
+func engineFullDepth(
+	vp *policy.Policy, tags assert.TagResolver, bv verify.BundleVerifier, history sourceHistories,
 ) (*assert.FullDepth, error) {
 	ev := &engineVerifier{
 		vp:      vp,
-		store:   forgeStore{forge: forge},
 		bv:      bv,
 		history: history,
 	}
@@ -41,7 +41,7 @@ var newDeepVerifier = func(
 	// The verdict obligation is declared, not assumed (#82): an empty
 	// verifier workflow tells the walk to skip the deep verdict half,
 	// logged per release.
-	verifierWorkflow := ""
+	var verifierWorkflow placeholder.Repository
 	if vp.Trust.Verdict != nil {
 		verifierWorkflow = *vp.Trust.Verdict.VerifierWorkflow
 	}
@@ -61,14 +61,14 @@ var newDeepVerifier = func(
 // whole (commits-only), the ledger and the tags. Fetched only on a
 // repository's first source-verdict read, and only for that walk.
 func openFullDepth(
-	verifyPolicyPath string, rootJSON []byte, forge gh.Forge, owesSource bool, log func(string, ...any),
+	ctx context.Context, e *env, vp *policy.Policy, rootJSON []byte, owesSource bool, log func(string, ...any),
 ) (*assert.FullDepth, func(io.Writer), error) {
-	pins := newGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
-	if err := pins.Check(); err != nil {
+	pins := e.newGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
+	if err := pins.Check(ctx); err != nil {
 		return nil, nil, err
 	}
 
-	fd, history, err := loadFullDepth(verifyPolicyPath, rootJSON, forge, pins, owesSource, log)
+	fd, history, err := loadFullDepth(e, vp, rootJSON, pins, owesSource, log)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -84,56 +84,44 @@ func openFullDepth(
 	return fd, closeAll, nil
 }
 
-// loadFullDepth reads the trust authority and builds the full-depth
-// options — every failure here is a usage refusal at the call site.
+// loadFullDepth builds the full-depth options over the trust identities
+// — every failure here is a usage refusal at the call site.
 // The trusted-root document arrives already resolved: the caller
 // resolves once for the whole run, so the deep half and the store
 // halves cannot end up holding different trust material. When the
 // walk owes source verdicts it also returns the history session they
-// are read against, built from the protected branches the verify
-// policy declares; nil otherwise.
+// are read against, built from the protected branches the policy's
+// source section declares; nil otherwise.
 func loadFullDepth(
-	verifyPolicyPath string, rootJSON []byte, forge gh.Forge, tags assert.TagResolver,
+	e *env, vp *policy.Policy, rootJSON []byte, tags assert.TagResolver,
 	owesSource bool, log func(string, ...any),
 ) (*assert.FullDepth, *gitfetch.Session, error) {
-	vf, err := os.Open(verifyPolicyPath) //nolint:gosec // the policy path is operator-supplied by design
-	if err != nil {
-		return nil, nil, err //nolint:wrapcheck // the refusal names the path already
-	}
-
-	vp, perr := policy.Load(vf)
-	vf.Close() //nolint:errcheck,gosec // read-only close
-
-	if perr != nil {
-		return nil, nil, perr
-	}
-
-	var (
-		history *gitfetch.Session
-		served  sourceHistories
-	)
+	var history *gitfetch.Session
 
 	if owesSource {
 		if vp.Source == nil {
-			return nil, nil, errors.New("the assert policy owes source verdicts but the verify policy " +
-				"declares no source section — the history they are read against is undeclared")
+			return nil, nil, errors.New("the policy owes source verdicts but declares no source section — " +
+				"the history they are read against is undeclared")
 		}
 
-		refs := make([]string, 0, len(vp.Source.ProtectedBranches))
-		for _, b := range vp.Source.ProtectedBranches {
-			refs = append(refs, "refs/heads/"+*b.Name)
-		}
-
-		history = newGitSession(gitfetch.Want{Branches: refs, NotesRef: *vp.Source.NotesRef, Tags: true}, log)
-		served = history
+		history = e.newGitSession(gitfetch.Want{
+			Branches: protectedRefs(vp.Source), NotesRefs: ledgerRefs(vp.Source), Tags: true,
+		}, log)
 	}
 
-	bv, berr := newBundleVerifier(rootJSON)
+	bv, berr := e.newBundleVerifier(rootJSON)
 	if berr != nil {
 		return nil, nil, berr
 	}
 
-	fd, ferr := newDeepVerifier(vp, forge, tags, bv, served)
+	// Left nil when the walk owes none: engineVerifier refuses a read
+	// it was handed no history for.
+	var served sourceHistories
+	if history != nil {
+		served = newSessionHistories(history, vp, bv)
+	}
+
+	fd, ferr := e.newDeepVerifier(vp, tags, bv, served)
 	if ferr != nil {
 		return nil, nil, ferr
 	}
@@ -189,25 +177,32 @@ func (b *basePins) Set(v string) error {
 	return nil
 }
 
+// storeInputs is what the store halves of the walk need.
+type storeInputs struct {
+	// attestor proves store-resident attestations; nil where the policy
+	// declares no half that reads one.
+	attestor assert.Attestor
+	// pinFiles is each pin-file scope's committed file, by scope.
+	pinFiles map[string][]byte
+}
+
 // loadStoreInputs builds what the store halves need: the attestor
-// over the trust boundary, and each pin-file scope's committed file,
-// keyed by scope. A declared pin file absent from the checkout is a
-// usage refusal: the far likelier cause is the wrong working
-// directory, and proceeding would judge nothing while looking green.
-//
-//nolint:ireturn // the walk's own parameter type — the seam is the point
+// over the trust boundary, and each pin-file scope's committed file. A
+// declared pin file absent from the checkout is a usage refusal: the
+// far likelier cause is the wrong working directory, and proceeding
+// would judge nothing while looking green.
 func loadStoreInputs(
-	pol *assert.Policy, forge gh.Forge, rootJSON []byte, overrides basePins,
-) (assert.Attestor, map[string][]byte, error) {
-	var attestor assert.Attestor
+	e *env, pol *assert.Policy, forge gh.Forge, rootJSON []byte, overrides basePins,
+) (*storeInputs, error) {
+	in := &storeInputs{}
 
 	if storeHalvesDeclared(pol) {
-		bv, berr := newBundleVerifier(rootJSON)
-		if berr != nil {
-			return nil, nil, berr
+		bv, err := e.newBundleVerifier(rootJSON)
+		if err != nil {
+			return nil, err
 		}
 
-		attestor = newAttestor(forge, bv, *pol.Issuer)
+		in.attestor = e.newAttestor(forge, bv, *pol.Issuer)
 	}
 
 	scopes := pinFileScopes(pol)
@@ -217,18 +212,18 @@ func loadStoreInputs(
 	// that took effect.
 	for _, name := range slices.Sorted(maps.Keys(overrides)) {
 		if !slices.ContainsFunc(scopes, func(s *assert.BaseImageScope) bool { return *s.Name == name }) {
-			return nil, nil, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"--base-pins names scope %q, which this policy declares no pin-file scope for", name,
 			)
 		}
 	}
 
-	pinFiles, err := readPinFiles(scopes, overrides)
-	if err != nil {
-		return nil, nil, err
+	var err error
+	if in.pinFiles, err = readPinFiles(scopes, overrides); err != nil {
+		return nil, err
 	}
 
-	return attestor, pinFiles, nil
+	return in, nil
 }
 
 // pinFileScopes is the declared scopes whose mechanism reads a
@@ -260,7 +255,7 @@ func readPinFiles(scopes []*assert.BaseImageScope, overrides basePins) (map[stri
 			pinPath = override
 		}
 
-		content, perr := os.ReadFile(pinPath) //nolint:gosec // the pin path is operator-supplied by design
+		content, perr := os.ReadFile(pinPath) //nolint:gosec // G304: the operator named this file
 		switch {
 		case errors.Is(perr, fs.ErrNotExist):
 			return nil, fmt.Errorf(
@@ -268,7 +263,7 @@ func readPinFiles(scopes []*assert.BaseImageScope, overrides basePins) (map[stri
 					" — pass --base-pins %s=<path> to supply it from elsewhere", *s.Name, pinPath, *s.Name,
 			)
 		case perr != nil:
-			return nil, perr //nolint:wrapcheck // the refusal names the path already
+			return nil, fmt.Errorf("reading scope %s's pin file (--base-pins, or the policy's pinFile): %w", *s.Name, perr)
 		default:
 			pinFiles[*s.Name] = content
 		}
@@ -280,84 +275,104 @@ func readPinFiles(scopes []*assert.BaseImageScope, overrides basePins) (map[stri
 // engineVerifier implements assert.DeepVerifier over the verify
 // engine.
 type engineVerifier struct {
-	vp    *policy.Policy
-	store verify.Store
-	bv    verify.BundleVerifier
-	// history serves the clone a source verdict is read against; nil
-	// when the walk owes none.
+	vp *policy.Policy
+	bv verify.BundleVerifier
+	// history serves what a source verdict is read against; nil when
+	// the walk owes none.
 	history sourceHistories
 }
 
-// sourceHistories is one fetched clone per repository —
-// gitfetch.Session's own read.
+// sourceHistories serves, per repository, the fetched clone and its
+// verified chains together.
 type sourceHistories interface {
-	Repo(owner, repo string) (*gitrepo.Repo, error)
+	History(ctx context.Context, r verify.Repository) (*sourceHistory, error)
+}
+
+// sessionHistories is sourceHistories over the walk's git session. The
+// session fetches each repository once; this binds its chains once,
+// on the first read, so every later release of the repository is
+// looked up in chains already verified (stele#570).
+type sessionHistories struct {
+	session *gitfetch.Session
+	vp      *policy.Policy
+	bv      verify.BundleVerifier
+	bound   map[verify.Repository]*sourceHistory
+}
+
+func newSessionHistories(s *gitfetch.Session, vp *policy.Policy, bv verify.BundleVerifier) *sessionHistories {
+	return &sessionHistories{session: s, vp: vp, bv: bv, bound: map[verify.Repository]*sourceHistory{}}
+}
+
+// History implements sourceHistories. A fetch that failed is the
+// session's to remember.
+func (s *sessionHistories) History(ctx context.Context, r verify.Repository) (*sourceHistory, error) {
+	if h, ok := s.bound[r]; ok {
+		return h, nil
+	}
+
+	g, err := s.session.Repo(ctx, r.Owner, r.Name)
+	if err != nil {
+		return nil, err
+	}
+
+	h := newSourceHistory(s.vp, r, fetchedRepo{Repo: g, session: s.session, of: r}, s.bv, func(string, ...any) {})
+	s.bound[r] = h
+
+	return h, nil
+}
+
+// fetchedRepo is a repository a session fetched, read for its tags and
+// for the histories of its protected branches. A history goes through
+// the session, which knows which ledgers it brought down.
+type fetchedRepo struct {
+	*gitrepo.Repo
+
+	session *gitfetch.Session
+	of      verify.Repository
+}
+
+// HistoryAt implements verify.HistorySource.
+func (r fetchedRepo) HistoryAt(ctx context.Context, b *policy.ProtectedBranch, start string) (*chain.History, error) {
+	return r.session.Snapshot(ctx, r.of.Owner, r.of.Name, start, *b.NotesRef)
 }
 
 // SourceVSA implements assert.DeepVerifier: the one read of a source
 // verdict, over the repository's fetched history.
-func (e *engineVerifier) SourceVSA(c verify.Coords, envelope []byte, pins verify.Pins) error {
+func (e *engineVerifier) SourceVSA(ctx context.Context, c verify.Coords, envelope []byte, pins verify.Pins) error {
 	if e.history == nil {
 		return errors.New("no history was fetched for source verdicts — the walk owes none")
 	}
 
-	g, err := e.history.Repo(c.Owner, c.Repo)
+	h, err := e.history.History(ctx, c.Repository())
 	if err != nil {
 		return err
 	}
 
-	_, err = readSourceVerdict(e.vp, c, pins, g, envelope, e.bv, func(string, ...any) {})
+	_, err = readSourceVerdict(ctx, e.vp, c, pins, h, envelope, e.bv)
 
 	return err
 }
 
 func (e *engineVerifier) Release(
-	c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins, decision bool,
+	ctx context.Context, c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
+	store *verify.StoreView, decision bool,
 ) error {
 	if !decision {
-		_, err := verify.ReleaseProvenance(e.vp, c, subjects, pins, e.store, e.bv, func(string, ...any) {})
+		_, err := verify.ReleaseProvenance(ctx, e.vp, c, subjects, pins, store, e.bv, func(string, ...any) {})
 
 		return err
 	}
 
-	_, err := verify.Release(e.vp, c, subjects, sboms, pins, e.store, e.bv, func(string, ...any) {})
+	_, err := verify.Release(ctx, e.vp, c, subjects, sboms, pins, store, e.bv, func(string, ...any) {})
 
 	return err
 }
 
 func (e *engineVerifier) VSA(
-	c verify.Coords, subjects []verify.Subject, pins verify.Pins, demand *verify.EnrichmentDemand,
+	ctx context.Context, c verify.Coords, subjects []verify.Subject, pins verify.Pins,
+	store *verify.StoreView, demand *verify.EnrichmentDemand,
 ) error {
-	_, err := verify.VSA(e.vp, c, subjects, pins, e.store, e.bv, func(string, ...any) {}, demand)
+	_, err := verify.VSA(ctx, e.vp, c, subjects, pins, store, e.bv, func(string, ...any) {}, demand)
 
 	return err
-}
-
-// forgeStore adapts the walk's forge to the verify engine's Store:
-// the same attestation read serves both, which is what lets a
-// captured snapshot replay the deep walk byte-identically.
-type forgeStore struct {
-	forge gh.Forge
-}
-
-func (s forgeStore) Bundles(slug, sha256Hex string) ([]verify.StoredBundle, error) {
-	owner, repo, ok := strings.Cut(slug, "/")
-	if !ok {
-		return nil, fmt.Errorf("store slug %q is not owner/repo", slug)
-	}
-
-	raws, err := s.forge.Attestations(owner, repo, sha256Hex)
-	if err != nil {
-		return nil, err
-	}
-
-	out := make([]verify.StoredBundle, 0, len(raws))
-	for i, raw := range raws {
-		out = append(out, verify.StoredBundle{
-			URI:    fmt.Sprintf("store://%s/sha256:%s#%d", slug, sha256Hex, i),
-			Bundle: raw,
-		})
-	}
-
-	return out, nil
 }

@@ -48,7 +48,8 @@ linters:
     # org's decode layer distinguishes absent from zero by OMISSION
     # (pointer fields, internal/jsonx) — a rule demanding every field
     # initialised fights both.
-    - exhaustruct_v5 # zero values are the mechanism; the decode layer needs omission
+    - exhaustruct_v5 # measured 2026-11-19 (stele#317): 2,884 findings, 2,560 in tests; the shipped ones omit optional fields
+    #   by design; required fields are held by constructors and the decode layer
     - exhaustruct # listed deprecated by golangci-lint 2.15.0; exhaustruct_v5 is the successor, disabled on its merits
     # err113's dynamic-error rule demands every message be a sentinel;
     # in a CLI whose errors are user-facing diagnostics, dynamic
@@ -93,12 +94,12 @@ linters:
           msg: enumerate through internal/population — a second listing is a second population
     depguard:
       rules:
-        # encoding/json silently turns an absent field into a zero
-        # value — hostile in a tool whose job is asserting facts are
-        # PRESENT, and invisible to every linter because it is a data
-        # property. The id-token move (#392): ban the primitive
-        # everywhere except one internal package that exposes a
-        # pointer-field decoder, and lint the boundary.
+        # encoding/json, v2 included, silently turns an absent field
+        # into a zero value — hostile in a tool whose job is asserting
+        # facts are PRESENT, and invisible to every linter because it
+        # is a data property. The id-token move (#392): ban the
+        # primitive everywhere except one internal package that exposes
+        # a pointer-field decoder, and lint the boundary.
         jsonx:
           files:
             - $all
@@ -106,6 +107,10 @@ linters:
           deny:
             - pkg: encoding/json$
               desc: use internal/jsonx — absent and zero must be distinguishable
+            - pkg: encoding/json/v2$
+              desc: use internal/jsonx — absent and zero must be distinguishable
+            - pkg: encoding/json/jsontext$
+              desc: use internal/jsonx — one reader decides what a document may spell
         stdlib:
           files:
             - $all
@@ -178,6 +183,13 @@ linters:
       - path: _test\.go
         linters:
           - gochecknoglobals
+      # gosec models input an attacker controls reaching a path, a
+      # subprocess or a mode. A test's inputs are the test's own, and
+      # gosec's own command leaves test files out unless -tests is
+      # given. Production code stays under every gosec rule.
+      - path: _test\.go
+        linters:
+          - gosec
       # internal/gh DEFINES the listing seam and internal/population is
       # the one component allowed to use it; the rule above exists to
       # keep every OTHER package out, so excluding its two homes is the
@@ -188,9 +200,11 @@ linters:
 
 formatters:
   enable:
-    # gofumpt is a strict superset of gofmt; extra-rules adds the
-    # stricter set (parameter grouping, no naked returns, call-site
-    # closing parens).
+    # gofumpt is a strict superset of gofmt; its three
+    # opt-in rules are on by name: group-params joins adjacent
+    # parameters of one type, clothe-returns gives a naked return its
+    # result names, balance-calls puts the closing paren of a
+    # multi-line call on its own line.
     - gofumpt
     # gci over goimports: deterministic import grouping (std, external,
     # this module) where goimports only sorts within groups it finds.
@@ -200,7 +214,10 @@ formatters:
     - gci
   settings:
     gofumpt:
-      extra-rules: true
+      extra:
+        group-params: true
+        clothe-returns: true
+        balance-calls: true
       module-path: github.com/monumental-archive/stele
     gci:
       sections:

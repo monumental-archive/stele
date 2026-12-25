@@ -21,6 +21,8 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/placeholder"
+	"github.com/monumental-archive/stele/internal/placeholder/placeholdertest"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/vexjoin"
 )
@@ -73,14 +75,14 @@ func mustName(t *testing.T, rep *report.Report, subject, assertion, detail strin
 func walkEvidence(t *testing.T, pol *assert.Policy, f *fakeForge, src assert.Sources) (*report.Report, error) {
 	t.Helper()
 
-	return assert.Evidence(pol, orgPop(t, f, nil), f, src,
+	return assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
 }
 
 // manifestOnly is the contract read through the release's manifest
 // alone.
-func manifestOnly(f *fakeForge, pol *assert.Policy) assert.Sources {
-	return assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+func manifestOnly(pol *assert.Policy) assert.Sources {
+	return assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 }
 
 // TestEvidenceForgeTears walks every read the evidence walk makes.
@@ -120,7 +122,7 @@ func TestEvidenceForgeTears(t *testing.T) {
 				f := tc.fixture()
 				f.torn = map[string]error{tc.read: errTorn}
 
-				_, err := walkEvidence(t, pol, f, manifestOnly(f, pol))
+				_, err := walkEvidence(t, pol, f, manifestOnly(pol))
 				mustTear(t, err)
 			})
 
@@ -128,7 +130,7 @@ func TestEvidenceForgeTears(t *testing.T) {
 				t.Parallel()
 
 				f := tc.fixture()
-				rep, err := walkEvidence(t, pol, f, manifestOnly(f, pol))
+				rep, err := walkEvidence(t, pol, f, manifestOnly(pol))
 				mustJudge(t, rep, err, tc.want)
 			})
 		})
@@ -174,12 +176,6 @@ func TestEvidenceContractSourceTears(t *testing.T) {
 			t.Parallel()
 
 			pol := loadTestPolicy(t)
-			sources := func(f *fakeForge) assert.Sources {
-				return assert.Sources{
-					assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"},
-					assert.WorkflowSource{Forge: f, Policy: pol.Evidence},
-				}
-			}
 
 			t.Run("torn", func(t *testing.T) {
 				t.Parallel()
@@ -187,7 +183,7 @@ func TestEvidenceContractSourceTears(t *testing.T) {
 				f := tc.fixture()
 				f.torn = map[string]error{tc.read: errTorn}
 
-				_, err := walkEvidence(t, pol, f, sources(f))
+				_, err := walkEvidence(t, pol, f, bothSources(pol))
 				mustTear(t, err)
 			})
 
@@ -195,7 +191,7 @@ func TestEvidenceContractSourceTears(t *testing.T) {
 				t.Parallel()
 
 				f := tc.fixture()
-				rep, err := walkEvidence(t, pol, f, sources(f))
+				rep, err := walkEvidence(t, pol, f, bothSources(pol))
 				mustJudge(t, rep, err, report.VerdictPass)
 			})
 		})
@@ -207,7 +203,7 @@ func TestEvidenceContractSourceTears(t *testing.T) {
 func blastRadius(t *testing.T, f *fakeForge, sc fakeScanner) (*report.Report, error) {
 	t.Helper()
 
-	return assert.BlastRadius(loadBlastPolicy(t), orgPop(t, f, nil), f, sc,
+	return assert.BlastRadius(t.Context(), loadBlastPolicy(t), orgPop(t, f, nil), f, sc,
 		decided(t, canaryScan, "serde", "1.0.0"), report.NewJournal(), func(string, ...any) {})
 }
 
@@ -285,8 +281,8 @@ func TestTagsForgeTears(t *testing.T) {
 			t.Parallel()
 
 			walk := func(tags *fakeTags) (*report.Report, error) {
-				return assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
-					tags, &fakeTagVerifier{}, report.NewJournal(), func(string, ...any) {})
+				return assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
+					tags, &fakeTagVerifier{}, mainOnly, report.NewJournal(), func(string, ...any) {})
 			}
 
 			t.Run("torn", func(t *testing.T) {
@@ -322,7 +318,7 @@ func TestNoCanaryWhenUndeclared(t *testing.T) {
 	pol := loadBlastPolicy(t)
 	pol.BlastRadius.Canary = nil
 
-	rep, err := assert.BlastRadius(pol, orgPop(t, blastForge(), nil), blastForge(),
+	rep, err := assert.BlastRadius(t.Context(), pol, orgPop(t, blastForge(), nil), blastForge(),
 		fakeScanner{out: `{"results": []}`}, &vexjoin.Decisions{}, report.NewJournal(), func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("BlastRadius = %v", err)
@@ -342,7 +338,7 @@ func TestShortDigestKeepsShortInputWhole(t *testing.T) {
 	f := blastForge()
 	f.store = map[string][]string{} // no attestation over the SBOM digest
 
-	rep, err := assert.BlastRadius(loadBlastPolicy(t), orgPop(t, f, nil), f,
+	rep, err := assert.BlastRadius(t.Context(), loadBlastPolicy(t), orgPop(t, f, nil), f,
 		fakeScanner{out: scanResult(canaryScan, "serde", "1.0.0", "crates.io", false)},
 		&vexjoin.Decisions{}, report.NewJournal(), func(string, ...any) {})
 	if err != nil {
@@ -393,7 +389,7 @@ func TestContinuousHalfTears(t *testing.T) {
 		},
 	}
 
-	pol, err := assert.LoadPolicy(strings.NewReader(continuousOnlyPolicyJSON))
+	pol, err := loadPolicy(continuousOnlyPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,7 +401,7 @@ func TestContinuousHalfTears(t *testing.T) {
 			f := continuousForge()
 			tc.plant(f)
 
-			_, err := walkEvidence(t, pol, f, manifestOnly(f, pol))
+			_, err := walkEvidence(t, pol, f, manifestOnly(pol))
 			mustTear(t, err)
 
 			if !strings.Contains(err.Error(), tc.want) {
@@ -418,7 +414,7 @@ func TestContinuousHalfTears(t *testing.T) {
 		t.Parallel()
 
 		f := continuousForge()
-		rep, err := walkEvidence(t, pol, f, manifestOnly(f, pol))
+		rep, err := walkEvidence(t, pol, f, manifestOnly(pol))
 		mustJudge(t, rep, err, report.VerdictPass)
 	})
 }
@@ -434,15 +430,15 @@ func TestSignerPinPatternWithoutACaptureGroup(t *testing.T) {
 		`acme/signer/.github/workflows/sign\\.yml@([0-9a-f]{40})`,
 		`acme/signer/.github/workflows/sign\\.yml@[0-9a-f]{40}`, 1)
 
-	pol, err := assert.LoadPolicy(strings.NewReader(groupless))
+	pol, err := loadPolicy(groupless)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	f := continuousForge()
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src,
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence = %v", err)
@@ -629,10 +625,10 @@ func TestSubjectDigestsSeenOnce(t *testing.T) {
 	f.assetBytes["widget@v1.0.0"]["attestations-crates.intoto.jsonl"] = bundle
 
 	pol := loadTestPolicy(t)
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 	att := &fakeAttestor{}
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, att,
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, att,
 		report.NewJournal(), nil, nil,
 		func(string, ...any) {})
 	if err != nil {
@@ -654,9 +650,9 @@ func TestContractManifestThatIsNotOne(t *testing.T) {
 	f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = "not json"
 
 	pol := loadTestPolicy(t)
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	_, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+	_, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 		report.NewJournal(), nil, nil,
 		func(string, ...any) {})
 	if err == nil || !strings.Contains(err.Error(), "manifest of") {
@@ -688,7 +684,7 @@ func TestWorkflowContractSource(t *testing.T) {
 		f.files = files
 		f.fileAtErr = errs
 
-		return walkEvidence(t, pol, f, assert.Sources{assert.WorkflowSource{Forge: f, Policy: pol.Evidence}})
+		return walkEvidence(t, pol, f, assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}})
 	}
 
 	// Each tear sits on the one file that declares the contract, so
@@ -755,9 +751,9 @@ func TestWorkflowContractSource(t *testing.T) {
 	}
 }
 
-// TestReleaseAssetsTearAfterTheContract: the asset listing is read
-// again to judge the contract, and a tear there is a refusal even
-// though the contract itself was readable.
+// TestReleaseAssetsTearAfterTheContract: a contract that needs no
+// asset listing leaves the walk the first to ask for it, and a tear
+// there is a refusal even though the contract itself was readable.
 func TestReleaseAssetsTearAfterTheContract(t *testing.T) {
 	t.Parallel()
 
@@ -771,7 +767,7 @@ func TestReleaseAssetsTearAfterTheContract(t *testing.T) {
 			"widget:v1.0.0:.github/workflows/publish.yml": "jobs:\n  publish:\n    with:\n      classes: oci-image\n",
 		}
 
-		return f, assert.Sources{assert.WorkflowSource{Forge: f, Policy: pol.Evidence}}
+		return f, assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}}
 	}
 
 	t.Run("torn", func(t *testing.T) {
@@ -802,7 +798,7 @@ func TestReleaseAssetsTearAfterTheContract(t *testing.T) {
 func TestScannerReportThatIsNotOne(t *testing.T) {
 	t.Parallel()
 
-	_, err := assert.BlastRadius(loadBlastPolicy(t), orgPop(t, blastForge(), nil), blastForge(),
+	_, err := assert.BlastRadius(t.Context(), loadBlastPolicy(t), orgPop(t, blastForge(), nil), blastForge(),
 		fakeScanner{out: "not json"}, &vexjoin.Decisions{}, report.NewJournal(), func(string, ...any) {})
 	if err == nil || !strings.Contains(err.Error(), "scanner report") {
 		t.Fatalf("BlastRadius = %v, want the report refusal", err)
@@ -818,14 +814,16 @@ func TestSelfSignedPinsTear(t *testing.T) {
 	walk := func(t *testing.T, f *fakeForge) *report.Report {
 		t.Helper()
 
-		full, err := assert.NewFullDepth(&fakeDeep{}, f, "", "acme/{repo}/.github/workflows/sign.yml")
+		full, err := assert.NewFullDepth(&fakeDeep{}, f,
+			placeholder.Repository{},
+			placeholdertest.Repository(t, "acme/{repo}/.github/workflows/sign.yml"))
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		pol := loadTestPolicy(t)
 
-		rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, manifestOnly(f, pol), &fakeAttestor{},
+		rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, manifestOnly(pol), &fakeAttestor{},
 			report.NewJournal(), nil, full,
 			func(string, ...any) {})
 		if err != nil {
@@ -867,7 +865,7 @@ func TestSelfSignedPinsTear(t *testing.T) {
 func TestSignerPinPatternThatDoesNotCompile(t *testing.T) {
 	t.Parallel()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(continuousOnlyPolicyJSON))
+	pol, err := loadPolicy(continuousOnlyPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -876,9 +874,9 @@ func TestSignerPinPatternThatDoesNotCompile(t *testing.T) {
 	pol.Evidence.Continuous.SignerPinPattern = &broken
 
 	f := continuousForge()
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	_, err = assert.Evidence(pol, orgPop(t, f, nil), f, src,
+	_, err = assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err == nil || !strings.Contains(err.Error(), "signer pin pattern") {
 		t.Fatalf("Evidence = %v, want the pattern refusal", err)
@@ -891,7 +889,7 @@ func TestSignerPinPatternThatDoesNotCompile(t *testing.T) {
 func TestShortDigestSurvivesWhole(t *testing.T) {
 	t.Parallel()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(continuousOnlyPolicyJSON))
+	pol, err := loadPolicy(continuousOnlyPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -899,9 +897,9 @@ func TestShortDigestSurvivesWhole(t *testing.T) {
 	f := continuousForge()
 	f.pkgDigest = map[string]string{"widget": "sha256:abc"}
 
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	if _, err := assert.Evidence(pol, orgPop(t, f, nil), f, src,
+	if _, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {}); err != nil {
 		t.Fatalf("Evidence = %v", err)
 	}
@@ -919,11 +917,6 @@ func TestPolicyStructuralRefusals(t *testing.T) {
 		want string
 	}{
 		{
-			name: "no evidence section",
-			doc:  `{"schema": 9}`,
-			want: "evidence is absent",
-		},
-		{
 			name: "a base-approval scope missing a field",
 			doc: strings.Replace(storePolicyJSON,
 				`"pinFile": "docker/base-images.toml"`, `"pinFile": ""`, 1),
@@ -935,13 +928,13 @@ func TestPolicyStructuralRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := assert.LoadPolicy(strings.NewReader(tc.doc))
+			_, err := loadPolicy(tc.doc)
 			if err == nil {
-				t.Fatalf("LoadPolicy accepted %s", tc.name)
+				t.Fatalf("Load accepted %s", tc.name)
 			}
 
 			if !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("LoadPolicy = %v, want it to name %q", err, tc.want)
+				t.Fatalf("Load = %v, want it to name %q", err, tc.want)
 			}
 		})
 	}
@@ -962,7 +955,7 @@ func TestEpochsAgainstAnUnreadableMachineryVersion(t *testing.T) {
 		`"storeVsaFromVersion": "1.13.0",`,
 		`"storeVsaFromVersion": "1.13.0", "decisionFromVersion": "1.23.1",`, 1)
 
-	pol, err := assert.LoadPolicy(strings.NewReader(withDecision))
+	pol, err := loadPolicy(withDecision)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -975,9 +968,9 @@ func TestEpochsAgainstAnUnreadableMachineryVersion(t *testing.T) {
 			"    with:\n      classes: oci-image\n",
 	}
 
-	src := assert.Sources{assert.WorkflowSource{Forge: f, Policy: pol.Evidence}}
+	src := assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}}
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src,
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence = %v", err)
@@ -998,7 +991,7 @@ func TestNoEpochMeansAlways(t *testing.T) {
 
 	noEpoch := strings.Replace(testPolicyJSON, `"storeVsaFromVersion": "1.13.0",`, ``, 1)
 
-	pol, err := assert.LoadPolicy(strings.NewReader(noEpoch))
+	pol, err := loadPolicy(noEpoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1011,9 +1004,9 @@ func TestNoEpochMeansAlways(t *testing.T) {
 	}
 	f.store = map[string][]string{} // no verdict in the store
 
-	src := assert.Sources{assert.WorkflowSource{Forge: f, Policy: pol.Evidence}}
+	src := assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}}
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src,
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence = %v", err)

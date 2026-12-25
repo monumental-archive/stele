@@ -100,34 +100,22 @@ func (m *Measured) LastLapse() string { return m.lapse }
 // recorded rather than required.
 func (m *Measured) PredicateType() string { return m.predicate }
 
-// MeasureChain walks a branch's source chain from tip to genesis,
-// proving every link and asserting nothing.
-func MeasureChain(c Coords, ref string, h History, m Measurer, log Logf) (*Measured, error) {
-	if err := validateCoords(c, false); err != nil {
+// MeasureChain walks a history's source chain from its start to
+// genesis, proving every link and asserting nothing.
+func MeasureChain(r Repository, h *chain.History, m Measurer, log Logf) (*Measured, error) {
+	if err := r.validate(); err != nil {
 		return nil, err
-	}
-
-	if !refRE.MatchString(ref) {
-		return nil, fmt.Errorf("verify: ref %q is not a fully qualified branch ref", ref)
-	}
-
-	rev, err := h.Tip(ref)
-	if err != nil {
-		return nil, fmt.Errorf("verify: %s: %w", ref, err)
 	}
 
 	out := &Measured{}
 	seen := map[string]bool{}
 
-	for rev != "" {
-		note, nerr := h.Note(rev)
-		if nerr != nil {
-			return nil, fmt.Errorf("verify: note for %s: %w", rev, nerr)
-		}
-
-		link, isLink := decodeLink(note)
+	for rev := h.Start(); rev != ""; {
+		link, isLink, err := h.Link(rev)
 
 		switch {
+		case err != nil:
+			return nil, fmt.Errorf("verify: %w", err)
 		case isLink:
 			facts, genesis, lerr := measureLink(rev, link, m, out, seen)
 			if lerr != nil {
@@ -187,7 +175,7 @@ func measureLink(
 
 	recordSigner(out, seen, signer)
 
-	if serr := subjectNamesRevision(provStmt, rev); serr != nil {
+	if serr := chain.AttestsRevision(provStmt, rev); serr != nil {
 		return nil, false, fmt.Errorf("verify: link at %s: %w", rev, serr)
 	}
 

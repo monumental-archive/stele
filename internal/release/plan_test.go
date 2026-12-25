@@ -15,6 +15,8 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 
+	"github.com/monumental-archive/stele/internal/derive"
+	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/release"
 )
 
@@ -56,7 +58,7 @@ func inputs(t *testing.T, root string) *release.Inputs {
 	return &release.Inputs{
 		Root: root, Next: version(t, "0.16.0"), Base: version(t, "0.15.0"),
 		TagPrefix: "v", AppliedBump: "minor", RequestedBump: "minor",
-		Notes: "## 0.16.0\n", Subject: "chore: release v" + release.VersionToken,
+		Notes: "## 0.16.0\n", Subject: "chore: release v{version}",
 		Branch: "release/next", Staging: "release-staging/next",
 	}
 }
@@ -73,8 +75,6 @@ func TestAssemble(t *testing.T) {
 			files: []string{"Cargo.toml", "CITATION.cff", "CHANGELOG.md", "Cargo.lock"},
 			mutate: func(in *release.Inputs) {
 				in.MirrorFiles = []string{"Cargo.toml", "CITATION.cff"}
-				in.MirrorsFound = true
-				in.MirrorVersion = "0.15.0"
 				in.Changelog = "CHANGELOG.md"
 				in.Also = []string{"Cargo.lock"}
 			},
@@ -92,6 +92,53 @@ func TestAssemble(t *testing.T) {
 
 				if p.Commit.Subject != "chore: release v0.16.0" {
 					t.Errorf("subject = %q", p.Commit.Subject)
+				}
+			},
+		},
+		{
+			// A lockfile can be a mirror and an extra at once, and a
+			// caller with no changelog names none.
+			name:  "a path named twice is carried once, and an unnamed one never",
+			files: []string{"Cargo.toml", "Cargo.lock"},
+			mutate: func(in *release.Inputs) {
+				in.MirrorFiles = []string{"Cargo.lock"}
+				in.Also = []string{"Cargo.lock", "", "Cargo.toml"}
+			},
+			want: func(t *testing.T, p *release.Plan) {
+				t.Helper()
+
+				if got := strings.Join(p.Commit.Additions, ","); got != "Cargo.lock,Cargo.toml" {
+					t.Errorf("additions = %q, want each path once", got)
+				}
+
+				if len(p.Commit.Deletions) != 0 {
+					t.Errorf("deletions = %v, want none", p.Commit.Deletions)
+				}
+			},
+		},
+		{
+			name: "deletions are sorted",
+			mutate: func(in *release.Inputs) {
+				in.Also = []string{"sql/b.sql", "sql/a.sql"}
+			},
+			want: func(t *testing.T, p *release.Plan) {
+				t.Helper()
+
+				if got := strings.Join(p.Commit.Deletions, ","); got != "sql/a.sql,sql/b.sql" {
+					t.Errorf("deletions = %q, want them sorted", got)
+				}
+			},
+		},
+		{
+			name: "a first release has no base",
+			mutate: func(in *release.Inputs) {
+				in.Base = nil
+			},
+			want: func(t *testing.T, p *release.Plan) {
+				t.Helper()
+
+				if !p.Release || p.Base != "" {
+					t.Errorf("release = %t from base %q, want a release from none", p.Release, p.Base)
 				}
 			},
 		},
@@ -142,40 +189,35 @@ func TestAssemble(t *testing.T) {
 			want: refusedWith(release.CauseTagTaken, "would name one release twice"),
 		},
 		{
-			name: "mirrors that moved on their own are refused",
+			name: "mirrors that moved on their own are refused, each named",
 			mutate: func(in *release.Inputs) {
-				in.MirrorsFound = true
-				in.MirrorVersion = "0.14.7"
-			},
-			want: refusedWith(release.CauseMirrorDrift, "the last release is 0.15.0"),
-		},
-		{
-			name: "mirrors ahead of any release are refused",
-			mutate: func(in *release.Inputs) {
-				in.Base = nil
-				in.MirrorsFound = true
-				in.MirrorVersion = "9.9.9"
-			},
-			want: refusedWith(release.CauseMirrorDrift, "nothing released them"),
-		},
-		{
-			// A release step must be safe to repeat: mirrors already
-			// carrying the version being cut are the release being cut,
-			// not drift.
-			name:  "mirrors already carrying this release are a re-run",
-			files: []string{"Cargo.toml"},
-			mutate: func(in *release.Inputs) {
-				in.MirrorsFound = true
-				in.MirrorVersion = "0.16.0"
-				in.MirrorFiles = []string{"Cargo.toml"}
-			},
-			want: func(t *testing.T, p *release.Plan) {
-				t.Helper()
-
-				if !p.Release {
-					t.Errorf("a re-run was refused: %v", p.Refusals)
+				in.MirrorDrift = []string{
+					`Cargo.toml package.version = "0.14.7"`, `CITATION.cff version = "0.14.8"`,
 				}
 			},
+			want: refusedWith(release.CauseMirrorDrift,
+				`the mirrors carry Cargo.toml package.version = "0.14.7", CITATION.cff version = "0.14.8" `+
+					"but the last release is 0.15.0; a mirror that moved on its own is evidence"),
+		},
+		{
+			name: "one mirror that moved on its own is enough",
+			mutate: func(in *release.Inputs) {
+				in.MirrorDrift = []string{`Cargo.toml package.version = "0.14.7"`}
+			},
+			want: refusedWith(release.CauseMirrorDrift,
+				`the mirrors carry Cargo.toml package.version = "0.14.7" but the last release is 0.15.0`),
+		},
+		{
+			name: "mirrors that disagree before any release are refused, each named",
+			mutate: func(in *release.Inputs) {
+				in.Base = nil
+				in.MirrorDrift = []string{
+					`Cargo.toml package.version = "0.0.1"`, `CITATION.cff version = "0.0.2"`,
+				}
+			},
+			want: refusedWith(release.CauseMirrorDrift,
+				`the mirrors carry Cargo.toml package.version = "0.0.1", CITATION.cff version = "0.0.2" `+
+					"before any release in this namespace, and they do not agree with each other"),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -236,6 +278,15 @@ func TestAssembleInputErrors(t *testing.T) {
 			},
 			want: "not a path inside the tree",
 		},
+		{
+			// Neither there nor gone: the path runs through a file.
+			name:  "a path that cannot be read is neither an addition nor a deletion",
+			files: []string{"Cargo.toml"},
+			mutate: func(in *release.Inputs) {
+				in.Also = []string{"Cargo.toml/nested"}
+			},
+			want: "release: reading Cargo.toml/nested",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := inputs(t, tree(t, tc.files...))
@@ -283,15 +334,13 @@ func refusedWith(cause, detail string) func(*testing.T, *release.Plan) {
 func TestAssembleWritesNothing(t *testing.T) {
 	root := tree(t, "Cargo.toml", "CHANGELOG.md")
 
-	before, err := os.ReadFile(filepath.Join(root, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	before, err := os.ReadFile(filepath.Join(root, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	in := inputs(t, root)
 	in.MirrorFiles = []string{"Cargo.toml"}
-	in.MirrorsFound = true
-	in.MirrorVersion = "0.15.0"
 	in.Changelog = "CHANGELOG.md"
 
 	first, err := release.Assemble(in)
@@ -304,7 +353,7 @@ func TestAssembleWritesNothing(t *testing.T) {
 		t.Fatalf("Assemble twice: %v", err)
 	}
 
-	after, err := os.ReadFile(filepath.Join(root, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	after, err := os.ReadFile(filepath.Join(root, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +368,81 @@ func TestAssembleWritesNothing(t *testing.T) {
 
 // A nil input set is a caller holding it wrong, not a plan.
 func TestAssembleRefusesNoInputs(t *testing.T) {
-	if _, err := release.Assemble(nil); err == nil {
-		t.Error("assembling from nothing was accepted")
+	if _, err := release.Assemble(nil); err == nil || err.Error() != "release: no inputs" {
+		t.Errorf("Assemble(nil) = %v, want the missing inputs said", err)
+	}
+}
+
+// TestPlanWireShape: the document's own words, spelled as an executor
+// reads them. Every key and every cause is what a forge leg branches
+// on, so each is held to its literal and never to the constant or the
+// tag that writes it.
+func TestPlanWireShape(t *testing.T) {
+	root := tree(t, "Cargo.toml")
+
+	releasing := inputs(t, root)
+	releasing.MirrorFiles = []string{"Cargo.toml", "gone.sql"}
+	releasing.Records = []derive.Record{{Path: "api/a.txt", Recorded: 3, Lost: 1}, {Path: "api/b.txt", Recorded: 2}}
+
+	refused := inputs(t, root)
+	refused.Taken = []*semver.Version{version(t, "0.16.0")}
+	refused.MirrorDrift = []string{"m"}
+	refused.Records = []derive.Record{{Path: "api/a.txt", Recorded: 3, Lost: 1}}
+
+	quiet := inputs(t, root)
+	quiet.Next = nil
+
+	// A declaration that matched nothing is said, and no declaration is
+	// not: the last row carries no key.
+	unmatched := inputs(t, root)
+	unmatched.Next = nil
+	unmatched.Records = []derive.Record{}
+
+	const schema = `{"schema":11,`
+
+	for _, tc := range []struct {
+		name string
+		in   *release.Inputs
+		want string
+	}{
+		{
+			name: "a release", in: releasing,
+			want: schema + `"release":true,"version":"0.16.0","base":"0.15.0","tag":"v0.16.0",` +
+				`"bump":{"applied":"minor","requested":"minor","declared":false},` +
+				`"records":[{"path":"api/a.txt","recorded":3,"lost":1},{"path":"api/b.txt","recorded":2,"lost":0}],` +
+				`"notes":"## 0.16.0\n",` +
+				`"commit":{"subject":"chore: release v0.16.0","additions":["Cargo.toml"],"deletions":["gone.sql"]},` +
+				`"branch":{"name":"release/next","staging":"release-staging/next"}}`,
+		},
+		{
+			name: "a refusal for each cause", in: refused,
+			want: schema + `"release":false,"refusals":[` +
+				`{"cause":"tag-taken","detail":"the namespace already carries 0.16.0, ` +
+				`so minting v0.16.0 would name one release twice"},` +
+				`{"cause":"mirror-drift","detail":"the mirrors carry m but the last release is 0.15.0; ` +
+				`a mirror that moved on its own is evidence"}],` +
+				`"records":[{"path":"api/a.txt","recorded":3,"lost":1}]}`,
+		},
+		{
+			name: "a quiet range whose declared records match nothing", in: unmatched,
+			want: schema + `"release":false,"records":[]}`,
+		},
+		{name: "a quiet range", in: quiet, want: schema + `"release":false}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan, err := release.Assemble(tc.in)
+			if err != nil {
+				t.Fatalf("Assemble: %v", err)
+			}
+
+			got, err := jsonx.Marshal(plan)
+			if err != nil {
+				t.Fatalf("Marshal: %v", err)
+			}
+
+			if string(got) != tc.want {
+				t.Errorf("plan = %s\nwant   %s", got, tc.want)
+			}
+		})
 	}
 }

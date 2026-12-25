@@ -13,6 +13,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,7 +57,7 @@ type capturedResolver struct {
 	index []capturedSelection
 }
 
-func (r capturedResolver) Metadata(_ string, sel cargo.Selection) ([]byte, error) {
+func (r capturedResolver) Metadata(_ context.Context, _ string, sel cargo.Selection) ([]byte, error) {
 	key := strings.Join(sel.Args(), " ")
 
 	i := slices.IndexFunc(r.index, func(c capturedSelection) bool { return c.Flags == key })
@@ -66,7 +67,7 @@ func (r capturedResolver) Metadata(_ string, sel cargo.Selection) ([]byte, error
 
 	file := r.index[i].File
 
-	raw, err := os.ReadFile(filepath.Join(r.dir, "cargo", file)) //nolint:gosec // the set's own fixture
+	raw, err := os.ReadFile(filepath.Join(r.dir, "cargo", file))
 	if err != nil {
 		return nil, fmt.Errorf("captured metadata %s: %w", file, err)
 	}
@@ -106,7 +107,8 @@ func goldenSet(t *testing.T, dir string) {
 	in := readJSON[goldenInputs](t, filepath.Join(dir, "inputs.json"))
 	index := readJSON[[]capturedSelection](t, filepath.Join(dir, "cargo", "index.json"))
 
-	withResolver(t, capturedResolver{t: t, dir: dir, index: *index})
+	e := newTestEnv(t)
+	withResolver(e, capturedResolver{t: t, dir: dir, index: *index})
 
 	// A capture keeps the plans byte for byte as plan.json.golden; the
 	// interim set's are plain plan.json.
@@ -118,7 +120,7 @@ func goldenSet(t *testing.T, dir string) {
 	out := t.TempDir()
 
 	args := []string{
-		"inventories", "--policy", filepath.Join(dir, "assert-policy.json"),
+		"inventories", "--policy", filepath.Join(dir, "policy.json"),
 		"--classes", in.Classes, "--repo", in.Repo, "--version", in.Version, "--created", in.Created,
 		"--name", in.Name, "--tree", dir, "--out-dir", out, "--variants", in.Variants,
 		"--evidence-classes", in.EvidenceClasses, "--machinery-version", in.Machinery,
@@ -126,8 +128,8 @@ func goldenSet(t *testing.T, dir string) {
 
 	var stdout, stderr bytes.Buffer
 
-	if code := deriveCmd(append(args, plans...), &stdout, &stderr); code != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", code, stderr.String())
+	if code := runDeriveIn(t, e, append(args, plans...), &stdout, &stderr); code != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", code, stderr.String())
 	}
 
 	// Shipped bytes are kept as .golden so no formatter touches them.
@@ -143,8 +145,8 @@ func goldenSet(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 
-	for _, e := range entries {
-		derived = append(derived, e.Name())
+	for _, entry := range entries {
+		derived = append(derived, entry.Name())
 	}
 
 	var names []string
@@ -153,12 +155,12 @@ func goldenSet(t *testing.T, dir string) {
 		name := strings.TrimSuffix(filepath.Base(path), ".golden")
 		names = append(names, name)
 
-		want, rerr := os.ReadFile(path) //nolint:gosec // the set's own fixture
+		want, rerr := os.ReadFile(path)
 		if rerr != nil {
 			t.Fatal(rerr)
 		}
 
-		got, rerr := os.ReadFile(filepath.Join(out, name)) //nolint:gosec // the test's own temp file
+		got, rerr := os.ReadFile(filepath.Join(out, name))
 		if rerr != nil {
 			t.Errorf("%s shipped but was not derived (derived: %v)", name, derived)
 
@@ -180,7 +182,7 @@ func goldenSet(t *testing.T, dir string) {
 func readJSON[T any](t *testing.T, path string) *T {
 	t.Helper()
 
-	raw, err := os.ReadFile(path) //nolint:gosec // the set's own fixture
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}

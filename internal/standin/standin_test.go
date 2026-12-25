@@ -2,12 +2,15 @@ package standin_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,8 +40,7 @@ func TestPlantedStandInActsItsSpec(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	//nolint:gosec // the stand-in this test just planted
-	cmd := exec.CommandContext(context.Background(), filepath.Join(dir, "tool"), "sign", "--bundle", bundle, "a b")
+	cmd := exec.CommandContext(t.Context(), filepath.Join(dir, "tool"), "sign", "--bundle", bundle, "a b")
 	cmd.Dir = work
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -60,7 +62,6 @@ func TestPlantedStandInActsItsSpec(t *testing.T) {
 		t.Errorf("no marker in the working directory: %v", err)
 	}
 
-	//nolint:gosec // G304: this test's own temp dir
 	if raw, err := os.ReadFile(bundle); err != nil || string(raw) != `{"stub":"bundle"}` {
 		t.Errorf("bundle = %q, %v", raw, err)
 	}
@@ -83,6 +84,344 @@ func TestBareNameResolvesThroughPATH(t *testing.T) {
 	}
 }
 
+// TestTheAnswerIsTheFirstNamedArguments: a call gets the answer of the
+// first of its arguments that names one, and the answer for anything
+// else when none does.
+func TestTheAnswerIsTheFirstNamedArguments(t *testing.T) {
+	t.Parallel()
+
+	version := standin.Answer{Stdout: "tool 1.0\n"}
+	push := standin.Answer{Stderr: "refused\n", Exit: 4}
+	other := standin.Answer{Stdout: "o", Stderr: "e", Exit: 9}
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		want standin.Answer
+	}{
+		{name: "a named argument first", args: []string{"version", "--short"}, want: version},
+		{name: "a named argument after others", args: []string{"-C", "dir", "push"}, want: push},
+		{name: "no named argument", args: []string{"-C", "dir", "pull"}, want: other},
+		{name: "no argument at all", want: other},
+		{name: "two named arguments, the first wins", args: []string{"push", "version"}, want: push},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := standin.Plant(t, "tool", &standin.Spec{
+				Stdout: other.Stdout, Stderr: other.Stderr, Exit: other.Exit,
+				Answers: map[string]standin.Answer{"version": version, "push": push},
+			})
+
+			var stdout, stderr bytes.Buffer
+
+			code := standin.Act(filepath.Join(dir, "tool"), tt.args, &stdout, &stderr)
+			if got := (standin.Answer{Stdout: stdout.String(), Stderr: stderr.String(), Exit: code}); got != tt.want {
+				t.Fatalf("the answer to %q = %+v, want %+v", tt.args, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestACallIsPassedOn: the real tool runs with the call's own arguments
+// and input, its output and exit status are the caller's, and the call
+// is recorded.
+func TestACallIsPassedOn(t *testing.T) {
+	t.Parallel()
+
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := standin.Plant(t, "tool", &standin.Spec{Stdout: "never said", PassOn: sh})
+	args := []string{"-c", `cat; echo "$1" >&2; exit 5`, "sh", "a b"}
+
+	var stdout, stderr bytes.Buffer
+
+	cmd := exec.CommandContext(t.Context(), filepath.Join(dir, "tool"), args...)
+	cmd.Stdin = strings.NewReader("the input")
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); cmd.ProcessState.ExitCode() != 5 {
+		t.Fatalf("Run = %v (stderr %q), want the real tool's exit 5", err, stderr.String())
+	}
+
+	if stdout.String() != "the input" || stderr.String() != "a b\n" {
+		t.Errorf("streams = %q / %q", stdout.String(), stderr.String())
+	}
+
+	if got := standin.Argv(t, dir); !slices.Equal(got, args) {
+		t.Errorf("argv = %q, want %q", got, args)
+	}
+}
+
+// TestEveryCallIsRecorded: a record per call, in order, each argument
+// whole whatever it holds, and none before the first.
+func TestEveryCallIsRecorded(t *testing.T) {
+	t.Parallel()
+
+	dir := standin.Plant(t, "tool", &standin.Spec{})
+	if got := standin.Calls(t, dir); len(got) != 0 {
+		t.Fatalf("calls before the first = %v", got)
+	}
+
+	want := [][]string{{"init", "two\nlines", ""}, {"fetch"}}
+	for _, args := range want {
+		if code := standin.Act(filepath.Join(dir, "tool"), args, io.Discard, io.Discard); code != 0 {
+			t.Fatalf("Act = %d", code)
+		}
+	}
+
+	same := func(c standin.Call, args []string) bool { return slices.Equal(c.Args, args) }
+	if got := standin.Calls(t, dir); !slices.EqualFunc(got, want, same) {
+		t.Fatalf("calls = %v, want %q", got, want)
+	}
+}
+
+// TestACallsEnvironmentIsRecorded: the record holds what the call was
+// started with, each value whole, and a printed call leaves it out.
+func TestACallsEnvironmentIsRecorded(t *testing.T) {
+	t.Parallel()
+
+	dir := standin.Plant(t, "tool", &standin.Spec{})
+	env := []string{standin.Env + "=1", "FIRST=two\nlines", "SECOND="}
+
+	cmd := exec.CommandContext(t.Context(), filepath.Join(dir, "tool"), "push", "a b")
+	cmd.Env = env
+
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Run = %v: %s", err, out)
+	}
+
+	calls := standin.Calls(t, dir)
+	if len(calls) != 1 {
+		t.Fatalf("recorded %d calls, want one", len(calls))
+	}
+
+	if !slices.Equal(calls[0].Env, env) {
+		t.Fatalf("environment = %q, want %q", calls[0].Env, env)
+	}
+
+	if got := fmt.Sprint(calls); got != `[["push" "a b"]]` {
+		t.Fatalf("the calls print as %s, want their arguments alone", got)
+	}
+}
+
+// TestANamedArgumentIsAnsweredAndTheRestPassedOn: passing a call on is
+// an answer like any other, for a named argument or for anything else.
+func TestANamedArgumentIsAnsweredAndTheRestPassedOn(t *testing.T) {
+	t.Parallel()
+
+	echo, err := exec.LookPath("echo")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	canned := standin.Answer{Stdout: "canned\n"}
+
+	for _, tt := range []struct {
+		name string
+		spec standin.Spec
+		args []string
+		want string
+	}{
+		{
+			name: "a named argument answered",
+			spec: standin.Spec{PassOn: echo, Answers: map[string]standin.Answer{"rev-list": canned}},
+			args: []string{"-C", "dir", "rev-list"}, want: "canned\n",
+		},
+		{
+			name: "every other call passed on",
+			spec: standin.Spec{PassOn: echo, Answers: map[string]standin.Answer{"rev-list": canned}},
+			args: []string{"-C", "dir", "fetch"}, want: "-C dir fetch\n",
+		},
+		{
+			name: "a named argument passed on",
+			spec: standin.Spec{Stdout: "canned\n", Answers: map[string]standin.Answer{"fetch": {PassOn: echo}}},
+			args: []string{"-C", "dir", "fetch"}, want: "-C dir fetch\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := standin.Plant(t, "tool", &tt.spec)
+
+			out, err := exec.CommandContext(t.Context(), filepath.Join(dir, "tool"), tt.args...).Output()
+			if err != nil || string(out) != tt.want {
+				t.Fatalf("output = %q, %v, want %q", out, err, tt.want)
+			}
+
+			if got := standin.Argv(t, dir); !slices.Equal(got, tt.args) {
+				t.Fatalf("argv = %q, want %q", got, tt.args)
+			}
+		})
+	}
+}
+
+// refusal is a testing.TB that keeps what a function refused with and,
+// as testing does, the first file on the way there that did not call
+// itself a helper. The temporary directory it gives is dir, so that a
+// test can say what a function finds there.
+type refusal struct {
+	testing.TB
+
+	dir     string
+	helpers map[string]bool
+	said    string
+	file    string
+}
+
+func (r *refusal) TempDir() string { return r.dir }
+
+func (r *refusal) Helper() { r.helpers[callers()[0].Function] = true }
+
+func (r *refusal) Fatalf(format string, args ...any) {
+	r.said = fmt.Sprintf(format, args...)
+
+	blamed := slices.IndexFunc(callers(), func(f runtime.Frame) bool { return !r.helpers[f.Function] })
+	r.file = filepath.Base(callers()[blamed].File)
+
+	runtime.Goexit()
+}
+
+// callers is the stack above the method that calls it.
+func callers() []runtime.Frame {
+	pcs := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs)])
+
+	var out []runtime.Frame
+
+	for {
+		frame, more := frames.Next()
+		out = append(out, frame)
+
+		if !more {
+			return out
+		}
+	}
+}
+
+// TestNothingPlantedIsExecutable: the symlink is the one thing planted
+// that can be run, which is what a stand-in is for.
+func TestNothingPlantedIsExecutable(t *testing.T) {
+	t.Parallel()
+
+	dir := standin.Plant(t, "tool", &standin.Spec{})
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]string{}
+
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if info.Mode().IsRegular() {
+			got[entry.Name()] = info.Mode().String()
+		}
+	}
+
+	if want := map[string]string{"spec": "-rw-------", "calls": "-rw-------"}; !maps.Equal(got, want) {
+		t.Fatalf("planted files = %v, want %v", got, want)
+	}
+}
+
+// TestRefusals: a stand-in that cannot be planted, and a record that
+// cannot answer the question, fail the test that asked, at its own line,
+// and never read as a stand-in nobody ran.
+func TestRefusals(t *testing.T) {
+	t.Parallel()
+
+	plant := func(name string) func(testing.TB, string) {
+		return func(tb testing.TB, _ string) { tb.Helper(); standin.Plant(tb, name, &standin.Spec{}) }
+	}
+	calls := func(tb testing.TB, dir string) { tb.Helper(); standin.Calls(tb, dir) }
+	argv := func(tb testing.TB, dir string) { tb.Helper(); standin.Argv(tb, dir) }
+
+	for _, tt := range []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		ask   func(tb testing.TB, dir string)
+		says  string
+	}{
+		{
+			name:  "a name in a directory that is not there",
+			setup: func(*testing.T, string) {},
+			ask:   plant("absent/tool"), says: "standin: planting absent/tool: linking the test binary: symlink",
+		},
+		{
+			name:  "a directory that is not there to plant in",
+			setup: func(t *testing.T, dir string) { t.Helper(); removeAll(t, dir) },
+			ask:   plant("tool"), says: "standin: planting tool: writing the spec: open",
+		},
+		{
+			name: "a directory where no record can be created",
+			setup: func(t *testing.T, dir string) {
+				t.Helper()
+				remove(t, filepath.Join(dir, "calls"))
+				mkdir(t, filepath.Join(dir, "calls"))
+			},
+			ask: plant("tool"), says: "standin: planting tool: creating the record: open",
+		},
+		{
+			name:  "a directory nothing was planted in",
+			setup: func(t *testing.T, dir string) { t.Helper(); remove(t, filepath.Join(dir, "calls")) },
+			ask:   calls, says: "no stand-in was planted",
+		},
+		{
+			name:  "a record that is not calls",
+			setup: func(t *testing.T, dir string) { t.Helper(); write(t, filepath.Join(dir, "calls"), "fetch\n") },
+			ask:   calls, says: "the calls recorded in",
+		},
+		{
+			name:  "the one call of a stand-in never run",
+			setup: func(*testing.T, string) {},
+			ask:   argv, says: "was run 0 times, not once",
+		},
+		{
+			name: "the one call of a stand-in run twice",
+			setup: func(t *testing.T, dir string) {
+				t.Helper()
+				write(t, filepath.Join(dir, "calls"), `{"Args":["a"]}{"Args":["b"]}`)
+			},
+			ask: argv, says: "was run 2 times, not once",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := standin.Plant(t, "tool", &standin.Spec{})
+			tt.setup(t, dir)
+
+			r := &refusal{TB: t, dir: dir, helpers: map[string]bool{}}
+			done := make(chan struct{})
+
+			go func() {
+				defer close(done)
+
+				tt.ask(r, dir)
+			}()
+
+			<-done
+
+			if !strings.Contains(r.said, tt.says) {
+				t.Fatalf("refusal = %q, want it to say %q", r.said, tt.says)
+			}
+
+			if r.file != "standin_test.go" {
+				t.Fatalf("the failure is reported in %s, want it in the test that asked", r.file)
+			}
+		})
+	}
+}
+
 // failWriter refuses every write.
 type failWriter struct{}
 
@@ -96,6 +435,7 @@ func TestStandInGuards(t *testing.T) {
 
 	tests := []struct {
 		name  string
+		spec  standin.Spec
 		setup func(t *testing.T, dir string) (argv0 string, args []string)
 		dead  string
 		want  int
@@ -109,41 +449,59 @@ func TestStandInGuards(t *testing.T) {
 			want: 125, says: "cannot find myself",
 		},
 		{
+			name: "a directory that cannot be opened",
+			setup: func(t *testing.T, dir string) (string, []string) {
+				t.Helper()
+				chmod(t, dir, 0o300)
+				t.Cleanup(func() { chmod(t, dir, 0o700) })
+
+				return filepath.Join(dir, "tool"), nil
+			},
+			want: 126, says: "standin: opening its directory",
+		},
+		{
 			name: "a missing data file is a broken spec",
 			setup: func(t *testing.T, dir string) (string, []string) {
 				t.Helper()
-				remove(t, filepath.Join(dir, "stdout"))
+				remove(t, filepath.Join(dir, "spec"))
 
 				return filepath.Join(dir, "tool"), nil
 			},
 			want: 126, says: "reading the spec",
 		},
 		{
-			name: "an exit file that is not a number is a broken spec",
+			name: "a data file that is no spec is a broken spec",
 			setup: func(t *testing.T, dir string) (string, []string) {
 				t.Helper()
-				write(t, filepath.Join(dir, "exit"), "zero")
+				write(t, filepath.Join(dir, "spec"), "zero")
 
 				return filepath.Join(dir, "tool"), nil
 			},
-			want: 126, says: "the exit file",
+			want: 126, says: "decoding the spec",
+		},
+		{
+			name: "a call passed on to a tool that is not there",
+			spec: standin.Spec{PassOn: "absent/tool"},
+			setup: func(_ *testing.T, dir string) (string, []string) {
+				return filepath.Join(dir, "tool"), nil
+			},
+			want: 126, says: "passing the call on to",
 		},
 		{
 			name: "an argv record that cannot be written",
 			setup: func(t *testing.T, dir string) (string, []string) {
 				t.Helper()
-				mkdir(t, filepath.Join(dir, "argv"))
+				remove(t, filepath.Join(dir, "calls"))
+				mkdir(t, filepath.Join(dir, "calls"))
 
 				return filepath.Join(dir, "tool"), nil
 			},
-			want: 126, says: "recording argv",
+			want: 126, says: "recording argv: opening the record",
 		},
 		{
 			name: "a marker that cannot be dropped",
-			setup: func(t *testing.T, dir string) (string, []string) {
-				t.Helper()
-				write(t, filepath.Join(dir, "marker"), filepath.Join(dir, "absent", "marker"))
-
+			spec: standin.Spec{Marker: "absent/marker"},
+			setup: func(_ *testing.T, dir string) (string, []string) {
 				return filepath.Join(dir, "tool"), nil
 			},
 			want: 126, says: "dropping the marker",
@@ -164,30 +522,24 @@ func TestStandInGuards(t *testing.T) {
 		},
 		{
 			name: "a write flag with no path after it",
-			setup: func(t *testing.T, dir string) (string, []string) {
-				t.Helper()
-				write(t, filepath.Join(dir, "write-after"), "--bundle")
-
+			spec: standin.Spec{WriteAfter: "--bundle"},
+			setup: func(_ *testing.T, dir string) (string, []string) {
 				return filepath.Join(dir, "tool"), []string{"--bundle"}
 			},
 			want: 126, says: "no path after --bundle",
 		},
 		{
 			name: "a write flag the argv never carries",
-			setup: func(t *testing.T, dir string) (string, []string) {
-				t.Helper()
-				write(t, filepath.Join(dir, "write-after"), "--bundle")
-
+			spec: standin.Spec{WriteAfter: "--bundle"},
+			setup: func(_ *testing.T, dir string) (string, []string) {
 				return filepath.Join(dir, "tool"), []string{"other"}
 			},
 			want: 126, says: "no path after --bundle",
 		},
 		{
 			name: "a write target that cannot be written",
-			setup: func(t *testing.T, dir string) (string, []string) {
-				t.Helper()
-				write(t, filepath.Join(dir, "write-after"), "--bundle")
-
+			spec: standin.Spec{WriteAfter: "--bundle"},
+			setup: func(_ *testing.T, dir string) (string, []string) {
 				return filepath.Join(dir, "tool"), []string{"--bundle", filepath.Join(dir, "absent", "b")}
 			},
 			want: 126, says: "writing after --bundle",
@@ -198,7 +550,7 @@ func TestStandInGuards(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			dir := standin.Plant(t, "tool", &standin.Spec{Stdout: "o", Stderr: "e"})
+			dir := standin.Plant(t, "tool", &tt.spec)
 			argv0, args := tt.setup(t, dir)
 
 			var stdout, stderr bytes.Buffer
@@ -239,10 +591,26 @@ func remove(t *testing.T, path string) {
 	}
 }
 
+func removeAll(t *testing.T, path string) {
+	t.Helper()
+
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func mkdir(t *testing.T, path string) {
 	t.Helper()
 
 	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func chmod(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+
+	if err := os.Chmod(path, mode); err != nil {
 		t.Fatal(err)
 	}
 }

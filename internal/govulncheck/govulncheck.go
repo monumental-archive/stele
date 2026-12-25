@@ -17,7 +17,6 @@ package govulncheck
 import (
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
@@ -156,8 +155,8 @@ type key struct {
 // once per trace and a module can be reached several ways; the
 // strongest reach is the fact that matters, and it is what
 // govulncheck's own text renderer shows.
-func Read(r io.Reader) (*Scan, error) {
-	msgs, err := jsonx.DecodeForeignStream[message](r)
+func Read(b []byte) (*Scan, error) {
+	msgs, err := jsonx.DecodeForeignStream[message](b)
 	if err != nil {
 		return nil, fmt.Errorf("govulncheck: %w", err)
 	}

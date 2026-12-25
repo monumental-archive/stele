@@ -6,6 +6,7 @@ package assert_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -13,13 +14,17 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/report"
 )
 
 const tagsPolicyJSON = `{
-  "schema": 9,
+  "schema": 11,
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": "https://token.example.com",
   "evidence": {
     "sbomSuffix": ".spdx.json",
@@ -34,7 +39,6 @@ const tagsPolicyJSON = `{
     "taggerName": "release-mint[bot]",
     "identityPattern": "^https://github\\.com/acme/",
     "proofFloor": {"floor": "certificate-transparency"},
-    "notesRef": "refs/notes/commits",
     "epochs": {"widget": "v1.1.0", "gadget": "pending"}
   }
 }`
@@ -42,7 +46,7 @@ const tagsPolicyJSON = `{
 func loadTagsPolicy(t *testing.T) *assert.Policy {
 	t.Helper()
 
-	p, err := assert.LoadPolicy(strings.NewReader(tagsPolicyJSON))
+	p, err := loadPolicy(tagsPolicyJSON)
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}
@@ -74,14 +78,31 @@ func signedTagObject(target string) *gitrepo.TagObject {
 	}
 }
 
-const link = `{"version": 2, "provenance": {"bundle": {}}}`
+// The ledger's two links: the one that founds the chain, and one signed
+// on top of it.
+var (
+	foundingLink = chaintest.Link(chaintest.Founding)
+	laterLink    = chaintest.Link(chaintest.Following(genesisRev, foundingLink))
+)
+
+// mainOnly is a policy's one protected branch; withStable adds a second,
+// whose ledger is its own notes ref.
+var (
+	mainOnly   = []policy.ProtectedBranch{protected("main", notesRef)}
+	withStable = []policy.ProtectedBranch{protected("main", notesRef), protected("stable", stableNotesRef)}
+)
+
+func protected(name, ledger string) policy.ProtectedBranch {
+	return policy.ProtectedBranch{Name: &name, NotesRef: &ledger}
+}
 
 // fakeTags scripts the GitReader.
 type fakeTags struct {
-	refs     map[string][]gitrepo.TagRef
-	objects  map[string]*gitrepo.TagObject
-	notes    map[string][]gitrepo.ChainNote
-	meta     map[string]*gitrepo.CommitMeta
+	refs    map[string][]gitrepo.TagRef
+	objects map[string]*gitrepo.TagObject
+	// notes is main's ledger per repository, stable the second branch's.
+	notes    map[string][]chain.Noted
+	stable   map[string][]chain.Noted
 	ancestry map[string]bool // "base...head"
 	// unheld are the revisions no branch or tag reaches; every other
 	// revision is reachable.
@@ -92,7 +113,7 @@ type fakeTags struct {
 	torn map[string]error
 }
 
-func (f *fakeTags) TagRefs(_, repo string) ([]gitrepo.TagRef, error) {
+func (f *fakeTags) TagRefs(_ context.Context, _, repo string) ([]gitrepo.TagRef, error) {
 	if f.refsErr != nil {
 		return nil, f.refsErr
 	}
@@ -102,7 +123,7 @@ func (f *fakeTags) TagRefs(_, repo string) ([]gitrepo.TagRef, error) {
 
 // ResolveTag scripts the one resolution: a lightweight tag names its
 // target, an annotated one resolves through its scripted object.
-func (f *fakeTags) ResolveTag(_, _ string, ref gitrepo.TagRef) (string, *gitrepo.TagObject, error) {
+func (f *fakeTags) ResolveTag(_ context.Context, _, _ string, ref gitrepo.TagRef) (string, *gitrepo.TagObject, error) {
 	if !ref.Annotated {
 		return ref.ObjectSHA, nil, nil
 	}
@@ -115,24 +136,18 @@ func (f *fakeTags) ResolveTag(_, _ string, ref gitrepo.TagRef) (string, *gitrepo
 	return obj.Target, obj, nil
 }
 
-func (f *fakeTags) ChainNotes(_, repo, _ string) ([]gitrepo.ChainNote, error) {
-	return f.notes[repo], f.tear("ChainNotes")
+func (f *fakeTags) ChainNotes(_ context.Context, _, repo, ref string) ([]chain.Noted, bool, error) {
+	ledgers := map[string]map[string][]chain.Noted{notesRef: f.notes, stableNotesRef: f.stable}
+	notes, found := ledgers[ref][repo]
+
+	return notes, found, f.tear("ChainNotes")
 }
 
-func (f *fakeTags) CommitMeta(_, _, rev string) (*gitrepo.CommitMeta, error) {
-	m, ok := f.meta[rev]
-	if !ok {
-		return nil, errors.New("no commit meta scripted for " + rev)
-	}
-
-	return m, nil
-}
-
-func (f *fakeTags) IsAncestor(_, _, base, head string) (bool, error) {
+func (f *fakeTags) IsAncestor(_ context.Context, _, _, base, head string) (bool, error) {
 	return f.ancestry[base+"..."+head], f.tear("IsAncestor")
 }
 
-func (f *fakeTags) Reachable(_, _, rev string) (bool, error) {
+func (f *fakeTags) Reachable(_ context.Context, _, _, rev string) (bool, error) {
 	return !f.unheld[rev], f.tear("Reachable")
 }
 
@@ -153,7 +168,7 @@ type fakeTagVerifier struct {
 	refuseFloor string
 }
 
-func (v *fakeTagVerifier) Verify(_, _ []byte, floor string) (assert.TagProof, error) {
+func (v *fakeTagVerifier) Verify(_ context.Context, _, _ []byte, floor string) (assert.TagProof, error) {
 	v.called++
 	v.floors = append(v.floors, floor)
 
@@ -177,16 +192,12 @@ func conformantTags() *fakeTags {
 			"widget": {{Name: "v1.1.0", ObjectSHA: tagObjSHA, Annotated: true}},
 		},
 		objects: map[string]*gitrepo.TagObject{tagObjSHA: signedTagObject(linkedRev)},
-		notes: map[string][]gitrepo.ChainNote{
+		notes: map[string][]chain.Noted{
 			"widget": {
-				{Rev: genesisRev, Note: []byte(link)},
-				{Rev: linkedRev, Note: []byte(link)},
+				{Rev: genesisRev, Note: foundingLink},
+				{Rev: linkedRev, Note: laterLink},
 				{Rev: preGenesisRev, Note: []byte(`{"seed": true}`)},
 			},
-		},
-		meta: map[string]*gitrepo.CommitMeta{
-			genesisRev: {Parents: []string{preGenesisRev}, CommitEpoch: 100},
-			linkedRev:  {Parents: []string{genesisRev}, CommitEpoch: 200},
 		},
 		ancestry: map[string]bool{
 			genesisRev + "..." + linkedRev:   true,
@@ -201,7 +212,8 @@ func conformantTags() *fakeTags {
 // stance and before it certificate transparency. gadget is declared
 // unsigned and never appears in `from`.
 const raisedFloorPolicyJSON = `{
-  "schema": 9,
+  "schema": 11,
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": "https://token.example.com",
   "evidence": {
     "sbomSuffix": ".spdx.json",
@@ -220,7 +232,6 @@ const raisedFloorPolicyJSON = `{
       "from": {"widget": "v1.3.0"},
       "before": "certificate-transparency"
     },
-    "notesRef": "refs/notes/commits",
     "epochs": {"widget": "v1.1.0", "gadget": "pending"}
   }
 }`
@@ -277,7 +288,7 @@ func mixedTags() *fakeTags {
 // note, so no founded genesis and nothing the chain can witness.
 func unfoundedTags() *fakeTags {
 	f := conformantTags()
-	f.notes["widget"] = []gitrepo.ChainNote{{Rev: preGenesisRev, Note: []byte(`{"seed": true}`)}}
+	f.notes["widget"] = []chain.Noted{{Rev: preGenesisRev, Note: []byte(`{"seed": true}`)}}
 
 	return f
 }
@@ -285,12 +296,13 @@ func unfoundedTags() *fakeTags {
 func runTagsPolicy(t *testing.T, policyJSON string, f *fakeTags, tv assert.TagVerifier) *report.Report {
 	t.Helper()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(policyJSON))
+	pol, err := loadPolicy(policyJSON)
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}
 
-	rep, rerr := assert.Tags(pol, repoPop(t, "acme/widget"), f, tv, report.NewJournal(), func(string, ...any) {})
+	rep, rerr := assert.Tags(t.Context(), pol, repoPop(t, "acme/widget"), f, tv, withStable,
+		report.NewJournal(), func(string, ...any) {})
 	if rerr != nil {
 		t.Fatalf("Tags: %v", rerr)
 	}
@@ -421,15 +433,15 @@ func TestTagsUnraisedFloorReportsNoRegimes(t *testing.T) {
 func TestTagsUnraisedRepositoryStaysBelow(t *testing.T) {
 	t.Parallel()
 
-	policy := strings.Replace(raisedFloorPolicyJSON,
+	unraised := strings.Replace(raisedFloorPolicyJSON,
 		`"from": {"widget": "v1.3.0"}`, `"from": {"gadget": "v2.0.0"}`, 1)
-	policy = strings.Replace(policy,
+	unraised = strings.Replace(unraised,
 		`"epochs": {"widget": "v1.1.0", "gadget": "pending"}`,
 		`"epochs": {"widget": "v1.1.0", "gadget": "v2.0.0"}`, 1)
 
 	tv := &fakeTagVerifier{}
 
-	rep := runTagsPolicy(t, policy, spanningTags(), tv)
+	rep := runTagsPolicy(t, unraised, spanningTags(), tv)
 	if rep.Verdict() != report.VerdictPass {
 		t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
 	}
@@ -444,28 +456,31 @@ func TestTagsUnraisedRepositoryStaysBelow(t *testing.T) {
 func runTags(t *testing.T, f *fakeTags, tv assert.TagVerifier) *report.Report {
 	t.Helper()
 
-	rep, _ := runTagsLogged(t, f, tv)
+	return runTagsLogged(t, f, tv).rep
+}
 
-	return rep
+// tagsRun is one tags walk: the sealed report, and the lines the run
+// printed.
+type tagsRun struct {
+	rep   *report.Report
+	lines []string
 }
 
 // runTagsLogged runs the walk and keeps what it said. The lines are
 // evidence: stele#208's defect was invisible precisely because the
 // run's own output named neither the bound nor the tags it dropped.
-//
-//nolint:gocritic // unnamedResult: the sealed report, then the lines the run printed
-func runTagsLogged(t *testing.T, f *fakeTags, tv assert.TagVerifier) (*report.Report, []string) {
+func runTagsLogged(t *testing.T, f *fakeTags, tv assert.TagVerifier) tagsRun {
 	t.Helper()
 
 	var lines []string
 
-	rep, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"), f, tv, report.NewJournal(),
-		func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) })
+	rep, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"), f, tv, withStable,
+		report.NewJournal(), func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) })
 	if err != nil {
 		t.Fatalf("Tags: %v", err)
 	}
 
-	return rep, lines
+	return tagsRun{rep: rep, lines: lines}
 }
 
 // TestTagsReconciliation is stele#208's subject: the run states the
@@ -476,13 +491,13 @@ func runTagsLogged(t *testing.T, f *fakeTags, tv assert.TagVerifier) (*report.Re
 func TestTagsReconciliation(t *testing.T) {
 	t.Parallel()
 
-	rep, lines := runTagsLogged(t, mixedTags(), &fakeTagVerifier{})
+	run := runTagsLogged(t, mixedTags(), &fakeTagVerifier{})
 
-	if rep.Verdict() != report.VerdictPass {
-		t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
+	if run.rep.Verdict() != report.VerdictPass {
+		t.Fatalf("verdict = %s, findings: %+v", run.rep.Verdict(), run.rep.Findings())
 	}
 
-	facts := tagFacts(t, rep)
+	facts := tagFacts(t, run.rep)
 	for name, want := range map[string]string{
 		"tagsListed:widget":      "3",
 		"tagsExcluded:widget":    "1",
@@ -499,15 +514,15 @@ func TestTagsReconciliation(t *testing.T) {
 		"widget@v1.2.0: tag:link unjudgeable — the ledger's founded genesis " + genesisRev,
 		"3 tag(s) listed, 1 excluded before a declared epoch, 2 in population: 1 judged, 1 unjudgeable",
 	} {
-		if !slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, want) }) {
-			t.Errorf("no line carries %q — the run said:\n%s", want, strings.Join(lines, "\n"))
+		if !slices.ContainsFunc(run.lines, func(l string) bool { return strings.Contains(l, want) }) {
+			t.Errorf("no line carries %q — the run said:\n%s", want, strings.Join(run.lines, "\n"))
 		}
 	}
 
 	// The other half of the law: an exclusion produces NOTHING. Not a
 	// finding, not a count, and not a line — the excluded tag is absent
 	// from the run's output entirely.
-	for _, line := range lines {
+	for _, line := range run.lines {
 		if strings.Contains(line, "v1.0.0") {
 			t.Errorf("the excluded tag reached the output: %q", line)
 		}
@@ -552,8 +567,8 @@ func TestTagsDebtLineBesideItsDerivation(t *testing.T) {
 		t.Fatalf("debt: %v", err)
 	}
 
-	rep, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
-		preGenesisTags(), &fakeTagVerifier{}, report.NewJournal(debt...), func(string, ...any) {})
+	rep, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
+		preGenesisTags(), &fakeTagVerifier{}, mainOnly, report.NewJournal(debt...), func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Tags: %v", err)
 	}
@@ -666,8 +681,8 @@ func TestTagsDefects(t *testing.T) {
 			f, tv := conformantTags(), &fakeTagVerifier{}
 			tt.mutate(f, tv)
 
-			rep, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
-				f, tv, report.NewJournal(), func(string, ...any) {})
+			rep, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
+				f, tv, mainOnly, report.NewJournal(), func(string, ...any) {})
 			if err != nil {
 				t.Fatalf("Tags: %v", err)
 			}
@@ -767,12 +782,11 @@ func TestTagsBounds(t *testing.T) {
 		f.refs["gadget"] = []gitrepo.TagRef{{Name: "v9.9.9", ObjectSHA: tagObjSHA2, Annotated: true}}
 		f.objects[tagObjSHA2] = &gitrepo.TagObject{Tagger: "release-mint[bot]", Target: linkedRev}
 		f.notes["gadget"] = f.notes["widget"]
-		f.meta[genesisRev] = &gitrepo.CommitMeta{Parents: []string{preGenesisRev}, CommitEpoch: 100}
 
 		tv := &fakeTagVerifier{}
 
-		rep, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/gadget"),
-			f, tv, report.NewJournal(), func(string, ...any) {})
+		rep, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/gadget"),
+			f, tv, mainOnly, report.NewJournal(), func(string, ...any) {})
 		if err != nil {
 			t.Fatalf("Tags: %v", err)
 		}
@@ -797,8 +811,8 @@ func TestTagsBounds(t *testing.T) {
 		f := conformantTags()
 		f.refs["mystery"] = f.refs["widget"]
 
-		rep, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/mystery"),
-			f, &fakeTagVerifier{}, report.NewJournal(), func(string, ...any) {})
+		rep, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/mystery"),
+			f, &fakeTagVerifier{}, mainOnly, report.NewJournal(), func(string, ...any) {})
 		if err != nil {
 			t.Fatalf("Tags: %v", err)
 		}
@@ -817,8 +831,8 @@ func TestTagsBounds(t *testing.T) {
 		f := conformantTags()
 		f.refsErr = errors.New("listing torn")
 
-		if _, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
-			f, &fakeTagVerifier{}, report.NewJournal(), func(string, ...any) {}); err == nil ||
+		if _, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
+			f, &fakeTagVerifier{}, mainOnly, report.NewJournal(), func(string, ...any) {}); err == nil ||
 			!strings.Contains(err.Error(), "listing torn") {
 			t.Fatalf("error = %v, want the torn listing", err)
 		}
@@ -827,8 +841,8 @@ func TestTagsBounds(t *testing.T) {
 	t.Run("a policy without a tags section refuses", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := assert.Tags(loadTestPolicy(t), repoPop(t, "acme/widget"),
-			conformantTags(), &fakeTagVerifier{}, report.NewJournal(), func(string, ...any) {}); err == nil ||
+		if _, err := assert.Tags(t.Context(), loadTestPolicy(t), repoPop(t, "acme/widget"),
+			conformantTags(), &fakeTagVerifier{}, mainOnly, report.NewJournal(), func(string, ...any) {}); err == nil ||
 			!strings.Contains(err.Error(), "no tags section") {
 			t.Fatalf("error = %v, want the section refusal", err)
 		}
@@ -848,25 +862,41 @@ func TestTagsWalkEdges(t *testing.T) {
 		f := conformantTags()
 		delete(f.objects, tagObjSHA)
 
-		if _, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
-			f, &fakeTagVerifier{}, report.NewJournal(), func(string, ...any) {}); err == nil ||
+		if _, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
+			f, &fakeTagVerifier{}, mainOnly, report.NewJournal(), func(string, ...any) {}); err == nil ||
 			!strings.Contains(err.Error(), "tag object") {
 			t.Fatalf("error = %v, want the object read failure", err)
 		}
 	})
 
-	t.Run("a broken genesis derivation dies loudly", func(t *testing.T) {
-		t.Parallel()
+	for name, broken := range map[string]struct {
+		note []byte
+		want string
+	}{
+		"a malformed link ends the walk": {
+			note: []byte(`{"version": 2}`),
+			want: "assert: note on " + unlinkedRev + " in " + notesRef + " of acme/widget: chain: version 2 is not 3" +
+				" — earlier formats were retired whole with their ledgers",
+		},
+		"a link that cannot say whether it founds the chain ends the walk": {
+			note: chaintest.Link("7"),
+			want: "assert: link at " + unlinkedRev + " in " + notesRef + " of acme/widget: chain: ledgerPrev: " +
+				"jsonx: decode: JSON number where Go chain.Pointer is wanted",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-		f := conformantTags()
-		delete(f.meta, genesisRev)
+			f := conformantTags()
+			f.notes["widget"] = append(f.notes["widget"], chain.Noted{Rev: unlinkedRev, Note: broken.note})
 
-		if _, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
-			f, &fakeTagVerifier{}, report.NewJournal(), func(string, ...any) {}); err == nil ||
-			!strings.Contains(err.Error(), "commit") {
-			t.Fatalf("error = %v, want the commit read failure", err)
-		}
-	})
+			_, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
+				f, &fakeTagVerifier{}, mainOnly, report.NewJournal(), func(string, ...any) {})
+			if err == nil || err.Error() != broken.want {
+				t.Fatalf("Tags = %v, want %q", err, broken.want)
+			}
+		})
+	}
 
 	t.Run("an unparsable tag version owes a signature", func(t *testing.T) {
 		t.Parallel()
@@ -952,8 +982,8 @@ func TestTagsDebtExcusesOneCheck(t *testing.T) {
 			f := conformantTags()
 			tt.mutate(f)
 
-			rep, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
-				f, &fakeTagVerifier{}, report.NewJournal(debt...), func(string, ...any) {})
+			rep, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
+				f, &fakeTagVerifier{}, mainOnly, report.NewJournal(debt...), func(string, ...any) {})
 			if err != nil {
 				t.Fatalf("Tags: %v", err)
 			}
@@ -988,8 +1018,8 @@ func TestTagsDebtStalenessFollowsWhatWasChecked(t *testing.T) {
 	}
 	f.objects[tagObjSHA2] = &gitrepo.TagObject{Tagger: "release-mint[bot]", Target: linkedRev}
 
-	rep, err := assert.Tags(loadTagsPolicy(t), repoPop(t, "acme/widget"),
-		f, &fakeTagVerifier{}, report.NewJournal(debt...), func(string, ...any) {})
+	rep, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
+		f, &fakeTagVerifier{}, mainOnly, report.NewJournal(debt...), func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Tags: %v", err)
 	}

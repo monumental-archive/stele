@@ -1,11 +1,13 @@
 package assert_test
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,18 +71,21 @@ func capturedLeaf(t *testing.T, index int) []byte {
 	return leaf
 }
 
+// capturedCall is one reusable workflow a run called.
+type capturedCall struct {
+	Path string `json:"path"`
+	Ref  string `json:"ref,omitempty"`
+	SHA  string `json:"sha"`
+}
+
 // capturedRun is a run as the forge answered it.
 type capturedRun struct {
-	Event      string `json:"event"`
-	HeadSHA    string `json:"head_sha"`
-	HTMLURL    string `json:"html_url"`
-	ID         int64  `json:"id"`
-	Path       string `json:"path"`
-	Referenced []struct {
-		Path string `json:"path"`
-		Ref  string `json:"ref,omitempty"`
-		SHA  string `json:"sha"`
-	} `json:"referenced_workflows"`
+	Event      string         `json:"event"`
+	HeadSHA    string         `json:"head_sha"`
+	HTMLURL    string         `json:"html_url"`
+	ID         int64          `json:"id"`
+	Path       string         `json:"path"`
+	Referenced []capturedCall `json:"referenced_workflows"`
 	Repository struct {
 		FullName string `json:"full_name"`
 	} `json:"repository"`
@@ -132,7 +137,7 @@ func newCaptureForge(t *testing.T) *captureForge {
 	return f
 }
 
-func (f *captureForge) WorkflowRun(owner, repo string, id uint64) (*gh.WorkflowRun, bool, error) {
+func (f *captureForge) WorkflowRun(_ context.Context, owner, repo string, id uint64) (*gh.WorkflowRun, bool, error) {
 	key := runKey(owner+"/"+repo, strconv.FormatUint(id, 10))
 	if err := f.read(key); err != nil {
 		return nil, false, err
@@ -158,8 +163,8 @@ func (f *captureForge) WorkflowRun(owner, repo string, id uint64) (*gh.WorkflowR
 	return out, true, nil
 }
 
-//nolint:gocritic // unnamedResult: assert.SignerForge's shape, which a fake implements as declared
-func (f *captureForge) FileAt(owner, repo, path, ref string) ([]byte, bool, error) {
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (f *captureForge) FileAt(_ context.Context, owner, repo, path, ref string) ([]byte, bool, error) {
 	key := fileKey(owner+"/"+repo, path, ref)
 	if err := f.read(key); err != nil {
 		return nil, false, err
@@ -179,7 +184,7 @@ func (f *captureForge) FileAt(owner, repo, path, ref string) ([]byte, bool, erro
 	return []byte(text), true, nil
 }
 
-func (f *captureForge) OnDefaultBranch(owner, repo, sha string) (bool, error) {
+func (f *captureForge) OnDefaultBranch(_ context.Context, owner, repo, sha string) (bool, error) {
 	full := owner + "/" + repo
 	if err := f.read("/repos/" + full + "@" + sha); err != nil {
 		return false, err
@@ -263,6 +268,21 @@ func (f *captureForge) editRelease() *capturedRun {
 	}
 
 	return run
+}
+
+// callSigner makes the captured release run call the signer at exactly
+// these commits, beside whatever else it called.
+func (f *captureForge) callSigner(shas ...string) {
+	f.t.Helper()
+
+	run := f.editRelease()
+	run.Referenced = slices.DeleteFunc(run.Referenced, func(c capturedCall) bool {
+		return strings.HasPrefix(c.Path, captureSigner+"/")
+	})
+
+	for _, sha := range shas {
+		run.Referenced = append(run.Referenced, capturedCall{Path: captureSignYML + "@" + sha, SHA: sha})
+	}
 }
 
 // putFile answers a contents read with this text.

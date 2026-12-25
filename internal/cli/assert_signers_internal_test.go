@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -12,6 +13,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -235,11 +237,13 @@ func (c *signerClock) Now() time.Time {
 	return c.now
 }
 
-func (c *signerClock) Sleep(d time.Duration) {
+func (c *signerClock) Sleep(_ context.Context, d time.Duration) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	c.now = c.now.Add(d)
+
+	return nil
 }
 
 // signerForgeStub answers every run with a 404 and every commit as on
@@ -249,20 +253,20 @@ type signerForgeStub struct {
 	asked []string
 }
 
-func (s *signerForgeStub) WorkflowRun(owner, repo string, id uint64) (*gh.WorkflowRun, bool, error) {
+func (s *signerForgeStub) WorkflowRun(_ context.Context, owner, repo string, id uint64) (*gh.WorkflowRun, bool, error) {
 	s.ask(fmt.Sprintf("run %s/%s#%d", owner, repo, id))
 
 	return nil, false, nil
 }
 
-//nolint:gocritic // unnamedResult: assert.SignerForge's shape, which a fake implements as declared
-func (s *signerForgeStub) FileAt(owner, repo, path, ref string) ([]byte, bool, error) {
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (s *signerForgeStub) FileAt(_ context.Context, owner, repo, path, ref string) ([]byte, bool, error) {
 	s.ask("file " + owner + "/" + repo + "/" + path + "@" + ref)
 
 	return nil, false, nil
 }
 
-func (s *signerForgeStub) OnDefaultBranch(owner, repo, sha string) (bool, error) {
+func (s *signerForgeStub) OnDefaultBranch(_ context.Context, owner, repo, sha string) (bool, error) {
 	s.ask("branch " + owner + "/" + repo + "@" + sha)
 
 	return true, nil
@@ -311,11 +315,12 @@ func signerFillers(n int) [][]byte {
 	return out
 }
 
-// signerPolicyFile writes an assert policy watching logURL.
+// signerPolicyFile writes a policy watching logURL.
 func signerPolicyFile(t *testing.T, logURL string) string {
 	t.Helper()
 
-	doc := fmt.Sprintf(`{"schema": 9, "issuer": "https://token.actions.githubusercontent.com",
+	doc := fmt.Sprintf(`{"schema": 11, "issuer": "https://token.actions.githubusercontent.com",
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "population": {"repositories": [{"repo": ".github"}, {"repo": "signer"}]},
   "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt", "umbrellaBundle": "u.jsonl",
     "manifestAsset": "m.json", "classes": {"a": {"bundles": ["b"]}}},
@@ -323,7 +328,7 @@ func signerPolicyFile(t *testing.T, logURL string) string {
     {"workflow": "monumental-archive/signer/.github/workflows/sign.yml", "callers": ["monumental-archive/.github"]}]}}`,
 		logURL)
 
-	path := filepath.Join(t.TempDir(), "assert-policy.json")
+	path := filepath.Join(t.TempDir(), "policy.json")
 	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -331,22 +336,26 @@ func signerPolicyFile(t *testing.T, logURL string) string {
 	return path
 }
 
-// signerSeams installs the log's transport and a still clock, the
-// population's listing and the reconciliation's forge, for one test.
-func signerSeams(t *testing.T, l *signerLog, sf assert.SignerForge, sfErr error) {
+// readsLog hands the environment's commands the test's own log and a
+// still clock.
+func (e *env) readsLog(l *signerLog) {
+	e.newLogHTTP = func() ctlog.Doer { return l.srv.Client() }
+	e.newLogClock = func() ctlog.Clock { return &signerClock{now: signerLogTime.Add(time.Minute)} }
+}
+
+// signerEnv is an environment with the log's transport and a still
+// clock, the population's listing and the reconciliation's forge.
+func signerEnv(t *testing.T, l *signerLog, sf assert.SignerForge, sfErr error) *env {
 	t.Helper()
 
-	origHTTP, origClock, origSigner := newLogHTTP, newLogClock, newSignerForge
-
-	newLogHTTP = func() ctlog.Doer { return l.srv.Client() }
-	newLogClock = func() ctlog.Clock { return &signerClock{now: signerLogTime.Add(time.Minute)} }
-	newSignerForge = func(gh.Forge, *gitfetch.Session) (assert.SignerForge, string, error) {
+	e := newTestEnv(t)
+	e.readsLog(l)
+	e.reads(&levelForge{repos: []string{".github", "signer"}})
+	e.newSignerForge = func(gh.Forge, *gitfetch.Session) (assert.SignerForge, string, error) {
 		return sf, "https://github.com", sfErr
 	}
 
-	swapForge(t, &levelForge{repos: []string{".github", "signer"}})
-
-	t.Cleanup(func() { newLogHTTP, newLogClock, newSignerForge = origHTTP, origClock, origSigner })
+	return e
 }
 
 // TestAssertSignerCertificatesExits: the three verdicts, each with its
@@ -395,13 +404,13 @@ func TestAssertSignerCertificatesExits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			l := newSignerLog(t, tc.leaves(t))
 			l.throttle(tc.throttled)
-			signerSeams(t, l, &signerForgeStub{}, nil)
+			e := signerEnv(t, l, &signerForgeStub{}, nil)
 
 			cp := filepath.Join(t.TempDir(), "checkpoint.json")
 
 			var out, errs bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"assert", "signer-certificates", "--policy", signerPolicyFile(t, l.srv.URL),
 				"--checkpoint", cp, "--start-at", "0", "--budget", "1m",
 				"--org", "monumental-archive", "--trusted-root", l.trustedRoot(t),
@@ -429,7 +438,7 @@ func TestAssertSignerCertificatesExits(t *testing.T) {
 func TestAssertSignerCertificatesResumes(t *testing.T) {
 	l := newSignerLog(t, signerFillers(60))
 	l.resize(40)
-	signerSeams(t, l, &signerForgeStub{}, nil)
+	e := signerEnv(t, l, &signerForgeStub{}, nil)
 
 	cp := filepath.Join(t.TempDir(), "checkpoint.json")
 	policy, root := signerPolicyFile(t, l.srv.URL), l.trustedRoot(t)
@@ -441,7 +450,7 @@ func TestAssertSignerCertificatesResumes(t *testing.T) {
 
 	var out, errs bytes.Buffer
 
-	if code := Run(append(args, "--start-at", "10"), &out, &errs); code != exitOK {
+	if code := runIn(t, e, append(args, "--start-at", "10"), &out, &errs); code != exitOK {
 		t.Fatalf("founding run: exit %d\n%s", code, errs.String())
 	}
 
@@ -450,7 +459,7 @@ func TestAssertSignerCertificatesResumes(t *testing.T) {
 	out.Reset()
 	errs.Reset()
 
-	if code := Run(args, &out, &errs); code != exitOK {
+	if code := runIn(t, e, args, &out, &errs); code != exitOK {
 		t.Fatalf("resuming run: exit %d\n%s", code, errs.String())
 	}
 
@@ -473,7 +482,7 @@ func TestAssertSignerCertificatesResumes(t *testing.T) {
 // refused before a log or a forge is read, each by name.
 func TestAssertSignerCertificatesRefusals(t *testing.T) {
 	l := newSignerLog(t, signerFillers(10))
-	signerSeams(t, l, &signerForgeStub{}, nil)
+	e := signerEnv(t, l, &signerForgeStub{}, nil)
 
 	policy, root := signerPolicyFile(t, l.srv.URL), l.trustedRoot(t)
 	dir := t.TempDir()
@@ -501,7 +510,7 @@ func TestAssertSignerCertificatesRefusals(t *testing.T) {
 	}
 
 	noSection := filepath.Join(dir, "no-section.json")
-	if err := os.WriteFile(noSection, []byte(`{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json",
+	if err := os.WriteFile(noSection, []byte(`{`+minimalMembers+`, "evidence": {"sbomSuffix": ".spdx.json",
 	  "checksums": "c.txt", "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json",
 	  "classes": {"a": {"bundles": ["b"]}}}}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -545,7 +554,7 @@ func TestAssertSignerCertificatesRefusals(t *testing.T) {
 		{
 			"a policy that does not load",
 			[]string{"--policy", corrupt, "--checkpoint", fresh, "--org", "a"},
-			"assert: policy:",
+			": policy: ",
 		},
 		{
 			"a policy declaring no watch",
@@ -590,7 +599,7 @@ func TestAssertSignerCertificatesRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, errs bytes.Buffer
 
-			code := Run(append([]string{"assert", "signer-certificates"}, tc.args...), &out, &errs)
+			code := runIn(t, e, append([]string{"assert", "signer-certificates"}, tc.args...), &out, &errs)
 			if code != exitUsage || !strings.Contains(errs.String(), tc.want) {
 				t.Fatalf("exit %d, stderr:\n%s\nwant exit %d saying %q", code, errs.String(), exitUsage, tc.want)
 			}
@@ -608,12 +617,12 @@ func TestAssertSignerCertificatesRefusals(t *testing.T) {
 func TestAssertSignerCertificatesCannotStart(t *testing.T) {
 	t.Run("a population the listing contradicts", func(t *testing.T) {
 		l := newSignerLog(t, signerFillers(10))
-		signerSeams(t, l, &signerForgeStub{}, nil)
-		swapForge(t, &levelForge{repos: []string{".github"}})
+		e := signerEnv(t, l, &signerForgeStub{}, nil)
+		e.reads(&levelForge{repos: []string{".github"}})
 
 		var out, errs bytes.Buffer
 
-		code := Run([]string{
+		code := runIn(t, e, []string{
 			"assert", "signer-certificates", "--policy", signerPolicyFile(t, l.srv.URL),
 			"--checkpoint", filepath.Join(t.TempDir(), "cp.json"), "--start-at", "0",
 			"--org", "monumental-archive", "--trusted-root", l.trustedRoot(t),
@@ -627,11 +636,11 @@ func TestAssertSignerCertificatesCannotStart(t *testing.T) {
 
 	t.Run("a forge that cannot be built", func(t *testing.T) {
 		l := newSignerLog(t, signerFillers(10))
-		signerSeams(t, l, nil, errors.New("no forge for this server"))
+		e := signerEnv(t, l, nil, errors.New("no forge for this server"))
 
 		var out, errs bytes.Buffer
 
-		code := Run([]string{
+		code := runIn(t, e, []string{
 			"assert", "signer-certificates", "--policy", signerPolicyFile(t, l.srv.URL),
 			"--checkpoint", filepath.Join(t.TempDir(), "cp.json"), "--start-at", "0",
 			"--org", "monumental-archive", "--trusted-root", l.trustedRoot(t),
@@ -644,7 +653,7 @@ func TestAssertSignerCertificatesCannotStart(t *testing.T) {
 
 	t.Run("a head that does not extend the checkpoint's", func(t *testing.T) {
 		l := newSignerLog(t, signerFillers(20))
-		signerSeams(t, l, &signerForgeStub{}, nil)
+		e := signerEnv(t, l, &signerForgeStub{}, nil)
 
 		cp := filepath.Join(t.TempDir(), "cp.json")
 		policy, root := signerPolicyFile(t, l.srv.URL), l.trustedRoot(t)
@@ -654,11 +663,11 @@ func TestAssertSignerCertificatesCannotStart(t *testing.T) {
 		}
 
 		var out, errs bytes.Buffer
-		if code := Run(append(args, "--start-at", "0"), &out, &errs); code != exitOK {
+		if code := runIn(t, e, append(args, "--start-at", "0"), &out, &errs); code != exitOK {
 			t.Fatalf("founding run: exit %d\n%s", code, errs.String())
 		}
 
-		before, err := os.ReadFile(cp) //nolint:gosec // a path this test just wrote
+		before, err := os.ReadFile(cp)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -668,13 +677,13 @@ func TestAssertSignerCertificatesCannotStart(t *testing.T) {
 		out.Reset()
 		errs.Reset()
 
-		code := Run(args, &out, &errs)
+		code := runIn(t, e, args, &out, &errs)
 		if code != exitBlind || !strings.Contains(errs.String(),
 			"the log's tree head is not consistent with the checkpoint's: the log's tree of size 10 is smaller") {
 			t.Fatalf("exit %d, stderr:\n%s", code, errs.String())
 		}
 
-		after, rerr := os.ReadFile(cp) //nolint:gosec // a path this test just wrote
+		after, rerr := os.ReadFile(cp)
 		if rerr != nil || !bytes.Equal(before, after) {
 			t.Fatalf("a refused head moved the checkpoint (%v)", rerr)
 		}
@@ -685,7 +694,7 @@ func TestAssertSignerCertificatesCannotStart(t *testing.T) {
 // refuses, and a sink that fails is an I/O failure — never a verdict.
 func TestAssertSignerCertificatesStreams(t *testing.T) {
 	l := newSignerLog(t, signerFillers(10))
-	signerSeams(t, l, &signerForgeStub{}, nil)
+	e := signerEnv(t, l, &signerForgeStub{}, nil)
 
 	debt := filepath.Join(t.TempDir(), "debt.txt")
 	if err := os.WriteFile(debt, []byte("not a debt line\n"), 0o600); err != nil {
@@ -701,12 +710,12 @@ func TestAssertSignerCertificatesStreams(t *testing.T) {
 	}
 
 	var out, errs bytes.Buffer
-	if code := Run(append(args(), "--debt", debt), &out, &errs); code != exitUsage ||
+	if code := runIn(t, e, append(args(), "--debt", debt), &out, &errs); code != exitUsage ||
 		!strings.Contains(errs.String(), "is not subject(assertion)") {
 		t.Fatalf("exit %d, stderr:\n%s", code, errs.String())
 	}
 
-	if code := Run(args(), failWriterI{}, failWriterI{}); code != exitIO {
+	if code := runIn(t, e, args(), failWriterI{}, failWriterI{}); code != exitIO {
 		t.Fatalf("exit %d, want %d", code, exitIO)
 	}
 }
@@ -761,23 +770,25 @@ func TestLiveSignerForge(t *testing.T) {
 	// it does not hold — its branch deleted after the push — is on no
 	// branch: false, an answer, exactly as a commit held off the branch.
 	for sha, want := range map[string]bool{onSHA: true, sideSHA: false, goneSHA: false} {
-		on, oerr := sf.OnDefaultBranch("acme", "signer", sha)
+		on, oerr := sf.OnDefaultBranch(t.Context(), "acme", "signer", sha)
 		if oerr != nil || on != want {
 			t.Errorf("OnDefaultBranch(%s) = %v, %v; want %v", sha, on, oerr, want)
 		}
 	}
 
-	if _, oerr := sf.OnDefaultBranch("acme", "gone", onSHA); oerr == nil ||
+	if _, oerr := sf.OnDefaultBranch(t.Context(), "acme", "gone", onSHA); oerr == nil ||
 		oerr.Error() != "the forge answers 404 for acme/gone: absent, or not visible to this credential" {
 		t.Errorf("a repository the forge answers 404 for: err = %v", oerr)
 	}
 
-	if _, _, ferr := newSignerForge(&levelForge{}, git); ferr == nil ||
+	signerForge := newEnv(io.Discard, io.Discard).newSignerForge
+
+	if _, _, ferr := signerForge(&levelForge{}, git); ferr == nil ||
 		ferr.Error() != "this forge cannot read workflow runs" {
 		t.Errorf("a forge that is not the live client: err = %v", ferr)
 	}
 
-	if f, s, ferr := newSignerForge(gh.New(""), git); ferr != nil || f == nil || s != gh.DefaultServer {
+	if f, s, ferr := signerForge(gh.New(""), git); ferr != nil || f == nil || s != gh.DefaultServer {
 		t.Errorf("the live client: %v, %q, %v", f, s, ferr)
 	}
 }
@@ -786,22 +797,15 @@ func TestLiveSignerForge(t *testing.T) {
 // the fetched history is refused by name before the log is read.
 func TestAssertSignerCertificatesNeedsGit(t *testing.T) {
 	l := newSignerLog(t, signerFillers(10))
-	signerSeams(t, l, &signerForgeStub{}, nil)
+	e := signerEnv(t, l, &signerForgeStub{}, nil)
 
-	orig := newGitSession
-	newGitSession = func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
-		return &gitfetch.Session{
-			Fetcher: &gitfetch.Fetcher{Git: filepath.Join(t.TempDir(), "no-git")}, Want: want, Log: log,
-		}
-	}
-
-	t.Cleanup(func() { newGitSession = orig })
+	e.withoutGit(t)
 
 	cp := filepath.Join(t.TempDir(), "cp.json")
 
 	var out, errs bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "signer-certificates", "--policy", signerPolicyFile(t, l.srv.URL),
 		"--checkpoint", cp, "--start-at", "0", "--org", "monumental-archive", "--trusted-root", l.trustedRoot(t),
 	}, &out, &errs)
@@ -944,15 +948,16 @@ func TestAssertSignerCertificatesDeletedBranch(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			policy, root, d, c := signingWorld(t, tc.deleteSigner, tc.deleteCaller, tc.unreachable)
+			e := newTestEnv(t)
+			signing := signingWorld(t, e, tc.deleteSigner, tc.deleteCaller, tc.unreachable)
 
 			cp := filepath.Join(t.TempDir(), "checkpoint.json")
 
 			var out, errs bytes.Buffer
 
-			code := Run([]string{
-				"assert", "signer-certificates", "--policy", policy, "--checkpoint", cp, "--start-at", "0",
-				"--org", "acme", "--trusted-root", root,
+			code := runIn(t, e, []string{
+				"assert", "signer-certificates", "--policy", signing.policy, "--checkpoint", cp, "--start-at", "0",
+				"--org", "acme", "--trusted-root", signing.root,
 			}, &out, &errs)
 
 			if code != tc.code {
@@ -960,7 +965,7 @@ func TestAssertSignerCertificatesDeletedBranch(t *testing.T) {
 			}
 
 			if tc.finding != "" {
-				if want := fmt.Sprintf(tc.finding, d, c); !strings.Contains(out.String(), want) {
+				if want := fmt.Sprintf(tc.finding, signing.signer, signing.caller); !strings.Contains(out.String(), want) {
 					t.Errorf("stdout does not carry the finding %q:\n%s", want, out.String())
 				}
 
@@ -981,15 +986,20 @@ func TestAssertSignerCertificatesDeletedBranch(t *testing.T) {
 	}
 }
 
+// signingFiles is what a run over one signing is handed and names: the
+// paths of the policy and the trusted root, then the signer commit and
+// the caller workflow's.
+type signingFiles struct {
+	policy, root   string
+	signer, caller string
+}
+
 // signingWorld is one signing, end to end: the signer and canon
 // repositories as real git, the signer commit D and the caller
 // workflow's commit C each on main or on a branch deleted after the
 // push, the forge's REST answers for the run and its files, and a log
-// holding the certificate at index 5 of 12. It returns the policy, the
-// trusted root, D and C.
-//
-//nolint:gocritic // unnamedResult: the policy and trusted-root paths, then the two commits
-func signingWorld(t *testing.T, deleteSigner, deleteCaller, unreachable bool) (string, string, string, string) {
+// holding the certificate at index 5 of 12.
+func signingWorld(t *testing.T, e *env, deleteSigner, deleteCaller, unreachable bool) signingFiles {
 	t.Helper()
 
 	commitOn := func(r *gittest.Repo, deleted bool, msg string) string {
@@ -1018,7 +1028,7 @@ func signingWorld(t *testing.T, deleteSigner, deleteCaller, unreachable bool) (s
 		delete(repos, "acme/signer")
 	}
 
-	swapGitRemotes(t, repos)
+	e.fetches(t, repos)
 
 	const w = "1111111111111111111111111111111111111111"
 
@@ -1036,16 +1046,12 @@ func signingWorld(t *testing.T, deleteSigner, deleteCaller, unreachable bool) (s
 
 	l := newSignerLog(t, leaves)
 
-	origHTTP, origClock := newLogHTTP, newLogClock
-	newLogHTTP = func() ctlog.Doer { return l.srv.Client() }
-	newLogClock = func() ctlog.Clock { return &signerClock{now: signerLogTime.Add(time.Minute)} }
+	e.readsLog(l)
+	e.reads(signingForge(t, run, publish, release))
 
-	t.Cleanup(func() { newLogHTTP, newLogClock = origHTTP, origClock })
-
-	swapForge(t, signingForge(t, run, publish, release))
-
-	policy := filepath.Join(t.TempDir(), "assert-policy.json")
-	if err := os.WriteFile(policy, []byte(fmt.Sprintf(`{"schema": 9,
+	policy := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(policy, []byte(fmt.Sprintf(`{"schema": 11,
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "population": {"repositories": [{"repo": ".github"}, {"repo": "signer"}, {"repo": "widget"}]},
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt", "umbrellaBundle": "u.jsonl",
@@ -1056,5 +1062,5 @@ func signingWorld(t *testing.T, deleteSigner, deleteCaller, unreachable bool) (s
 		t.Fatal(err)
 	}
 
-	return policy, l.trustedRoot(t), d, c
+	return signingFiles{policy: policy, root: l.trustedRoot(t), signer: d, caller: c}
 }

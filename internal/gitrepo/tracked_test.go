@@ -26,12 +26,12 @@ func TestTrackedPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r, err := gitrepo.OpenObjects(src.Dir)
+	r, err := gitrepo.Open(t.Context(), src.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := r.TrackedPaths("Cargo.lock", "*/Cargo.lock", "go.mod", "*/go.mod")
+	got, err := r.TrackedPaths(t.Context(), "Cargo.lock", "*/Cargo.lock", "go.mod", "*/go.mod")
 	if err != nil {
 		t.Fatalf("TrackedPaths = %v", err)
 	}
@@ -40,17 +40,19 @@ func TestTrackedPaths(t *testing.T) {
 		t.Errorf("TrackedPaths = %q, want %q", got, want)
 	}
 
-	none, err := r.TrackedPaths("package.json")
+	none, err := r.TrackedPaths(t.Context(), "package.json")
 	if err != nil || len(none) != 0 {
 		t.Errorf("TrackedPaths(untracked) = %q, %v; want none", none, err)
 	}
 
-	if _, err := r.TrackedPaths(); err == nil || !strings.Contains(err.Error(), "at least one pathspec") {
+	_, err = r.TrackedPaths(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "at least one pathspec") {
 		t.Errorf("TrackedPaths() = %v, want the empty-pathspec refusal", err)
 	}
 
 	// git refusing the read: a pathspec it rejects outright.
-	if _, err := r.TrackedPaths(":(bogus)x"); err == nil || !strings.Contains(err.Error(), "gitrepo: git ls-files") {
+	_, err = r.TrackedPaths(t.Context(), ":(bogus)x")
+	if err == nil || !strings.Contains(err.Error(), "gitrepo: git ls-files") {
 		t.Errorf("TrackedPaths(bad magic) = %v, want git's refusal named", err)
 	}
 }

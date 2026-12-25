@@ -5,8 +5,10 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,11 +24,17 @@ type rulesForge struct {
 	rulesErr error
 }
 
-func (f *rulesForge) BranchRules(_, _, _ string) ([]byte, error) { return f.rules, f.rulesErr }
+func (f *rulesForge) BranchRules(_ context.Context, _, _, _ string) ([]byte, error) {
+	return f.rules, f.rulesErr
+}
 
-func (f *rulesForge) Rulesets(_, _ string) ([]byte, error) { return nil, errors.New("unused") }
+func (f *rulesForge) Rulesets(_ context.Context, _, _ string) ([]byte, error) {
+	return nil, errors.New("unused")
+}
 
-func (f *rulesForge) Ruleset(_, _ string, _ int64) ([]byte, error) { return nil, errors.New("unused") }
+func (f *rulesForge) Ruleset(_ context.Context, _, _ string, _ int64) ([]byte, error) {
+	return nil, errors.New("unused")
+}
 
 // approvalsForge scripts the review-history answer on top of rules.
 type approvalsForge struct {
@@ -37,8 +45,8 @@ type approvalsForge struct {
 	partyErr error
 }
 
-//nolint:gocritic // unnamedResult: the ApprovalsReader contract
-func (f *approvalsForge) Approvals(_, _, rev string) (int, bool, error) {
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (f *approvalsForge) Approvals(_ context.Context, _, _, rev string) (int, bool, error) {
 	if f.partyErr != nil {
 		return 0, false, f.partyErr
 	}
@@ -58,7 +66,7 @@ func TestLiveRulesDegradedReads(t *testing.T) {
 
 	t.Run("a forge that cannot serve rules", func(t *testing.T) {
 		out := &latch{w: &strings.Builder{}}
-		if got := la.liveRules(&levelForge{}, out); got != nil {
+		if got := la.liveRules(t.Context(), &levelForge{}, out); got != nil {
 			t.Errorf("liveRules = %+v, want nil from a forge with no rules surface", got)
 		}
 	})
@@ -67,7 +75,7 @@ func TestLiveRulesDegradedReads(t *testing.T) {
 		out := &latch{w: &strings.Builder{}}
 		f := &rulesForge{rulesErr: errors.New("HTTP 403")}
 
-		if got := la.liveRules(f, out); got != nil {
+		if got := la.liveRules(t.Context(), f, out); got != nil {
 			t.Errorf("liveRules = %+v, want nil from an unreadable read", got)
 		}
 	})
@@ -77,7 +85,7 @@ func TestLiveRulesDegradedReads(t *testing.T) {
 		f := &rulesForge{rules: []byte(`[{"type": "non_fast_forward"},
 			{"type": "pull_request", "parameters": {"required_approving_review_count": 1}}]`)}
 
-		got := la.liveRules(f, out)
+		got := la.liveRules(t.Context(), f, out)
 		if got == nil || !got.Restrictive || !got.ForcePushBlocked || got.RequiredApprovals != 1 {
 			t.Errorf("liveRules = %+v, want the forge's facts", got)
 		}
@@ -103,7 +111,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 		out := &latch{w: &strings.Builder{}}
 		ev := &level.Evidence{Revisions: revs(1)}
 
-		la.gatherApprovals(ev, &levelForge{}, out)
+		la.gatherApprovals(t.Context(), ev, &levelForge{}, out)
 
 		if ev.Approvals != nil {
 			t.Errorf("Approvals = %v, want nil", ev.Approvals)
@@ -114,7 +122,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 		out := &latch{w: &strings.Builder{}}
 		ev := &level.Evidence{}
 
-		la.gatherApprovals(ev, &approvalsForge{}, out)
+		la.gatherApprovals(t.Context(), ev, &approvalsForge{}, out)
 
 		if ev.Approvals != nil {
 			t.Errorf("Approvals = %v, want nil", ev.Approvals)
@@ -127,7 +135,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 		out := &latch{w: &buf}
 		ev := &level.Evidence{Revisions: revs(maxApprovalReads + 1)}
 
-		la.gatherApprovals(ev, &approvalsForge{}, out)
+		la.gatherApprovals(t.Context(), ev, &approvalsForge{}, out)
 
 		if ev.Approvals != nil {
 			t.Errorf("Approvals = %v, want nil past the bound", ev.Approvals)
@@ -142,7 +150,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 		out := &latch{w: &strings.Builder{}}
 		ev := &level.Evidence{Revisions: revs(2)}
 
-		la.gatherApprovals(ev, &approvalsForge{partyErr: errors.New("HTTP 500")}, out)
+		la.gatherApprovals(t.Context(), ev, &approvalsForge{partyErr: errors.New("HTTP 500")}, out)
 
 		if len(ev.Approvals) != 0 {
 			t.Errorf("Approvals = %v, want empty when every read failed", ev.Approvals)
@@ -157,7 +165,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 			missing: map[string]bool{fmt.Sprintf("%040d", 1): true},
 		}
 
-		la.gatherApprovals(ev, f, out)
+		la.gatherApprovals(t.Context(), ev, f, out)
 
 		if got := ev.Approvals[fmt.Sprintf("%040d", 0)]; got != 2 {
 			t.Errorf("parties = %d, want 2", got)
@@ -210,6 +218,59 @@ func TestRecordSettlesReview(t *testing.T) {
 	}
 }
 
+// TestHintedFirst: a hint moves an asset ahead of the rest in whatever
+// case it is written, each half keeps the release's own order, and no
+// asset is dropped.
+func TestHintedFirst(t *testing.T) {
+	t.Parallel()
+
+	assets := []string{"widget", "Widget.SPDX.json", "checksums.txt", "widget.sbom.json"}
+
+	for _, tt := range []struct {
+		name  string
+		hints []string
+		want  []string
+	}{
+		{
+			name:  "either hint moves its asset ahead",
+			hints: []string{"spdx", "sbom"},
+			want:  []string{"Widget.SPDX.json", "widget.sbom.json", "widget", "checksums.txt"},
+		},
+		{name: "a hint nothing carries", hints: []string{"manifest"}, want: assets},
+	} {
+		if got := hintedFirst(assets, tt.hints...); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: hintedFirst = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestReleaseSubjectsUnreadable: a listing the forge refused is an
+// absence to report, naming which listing it was, and carries no
+// release and no subject.
+func TestReleaseSubjectsUnreadable(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		tag  string
+		want string
+	}{
+		{name: "the releases", want: "this repository's releases could not be listed: the forge is down"},
+		{
+			name: "the assets", tag: "v1.0.0",
+			want: "release v1.0.0 was found and its assets could not be listed: the forge is down",
+		},
+	} {
+		la := &levelArgs{owner: "acme", name: "widget", tag: tt.tag}
+		f := &levelForge{err: errors.New("the forge is down")}
+
+		got := la.releaseSubjects(t.Context(), f, &latch{w: &strings.Builder{}})
+		if got.missing != tt.want || got.tag != "" || got.subjects != nil {
+			t.Errorf("%s: releaseSubjects = %+v, want only the absence %q", tt.name, got, tt.want)
+		}
+	}
+}
+
 // TestInventoriesFoundByContent: an inventory named anything is found
 // by its bytes; the name hint orders the probe, never gates it; and
 // the probe bound is logged rather than read as absence.
@@ -223,7 +284,7 @@ func TestInventoriesFoundByContent(t *testing.T) {
 			files:  map[string][]byte{"deps.json": []byte(`{"spdxVersion":"SPDX-2.3","packages":[]}`)},
 		}
 
-		got, _, _ := la.inventories(f, "v1.0.0", f.assets, out)
+		got := la.inventories(t.Context(), f, "v1.0.0", f.assets, out).found
 		if _, ok := got["deps.json"]; !ok {
 			t.Errorf("inventories = %v, want deps.json found by content", got)
 		}
@@ -245,7 +306,7 @@ func TestInventoriesFoundByContent(t *testing.T) {
 
 		f := &levelForge{assets: assets, files: files}
 
-		if got, _, _ := la.inventories(f, "v1.0.0", assets, out); len(got) != 0 {
+		if got := la.inventories(t.Context(), f, "v1.0.0", assets, out).found; len(got) != 0 {
 			t.Errorf("inventories = %v, want none", got)
 		}
 

@@ -8,6 +8,7 @@
 package verify
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -68,9 +69,9 @@ func (v *ReleaseVerdict) VSAPredicate(
 	}
 
 	pred, err := vsa.New(
-		serverURL+"/"+expandWorkflow(*p.Trust.Verdict.VerifierWorkflow, c),
+		serverURL+"/"+p.Trust.Verdict.VerifierWorkflow.For(c.Owner, c.Repo),
 		timeVerified,
-		expand(*p.Build.ResourceURI, c),
+		p.Build.ResourceURI.For(c.Owner, c.Repo, c.Tag, c.Version()),
 		policyURI, machineryDigest,
 		vsa.ResultPassed,
 		[]string{*p.Build.TargetLevel},
@@ -153,11 +154,12 @@ type SBOMs struct {
 // Release verifies one published release like a stranger: subjects
 // are the manifest the release claims, sboms carries the release's
 // SBOM assets and its inventory plan, and everything else is fetched
-// through store and proven through bv. It fails closed at the first
+// through the view of the store and proven through bv, each digest
+// read once however many passes need it. It fails closed at the first
 // refusal; the returned verdict exists only on a fully clean pass.
 func Release(
-	p *policy.Policy, c Coords, subjects []Subject, sboms SBOMs, pins Pins,
-	store Store, bv BundleVerifier, log Logf,
+	ctx context.Context, p *policy.Policy, c Coords, subjects []Subject, sboms SBOMs, pins Pins,
+	store *StoreView, bv BundleVerifier, log Logf,
 ) (*ReleaseVerdict, error) {
 	if p.Build == nil {
 		return nil, errors.New("verify: the policy declares no build section — release verification needs one")
@@ -167,19 +169,19 @@ func Release(
 	// policy asks of it — the provenance half whole, nothing invented
 	// beyond it. Deterministic on the policy, never a try-each.
 	if p.Trust.Decision == nil {
-		return ReleaseProvenance(p, c, subjects, pins, store, bv, log)
+		return ReleaseProvenance(ctx, p, c, subjects, pins, store, bv, log)
 	}
 
 	if err := validateSBOMs(sboms); err != nil {
 		return nil, err
 	}
 
-	verdict, prov, err := releaseProvenance(p, c, subjects, pins, store, bv, log)
+	verdict, prov, err := releaseProvenance(ctx, p, c, subjects, pins, store, bv, log)
 	if err != nil {
 		return nil, err
 	}
 
-	decisionRefs, err := verifyDecision(p, c, sboms, pins, store, bv, log)
+	decisionRefs, err := verifyDecision(ctx, p, c, sboms, pins, store, bv, log)
 	if err != nil {
 		return nil, err
 	}
@@ -201,14 +203,14 @@ func Release(
 // the epoch that decides which releases owe a decision is policy
 // data, never a try-each.
 func ReleaseProvenance(
-	p *policy.Policy, c Coords, subjects []Subject, pins Pins,
-	store Store, bv BundleVerifier, log Logf,
+	ctx context.Context, p *policy.Policy, c Coords, subjects []Subject, pins Pins,
+	store *StoreView, bv BundleVerifier, log Logf,
 ) (*ReleaseVerdict, error) {
 	if p.Build == nil {
 		return nil, errors.New("verify: the policy declares no build section — release verification needs one")
 	}
 
-	verdict, prov, err := releaseProvenance(p, c, subjects, pins, store, bv, log)
+	verdict, prov, err := releaseProvenance(ctx, p, c, subjects, pins, store, bv, log)
 	if err != nil {
 		return nil, err
 	}
@@ -226,8 +228,8 @@ func ReleaseProvenance(
 // coverage close. Both entry points build on exactly this — one
 // implementation, two obligations.
 func releaseProvenance(
-	p *policy.Policy, c Coords, subjects []Subject, pins Pins,
-	store Store, bv BundleVerifier, log Logf,
+	ctx context.Context, p *policy.Policy, c Coords, subjects []Subject, pins Pins,
+	store *StoreView, bv BundleVerifier, log Logf,
 ) (*ReleaseVerdict, *provenancePass, error) {
 	if err := validateInputs(c, subjects, pins); err != nil {
 		return nil, nil, err
@@ -243,7 +245,7 @@ func releaseProvenance(
 	}
 
 	for _, s := range subjects {
-		bundles, err := store.Bundles(c.Slug(), s.SHA256)
+		bundles, err := store.Bundles(ctx, c.Slug(), s.SHA256)
 		if err != nil {
 			return nil, nil, fmt.Errorf("verify: %s: no attestation retrievable: %w", s.Name, err)
 		}
@@ -264,7 +266,7 @@ func releaseProvenance(
 }
 
 func validateInputs(c Coords, subjects []Subject, pins Pins) error {
-	if err := validateCoords(c, true); err != nil {
+	if err := validateCoords(c); err != nil {
 		return err
 	}
 
@@ -296,16 +298,17 @@ type provenancePass struct {
 }
 
 func newProvenancePass(p *policy.Policy, c Coords, pins Pins) *provenancePass {
+	signer := p.Trust.Provenance.SignerWorkflow.For(c.Owner, c.Repo)
+
 	return &provenancePass{
 		p:    p,
 		c:    c,
 		pins: pins,
 		signerID: trust.Identity{
-			SAN: workflowSAN(expandWorkflow(*p.Trust.Provenance.SignerWorkflow, c),
-				identityRef(expandWorkflow(*p.Trust.Provenance.SignerWorkflow, c), c, pins.Signer)),
+			SAN:    workflowSAN(signer, identityRef(signer, c, pins.Signer)),
 			Issuer: *p.Issuer,
 		},
-		srcRepo:   expand(*p.Build.SourceRepository, c),
+		srcRepo:   p.Build.SourceRepository.For(c.Owner, c.Repo, c.Tag, c.Version()),
 		manifest:  map[string]bool{},
 		covered:   map[string]bool{},
 		seen:      map[string]bool{},
@@ -443,7 +446,7 @@ func (pp *provenancePass) checkPredicate(s Subject, pred *provenance.Predicate, 
 		return fmt.Errorf("verify: %s: %w", s.Name, err)
 	}
 
-	builderPrefix := serverURL + "/" + expandWorkflow(*pp.p.Trust.Provenance.SignerWorkflow, pp.c) + "@"
+	builderPrefix := serverURL + "/" + pp.p.Trust.Provenance.SignerWorkflow.For(pp.c.Owner, pp.c.Repo) + "@"
 	if !strings.HasPrefix(*pred.RunDetails.Builder.ID, builderPrefix) {
 		return fmt.Errorf("verify: %s: builder.id does not name the trusted signer", s.Name)
 	}
@@ -683,15 +686,16 @@ func subjectKey(s Subject) string { return s.SHA256 + "  " + s.Name }
 // A release with no plan falls to the whole-release invariant it was
 // published under.
 func verifyDecision(
-	p *policy.Policy, c Coords, sboms SBOMs, pins Pins,
-	store Store, bv BundleVerifier, log Logf,
+	ctx context.Context, p *policy.Policy, c Coords, sboms SBOMs, pins Pins,
+	store *StoreView, bv BundleVerifier, log Logf,
 ) ([]Ref, error) {
+	signer := p.Trust.Decision.SignerWorkflow.For(c.Owner, c.Repo)
+
 	dp := &decisionPass{
 		p: p,
 		c: c,
 		id: trust.Identity{
-			SAN: workflowSAN(expandWorkflow(*p.Trust.Decision.SignerWorkflow, c),
-				identityRef(expandWorkflow(*p.Trust.Decision.SignerWorkflow, c), c, pins.Machinery)),
+			SAN:    workflowSAN(signer, identityRef(signer, c, pins.Machinery)),
 			Issuer: *p.Issuer,
 		},
 		pin:    pins.Machinery,
@@ -701,10 +705,10 @@ func verifyDecision(
 	}
 
 	if len(sboms.Planned) == 0 {
-		return dp.wholeRelease(sboms.Assets, log)
+		return dp.wholeRelease(ctx, sboms.Assets, log)
 	}
 
-	return dp.perInventory(sboms, log)
+	return dp.perInventory(ctx, sboms, log)
 }
 
 // decisionPass carries the decision judgment's shared state: the
@@ -716,7 +720,7 @@ type decisionPass struct {
 	c      Coords
 	id     trust.Identity
 	pin    string
-	store  Store
+	store  *StoreView
 	bv     BundleVerifier
 	opened map[string]bool
 	refs   []Ref
@@ -724,14 +728,14 @@ type decisionPass struct {
 
 // perInventory runs the plan-shaped obligation: one decision per
 // planned inventory, and nothing decided that the plan never named.
-func (dp *decisionPass) perInventory(sboms SBOMs, log Logf) ([]Ref, error) {
+func (dp *decisionPass) perInventory(ctx context.Context, sboms SBOMs, log Logf) ([]Ref, error) {
 	planned := map[string]bool{}
 	for _, inv := range sboms.Planned {
 		planned[subjectKey(inv)] = true
 	}
 
 	for _, inv := range sboms.Planned {
-		found, err := dp.decisions(inv)
+		found, err := dp.decisions(ctx, inv)
 		if err != nil {
 			return nil, err
 		}
@@ -762,11 +766,11 @@ func (dp *decisionPass) perInventory(sboms SBOMs, log Logf) ([]Ref, error) {
 // selected, because the release declared no denominator to judge them
 // against, and picking arbitrarily would be the verifier inventing
 // the answer it was asked for.
-func (dp *decisionPass) wholeRelease(assets []Subject, log Logf) ([]Ref, error) {
+func (dp *decisionPass) wholeRelease(ctx context.Context, assets []Subject, log Logf) ([]Ref, error) {
 	var winner *Subject
 
 	for i, a := range assets {
-		found, err := dp.decisions(a)
+		found, err := dp.decisions(ctx, a)
 		if err != nil {
 			return nil, err
 		}
@@ -874,8 +878,8 @@ type decision struct {
 // not decided; a decision-typed bundle that FAILS verification is a
 // refusal, never a pass-over — a forged decision must never read as
 // an absent one.
-func (dp *decisionPass) decisions(s Subject) ([]decision, error) {
-	bundles, err := dp.store.Bundles(dp.c.Slug(), s.SHA256)
+func (dp *decisionPass) decisions(ctx context.Context, s Subject) ([]decision, error) {
+	bundles, err := dp.store.Bundles(ctx, dp.c.Slug(), s.SHA256)
 	if err != nil {
 		return nil, fmt.Errorf("verify: %s: no attestation retrievable: %w", s.Name, err)
 	}

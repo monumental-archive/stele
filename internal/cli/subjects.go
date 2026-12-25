@@ -1,7 +1,7 @@
 // `derive subjects`: the digests a build's provenance names, computed
 // against the legs its matrix planned (stele#393). What one planned
 // leg leaves behind is the class's subject shape, declared on its
-// assert-policy entry (stele#442) and judged by internal/release; this
+// evidence.classes entry (stele#442) and judged by internal/release; this
 // file is the argument surface and the placement, nothing else.
 //
 // The planned legs arrive as DATA, the build workflow's own `expected`
@@ -13,12 +13,11 @@
 package cli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 
-	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/release"
 )
@@ -28,7 +27,7 @@ const deriveSubjects = "subjects"
 
 // subjectsArgs is the mode's whole argument surface.
 type subjectsArgs struct {
-	policy         string
+	policy         policyFlag
 	class          string
 	expected       string
 	dir            string
@@ -40,15 +39,11 @@ type subjectsArgs struct {
 }
 
 // parseSubjectsArgs parses and validates the flags.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseSubjectsArgs(args []string, stderr io.Writer) (*subjectsArgs, int) {
+func parseSubjectsArgs(e *env, args []string) (*subjectsArgs, error) {
 	sa := &subjectsArgs{}
 
 	flags := flag.NewFlagSet("stele derive subjects", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	flags.StringVar(&sa.policy, "policy", "",
-		"path to the assert policy declaring the class's subject shape (required)")
+	sa.policy.register(flags, ", declaring the class's subject shape (required)")
 	flags.StringVar(&sa.class, "class", "", "the evidence class whose build this is (required)")
 	flags.StringVar(&sa.expected, "expected", "",
 		"path to the planned legs, the build matrix's JSON list of strings; /dev/stdin reads a pipe (required)")
@@ -59,87 +54,96 @@ func parseSubjectsArgs(args []string, stderr io.Writer) (*subjectsArgs, int) {
 	flags.StringVar(&sa.registryOut, "registry-subjects-out", "",
 		"file to write a registry class's subject lines to as well")
 
-	if err := flags.Parse(args); err != nil {
-		return sa, exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return nil, err
 	}
 
-	usageFail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele derive subjects: %s\n", msg); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	if err := sa.check(flags.Args()); err != nil {
+		return nil, usageOf(flags.Name(), err)
 	}
 
-	switch {
-	case flags.NArg() > 0:
-		return sa, usageFail(fmt.Sprintf("unexpected argument %q", flags.Arg(0)))
-	case sa.policy == "":
-		return sa, usageFail("--policy is required")
-	case sa.class == "":
-		return sa, usageFail("--class is required")
-	case sa.expected == "":
-		return sa, usageFail("--expected is required")
-	case sa.dir == "":
-		return sa, usageFail("--dir is required")
+	if err := sa.readShape(); err != nil {
+		return nil, usageOf(flags.Name(), err)
 	}
 
-	shape, err := subjectShape(sa.policy, sa.class)
-	if err != nil {
-		return sa, usageFail(err.Error())
-	}
-
-	if shape.Files != nil {
-		sa.assetClass = shape.Files
-		if sa.registryOut != "" {
-			return sa, usageFail(fmt.Sprintf(
-				"--registry-subjects-out: %s ships files, not registry subjects", sa.class,
-			))
-		}
-
-		return sa, exitOK
-	}
-
-	sa.registryClass = shape.Registry
-	if sa.subjectsOut != "" || sa.legSubjectsOut != "" {
-		return sa, usageFail(fmt.Sprintf(
-			"--subjects-out and --leg-subjects-out: %s publishes to a registry; its lines are"+
-				" --registry-subjects-out", sa.class,
-		))
-	}
-
-	return sa, exitOK
+	return sa, nil
 }
 
-// subjectShape loads the assert policy and compiles the class's
+// check refuses a run that does not state its inputs, or was given
+// arguments (rest) no flag takes.
+func (sa *subjectsArgs) check(rest []string) error {
+	switch {
+	case len(rest) > 0:
+		return fmt.Errorf("unexpected argument %q", rest[0])
+	case sa.policy.path == "":
+		return errors.New("--policy is required")
+	case sa.class == "":
+		return errors.New("--class is required")
+	case sa.expected == "":
+		return errors.New("--expected is required")
+	case sa.dir == "":
+		return errors.New("--dir is required")
+	}
+
+	return nil
+}
+
+// readShape reads the class's declared shape from the policy, and
+// refuses an output flag that belongs to the other shape.
+func (sa *subjectsArgs) readShape() error {
+	shape, err := subjectShape(&sa.policy, sa.class)
+	if err != nil {
+		return err
+	}
+
+	sa.assetClass, sa.registryClass = shape.Files, shape.Registry
+
+	if sa.assetClass != nil && sa.registryOut != "" {
+		return fmt.Errorf("--registry-subjects-out: %s ships files, not registry subjects", sa.class)
+	}
+
+	if sa.assetClass == nil && (sa.subjectsOut != "" || sa.legSubjectsOut != "") {
+		return fmt.Errorf("--subjects-out and --leg-subjects-out: %s publishes to a registry; its lines are"+
+			" --registry-subjects-out", sa.class)
+	}
+
+	return nil
+}
+
+// subjectShape loads the policy and compiles the class's
 // declared subject shape. A class the policy does not declare, and a
 // class declared with no shape, each refuse by name: the subjects of
 // a build are never assumed.
-func subjectShape(path, class string) (*release.Compiled, error) {
-	pf, err := os.Open(path) //nolint:gosec // the policy path is operator-supplied by design
-	if err != nil {
-		return nil, fmt.Errorf("reading the policy: %w", err)
-	}
-	defer pf.Close() //nolint:errcheck // read-only close
-
-	pol, err := assert.LoadPolicy(pf)
+func subjectShape(policyAt *policyFlag, class string) (*release.Compiled, error) {
+	pol, err := policyAt.load()
 	if err != nil {
 		return nil, err
 	}
 
-	c, ok := pol.Evidence.Classes[class]
+	ev, err := pol.Assert().EvidenceSection()
+	if err != nil {
+		return nil, err
+	}
+
+	c, ok := ev.Classes[class]
 	if !ok {
-		return nil, fmt.Errorf("class %q is not declared in %s's evidence.classes", class, path)
+		return nil, fmt.Errorf("class %q is not declared in %s's evidence.classes", class, policyAt.path)
 	}
 
 	if c.Subjects == nil {
 		return nil, fmt.Errorf(
 			"evidence.classes.%s in %s declares no subjects — what its build leaves behind is declared, never assumed",
-			class, path,
+			class, policyAt.path,
 		)
 	}
 
 	return c.Subjects.Compile(class)
+}
+
+// subjectsOutput is one set of lines and the file a flag named for it.
+type subjectsOutput struct {
+	flag, path string
+	lines      []byte
 }
 
 // runDeriveSubjects computes the lines, then places them. Nothing is
@@ -153,7 +157,7 @@ func runDeriveSubjects(sa *subjectsArgs, out *latch) error {
 
 	var (
 		primary []byte
-		files   = map[string][]byte{}
+		outputs []subjectsOutput
 	)
 
 	if sa.registryClass != nil {
@@ -163,7 +167,7 @@ func runDeriveSubjects(sa *subjectsArgs, out *latch) error {
 		}
 
 		primary = r.Bytes()
-		files[sa.registryOut] = primary
+		outputs = []subjectsOutput{{"--registry-subjects-out", sa.registryOut, primary}}
 	} else {
 		m, merr := sa.assetClass.Subjects(sa.dir, planned)
 		if merr != nil {
@@ -171,17 +175,19 @@ func runDeriveSubjects(sa *subjectsArgs, out *latch) error {
 		}
 
 		primary = m.SubjectLines()
-		files[sa.subjectsOut] = primary
-		files[sa.legSubjectsOut] = m.LegLines()
+		outputs = []subjectsOutput{
+			{"--subjects-out", sa.subjectsOut, primary},
+			{"--leg-subjects-out", sa.legSubjectsOut, m.LegLines()},
+		}
 	}
 
-	for path, content := range files {
-		if path == "" {
+	for _, o := range outputs {
+		if o.path == "" {
 			continue
 		}
 
-		if err := os.WriteFile(path, content, ownerRW); err != nil {
-			return fmt.Errorf("derive subjects: writing %s: %w", path, err)
+		if err := writeDoc(o.flag, o.path, ownerRW, verbatim(o.lines)); err != nil {
+			return fmt.Errorf("derive subjects: writing the lines: %w", err)
 		}
 	}
 
@@ -198,13 +204,12 @@ func runDeriveSubjects(sa *subjectsArgs, out *latch) error {
 // strings, each present. A null in it is refused rather than read as
 // an empty leg.
 func readPlannedLegs(path string) ([]string, error) {
-	f, err := os.Open(path) //nolint:gosec // the path is the --expected flag; reading where asked is the feature
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 	if err != nil {
-		return nil, fmt.Errorf("derive subjects: reading the planned legs: %w", err)
+		return nil, fmt.Errorf("derive subjects: reading the planned legs (--expected): %w", err)
 	}
-	defer f.Close() //nolint:errcheck // read-only close
 
-	list, err := jsonx.Decode[[]*string](f)
+	list, err := jsonx.DecodeBytes[[]*string](raw)
 	if err != nil {
 		return nil, fmt.Errorf("derive subjects: the planned legs in %s are not a JSON list of strings: %w", path, err)
 	}

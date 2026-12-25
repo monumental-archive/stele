@@ -10,6 +10,7 @@ package assert_test
 
 import (
 	"bytes"
+	"context"
 	"sort"
 	"strings"
 	"testing"
@@ -25,7 +26,7 @@ import (
 // different things.
 type scriptedScanner map[string]string
 
-func (s scriptedScanner) Scan(sbom []byte) ([]byte, error) {
+func (s scriptedScanner) Scan(_ context.Context, sbom []byte) ([]byte, error) {
 	out, ok := s[string(sbom)]
 	if !ok {
 		return []byte(`{"results": []}`), nil
@@ -50,7 +51,7 @@ func supersedingPolicy(t *testing.T) *assert.Policy {
 		`"osEcosystems": ["debian", "alpine"],`,
 		`"osEcosystems": ["debian", "alpine"], "supported": "latest-release",`, 1)
 
-	pol, err := assert.LoadPolicy(strings.NewReader(doc))
+	pol, err := loadPolicy(doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +87,7 @@ func runSuperseding(
 ) *report.Report {
 	t.Helper()
 
-	rep, err := assert.BlastRadius(pol, orgPop(t, f, nil), f, scans, d,
+	rep, err := assert.BlastRadius(t.Context(), pol, orgPop(t, f, nil), f, scans, d,
 		report.NewJournal(), func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("BlastRadius: %v", err)
@@ -318,7 +319,7 @@ func TestBlastRadiusSupportedRefusal(t *testing.T) {
 		`"osEcosystems": ["debian", "alpine"],`,
 		`"osEcosystems": ["debian", "alpine"], "supported": "two-latest",`, 1)
 
-	_, err := assert.LoadPolicy(strings.NewReader(doc))
+	_, err := loadPolicy(doc)
 	if err == nil || !strings.Contains(err.Error(), `blastRadius.supported is "two-latest"`) {
 		t.Fatalf("error = %v, want the unknown-window refusal", err)
 	}
@@ -422,6 +423,7 @@ func TestBlastRadiusVEXKeys(t *testing.T) {
 			"blastRadius.vexId declares neither a release nor a stream template",
 		},
 		{"an empty release template", `"vexId": {"release": ""}`, "blastRadius.vexId.release is empty"},
+		{"an empty stream template", `"vexId": {"stream": ""}`, "blastRadius.vexId.stream is empty"},
 		{
 			"a release template naming a run", `"vexId": {"release": "x-{run}"}`,
 			"blastRadius.vexId.release carries placeholder {run} — it admits only {owner} {repo} {version}",
@@ -440,18 +442,18 @@ func TestBlastRadiusVEXKeys(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := assert.LoadPolicy(strings.NewReader(with(tt.keys)))
+			_, err := loadPolicy(with(tt.keys))
 
 			if tt.want == "" {
 				if err != nil {
-					t.Fatalf("LoadPolicy = %v", err)
+					t.Fatalf("Load = %v", err)
 				}
 
 				return
 			}
 
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("LoadPolicy = %v, want %q", err, tt.want)
+				t.Fatalf("Load = %v, want %q", err, tt.want)
 			}
 		})
 	}

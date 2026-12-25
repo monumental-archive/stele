@@ -13,18 +13,23 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/gittest"
-	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// chainsWorld writes an assert policy (chains section with one
-// declared exception) and a chains-only verify policy, replays the
+// chainsFiles is the world chainsWorld stages: the repository the run
+// fetches, and the paths of the policy and the trusted root.
+type chainsFiles struct {
+	lab          *gittest.Repo
+	policy, root string
+}
+
+// chainsWorld writes a policy (a chains section with one declared
+// exception, and the source section it is audited against), replays the
 // org listing — one repository — from a forge snapshot, and builds
 // that repository for the run to fetch: one commit on main and no
 // ledger, so it is unactivated.
-//
-//nolint:gocritic // unnamedResult: the repository, policy, verify policy, root
-func chainsWorld(t *testing.T) (*gittest.Repo, string, string, string) {
+func chainsWorld(t *testing.T, e *env) chainsFiles {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -32,20 +37,18 @@ func chainsWorld(t *testing.T) (*gittest.Repo, string, string, string) {
 	files := map[string]string{
 		// The org listing: the population is still the forge's to list.
 		"snap/acme/repos.json": `[{"name": "lab"}]`,
-		"policy.json": `{"schema": 9, ` +
+		"policy.json": `{` + minimalMembers + `, ` +
 			`"evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt", ` +
 			`"umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json", ` +
 			`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}, ` +
-			`"chains": {"exceptions": [{"repo": "lab", "reason": "lab-first activation"}]}}`,
-		"verify-policy.json": `{"schema": 9, "issuer": "https://token.example.com", ` +
-			`"trust": {"provenance": {"signerWorkflow": "{owner}/{repo}/.github/workflows/source-attest.yml"}}, ` +
+			`"chains": {"exceptions": [{"repo": "lab", "reason": "lab-first activation"}]}, ` +
 			`"source": {` +
 			`"identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main", ` +
-			`"notesRef": "refs/notes/commits", ` +
 			`"provenancePredicateType": "https://example.com/source-provenance/v1", ` +
 			`"propertyPrefix": "ORG_SOURCE_", ` +
 			`"resourceUri": "git+https://github.com/{owner}/{repo}", ` +
-			`"protectedBranches": [{"name": "main", "targetLevel": "SLSA_SOURCE_LEVEL_2", ` +
+			`"protectedBranches": [{"name": "main", "notesRef": "refs/notes/commits", ` +
+			`"targetLevel": "SLSA_SOURCE_LEVEL_2", ` +
 			`"levels": [{"level": "SLSA_SOURCE_LEVEL_2", ` +
 			`"requiredProperties": [{"name": "ORG_SOURCE_GATED", "since": "2026-01-01T00:00:00Z"}]}]}], ` +
 			`"healedContinuity": false, "underclaimLevel": "SLSA_SOURCE_LEVEL_1"}}`,
@@ -63,38 +66,32 @@ func chainsWorld(t *testing.T) (*gittest.Repo, string, string, string) {
 		}
 	}
 
-	swapForgeSnapshot(t, filepath.Join(dir, "snap"))
+	e.reads(snapshotAt(t, filepath.Join(dir, "snap")))
 
 	lab := gittest.New(t)
 	lab.Commit("feat: the lab")
-	swapGitRemotes(t, map[string]*gittest.Repo{"acme/lab": lab})
+	e.fetches(t, map[string]*gittest.Repo{"acme/lab": lab})
 
-	return lab, filepath.Join(dir, "policy.json"),
-		filepath.Join(dir, "verify-policy.json"), filepath.Join(dir, "root.json")
+	return chainsFiles{
+		lab: lab, policy: filepath.Join(dir, "policy.json"), root: filepath.Join(dir, "root.json"),
+	}
 }
 
-// swapChainsBV installs a bundle-verifier seam that never verifies —
-// these tests exercise routing; the trust boundary is proven in
-// internal/trust and internal/verify.
-func swapChainsBV(t *testing.T) {
-	t.Helper()
-
-	orig := newBundleVerifier
-
-	newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return attestorBV{payload: okStatement}, nil }
-
-	t.Cleanup(func() { newBundleVerifier = orig })
-}
+// unprovenChains installs a bundle verifier that never verifies — these
+// tests exercise routing; the trust boundary is proven in internal/trust
+// and internal/verify.
+func unprovenChains(e *env) { e.proves(attestorBV{payload: okStatement}) }
 
 func TestAssertChainsDeclaredExceptionPasses(t *testing.T) {
-	_, policy, vpolicy, root := chainsWorld(t)
-	swapChainsBV(t)
+	e := newTestEnv(t)
+	chains := chainsWorld(t, e)
+	unprovenChains(e)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
-		"assert", "chains", "--org", "acme", "--policy", policy, "--verify-policy", vpolicy,
-		"--trusted-root", root,
+	code := runIn(t, e, []string{
+		"assert", "chains", "--org", "acme", "--policy", chains.policy,
+		"--trusted-root", chains.root,
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -106,29 +103,30 @@ func TestAssertChainsDeclaredExceptionPasses(t *testing.T) {
 }
 
 func TestAssertChainsUnactivatedWithoutExceptionFails(t *testing.T) {
-	_, policy, vpolicy, root := chainsWorld(t)
-	swapChainsBV(t)
+	e := newTestEnv(t)
+	chains := chainsWorld(t, e)
+	unprovenChains(e)
 
 	// Rewrite the policy with no exceptions: the same unactivated
 	// repository is now a finding.
 	bare := filepath.Join(t.TempDir(), "policy.json")
 
-	content, err := os.ReadFile(policy) //nolint:gosec // test-owned path
+	content, err := os.ReadFile(chains.policy)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	stripped := strings.Replace(string(content),
 		`[{"repo": "lab", "reason": "lab-first activation"}]`, `[]`, 1)
-	if err := os.WriteFile(bare, []byte(stripped), 0o600); err != nil { //nolint:gosec // test-owned path
+	if err := os.WriteFile(bare, []byte(stripped), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
-		"assert", "chains", "--org", "acme", "--policy", bare, "--verify-policy", vpolicy,
-		"--trusted-root", root, "--json",
+	code := runIn(t, e, []string{
+		"assert", "chains", "--org", "acme", "--policy", bare,
+		"--trusted-root", chains.root, "--json",
 	}, &stdout, &stderr)
 	if code != exitRefused {
 		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitRefused, stdout.String(), stderr.String())
@@ -140,6 +138,32 @@ func TestAssertChainsUnactivatedWithoutExceptionFails(t *testing.T) {
 	}
 }
 
+// TestAssertChainsWithoutTheProtectedBranchRefuses: the ledger is
+// founded and the branch the policy protects is not in the repository,
+// so there is no history to walk, and the run says which ref it wanted.
+func TestAssertChainsWithoutTheProtectedBranchRefuses(t *testing.T) {
+	e := newTestEnv(t)
+	chains := chainsWorld(t, e)
+	unprovenChains(e)
+
+	chains.lab.Note("refs/notes/commits", chains.lab.Git("rev-parse", "HEAD"), chaintest.Link(chaintest.Founding))
+	chains.lab.Git("branch", "-m", "main", "trunk")
+
+	var stdout, stderr bytes.Buffer
+
+	code := runIn(t, e, []string{
+		"assert", "chains", "--org", "acme", "--policy", chains.policy,
+		"--trusted-root", chains.root,
+	}, &stdout, &stderr)
+	if code != exitRefused {
+		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitRefused, stdout.String(), stderr.String())
+	}
+
+	if want := "gitrepo: resolve refs/heads/main: "; !strings.Contains(stdout.String(), want) {
+		t.Errorf("stdout = %q, want it to say %q", stdout.String(), want)
+	}
+}
+
 // TestAssertChainsFoundedButRefusedFails drives the real chainWalker
 // binding: the repository IS founded (a link-shaped note exists), so
 // the walk reaches verify.Chain over the fetched history — and the
@@ -147,16 +171,17 @@ func TestAssertChainsUnactivatedWithoutExceptionFails(t *testing.T) {
 // The declared opt-out matches the subject and must not excuse the
 // defect.
 func TestAssertChainsFoundedButRefusedFails(t *testing.T) {
-	lab, policy, vpolicy, root := chainsWorld(t)
-	swapChainsBV(t)
+	e := newTestEnv(t)
+	chains := chainsWorld(t, e)
+	unprovenChains(e)
 
-	lab.Note("refs/notes/commits", lab.Git("rev-parse", "HEAD"), []byte(linkNoteJSON))
+	chains.lab.Note("refs/notes/commits", chains.lab.Git("rev-parse", "HEAD"), chaintest.Link(chaintest.Founding))
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
-		"assert", "chains", "--org", "acme", "--policy", policy, "--verify-policy", vpolicy,
-		"--trusted-root", root, "--json",
+	code := runIn(t, e, []string{
+		"assert", "chains", "--org", "acme", "--policy", chains.policy,
+		"--trusted-root", chains.root, "--json",
 	}, &stdout, &stderr)
 	if code != exitRefused {
 		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitRefused, stdout.String(), stderr.String())
@@ -169,29 +194,16 @@ func TestAssertChainsFoundedButRefusedFails(t *testing.T) {
 }
 
 func TestAssertChainsUsageRefusals(t *testing.T) {
-	_, policy, vpolicy, root := chainsWorld(t)
+	e := newTestEnv(t)
+	chains := chainsWorld(t, e)
 
 	rows := [][]string{
-		{"assert", "chains", "--policy", policy, "--verify-policy", vpolicy, "--trusted-root", root},
-		{
-			"assert", "chains", "--org", "acme", "--repo", "acme/lab", "--policy", policy,
-			"--verify-policy", vpolicy, "--trusted-root", root,
-		},
-		{
-			"assert", "chains", "--repo", "solo", "--policy", policy, "--verify-policy", vpolicy,
-			"--trusted-root", root,
-		},
-		{"assert", "chains", "--org", "acme", "--verify-policy", vpolicy, "--trusted-root", root},
-		{"assert", "chains", "--org", "acme", "--policy", policy, "--trusted-root", root},
-		{"assert", "chains", "--org", "acme", "--policy", policy, "--verify-policy", vpolicy},
-		{
-			"assert", "chains", "--org", "acme", "--policy", "/no/such", "--verify-policy", vpolicy,
-			"--trusted-root", root,
-		},
-		{
-			"assert", "chains", "--org", "acme", "--policy", policy, "--verify-policy", "/no/such",
-			"--trusted-root", root,
-		},
+		{"assert", "chains", "--policy", chains.policy, "--trusted-root", chains.root},
+		{"assert", "chains", "--org", "acme", "--repo", "acme/lab", "--policy", chains.policy, "--trusted-root", chains.root},
+		{"assert", "chains", "--repo", "solo", "--policy", chains.policy, "--trusted-root", chains.root},
+		{"assert", "chains", "--org", "acme", "--trusted-root", chains.root},
+		{"assert", "chains", "--org", "acme", "--policy", chains.policy},
+		{"assert", "chains", "--org", "acme", "--policy", "/no/such", "--trusted-root", chains.root},
 		{"assert", "chains", "--conjure"},
 	}
 
@@ -199,7 +211,7 @@ func TestAssertChainsUsageRefusals(t *testing.T) {
 		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, e, args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d; stderr: %s", code, exitUsage, stderr.String())
 			}
 		})
@@ -207,62 +219,35 @@ func TestAssertChainsUsageRefusals(t *testing.T) {
 }
 
 func TestAssertChainsSectionGates(t *testing.T) {
-	_, policy, vpolicy, root := chainsWorld(t)
-	swapChainsBV(t)
+	e := newTestEnv(t)
+	chains := chainsWorld(t, e)
+	unprovenChains(e)
 
-	t.Run("no chains section in the assert policy", func(t *testing.T) {
-		bare := filepath.Join(t.TempDir(), "policy.json")
+	for section, want := range map[string]string{
+		"chains": "the policy declares no chains section",
+		"source": "the policy declares no source section — the chain audit needs one",
+	} {
+		t.Run("no "+section+" section", func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
 
-		content, err := os.ReadFile(policy) //nolint:gosec // test-owned path
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		stripped := strings.Replace(string(content),
-			`, "chains": {"exceptions": [{"repo": "lab", "reason": "lab-first activation"}]}`, ``, 1)
-		if err := os.WriteFile(bare, []byte(stripped), 0o600); err != nil { //nolint:gosec // test-owned path
-			t.Fatal(err)
-		}
-
-		var stdout, stderr bytes.Buffer
-
-		code := Run([]string{
-			"assert", "chains", "--org", "acme", "--policy", bare, "--verify-policy", vpolicy,
-			"--trusted-root", root,
-		}, &stdout, &stderr)
-		if code != exitUsage || !strings.Contains(stderr.String(), "no chains section") {
-			t.Fatalf("Run = %d, stderr = %q, want the section refusal", code, stderr.String())
-		}
-	})
-
-	t.Run("no source section in the verify policy", func(t *testing.T) {
-		bare := filepath.Join(t.TempDir(), "verify-policy.json")
-		doc := `{"schema": 9, "issuer": "https://token.example.com", ` +
-			`"trust": {"provenance": {"signerWorkflow": "{owner}/{repo}/.github/workflows/source-attest.yml"}}}`
-
-		if err := os.WriteFile(bare, []byte(doc), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		var stdout, stderr bytes.Buffer
-
-		code := Run([]string{
-			"assert", "chains", "--org", "acme", "--policy", policy, "--verify-policy", bare,
-			"--trusted-root", root,
-		}, &stdout, &stderr)
-		if code != exitUsage || !strings.Contains(stderr.String(), "no source section") {
-			t.Fatalf("Run = %d, stderr = %q, want the source refusal", code, stderr.String())
-		}
-	})
+			code := runIn(t, e, []string{
+				"assert", "chains", "--org", "acme", "--policy", withoutSection(t, chains.policy, section),
+				"--trusted-root", chains.root,
+			}, &stdout, &stderr)
+			if code != exitUsage || !strings.Contains(stderr.String(), want) {
+				t.Fatalf("Run = %d, stderr = %q, want %q", code, stderr.String(), want)
+			}
+		})
+	}
 
 	t.Run("a torn listing seals CANNOT_JUDGE", func(t *testing.T) {
-		swapForgeSnapshot(t, t.TempDir())
+		e.reads(snapshotAt(t, t.TempDir()))
 
 		var stdout, stderr bytes.Buffer
 
-		code := Run([]string{
-			"assert", "chains", "--org", "acme", "--policy", policy, "--verify-policy", vpolicy,
-			"--trusted-root", root,
+		code := runIn(t, e, []string{
+			"assert", "chains", "--org", "acme", "--policy", chains.policy,
+			"--trusted-root", chains.root,
 		}, &stdout, &stderr)
 		if code != exitBlind {
 			t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s",

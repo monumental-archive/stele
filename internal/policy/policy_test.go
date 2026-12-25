@@ -6,14 +6,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 )
 
 // valid is a complete, passing document. Each refusal case below is
 // this document with exactly one fact broken, so a failing row names
 // its guard and nothing else.
 const valid = `{
-  "schema": 9,
+  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {
     "provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
@@ -40,28 +42,35 @@ const valid = `{
   },
   "source": {
     "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
-    "notesRef": "refs/notes/commits",
     "provenancePredicateType": "https://acme.example/attestations/source-provenance/v1",
     "propertyPrefix": "ACME_SOURCE_",
     "resourceUri": "git+https://github.com/{owner}/{repo}",
     "protectedBranches": [
       {
         "name": "main",
+        "notesRef": "refs/notes/commits",
         "targetLevel": "SLSA_SOURCE_LEVEL_3",
         "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
           {"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}
-        ]}]
+        ]}],
+        "legacyLeaves": [
+          {"repository": "acme/canon",
+           "revision": "e1ad2dde9fd24fc521b4b37453dac052e655212b",
+           "reason": "pre-v2 healed fork"}
+        ]
       }
     ],
     "healedContinuity": true,
-    "underclaimLevel": "SLSA_SOURCE_LEVEL_2",
-    "legacyLeaves": [
-      {"repository": "acme/canon",
-       "revision": "e1ad2dde9fd24fc521b4b37453dac052e655212b",
-       "reason": "pre-v2 healed fork"}
-    ]
+    "underclaimLevel": "SLSA_SOURCE_LEVEL_2"
   }
 }`
+
+// branchEntry is one more protected branch, its ledger in its own ref.
+func branchEntry(name, notesRef string) string {
+	return `{"name": "` + name + `", "notesRef": "` + notesRef + `", "targetLevel": "SLSA_SOURCE_LEVEL_3",
+      "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
+        {"name": "ACME_SOURCE_DCO", "since": "2026-08-09T16:29:06+01:00"}]}]}`
+}
 
 // mutate applies one JSON-text substitution to the valid document.
 // Every old string below occurs exactly once there, asserted by the
@@ -76,22 +85,40 @@ func mutate(t *testing.T, from, to string) string {
 	return strings.Replace(valid, from, to, 1)
 }
 
-const wantUnknownField = "unknown field"
+const wantUnknownField = "unknown object member name"
 
 func TestLoadValid(t *testing.T) {
 	t.Parallel()
 
-	p, err := policy.Load(strings.NewReader(valid))
+	p, err := policyfile.Load([]byte(valid))
 	if err != nil {
 		t.Fatalf("Load(valid) = %v", err)
 	}
 
-	if got := *p.Trust.Provenance.SignerWorkflow; got != "acme/signer/.github/workflows/sign.yml" {
+	if got := p.Trust.Provenance.SignerWorkflow.For("acme", "widget"); got != "acme/signer/.github/workflows/sign.yml" {
 		t.Errorf("signerWorkflow = %q", got)
 	}
 
 	if got := len(p.Source.ProtectedBranches[0].Levels[0].RequiredProperties); got != 1 {
 		t.Errorf("requiredProperties length = %d, want 1", got)
+	}
+}
+
+// TestLoadEvaluator: a required property may name the built-in that
+// proves it, and the name reaches the policy as declared.
+func TestLoadEvaluator(t *testing.T) {
+	t.Parallel()
+
+	const since = `"since": "2026-08-09T16:29:06+01:00"`
+
+	p, err := policyfile.Load([]byte(mutate(t, since, since+`, "evaluator": "linear-history"`)))
+	if err != nil {
+		t.Fatalf("Load = %v, want a property naming its evaluator to load", err)
+	}
+
+	got := p.Source.ProtectedBranches[0].Levels[0].RequiredProperties[0].Evaluator
+	if got == nil || *got != "linear-history" {
+		t.Errorf("evaluator = %v, want linear-history", got)
 	}
 }
 
@@ -109,7 +136,7 @@ func TestLoadWithoutDecision(t *testing.T) {
       "requiredConclusion": "OPEN"
     }`, `"decision": null`, 1)
 
-	p, err := policy.Load(strings.NewReader(trimmed))
+	p, err := policyfile.Load([]byte(trimmed))
 	if err != nil {
 		t.Fatalf("Load without trust.decision = %v — the section must be optional", err)
 	}
@@ -119,54 +146,73 @@ func TestLoadWithoutDecision(t *testing.T) {
 	}
 }
 
-// TestLoadMinimal proves the universality floor (#82): a valid policy
-// is schema + issuer + a provenance identity, possibly templated to
-// the repository itself. Verdicts, decisions, build and source are
-// obligations an org declares; the verbs refuse at use, not at load.
-func TestLoadMinimal(t *testing.T) {
-	t.Parallel()
-
-	const minimal = `{
-	  "schema": 9,
-	  "issuer": "https://token.example.com",
-	  "trust": {
-	    "provenance": {"signerWorkflow": "{owner}/{repo}/.github/workflows/release.yml"}
-	  }
-	}`
-
-	p, err := policy.Load(strings.NewReader(minimal))
-	if err != nil {
-		t.Fatalf("Load minimal = %v — issuer plus a provenance identity must be a valid policy", err)
-	}
-
-	if p.Trust.Verdict != nil || p.Trust.Decision != nil || p.Build != nil || p.Source != nil {
-		t.Fatal("absent sections decoded as present")
-	}
-}
-
 // TestLoadTemplatedIdentities: workflow identities are roles — the
 // self-attesting template is accepted, and only {owner}/{repo} are
-// vocabulary (a per-tag identity is a wildcard, not a role).
+// vocabulary (a per-tag identity is a wildcard, not a role). The three
+// source templates hold to the same two (stele#570).
 func TestLoadTemplatedIdentities(t *testing.T) {
 	t.Parallel()
 
 	templated := strings.Replace(valid,
 		`"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}`,
 		`"provenance": {"signerWorkflow": "{owner}/{repo}/.github/workflows/release.yml"}`, 1)
-	if _, err := policy.Load(strings.NewReader(templated)); err != nil {
+	if _, err := policyfile.Load([]byte(templated)); err != nil {
 		t.Fatalf("Load templated signerWorkflow = %v — the self-attesting role must be expressible", err)
 	}
 
-	for _, bad := range []string{
-		"{owner}/{repo}/.github/workflows/{tag}.yml",
-		"{owner}/{typo}/.github/workflows/release.yml",
-		"{owner}/{repo}",
+	const (
+		field     = "trust.provenance.signerWorkflow"
+		admits    = " — it admits only {owner} {repo}"
+		malformed = field + " must be present and owner/repo/path-to-workflow"
+	)
+
+	for bad, want := range map[string]string{
+		"{owner}/{repo}/.github/workflows/{tag}.yml":   field + " carries placeholder {tag}" + admits,
+		"{owner}/{typo}/.github/workflows/release.yml": field + " carries placeholder {typo}" + admits,
+		"{owner}/{repo}": malformed,
+		"":               malformed,
 	} {
 		doc := strings.Replace(valid,
 			`"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}`,
 			`"provenance": {"signerWorkflow": "`+bad+`"}`, 1)
-		if _, err := policy.Load(strings.NewReader(doc)); err == nil {
-			t.Fatalf("Load accepted signerWorkflow %q", bad)
+		if _, err := policyfile.Load([]byte(doc)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("Load signerWorkflow %q = %v, want %q", bad, err, want)
+		}
+	}
+
+	// A chain belongs to a branch and its links are signed before any
+	// tag exists: the source templates take the repository's two
+	// placeholders and refuse the release's.
+	const legacy = "https://github.com/acme/widget/old.yml@refs/heads/main"
+
+	withLegacy := strings.Replace(valid, `"propertyPrefix":`,
+		`"legacyIdentity": {"identity": "`+legacy+`"}, "propertyPrefix":`, 1)
+
+	for _, f := range []struct{ field, value string }{
+		{"source.identity", "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main"},
+		{"source.legacyIdentity.identity", legacy},
+		{"source.resourceUri", "git+https://github.com/{owner}/{repo}"},
+	} {
+		if strings.Count(withLegacy, `"`+f.value+`"`) != 1 {
+			t.Fatalf("the fixture does not state %s exactly once", f.field)
+		}
+
+		load := func(value string) error {
+			_, err := policyfile.Load([]byte(strings.Replace(withLegacy, `"`+f.value+`"`, `"`+value+`"`, 1)))
+
+			return err
+		}
+
+		if err := load("https://forge.example/{owner}/{repo}"); err != nil {
+			t.Errorf("Load %s templated on the repository = %v", f.field, err)
+		}
+
+		for _, ph := range []string{"{tag}", "{version}"} {
+			want := f.field + " carries placeholder " + ph + " — it admits only {owner} {repo}"
+			if err := load("https://forge.example/{owner}/{repo}@" + ph); err == nil ||
+				!strings.Contains(err.Error(), want) {
+				t.Errorf("Load %s carrying %s = %v, want %q", f.field, ph, err, want)
+			}
 		}
 	}
 }
@@ -178,7 +224,7 @@ func TestLoadTemplatedIdentities(t *testing.T) {
 // against a perfectly valid document (stele#107's lesson applied to
 // its own tests).
 func schemaPlusOne() string {
-	return fmt.Sprintf(`"schema": %d`, policy.Schema+1)
+	return fmt.Sprintf(`"schema": %d`, jsonx.Epoch+1)
 }
 
 func TestLoadRefusals(t *testing.T) {
@@ -191,16 +237,22 @@ func TestLoadRefusals(t *testing.T) {
 		want string
 	}{
 		{"not json at all", valid, "not json", "decode"},
-		{"unknown field", `"schema": 9`, `"schema": 9, "surprise": true`, wantUnknownField},
-		{"schema absent", `"schema": 9,`, ``, "schema is absent"},
-		{"schema newer", `"schema": 9`, schemaPlusOne(), "not the implemented schema"},
+		{"unknown field", `"schema": 11`, `"schema": 11, "surprise": true`, wantUnknownField},
+		{
+			"a key in another case",
+			`"issuer": "https://token.example.com"`,
+			`"ISSUER": "https://token.example.com"`,
+			`unknown object member name "ISSUER"`,
+		},
+		{"schema absent", `"schema": 11,`, ``, "schema is absent"},
+		{"schema newer", `"schema": 11`, schemaPlusOne(), "not the implemented schema"},
 		// The gate fires FIRST (stele#107): a schema-1 document
 		// carrying the pre-#84 vocabulary this decoder no longer knows
 		// must refuse as a VERSION mismatch, never incidentally as an
 		// unknown field — that is the whole reason the gate exists.
 		{
 			"old schema with old vocabulary is a version error",
-			`"schema": 9`,
+			`"schema": 11`,
 			`"schema": 1, "storeVsaFromCanon": true`,
 			"not the implemented schema",
 		},
@@ -255,7 +307,7 @@ func TestLoadRefusals(t *testing.T) {
 			"verifier workflow absent",
 			`"verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml",`,
 			``,
-			"trust.verdict.verifierWorkflow",
+			"trust.verdict.verifierWorkflow must be present and owner/repo/path-to-workflow",
 		},
 		{
 			"legacy verdict repo malformed",
@@ -269,6 +321,14 @@ func TestLoadRefusals(t *testing.T) {
 			`"tag": "v0.1.0", "signerWorkflow": "acme/signer/.github/workflows/sign.yml"`,
 			`"tag": "v0.1.0", "signerWorkflow": "nope"`,
 			"legacyVerdicts[0].signerWorkflow",
+		},
+		{
+			"the second legacy verdict's signer malformed",
+			`"legacyVerdicts": [`,
+			`"legacyVerdicts": [
+        {"repository": "acme/lab", "tag": "v0.0.9", "signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
+        {"repository": "acme/lab", "tag": "v0.0.8", "signerWorkflow": "nope"},`,
+			"trust.verdict.legacyVerdicts[1].signerWorkflow must be present and owner/repo/path-to-workflow",
 		},
 		{
 			"decision signer malformed",
@@ -312,7 +372,7 @@ func TestLoadRefusals(t *testing.T) {
 			"resourceUri unknown placeholder",
 			`"resourceUri": "pkg:github/{owner}/{repo}@v{version}"`,
 			`"resourceUri": "pkg:github/{blorp}/{repo}@v{version}"`,
-			"unknown placeholder {blorp}",
+			"build.resourceUri carries placeholder {blorp} — it admits only {owner} {repo} {tag} {version}",
 		},
 		{
 			"sourceRepository empty",
@@ -324,7 +384,7 @@ func TestLoadRefusals(t *testing.T) {
 			"build level malformed",
 			`"targetLevel": "SLSA_BUILD_LEVEL_3"`,
 			`"targetLevel": "SLSA_BUILD_L3"`,
-			"build.targetLevel",
+			"build.targetLevel must be present and SLSA_<TRACK>_LEVEL_<N>",
 		},
 		{"runner environments absent", `,
     "runnerEnvironments": ["github-hosted"]`, ``, "build.runnerEnvironments is absent"},
@@ -332,27 +392,33 @@ func TestLoadRefusals(t *testing.T) {
 			"runner environments empty",
 			`"runnerEnvironments": ["github-hosted"]`,
 			`"runnerEnvironments": []`,
-			"build.runnerEnvironments is empty",
+			"build.runnerEnvironments is empty — a policy admitting no runner environment admits no release",
+		},
+		{
+			"the first runner environment entry empty",
+			`"runnerEnvironments": ["github-hosted"]`,
+			`"runnerEnvironments": ["", "github-hosted"]`,
+			"build.runnerEnvironments[0] is empty",
 		},
 		{
 			"a runner environment entry empty",
 			`"runnerEnvironments": ["github-hosted"]`,
 			`"runnerEnvironments": ["github-hosted", ""]`,
-			"build.runnerEnvironments[1] is empty",
+			"build.runnerEnvironments[1] is empty — a certificate stating no runner environment" +
+				" is not one this list can name",
 		},
 		{
 			"the retired runner boolean is an unknown key",
 			`"runnerEnvironments": ["github-hosted"]`,
 			`"runnerEnvironments": ["github-hosted"], "denySelfHostedRunners": true`,
-			`unknown field "denySelfHostedRunners"`,
+			`unknown object member name "denySelfHostedRunners"`,
 		},
 		{
 			"source identity unknown placeholder",
 			`source-attest.yml@refs/heads/main"`,
 			`source-attest.yml@{ref}"`,
-			"unknown placeholder {ref}",
+			"source.identity carries placeholder {ref} — it admits only {owner} {repo}",
 		},
-		{"notesRef unqualified", `"notesRef": "refs/notes/commits"`, `"notesRef": "commits"`, "source.notesRef"},
 		{
 			"source predicate not https",
 			`"provenancePredicateType": "https://acme.example/attestations/source-provenance/v1"`,
@@ -369,13 +435,48 @@ func TestLoadRefusals(t *testing.T) {
 		{"branches empty", `"protectedBranches": [
       {
         "name": "main",
+        "notesRef": "refs/notes/commits",
         "targetLevel": "SLSA_SOURCE_LEVEL_3",
         "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
           {"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}
-        ]}]
+        ]}],
+        "legacyLeaves": [
+          {"repository": "acme/canon",
+           "revision": "e1ad2dde9fd24fc521b4b37453dac052e655212b",
+           "reason": "pre-v2 healed fork"}
+        ]
       }
     ]`, `"protectedBranches": []`, "source.protectedBranches is absent or empty"},
 		{"branch name empty", `"name": "main"`, `"name": ""`, "protectedBranches[0].name"},
+		{
+			"branch with no notesRef", `"notesRef": "refs/notes/commits",`, ``,
+			"source.protectedBranches[0].notesRef must be present and fully qualified (refs/...), with no wildcard",
+		},
+		{
+			"branch notesRef unqualified", `"notesRef": "refs/notes/commits"`, `"notesRef": "commits"`,
+			"source.protectedBranches[0].notesRef must be present and fully qualified (refs/...), with no wildcard",
+		},
+		{
+			"branch notesRef with a wildcard", `"notesRef": "refs/notes/commits"`, `"notesRef": "refs/notes/*"`,
+			"source.protectedBranches[0].notesRef must be present and fully qualified (refs/...), with no wildcard",
+		},
+		{
+			// The one key of the shape before each branch had its own.
+			"one notesRef for the whole section", `"propertyPrefix": "ACME_SOURCE_"`,
+			`"propertyPrefix": "ACME_SOURCE_", "notesRef": "refs/notes/commits"`,
+			`unknown object member name "notesRef"`,
+		},
+		{
+			"two branches in one notes ref", `"protectedBranches": [`,
+			`"protectedBranches": [` + branchEntry("stable", "refs/notes/commits") + `,`,
+			`source.protectedBranches[1] names notesRef "refs/notes/commits" twice — each branch keeps its ledger in` +
+				` its own notes ref`,
+		},
+		{
+			"one branch declared twice", `"protectedBranches": [`,
+			`"protectedBranches": [` + branchEntry("main", "refs/notes/chain/main") + `,`,
+			`source.protectedBranches[1] names "main" twice — one branch, one entry`,
+		},
 		{
 			// A branch declaring a target with no level claims under it
 			// establishes that target from nothing, which is the same as
@@ -385,7 +486,7 @@ func TestLoadRefusals(t *testing.T) {
           {"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}
         ]}]`,
 			`"levels": []`,
-			"protectedBranches[0].levels is absent or empty",
+			"source.protectedBranches[0].levels is absent or empty — a level established by nothing is claimed by anything",
 		},
 		{
 			"a level claim naming no readable level",
@@ -414,7 +515,7 @@ func TestLoadRefusals(t *testing.T) {
 			"a required property with no name",
 			`{"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}`,
 			`{"name": "", "since": "2026-08-09T16:29:06+01:00"}`,
-			"name is absent or empty",
+			"source.protectedBranches[0].levels[0].requiredProperties[0].name is absent or empty",
 		},
 		{
 			"branch level malformed",
@@ -428,7 +529,8 @@ func TestLoadRefusals(t *testing.T) {
           {"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}
         ]}]`,
 			`"levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": []}]`,
-			"requiredProperties is absent or empty",
+			"source.protectedBranches[0].levels[0].requiredProperties is absent or empty" +
+				" — a level required by nothing is claimed by anything",
 		},
 		{
 			"property outside prefix",
@@ -454,7 +556,15 @@ func TestLoadRefusals(t *testing.T) {
 			"leaf repo malformed",
 			`{"repository": "acme/canon",`,
 			`{"repository": "canon",`,
-			"legacyLeaves[0].repository",
+			"source.protectedBranches[0].legacyLeaves[0].repository must be owner/repo",
+		},
+		{
+			// Where a leaf named no branch: it is a member of one branch's
+			// ledger, so it is stated inside that branch's entry.
+			"legacy leaves for the whole section",
+			`"healedContinuity": true,`,
+			`"healedContinuity": true, "legacyLeaves": [],`,
+			`unknown object member name "legacyLeaves"`,
 		},
 		{
 			"leaf revision abbreviated",
@@ -465,43 +575,43 @@ func TestLoadRefusals(t *testing.T) {
 		{"leaf reason empty", `"reason": "pre-v2 healed fork"`, `"reason": ""`, "legacyLeaves[0].reason"},
 		{
 			"legacy identity absent inside its block",
-			`"notesRef": "refs/notes/commits"`,
-			`"legacyIdentity": {}, "notesRef": "refs/notes/commits"`,
+			`"propertyPrefix": "ACME_SOURCE_"`,
+			`"legacyIdentity": {}, "propertyPrefix": "ACME_SOURCE_"`,
 			"source.legacyIdentity.identity is absent or empty",
 		},
 		{
 			"legacy identity empty",
-			`"notesRef": "refs/notes/commits"`,
-			`"legacyIdentity": {"identity": ""}, "notesRef": "refs/notes/commits"`,
+			`"propertyPrefix": "ACME_SOURCE_"`,
+			`"legacyIdentity": {"identity": ""}, "propertyPrefix": "ACME_SOURCE_"`,
 			"source.legacyIdentity.identity is absent or empty",
 		},
 		{
 			"legacy identity unknown placeholder",
-			`"notesRef": "refs/notes/commits"`,
+			`"propertyPrefix": "ACME_SOURCE_"`,
 			`"legacyIdentity": {"identity": "https://github.com/{owner}/{repo}/old.yml@{ref}"},` +
-				` "notesRef": "refs/notes/commits"`,
-			"source.legacyIdentity.identity carries unknown placeholder {ref}",
+				` "propertyPrefix": "ACME_SOURCE_"`,
+			"source.legacyIdentity.identity carries placeholder {ref} — it admits only {owner} {repo}",
 		},
 		{
 			"legacy identity is the current identity",
-			`"notesRef": "refs/notes/commits"`,
+			`"propertyPrefix": "ACME_SOURCE_"`,
 			`"legacyIdentity": {"identity": "https://github.com/{owner}/{repo}` +
 				`/.github/workflows/source-attest.yml@refs/heads/main"},` +
-				` "notesRef": "refs/notes/commits"`,
+				` "propertyPrefix": "ACME_SOURCE_"`,
 			"source.legacyIdentity.identity is source.identity — a change to the same signer changes nothing",
 		},
 		{
 			"legacy until not RFC 3339",
-			`"notesRef": "refs/notes/commits"`,
+			`"propertyPrefix": "ACME_SOURCE_"`,
 			`"legacyIdentity": {"identity": "https://github.com/{owner}/{repo}/old.yml@refs/heads/main",` +
-				` "until": "2026-11-17"}, "notesRef": "refs/notes/commits"`,
+				` "until": "2026-11-17"}, "propertyPrefix": "ACME_SOURCE_"`,
 			`source.legacyIdentity.until "2026-11-17" is not an RFC 3339 instant`,
 		},
 		{
 			"legacy identity unknown field",
-			`"notesRef": "refs/notes/commits"`,
+			`"propertyPrefix": "ACME_SOURCE_"`,
 			`"legacyIdentity": {"identity": "https://github.com/{owner}/{repo}/old.yml@refs/heads/main",` +
-				` "from": "2026-11-17T00:00:00Z"}, "notesRef": "refs/notes/commits"`,
+				` "from": "2026-11-17T00:00:00Z"}, "propertyPrefix": "ACME_SOURCE_"`,
 			wantUnknownField,
 		},
 	}
@@ -515,7 +625,7 @@ func TestLoadRefusals(t *testing.T) {
 				doc = mutate(t, tt.old, tt.new)
 			}
 
-			_, err := policy.Load(strings.NewReader(doc))
+			_, err := policyfile.Load([]byte(doc))
 			if err == nil {
 				t.Fatal("Load accepted a document it must refuse")
 			}
@@ -527,6 +637,24 @@ func TestLoadRefusals(t *testing.T) {
 	}
 }
 
+// TestLoadRefusesAKeyStatedTwice: the refusal opens in stele's words and
+// names the key. The words between are the JSON library's.
+func TestLoadRefusesAKeyStatedTwice(t *testing.T) {
+	t.Parallel()
+
+	const issuer = `"issuer": "https://token.example.com"`
+
+	_, err := policyfile.Load([]byte(mutate(t, issuer, issuer+", "+issuer)))
+	if err == nil {
+		t.Fatal("Load accepted a policy that states its issuer twice")
+	}
+
+	cause, opened := strings.CutPrefix(err.Error(), "policy: jsonx: decode: ")
+	if !opened || !strings.Contains(cause, `"issuer"`) {
+		t.Fatalf("Load error = %q, want a decode refusal naming the key", err)
+	}
+}
+
 // TestLoadEmptyExternalParameterKeys pins the nil/empty distinction:
 // an explicit empty list is the reject-all stance and loads clean.
 func TestLoadEmptyExternalParameterKeys(t *testing.T) {
@@ -534,7 +662,7 @@ func TestLoadEmptyExternalParameterKeys(t *testing.T) {
 
 	doc := mutate(t, `{"externalParameterKeys": ["workflow", "inputs"]}`, `{"externalParameterKeys": []}`)
 
-	p, err := policy.Load(strings.NewReader(doc))
+	p, err := policyfile.Load([]byte(doc))
 	if err != nil {
 		t.Fatalf("Load(empty externalParameterKeys) = %v", err)
 	}
@@ -549,15 +677,14 @@ func TestLoadEmptyExternalParameterKeys(t *testing.T) {
 func TestLoadTrailingData(t *testing.T) {
 	t.Parallel()
 
-	if _, err := policy.Load(strings.NewReader(valid + "{}")); err == nil {
+	if _, err := policyfile.Load([]byte(valid + "{}")); err == nil {
 		t.Fatal("Load accepted trailing data")
 	}
 }
 
 // The enrichment obligation: absent means it does not exist, declared
-// means every field of it — plus the one cross-section rule, because
-// an obligation proved under an identity nobody declared could never
-// be proved at all.
+// means every field of it. The identity it is proved under is another
+// section's, so that rule is the document's (internal/policyfile).
 func TestEnrichmentSection(t *testing.T) {
 	t.Parallel()
 
@@ -568,17 +695,6 @@ func TestEnrichmentSection(t *testing.T) {
 			`"runnerEnvironments": ["github-hosted"],
     "enrichment": `+section, 1)
 	}
-
-	// verdictSection is the block a row removes to prove the
-	// cross-section rule: the enrichment verifies under the verdict
-	// identity, so declaring one without the other is unprovable.
-	const verdictSection = `"verdict": {
-      "verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml",
-      "legacyVerdicts": [
-        {"repository": "acme/lab", "tag": "v0.1.0", "signerWorkflow": "acme/signer/.github/workflows/sign.yml"}
-      ]
-    },
-    `
 
 	const good = `{
       "predicateType": "https://acme.example/attestations/build-enrichment/v1",
@@ -601,11 +717,6 @@ func TestEnrichmentSection(t *testing.T) {
       "predicateType": "https://acme.example/attestations/build-enrichment/v1",
       "required": ["toolbelt-lock"]
     }`),
-		},
-		{
-			name: "an obligation with no identity to prove it under",
-			doc:  strings.Replace(declare(good), verdictSection, "", 1),
-			want: "could never be proven",
 		},
 		{
 			name: "a predicate type that is not a URI",
@@ -646,7 +757,7 @@ func TestEnrichmentSection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			p, err := policy.Load(strings.NewReader(tc.doc))
+			p, err := policyfile.Load([]byte(tc.doc))
 
 			if tc.want == "" {
 				if err != nil {
@@ -699,7 +810,7 @@ func TestLoadClaimsTable(t *testing.T) {
 	t.Run("a table deriving every required property loads", func(t *testing.T) {
 		t.Parallel()
 
-		p, err := policy.Load(strings.NewReader(withClaims(t, gatedMatcher)))
+		p, err := policyfile.Load([]byte(withClaims(t, gatedMatcher)))
 		if err != nil {
 			t.Fatalf("Load = %v", err)
 		}
@@ -712,7 +823,7 @@ func TestLoadClaimsTable(t *testing.T) {
 	t.Run("an absent table is an undeclared obligation, not an error", func(t *testing.T) {
 		t.Parallel()
 
-		p, err := policy.Load(strings.NewReader(valid))
+		p, err := policyfile.Load([]byte(valid))
 		if err != nil {
 			t.Fatalf("Load = %v", err)
 		}
@@ -736,7 +847,7 @@ func TestLoadClaimsTable(t *testing.T) {
 		{
 			"the table's own validation runs at load",
 			`{"properties": [{"name": "ACME_SOURCE_GATED", "scope": "branchRules"}]}`,
-			"declares no match",
+			"source.claims.properties[ACME_SOURCE_GATED] is rules-scoped but declares no match",
 		},
 		{
 			"a matcher outside the language",
@@ -750,7 +861,7 @@ func TestLoadClaimsTable(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := policy.Load(strings.NewReader(withClaims(t, tt.table)))
+			_, err := policyfile.Load([]byte(withClaims(t, tt.table)))
 			if err == nil {
 				t.Fatalf("Load = nil error, want %q", tt.want)
 			}
@@ -767,13 +878,50 @@ func TestLoadClaimsTable(t *testing.T) {
 func TestEnrichmentAbsent(t *testing.T) {
 	t.Parallel()
 
-	p, err := policy.Load(strings.NewReader(valid))
+	p, err := policyfile.Load([]byte(valid))
 	if err != nil {
 		t.Fatalf("Load = %v", err)
 	}
 
 	if p.Build.Enrichment != nil {
 		t.Errorf("build.enrichment = %+v, want nil when undeclared", p.Build.Enrichment)
+	}
+}
+
+// TestLoadSectionsAbsent: every section but trust.provenance is an
+// obligation an org may not have, and a policy without it loads.
+func TestLoadSectionsAbsent(t *testing.T) {
+	t.Parallel()
+
+	const provenance = `{"schema": %d, "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}}}`
+
+	p, err := policyfile.Load(fmt.Appendf(nil, provenance, jsonx.Epoch))
+	if err != nil {
+		t.Fatalf("Load = %v, want provenance alone to be a policy", err)
+	}
+
+	if p.Trust.Verdict != nil || p.Trust.Decision != nil || p.Build != nil || p.Source != nil {
+		t.Errorf("Load = %+v, want every undeclared section absent", p)
+	}
+}
+
+// TestEnrichmentNames: a claim must carry the required names and may
+// carry the permitted ones; any other name is outside the closed set.
+func TestEnrichmentNames(t *testing.T) {
+	t.Parallel()
+
+	e := policy.Enrichment{Required: []string{"toolbelt-lock"}, Permitted: []string{"Cargo.lock"}}
+
+	for name, want := range map[string]struct{ requires, permits bool }{
+		"toolbelt-lock": {requires: true, permits: true},
+		"Cargo.lock":    {permits: true},
+		"go.sum":        {},
+	} {
+		if e.Requires(name) != want.requires || e.Permits(name) != want.permits {
+			t.Errorf("%s: Requires = %t, Permits = %t; want %t, %t",
+				name, e.Requires(name), e.Permits(name), want.requires, want.permits)
+		}
 	}
 }
 
@@ -805,9 +953,9 @@ func TestLoadLegacyIdentity(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			doc := mutate(t, `"notesRef": "refs/notes/commits"`, tt.block+`"notesRef": "refs/notes/commits"`)
+			doc := mutate(t, `"propertyPrefix": "ACME_SOURCE_"`, tt.block+`"propertyPrefix": "ACME_SOURCE_"`)
 
-			p, err := policy.Load(strings.NewReader(doc))
+			p, err := policyfile.Load([]byte(doc))
 			if err != nil {
 				t.Fatalf("Load = %v", err)
 			}
@@ -841,5 +989,49 @@ func TestLegacyUntilTimeUnvalidated(t *testing.T) {
 	declared := "2026-11-17T12:00:00Z"
 	if at, ok := (&policy.LegacyIdentity{Until: &declared}).UntilTime(); !ok || !at.IsZero() {
 		t.Errorf("UntilTime = %v, %v; want the zero instant, true", at, ok)
+	}
+}
+
+// TestBranchIsItsFullRef: a protected branch is found by its whole ref,
+// so two branches that end alike are two branches, and a ref no entry
+// names is refused with the ones the policy declares.
+func TestBranchIsItsFullRef(t *testing.T) {
+	t.Parallel()
+
+	d, err := policyfile.Load([]byte(mutate(t, `"protectedBranches": [`, `"protectedBranches": [`+
+		branchEntry("release/1.x", "refs/notes/chain/release-1.x")+`,`+
+		branchEntry("hotfix/1.x", "refs/notes/chain/hotfix-1.x")+`,`)))
+	if err != nil {
+		t.Fatalf("Load = %v", err)
+	}
+
+	const declared = " is not a protected branch — source.protectedBranches declares " +
+		"refs/heads/release/1.x, refs/heads/hotfix/1.x, refs/heads/main"
+
+	for _, tt := range []struct{ ref, notesRef, refused string }{
+		{ref: "refs/heads/release/1.x", notesRef: "refs/notes/chain/release-1.x"},
+		{ref: "refs/heads/hotfix/1.x", notesRef: "refs/notes/chain/hotfix-1.x"},
+		{ref: "refs/heads/main", notesRef: "refs/notes/commits"},
+		{ref: "refs/heads/1.x", refused: `policy: "refs/heads/1.x"` + declared},
+		{ref: "refs/sa/main", refused: `policy: "refs/sa/main"` + declared},
+		{ref: "main", refused: `policy: "main"` + declared},
+		{ref: "", refused: `policy: ""` + declared},
+	} {
+		t.Run(tt.ref, func(t *testing.T) {
+			t.Parallel()
+
+			b, err := d.Source.Branch(tt.ref)
+			if tt.refused != "" {
+				if err == nil || b != nil || err.Error() != tt.refused {
+					t.Fatalf("Branch = %v, %v, want %q", b, err, tt.refused)
+				}
+
+				return
+			}
+
+			if err != nil || b.Ref() != tt.ref || *b.NotesRef != tt.notesRef {
+				t.Fatalf("Branch = %+v, %v, want the entry for %s with the ledger %s", b, err, tt.ref, tt.notesRef)
+			}
+		})
 	}
 }

@@ -1,14 +1,16 @@
 // `assert published` end to end through Run: every refusal of the
 // input before a store is asked (usage, exit 2, the message asserted),
 // the judgment's three exits, the manifest written only on PASS, the
-// rehearsal, and the broken streams. The stores are seams; the waiting
+// rehearsal, and the broken streams. The stores are scripted; the waiting
 // rule itself is internal/published's table.
 
 package cli
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +32,7 @@ type pubStores struct {
 	asked  []string
 }
 
-func (s *pubStores) Fetch(name, url string) (string, error) {
+func (s *pubStores) Fetch(_ context.Context, name, url string) (string, error) {
 	s.asked = append(s.asked, url)
 
 	if d, ok := s.served[url]; ok {
@@ -40,14 +42,8 @@ func (s *pubStores) Fetch(name, url string) (string, error) {
 	return "", fmt.Errorf("%s: not served after 10 minutes", name)
 }
 
-func swapPublished(t *testing.T, s *pubStores) {
-	t.Helper()
-
-	orig := newPublishedFetcher
-	newPublishedFetcher = func() assert.BytesFetcher { return s }
-
-	t.Cleanup(func() { newPublishedFetcher = orig })
-}
+// serve hands the environment's commands scripted stores.
+func (s *pubStores) serve(e *env) { e.newPublishedFetcher = func() assert.BytesFetcher { return s } }
 
 // pubFixture writes a policy, a subjects manifest and an images file.
 type pubFixture struct {
@@ -60,7 +56,6 @@ func newPubFixture(t *testing.T) *pubFixture {
 	dir := t.TempDir()
 	evidence := `"evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
 	  "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json", "classes": {"a": {"bundles": ["b"]}}}`
-	schema := fmt.Sprintf(`"schema": %d`, assert.PolicySchema)
 
 	f := &pubFixture{
 		dir:      dir,
@@ -71,12 +66,12 @@ func newPubFixture(t *testing.T) *pubFixture {
 	}
 
 	writeTree(t, dir, map[string]string{
-		"policy.json": `{` + schema + `, ` + evidence + `, "published": {"registries": [
+		"policy.json": `{` + minimalMembers + `, ` + evidence + `, "published": {"registries": [
 		  {"extension": ".crate", "coordinate": "file",
 		   "url": "https://crates.example/crates/{name}/{name}-{version}.crate"},
 		  {"extension": ".tgz", "coordinate": "declared",
 		   "url": "https://npm.example/{name}/-/{basename}-{version}.tgz"}]}}`,
-		"bare.json":       `{` + schema + `, ` + evidence + `}`,
+		"bare.json":       `{` + minimalMembers + `, ` + evidence + `}`,
 		"subjects.sha256": pubA + "  widget-1.0.0.crate\n" + pubB + "  acme-widget-1.0.0.tgz\n",
 		"images.json":     `[{"image": "ghcr.io/acme/widget", "tag": "1.0.0", "digest": "sha256:` + pubA + `"}]`,
 		"empty.sha256":    "",
@@ -99,19 +94,18 @@ func liveStores() *pubStores {
 	}}
 }
 
-//nolint:gocritic // unnamedResult: the exit code, stdout, stderr
-func runPublished(args ...string) (int, string, string) {
-	var stdout, stderr bytes.Buffer
+// runPublished runs `stele assert published` in e with the arguments.
+func runPublished(t *testing.T, e *env, args ...string) ran {
+	t.Helper()
 
-	code := Run(append([]string{"assert", "published"}, args...), &stdout, &stderr)
-
-	return code, stdout.String(), stderr.String()
+	return ranIn(t, e, append([]string{"assert", "published"}, args...))
 }
 
 func TestAssertPublishedInputRefusals(t *testing.T) {
+	e := newTestEnv(t)
 	f := newPubFixture(t)
 	stores := liveStores()
-	swapPublished(t, stores)
+	stores.serve(e)
 
 	base := []string{"--policy", f.policy, "--repo", "acme/widget"}
 	with := func(extra ...string) []string { return append(append([]string{}, base...), extra...) }
@@ -158,7 +152,7 @@ func TestAssertPublishedInputRefusals(t *testing.T) {
 		{
 			"a policy the loader refuses",
 			[]string{"--policy", f.subjects, "--repo", "a/b", "--subjects", f.subjects},
-			"assert: policy:",
+			": policy: jsonx: decode:",
 		},
 		{
 			"a policy with no published section",
@@ -199,13 +193,13 @@ func TestAssertPublishedInputRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			stores.asked = nil
 
-			code, stdout, stderr := runPublished(tt.args...)
-			if code != exitUsage {
-				t.Fatalf("exit %d, want %d (usage)\nstdout: %s\nstderr: %s", code, exitUsage, stdout, stderr)
+			got := runPublished(t, e, tt.args...)
+			if got.code != exitUsage {
+				t.Fatalf("exit %d, want %d (usage)\nstdout: %s\nstderr: %s", got.code, exitUsage, got.stdout, got.stderr)
 			}
 
-			if !strings.Contains(stderr, tt.want) {
-				t.Fatalf("stderr = %q, want it to contain %q", stderr, tt.want)
+			if !strings.Contains(got.stderr, tt.want) {
+				t.Fatalf("stderr = %q, want it to contain %q", got.stderr, tt.want)
 			}
 
 			if len(stores.asked) != 0 {
@@ -214,14 +208,15 @@ func TestAssertPublishedInputRefusals(t *testing.T) {
 		})
 	}
 
-	if code, _, _ := runPublished("--bogus"); code != exitUsage {
+	if code := runPublished(t, e, "--bogus").code; code != exitUsage {
 		t.Fatalf("an unknown flag exited %d, want %d", code, exitUsage)
 	}
 }
 
 func TestAssertPublishedVerdicts(t *testing.T) {
+	e := newTestEnv(t)
 	f := newPubFixture(t)
-	swapOCI(t, scriptedOCI{resolved: "sha256:" + pubA})
+	e.pulls(scriptedOCI{resolved: "sha256:" + pubA})
 
 	pkg := []string{"--package", ".tgz=@acme/widget@1.0.0"}
 
@@ -282,30 +277,30 @@ func TestAssertPublishedVerdicts(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			swapPublished(t, tt.stores)
+			tt.stores.serve(e)
 
 			out := filepath.Join(t.TempDir(), "verified.sha256")
 			args := append([]string{"--policy", f.policy, "--repo", "acme/widget", "--out", out}, tt.args...)
 
-			code, stdout, stderr := runPublished(args...)
-			if code != tt.code {
-				t.Fatalf("exit %d, want %d\nstdout: %s\nstderr: %s", code, tt.code, stdout, stderr)
+			got := runPublished(t, e, args...)
+			if got.code != tt.code {
+				t.Fatalf("exit %d, want %d\nstdout: %s\nstderr: %s", got.code, tt.code, got.stdout, got.stderr)
 			}
 
 			for _, want := range tt.stdout {
-				if !strings.Contains(stdout, want) {
-					t.Errorf("stdout lacks %q:\n%s", want, stdout)
+				if !strings.Contains(got.stdout, want) {
+					t.Errorf("stdout lacks %q:\n%s", want, got.stdout)
 				}
 			}
 
-			if !strings.Contains(stderr, tt.stderr) {
-				t.Errorf("stderr = %q, want it to contain %q", stderr, tt.stderr)
+			if !strings.Contains(got.stderr, tt.stderr) {
+				t.Errorf("stderr = %q, want it to contain %q", got.stderr, tt.stderr)
 			}
 
-			written, err := os.ReadFile(out) //nolint:gosec // the test's own temp file
+			written, err := os.ReadFile(out)
 			switch {
 			case tt.written == "" && err == nil:
-				t.Fatalf("a %d exit wrote the manifest:\n%s", code, written)
+				t.Fatalf("a %d exit wrote the manifest:\n%s", got.code, written)
 			case tt.written != "" && string(written) != tt.written:
 				t.Fatalf("manifest =\n%s\nwant\n%s", written, tt.written)
 			}
@@ -314,39 +309,41 @@ func TestAssertPublishedVerdicts(t *testing.T) {
 }
 
 func TestAssertPublishedJSON(t *testing.T) {
+	e := newTestEnv(t)
 	f := newPubFixture(t)
-	swapPublished(t, liveStores())
+	liveStores().serve(e)
 
-	code, stdout, stderr := runPublished("--policy", f.policy, "--repo", "acme/widget", "--json",
+	got := runPublished(t, e, "--policy", f.policy, "--repo", "acme/widget", "--json",
 		"--subjects", f.subjects, "--package", ".tgz=@acme/widget@1.0.0")
-	if code != exitOK {
-		t.Fatalf("exit %d\nstderr: %s", code, stderr)
+	if got.code != exitOK {
+		t.Fatalf("exit %d\nstderr: %s", got.code, got.stderr)
 	}
 
 	for _, want := range []string{`"target":"assert published"`, `"subject":"acme/widget"`, `"verdict":"PASS"`} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("the report lacks %s:\n%s", want, stdout)
+		if !strings.Contains(got.stdout, want) {
+			t.Errorf("the report lacks %s:\n%s", want, got.stdout)
 		}
 	}
 
-	if !strings.Contains(stderr, "assert: published: verified widget-1.0.0.crate") {
-		t.Errorf("progress did not move to stderr: %q", stderr)
+	if !strings.Contains(got.stderr, "assert: published: verified widget-1.0.0.crate") {
+		t.Errorf("progress did not move to stderr: %q", got.stderr)
 	}
 }
 
 func TestAssertPublishedRehearsal(t *testing.T) {
+	e := newTestEnv(t)
 	f := newPubFixture(t)
 	stores := &pubStores{}
-	swapPublished(t, stores)
+	stores.serve(e)
 
 	out := filepath.Join(t.TempDir(), "verified.sha256")
 
 	// No --package and no release: a rehearsal locates nothing and asks
 	// nothing — it passes the manifest through, as the dry run always has.
-	code, stdout, stderr := runPublished("--policy", f.policy, "--repo", "acme/widget", "--rehearsal",
+	got := runPublished(t, e, "--policy", f.policy, "--repo", "acme/widget", "--rehearsal",
 		"--subjects", f.subjects, "--images", f.images, "--out", out)
-	if code != exitOK {
-		t.Fatalf("exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	if got.code != exitOK {
+		t.Fatalf("exit %d\nstdout: %s\nstderr: %s", got.code, got.stdout, got.stderr)
 	}
 
 	for _, want := range []string{
@@ -354,8 +351,8 @@ func TestAssertPublishedRehearsal(t *testing.T) {
 		"assert: published: rehearsal: ghcr.io/acme/widget:1.0.0 was NOT resolved against the registry",
 		"assert: published: rehearsal — 3 subject(s) passed through, none proved",
 	} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("stdout lacks %q:\n%s", want, stdout)
+		if !strings.Contains(got.stdout, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, got.stdout)
 		}
 	}
 
@@ -363,7 +360,7 @@ func TestAssertPublishedRehearsal(t *testing.T) {
 		t.Fatalf("a rehearsal asked the stores: %q", stores.asked)
 	}
 
-	written, err := os.ReadFile(out) //nolint:gosec // the test's own temp file
+	written, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,8 +374,9 @@ func TestAssertPublishedRehearsal(t *testing.T) {
 // TestAssertPublishedBrokenOutputs holds the output guards: a manifest
 // that could not be written, or a stream that broke, is never success.
 func TestAssertPublishedBrokenOutputs(t *testing.T) {
+	e := newTestEnv(t)
 	f := newPubFixture(t)
-	swapPublished(t, liveStores())
+	liveStores().serve(e)
 
 	unwritable := filepath.Join(f.dir, "no-such-dir", "verified.sha256")
 	args := []string{
@@ -386,35 +384,40 @@ func TestAssertPublishedBrokenOutputs(t *testing.T) {
 		"--package", ".tgz=@acme/widget@1.0.0",
 	}
 
-	if code, _, _ := runPublished(append(args, "--out", unwritable)...); code != exitIO {
+	if code := runPublished(t, e, append(args, "--out", unwritable)...).code; code != exitIO {
 		t.Fatalf("an unwritable manifest exited %d, want %d", code, exitIO)
 	}
 
-	if code, _, _ := runPublished(append(args, "--rehearsal", "--out", unwritable)...); code != exitIO {
+	if code := runPublished(t, e, append(args, "--rehearsal", "--out", unwritable)...).code; code != exitIO {
 		t.Fatalf("an unwritable rehearsal manifest exited %d, want %d", code, exitIO)
 	}
 
-	if code := Run(append([]string{"assert", "published"}, args...), failWriterI{}, &bytes.Buffer{}); code != exitIO {
+	proof := append([]string{"assert", "published"}, args...)
+	if code := runIn(t, e, proof, failWriterI{}, &bytes.Buffer{}); code != exitIO {
 		t.Fatalf("a broken progress stream exited %d, want %d", code, exitIO)
 	}
 
 	rehearsal := append([]string{"assert", "published", "--rehearsal"}, args...)
-	if code := Run(rehearsal, failWriterI{}, &bytes.Buffer{}); code != exitIO {
+	if code := runIn(t, e, rehearsal, failWriterI{}, &bytes.Buffer{}); code != exitIO {
 		t.Fatalf("a broken rehearsal stream exited %d, want %d", code, exitIO)
 	}
 
 	failUsage := []string{"assert", "published", "--repo", "acme/widget"}
-	if code := Run(failUsage, &bytes.Buffer{}, failWriterI{}); code != exitIO {
+	if code := runIn(t, e, failUsage, &bytes.Buffer{}, failWriterI{}); code != exitIO {
 		t.Fatalf("a usage refusal on a broken stderr exited %d, want %d", code, exitIO)
 	}
 }
 
-// TestPublishedFetcherIsTheLadder: the store seam's default is the
+// TestPublishedFetcherIsTheLadder: the shipped store read is the
 // waiting rule's own fetcher, naming the tool to the host.
 func TestPublishedFetcherIsTheLadder(t *testing.T) {
-	f, ok := newPublishedFetcher().(*published.Fetcher)
+	t.Parallel()
+
+	e := newEnv(io.Discard, io.Discard)
+
+	f, ok := e.newPublishedFetcher().(*published.Fetcher)
 	if !ok {
-		t.Fatalf("newPublishedFetcher = %T, want the published ladder", newPublishedFetcher())
+		t.Fatalf("newPublishedFetcher = %T, want the published ladder", e.newPublishedFetcher())
 	}
 
 	if f.UserAgent != "stele assert published" {

@@ -26,7 +26,7 @@ func TestOnBranch(t *testing.T) {
 	src.Git("checkout", "-q", "main")
 	src.Git("branch", "-q", "-D", "gone")
 
-	_, tagSHA := src.Annotated("v1.0.0", tip, "release-mint[bot]", false)
+	tagSHA := src.Annotated("v1.0.0", tip, "release-mint[bot]", false).SHA
 
 	session := func(t *testing.T, want Want) *Session {
 		t.Helper()
@@ -41,7 +41,7 @@ func TestOnBranch(t *testing.T) {
 			},
 			Want: want,
 		}
-		t.Cleanup(func() { _ = s.Close() }) //nolint:errcheck // the test's own scratch
+		closeAtEnd(t, s)
 
 		return s
 	}
@@ -110,7 +110,7 @@ func TestOnBranch(t *testing.T) {
 				branch = "refs/heads/main"
 			}
 
-			on, err := session(t, tc.want).OnBranch("acme", repo, tc.commit, branch)
+			on, err := session(t, tc.want).OnBranch(t.Context(), "acme", repo, tc.commit, branch)
 
 			switch {
 			case tc.err == "" && err != nil:

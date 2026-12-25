@@ -39,7 +39,9 @@ type builds struct {
 // major) — the classes are the policy's, never the code's (stele#442).
 // "docs-only" is declared with no subjects at all.
 const preReleasePolicy = `{
-  "schema": 9,
+  "schema": 11,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -68,14 +70,14 @@ func newBuilds(t *testing.T, classes string) *builds {
 
 	dir := t.TempDir()
 
-	policy := filepath.Join(dir, "assert-policy.json")
+	policy := filepath.Join(dir, "policy.json")
 	if err := os.WriteFile(policy, []byte(preReleasePolicy), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	return &builds{dir: dir, args: []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0", "--classes", classes,
-		"--assert-policy", policy,
+		"--policy", policy,
 	}}
 }
 
@@ -128,7 +130,7 @@ func (b *builds) run(t *testing.T, code int, extra ...string) *jsonReportDoc {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
-	if got := Run(append(append(b.args, extra...), "--json"), &stdout, &stderr); got != code {
+	if got := runIn(t, newTestEnv(t), append(append(b.args, extra...), "--json"), &stdout, &stderr); got != code {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", got, code, stderr.String())
 	}
 
@@ -140,7 +142,7 @@ func (b *builds) refused(t *testing.T, code int, extra ...string) string {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
-	if got := Run(append(b.args, extra...), &stdout, &stderr); got != code {
+	if got := runIn(t, newTestEnv(t), append(b.args, extra...), &stdout, &stderr); got != code {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", got, code, stderr.String())
 	}
 
@@ -437,7 +439,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, "go-binary"), []string{"--first", "go-binary=/no/such", "--rebuild", "go-binary=/no/such"}
 			},
-			exitUsage, "--first go-binary: open /no/such",
+			exitUsage, "--first go-binary: reading the build's subject manifest: open /no/such",
 		},
 		{
 			"a rebuild manifest that is not one",
@@ -476,7 +478,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 			exitUsage, "evidence.classes.docs-only in",
 		},
 		{
-			"no assert policy",
+			"no policy",
 			func(t *testing.T) (*builds, []string) {
 				t.Helper()
 
@@ -484,7 +486,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 					"verify", "repro", "--repo", "a/b", "--tag", "v1", "--classes", "go-binary",
 				}}, nil
 			},
-			exitUsage, "--assert-policy is required with --classes: each class's subject shape is declared there",
+			exitUsage, "--policy is required with --classes: each class's subject shape is declared there",
 		},
 		{
 			"a post-release flag in the pre-release form",
@@ -532,22 +534,22 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 func TestPostReleaseReproRefusesThePreReleaseFlags(t *testing.T) {
 	t.Parallel()
 
-	sub, reb := reproManifests(t, digestA+"  a\n", digestA+"  a\n")
+	built := reproManifests(t, digestA+"  a\n", digestA+"  a\n")
 
 	for _, flagArgs := range [][]string{
-		{"--first", "go-binary=" + sub},
-		{"--rebuild", "go-binary=" + reb},
+		{"--first", "go-binary=" + built.released},
+		{"--rebuild", "go-binary=" + built.rebuilt},
 		{"--rehearsal"},
 	} {
 		t.Run(flagArgs[0], func(t *testing.T) {
 			t.Parallel()
 
 			args := append([]string{
-				"verify", "repro", "--repo", "a/b", "--tag", "v1", "--released", sub, "--rebuilt", reb,
+				"verify", "repro", "--repo", "a/b", "--tag", "v1", "--released", built.released, "--rebuilt", built.rebuilt,
 			}, flagArgs...)
 
 			var stdout, stderr bytes.Buffer
-			if code := Run(args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d", code, exitUsage)
 			}
 
@@ -571,7 +573,7 @@ func TestPreReleaseReproBrokenStreams(t *testing.T) {
 		b := newBuilds(t, "go-binary").manifests(t, "go-binary", preDigestA+"  w.tar.gz\n", preDigestA+"  w.tar.gz\n")
 
 		var stderr bytes.Buffer
-		if code := Run(b.args, failWriterI{}, &stderr); code != exitIO {
+		if code := runIn(t, newTestEnv(t), b.args, failWriterI{}, &stderr); code != exitIO {
 			t.Errorf("Run = %d, want %d", code, exitIO)
 		}
 	})
@@ -582,7 +584,7 @@ func TestPreReleaseReproBrokenStreams(t *testing.T) {
 		b := newBuilds(t, "go-binary")
 
 		var stdout bytes.Buffer
-		if code := Run(b.args, &stdout, failWriterI{}); code != exitIO {
+		if code := runIn(t, newTestEnv(t), b.args, &stdout, failWriterI{}); code != exitIO {
 			t.Errorf("Run = %d, want %d", code, exitIO)
 		}
 	})

@@ -69,7 +69,7 @@ func (r *Repo) GitIn(stdin []byte, args ...string) string {
 
 	when := fmt.Sprintf("@%d +0000", Epoch+r.tick*int(time.Minute/time.Second))
 
-	cmd := exec.Command("git", //nolint:gosec,noctx // fixed executable, test-owned args
+	cmd := exec.CommandContext(r.t.Context(), "git", //nolint:gosec // fixed executable, test-owned args
 		append([]string{"-C", r.Dir}, args...)...)
 	cmd.Env = gitrepo.Env(
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
@@ -131,12 +131,16 @@ func (r *Repo) Lightweight(name, target string) {
 	r.Git("tag", name, target)
 }
 
+// TagObject is an annotated tag as the repository stores it: the raw
+// object, and its id.
+type TagObject struct {
+	Raw []byte
+	SHA string
+}
+
 // Annotated writes an annotated tag object on target, signed with
-// Signature when signed is true, points refs/tags/<name> at it, and
-// returns the raw object and its id.
-//
-//nolint:gocritic // unnamedResult: the raw object, then its id
-func (r *Repo) Annotated(name, target, tagger string, signed bool) ([]byte, string) {
+// Signature when signed is true, and points refs/tags/<name> at it.
+func (r *Repo) Annotated(name, target, tagger string, signed bool) TagObject {
 	r.t.Helper()
 
 	object := fmt.Sprintf("object %s\ntype commit\ntag %s\ntagger %s <%s@example.com> %d +0000\n\n%s\n",
@@ -148,5 +152,5 @@ func (r *Repo) Annotated(name, target, tagger string, signed bool) ([]byte, stri
 	sha := r.GitIn([]byte(object), "mktag")
 	r.Git("update-ref", "refs/tags/"+name, sha)
 
-	return []byte(object), sha
+	return TagObject{Raw: []byte(object), SHA: sha}
 }

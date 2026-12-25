@@ -1,6 +1,8 @@
 package verify_test
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,7 +64,10 @@ func (w *vsaWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
 		w.appSHA: {{URI: "https://store.example/vsa", Bundle: bundle}},
 	}}
 
-	return verify.VSA(loadPolicy(t), coords, w.subjects, pins, w.store, fakeBV{}, discardLog, &verify.EnrichmentDemand{})
+	return verify.VSA(
+		t.Context(),
+		loadPolicy(t), coords, w.subjects, pins, w.store.view(), fakeBV{}, discardLog, &verify.EnrichmentDemand{},
+	)
 }
 
 func TestVSA(t *testing.T) {
@@ -77,6 +82,64 @@ func TestVSA(t *testing.T) {
 
 	if got := verdict.Levels(); len(got) != 1 || got[0] != "SLSA_BUILD_LEVEL_3" {
 		t.Errorf("Levels = %v, want [SLSA_BUILD_LEVEL_3]", got)
+	}
+}
+
+// TestVSALevelsAreWhatEverySubjectClaims: the release's levels are
+// the values common to every subject's verdict, so neither a value one
+// subject alone claims nor the subjects' order reaches the result.
+func TestVSALevelsAreWhatEverySubjectClaims(t *testing.T) {
+	t.Parallel()
+
+	shared := []any{"SLSA_BUILD_LEVEL_3", "ORG_REPRODUCED"}
+	wider := []any{"ORG_REPRODUCED", "SLSA_BUILD_LEVEL_3", "ORG_SCANNED"}
+
+	tests := []struct {
+		name   string
+		claims [][]any
+	}{
+		{"equal lists", [][]any{shared, shared}},
+		{"lists that differ and share the target", [][]any{shared, wider}},
+		{"the same two in the other order", [][]any{wider, shared}},
+	}
+
+	want := []string{"ORG_REPRODUCED", "SLSA_BUILD_LEVEL_3"}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			store := fakeStore{bundles: map[string][]verify.StoredBundle{}}
+
+			var subjects []verify.Subject
+
+			for i, levels := range tt.claims {
+				name := fmt.Sprintf("app-%d.tar.gz", i)
+				sha := digestHex([]byte(name))
+
+				w := newVSAWorld()
+				w.stmt["subject"] = []any{map[string]any{"name": name, "digest": map[string]any{"sha256": sha}}}
+				dig(w.stmt, "predicate")["verifiedLevels"] = levels
+
+				bundle := (&fakeBundle{
+					Stmt: mustJSON(t, w.stmt), SAN: w.san, Issuer: issuer, Digests: []string{sha},
+					Ext: certificate.Extensions{BuildSignerDigest: w.pin},
+				}).bytes(t)
+
+				subjects = append(subjects, verify.Subject{Name: name, SHA256: sha})
+				store.bundles[sha] = []verify.StoredBundle{{URI: "https://store.example/vsa", Bundle: bundle}}
+			}
+
+			verdict, err := verify.VSA(t.Context(), loadPolicy(t), coords, subjects, pins, store.view(), fakeBV{}, discardLog,
+				&verify.EnrichmentDemand{})
+			if err != nil {
+				t.Fatalf("VSA = %v", err)
+			}
+
+			if got := verdict.Levels(); !slices.Equal(got, want) {
+				t.Errorf("Levels = %v, want %v", got, want)
+			}
+		})
 	}
 }
 
@@ -105,7 +168,7 @@ func TestVSALegacyRoot(t *testing.T) {
 		w.appSHA: {{URI: "u", Bundle: bundle}},
 	}}
 
-	if _, err := verify.VSA(loadPolicy(t), legacy, w.subjects, pins, store, fakeBV{}, discardLog,
+	if _, err := verify.VSA(t.Context(), loadPolicy(t), legacy, w.subjects, pins, store.view(), fakeBV{}, discardLog,
 		&verify.EnrichmentDemand{}); err != nil {
 		t.Errorf("VSA under the enumerated legacy root = %v, want acceptance", err)
 	}
@@ -120,9 +183,24 @@ func TestVSALegacyRoot(t *testing.T) {
 	}).bytes(t)
 	store.bundles[w.appSHA] = []verify.StoredBundle{{URI: "u", Bundle: bundle}}
 
-	if _, err := verify.VSA(loadPolicy(t), other, w.subjects, pins, store, fakeBV{}, discardLog,
+	if _, err := verify.VSA(t.Context(), loadPolicy(t), other, w.subjects, pins, store.view(), fakeBV{}, discardLog,
 		&verify.EnrichmentDemand{}); err == nil {
 		t.Error("VSA accepted a legacy-signed verdict for a release the policy does not enumerate")
+	}
+}
+
+// TestVSAProvesEverySubjectBeforeJudgingLevels: a release with an
+// unproven subject is refused for that, even when a subject before it
+// already claims too low a level.
+func TestVSAProvesEverySubjectBeforeJudgingLevels(t *testing.T) {
+	t.Parallel()
+
+	w := newVSAWorld()
+	dig(w.stmt, "predicate")["verifiedLevels"] = []any{"SLSA_BUILD_LEVEL_2"}
+	w.subjects = append(w.subjects, verify.Subject{Name: "b.tar.gz", SHA256: digestHex([]byte("b"))})
+
+	if _, err := w.run(t); err == nil || !strings.Contains(err.Error(), "b.tar.gz: no attestation retrievable") {
+		t.Fatalf("VSA = %v, want the unproven subject named", err)
 	}
 }
 
@@ -236,7 +314,7 @@ func TestReleaseDivergentPeek(t *testing.T) {
 		}).bytes(t)
 		w.store.bundles[w.appSHA] = []verify.StoredBundle{{URI: "u", Bundle: bundle}}
 
-		_, err := verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store, fakeBV{}, discardLog)
+		_, err := w.release(t)
 		if err == nil || !strings.Contains(err.Error(), "verified payload is not provenance") {
 			t.Errorf("Release error = %v, want the divergence refusal", err)
 		}
@@ -262,7 +340,7 @@ func TestReleaseDivergentPeek(t *testing.T) {
 		}).bytes(t)
 		w.store.bundles[w.sbomSHA] = []verify.StoredBundle{w.store.bundles[w.sbomSHA][0], {URI: "u", Bundle: bundle}}
 
-		_, err := verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store, fakeBV{}, discardLog)
+		_, err := w.release(t)
 		if err == nil || !strings.Contains(err.Error(), "not a release decision") {
 			t.Errorf("Release error = %v, want the divergence refusal", err)
 		}

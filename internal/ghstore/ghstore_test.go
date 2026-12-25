@@ -1,6 +1,7 @@
 package ghstore_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -31,7 +32,7 @@ func client(t *testing.T, handler http.HandlerFunc) (*ghstore.Client, *atomic.In
 		Base:  srv.URL,
 		Token: "tok",
 		HTTP:  srv.Client(),
-		Sleep: func(time.Duration) {},
+		Sleep: noWait,
 	}, &calls
 }
 
@@ -49,11 +50,11 @@ func TestBundles(t *testing.T) {
 
 		// The envelope carries fields this tool does not model —
 		// lenient by design for a foreign schema.
-		//nolint:errcheck,gosec // test server write
+		//nolint:errcheck // test server write
 		w.Write([]byte(`{"attestations": [{"bundle": {"a": 1}, "bundle_url": "x"}, {"bundle": {"b": 2}}]}`))
 	})
 
-	got, err := c.Bundles("acme/widget", digest)
+	got, err := c.Bundles(t.Context(), "acme/widget", digest)
 	if err != nil {
 		t.Fatalf("Bundles = %v", err)
 	}
@@ -87,13 +88,13 @@ func TestBundlesRetries(t *testing.T) {
 				return
 			}
 
-			w.Write([]byte(`{"attestations": [{"bundle": {}}]}`)) //nolint:errcheck,gosec // test server write
+			w.Write([]byte(`{"attestations": [{"bundle": {}}]}`)) //nolint:errcheck // test server write
 		}))
 		t.Cleanup(srv.Close)
 
-		cl := &ghstore.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: func(time.Duration) {}}
+		cl := &ghstore.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 
-		got, err := cl.Bundles("acme/widget", digest)
+		got, err := cl.Bundles(t.Context(), "acme/widget", digest)
 		if err != nil || len(got) != 1 {
 			t.Errorf("Bundles = %v, %v — want the retry to succeed", got, err)
 		}
@@ -107,10 +108,10 @@ func TestBundlesRetries(t *testing.T) {
 		t.Parallel()
 
 		c, calls := client(t, func(w http.ResponseWriter, _ *http.Request) {
-			w.Write([]byte(`{"attestations": []}`)) //nolint:errcheck,gosec // test server write
+			w.Write([]byte(`{"attestations": []}`)) //nolint:errcheck // test server write
 		})
 
-		_, err := c.Bundles("acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest)
 		if err == nil || !strings.Contains(err.Error(), "no attestations") {
 			t.Errorf("Bundles = %v, want the empty-store refusal", err)
 		}
@@ -133,7 +134,7 @@ func TestBundlesRetries(t *testing.T) {
 			http.Error(w, "secret prose", http.StatusInternalServerError)
 		})
 
-		_, err := c.Bundles("acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest)
 		if err == nil || !strings.Contains(err.Error(), "HTTP 500") {
 			t.Errorf("Bundles = %v, want the status", err)
 		}
@@ -147,10 +148,10 @@ func TestBundlesRetries(t *testing.T) {
 		t.Parallel()
 
 		c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) {
-			w.Write([]byte(`not json`)) //nolint:errcheck,gosec // test server write
+			w.Write([]byte(`not json`)) //nolint:errcheck // test server write
 		})
 
-		_, err := c.Bundles("acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest)
 		if err == nil || !strings.Contains(err.Error(), "page 1: jsonx: decode") {
 			t.Errorf("Bundles = %v, want the decode refusal", err)
 		}
@@ -168,7 +169,7 @@ func TestPropagationSignalIsUnchanged(t *testing.T) {
 		http.Error(w, "not yet", http.StatusNotFound)
 	})
 
-	_, err := c.Bundles("acme/widget", digest)
+	_, err := c.Bundles(t.Context(), "acme/widget", digest)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 404") {
 		t.Fatalf("Bundles = %v, want the propagation refusal", err)
 	}
@@ -193,7 +194,7 @@ func TestBundlesFailFast(t *testing.T) {
 	})
 	c.Attempts = 1
 
-	if _, err := c.Bundles("acme/widget", digest); err == nil {
+	if _, err := c.Bundles(t.Context(), "acme/widget", digest); err == nil {
 		t.Fatal("an empty store did not refuse")
 	}
 
@@ -245,9 +246,9 @@ func TestBundlesTransportFailures(t *testing.T) {
 
 		// DEL is a control character net/url refuses, so the request
 		// never exists to be sent.
-		c := &ghstore.Client{Base: "http://example\x7f.invalid", HTTP: http.DefaultClient, Sleep: func(time.Duration) {}}
+		c := &ghstore.Client{Base: "http://example\x7f.invalid", HTTP: http.DefaultClient, Sleep: noWait}
 
-		_, err := c.Bundles("acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest)
 		if err == nil || !strings.Contains(err.Error(), "build request") {
 			t.Fatalf("Bundles = %v, want the build-request refusal", err)
 		}
@@ -260,9 +261,9 @@ func TestBundlesTransportFailures(t *testing.T) {
 		base, cl := srv.URL, srv.Client()
 		srv.Close() // nothing listens now: the dial fails
 
-		c := &ghstore.Client{Base: base, HTTP: cl, Sleep: func(time.Duration) {}}
+		c := &ghstore.Client{Base: base, HTTP: cl, Sleep: noWait}
 
-		_, err := c.Bundles("acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest)
 		if err == nil || !strings.Contains(err.Error(), "connection refused") {
 			t.Fatalf("Bundles = %v, want the fetch refusal", err)
 		}
@@ -290,11 +291,11 @@ func TestBundlesTransportFailures(t *testing.T) {
 			}
 			defer conn.Close() //nolint:errcheck // the test server's socket
 
-			//nolint:errcheck,gosec // test server write
+			//nolint:errcheck // test server write
 			conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n{\"attestations\":"))
 		})
 
-		_, err := c.Bundles("acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest)
 		if err == nil || !strings.Contains(err.Error(), "read") {
 			t.Fatalf("Bundles = %v, want the read refusal", err)
 		}
@@ -320,7 +321,7 @@ func remainingZero403(w http.ResponseWriter) {
 
 func secondaryLimit403(w http.ResponseWriter) {
 	w.WriteHeader(http.StatusForbidden)
-	//nolint:errcheck,gosec // test server write
+	//nolint:errcheck // test server write
 	w.Write([]byte(secondaryLimitBody))
 }
 
@@ -341,7 +342,7 @@ func primaryLimit403(w http.ResponseWriter) {
 	h.Set("X-Ratelimit-Reset", "1377013266")
 	h.Set("X-Ratelimit-Resource", "core")
 	w.WriteHeader(http.StatusForbidden)
-	//nolint:errcheck,gosec // test server write
+	//nolint:errcheck // test server write
 	w.Write([]byte(`{"message":"API rate limit exceeded for xxx.xxx.xxx.xxx. (But here's the good news:` +
 		` Authenticated requests get a higher rate limit. Check out the documentation for more details.)",` +
 		`"documentation_url":"https://docs.github.com/rest/overview/rate-limits-for-the-rest-api"}`))
@@ -397,7 +398,7 @@ func newThrottleProbe(t *testing.T, refuse int32, respond func(http.ResponseWrit
 			return
 		}
 
-		w.Write([]byte(`{"attestations": [{"bundle": {}}]}`)) //nolint:errcheck,gosec // test server write
+		w.Write([]byte(`{"attestations": [{"bundle": {}}]}`)) //nolint:errcheck // test server write
 	}))
 	t.Cleanup(srv.Close)
 
@@ -406,7 +407,11 @@ func newThrottleProbe(t *testing.T, refuse int32, respond func(http.ResponseWrit
 		HTTP: srv.Client(),
 		// The clock is the assertion: honouring the host's own number
 		// and ignoring it differ nowhere else.
-		Sleep: func(d time.Duration) { p.waits = append(p.waits, d) },
+		Sleep: func(_ context.Context, d time.Duration) error {
+			p.waits = append(p.waits, d)
+
+			return nil
+		},
 	}
 
 	return p
@@ -527,7 +532,7 @@ func TestThrottleIsNotAFactAboutTheDigest(t *testing.T) {
 
 			p := newThrottleProbe(t, tc.refuse, tc.respond)
 
-			got, err := p.client.Bundles("acme/widget", digest)
+			got, err := p.client.Bundles(t.Context(), "acme/widget", digest)
 
 			switch {
 			case tc.found && (err != nil || len(got) != 1):
@@ -582,16 +587,16 @@ func TestBundlesReadsEveryPage(t *testing.T) {
 		if r.URL.Query().Get("after") == "" {
 			w.Header().Set("Link", "<"+base+"/repositories/9/attestations/sha256:"+digest+
 				`?per_page=100&after=cursor>; rel="next"`)
-			w.Write([]byte(provenancePage)) //nolint:errcheck,gosec // test server write
+			w.Write([]byte(provenancePage)) //nolint:errcheck // test server write
 
 			return
 		}
 
-		w.Write([]byte(`{"attestations": [{"bundle": {"kind": "verdict"}}]}`)) //nolint:errcheck,gosec // test server write
+		w.Write([]byte(`{"attestations": [{"bundle": {"kind": "verdict"}}]}`)) //nolint:errcheck // test server write
 	})
 	base = c.Base
 
-	got, err := c.Bundles("acme/widget", digest)
+	got, err := c.Bundles(t.Context(), "acme/widget", digest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -619,7 +624,7 @@ func TestBundlesNeverReturnsAPartialStore(t *testing.T) {
 	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("after") == "" {
 			w.Header().Set("Link", "<"+base+"/repositories/9/attestations?after=cursor>; rel=\"next\"")
-			w.Write([]byte(provenancePage)) //nolint:errcheck,gosec // test server write
+			w.Write([]byte(provenancePage)) //nolint:errcheck // test server write
 
 			return
 		}
@@ -629,7 +634,7 @@ func TestBundlesNeverReturnsAPartialStore(t *testing.T) {
 	base = c.Base
 	c.Attempts = 2
 
-	got, err := c.Bundles("acme/widget", digest)
+	got, err := c.Bundles(t.Context(), "acme/widget", digest)
 	if err == nil || !strings.Contains(err.Error(), "after 2 attempt(s)") || !strings.Contains(err.Error(), "HTTP 500") {
 		t.Fatalf("Bundles = %v, want the failed page through the ladder", err)
 	}
@@ -638,3 +643,6 @@ func TestBundlesNeverReturnsAPartialStore(t *testing.T) {
 		t.Errorf("a failed read returned %d bundle(s)", len(got))
 	}
 }
+
+// noWait is a retry clock that takes no wall time.
+func noWait(context.Context, time.Duration) error { return nil }

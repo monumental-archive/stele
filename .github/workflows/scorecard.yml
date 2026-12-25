@@ -9,7 +9,10 @@
 #
 # Scorecard's restrictions bind the job that runs its action. The second
 # job, `report` (#1887), is outside them: it holds no signing grant, and
-# pins the canon action alone, never a reusable workflow.
+# pins two canon actions, `canon` and `standing-issue`, on one released
+# SHA, never a reusable workflow (lint:template-pins). It holds pins and
+# no command line, so Renovate moving the pins is all a canon change
+# needs of this copy (#2224).
 #
 # The publish job may hold `id-token: write` under the org's narrowed rule:
 # it is a standalone scheduled workflow that runs no caller-supplied code —
@@ -37,7 +40,6 @@ jobs:
   analyze:
     name: Scorecard analysis
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
     permissions:
       contents: read
       security-events: write # upload the SARIF to code scanning
@@ -49,21 +51,23 @@ jobs:
           persist-credentials: false
 
       - name: Run analysis
-        uses: ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e # v2.5.0
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
         with:
           results_file: results.sarif
           results_format: sarif
           publish_results: true
 
       - name: Upload to code scanning
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: results.sarif
 
-  # Every scheduled workflow ends here (#1887): while a run on the
-  # default branch has a red job, one issue titled "<workflow> is red"
-  # and labelled red-check holds each red job and its log tail; the next
-  # green run closes it. mise/standing_issue.py has the outcomes. Only
+  # Every scheduled workflow ends here (#1887), with one issue per red
+  # job (#1966): for each red job of a run on the default branch, one
+  # issue titled "red: <job> (<workflow>)" and labelled red-check holds
+  # its findings and each red leg's log tail; the next run that finds
+  # the job green closes it, and a run that went wrong closes nothing
+  # it did not judge. belt/standing_issue.py has the outcomes. Only
   # `needs:` names the jobs above, so it grows with them.
   report:
     name: Report red jobs
@@ -71,11 +75,11 @@ jobs:
       - analyze
     if: ${{ always() }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
     permissions:
       contents: read # the checkout
-      issues: write # the workflow's one red-check issue
+      issues: write # each red job's red-check issue
       actions: read # the run's job list and each red job's log
+      checks: read # a cancelled leg's annotations
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,23 +88,18 @@ jobs:
 
       # The belt's Python as ORG_PYTHON and the canon tree at
       # .org-canon (#1543). Pinned, not `$/`: in a copied stub `$/` is
-      # this repository. The one canon pin this file may carry, moved
-      # with every other stub pin (lint:template-pins).
+      # this repository. One of the two canon pins this file may carry,
+      # both on one SHA, moved with every other stub pin
+      # (lint:template-pins).
       - name: Resolve the canon tree and the belt's Python
-        uses: monumental-archive/.github/.github/actions/canon@7a91684d858593dad450fc8494207718943de2a6 # v1.75.0
+        uses: monumental-archive/.github/.github/actions/canon@c0c211ed7e272d1a9cdc394bef717cc22e15f112 # v5.0.0
 
-      # A cancelled run changes nothing: the job still runs (always()),
-      # this step does not.
+      # `!cancelled()` stops this step when the cancel lands while it
+      # runs. A run cancelled earlier is read by belt/standing_issue.py:
+      # a leg that ran out of time is red, and one a person stopped is
+      # said in its job's open issue (#3167). The canon action writes
+      # the issues (#2224), pinned at the SHA of the canon pin above.
       - name: Keep the red-check issue
         if: ${{ !cancelled() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          WORKFLOW: ${{ github.workflow }}
-          RUN_ID: ${{ github.run_id }}
-          REF: ${{ github.ref }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          "${ORG_PYTHON}" .org-canon/mise/standing_issue.py --workflow "${WORKFLOW}" \
-            --run-id "${RUN_ID}" --ref "${REF}" \
-            --default-branch "${DEFAULT_BRANCH}"
+        uses: monumental-archive/.github/.github/actions/standing-issue@c0c211ed7e272d1a9cdc394bef717cc22e15f112 # v5.0.0
 ...

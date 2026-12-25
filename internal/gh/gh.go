@@ -30,6 +30,8 @@
 package gh
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -38,6 +40,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
@@ -83,16 +86,13 @@ func Retryable(err error) bool {
 // rate limit with, and the fragment its documentation_url ends in.
 var secondaryLimitRE = regexp.MustCompile(`(?i)secondary[ -]rate[ -]limit`)
 
-// maxNamedWait bounds the wait one header may impose. A ladder is
+// maxNamedWaitSeconds bounds the wait one header may impose. A ladder is
 // bounded so a walk against a broken host still ends, and a host that
 // could name any wait it liked could hand back that bound — past this
 // point a Retry-After has stopped being a wait and become a hang. The
 // forge's documented secondary-limit wait is a minute; twice that is
 // honoured in full.
-const (
-	maxNamedWaitSeconds = 120
-	maxNamedWait        = maxNamedWaitSeconds * time.Second
-)
+const maxNamedWaitSeconds = 120
 
 // Throttled reports whether one forge response is the host throttling
 // THIS CALLER rather than refusing THIS SUBJECT, and the evidence that
@@ -139,6 +139,7 @@ func Throttled(status int, header http.Header, body []byte) (Throttle, bool) {
 	// print a refusal with its second cause missing.
 	var markers []string
 
+	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if strings.TrimSpace(header.Get("Retry-After")) != "" {
 		markers = append(markers, MarkerRetryAfter)
 	}
@@ -153,6 +154,7 @@ func Throttled(status int, header http.Header, body []byte) (Throttle, bool) {
 		markers = append(markers, MarkerSecondaryBody)
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= a length is never below zero
 	if len(markers) == 0 {
 		return Throttle{}, false
 	}
@@ -258,6 +260,7 @@ func ThrottleEvidence(header http.Header, markers ...string) Throttle {
 // line it is printed on or pose as a neighbouring field.
 func (t Throttle) String() string {
 	markers := absent
+	//mutants:equivalent conditional_binary 5 > != a length is never below zero
 	if len(t.Markers) > 0 {
 		markers = strings.Join(t.Markers, ", ")
 	}
@@ -266,6 +269,7 @@ func (t Throttle) String() string {
 	// The reset is epoch seconds; the same instant in UTC is what a
 	// person reading a log compares against the run's timestamps.
 	if secs, err := strconv.ParseInt(t.Reset, 10, 64); err == nil {
+		//mutants:equivalent boundary_value 35 0 1 the printed form holds no nanoseconds
 		reset += " (" + time.Unix(secs, 0).UTC().Format(time.RFC3339) + ")"
 	}
 
@@ -276,6 +280,7 @@ func (t Throttle) String() string {
 
 // quoted prints one header value: absent by name, otherwise quoted.
 func quoted(v string) string {
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if v == "" {
 		return absent
 	}
@@ -303,18 +308,14 @@ func RetryAfter(header http.Header) time.Duration {
 // and lending it the host's authority.
 func namedWait(raw string) time.Duration {
 	secs, err := strconv.Atoi(raw)
-	if err != nil || secs <= 0 {
+	if err != nil {
 		return 0
 	}
 
 	// Clamped in seconds, before the multiply: a wait long enough to
 	// overflow the duration would come back NEGATIVE and turn the
 	// ladder's pause into no pause at all.
-	if secs > maxNamedWaitSeconds {
-		return maxNamedWait
-	}
-
-	return time.Duration(secs) * time.Second
+	return time.Duration(min(max(secs, 0), maxNamedWaitSeconds)) * time.Second
 }
 
 // waitError is a refusal carrying the wait the host named. The wait
@@ -337,6 +338,7 @@ type waitError struct {
 }
 
 func (t *waitError) Error() string {
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if t.evidence == "" {
 		return t.what + ": " + t.kind.Error()
 	}
@@ -402,19 +404,19 @@ const (
 // to catch.
 type Forge interface {
 	// ReleaseTags lists the non-draft release tags of one repository.
-	ReleaseTags(owner, repo string) ([]string, error)
+	ReleaseTags(ctx context.Context, owner, repo string) ([]string, error)
 	// ReleaseAssets lists the asset names of one release.
-	ReleaseAssets(owner, repo, tag string) ([]string, error)
+	ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]string, error)
 	// Asset downloads one release asset's bytes.
-	Asset(owner, repo, tag, name string) ([]byte, error)
+	Asset(ctx context.Context, owner, repo, tag, name string) ([]byte, error)
 	// ReleaseDate reports when one release was published — the moment
 	// its dependencies were taken, which is what an ingestion interval
 	// is measured against.
-	ReleaseDate(owner, repo, tag string) (time.Time, error)
+	ReleaseDate(ctx context.Context, owner, repo, tag string) (time.Time, error)
 	// FileAt reads a repository file at a ref; ok=false means the file
 	// (or the ref) does not exist there — absence is an answer, not an
 	// error.
-	FileAt(owner, repo, path, ref string) (content []byte, ok bool, err error)
+	FileAt(ctx context.Context, owner, repo, path, ref string) (content []byte, ok bool, err error)
 	// Attestations returns the raw attestation bundles stored for one
 	// digest — the audit posture: an empty store is an ANSWER (this
 	// walk judges history, not a just-published artifact), so no
@@ -430,24 +432,24 @@ type Forge interface {
 	// anchors the owner and the source ref (stele#402). The owner may be
 	// an organisation or a user; an account of any other kind keeps no
 	// store, and is refused by name.
-	Attestations(owner, repo, sha256Hex string) ([]jsonx.Raw, error)
+	Attestations(ctx context.Context, owner, repo, sha256Hex string) ([]jsonx.Raw, error)
 	// PackageVersionDigest returns the container digest carrying the
 	// given tag for one org package, or "" when the package has no
 	// such version — a rolling tag that points at nothing is an
 	// answer, not an error.
-	PackageVersionDigest(org, pkg, tag string) (string, error)
+	PackageVersionDigest(ctx context.Context, org, pkg, tag string) (string, error)
 	// Workflows returns every workflow file at the repository's default
 	// branch, each with the name its repository knows it by. The names
 	// travel with the bytes because a repository's workflows are a flat
 	// namespace keyed by file name, which is how one workflow's call on
 	// another is spelled — and a finding that cannot name the file it
 	// is about is a finding nobody can act on.
-	Workflows(owner, repo string) ([]workflow.File, error)
+	Workflows(ctx context.Context, owner, repo string) ([]workflow.File, error)
 	// FailedRuns reports the names of the workflow runs on one branch
 	// (a tag name, for release runs) that concluded in failure. Names,
 	// not a count: whether a failure is the PUBLISHING one decides
 	// whether a release is burned, and a count cannot answer that.
-	FailedRuns(owner, repo, branch string) ([]string, error)
+	FailedRuns(ctx context.Context, owner, repo, branch string) ([]string, error)
 }
 
 // Repo is one repository as the forge reports it: its name and the
@@ -473,7 +475,7 @@ type Repo struct {
 // that asserts its way to this method is refused by name.
 type RepoLister interface {
 	// ListRepos lists an organisation's repositories, verdict-free.
-	ListRepos(org string) ([]Repo, error)
+	ListRepos(ctx context.Context, org string) ([]Repo, error)
 }
 
 // ghJSON is the REST accept type the JSON reads ask for.
@@ -496,12 +498,17 @@ type Client struct {
 	Download string
 	Token    string
 	HTTP     *http.Client
-	// Sleep is the retry clock; nil means time.Sleep.
-	Sleep func(time.Duration)
+	// Sleep is the retry clock; nil means the package's Sleep.
+	Sleep func(context.Context, time.Duration) error
 	// Attempts bounds the transient-failure ladder; zero means the
 	// default. A caller with a ladder of its own (ghstore's propagation
 	// wait) sets 1, so the two never multiply into one long silence.
 	Attempts int
+
+	// files is every file read at a full commit id (stele#609). It
+	// lives here, below every reader, so none can ask the forge for
+	// what another already has.
+	files fileMemory
 }
 
 // New builds a live client against the public GitHub API.
@@ -544,8 +551,8 @@ type repoEntry struct {
 }
 
 // ListRepos implements RepoLister.
-func (c *Client) ListRepos(org string) ([]Repo, error) {
-	pages, err := c.paged("/orgs/" + url.PathEscape(org) + "/repos")
+func (c *Client) ListRepos(ctx context.Context, org string) ([]Repo, error) {
+	pages, err := c.paged(ctx, "/orgs/"+url.PathEscape(org)+"/repos")
 	if err != nil {
 		return nil, err
 	}
@@ -567,15 +574,15 @@ func (c *Client) ListRepos(org string) ([]Repo, error) {
 }
 
 type releaseEntry struct {
-	ID          int64  `json:"id"`
-	TagName     string `json:"tag_name"` //nolint:tagliatelle // the forge's own field name
-	Name        string `json:"name"`
-	HTMLURL     string `json:"html_url"` //nolint:tagliatelle // the forge's own field name
-	Draft       bool   `json:"draft"`
-	PublishedAt string `json:"published_at"` //nolint:tagliatelle // the forge's own field name
+	ID          int64      `json:"id"`
+	TagName     string     `json:"tag_name"`
+	Name        string     `json:"name"`
+	HTMLURL     string     `json:"html_url"`
+	Draft       bool       `json:"draft"`
+	PublishedAt *time.Time `json:"published_at"`
 	Assets      []struct {
 		Name string `json:"name"`
-		URL  string `json:"browser_download_url"` //nolint:tagliatelle // the forge's own field name
+		URL  string `json:"browser_download_url"`
 	} `json:"assets"`
 }
 
@@ -597,8 +604,8 @@ type ReleaseAsset struct {
 }
 
 // ReleaseTags implements Forge.
-func (c *Client) ReleaseTags(owner, repo string) ([]string, error) {
-	rels, err := c.releases(owner, repo)
+func (c *Client) ReleaseTags(ctx context.Context, owner, repo string) ([]string, error) {
+	rels, err := c.releases(ctx, owner, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -619,8 +626,8 @@ func (c *Client) ReleaseTags(owner, repo string) ([]string, error) {
 // is exactly what an imported repository's history is full of, and
 // the caller deciding what a previous release is needs to tell that
 // apart from a forge it could not read.
-func (c *Client) ReleaseByTag(owner, repo, tag string) (*Release, bool, error) {
-	rel, ok, err := c.releaseAt(owner, repo, tag)
+func (c *Client) ReleaseByTag(ctx context.Context, owner, repo, tag string) (*Release, bool, error) {
+	rel, ok, err := c.releaseAt(ctx, owner, repo, tag)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -638,8 +645,8 @@ func (c *Client) ReleaseByTag(owner, repo, tag string) (*Release, bool, error) {
 }
 
 // ReleaseDate implements Forge.
-func (c *Client) ReleaseDate(owner, repo, tag string) (time.Time, error) {
-	rel, ok, err := c.releaseAt(owner, repo, tag)
+func (c *Client) ReleaseDate(ctx context.Context, owner, repo, tag string) (time.Time, error) {
+	rel, ok, err := c.releaseAt(ctx, owner, repo, tag)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -648,21 +655,16 @@ func (c *Client) ReleaseDate(owner, repo, tag string) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("gh: release %s/%s@%s: not found", owner, repo, tag)
 	}
 
-	if rel.PublishedAt == "" {
+	if rel.PublishedAt == nil {
 		return time.Time{}, fmt.Errorf("gh: release %s/%s@%s carries no publication date", owner, repo, tag)
 	}
 
-	when, err := time.Parse(time.RFC3339, rel.PublishedAt)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("gh: release %s/%s@%s: %w", owner, repo, tag, err)
-	}
-
-	return when, nil
+	return *rel.PublishedAt, nil
 }
 
 // ReleaseAssets implements Forge.
-func (c *Client) ReleaseAssets(owner, repo, tag string) ([]string, error) {
-	rel, ok, err := c.releaseAt(owner, repo, tag)
+func (c *Client) ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]string, error) {
+	rel, ok, err := c.releaseAt(ctx, owner, repo, tag)
 	if err != nil {
 		return nil, err
 	}
@@ -682,15 +684,18 @@ func (c *Client) ReleaseAssets(owner, repo, tag string) ([]string, error) {
 // Asset implements Forge, downloading through the public release URL
 // — the address a stranger pulls — under the same transient ladder as
 // the API reads.
-func (c *Client) Asset(owner, repo, tag, name string) ([]byte, error) {
+func (c *Client) Asset(ctx context.Context, owner, repo, tag, name string) ([]byte, error) {
 	var lastErr error
 
 	for attempt := 1; attempt <= transientAttempts; attempt++ {
+		//mutants:equivalent conditional_binary 6 > != the first attempt is number one
 		if attempt > 1 {
-			c.sleep(RetryWait(lastErr, time.Duration(attempt-1)*transientBackoff))
+			if err := c.sleep(ctx, RetryWait(lastErr, time.Duration(attempt-1)*transientBackoff)); err != nil {
+				return nil, fmt.Errorf("gh: asset %s@%s/%s: %w", repo, tag, name, err)
+			}
 		}
 
-		body, err := c.asset(owner, repo, tag, name)
+		body, err := c.asset(ctx, owner, repo, tag, name)
 		if !Retryable(err) {
 			return body, err
 		}
@@ -701,36 +706,71 @@ func (c *Client) Asset(owner, repo, tag, name string) ([]byte, error) {
 	return nil, fmt.Errorf("gh: asset %s@%s/%s: after %d attempts: %w", repo, tag, name, transientAttempts, lastErr)
 }
 
-type contentsResponse struct {
-	Content  string `json:"content"`
-	Encoding string `json:"encoding"`
+// commitIDRE is a full git commit id, in either of git's object
+// formats.
+var commitIDRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// IsCommitID reports whether a ref is a full commit id: the one ref
+// that names the same tree for ever. A tag or a branch can move, and an
+// abbreviated id can come to name a second commit.
+func IsCommitID(ref string) bool { return commitIDRE.MatchString(ref) }
+
+// fileMemory remembers the first answer to each question of a file at a
+// commit: its bytes, its absence or the refusal. The zero value is
+// ready to use, and readers on several goroutines share one request.
+type fileMemory struct {
+	mu    sync.Mutex
+	reads map[fileQuestion]func() fileAnswer
 }
 
-// FileAt implements Forge.
+type fileQuestion struct {
+	owner, repo, path, commit string
+}
+
+type fileAnswer struct {
+	content []byte
+	found   bool
+	err     error
+}
+
+// ask gives the remembered answer, reading it on first asking. The lock
+// is not held over the read, so one slow file holds up no other.
+func (m *fileMemory) ask(q fileQuestion, read func() fileAnswer) fileAnswer {
+	m.mu.Lock()
+
+	if m.reads == nil {
+		m.reads = map[fileQuestion]func() fileAnswer{}
+	}
+
+	once, asked := m.reads[q]
+	if !asked {
+		once = sync.OnceValue(read)
+		m.reads[q] = once
+	}
+
+	m.mu.Unlock()
+
+	return once()
+}
+
+// FileAt implements Forge. A file at a full commit id cannot change, so
+// it is asked of the forge once in the client's life, and each caller
+// is given its own copy of the bytes. A file at any other ref is read
+// every time.
 //
-//nolint:gocritic // unnamedResult: the Forge interface documents the results
-func (c *Client) FileAt(owner, repo, path, ref string) ([]byte, bool, error) {
-	body, _, found, err := c.get(
-		"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/contents/"+path+"?ref="+url.QueryEscape(ref),
-		"application/vnd.github.raw+json",
-	)
-	if err != nil || !found {
-		return nil, false, err
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (c *Client) FileAt(ctx context.Context, owner, repo, path, ref string) ([]byte, bool, error) {
+	if !IsCommitID(ref) {
+		return c.readFile(ctx, owner, repo, path, ref)
 	}
 
-	// With the raw accept type the body IS the file; the JSON envelope
-	// arrives only when a proxy strips the accept header — detect the
-	// envelope by decoding, fall back to raw bytes.
-	if env, derr := jsonx.DecodeForeign[contentsResponse](body); derr == nil && env.Encoding == "base64" {
-		decoded, berr := decodeBase64Lenient(env.Content)
-		if berr != nil {
-			return nil, false, fmt.Errorf("gh: contents of %s/%s:%s: %w", owner, repo, path, berr)
-		}
+	a := c.files.ask(fileQuestion{owner: owner, repo: repo, path: path, commit: ref}, func() fileAnswer {
+		content, found, err := c.readFile(ctx, owner, repo, path, ref)
 
-		return decoded, true, nil
-	}
+		return fileAnswer{content: content, found: found, err: err}
+	})
 
-	return body, true, nil
+	return bytes.Clone(a.content), a.found, a.err
 }
 
 type attestationsResponse struct {
@@ -750,16 +790,17 @@ type Attestation struct {
 // Attestations implements Forge. The repository's store and the
 // owner's are one walk past the path: the same envelope, read the same
 // way, page by page.
-func (c *Client) Attestations(owner, repo, sha256Hex string) ([]jsonx.Raw, error) {
+func (c *Client) Attestations(ctx context.Context, owner, repo, sha256Hex string) ([]jsonx.Raw, error) {
 	store := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if repo == "" {
 		var err error
-		if store, err = c.ownerStore(owner); err != nil {
+		if store, err = c.ownerStore(ctx, owner); err != nil {
 			return nil, err
 		}
 	}
 
-	listed, found, err := c.AttestationPages(store + "/attestations/sha256:" + sha256Hex)
+	listed, found, err := c.AttestationPages(ctx, store+"/attestations/sha256:"+sha256Hex)
 	if err != nil {
 		return nil, err
 	}
@@ -779,7 +820,7 @@ func (c *Client) Attestations(owner, repo, sha256Hex string) ([]jsonx.Raw, error
 // dependencyGraphResponse is the forge's SBOM export envelope: the
 // SPDX document rides under one key.
 type dependencyGraphResponse struct {
-	SBOM jsonx.Raw `json:"sbom"`
+	SBOM *jsonx.Raw `json:"sbom"`
 }
 
 // DependencyGraphSBOM reads the forge's own dependency-graph export of
@@ -788,10 +829,10 @@ type dependencyGraphResponse struct {
 // of what it depends on. An absent graph is refused rather than read
 // as an empty inventory, because an inventory of nothing gates on
 // nothing.
-func (c *Client) DependencyGraphSBOM(owner, repo string) ([]byte, error) {
-	body, _, found, err := c.get(
-		"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/dependency-graph/sbom",
-		"application/vnd.github+json",
+func (c *Client) DependencyGraphSBOM(ctx context.Context, owner, repo string) ([]byte, error) {
+	answer, found, err := c.get(
+		ctx, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/dependency-graph/sbom",
+		ghJSON,
 	)
 	if err != nil {
 		return nil, err
@@ -801,16 +842,16 @@ func (c *Client) DependencyGraphSBOM(owner, repo string) ([]byte, error) {
 		return nil, fmt.Errorf("gh: %s/%s has no dependency graph to export", owner, repo)
 	}
 
-	decoded, err := jsonx.DecodeForeign[dependencyGraphResponse](body)
+	decoded, err := jsonx.DecodeForeign[dependencyGraphResponse](answer.body)
 	if err != nil {
 		return nil, fmt.Errorf("gh: dependency graph of %s/%s: %w", owner, repo, err)
 	}
 
-	if len(decoded.SBOM) == 0 || string(decoded.SBOM) == "null" {
+	if decoded.SBOM == nil {
 		return nil, fmt.Errorf("gh: dependency graph of %s/%s carries no sbom", owner, repo)
 	}
 
-	return decoded.SBOM, nil
+	return *decoded.SBOM, nil
 }
 
 // AttestationPages reads EVERY page of an attestation listing at path
@@ -829,14 +870,14 @@ func (c *Client) DependencyGraphSBOM(owner, repo string) ([]byte, error) {
 // holds nothing for the subject, which is an answer. Any failure after
 // a page has been read fails the whole read: a partial store is never
 // returned as the store.
-func (c *Client) AttestationPages(path string) ([]Attestation, bool, error) {
+func (c *Client) AttestationPages(ctx context.Context, path string) ([]Attestation, bool, error) {
 	if strings.Contains(path, "?") {
 		return nil, false, fmt.Errorf("gh: %s: the path carries its own query; the walk owns the query string", path)
 	}
 
 	var out []Attestation
 
-	found, err := c.walk(path, path+"?per_page=100", func(page int, target string, body []byte) error {
+	found, err := c.walk(ctx, path, path+"?per_page=100", func(page int, target string, body []byte) error {
 		decoded, derr := jsonx.DecodeForeign[attestationsResponse](body)
 		if derr != nil {
 			return fmt.Errorf("gh: %s: page %d: %w", path, page, derr)
@@ -865,8 +906,8 @@ type packageVersion struct {
 }
 
 // PackageVersionDigest implements Forge.
-func (c *Client) PackageVersionDigest(org, pkg, tag string) (string, error) {
-	pages, err := c.paged("/orgs/" + url.PathEscape(org) + "/packages/container/" + url.PathEscape(pkg) + "/versions")
+func (c *Client) PackageVersionDigest(ctx context.Context, org, pkg, tag string) (string, error) {
+	pages, err := c.paged(ctx, "/orgs/"+url.PathEscape(org)+"/packages/container/"+url.PathEscape(pkg)+"/versions")
 	if err != nil {
 		return "", err
 	}
@@ -905,16 +946,16 @@ type dirEntry struct {
 const WorkflowDir = ".github/workflows"
 
 // Workflows implements Forge.
-func (c *Client) Workflows(owner, repo string) ([]workflow.File, error) {
-	body, _, ok, err := c.get(
-		"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/contents/"+WorkflowDir,
-		"application/vnd.github+json",
+func (c *Client) Workflows(ctx context.Context, owner, repo string) ([]workflow.File, error) {
+	answer, ok, err := c.get(
+		ctx, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/contents/"+WorkflowDir,
+		ghJSON,
 	)
 	if err != nil || !ok {
 		return nil, err
 	}
 
-	entries, err := jsonx.DecodeForeign[[]dirEntry](body)
+	entries, err := jsonx.DecodeForeign[[]dirEntry](answer.body)
 	if err != nil {
 		return nil, fmt.Errorf("gh: workflows of %s/%s: %w", owner, repo, err)
 	}
@@ -926,7 +967,7 @@ func (c *Client) Workflows(owner, repo string) ([]workflow.File, error) {
 			continue
 		}
 
-		content, found, ferr := c.FileAt(owner, repo, WorkflowDir+"/"+e.Name, "HEAD")
+		content, found, ferr := c.FileAt(ctx, owner, repo, WorkflowDir+"/"+e.Name, "HEAD")
 		if ferr != nil {
 			return nil, ferr
 		}
@@ -947,11 +988,11 @@ type runsResponse struct {
 }
 
 // FailedRuns implements Forge.
-func (c *Client) FailedRuns(owner, repo, branch string) ([]string, error) {
-	body, _, ok, err := c.get(
-		"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/actions/runs?branch="+url.QueryEscape(branch)+
+func (c *Client) FailedRuns(ctx context.Context, owner, repo, branch string) ([]string, error) {
+	answer, ok, err := c.get(
+		ctx, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/actions/runs?branch="+url.QueryEscape(branch)+
 			"&per_page=100",
-		"application/vnd.github+json",
+		ghJSON,
 	)
 	if err != nil {
 		return nil, err
@@ -961,7 +1002,7 @@ func (c *Client) FailedRuns(owner, repo, branch string) ([]string, error) {
 		return nil, nil
 	}
 
-	decoded, err := jsonx.DecodeForeign[runsResponse](body)
+	decoded, err := jsonx.DecodeForeign[runsResponse](answer.body)
 	if err != nil {
 		return nil, fmt.Errorf("gh: runs of %s/%s@%s: %w", owner, repo, branch, err)
 	}
@@ -996,16 +1037,16 @@ type commitResponse struct {
 // it names now. ok=false means the forge knows no such ref there: an
 // answer, kept apart from a read that failed.
 //
-//nolint:gocritic // unnamedResult: the commit, whether the ref exists, the error
-func (c *Client) CommitSHA(owner, repo, ref string) (string, bool, error) {
-	body, _, found, err := c.get(
-		"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/commits/"+url.PathEscape(ref), ghJSON,
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (c *Client) CommitSHA(ctx context.Context, owner, repo, ref string) (string, bool, error) {
+	answer, found, err := c.get(
+		ctx, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/commits/"+url.PathEscape(ref), ghJSON,
 	)
 	if err != nil || !found {
 		return "", false, err
 	}
 
-	commit, err := jsonx.DecodeForeign[commitResponse](body)
+	commit, err := jsonx.DecodeForeign[commitResponse](answer.body)
 	if err != nil {
 		return "", false, fmt.Errorf("gh: commit %s/%s@%s: %w", owner, repo, ref, err)
 	}
@@ -1035,6 +1076,38 @@ func (c *Client) RawURL(owner, repo, rev, path string) string {
 		url.PathEscape(rev), escapePath(path))
 }
 
+type contentsResponse struct {
+	Content  string `json:"content"`
+	Encoding string `json:"encoding"`
+}
+
+// readFile asks the forge for a file at a ref.
+//
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (c *Client) readFile(ctx context.Context, owner, repo, path, ref string) ([]byte, bool, error) {
+	answer, found, err := c.get(
+		ctx, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/contents/"+path+"?ref="+url.QueryEscape(ref),
+		"application/vnd.github.raw+json",
+	)
+	if err != nil || !found {
+		return nil, false, err
+	}
+
+	// With the raw accept type the body IS the file; the JSON envelope
+	// arrives only when a proxy strips the accept header — detect the
+	// envelope by decoding, fall back to raw bytes.
+	if env, derr := jsonx.DecodeForeign[contentsResponse](answer.body); derr == nil && env.Encoding == "base64" {
+		decoded, berr := decodeBase64Lenient(env.Content)
+		if berr != nil {
+			return nil, false, fmt.Errorf("gh: contents of %s/%s:%s: %w", owner, repo, path, berr)
+		}
+
+		return decoded, true, nil
+	}
+
+	return answer.body, true, nil
+}
+
 // escapePath escapes a repository-relative path segment by segment.
 func escapePath(path string) string {
 	parts := strings.Split(path, "/")
@@ -1060,8 +1133,8 @@ const (
 // read rather than the overlap relied on. An absent owner, and an
 // account of any other kind, are refused by name: neither has a store
 // to be empty.
-func (c *Client) ownerStore(owner string) (string, error) {
-	body, _, ok, err := c.get("/users/"+url.PathEscape(owner), "application/vnd.github+json")
+func (c *Client) ownerStore(ctx context.Context, owner string) (string, error) {
+	answer, ok, err := c.get(ctx, "/users/"+url.PathEscape(owner), ghJSON)
 	if err != nil {
 		return "", err
 	}
@@ -1072,7 +1145,7 @@ func (c *Client) ownerStore(owner string) (string, error) {
 
 	account, err := jsonx.DecodeForeign[struct {
 		Type *string `json:"type"`
-	}](body)
+	}](answer.body)
 	if err != nil {
 		return "", fmt.Errorf("gh: owner %s: %w", owner, err)
 	}
@@ -1089,15 +1162,15 @@ func (c *Client) ownerStore(owner string) (string, error) {
 	return "", fmt.Errorf("gh: owner %q is a %s account, which keeps no attestation store", owner, *account.Type)
 }
 
-func (c *Client) asset(owner, repo, tag, name string) ([]byte, error) {
+func (c *Client) asset(ctx context.Context, owner, repo, tag, name string) ([]byte, error) {
 	u := c.AssetURL(owner, repo, tag, name)
 
-	//nolint:noctx // the CLI has no cancellation surface; the client carries the timeout
-	req, err := http.NewRequest(http.MethodGet, u, http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("gh: build request: %w", err)
 	}
 
+	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
@@ -1139,6 +1212,15 @@ func (c *Client) asset(owner, repo, tag, name string) ([]byte, error) {
 	return body, nil
 }
 
+// page is one answer of the forge: the body, and the forge's own
+// pagination statement — the URL the response's Link header names as
+// rel="next", or "" when it names none (stele#322). Only walk reads
+// next; every other read is one document.
+type page struct {
+	body []byte
+	next string
+}
+
 // get reads one API path, retrying only what is not an answer.
 // A 5xx or a 429 is the transport or the host failing, never a fact
 // about the subject, so it is retried on a growing backoff; a 404 and
@@ -1159,22 +1241,15 @@ func (c *Client) asset(owner, repo, tag, name string) ([]byte, error) {
 // the unambiguous one would end a walk in eighteen seconds against a
 // host that asked for sixty.
 //
-// Beside the body it returns the forge's own pagination statement: the
-// URL the response's Link header names as rel="next", or "" when it
-// names none (stele#322). Only paged reads it; every other read is one
-// document and ignores it.
-//
-//nolint:gocritic // unnamedResult: body, next, found, error
-func (c *Client) get(path, accept string) ([]byte, string, bool, error) {
-	return c.fetch(c.Base+path, path, accept)
+// found is false when the forge answered 404.
+func (c *Client) get(ctx context.Context, path, accept string) (page, bool, error) {
+	return c.fetch(ctx, c.Base+path, path, accept)
 }
 
 // fetch is get's ladder over a whole URL: what names the read in its
 // refusals. Split from get because a Link header's next URL is used as
 // given, never rebuilt from a path.
-//
-//nolint:gocritic // unnamedResult: body, next, found, error
-func (c *Client) fetch(target, what, accept string) ([]byte, string, bool, error) {
+func (c *Client) fetch(ctx context.Context, target, what, accept string) (page, bool, error) {
 	var lastErr error
 
 	budget := c.Attempts
@@ -1183,91 +1258,100 @@ func (c *Client) fetch(target, what, accept string) ([]byte, string, bool, error
 	}
 
 	for attempt := 1; attempt <= budget; attempt++ {
+		//mutants:equivalent conditional_binary 6 > != the first attempt is number one
 		if attempt > 1 {
-			c.sleep(RetryWait(lastErr, time.Duration(attempt-1)*transientBackoff))
+			if err := c.sleep(ctx, RetryWait(lastErr, time.Duration(attempt-1)*transientBackoff)); err != nil {
+				return page{}, false, fmt.Errorf("gh: %s: %w", what, err)
+			}
 		}
 
-		body, next, ok, err := c.once(target, what, accept)
+		answer, found, err := c.once(ctx, target, what, accept)
 		if !Retryable(err) {
-			return body, next, ok, err
+			return answer, found, err
 		}
 
 		lastErr = err
 	}
 
-	return nil, "", false, fmt.Errorf("gh: %s: after %d attempts: %w", what, budget, lastErr)
+	return page{}, false, fmt.Errorf("gh: %s: after %d attempts: %w", what, budget, lastErr)
 }
 
 // sleep is the injectable clock — retry tests need no wall time.
-func (c *Client) sleep(d time.Duration) {
+func (c *Client) sleep(ctx context.Context, d time.Duration) error {
 	if c.Sleep != nil {
-		c.Sleep(d)
-
-		return
+		return c.Sleep(ctx, d)
 	}
 
-	time.Sleep(d)
+	return Sleep(ctx, d)
 }
 
-// once performs one API read. 404 returns (nil, false, nil); 403/401
-// return ErrForbidden — the two absences the engine must never
+// Sleep waits for d, or until ctx ends, which is its error. Every retry
+// ladder in the module waits through it.
+func Sleep(ctx context.Context, d time.Duration) error {
+	select {
+	case <-time.After(d):
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("interrupted while waiting: %w", context.Cause(ctx))
+	}
+}
+
+// once performs one API read. A 404 is found=false and no error;
+// 403/401 return ErrForbidden — the two absences the engine must never
 // conflate; 5xx and 429 wrap errTransient for the retry above, and the
 // 403 the classifier reads as a throttle wraps ErrThrottled for the
 // same retry. A 429 stays transient and additionally carries the wait
-// it named, which RetryWait hands the ladder. An answer also carries
-// the Link header's next URL, "" when there is none.
-//
-//nolint:gocritic // unnamedResult: body, next, found, error
-func (c *Client) once(target, path, accept string) ([]byte, string, bool, error) {
-	//nolint:noctx // the CLI has no cancellation surface; the client carries the timeout
-	req, err := http.NewRequest(http.MethodGet, target, http.NoBody)
+// it named, which RetryWait hands the ladder.
+func (c *Client) once(ctx context.Context, target, path, accept string) (page, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
 	if err != nil {
-		return nil, "", false, fmt.Errorf("gh: build request: %w", err)
+		return page{}, false, fmt.Errorf("gh: build request: %w", err)
 	}
 
 	req.Header.Set("Accept", accept)
 	req.Header.Set("X-Github-Api-Version", "2022-11-28")
 
+	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, "", false, fmt.Errorf("gh: %s: %w", path, err)
+		return page{}, false, fmt.Errorf("gh: %s: %w", path, err)
 	}
 	defer resp.Body.Close() //nolint:errcheck // a read-only body close has nothing to report
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
-		return nil, "", false, fmt.Errorf("gh: %s: read: %w", path, err)
+		return page{}, false, fmt.Errorf("gh: %s: read: %w", path, err)
 	}
 
 	// Asked before the status vocabulary below, because the throttle is
 	// the one refusal the status cannot name: the classifier owns which
 	// statuses can carry it, so no case here restates that rule.
 	if t, ok := Throttled(resp.StatusCode, resp.Header, body); ok {
-		return nil, "", false, ThrottleRefusal(fmt.Sprintf("gh: %s: HTTP %d", path, resp.StatusCode), &t)
+		return page{}, false, ThrottleRefusal(fmt.Sprintf("gh: %s: HTTP %d", path, resp.StatusCode), &t)
 	}
 
 	switch resp.StatusCode {
 	case http.StatusOK:
-		return body, nextLink(resp.Header), true, nil
+		return page{body: body, next: nextLink(resp.Header)}, true, nil
 	case http.StatusNotFound:
-		return nil, "", false, nil
+		return page{}, false, nil
 	case http.StatusForbidden, http.StatusUnauthorized:
-		return nil, "", false, fmt.Errorf("gh: %s: HTTP %d: %w", path, resp.StatusCode, ErrForbidden)
+		return page{}, false, fmt.Errorf("gh: %s: HTTP %d: %w", path, resp.StatusCode, ErrForbidden)
 	case http.StatusTooManyRequests:
-		return nil, "", false, transientRefusal(
+		return page{}, false, transientRefusal(
 			fmt.Sprintf("gh: %s: HTTP %d", path, resp.StatusCode), RetryAfter(resp.Header),
 		)
 	default:
 		// The status alone: the body is server-controlled prose.
 		if resp.StatusCode >= http.StatusInternalServerError {
-			return nil, "", false, fmt.Errorf("gh: %s: HTTP %d: %w", path, resp.StatusCode, errTransient)
+			return page{}, false, fmt.Errorf("gh: %s: HTTP %d: %w", path, resp.StatusCode, errTransient)
 		}
 
-		return nil, "", false, fmt.Errorf("gh: %s: HTTP %d", path, resp.StatusCode)
+		return page{}, false, fmt.Errorf("gh: %s: HTTP %d", path, resp.StatusCode)
 	}
 }
 
@@ -1305,7 +1389,7 @@ func (c *Client) once(target, path, accept string) ([]byte, string, bool, error)
 // maxPages is the backstop against a forge that links in a circle. A
 // next URL off the API's own origin refuses: the request carries the
 // credential, and a link is not a reason to hand it to another host.
-func (c *Client) paged(path string, filters ...string) ([][]byte, error) {
+func (c *Client) paged(ctx context.Context, path string, filters ...string) ([][]byte, error) {
 	// perPage is the page size asked for on the first request. The
 	// forge carries it into the next links it writes.
 	const perPage = 100
@@ -1316,13 +1400,14 @@ func (c *Client) paged(path string, filters ...string) ([][]byte, error) {
 	}
 
 	query := fmt.Sprintf("%s?per_page=%d", path, perPage)
+	//mutants:equivalent conditional_binary 5 > != a length is never below zero
 	if len(filters) > 0 {
 		query += "&" + strings.Join(filters, "&")
 	}
 
 	var pages [][]byte
 
-	found, err := c.walk(path, query, func(page int, _ string, body []byte) error {
+	found, err := c.walk(ctx, path, query, func(page int, _ string, body []byte) error {
 		// Every paginated endpoint here answers with a JSON array; a body
 		// that is not one is a refusal by name, never a page handed to a
 		// caller that will misread it.
@@ -1358,7 +1443,9 @@ const maxPages = 50
 // found is false only when the first page answers 404. A 404 on any
 // later page is an error: the forge linked to a page it then could not
 // serve, and what was read before it is not the listing.
-func (c *Client) walk(path, query string, take func(page int, target string, body []byte) error) (bool, error) {
+func (c *Client) walk(
+	ctx context.Context, path, query string, take func(page int, target string, body []byte) error,
+) (bool, error) {
 	target, what := c.Base+query, query
 
 	for page := 1; ; page++ {
@@ -1366,12 +1453,13 @@ func (c *Client) walk(path, query string, take func(page int, target string, bod
 			return false, fmt.Errorf("gh: %s: pagination did not converge in %d pages", path, maxPages)
 		}
 
-		body, next, ok, err := c.fetch(target, what, "application/vnd.github+json")
+		answer, found, err := c.fetch(ctx, target, what, ghJSON)
 		if err != nil {
 			return false, err
 		}
 
-		if !ok {
+		if !found {
+			//mutants:equivalent conditional_binary 7 == <= pages are counted from one
 			if page == 1 {
 				return false, nil
 			}
@@ -1380,19 +1468,20 @@ func (c *Client) walk(path, query string, take func(page int, target string, bod
 				" listing is not the listing", path, page, page-1)
 		}
 
-		if err := take(page, target, body); err != nil {
+		if err := take(page, target, answer.body); err != nil {
 			return false, err
 		}
 
-		if next == "" {
+		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
+		if answer.next == "" {
 			return true, nil
 		}
 
-		if !sameOrigin(next, c.Base) {
+		if !sameOrigin(answer.next, c.Base) {
 			return false, fmt.Errorf("gh: %s: page %d links its next page off the API origin %s", path, page, c.Base)
 		}
 
-		target, what = next, next
+		target, what = answer.next, answer.next
 	}
 }
 
@@ -1404,12 +1493,15 @@ var relParam = regexp.MustCompile(`(?i);\s*rel\s*=\s*(?:"([^"]*)"|([^\s;,]+))`)
 
 // nextLink returns the URL a response's Link headers name as
 // rel="next", or "" when none does. A rel may carry several
-// space-separated relation types.
+// space-separated relation types, and an entry's first rel is the only
+// one read (RFC 8288, section 3.3).
 func nextLink(header http.Header) string {
 	for _, value := range header.Values("Link") {
+		//mutants:equivalent boundary_value 65 1 2 any negative count asks for every match
 		for _, entry := range linkEntry.FindAllStringSubmatch(value, -1) {
-			for _, rel := range relParam.FindAllStringSubmatch(entry[2], -1) {
-				for kind := range strings.FieldsSeq(rel[1] + " " + rel[2]) {
+			for _, rel := range relParam.FindAllStringSubmatch(entry[2], 1) {
+				// One of the two spellings matched, and the other is empty.
+				for kind := range strings.FieldsSeq(rel[1] + rel[2]) {
 					if strings.EqualFold(kind, "next") {
 						return entry[1]
 					}
@@ -1445,10 +1537,10 @@ func sameOrigin(link, base string) bool {
 // by-tag read serves published releases only. That is the answer this
 // caller wants — a draft's assets are not fetchable by a stranger, so
 // a caller asking where artifacts live must never be handed one.
-func (c *Client) releaseAt(owner, repo, tag string) (*releaseEntry, bool, error) {
-	body, _, ok, err := c.get(
-		"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/releases/tags/"+url.PathEscape(tag),
-		"application/vnd.github+json",
+func (c *Client) releaseAt(ctx context.Context, owner, repo, tag string) (*releaseEntry, bool, error) {
+	answer, ok, err := c.get(
+		ctx, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/releases/tags/"+url.PathEscape(tag),
+		ghJSON,
 	)
 	if err != nil {
 		return nil, false, err
@@ -1458,7 +1550,7 @@ func (c *Client) releaseAt(owner, repo, tag string) (*releaseEntry, bool, error)
 		return nil, false, nil
 	}
 
-	rel, err := jsonx.DecodeForeign[releaseEntry](body)
+	rel, err := jsonx.DecodeForeign[releaseEntry](answer.body)
 	if err != nil {
 		return nil, false, fmt.Errorf("gh: release %s/%s@%s: %w", owner, repo, tag, err)
 	}
@@ -1466,8 +1558,8 @@ func (c *Client) releaseAt(owner, repo, tag string) (*releaseEntry, bool, error)
 	return rel, true, nil
 }
 
-func (c *Client) releases(owner, repo string) ([]releaseEntry, error) {
-	pages, err := c.paged("/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/releases")
+func (c *Client) releases(ctx context.Context, owner, repo string) ([]releaseEntry, error) {
+	pages, err := c.paged(ctx, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/releases")
 	if err != nil {
 		return nil, err
 	}

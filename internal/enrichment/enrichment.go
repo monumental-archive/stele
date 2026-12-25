@@ -12,7 +12,7 @@
 // platform's envelope: the stock provenance stays unforgeable, and
 // the companion carries the identity of whoever computed it.
 //
-// The predicate TYPE is an org URI and lives in the verify policy;
+// The predicate TYPE is an org URI and lives in the policy;
 // this file carries the SHAPE, so the emitter and the verifier cannot
 // disagree about what one is. Every identified thing here is an
 // in-toto ResourceDescriptor — one vocabulary, so one digest rule
@@ -44,7 +44,7 @@ type Predicate struct {
 
 // Validate refuses a predicate that cannot be judged at all. It is
 // the shape's own rule and knows nothing of any org's expectations —
-// which names are owed is the verify policy's declaration, checked
+// which names are owed is the policy's declaration, checked
 // against a predicate that already passed this.
 func (p *Predicate) Validate() error {
 	if p.ResourceURI == nil || *p.ResourceURI == "" {

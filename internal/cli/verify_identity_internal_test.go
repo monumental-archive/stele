@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,10 +10,12 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/claims"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
 )
 
@@ -31,17 +34,15 @@ const (
 // twoRevGit is emitRev (root) then tipRev, both on the branch.
 type twoRevGit struct{ fakeEmitGit }
 
-func (g *twoRevGit) Tip(string) (string, error) { return tipRev, nil }
-
-func (g *twoRevGit) Parent(rev string) (string, error) {
-	if rev == tipRev {
-		return emitRev, nil
+func (g *twoRevGit) HistoryAt(ctx context.Context, b *policy.ProtectedBranch, ref string) (*chain.History, error) {
+	if ref == emitRev {
+		return g.fakeEmitGit.HistoryAt(ctx, b, ref)
 	}
 
-	return "", nil
+	return chaintest.Line(g.notes, tipRev, emitRev)
 }
 
-func (g *twoRevGit) Parents(rev string) ([]string, error) {
+func (g *twoRevGit) Parents(_ context.Context, rev string) ([]string, error) {
 	if rev == tipRev {
 		return []string{emitRev}, nil
 	}
@@ -56,9 +57,11 @@ type sanBundle struct {
 
 type sanSigner struct{ san string }
 
-func (s sanSigner) Sign([]byte) ([]byte, error) { return jsonx.Marshal(sanBundle{SAN: s.san}) }
+func (s sanSigner) Sign(context.Context, []byte) ([]byte, error) {
+	return jsonx.Marshal(sanBundle{SAN: s.san})
+}
 
-func (sanSigner) Check() error { return nil }
+func (sanSigner) Check(context.Context) error { return nil }
 
 // sanBV verifies exactly the identity a bundle names: the one fact
 // the source-signing rule classifies by.
@@ -116,9 +119,9 @@ func writePolicy(t *testing.T, doc string) string {
 func emitSigned(t *testing.T, g emit.Git, doc, rev, san string, genesis bool) {
 	t.Helper()
 
-	p, err := policy.Load(strings.NewReader(doc))
+	d, err := policyfile.Load([]byte(doc))
 	if err != nil {
-		t.Fatalf("policy.Load = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
 	readAt := "2026-08-15T00:00:00Z"
@@ -131,13 +134,14 @@ func emitSigned(t *testing.T, g emit.Git, doc, rev, san string, genesis bool) {
 		ActorLogin:   "octocat",
 		ActorID:      "583231",
 		MachineryRef: strings.Repeat("b", 40),
-		PolicyURI:    "https://github.com/acme/canon/blob/x/slsa/verify-policy.json",
+		PolicyURI:    "https://github.com/acme/canon/blob/x/slsa/policy.json",
 		Claims:       &claims.Payload{RulesReadAt: &readAt, RulesetsUpdatedAt: &[]int64{1000000}, Controls: &ctl},
 	}
 
 	now := func() time.Time { return time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC) }
 
-	if err := emit.Chain(p, in, g, sanSigner{san: san}, sanBV{}, now, func(string, ...any) {}); err != nil {
+	err = emit.Chain(t.Context(), d.Verify(), in, g, sanSigner{san: san}, sanBV{}, now, func(string, ...any) {})
+	if err != nil {
 		t.Fatalf("emitting %s signed by %s = %v", rev[:7], san, err)
 	}
 }
@@ -146,7 +150,7 @@ func TestVerifyChainReportsTheIdentityChange(t *testing.T) {
 	tests := []struct {
 		name   string
 		genSAN string // the genesis link's signer; the tip is always the shared signer
-		legacy string // the verify policy's legacyIdentity; "" = none declared
+		legacy string // the policy's legacyIdentity; "" = none declared
 		want   string // the identityChangedAt fact; "" = absent
 	}{
 		{name: "the chain changed signer", genSAN: perRepoSAN, legacy: perRepoSAN, want: tipRev},
@@ -155,7 +159,7 @@ func TestVerifyChainReportsTheIdentityChange(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			swap(t, sanBV{}, scriptedStore{})
+			e := scriptedEnv(t, sanBV{}, scriptedStore{})
 
 			g := &twoRevGit{fakeEmitGit{notes: map[string][]byte{}}}
 
@@ -166,13 +170,13 @@ func TestVerifyChainReportsTheIdentityChange(t *testing.T) {
 			moved := identityPolicy(t, sharedSAN, tt.legacy)
 			emitSigned(t, g, moved, tipRev, sharedSAN, false)
 
-			swapHistory(t, g)
+			e.walks(g)
 
 			px := files(t)
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"verify", "chain", "--json",
 				"--policy", writePolicy(t, moved), "--trusted-root", px.root,
 				"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",

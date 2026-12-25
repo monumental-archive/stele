@@ -13,15 +13,17 @@ import (
 func classPolicy(t *testing.T, classes string) (*assert.Policy, error) {
 	t.Helper()
 
-	return assert.LoadPolicy(strings.NewReader(`{
-  "schema": 9,
+	return loadPolicy(`{
+  "schema": 11,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json", "checksums": "SHA256SUMS",
     "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
     "storeVsaFromVersion": "1.0.0",
     "classes": ` + classes + `
   }
-}`))
+}`)
 }
 
 func mustClassPolicy(t *testing.T, classes string) *assert.Policy {
@@ -29,7 +31,7 @@ func mustClassPolicy(t *testing.T, classes string) *assert.Policy {
 
 	p, err := classPolicy(t, classes)
 	if err != nil {
-		t.Fatalf("LoadPolicy = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
 	return p
@@ -325,7 +327,7 @@ func TestExpansionLoadRefusals(t *testing.T) {
 			`{"kind": "after", "class": "t", "output": "k"}, {"kind": "after", "class": "u", "output": "k"}`,
 			"", `.output "k" is already`,
 		},
-		{"a parameter no kind reads", `{"kind": "after", "class": "t", "unless": "x"}`, "", "unknown field"},
+		{"a parameter no kind reads", `{"kind": "after", "class": "t", "unless": "x"}`, "", "unknown object member name"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -333,7 +335,7 @@ func TestExpansionLoadRefusals(t *testing.T) {
 			_, err := classPolicy(t, `{`+base+`, "s": {"bundles": ["s.intoto.jsonl"], "declares": [`+
 				tt.declares+`]}`+tt.extra+`}`)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("LoadPolicy = %v, want it to name %q", err, tt.want)
+				t.Fatalf("Load = %v, want it to name %q", err, tt.want)
 			}
 		})
 	}

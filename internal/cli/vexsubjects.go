@@ -7,6 +7,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,7 +16,6 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/triage"
 	"github.com/monumental-archive/stele/internal/vexjoin"
@@ -27,10 +27,10 @@ const deriveVEXSubjects = "vex-subjects"
 // vexSubjectsArgs is the mode's whole argument surface. The org's
 // conventions — what an inventory asset is called, what pins a
 // release's bytes, which ecosystems are base layers — are read from
-// the assert policy that already declares them, never restated as
+// the policy that already declares them, never restated as
 // flags: a second spelling of an org fact is a second source of it.
 type vexSubjectsArgs struct {
-	policyPath   string
+	policy       policyFlag
 	decisions    pathList
 	org          string
 	repo         string
@@ -52,14 +52,11 @@ func (p *pathList) Set(v string) error {
 }
 
 // parseVEXSubjectsArgs parses and validates the flags.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseVEXSubjectsArgs(args []string, stderr io.Writer) (*vexSubjectsArgs, int) {
+func parseVEXSubjectsArgs(e *env, args []string) (*vexSubjectsArgs, error) {
 	va := &vexSubjectsArgs{}
 
 	flags := flag.NewFlagSet("stele derive vex-subjects", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	flags.StringVar(&va.policyPath, "policy", "", "path to the committed assert policy (required)")
+	va.policy.register(flags, " (required)")
 	flags.Var(&va.decisions, "decision",
 		"path to a *.openvex.json decision whose affected releases are derived; repeatable, at least one — "+
 			"each is planned on its own, and one refused never hides the rest")
@@ -75,104 +72,108 @@ func parseVEXSubjectsArgs(args []string, stderr io.Writer) (*vexSubjectsArgs, in
 		"owner/name whose attestation store holds the signed decisions — the repository the signer "+
 			"persists them in (with --unsigned-only)")
 
-	if err := flags.Parse(args); err != nil {
-		return va, exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return nil, err
 	}
 
-	usageFail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele derive vex-subjects: %s\n", msg); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	if err := va.check(); err != nil {
+		return nil, usageOf(flags.Name(), err)
 	}
 
+	return va, nil
+}
+
+// check refuses a run that does not state its inputs, or states two
+// that contradict each other.
+func (va *vexSubjectsArgs) check() error {
 	switch {
-	case va.policyPath == "":
-		return va, usageFail("--policy is required")
+	case va.policy.path == "":
+		return errors.New("--policy is required")
 	case len(va.decisions) == 0:
-		return va, usageFail("--decision is required")
+		return errors.New("--decision is required")
 	case va.unsignedOnly && !strings.Contains(va.store, "/"):
-		return va, usageFail("--unsigned-only needs --store owner/name: the store it asks is named, never assumed")
+		return errors.New("--unsigned-only needs --store owner/name: the store it asks is named, never assumed")
 	case !va.unsignedOnly && va.store != "":
-		return va, usageFail("--store is read only with --unsigned-only")
+		return errors.New("--store is read only with --unsigned-only")
 	case va.org == "" && va.repo == "":
-		return va, usageFail("--org or --repo is required")
+		return errors.New("--org or --repo is required")
 	case va.org != "" && va.repo != "":
-		return va, usageFail("--org and --repo are exclusive: one population, named once")
+		return errors.New("--org and --repo are exclusive: one population, named once")
 	case va.repo != "" && !strings.Contains(va.repo, "/"):
-		return va, usageFail("--repo must be owner/name")
+		return errors.New("--repo must be owner/name")
 	}
 
 	seen := map[string]bool{}
 	for _, d := range va.decisions {
 		if seen[d] {
-			return va, usageFail("--decision " + d + " is named twice — one decision is planned once")
+			return fmt.Errorf("--decision %s is named twice — one decision is planned once", d)
 		}
 
 		seen[d] = true
 	}
 
-	return va, exitOK
+	return nil
 }
 
-// runVEXSubjectsCmd runs the mode and turns its plan into the exit
-// code: the plan is written whole whatever it holds, and the code says
-// what it found — 4 when any decision went unjudged because the store
-// could not be read, 1 when any decision was refused, 0 otherwise.
-func runVEXSubjectsCmd(va *vexSubjectsArgs, stdout, stderr io.Writer) int {
-	logTo := stdout
-	if va.out == "" {
-		logTo = stderr
-	}
-
-	out := &latch{w: logTo}
-
-	plan, err := runDeriveVEXSubjects(va, stdout, out)
-	if out.err != nil {
-		return exitIO
+// runDeriveVEXSubjects plans every decision, writes the plan whole
+// whatever it holds, and returns what it found: blind when any decision
+// went unjudged because the store could not be read, refused when any
+// decision was refused.
+func runDeriveVEXSubjects(ctx context.Context, e *env, va *vexSubjectsArgs, doc io.Writer, out *latch) error {
+	plan, err := planVEXSubjects(ctx, e, va, out)
+	if errors.Is(err, vexsubjects.ErrStoreUnreadable) {
+		return asBlind(err)
 	}
 
 	if err != nil {
-		if _, werr := fmt.Fprintf(stderr, "%v\n", err); werr != nil {
-			return exitIO
-		}
-
-		if errors.Is(err, vexsubjects.ErrStoreUnreadable) {
-			return exitBlind
-		}
-
-		return exitRefused
+		return err
 	}
 
+	if err := writeJSONDoc(va.out, plan, doc, out); err != nil {
+		return err
+	}
+
+	// The plan names each decision it refused and why, so nothing is
+	// written beside it.
 	switch {
 	case plan.Blind():
-		return exitBlind
+		return asBlind(errReported)
 	case len(plan.Refused) > 0:
-		return exitRefused
-	default:
-		return exitOK
+		return asRefused(errReported)
 	}
+
+	return nil
 }
 
-// runDeriveVEXSubjects plans every decision and writes the plan whole.
-func runDeriveVEXSubjects(va *vexSubjectsArgs, doc io.Writer, out *latch) (*vexsubjects.Plan, error) {
-	pol, err := loadAssertPolicy(va.policyPath)
+// planVEXSubjects plans every decision.
+func planVEXSubjects(ctx context.Context, e *env, va *vexSubjectsArgs, out *latch) (*vexsubjects.Plan, error) {
+	pol, err := va.policy.load()
 	if err != nil {
 		return nil, fmt.Errorf("derive vex-subjects: %w", err)
 	}
 
 	if pol.BlastRadius == nil {
 		return nil, fmt.Errorf("derive vex-subjects: %s declares no blastRadius section — the base-layer"+
-			" classification this join reads has no source", va.policyPath)
+			" classification this join reads has no source", va.policy.path)
 	}
 
-	forge := newForge()
+	ev, err := pol.Assert().EvidenceSection()
+	if err != nil {
+		return nil, fmt.Errorf("derive vex-subjects: %w", err)
+	}
+
+	forge := e.newForge()
 	if va.snapshotDir != "" {
-		forge = gh.Snapshot{Dir: va.snapshotDir}
+		s, serr := openSnapshot(va.snapshotDir)
+		if serr != nil {
+			return nil, fmt.Errorf("derive vex-subjects: %w", serr)
+		}
+		defer closeSession(s, e.stderr)
+
+		forge = s
 	}
 
-	pop, err := resolvePopulation(population.Scope{Org: va.org, Repo: va.repo}, forge, pol.Population)
+	pop, err := resolvePopulation(ctx, population.Scope{Org: va.org, Repo: va.repo}, forge, pol.Population)
 	if err != nil {
 		return nil, fmt.Errorf("derive vex-subjects: %w", err)
 	}
@@ -188,17 +189,17 @@ func runDeriveVEXSubjects(va *vexSubjectsArgs, doc io.Writer, out *latch) (*vexs
 
 	d := &vexsubjects.Deriver{
 		Org:        pop.Owner(),
-		SBOMSuffix: *pol.Evidence.SBOMSuffix,
-		Checksums:  *pol.Evidence.Checksums,
+		SBOMSuffix: *ev.SBOMSuffix,
+		Checksums:  *ev.Checksums,
 		Triage:     &triage.Policy{BaseEcosystems: pol.BlastRadius.OSEcosystems},
 		Forge:      forge,
-		Scanner:    newScanner(),
+		Scanner:    e.newScanner(),
 		Log:        out.logf,
 	}
 
 	pl := &vexsubjects.Planner{
 		Derive: func(decisions *vexjoin.Decisions, origin string) (*vexsubjects.Document, error) {
-			return d.Affected(repos, decisions, origin)
+			return d.Affected(ctx, repos, decisions, origin)
 		},
 		UnsignedOnly: va.unsignedOnly,
 		Log:          out.logf,
@@ -215,42 +216,21 @@ func runDeriveVEXSubjects(va *vexSubjectsArgs, doc io.Writer, out *latch) (*vexs
 		pl.StoreOwner, pl.StoreRepo, _ = strings.Cut(va.store, "/")
 	}
 
-	plan, err := pl.Plan(readDecisionFiles(va.decisions))
+	plan, err := pl.Plan(ctx, readDecisionFiles(va.decisions))
 	if err != nil {
 		return nil, fmt.Errorf("derive vex-subjects: %w", err)
+	}
+
+	// The planner files a read that failed as that decision's refusal,
+	// so an interrupted run's plan is no answer about any of them.
+	if cut := interrupted(ctx); cut != nil {
+		return nil, cut
 	}
 
 	out.logf("derive: vex-subjects: %d decision(s) to sign, %d already held, %d refused",
 		len(plan.Cells), len(plan.Held), len(plan.Refused))
 
-	return plan, writeJSONDoc(va.out, plan, doc, out)
-}
-
-// loadAssertPolicy opens and decodes the committed assert policy.
-//
-// It names NO verb. Three commands load a policy through here, and a
-// helper that stamped its home file's verb on all of them told a
-// `stele level` board consumer that `derive vex-subjects` had failed —
-// a verb they never ran, in a published evidence document (stele#260).
-// The verb belongs to the command that ran, so each caller adds its
-// own at its own call site.
-//
-// What this DOES own is the path, because every caller named the same
-// one: os.Open carries it already, the decoder never sees it, so only
-// the decode leg gains it here.
-func loadAssertPolicy(path string) (*assert.Policy, error) {
-	f, err := os.Open(path) //nolint:gosec // the policy path is operator-supplied by design
-	if err != nil {
-		return nil, err //nolint:wrapcheck // the path is in the message; a prefix would say it twice
-	}
-	defer f.Close() //nolint:errcheck // read-only close
-
-	pol, err := assert.LoadPolicy(f)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-
-	return pol, nil
+	return plan, nil
 }
 
 // readDecisionFiles reads every named decision, in order. A file that
@@ -260,7 +240,11 @@ func readDecisionFiles(paths []string) []vexsubjects.DecisionFile {
 	files := make([]vexsubjects.DecisionFile, 0, len(paths))
 
 	for _, path := range paths {
-		raw, err := os.ReadFile(path) //nolint:gosec // the decision path is operator-supplied by design
+		raw, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
+		if err != nil {
+			err = fmt.Errorf("reading the decision (--decision): %w", err)
+		}
+
 		files = append(files, vexsubjects.DecisionFile{Path: path, Raw: raw, Err: err})
 	}
 

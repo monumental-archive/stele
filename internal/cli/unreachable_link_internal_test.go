@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/gittest"
 )
 
@@ -14,10 +15,10 @@ import (
 // links a commit no branch and no tag reaches — here a branch deleted
 // after its commit was linked — no longer costs the repository its
 // whole tag judgment. The fetch does not hold that commit, so it is an
-// ancestor of no tag target and witnesses nothing: it is skipped as a
-// genesis candidate, counted and named, and the tag is judged by the
-// reachable genesis.
+// ancestor of no tag target and witnesses nothing: it is counted and
+// named, and the tag is judged by the ledger's genesis.
 func TestAssertTagsJudgesPastAnUnreachableLink(t *testing.T) {
+	e := newTestEnv(t)
 	r := gittest.New(t)
 	r.Commit("feat: c1")
 	r.Git("checkout", "-q", "-b", "gone")
@@ -26,15 +27,18 @@ func TestAssertTagsJudgesPastAnUnreachableLink(t *testing.T) {
 	c2 := r.Commit("feat: c2")
 	c3 := r.Commit("feat: c3")
 
-	for _, rev := range []string{c2, c3, unreachable} {
-		r.Note("refs/notes/commits", rev, []byte(linkNoteJSON))
+	founding := chaintest.Link(chaintest.Founding)
+	r.Note("refs/notes/commits", c2, founding)
+
+	for _, rev := range []string{c3, unreachable} {
+		r.Note("refs/notes/commits", rev, chaintest.Link(chaintest.Following(c2, founding)))
 	}
 
 	r.Annotated("v1.0.0", c3, "release-mint[bot]", true)
 	r.Git("branch", "-D", "gone")
 
-	swapGitRemotes(t, map[string]*gittest.Repo{"acme/widget": r})
-	swapTagVerifier(t, scriptedTagVerifier{})
+	e.fetches(t, map[string]*gittest.Repo{"acme/widget": r})
+	e.provesTags(scriptedTagVerifier{})
 
 	policy := tagsPolicy(t)
 	root := filepath.Join(t.TempDir(), "root.json")
@@ -45,7 +49,7 @@ func TestAssertTagsJudgesPastAnUnreachableLink(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"assert", "tags", "--repo", "acme/widget", "--policy", policy, "--trusted-root", root, "--json",
 	}, &stdout, &stderr)
 	if code != exitOK {
@@ -60,7 +64,7 @@ func TestAssertTagsJudgesPastAnUnreachableLink(t *testing.T) {
 
 	for _, want := range []string{
 		"assert: tags: widget: the ledger links " + unreachable +
-			", a commit no branch or tag reaches — it witnesses no tag and is not a genesis candidate",
+			", a commit no branch or tag reaches — it witnesses no tag",
 		"widget: 1 tag(s) listed, 0 excluded before epoch v0.1.0, 1 in population: 1 judged, 0 unjudgeable",
 	} {
 		if !strings.Contains(stderr.String(), want) {

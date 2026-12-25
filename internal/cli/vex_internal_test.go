@@ -10,6 +10,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -27,7 +28,7 @@ type fakeScanner struct {
 	err         error
 }
 
-func (f fakeScanner) Scan(inventory []byte) ([]byte, error) {
+func (f fakeScanner) Scan(_ context.Context, inventory []byte) ([]byte, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -48,13 +49,9 @@ func (f fakeScanner) Scan(inventory []byte) ([]byte, error) {
 	return []byte(`{"results": []}`), nil
 }
 
-func withScanner(t *testing.T, s osv.Scanner) {
-	t.Helper()
-
-	previous := newVEXScanner
-	newVEXScanner = func() osv.Scanner { return s }
-
-	t.Cleanup(func() { newVEXScanner = previous })
+// withScanner scripts the advisory scanner e scans with.
+func withScanner(e *env, s osv.Scanner) {
+	e.newScanner = func() osv.Scanner { return s }
 }
 
 // finding renders a scanner report naming one advisory.
@@ -86,10 +83,10 @@ func vexFixture(t *testing.T, decisions string) string {
 	return dir
 }
 
-// vexPolicy is the assert policy the derivation reads: the base-layer
+// vexPolicy is the policy the derivation reads: the base-layer
 // ecosystems and the author come from blastRadius, the inventory
 // suffix from evidence.
-const vexPolicy = `{"schema": 9,
+const vexPolicy = `{` + minimalMembers + `,
   "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
     "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
     "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}},
@@ -150,8 +147,8 @@ func TestDeriveVEXUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tc.args, &stdout, &stderr); got != exitUsage {
-				t.Errorf("deriveCmd(%v) = %d, want %d", tc.args, got, exitUsage)
+			if got := runDeriveIn(t, newTestEnv(t), tc.args, &stdout, &stderr); got != exitUsage {
+				t.Errorf("derive(%v) = %d, want %d", tc.args, got, exitUsage)
 			}
 		})
 	}
@@ -165,7 +162,8 @@ func TestDeriveVEXIsPerArtifact(t *testing.T) {
 	binary := inventory(t, dir, "binary.spdx.json", labelled("BINARY"))
 	pkgInv := inventory(t, dir, "npm.spdx.json", labelled("NPM"))
 
-	withScanner(t, fakeScanner{byInventory: map[string]string{
+	e := newTestEnv(t)
+	withScanner(e, fakeScanner{byInventory: map[string]string{
 		"BINARY": `{"results": []}`,
 		"NPM":    finding("CVE-1", "left-pad", "1.0.0", "npm"),
 	}})
@@ -173,8 +171,8 @@ func TestDeriveVEXIsPerArtifact(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	args := vexArgsFor(dir, "pkg:github/acme/widget@v1#bin="+binary, "pkg:npm/widget@1.0.0="+pkgInv)
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	out := stdout.String()
@@ -205,22 +203,27 @@ func TestDeriveVEXIsPerArtifact(t *testing.T) {
 	}
 }
 
-// coveredRelease is the fixture the rows below break one fact of: one
+// covered is the fixture the rows below break one fact of: one
 // artifact, one finding, and a recorded decision that covers it — so
 // the derivation reaches the renderer with something to say.
-//
-//nolint:gocritic // unnamedResult: the fixture dir and its one subject spec
-func coveredRelease(t *testing.T) (string, string) {
+type covered struct {
+	e *env
+	// dir is the fixture's directory; subject is its one subject spec.
+	dir, subject string
+}
+
+func coveredRelease(t *testing.T) covered {
 	t.Helper()
 
 	dir := vexFixture(t, decidedLeftPad+"\n")
 	inv := inventory(t, dir, "npm.spdx.json", labelled("NPM"))
 
-	withScanner(t, fakeScanner{byInventory: map[string]string{
+	e := newTestEnv(t)
+	withScanner(e, fakeScanner{byInventory: map[string]string{
 		"NPM": finding("CVE-1", "left-pad", "1.0.0", "npm"),
 	}})
 
-	return dir, "pkg:npm/widget@1.0.0=" + inv
+	return covered{e: e, dir: dir, subject: "pkg:npm/widget@1.0.0=" + inv}
 }
 
 // TestDeriveVEXRefusesAnUnreadableDecisionSet: the decisions are the
@@ -230,17 +233,17 @@ func coveredRelease(t *testing.T) (string, string) {
 // somebody made, and the finding it covered would resurface as
 // untriaged on the next release.
 func TestDeriveVEXRefusesAnUnreadableDecisionSet(t *testing.T) {
-	dir, subject := coveredRelease(t)
+	c := coveredRelease(t)
 
-	broken := filepath.Join(dir, "vex", "broken.openvex.json")
+	broken := filepath.Join(c.dir, "vex", "broken.openvex.json")
 	if err := os.WriteFile(broken, []byte("{not openvex"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(vexArgsFor(dir, subject), &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+	if got := runDeriveIn(t, c.e, vexArgsFor(c.dir, c.subject), &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "reading decisions from") {
@@ -254,9 +257,9 @@ func TestDeriveVEXRefusesAnUnreadableDecisionSet(t *testing.T) {
 // the epoch is one whose date means nothing, and the renderer refuses
 // it rather than publishing a reproducible lie.
 func TestDeriveVEXRefusesTheZeroInstant(t *testing.T) {
-	dir, subject := coveredRelease(t)
+	c := coveredRelease(t)
 
-	args := vexArgsFor(dir, subject)
+	args := vexArgsFor(c.dir, c.subject)
 	for i, a := range args {
 		if a == "2026-08-18T12:00:00Z" {
 			args[i] = "0001-01-01T00:00:00Z"
@@ -265,8 +268,8 @@ func TestDeriveVEXRefusesTheZeroInstant(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+	if got := runDeriveIn(t, c.e, args, &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "release instant is required") {
@@ -279,14 +282,14 @@ func TestDeriveVEXRefusesTheZeroInstant(t *testing.T) {
 // previous release's decisions in place while telling the release its
 // VEX had been refreshed.
 func TestDeriveVEXWriteFailure(t *testing.T) {
-	dir, subject := coveredRelease(t)
+	c := coveredRelease(t)
 
-	args := append(vexArgsFor(dir, subject),
-		"--out", filepath.Join(dir, "absent-dir", "v.openvex.json"))
+	args := append(vexArgsFor(c.dir, c.subject),
+		"--out", filepath.Join(c.dir, "absent-dir", "v.openvex.json"))
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(args, &stdout, &stderr); got == exitOK {
+	if got := runDeriveIn(t, c.e, args, &stdout, &stderr); got == exitOK {
 		t.Fatalf("deriveCmd reported success writing into a directory that is not there (stderr: %s)",
 			stderr.String())
 	}
@@ -298,12 +301,13 @@ func TestDeriveVEXRefusesUndecided(t *testing.T) {
 	dir := vexFixture(t, "")
 	inv := inventory(t, dir, "a.spdx.json", labelled("A"))
 
-	withScanner(t, fakeScanner{byInventory: map[string]string{"A": finding("CVE-9", "x", "1", "npm")}})
+	e := newTestEnv(t)
+	withScanner(e, fakeScanner{byInventory: map[string]string{"A": finding("CVE-9", "x", "1", "npm")}})
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(vexArgsFor(dir, "p="+inv), &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d", got, exitRefused)
+	if got := runDeriveIn(t, e, vexArgsFor(dir, "p="+inv), &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d", got, exitRefused)
 	}
 
 	if !strings.Contains(stderr.String(), "CVE-9:x@1") || !strings.Contains(stderr.String(), "triage before releasing") {
@@ -322,13 +326,14 @@ func TestDeriveVEXReportsTheRebuildCadence(t *testing.T) {
 	dir := vexFixture(t, "")
 	inv := inventory(t, dir, "a.spdx.json", labelled("A"))
 
-	withScanner(t, fakeScanner{byInventory: map[string]string{"A": finding("CVE-9", "libc", "1", "Debian:12")}})
+	e := newTestEnv(t)
+	withScanner(e, fakeScanner{byInventory: map[string]string{"A": finding("CVE-9", "libc", "1", "Debian:12")}})
 
 	var stdout, stderr bytes.Buffer
 
 	args := vexArgsFor(dir, "p="+inv)
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	// Nothing decided, so nothing to render — reported in
@@ -408,7 +413,8 @@ func TestDeriveVEXRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := vexFixture(t, "")
 			inv := inventory(t, dir, "a.spdx.json", labelled("A"))
-			withScanner(t, tt.scanner)
+			e := newTestEnv(t)
+			withScanner(e, tt.scanner)
 
 			subject := tt.subject
 			switch subject {
@@ -431,8 +437,8 @@ func TestDeriveVEXRefusals(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(vexArgsFor(dir, subject), &stdout, &stderr); got != exitRefused {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runDeriveIn(t, e, vexArgsFor(dir, subject), &stdout, &stderr); got != exitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tt.want) {
@@ -448,7 +454,8 @@ func TestDeriveVEXRefusals(t *testing.T) {
 func TestDeriveVEXRefusesABadInstant(t *testing.T) {
 	dir := vexFixture(t, "")
 	inv := inventory(t, dir, "a.spdx.json", labelled("A"))
-	withScanner(t, fakeScanner{})
+	e := newTestEnv(t)
+	withScanner(e, fakeScanner{})
 
 	args := vexArgsFor(dir, "p="+inv)
 	for i, a := range args {
@@ -459,8 +466,8 @@ func TestDeriveVEXRefusesABadInstant(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d", got, exitRefused)
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d", got, exitRefused)
 	}
 
 	if !strings.Contains(stderr.String(), "not RFC 3339") {
@@ -468,7 +475,7 @@ func TestDeriveVEXRefusesABadInstant(t *testing.T) {
 	}
 }
 
-// vexPolicyWith writes an assert policy beside the fixture, replacing
+// vexPolicyWith writes a policy beside the fixture, replacing
 // the blastRadius section.
 func vexPolicyWith(t *testing.T, dir, blastRadius string) string {
 	t.Helper()
@@ -499,7 +506,7 @@ func withPolicy(args []string, path string) []string {
 }
 
 // TestDeriveVEXReadsThePolicy (stele#397): the ecosystems and the
-// author are the assert policy's, and a policy that does not carry
+// author are the policy's, and a policy that does not carry
 // them is refused by name rather than read as an empty answer.
 func TestDeriveVEXReadsThePolicy(t *testing.T) {
 	base := finding("CVE-9", "libc", "1", "Debian:12")
@@ -540,14 +547,16 @@ func TestDeriveVEXReadsThePolicy(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := vexFixture(t, "")
 			inv := inventory(t, dir, "a.spdx.json", labelled("A"))
-			withScanner(t, fakeScanner{byInventory: map[string]string{"A": base}})
+			e := newTestEnv(t)
+			withScanner(e, fakeScanner{byInventory: map[string]string{"A": base}})
 
 			args := withPolicy(vexArgsFor(dir, "p="+inv), vexPolicyWith(t, dir, tt.blastRadius))
 
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(args, &stdout, &stderr); got != tt.code || !strings.Contains(stderr.String(), tt.want) {
-				t.Fatalf("deriveCmd = %d, stderr %q — want %d and %q", got, stderr.String(), tt.code, tt.want)
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != tt.code ||
+				!strings.Contains(stderr.String(), tt.want) {
+				t.Fatalf("derive = %d, stderr %q — want %d and %q", got, stderr.String(), tt.code, tt.want)
 			}
 		})
 	}
@@ -558,15 +567,16 @@ func TestDeriveVEXReadsThePolicy(t *testing.T) {
 func TestDeriveVEXNamesThePolicyAuthor(t *testing.T) {
 	dir := vexFixture(t, decidedLeftPad+"\n")
 	inv := inventory(t, dir, "a.spdx.json", labelled("A"))
-	withScanner(t, fakeScanner{byInventory: map[string]string{"A": finding("CVE-1", "left-pad", "1.0.0", "npm")}})
+	e := newTestEnv(t)
+	withScanner(e, fakeScanner{byInventory: map[string]string{"A": finding("CVE-1", "left-pad", "1.0.0", "npm")}})
 
 	args := withPolicy(vexArgsFor(dir, "p="+inv), vexPolicyWith(t, dir,
 		`, "blastRadius": {"osEcosystems": ["debian"], "vexAuthor": "Example Org"}`))
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if !strings.Contains(stdout.String(), `"author":"Example Org"`) {
@@ -586,9 +596,9 @@ func TestDeriveVEXRemovedFlags(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
 			args := append(vexArgsFor(dir, "p="+inv), flag, "x")
-			if got := deriveCmd(args, &stdout, &stderr); got != exitUsage ||
+			if got := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); got != exitUsage ||
 				!strings.Contains(stderr.String(), "flag provided but not defined: "+strings.TrimPrefix(flag, "-")) {
-				t.Fatalf("deriveCmd = %d, stderr %q — want the unknown flag refused", got, stderr.String())
+				t.Fatalf("derive = %d, stderr %q — want the unknown flag refused", got, stderr.String())
 			}
 		})
 	}
@@ -633,12 +643,13 @@ func TestDeriveVEXDiscoversInventories(t *testing.T) {
 	inventory(t, invs, "notes.txt", "not an inventory")
 	inventory(t, invs, "release.vex.openvex.json", `{"statements": []}`)
 
-	withScanner(t, fakeScanner{})
+	e := newTestEnv(t)
+	withScanner(e, fakeScanner{})
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(inventoriesArgs(dir, invs), &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, e, inventoriesArgs(dir, invs), &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	log := stderr.String()
@@ -707,13 +718,14 @@ func TestDeriveVEXDiscoveryRefusals(t *testing.T) {
 				invs = tt.dir
 			}
 
-			withScanner(t, fakeScanner{})
+			e := newTestEnv(t)
+			withScanner(e, fakeScanner{})
 
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(inventoriesArgs(dir, invs), &stdout, &stderr); got != exitRefused ||
+			if got := runDeriveIn(t, e, inventoriesArgs(dir, invs), &stdout, &stderr); got != exitRefused ||
 				!strings.Contains(stderr.String(), tt.want) {
-				t.Fatalf("deriveCmd = %d, stderr %q — want %q", got, stderr.String(), tt.want)
+				t.Fatalf("derive = %d, stderr %q — want %q", got, stderr.String(), tt.want)
 			}
 		})
 	}
@@ -741,15 +753,16 @@ func TestDeriveVEXSubjectSourceUsage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tt.args, &stdout, &stderr); got != exitUsage || !strings.Contains(stderr.String(), tt.want) {
-				t.Fatalf("deriveCmd = %d, stderr %q — want %q", got, stderr.String(), tt.want)
+			if got := runDeriveIn(t, newTestEnv(t), tt.args, &stdout, &stderr); got != exitUsage ||
+				!strings.Contains(stderr.String(), tt.want) {
+				t.Fatalf("derive = %d, stderr %q — want %q", got, stderr.String(), tt.want)
 			}
 		})
 	}
 }
 
 // TestDeriveVEXRefusesAnUnreadablePolicy: the policy is loaded through
-// the assert loader, whose refusal is the run's.
+// the one loader, whose refusal is the run's.
 func TestDeriveVEXRefusesAnUnreadablePolicy(t *testing.T) {
 	dir := vexFixture(t, "")
 	inv := inventory(t, dir, "a.spdx.json", labelled("A"))
@@ -757,8 +770,9 @@ func TestDeriveVEXRefusesAnUnreadablePolicy(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	args := withPolicy(vexArgsFor(dir, "p="+inv), "/nonexistent/policy.json")
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused || !strings.Contains(stderr.String(), "derive vex:") {
-		t.Fatalf("deriveCmd = %d, stderr %q", got, stderr.String())
+	if got := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); got != exitRefused ||
+		!strings.Contains(stderr.String(), "derive vex:") {
+		t.Fatalf("derive = %d, stderr %q", got, stderr.String())
 	}
 }
 
@@ -793,7 +807,8 @@ func derivedDocument(t *testing.T, blastRadius string, extra ...string) derivati
 
 	dir := vexFixture(t, decidedLeftPad+"\n")
 	inv := inventory(t, dir, "a.spdx.json", labelled("A"))
-	withScanner(t, fakeScanner{byInventory: map[string]string{"A": finding("CVE-1", "left-pad", "1.0.0", "npm")}})
+	e := newTestEnv(t)
+	withScanner(e, fakeScanner{byInventory: map[string]string{"A": finding("CVE-1", "left-pad", "1.0.0", "npm")}})
 
 	args := withPolicy(vexArgsFor(dir, "p="+inv), vexPolicyWith(t, dir, blastRadius))
 	for i := range args {
@@ -806,7 +821,7 @@ func derivedDocument(t *testing.T, blastRadius string, extra ...string) derivati
 
 	var stdout, stderr bytes.Buffer
 
-	code := deriveCmd(append(args, extra...), &stdout, &stderr)
+	code := runDeriveIn(t, e, append(args, extra...), &stdout, &stderr)
 
 	return derivation{doc: stdout.String(), stderr: stderr.String(), code: code}
 }
@@ -837,7 +852,7 @@ func TestDeriveVEXDerivesTheID(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d := derivedDocument(t, vexIDBlastRadius, tt.extra...)
 			if d.code != exitOK {
-				t.Fatalf("deriveCmd = %d (stderr: %s)", d.code, d.stderr)
+				t.Fatalf("derive = %d (stderr: %s)", d.code, d.stderr)
 			}
 
 			if !strings.Contains(d.doc, `"@id":"`+tt.want+`"`) {
@@ -905,47 +920,24 @@ func TestDeriveVEXIDRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d := derivedDocument(t, tt.blastRadius, tt.extra...)
 			if d.code != tt.code || !strings.Contains(d.stderr, tt.want) {
-				t.Fatalf("deriveCmd = %d, stderr %q — want %d and %q", d.code, d.stderr, tt.code, tt.want)
+				t.Fatalf("derive = %d, stderr %q — want %d and %q", d.code, d.stderr, tt.code, tt.want)
 			}
 		})
 	}
 }
 
-// writeVerifyPolicy writes the cli fixtures' verify policy, optionally
-// without its build section.
-func writeVerifyPolicy(t *testing.T, dir string, withBuild bool) string {
+// releaseViewPolicy is vexPolicy with the build section that names the
+// release's resource.
+func releaseViewPolicy(t *testing.T) string {
 	t.Helper()
 
-	doc := []byte(testPolicy)
+	build := mustMarshal(t, policyObject(t, testPolicy)["build"])
 
-	if !withBuild {
-		v, err := jsonx.Value(doc)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		m, ok := v.(map[string]any)
-		if !ok {
-			t.Fatal("the test policy is not an object")
-		}
-
-		delete(m, "build")
-
-		if doc, err = jsonx.Marshal(m); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	path := filepath.Join(dir, "verify-policy.json")
-	if err := os.WriteFile(path, doc, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	return path
+	return writePolicy(t, withSections(t, vexPolicy, `"build": `+string(build)))
 }
 
 // TestDeriveVEXReleaseView (stele#397): the view leads under the
-// release's resource — the verify policy's build.resourceUri, equal to
+// release's resource — the policy's build.resourceUri, equal to
 // the purl the canon composes today — and discovery never lists it a
 // second time under its own name.
 func TestDeriveVEXReleaseView(t *testing.T) {
@@ -959,16 +951,16 @@ func TestDeriveVEXReleaseView(t *testing.T) {
 	view := inventory(t, invs, "widget-1.2.3.spdx.json", spdx("widget@v1.2.3"))
 	inventory(t, invs, "sbom-cli-1.2.3.spdx.json", spdx("widget-cli"))
 
-	withScanner(t, fakeScanner{})
+	e := newTestEnv(t)
+	withScanner(e, fakeScanner{})
 
-	args := append(inventoriesArgs(dir, invs),
-		"--repo", "acme/widget", "--version", "1.2.3",
-		"--release-view", view, "--verify-policy", writeVerifyPolicy(t, dir, true))
+	args := append(withPolicy(inventoriesArgs(dir, invs), releaseViewPolicy(t)),
+		"--repo", "acme/widget", "--version", "1.2.3", "--release-view", view)
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	log := stderr.String()
@@ -1000,17 +992,17 @@ func TestDeriveVEXAReleaseDescribedWhole(t *testing.T) {
 
 	view := inventory(t, invs, "widget-1.2.3.spdx.json", spdx("widget@v1.2.3"))
 
-	withScanner(t, fakeScanner{})
+	e := newTestEnv(t)
+	withScanner(e, fakeScanner{})
 
-	args := append(inventoriesArgs(dir, invs),
-		"--repo", "acme/widget", "--version", "1.2.3",
-		"--release-view", view, "--verify-policy", writeVerifyPolicy(t, dir, true))
+	args := append(withPolicy(inventoriesArgs(dir, invs), releaseViewPolicy(t)),
+		"--repo", "acme/widget", "--version", "1.2.3", "--release-view", view)
 
 	var stdout, stderr bytes.Buffer
 
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK ||
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK ||
 		!strings.Contains(stderr.String(), "pkg:github/acme/widget@v1.2.3: ") {
-		t.Fatalf("deriveCmd = %d, stderr %q", got, stderr.String())
+		t.Fatalf("derive = %d, stderr %q", got, stderr.String())
 	}
 }
 
@@ -1025,14 +1017,7 @@ func TestDeriveVEXReleaseViewRefusals(t *testing.T) {
 	}
 
 	view := inventory(t, invs, "widget-1.2.3.spdx.json", spdx("widget@v1.2.3"))
-	vp := writeVerifyPolicy(t, dir, true)
-
-	buildless := filepath.Join(t.TempDir(), "x")
-	if err := os.MkdirAll(buildless, 0o750); err != nil {
-		t.Fatal(err)
-	}
-
-	noBuild := writeVerifyPolicy(t, buildless, false)
+	declared := releaseViewPolicy(t)
 
 	coords := []string{"--repo", "acme/widget", "--version", "1.2.3"}
 
@@ -1043,42 +1028,38 @@ func TestDeriveVEXReleaseViewRefusals(t *testing.T) {
 		want  string
 	}{
 		{
-			"a view with no verify policy", append([]string{"--release-view", view}, coords...), exitUsage,
-			"--release-view needs --verify-policy",
+			"a view with no version",
+			[]string{"--release-view", view, "--repo", "acme/widget", "--run", "1"},
+			exitUsage, "--release-view needs --repo and --version",
 		},
 		{
-			"a verify policy with no view", append([]string{"--verify-policy", vp}, coords...), exitUsage,
-			"--verify-policy is read only for --release-view",
+			"a policy naming no release resource",
+			append([]string{"--release-view", view, "--policy", withoutSection(t, declared, "build")}, coords...),
+			exitRefused, "declares no build.resourceUri",
 		},
-		{"a view with no version", []string{
-			"--release-view", view, "--verify-policy", vp, "--repo", "acme/widget",
-			"--run", "1",
-		}, exitUsage, "--release-view needs --repo and --version"},
-		{"an unreadable verify policy", append([]string{"--release-view", view, "--verify-policy", "/nonexistent"},
-			coords...), exitRefused, "derive vex:"},
-		{"a verify policy that does not load", append([]string{
-			"--release-view", view, "--verify-policy",
-			filepath.Join(dir, "policy.json"),
-		}, coords...), exitRefused, "derive vex: verify policy:"},
-		{"a verify policy naming no release resource", append([]string{
-			"--release-view", view, "--verify-policy",
-			noBuild,
-		}, coords...), exitRefused, "declares no build.resourceUri"},
-		{"a view that does not exist", append([]string{
-			"--release-view", filepath.Join(invs, "gone.spdx.json"),
-			"--verify-policy", vp,
-		}, coords...), exitRefused, "--release-view:"},
+		{
+			"a policy with no evidence section to discover the inventories by",
+			append([]string{"--release-view", view, "--policy", withoutSection(t, declared, "evidence")}, coords...),
+			exitRefused, "derive vex: --inventories: the policy declares no evidence section",
+		},
+		{
+			"a view that does not exist",
+			append([]string{"--release-view", filepath.Join(invs, "gone.spdx.json")}, coords...),
+			exitRefused, "reading its inventory (--release-view): open ",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			withScanner(t, fakeScanner{})
+			e := newTestEnv(t)
+			withScanner(e, fakeScanner{})
 
 			var stdout, stderr bytes.Buffer
 
-			args := append(inventoriesArgs(dir, invs), tt.extra...)
-			if got := deriveCmd(args, &stdout, &stderr); got != tt.code || !strings.Contains(stderr.String(), tt.want) {
-				t.Fatalf("deriveCmd = %d, stderr %q — want %d and %q", got, stderr.String(), tt.code, tt.want)
+			args := append(withPolicy(inventoriesArgs(dir, invs), declared), tt.extra...)
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != tt.code ||
+				!strings.Contains(stderr.String(), tt.want) {
+				t.Fatalf("derive = %d, stderr %q — want %d and %q", got, stderr.String(), tt.code, tt.want)
 			}
 		})
 	}

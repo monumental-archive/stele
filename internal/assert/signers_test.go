@@ -30,7 +30,7 @@ var captureRoster = []string{".github", "signer", "stele"}
 // oneSigner is the canon's watch: sign.yml, called through the canon.
 var oneSigner = fmt.Sprintf(`[{"workflow": %q, "callers": [%q]}]`, captureSignYML, captureCanon)
 
-// signersPolicy is an assert policy declaring the watch over logURL,
+// signersPolicy is a policy declaring the watch over logURL,
 // with a population of the roster's names.
 func signersPolicy(t *testing.T, logURL, issuer, signers string, roster []string) *assert.Policy {
 	t.Helper()
@@ -48,7 +48,8 @@ func signersPolicyOver(t *testing.T, logURL, issuer, signers, pop string) *asser
 	t.Helper()
 
 	doc := fmt.Sprintf(`{
-  "schema": 9,
+  "schema": 11,
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": %q,
   "population": %s,
   "evidence": {
@@ -61,9 +62,9 @@ func signersPolicyOver(t *testing.T, logURL, issuer, signers, pop string) *asser
   "signerCertificates": {"log": %q, "signers": %s}
 }`, issuer, pop, logURL, signers)
 
-	pol, err := assert.LoadPolicy(strings.NewReader(doc))
+	pol, err := loadPolicy(doc)
 	if err != nil {
-		t.Fatalf("LoadPolicy: %v", err)
+		t.Fatalf("Load: %v", err)
 	}
 
 	return pol
@@ -73,7 +74,7 @@ func signersPolicyOver(t *testing.T, logURL, issuer, signers, pop string) *asser
 // over the same names reconciles.
 type rosterLister []string
 
-func (l rosterLister) ListRepos(string) ([]gh.Repo, error) {
+func (l rosterLister) ListRepos(context.Context, string) ([]gh.Repo, error) {
 	out := make([]gh.Repo, 0, len(l))
 	for _, name := range l {
 		out = append(out, gh.Repo{Name: name})
@@ -97,6 +98,8 @@ type harness struct {
 	listing []string
 	// failSavesAfter, when positive, fails every save after that many.
 	failSavesAfter int
+	// declared are the exceptions the run's journal opens with.
+	declared []report.Exception
 	// trusted, when set, is the trusted material instead of the log's.
 	trusted ctlog.LogSource
 
@@ -159,7 +162,7 @@ func (h *harness) run(startAt uint64) (*report.Report, error) {
 		listing = rosterOf(h.pol)
 	}
 
-	pop, err := population.Scope{Org: captureOwner}.Resolve(rosterLister(listing), h.pol.Population)
+	pop, err := population.Scope{Org: captureOwner}.Resolve(h.t.Context(), rosterLister(listing), h.pol.Population)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -195,7 +198,7 @@ func (h *harness) run(startAt uint64) (*report.Report, error) {
 		},
 	}
 
-	return assert.SignerCertificates(context.Background(), w, report.NewJournal())
+	return assert.SignerCertificates(h.t.Context(), w, report.NewJournal(h.declared...))
 }
 
 func rosterOf(pol *assert.Policy) []string {

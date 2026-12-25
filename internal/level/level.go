@@ -525,8 +525,8 @@ func (s Shield) Measured() bool { return s.Color != colorBlind }
 // judge today does not overwrite a level somebody proved yesterday
 // (stele#135). Nothing here can raise a level; the worst a wrong
 // answer does is refuse to overwrite, which is the safe direction.
-func DecodeShield(r io.Reader) (*Shield, error) {
-	s, err := jsonx.Decode[Shield](r)
+func DecodeShield(b []byte) (*Shield, error) {
+	s, err := jsonx.DecodeBytes[Shield](b)
 	if err != nil {
 		return nil, fmt.Errorf("level: shield: %w", err)
 	}

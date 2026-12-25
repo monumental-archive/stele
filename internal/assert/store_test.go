@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/workflow"
 )
@@ -28,7 +29,6 @@ const (
       "stubUses": "acme/.github/",
       "registry": "ghcr.io",
       "tag": "latest",
-      "signerWorkflow": "acme/signer/.github/workflows/sign.yml",
       "signerPinPattern": "acme/signer/.github/workflows/sign\\.yml@([0-9a-f]{40})"
     }`
 )
@@ -154,7 +154,8 @@ var (
 // sections a row is about.
 func storePolicy(sections ...string) string {
 	return `{
-  "schema": 9,
+  "schema": 11,
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": "https://token.actions.githubusercontent.com",
   "evidence": {
     "sbomSuffix": ".spdx.json",
@@ -229,14 +230,14 @@ func runStoreWalk(
 ) *report.Report {
 	t.Helper()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(policyJSON))
+	pol, err := loadPolicy(policyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, att,
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, att,
 		report.NewJournal(), pinFiles, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence: %v", err)
@@ -253,6 +254,35 @@ func pinsFor(content []byte) map[string][]byte {
 
 func TestContinuousHalf(t *testing.T) {
 	t.Parallel()
+
+	// The signer is trust.provenance's, stated once (stele#494): moving
+	// it there moves the identity demanded, and a templated one is the
+	// publishing repository's own workflow.
+	for name, tt := range map[string]struct{ signer, want string }{
+		"a literal signer": {"acme/other/.github/workflows/build.yml", "acme/other/.github/workflows/build.yml"},
+		"a role":           {"{owner}/{repo}/.github/workflows/build.yml", "acme/widget/.github/workflows/build.yml"},
+	} {
+		t.Run(name+" is the identity a rolling image is held to", func(t *testing.T) {
+			t.Parallel()
+
+			att := &fakeAttestor{}
+			doc := strings.Replace(continuousOnlyPolicyJSON,
+				`"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}`,
+				`"provenance": {"signerWorkflow": "`+tt.signer+`"}`, 1)
+
+			runStoreWalk(t, doc, continuousForge(), att, nil)
+
+			if len(att.candidates) == 0 {
+				t.Fatal("the attestor was handed no candidate")
+			}
+
+			for _, c := range att.candidates {
+				if want := "https://github.com/" + tt.want + "@" + c.SignerPin; c.Identity != want {
+					t.Errorf("identity = %q, want %q", c.Identity, want)
+				}
+			}
+		})
+	}
 
 	t.Run("a verifying digest passes and is the digest asked about", func(t *testing.T) {
 		t.Parallel()
@@ -621,16 +651,16 @@ func TestAPassingPinIsStillRecorded(t *testing.T) {
 
 	ref := "docker.io/library/debian:trixie@" + baseDigest
 
-	pol, err := assert.LoadPolicy(strings.NewReader(baseOnlyPolicyJSON))
+	pol, err := loadPolicy(baseOnlyPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	f := completeRelease()
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 	j := report.NewJournal(report.Declared(ref, "base-image-approval:pgrx-bases", "debt.toml"))
 
-	rep, err := assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{}, j,
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{}, j,
 		pinsFor([]byte(`images = ["`+ref+`"]`)), nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence: %v", err)
@@ -650,7 +680,7 @@ func TestAPassingPinIsStillRecorded(t *testing.T) {
 	}
 }
 
-// TestProvenanceScopeRefusesAnUnparsablePattern: LoadPolicy refuses an
+// TestProvenanceScopeRefusesAnUnparsablePattern: Load refuses an
 // unparsable pinPattern, so the walk's own compile is reachable only
 // through a hand-built Policy — and it must REFUSE there rather than
 // panic, because a walk that dies mid-population reports nothing at
@@ -658,7 +688,7 @@ func TestAPassingPinIsStillRecorded(t *testing.T) {
 func TestProvenanceScopeRefusesAnUnparsablePattern(t *testing.T) {
 	t.Parallel()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(provenanceOnlyPolicyJSON))
+	pol, err := loadPolicy(provenanceOnlyPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -667,9 +697,9 @@ func TestProvenanceScopeRefusesAnUnparsablePattern(t *testing.T) {
 	pol.Evidence.BaseImages.Scopes[0].PinPattern = &bad
 
 	f := provenanceForge()
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	_, err = assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+	_, err = assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 		report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err == nil || !strings.Contains(err.Error(), "pinPattern") {
 		t.Fatalf("Evidence = %v, want the walk to refuse by name", err)
@@ -784,14 +814,14 @@ func TestSharedSignerScope(t *testing.T) {
 	})
 }
 
-// TestSharedSignerScopeRefusesAnUnparsableRule: LoadPolicy refuses a
+// TestSharedSignerScopeRefusesAnUnparsableRule: Load refuses a
 // ref rule that does not compile, so the walk's own compile is
 // reachable only through a hand-built Policy — and it must REFUSE there
 // rather than panic.
 func TestSharedSignerScopeRefusesAnUnparsableRule(t *testing.T) {
 	t.Parallel()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(sharedOnlyPolicyJSON))
+	pol, err := loadPolicy(sharedOnlyPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -800,9 +830,9 @@ func TestSharedSignerScopeRefusesAnUnparsableRule(t *testing.T) {
 	pol.Evidence.BaseImages.Scopes[0].Refs[0].Tag = &bad
 
 	f := provenanceForge()
-	src := assert.Sources{assert.ManifestSource{Forge: f, Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
+	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	_, err = assert.Evidence(pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+	_, err = assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
 		report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err == nil || !strings.Contains(err.Error(), "assert: base scope shared-bases refs[0].tag") {
 		t.Fatalf("Evidence = %v, want the walk to refuse by name", err)
@@ -815,12 +845,12 @@ func TestSharedSignerScopeRefusesAnUnparsableRule(t *testing.T) {
 func TestJudgeBaseRefusesAPinFileScope(t *testing.T) {
 	t.Parallel()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(baseOnlyPolicyJSON))
+	pol, err := loadPolicy(baseOnlyPolicyJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = pol.Evidence.BaseImages.Scopes[0].JudgeBase(orgBaseRef, &fakeAttestor{},
+	_, err = pol.Evidence.BaseImages.Scopes[0].JudgeBase(t.Context(), orgBaseRef, &fakeAttestor{},
 		func(string) { t.Fatal("a refusal was recorded as a finding") })
 	if err == nil || err.Error() != "assert: base scope pgrx-bases: the pin-file mechanism judges no single reference" {
 		t.Fatalf("JudgeBase = %v", err)
@@ -909,9 +939,9 @@ func TestStrangerScopedPolicy(t *testing.T) {
         "predicateType": "https://stranger.example/base-ok/v2"
       }`))
 
-	pol, err := assert.LoadPolicy(strings.NewReader(stranger))
+	pol, err := loadPolicy(stranger)
 	if err != nil {
-		t.Fatalf("LoadPolicy: %v — a stranger's shape must not need this engine edited", err)
+		t.Fatalf("Load: %v — a stranger's shape must not need this engine edited", err)
 	}
 
 	scopes := pol.Evidence.BaseImages.Scopes
@@ -921,37 +951,18 @@ func TestStrangerScopedPolicy(t *testing.T) {
 	}
 }
 
-// TestStorePolicyRefusals pins the schema guards: the halves cannot be
-// declared without the issuer that makes them verifiable.
+// TestStorePolicyRefusals pins the continuous half's own guards.
 func TestStorePolicyRefusals(t *testing.T) {
 	t.Parallel()
 
-	withoutIssuer := func(doc string) string {
-		return strings.Replace(doc, `"issuer": "https://token.actions.githubusercontent.com",`, "", 1)
-	}
-
-	for _, doc := range []string{storePolicyJSON, provenanceOnlyPolicyJSON, sharedOnlyPolicyJSON} {
-		if _, err := assert.LoadPolicy(strings.NewReader(withoutIssuer(doc))); err == nil || err.Error() !=
-			"assert: policy: issuer is required when evidence.continuous or an evidence.baseImages scope is declared" {
-			t.Fatalf("error = %v, want the issuer refusal", err)
-		}
-	}
-
-	// Only an attestation has an issuer: a section of upstream entries
-	// alone judges unsigned provenance, and owes none.
-	upstreamOnly := withoutIssuer(storePolicy(`"baseImages": {"upstream": [` + pgEntry + `]}`))
-	if _, err := assert.LoadPolicy(strings.NewReader(upstreamOnly)); err != nil {
-		t.Fatalf("an upstream-only section without an issuer = %v, want it loaded", err)
-	}
-
 	badPattern := strings.Replace(storePolicyJSON, `sign\\.yml@([0-9a-f]{40})`, `sign(`, 1)
-	if _, err := assert.LoadPolicy(strings.NewReader(badPattern)); err == nil ||
+	if _, err := loadPolicy(badPattern); err == nil ||
 		!strings.Contains(err.Error(), "signerPinPattern") {
 		t.Fatalf("error = %v, want the pattern refusal", err)
 	}
 
 	missing := strings.Replace(storePolicyJSON, `"registry": "ghcr.io",`, "", 1)
-	if _, err := assert.LoadPolicy(strings.NewReader(missing)); err == nil ||
+	if _, err := loadPolicy(missing); err == nil ||
 		!strings.Contains(err.Error(), "registry") {
 		t.Fatalf("error = %v, want the missing-field refusal", err)
 	}
@@ -1170,13 +1181,13 @@ func TestBaseImageScopeRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := assert.LoadPolicy(strings.NewReader(tc.doc))
+			_, err := loadPolicy(tc.doc)
 			if err == nil {
-				t.Fatalf("LoadPolicy accepted %s", tc.name)
+				t.Fatalf("Load accepted %s", tc.name)
 			}
 
 			if !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("LoadPolicy = %v, want it to name %q", err, tc.want)
+				t.Fatalf("Load = %v, want it to name %q", err, tc.want)
 			}
 		})
 	}
@@ -1199,33 +1210,34 @@ func TestBaseImagesEpochBothDirections(t *testing.T) {
 	t.Run("the old block at the old epoch refuses as a version", func(t *testing.T) {
 		t.Parallel()
 
-		doc := strings.Replace(storePolicy(oldShape), `"schema": 9`, `"schema": 6`, 1)
+		doc := strings.Replace(storePolicy(oldShape), `"schema": 11`, `"schema": 6`, 1)
 
-		_, err := assert.LoadPolicy(strings.NewReader(doc))
-		if err == nil || !strings.Contains(err.Error(), "schema 6 is not the implemented schema 9") {
-			t.Fatalf("LoadPolicy = %v, want the version gate to fire first", err)
+		_, err := loadPolicy(doc)
+		want := fmt.Sprintf("schema 6 is not the implemented schema %d", jsonx.Epoch)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("Load = %v, want the version gate to fire first", err)
 		}
 	})
 
 	t.Run("the old block at the new epoch names the key that moved", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := assert.LoadPolicy(strings.NewReader(storePolicy(oldShape)))
+		_, err := loadPolicy(storePolicy(oldShape))
 		if err == nil {
-			t.Fatal("LoadPolicy accepted the pre-scopes block at the new epoch")
+			t.Fatal("Load accepted the pre-scopes block at the new epoch")
 		}
 
-		if !strings.Contains(err.Error(), `unknown field "pinFile"`) {
-			t.Fatalf("LoadPolicy = %v, want the refusal to name the key that is no longer read", err)
+		if !strings.Contains(err.Error(), `unknown object member name "pinFile"`) {
+			t.Fatalf("Load = %v, want the refusal to name the key that is no longer read", err)
 		}
 	})
 
 	t.Run("the scoped shape at the new epoch loads", func(t *testing.T) {
 		t.Parallel()
 
-		pol, err := assert.LoadPolicy(strings.NewReader(bothKindsPolicyJSON))
+		pol, err := loadPolicy(bothKindsPolicyJSON)
 		if err != nil {
-			t.Fatalf("LoadPolicy = %v, want the reshaped section to load", err)
+			t.Fatalf("Load = %v, want the reshaped section to load", err)
 		}
 
 		if got := len(pol.Evidence.BaseImages.Scopes); got != 2 {

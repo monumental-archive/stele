@@ -1,4 +1,4 @@
-// The walks over degraded evidence: a store that tears mid-run, a
+// The walks over degraded evidence: a history that cannot answer, a
 // note whose signature holds over bytes that are not a statement, a
 // ledger that names something no link occupies. Every row breaks
 // exactly one fact and names the refusal, because each of these read
@@ -13,88 +13,21 @@ import (
 
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// TestChainDegradedHistory walks the ways the object store itself can
-// fail a chain walk. A history read that returns nothing must never be
-// read as "no chain here".
-func TestChainDegradedHistory(t *testing.T) {
+// TestChainOffTheLine: a history that cannot say what comes before a
+// revision refuses the walk. Read as a root, it would end the chain
+// there.
+func TestChainOffTheLine(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name  string
-		build func(t *testing.T) fakeHistory
-		want  string
-	}{
-		{
-			"the parent read fails",
-			func(t *testing.T) fakeHistory {
-				t.Helper()
-				h := defaultChain(t)
-				h.readErr = map[string]error{"parent": fakeError("ancestry unreadable")}
+	want := "verify: parent of " + revC1 + ": chain: " + revC1 + " is not on the first-parent line of " + revC2
 
-				return h
-			},
-			"ancestry unreadable",
-		},
-		{
-			"the note listing fails",
-			func(t *testing.T) fakeHistory {
-				t.Helper()
-				h := defaultChain(t)
-				h.readErr = map[string]error{"noted": fakeError("notes ref unreadable")}
-
-				return h
-			},
-			"listing notes",
-		},
-		{
-			"a member's note cannot be read",
-			func(t *testing.T) fakeHistory {
-				t.Helper()
-				h := defaultChain(t)
-				w := chainWorld{t: t}
-				// Off the first-parent walk, so only the ledger's
-				// member census reads it.
-				h.notes[revC9] = w.note(3,
-					w.linkStmt(revC9, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false),
-					w.vsaStmt(revC9, []any{"SLSA_SOURCE_LEVEL_3"}))
-				h.noteErr = map[string]error{revC9: fakeError("blob unreadable")}
-
-				return h
-			},
-			"blob unreadable",
-		},
-		{
-			"the store tears between the coverage walk and the ledger walk",
-			func(t *testing.T) fakeHistory {
-				t.Helper()
-				h := defaultChain(t)
-				// The tip's note is read once by coverage, once by the
-				// member census, and again by the ledger step.
-				reads := 2
-				h.noteErrAfter = map[string]*int{revC2: &reads}
-
-				return h
-			},
-			"io torn re-reading",
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			_, err := runChain(t, tc.build(t))
-			if err == nil {
-				t.Fatalf("Chain accepted a history that could not answer, want %q", tc.want)
-			}
-
-			if !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("Chain = %v, want it to name %q", err, tc.want)
-			}
-		})
+	_, err := runChain(t, shortLine(t))
+	if err == nil || err.Error() != want {
+		t.Fatalf("Chain = %v, want the parent refusal", err)
 	}
 }
 
@@ -107,19 +40,19 @@ func TestChainSignedNonsense(t *testing.T) {
 
 	tests := []struct {
 		name  string
-		build func(t *testing.T) fakeHistory
+		build func(t *testing.T) *chain.History
 		want  string
 	}{
 		{
 			"the provenance half is signed over non-JSON",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
-				h.notes[revC2] = w.noteHalves(
+				h = h.WithNote(revC2, w.noteHalves(
 					w.rawHalf([]byte("not json")),
 					w.half(w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})),
-				)
+				))
 
 				return h
 			},
@@ -127,14 +60,14 @@ func TestChainSignedNonsense(t *testing.T) {
 		},
 		{
 			"the provenance half is signed over an empty object",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
-				h.notes[revC2] = w.noteHalves(
+				h = h.WithNote(revC2, w.noteHalves(
 					w.rawHalf([]byte(`{}`)),
 					w.half(w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})),
-				)
+				))
 
 				return h
 			},
@@ -142,14 +75,14 @@ func TestChainSignedNonsense(t *testing.T) {
 		},
 		{
 			"the summary half is signed over non-JSON",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
 				prov := w.half(w.linkStmt(revC2, "ledgerPrev", map[string]any{
-					"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
+					"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
 				}, []string{"ORG_SOURCE_GATED"}, false))
-				h.notes[revC2] = w.noteHalves(prov, w.rawHalf([]byte("not json")))
+				h = h.WithNote(revC2, w.noteHalves(prov, w.rawHalf([]byte("not json"))))
 
 				return h
 			},
@@ -157,16 +90,16 @@ func TestChainSignedNonsense(t *testing.T) {
 		},
 		{
 			"the summary predicate is not an object",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
 				prov := w.half(w.linkStmt(revC2, "ledgerPrev", map[string]any{
-					"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
+					"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
 				}, []string{"ORG_SOURCE_GATED"}, false))
 				stmt := w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})
 				stmt["predicate"] = []any{}
-				h.notes[revC2] = w.noteHalves(prov, w.half(stmt))
+				h = h.WithNote(revC2, w.noteHalves(prov, w.half(stmt)))
 
 				return h
 			},
@@ -174,16 +107,16 @@ func TestChainSignedNonsense(t *testing.T) {
 		},
 		{
 			"the summary predicate says nothing",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
 				prov := w.half(w.linkStmt(revC2, "ledgerPrev", map[string]any{
-					"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
+					"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
 				}, []string{"ORG_SOURCE_GATED"}, false))
 				stmt := w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})
 				stmt["predicate"] = map[string]any{}
-				h.notes[revC2] = w.noteHalves(prov, w.half(stmt))
+				h = h.WithNote(revC2, w.noteHalves(prov, w.half(stmt)))
 
 				return h
 			},
@@ -191,16 +124,16 @@ func TestChainSignedNonsense(t *testing.T) {
 		},
 		{
 			"the ledger pointer is half-written",
-			func(t *testing.T) fakeHistory {
+			func(t *testing.T) *chain.History {
 				t.Helper()
 				h := defaultChain(t)
 				w := chainWorld{t: t}
 				// A revision with no note digest beside it: absent and
 				// genesis-null are different facts, and so is half of one.
-				h.notes[revC2] = w.note(3,
+				h = h.WithNote(revC2, w.note(3,
 					w.linkStmt(revC2, "ledgerPrev", map[string]any{"revision": revC1},
 						[]string{"ORG_SOURCE_GATED"}, false),
-					w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
+					w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})))
 
 				return h
 			},
@@ -294,14 +227,14 @@ func TestChainLedgerStepRefusals(t *testing.T) {
 			w := chainWorld{t: t}
 
 			at3 := tc.atRevC3(t, w)
-			h.notes[revC3] = at3
+			h = h.WithNote(revC3, at3)
 
 			// The tip's ledger pointer now names revC3, hashed exactly.
-			h.notes[revC2] = w.note(3,
+			h = h.WithNote(revC2, w.note(3,
 				w.linkStmt(revC2, "ledgerPrev", map[string]any{
 					"revision": revC3, "noteSha256": digestHex(at3),
 				}, []string{"ORG_SOURCE_GATED"}, false),
-				w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
+				w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})))
 
 			_, err := runChain(t, h)
 			if err == nil {
@@ -315,38 +248,18 @@ func TestChainLedgerStepRefusals(t *testing.T) {
 	}
 }
 
-// TestChainLedgerPointerUnreadable: the pointer names a revision whose
-// note read fails outright. Distinct from "no note there" — one is a
-// fact about the chain, the other about the store.
-func TestChainLedgerPointerUnreadable(t *testing.T) {
+// TestChainRepositoryRefusal: the walk names its subject in the identity
+// it verifies against, so a repository it cannot expand is refused
+// before any read.
+func TestChainRepositoryRefusal(t *testing.T) {
 	t.Parallel()
 
 	h := defaultChain(t)
-	w := chainWorld{t: t}
+	p := loadPolicy(t)
 
-	h.notes[revC2] = w.note(3,
-		w.linkStmt(revC2, "ledgerPrev", map[string]any{
-			"revision": revC9, "noteSha256": strings.Repeat("0", 64),
-		}, []string{"ORG_SOURCE_GATED"}, false),
-		w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
-	h.noteErr = map[string]error{revC9: fakeError("blob unreadable")}
-
-	if _, err := runChain(t, h); err == nil || !strings.Contains(err.Error(), "blob unreadable") {
-		t.Fatalf("Chain = %v, want the pointer-read refusal", err)
-	}
-}
-
-// TestChainCoordsRefusal: the walk names its subject in the identity it
-// verifies against, so coordinates it cannot expand are refused before
-// any read.
-func TestChainCoordsRefusal(t *testing.T) {
-	t.Parallel()
-
-	h := defaultChain(t)
-
-	_, err := verify.Chain(loadPolicy(t), verify.Coords{Repo: "widget"}, "refs/heads/main", h, fakeBV{}, discardLog)
+	_, err := verify.Chain(p, verify.Repository{Name: "widget"}, branch(t, p, mainRef), h, fakeBV{}, discardLog)
 	if err == nil {
-		t.Fatal("Chain accepted coordinates with no owner")
+		t.Fatal("Chain accepted a repository with no owner")
 	}
 }
 
@@ -363,10 +276,10 @@ func TestSourceLevelUnreadableCommitTime(t *testing.T) {
 	w := chainWorld{t: t}
 
 	stmt := w.linkStmt(revC2, "ledgerPrev", map[string]any{
-		"revision": revC1, "noteSha256": digestHex(h.notes[revC1]),
+		"revision": revC1, "noteSha256": digestHex(h.Note(revC1)),
 	}, []string{"ORG_SOURCE_GATED"}, false)
 	asMap(stmt["predicate"])["commitTime"] = "yesterday"
-	h.notes[revC2] = w.noteHalves(w.half(stmt), w.half(w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})))
+	h = h.WithNote(revC2, w.noteHalves(w.half(stmt), w.half(w.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))))
 
 	verdict, err := runChain(t, h)
 	if err != nil {
@@ -396,8 +309,8 @@ func TestVSAInputRefusals(t *testing.T) {
 		p := loadPolicy(t)
 		p.Build = nil
 
-		if _, err := verify.VSA(p, coords, []verify.Subject{{Name: "a", SHA256: strings.Repeat("a", 64)}},
-			pins, fakeStore{}, fakeBV{}, discardLog, &verify.EnrichmentDemand{}); err == nil ||
+		if _, err := verify.VSA(t.Context(), p, coords, []verify.Subject{{Name: "a", SHA256: strings.Repeat("a", 64)}},
+			pins, fakeStore{}.view(), fakeBV{}, discardLog, &verify.EnrichmentDemand{}); err == nil ||
 			!strings.Contains(err.Error(), "no build section") {
 			t.Fatalf("VSA = %v, want the missing-build refusal", err)
 		}
@@ -406,34 +319,11 @@ func TestVSAInputRefusals(t *testing.T) {
 	t.Run("no subjects", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := verify.VSA(loadPolicy(t), coords, nil, pins,
-			fakeStore{}, fakeBV{}, discardLog, &verify.EnrichmentDemand{}); err == nil {
+		if _, err := verify.VSA(t.Context(), loadPolicy(t), coords, nil, pins,
+			fakeStore{}.view(), fakeBV{}, discardLog, &verify.EnrichmentDemand{}); err == nil {
 			t.Fatal("VSA verified an empty subject list")
 		}
 	})
-}
-
-// TestChainRetiredNoteFormat: version 2 was retired whole with its
-// ledger, so a v2 note is not a link at all — scaffolding. What it must
-// never be is a ledger member, because a v2 leaf would fork the ledger.
-func TestChainRetiredNoteFormat(t *testing.T) {
-	t.Parallel()
-
-	h := defaultChain(t)
-	w := chainWorld{t: t}
-
-	h.notes[revC9] = w.note(2,
-		w.linkStmt(revC9, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false),
-		w.vsaStmt(revC9, []any{"SLSA_SOURCE_LEVEL_3"}))
-
-	verdict, err := runChain(t, h)
-	if err != nil {
-		t.Fatalf("Chain = %v — a retired-format note is scaffolding, not a fault", err)
-	}
-
-	if verdict.Links() != 2 {
-		t.Errorf("Links = %d, want 2 — a v2 note is not a link", verdict.Links())
-	}
 }
 
 // vsaBundle builds one stored verdict bundle from its parts, so a row
@@ -509,7 +399,7 @@ func TestVSADegradedStore(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := verify.VSA(loadPolicy(t), coords, subjects, pins, tc.store, fakeBV{}, discardLog,
+			_, err := verify.VSA(t.Context(), loadPolicy(t), coords, subjects, pins, tc.store.view(), fakeBV{}, discardLog,
 				&verify.EnrichmentDemand{})
 			if err == nil {
 				t.Fatalf("VSA accepted a degraded store, want %q", tc.want)
@@ -618,7 +508,7 @@ func TestReleaseProvenanceContentRefusals(t *testing.T) {
 			}).bytes(t)
 			w.store.bundles[w.appSHA] = []verify.StoredBundle{{URI: "u", Bundle: bundle}}
 
-			_, err := verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store, fakeBV{}, discardLog)
+			_, err := w.release(t)
 			if err == nil {
 				t.Fatalf("Release accepted verified content it cannot judge, want %q", tc.want)
 			}
@@ -738,7 +628,7 @@ func TestReleaseDecisionStoreRefusals(t *testing.T) {
 				w.store.bundles[extraSHA] = at
 			}
 
-			_, err := verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store, fakeBV{}, discardLog)
+			_, err := w.release(t)
 			if err == nil {
 				t.Fatalf("Release accepted a degraded decision read, want %q", tc.want)
 			}

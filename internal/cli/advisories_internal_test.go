@@ -30,9 +30,15 @@ const scanConfig = `{"config":{"protocol_version":"v1.0.0","scanner_name":"govul
 const calledFinding = `{"finding":{"osv":"GO-2026-9999","trace":[{"module":"github.com/Masterminds/semver/v3",` +
 	`"version":"v3.5.0","package":"github.com/Masterminds/semver/v3","function":"NewConstraint"}]}}`
 
-// advisoryFixture writes a scan file and a decision directory, and
-// returns their paths. An empty status writes no decision at all.
-func advisoryFixture(t *testing.T, stream, status string) (string, string) { //nolint:gocritic // scan, vex dir
+// advisoryFiles is a scan file, and the directory of the decisions made
+// about it.
+type advisoryFiles struct {
+	scan, vex string
+}
+
+// advisoryFixture writes a scan file and a decision directory. An empty
+// status writes no decision at all.
+func advisoryFixture(t *testing.T, stream, status string) advisoryFiles {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -60,28 +66,28 @@ func advisoryFixture(t *testing.T, stream, status string) (string, string) { //n
 		}
 	}
 
-	return scanPath, vexDir
+	return advisoryFiles{scan: scanPath, vex: vexDir}
 }
 
 func TestAssertAdvisoriesUsage(t *testing.T) {
-	scanPath, vexDir := advisoryFixture(t, scanConfig, "")
+	advisory := advisoryFixture(t, scanConfig, "")
 
 	for _, tt := range []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"no scan", []string{"assert", "advisories", "--vex", vexDir, "--subject", "."}, "--scan is required"},
-		{"no vex", []string{"assert", "advisories", "--scan", scanPath, "--subject", "."}, "--vex is required"},
+		{"no scan", []string{"assert", "advisories", "--vex", advisory.vex, "--subject", "."}, "--scan is required"},
+		{"no vex", []string{"assert", "advisories", "--scan", advisory.scan, "--subject", "."}, "--vex is required"},
 		{
 			"no subject",
-			[]string{"assert", "advisories", "--scan", scanPath, "--vex", vexDir},
+			[]string{"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex},
 			"--subject is required",
 		},
 		{
 			"an unknown scanner names both it knows",
 			[]string{
-				"assert", "advisories", "--scanner", "osv", "--scan", scanPath, "--vex", vexDir, "--subject", ".",
+				"assert", "advisories", "--scanner", "osv", "--scan", advisory.scan, "--vex", advisory.vex, "--subject", ".",
 			},
 			`--scanner is govulncheck or cargo-deny, not "osv"`,
 		},
@@ -89,15 +95,16 @@ func TestAssertAdvisoriesUsage(t *testing.T) {
 			"unreadable scan",
 			[]string{
 				"assert", "advisories", "--scan", filepath.Join(t.TempDir(), "absent.json"),
-				"--vex", vexDir, "--subject", ".",
+				"--vex", advisory.vex, "--subject", ".",
 			},
 			"absent.json",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(tt.args, &stdout, &stderr); code != exitUsage {
+			if code := runIn(t, e, tt.args, &stdout, &stderr); code != exitUsage {
 				t.Fatalf("Run = %d, want %d", code, exitUsage)
 			}
 
@@ -130,12 +137,13 @@ func TestAssertAdvisoriesVerdicts(t *testing.T) {
 		{"a truncated stream cannot be judged", scanConfig + `{"finding":{"osv":"GO-1","trace":[{"mod`, "", exitBlind},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			scanPath, vexDir := advisoryFixture(t, tt.stream, tt.status)
+			e := newTestEnv(t)
+			advisory := advisoryFixture(t, tt.stream, tt.status)
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
-				"assert", "advisories", "--scan", scanPath, "--vex", vexDir, "--subject", "example.com/mod",
+			code := runIn(t, e, []string{
+				"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex, "--subject", "example.com/mod",
 			}, &stdout, &stderr)
 
 			if code != tt.want {
@@ -149,12 +157,13 @@ func TestAssertAdvisoriesVerdicts(t *testing.T) {
 // excuse: a red line whose reader cannot tell somebody already looked
 // is how one advisory gets triaged twice.
 func TestAssertAdvisoriesNamesANonExcusingDecision(t *testing.T) {
-	scanPath, vexDir := advisoryFixture(t, scanConfig+calledFinding, "affected")
+	e := newTestEnv(t)
+	advisory := advisoryFixture(t, scanConfig+calledFinding, "affected")
 
 	var stdout, stderr bytes.Buffer
 
-	if code := Run([]string{
-		"assert", "advisories", "--scan", scanPath, "--vex", vexDir, "--subject", "example.com/mod",
+	if code := runIn(t, e, []string{
+		"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex, "--subject", "example.com/mod",
 	}, &stdout, &stderr); code != exitRefused {
 		t.Fatalf("Run = %d, want %d", code, exitRefused)
 	}
@@ -169,12 +178,13 @@ func TestAssertAdvisoriesNamesANonExcusingDecision(t *testing.T) {
 // --json puts the document on stdout and moves progress to stderr, so
 // a caller can pipe one without the other.
 func TestAssertAdvisoriesJSON(t *testing.T) {
-	scanPath, vexDir := advisoryFixture(t, scanConfig+calledFinding, "not_affected")
+	e := newTestEnv(t)
+	advisory := advisoryFixture(t, scanConfig+calledFinding, "not_affected")
 
 	var stdout, stderr bytes.Buffer
 
-	if code := Run([]string{
-		"assert", "advisories", "--scan", scanPath, "--vex", vexDir,
+	if code := runIn(t, e, []string{
+		"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex,
 		"--subject", "example.com/mod", "--json",
 	}, &stdout, &stderr); code != exitOK {
 		t.Fatalf("Run = %d, want %d: %s", code, exitOK, stderr.String())
@@ -205,16 +215,17 @@ func TestAssertAdvisoriesJSON(t *testing.T) {
 // A malformed decision refuses the run rather than deciding nothing
 // silently — the vexjoin law, reached through this surface.
 func TestAssertAdvisoriesRefusesAMalformedDecision(t *testing.T) {
-	scanPath, vexDir := advisoryFixture(t, scanConfig, "")
+	e := newTestEnv(t)
+	advisory := advisoryFixture(t, scanConfig, "")
 
-	if err := os.WriteFile(filepath.Join(vexDir, "broken.openvex.json"), []byte("{"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(advisory.vex, "broken.openvex.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	var stdout, stderr bytes.Buffer
 
-	if code := Run([]string{
-		"assert", "advisories", "--scan", scanPath, "--vex", vexDir, "--subject", ".",
+	if code := runIn(t, e, []string{
+		"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex, "--subject", ".",
 	}, &stdout, &stderr); code == exitOK {
 		t.Fatalf("Run = %d, want a refusal: %s", code, stderr.String())
 	}
@@ -223,38 +234,42 @@ func TestAssertAdvisoriesRefusesAMalformedDecision(t *testing.T) {
 // The stream contract, on every path that writes: a dead sink is
 // reported as an I/O failure, never as a verdict.
 func TestAssertAdvisoriesOutputFailures(t *testing.T) {
-	scanPath, vexDir := advisoryFixture(t, scanConfig+calledFinding, "not_affected")
+	advisory := advisoryFixture(t, scanConfig+calledFinding, "not_affected")
 
-	args := []string{"assert", "advisories", "--scan", scanPath, "--vex", vexDir, "--subject", "."}
+	args := []string{"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex, "--subject", "."}
 
 	t.Run("dead stdout during a passing run", func(t *testing.T) {
+		e := newTestEnv(t)
 		var stderr bytes.Buffer
 
-		if code := Run(args, failWriterI{}, &stderr); code != exitIO {
+		if code := runIn(t, e, args, failWriterI{}, &stderr); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})
 
 	t.Run("dead stdout during a --json run", func(t *testing.T) {
+		e := newTestEnv(t)
 		var stderr bytes.Buffer
 
-		if code := Run(append(append([]string{}, args...), "--json"), failWriterI{}, &stderr); code != exitIO {
+		if code := runIn(t, e, append(append([]string{}, args...), "--json"), failWriterI{}, &stderr); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})
 
 	t.Run("dead stderr on a usage error", func(t *testing.T) {
-		if code := Run([]string{"assert", "advisories"}, failWriterI{}, failWriterI{}); code != exitIO {
+		e := newTestEnv(t)
+		if code := runIn(t, e, []string{"assert", "advisories"}, failWriterI{}, failWriterI{}); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})
 
 	t.Run("dead stderr while refusing an unreadable scan", func(t *testing.T) {
+		e := newTestEnv(t)
 		unreadable := []string{
 			"assert", "advisories", "--scan", filepath.Join(t.TempDir(), "absent.json"),
-			"--vex", vexDir, "--subject", ".",
+			"--vex", advisory.vex, "--subject", ".",
 		}
-		if code := Run(unreadable, failWriterI{}, failWriterI{}); code != exitIO {
+		if code := runIn(t, e, unreadable, failWriterI{}, failWriterI{}); code != exitIO {
 			t.Fatalf("Run = %d, want %d", code, exitIO)
 		}
 	})

@@ -73,42 +73,29 @@ func TestChainRefusesAnUnprovableTail(t *testing.T) {
 		want  string
 	}{
 		{
-			name: "the tail's note cannot be read",
+			// Whole in the history the tail was proven from, gone from
+			// the store the pointer hashes it out of.
+			name: "the tail's stored note is gone",
 			spoil: func(t *testing.T, w *world) {
 				t.Helper()
-				w.g.readErr = map[string]error{"Note:" + rev1: fakeError("blob unreadable")}
+				w.g.mangle = map[string][]byte{rev1: nil}
 			},
-			want: "blob unreadable",
+			want: "the ledger tail " + rev1 + " has no note — the chain has no tail to extend",
 		},
 		{
-			name: "the tail's note stops being JSON between the two reads",
+			name: "a link's predicate says nothing of the ledger",
 			spoil: func(t *testing.T, w *world) {
 				t.Helper()
-				// Whole when the chain is discovered, broken when the
-				// tail is proven: the emitter reads the note twice.
-				once := 1
-				w.g.mangle = map[string][]byte{rev1: []byte("not json")}
-				w.g.mangleAfter = map[string]*int{rev1: &once}
+				stmt := linkStatement(t, rev1, map[string]any{"repository": "acme/widget"})
+				w.g.notes[rev1] = handNote(t, stmt, stmt)
 			},
-			want: "is not a chain link",
-		},
-		{
-			name: "the tail's note becomes a retired format",
-			spoil: func(t *testing.T, w *world) {
-				t.Helper()
-				once := 1
-				w.g.mangle = map[string][]byte{rev1: []byte(`{"version": 1}`)}
-				w.g.mangleAfter = map[string]*int{rev1: &once}
-			},
-			want: "is not a chain link",
+			want: "emit: link at " + rev1 + ": ",
 		},
 		{
 			name: "the tail's statement is not a statement",
 			spoil: func(t *testing.T, w *world) {
 				t.Helper()
-				w.g.mangle = map[string][]byte{
-					rev1: handNote(t, []byte("not json"), []byte("not json")),
-				}
+				w.g.notes[rev1] = handNote(t, []byte("not json"), []byte("not json"))
 			},
 			want: "statement",
 		},
@@ -122,7 +109,7 @@ func TestChainRefusesAnUnprovableTail(t *testing.T) {
 					"predicateType": sourceType,
 					"predicate":     map[string]any{"ledgerPrev": nil},
 				})
-				w.g.mangle = map[string][]byte{rev1: handNote(t, stmt, stmt)}
+				w.g.notes[rev1] = handNote(t, stmt, stmt)
 			},
 			want: "no subject carries a gitCommit digest",
 		},
@@ -131,7 +118,7 @@ func TestChainRefusesAnUnprovableTail(t *testing.T) {
 			spoil: func(t *testing.T, w *world) {
 				t.Helper()
 				stmt := linkStatement(t, rev4, map[string]any{"ledgerPrev": nil})
-				w.g.mangle = map[string][]byte{rev1: handNote(t, stmt, stmt)}
+				w.g.notes[rev1] = handNote(t, stmt, stmt)
 			},
 			want: "attests a different revision",
 		},
@@ -204,14 +191,48 @@ func TestChainRefusesAnUnreadableLedgerState(t *testing.T) {
 func TestChainRefusesMangledStorage(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
-	w.in.Rev = rev1
-	w.in.Genesis = true
-	w.g.mangle = map[string][]byte{rev1: []byte("storage ate the note")}
+	const refused = "emit: the stored note for " + rev1 + " no longer reads as a link — refusing to extend it"
 
-	err := w.emit(t)
-	if err == nil || !strings.Contains(err.Error(), "no longer decodes as a link") {
-		t.Fatalf("Chain = %v, want the read-back refusal", err)
+	for _, tt := range []struct{ name, stored, want string }{
+		{name: "not a link at all", stored: "storage ate the note", want: refused},
+		{
+			name: "a malformed link", stored: `{"version": 2}`,
+			want: refused + ": chain: version 2 is not 3 — earlier formats were retired whole with their ledgers",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			w.in.Rev = rev1
+			w.in.Genesis = true
+			w.g.mangle = map[string][]byte{rev1: []byte(tt.stored)}
+
+			if err := w.emit(t); err == nil || err.Error() != tt.want {
+				t.Fatalf("Chain = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// TestChainRefusesAMalformedLink: a note on the walked history that
+// claims to be a link and is not a valid one stops the emission. Read
+// as a hole, it would be overwritten by a healed link.
+func TestChainRefusesAMalformedLink(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.found(t)
+	w.g.notes[rev2] = []byte(`{"version": 2}`)
+
+	want := "emit: the note on " + rev2 + " is not a valid link: chain: version 2 is not 3" +
+		" — earlier formats were retired whole with their ledgers"
+	if err := w.emit(t); err == nil || err.Error() != want {
+		t.Fatalf("Chain = %v, want %q", err, want)
+	}
+
+	if w.g.pushes != 1 {
+		t.Errorf("pushes = %d, want the founding's one", w.g.pushes)
 	}
 }
 

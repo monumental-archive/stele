@@ -29,7 +29,7 @@ func commitsOnly(t *testing.T, src *gittest.Repo) string {
 			"+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*",
 		},
 	} {
-		cmd := exec.Command("git", args...) //nolint:gosec,noctx // fixed executable, test-owned args
+		cmd := exec.CommandContext(t.Context(), "git", args...)
 		cmd.Env = gitrepo.Env()
 
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -48,7 +48,7 @@ func TestHasCommit(t *testing.T) {
 
 	src := gittest.New(t)
 	held := src.Commit("feat: on main")
-	_, tagSHA := src.Annotated("v1.0.0", held, "release-mint[bot]", false)
+	tagSHA := src.Annotated("v1.0.0", held, "release-mint[bot]", false).SHA
 	src.Git("checkout", "-q", "-b", "gone")
 	gone := src.Commit("feat: on a branch deleted before the fetch")
 	src.Git("checkout", "-q", "main")
@@ -56,12 +56,12 @@ func TestHasCommit(t *testing.T) {
 
 	dir := commitsOnly(t, src)
 
-	r, err := gitrepo.OpenObjects(dir)
+	r, err := gitrepo.Open(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command("git", "-C", dir, "hash-object", "-w", "--stdin") //nolint:gosec,noctx // test-owned args
+	cmd := exec.CommandContext(t.Context(), "git", "-C", dir, "hash-object", "-w", "--stdin")
 	cmd.Env = gitrepo.Env()
 	cmd.Stdin = bytes.NewReader([]byte("a blob\n"))
 
@@ -98,7 +98,7 @@ func TestHasCommit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := r.HasCommit(tc.oid)
+			got, err := r.HasCommit(t.Context(), tc.oid)
 
 			switch {
 			case tc.want == "" && err != nil:
@@ -114,6 +114,26 @@ func TestHasCommit(t *testing.T) {
 	}
 }
 
+// TestAnInheritedTraceIsNoAnswer: git's trace goes to stderr, where
+// "not held" is the empty one, so an operator who traces their own git
+// must not turn an absence into a failure (stele#675).
+func TestAnInheritedTraceIsNoAnswer(t *testing.T) {
+	t.Setenv("GIT_TRACE", "1")
+
+	src := gittest.New(t)
+	src.Commit("feat: on main")
+
+	r, err := gitrepo.Open(t.Context(), src.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := r.HasCommit(t.Context(), "0123456789abcdef0123456789abcdef01234567")
+	if held || err != nil {
+		t.Fatalf("HasCommit of an absent commit = %v, %v, want not held and no error", held, err)
+	}
+}
+
 // TestHasCommitOnAStoreGitCannotRead: a store that stopped being one
 // is git failing, never "not held".
 func TestHasCommitOnAStoreGitCannotRead(t *testing.T) {
@@ -123,7 +143,7 @@ func TestHasCommitOnAStoreGitCannotRead(t *testing.T) {
 	held := src.Commit("feat: on main")
 	dir := commitsOnly(t, src)
 
-	r, err := gitrepo.OpenObjects(dir)
+	r, err := gitrepo.Open(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +152,7 @@ func TestHasCommitOnAStoreGitCannotRead(t *testing.T) {
 		t.Fatal(rerr)
 	}
 
-	got, err := r.HasCommit(held)
+	got, err := r.HasCommit(t.Context(), held)
 	if got || err == nil || !strings.Contains(err.Error(), "gitrepo: is "+held+" held: git cat-file -e: exit status 128") {
 		t.Fatalf("HasCommit = %v, %v; want the failure named, never an absence", got, err)
 	}

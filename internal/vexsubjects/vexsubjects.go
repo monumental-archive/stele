@@ -21,6 +21,7 @@
 package vexsubjects
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -91,7 +92,9 @@ type Deriver struct {
 // subject set. A subject set that silently lost a release is a signed
 // claim that says less than the truth, and nothing downstream can
 // tell that from a decision that genuinely reached fewer releases.
-func (d *Deriver) Affected(repos []string, decisions *vexjoin.Decisions, origin string) (*Document, error) {
+func (d *Deriver) Affected(
+	ctx context.Context, repos []string, decisions *vexjoin.Decisions, origin string,
+) (*Document, error) {
 	if decisions.Len() == 0 {
 		return nil, fmt.Errorf("vexsubjects: %s decides nothing — a document with no versioned product"+
 			" cannot reach a release", origin)
@@ -104,14 +107,14 @@ func (d *Deriver) Affected(repos []string, decisions *vexjoin.Decisions, origin 
 	w := &sbomwalk.Walk{Org: d.Org, SBOMSuffix: d.SBOMSuffix, Forge: d.Forge, Scanner: d.Scanner}
 	a := &affected{d: d, decisions: decisions, byRelease: map[string]map[string]bool{}}
 
-	if err := w.Releases(repos, a.inventory); err != nil {
+	if err := w.Releases(ctx, repos, a.inventory); err != nil {
 		return nil, err
 	}
 
 	doc := &Document{Decision: origin, Releases: a.releases}
 
 	for i := range a.releases {
-		subjects, err := d.subjects(a.releases[i])
+		subjects, err := d.subjects(ctx, a.releases[i])
 		if err != nil {
 			return nil, err
 		}
@@ -192,8 +195,8 @@ func (a *affected) inventory(inv *sbomwalk.Inventory) error {
 // subjects a claim is bound to. A release that ships a named package
 // and no manifest refuses the derivation: the claim would name a
 // release nothing pins.
-func (d *Deriver) subjects(r Release) ([]Subject, error) {
-	raw, err := d.Forge.Asset(d.Org, r.Repo, r.Tag, d.Checksums)
+func (d *Deriver) subjects(ctx context.Context, r Release) ([]Subject, error) {
+	raw, err := d.Forge.Asset(ctx, d.Org, r.Repo, r.Tag, d.Checksums)
 	if err != nil {
 		return nil, fmt.Errorf("vexsubjects: %s ships a named package but its %s is unreadable: %w",
 			r.Subject(), d.Checksums, err)

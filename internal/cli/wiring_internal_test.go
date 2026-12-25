@@ -1,15 +1,17 @@
-// The production wiring itself: the effect seams every other test
-// swaps away, plus the adapters between this layer and the trust
+// The production wiring itself: the constructors every other test
+// replaces, plus the adapters between this layer and the trust
 // boundary. Nothing here is a stand-in — the trusted roots and
 // bundles are upstream's own signed material, and the git repository
-// is a real one — because a seam proven only through its fake proves
-// the fake.
+// is a real one — because a constructor proven only through its fake
+// proves the fake.
 
 package cli
 
 import (
 	"bytes"
 	"encoding/hex"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,11 +20,13 @@ import (
 
 	"github.com/sigstore/sigstore-go/pkg/testing/data"
 
+	"github.com/monumental-archive/stele/internal/ctlog"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/ghstore"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/oci"
 	"github.com/monumental-archive/stele/internal/osv"
+	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/standin"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -39,7 +43,7 @@ const (
 )
 
 // upstreamRoot marshals one of upstream's trusted roots back to the
-// JSON the seam reads.
+// JSON the verifier is built from.
 func upstreamRoot(t *testing.T, name string) []byte {
 	t.Helper()
 
@@ -69,7 +73,7 @@ func upstreamBundle(t *testing.T, name string) []byte {
 func TestNewBundleVerifier(t *testing.T) {
 	t.Parallel()
 
-	bv, err := newBundleVerifier(upstreamRoot(t, "public-good.json"))
+	bv, err := newEnv(io.Discard, io.Discard).newBundleVerifier(upstreamRoot(t, "public-good.json"))
 	if err != nil {
 		t.Fatalf("newBundleVerifier = %v", err)
 	}
@@ -78,7 +82,7 @@ func TestNewBundleVerifier(t *testing.T) {
 		t.Fatalf("newBundleVerifier returned %T, want the trust adapter", bv)
 	}
 
-	if _, err := newBundleVerifier([]byte("not json")); err == nil ||
+	if _, err := newEnv(io.Discard, io.Discard).newBundleVerifier([]byte("not json")); err == nil ||
 		!strings.Contains(err.Error(), "trusted root") {
 		t.Fatalf("newBundleVerifier(junk) = %v, want the trusted-root refusal", err)
 	}
@@ -91,7 +95,7 @@ func TestNewBundleVerifier(t *testing.T) {
 func TestTrustAdapterBlob(t *testing.T) {
 	t.Parallel()
 
-	bv, err := newBundleVerifier(upstreamRoot(t, "scaffolding.json"))
+	bv, err := newEnv(io.Discard, io.Discard).newBundleVerifier(upstreamRoot(t, "scaffolding.json"))
 	if err != nil {
 		t.Fatalf("newBundleVerifier = %v", err)
 	}
@@ -126,7 +130,7 @@ func TestTrustAdapterBlob(t *testing.T) {
 func TestTrustAdapterRefusals(t *testing.T) {
 	t.Parallel()
 
-	bv, err := newBundleVerifier(upstreamRoot(t, "public-good.json"))
+	bv, err := newEnv(io.Discard, io.Discard).newBundleVerifier(upstreamRoot(t, "public-good.json"))
 	if err != nil {
 		t.Fatalf("newBundleVerifier = %v", err)
 	}
@@ -165,7 +169,7 @@ func TestTrustAdapterRefusals(t *testing.T) {
 func TestTrustAdapterWorkflow(t *testing.T) {
 	t.Parallel()
 
-	bv, err := newBundleVerifier(upstreamRoot(t, "public-good.json"))
+	bv, err := newEnv(io.Discard, io.Discard).newBundleVerifier(upstreamRoot(t, "public-good.json"))
 	if err != nil {
 		t.Fatalf("newBundleVerifier = %v", err)
 	}
@@ -205,7 +209,7 @@ func TestTrustAdapterWorkflow(t *testing.T) {
 func TestTrustAdapterMeasures(t *testing.T) {
 	t.Parallel()
 
-	bv, err := newBundleVerifier(upstreamRoot(t, "scaffolding.json"))
+	bv, err := newEnv(io.Discard, io.Discard).newBundleVerifier(upstreamRoot(t, "scaffolding.json"))
 	if err != nil {
 		t.Fatalf("newBundleVerifier = %v", err)
 	}
@@ -259,7 +263,7 @@ func TestTrustAdapterMeasures(t *testing.T) {
 func TestTrustAdapterPeek(t *testing.T) {
 	t.Parallel()
 
-	bv, err := newBundleVerifier(upstreamRoot(t, "public-good.json"))
+	bv, err := newEnv(io.Discard, io.Discard).newBundleVerifier(upstreamRoot(t, "public-good.json"))
 	if err != nil {
 		t.Fatalf("newBundleVerifier = %v", err)
 	}
@@ -274,7 +278,7 @@ func TestTrustAdapterPeek(t *testing.T) {
 	}
 }
 
-// TestNewStore pins the store seam's two decisions: which token the
+// TestNewStore pins the store constructor's two decisions: which token the
 // environment supplies, and the auditor stance behind --no-retry.
 func TestNewStore(t *testing.T) {
 	tokens := []struct {
@@ -293,7 +297,7 @@ func TestNewStore(t *testing.T) {
 			t.Setenv("GITHUB_TOKEN", tc.gitHubTok)
 			t.Setenv("GH_TOKEN", tc.ghTok)
 
-			c, ok := newStore(false).(*ghstore.Client)
+			c, ok := newEnv(io.Discard, io.Discard).newStore(false).(*ghstore.Client)
 			if !ok {
 				t.Fatalf("newStore returned %T, want the API client", c)
 			}
@@ -312,7 +316,7 @@ func TestNewStore(t *testing.T) {
 		t.Setenv("GITHUB_TOKEN", "")
 		t.Setenv("GH_TOKEN", "")
 
-		c, ok := newStore(true).(*ghstore.Client)
+		c, ok := newEnv(io.Discard, io.Discard).newStore(true).(*ghstore.Client)
 		if !ok {
 			t.Fatalf("newStore returned %T, want the API client", c)
 		}
@@ -323,7 +327,7 @@ func TestNewStore(t *testing.T) {
 	})
 }
 
-// TestNewForge pins the same token contract on the forge seam.
+// TestNewForge pins the same token contract on the forge.
 func TestNewForge(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
@@ -337,7 +341,7 @@ func TestNewForge(t *testing.T) {
 			t.Setenv("GITHUB_TOKEN", tc.gitHubTok)
 			t.Setenv("GH_TOKEN", tc.ghTok)
 
-			c, ok := newForge().(*gh.Client)
+			c, ok := newEnv(io.Discard, io.Discard).newForge().(*gh.Client)
 			if !ok {
 				t.Fatalf("newForge returned %T, want the API client", c)
 			}
@@ -349,24 +353,34 @@ func TestNewForge(t *testing.T) {
 	}
 }
 
-// TestDefaultSeamsAreTheLiveImplementations: the zero configuration
-// must be the production one. A seam left nil would panic on its
-// first use, and a seam pointing at a test double would ship a binary
-// that judges nothing.
-func TestDefaultSeamsAreTheLiveImplementations(t *testing.T) {
+// TestNewEnvHoldsTheLiveImplementations: the environment the binary runs
+// in must be the production one. A field left nil would panic on its
+// first use, and one pointing at a test double would ship a binary that
+// judges nothing.
+func TestNewEnvHoldsTheLiveImplementations(t *testing.T) {
 	t.Parallel()
 
-	if _, ok := newOCIReader().(oci.Client); !ok {
-		t.Errorf("newOCIReader = %T, want the live registry client", newOCIReader())
+	e := newEnv(io.Discard, io.Discard)
+
+	if _, ok := e.newOCIReader().(oci.Client); !ok {
+		t.Errorf("env.newOCIReader = %T, want the live registry client", e.newOCIReader())
 	}
 
-	if _, ok := newScanner().(osv.Runner); !ok {
-		t.Errorf("newScanner = %T, want the osv-scanner runner", newScanner())
+	if _, ok := e.newScanner().(osv.Runner); !ok {
+		t.Errorf("env.newScanner = %T, want the osv-scanner runner", e.newScanner())
+	}
+
+	if _, ok := e.newLogHTTP().(*http.Client); !ok {
+		t.Errorf("env.newLogHTTP = %T, want the live client", e.newLogHTTP())
+	}
+
+	if _, ok := e.newLogClock().(ctlog.WallClock); !ok {
+		t.Errorf("env.newLogClock = %T, want the wall clock", e.newLogClock())
 	}
 }
 
 // gitWorld builds a real one-commit repository — the git boundary is
-// what these seams open, and a fake git here would leave the seam
+// what the openers open, and a fake git here would leave them
 // untested.
 func gitWorld(t *testing.T) string {
 	t.Helper()
@@ -376,7 +390,7 @@ func gitWorld(t *testing.T) string {
 	git := func(args ...string) {
 		t.Helper()
 
-		cmd := exec.Command("git", //nolint:gosec,noctx // fixed executable, test-owned args
+		cmd := exec.CommandContext(t.Context(), "git",
 			append([]string{"-C", dir}, args...)...)
 		// gitrepo.Env, never os.Environ: a hook exporting GIT_DIR
 		// overrides -C outright, and a fixture that inherited one
@@ -407,30 +421,40 @@ func gitWorld(t *testing.T) string {
 	return dir
 }
 
-// TestGitSeamsOpenRealRepositories: both git seams open a real clone
+// TestTheGitOpenersReadRealRepositories: both open a real clone
 // and refuse a directory that is not one — the walk's first input is
 // the checkout, and "no history" must be a refusal rather than an
 // empty walk that reports coverage over nothing.
-func TestGitSeamsOpenRealRepositories(t *testing.T) {
+func TestTheGitOpenersReadRealRepositories(t *testing.T) {
 	t.Parallel()
 
 	dir := gitWorld(t)
+	e := newEnv(io.Discard, io.Discard)
+	protected := func(name string) *policy.ProtectedBranch {
+		notesRef := "refs/notes/commits"
 
-	if _, err := openHistory(dir, "refs/notes/commits"); err != nil {
-		t.Errorf("openHistory over a real clone = %v", err)
+		return &policy.ProtectedBranch{Name: &name, NotesRef: &notesRef}
 	}
 
-	if _, err := openDeriveGit(dir); err != nil {
+	if _, err := openCloneHistory(t.Context(), dir, protected("main")); err != nil {
+		t.Errorf("openCloneHistory over a real clone = %v", err)
+	}
+
+	if h, err := openCloneHistory(t.Context(), dir, protected("absent")); err == nil || h != nil {
+		t.Errorf("openCloneHistory at a ref the clone does not have = %v, %v", h, err)
+	}
+
+	if _, err := e.openDeriveGit(t.Context(), dir); err != nil {
 		t.Errorf("openDeriveGit over a real clone = %v", err)
 	}
 
 	notARepo := t.TempDir()
 
-	if _, err := openHistory(notARepo, "refs/notes/commits"); err == nil {
-		t.Error("openHistory accepted a directory that is not a clone")
+	if _, err := openCloneHistory(t.Context(), notARepo, protected("main")); err == nil {
+		t.Error("openCloneHistory accepted a directory that is not a clone")
 	}
 
-	if _, err := openDeriveGit(notARepo); err == nil {
+	if _, err := e.openDeriveGit(t.Context(), notARepo); err == nil {
 		t.Error("openDeriveGit accepted a directory that is not a clone")
 	}
 }
@@ -454,7 +478,7 @@ func TestCosignSignerGuards(t *testing.T) {
 	t.Run("preflight accepts a cosign that runs", func(t *testing.T) {
 		fakeCosign(t)
 
-		if err := newSigner(t.TempDir()).Check(); err != nil {
+		if err := newEnv(io.Discard, io.Discard).newSigner(t.TempDir()).Check(t.Context()); err != nil {
 			t.Fatalf("Check = %v", err)
 		}
 	})
@@ -462,7 +486,7 @@ func TestCosignSignerGuards(t *testing.T) {
 	t.Run("preflight refuses an absent cosign by name", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
 
-		if err := newSigner(t.TempDir()).Check(); err == nil ||
+		if err := newEnv(io.Discard, io.Discard).newSigner(t.TempDir()).Check(t.Context()); err == nil ||
 			!strings.Contains(err.Error(), "not usable on PATH") {
 			t.Fatalf("Check = %v, want the preflight refusal", err)
 		}
@@ -471,7 +495,7 @@ func TestCosignSignerGuards(t *testing.T) {
 	t.Run("a cosign that writes no bundle refuses", func(t *testing.T) {
 		fakeCosign(t)
 
-		if _, err := newSigner(t.TempDir()).Sign([]byte("{}")); err == nil ||
+		if _, err := newEnv(io.Discard, io.Discard).newSigner(t.TempDir()).Sign(t.Context(), []byte("{}")); err == nil ||
 			!strings.Contains(err.Error(), "reading the signed bundle") {
 			t.Fatalf("Sign = %v, want the missing-bundle refusal", err)
 		}
@@ -480,9 +504,9 @@ func TestCosignSignerGuards(t *testing.T) {
 	t.Run("a staging directory that does not exist refuses", func(t *testing.T) {
 		fakeCosign(t)
 
-		signer := newSigner(filepath.Join(t.TempDir(), "absent"))
+		signer := newEnv(io.Discard, io.Discard).newSigner(filepath.Join(t.TempDir(), "absent"))
 
-		if _, err := signer.Sign([]byte("{}")); err == nil ||
+		if _, err := signer.Sign(t.Context(), []byte("{}")); err == nil ||
 			!strings.Contains(err.Error(), "staging the payload") {
 			t.Fatalf("Sign = %v, want the staging refusal", err)
 		}

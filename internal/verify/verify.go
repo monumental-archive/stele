@@ -7,12 +7,13 @@
 // level report) cannot hold a verdict the checks did not return.
 //
 // Org conventions enter through the policy; effects enter through
-// the Store, History and BundleVerifier interfaces so every guard
+// the Store, HistorySource and BundleVerifier interfaces so every guard
 // branch is reachable from a table test (the repo law). Spec
 // constants live in the spec packages this engine composes.
 package verify
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -29,7 +30,7 @@ import (
 // success after failing to write latches errors in the closure.
 type Logf func(format string, args ...any)
 
-// Coords names the release (or repository) under verification —
+// Coords names the release under verification —
 // the verification subject every expectation is derived from,
 // never the verifier's own identity (docs/policy-schema.md,
 // disagreement 2).
@@ -40,11 +41,37 @@ type Coords struct {
 }
 
 // Slug is the owner/repo form GitHub APIs and policies speak.
-func (c Coords) Slug() string { return c.Owner + "/" + c.Repo }
+func (c Coords) Slug() string { return c.Repository().Slug() }
 
 // Version is the tag without its leading v — the org convention
 // linking the two, applied in one place.
 func (c Coords) Version() string { return strings.TrimPrefix(c.Tag, "v") }
+
+// Repository is the repository the coordinates name, without the
+// release: what a source chain is verified for.
+func (c Coords) Repository() Repository { return Repository{Owner: c.Owner, Name: c.Repo} }
+
+// Repository names one repository and nothing else. A source chain
+// belongs to a branch and its links are signed per commit, before any
+// tag exists, so the chain walk takes this and a release cannot reach
+// it.
+type Repository struct {
+	Owner string
+	Name  string
+}
+
+// Slug is the owner/repo form GitHub APIs and policies speak.
+func (r Repository) Slug() string { return r.Owner + "/" + r.Name }
+
+// validate refuses a repository that could not be one: every
+// expectation of a chain is substituted from it.
+func (r Repository) validate() error {
+	if !nameRE.MatchString(r.Owner) || !nameRE.MatchString(r.Name) {
+		return fmt.Errorf("verify: owner/repo %q/%q is not a plausible repository", r.Owner, r.Name)
+	}
+
+	return nil
+}
 
 // Subject is one released artifact: a file's name or an image's
 // untagged reference, and the sha256 the release claims for it.
@@ -75,9 +102,10 @@ type StoredBundle struct {
 
 // Store fetches the attestation bundles published for one artifact
 // digest — the same API a stranger queries, which is what makes a
-// fetch here also a persistence proof.
+// fetch here also a persistence proof. The engine reads one through a
+// StoreView, so an implementation need remember nothing.
 type Store interface {
-	Bundles(slug, sha256Hex string) ([]StoredBundle, error)
+	Bundles(ctx context.Context, slug, sha256Hex string) ([]StoredBundle, error)
 }
 
 // BundleVerifier is the cryptographic boundary, interface-shaped so
@@ -114,9 +142,8 @@ var (
 	nameRE  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 	hex40RE = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	hex64RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	// Any fully qualified ref: the caller may fetch the branch into a
-	// local mapping (the audit's refs/sa/main); the BRANCH the policy
-	// judges is named separately.
+	// Any fully qualified ref: what a walk that reads no policy may
+	// start from.
 	refRE = regexp.MustCompile(`^refs/.+$`)
 )
 
@@ -124,15 +151,26 @@ var (
 // every leg that puts a caller's tag into an address holds it to.
 func PlausibleTag(tag string) bool { return tagRE.MatchString(tag) }
 
+// QualifiedRef refuses a branch ref that is not fully qualified. It is
+// for the measurement, which takes no policy: a leg that has one finds
+// the branch in it (policy.Source.Branch), which holds the ref to more.
+func QualifiedRef(ref string) error {
+	if !refRE.MatchString(ref) {
+		return fmt.Errorf("verify: ref %q is not a fully qualified branch ref", ref)
+	}
+
+	return nil
+}
+
 // validateCoords refuses coordinates that could not name a release:
 // every downstream expectation is substituted from these, so a
 // malformed coordinate is a malformed expectation.
-func validateCoords(c Coords, requireTag bool) error {
-	if !nameRE.MatchString(c.Owner) || !nameRE.MatchString(c.Repo) {
-		return fmt.Errorf("verify: owner/repo %q/%q is not a plausible repository", c.Owner, c.Repo)
+func validateCoords(c Coords) error {
+	if err := c.Repository().validate(); err != nil {
+		return err
 	}
 
-	if requireTag && !tagRE.MatchString(c.Tag) {
+	if !tagRE.MatchString(c.Tag) {
 		return fmt.Errorf("verify: tag %q is not a plausible release tag", c.Tag)
 	}
 
@@ -159,23 +197,6 @@ func validateSubjects(subjects []Subject) error {
 	return nil
 }
 
-// Expand substitutes the policy template vocabulary for one release —
-// the one expansion every leg that writes or judges a templated field
-// uses, so an emitter and the verifier judging its output cannot
-// expand the same template two ways.
-func Expand(tmpl string, c Coords) string { return expand(tmpl, c) }
-
-// expand substitutes the policy template vocabulary — verbatim,
-// nothing else interpolated (docs/policy-schema.md).
-func expand(tmpl string, c Coords) string {
-	return strings.NewReplacer(
-		"{owner}", c.Owner,
-		"{repo}", c.Repo,
-		"{tag}", c.Tag,
-		"{version}", c.Version(),
-	).Replace(tmpl)
-}
-
 // ReleaseResource is the release's resource URI: the policy's
 // build.resourceUri expanded for the coordinates — the one definition
 // the release verdict names and any other document speaking for the
@@ -185,16 +206,7 @@ func ReleaseResource(p *policy.Policy, c Coords) (string, error) {
 		return "", errors.New("verify: the policy declares no build.resourceUri — the release names no resource")
 	}
 
-	return expand(*p.Build.ResourceURI, c), nil
-}
-
-// expandWorkflow substitutes the identity-role placeholders (#82):
-// a workflow identity templated `{owner}/{repo}/…` names the
-// repository under verification's own workflow — the self-attesting
-// topology. Only owner and repo: identities are roles, not per-tag
-// wildcards (the policy loader enforces the vocabulary).
-func expandWorkflow(workflow string, c Coords) string {
-	return strings.NewReplacer("{owner}", c.Owner, "{repo}", c.Repo).Replace(workflow)
+	return p.Build.ResourceURI.For(c.Owner, c.Repo, c.Tag, c.Version()), nil
 }
 
 // workflowSAN renders the certificate identity a workflow signs

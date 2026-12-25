@@ -51,7 +51,7 @@ func TestSHA256RepositoryIsRefusedByName(t *testing.T) {
 
 	fx := sha256Repo(t)
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
@@ -60,39 +60,42 @@ func TestSHA256RepositoryIsRefusedByName(t *testing.T) {
 		t.Fatalf("tip = %q, want a 64-hex SHA-256 object id", fx.tip)
 	}
 
-	if _, err := r.Tip("refs/heads/main"); err == nil || !strings.Contains(err.Error(), "not a commit") {
-		t.Errorf("Tip = %v, want the non-revision refusal", err)
+	if tip, err := r.Tip(t.Context(), "refs/heads/main"); tip != "" || err == nil ||
+		!strings.Contains(err.Error(), "not a commit") {
+		t.Errorf("Tip = %q, %v, want the non-revision refusal", tip, err)
 	}
 
-	if _, err := r.Note(fx.tip); err == nil || !strings.Contains(err.Error(), "not a blob id") {
+	if _, err := r.Snapshot(t.Context(), "refs/heads/main", notesRef); err == nil ||
+		!strings.Contains(err.Error(), "not a commit") {
+		t.Errorf("Snapshot = %v, want the non-revision refusal", err)
+	}
+
+	if _, err := ledgerAt(t, fx.dir).Note(t.Context(), fx.tip); err == nil ||
+		!strings.Contains(err.Error(), "not a blob id") {
 		t.Errorf("Note = %v, want the non-blob refusal", err)
 	}
 
-	if _, err := r.Commits("", fx.tip); err == nil || !strings.Contains(err.Error(), "not a revision") {
+	if _, err := r.Commits(t.Context(), "", fx.tip); err == nil || !strings.Contains(err.Error(), "not a revision") {
 		t.Errorf("Commits = %v, want the non-revision refusal", err)
 	}
 }
 
-// TestParentReadsRequireAFullRevision: rev-list echoes the revision it
-// resolved, and both parent reads check that echo against what they
-// were asked for. A symbolic or abbreviated name resolves to something
-// else, and a ledger keyed by "HEAD" points at nothing.
-func TestParentReadsRequireAFullRevision(t *testing.T) {
+// TestParentsRequiresAFullRevision: rev-list echoes the revision it
+// resolved, and the read checks that echo against what it was asked
+// for. A symbolic or abbreviated name resolves to something else, and a
+// predicate keyed by "HEAD" points at nothing.
+func TestParentsRequiresAFullRevision(t *testing.T) {
 	t.Parallel()
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
 
-	for _, name := range []string{"HEAD", fx.tip[:8]} {
-		if _, err := r.Parent(name); err == nil || !strings.Contains(err.Error(), "rev-list for") {
-			t.Errorf("Parent(%q) = %v, want the echo refusal", name, err)
-		}
-
-		if _, err := r.Parents(name); err == nil || !strings.Contains(err.Error(), "rev-list for") {
+	for _, name := range []string{"HEAD", "main", fx.tip[:8]} {
+		if _, err := r.Parents(t.Context(), name); err == nil || !strings.Contains(err.Error(), "rev-list for") {
 			t.Errorf("Parents(%q) = %v, want the echo refusal", name, err)
 		}
 	}
@@ -116,51 +119,22 @@ func TestNoteRefusesACorruptObjectStore(t *testing.T) {
 		t.Fatalf("removing the note blob: %v", err)
 	}
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
-	if err != nil {
-		t.Fatalf("Open = %v", err)
-	}
+	l := ledgerAt(t, fx.dir)
 
-	if _, err := r.Note(fx.tip); err == nil || !strings.Contains(err.Error(), "cat-file") {
+	if _, err := l.Note(t.Context(), fx.tip); err == nil || !strings.Contains(err.Error(), "cat-file") {
 		t.Fatalf("Note = %v, want the cat-file refusal", err)
-	}
-}
-
-// TestNotedRefusesANotesRefThatIsNotOne: the ref resolves — so the
-// absence shortcut does not fire — but it names a blob, not a notes
-// commit. An empty ledger and an unreadable one are different facts.
-func TestNotedRefusesANotesRefThatIsNotOne(t *testing.T) {
-	t.Parallel()
-
-	fx := repo(t)
-	git := gitCmd(t, fx.dir)
-
-	blob := git("notes", "list", fx.tip)
-	git("update-ref", notesRef, blob)
-
-	r, err := gitrepo.Open(fx.dir, notesRef)
-	if err != nil {
-		t.Fatalf("Open = %v", err)
-	}
-
-	if _, err := r.Noted(); err == nil || !strings.Contains(err.Error(), "notes list") {
-		t.Fatalf("Noted = %v, want the listing refusal", err)
 	}
 }
 
 // TestCommitterIdentRefusesWhenGitWillNotGuess: the ledger commit
 // needs an identity from the repository's own config, and
 // user.useConfigOnly is git's own switch for "do not invent one". The
-// refusal must be named here rather than an exit 128 mid-append.
+// identity the environment exports is not the repository's, so it does
+// not answer for it (stele#675). The refusal must be named here rather
+// than an exit 128 mid-append.
 func TestCommitterIdentRefusesWhenGitWillNotGuess(t *testing.T) {
-	// Not parallel: the identity also comes from the environment, and
-	// clearing it is process-wide.
-	for _, key := range []string{
-		"GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
-		"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "EMAIL",
-	} {
-		t.Setenv(key, "")
-	}
+	t.Setenv("GIT_COMMITTER_NAME", "somebody else")
+	t.Setenv("GIT_COMMITTER_EMAIL", "else@example.test")
 
 	fx := repo(t)
 	git := gitCmd(t, fx.dir)
@@ -169,12 +143,12 @@ func TestCommitterIdentRefusesWhenGitWillNotGuess(t *testing.T) {
 	git("config", "--unset", "user.email")
 	git("config", "user.useConfigOnly", "true")
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
 
-	if err := r.CommitterIdent(); err == nil || !strings.Contains(err.Error(), "no usable committer identity") {
+	if err := r.CommitterIdent(t.Context()); err == nil || !strings.Contains(err.Error(), "no usable committer identity") {
 		t.Fatalf("CommitterIdent = %v, want the named refusal", err)
 	}
 }
@@ -195,12 +169,7 @@ func TestDryRunPushRefusals(t *testing.T) {
 		git("config", "user.email", "t@example.com")
 		git("commit", "-q", "--allow-empty", "-m", "one")
 
-		r, err := gitrepo.Open(dir, notesRef)
-		if err != nil {
-			t.Fatalf("Open = %v", err)
-		}
-
-		if err := r.DryRunPushNotes("origin", "", "HEAD"); err == nil ||
+		if err := ledgerAt(t, dir).DryRunPushNotes(t.Context(), "origin", "", "HEAD"); err == nil ||
 			!strings.Contains(err.Error(), "nothing to prove a push against") {
 			t.Fatalf("DryRunPushNotes = %v, want the absent-ref refusal", err)
 		}
@@ -211,12 +180,7 @@ func TestDryRunPushRefusals(t *testing.T) {
 
 		fx := repo(t)
 
-		r, err := gitrepo.Open(fx.dir, notesRef)
-		if err != nil {
-			t.Fatalf("Open = %v", err)
-		}
-
-		if err := r.DryRunPushNotes("origin", "", "not-a-valid-object"); err == nil ||
+		if err := ledgerAt(t, fx.dir).DryRunPushNotes(t.Context(), "origin", "", "not-a-valid-object"); err == nil ||
 			!strings.Contains(err.Error(), "could not annotate") {
 			t.Fatalf("DryRunPushNotes = %v, want the annotate refusal", err)
 		}
@@ -232,17 +196,14 @@ func TestNetworkRefusals(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
-	if err != nil {
-		t.Fatalf("Open = %v", err)
-	}
+	l := ledgerAt(t, fx.dir)
 
-	if err := r.FetchNotes("no-such-remote", ""); err == nil ||
+	if err := l.FetchNotes(t.Context(), "no-such-remote", ""); err == nil ||
 		!strings.Contains(err.Error(), "fetch "+notesRef) {
 		t.Fatalf("FetchNotes = %v, want the fetch refusal", err)
 	}
 
-	if err := r.FetchNotes("no-such-remote", "a-token"); err == nil {
+	if err := l.FetchNotes(t.Context(), "no-such-remote", "a-token"); err == nil {
 		t.Fatal("FetchNotes with a token accepted a remote that does not exist")
 	}
 }
@@ -263,16 +224,13 @@ func TestTokenTravelsToTheRemote(t *testing.T) {
 	local("remote", "add", "origin", remoteDir)
 	local("push", "-q", "origin", "main")
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
-	if err != nil {
-		t.Fatalf("Open = %v", err)
-	}
+	l := ledgerAt(t, fx.dir)
 
-	if err := r.PushNotes("origin", "a-token"); err != nil {
+	if err := l.PushNotes(t.Context(), "origin", "a-token"); err != nil {
 		t.Fatalf("PushNotes with a token = %v", err)
 	}
 
-	if err := r.FetchNotes("origin", "a-token"); err != nil {
+	if err := l.FetchNotes(t.Context(), "origin", "a-token"); err != nil {
 		t.Fatalf("FetchNotes with a token = %v", err)
 	}
 }
@@ -290,7 +248,7 @@ func TestHistoryRefusesAVanishedClone(t *testing.T) {
 	git("config", "user.email", "t@example.com")
 	git("commit", "-q", "--allow-empty", "-m", "one")
 
-	r, err := gitrepo.Open(dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
@@ -299,7 +257,7 @@ func TestHistoryRefusesAVanishedClone(t *testing.T) {
 		t.Fatalf("removing the clone: %v", err)
 	}
 
-	if _, err := r.Tags("HEAD"); err == nil || !strings.Contains(err.Error(), "checking clone depth") {
+	if _, err := r.Tags(t.Context(), "HEAD"); err == nil || !strings.Contains(err.Error(), "checking clone depth") {
 		t.Fatalf("Tags = %v, want the depth-probe refusal", err)
 	}
 }
@@ -312,12 +270,12 @@ func TestTagsRefusesARefThatIsNotOne(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
+	r, err := gitrepo.Open(t.Context(), fx.dir)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
 
-	if _, err := r.Tags("refs/heads/no-such-branch"); err == nil ||
+	if _, err := r.Tags(t.Context(), "refs/heads/no-such-branch"); err == nil ||
 		!strings.Contains(err.Error(), "listing tags reachable from") {
 		t.Fatalf("Tags = %v, want the listing refusal", err)
 	}

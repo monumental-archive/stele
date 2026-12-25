@@ -26,6 +26,7 @@
 package npm
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -34,6 +35,7 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/proc"
 )
 
 // Package is one resolved dependency.
@@ -48,7 +50,7 @@ type Package struct {
 type Resolver interface {
 	// Tree returns the resolved production dependency tree for the
 	// package rooted at dir.
-	Tree(dir string) ([]byte, error)
+	Tree(ctx context.Context, dir string) ([]byte, error)
 }
 
 // Runner is the production Resolver over the npm binary.
@@ -57,7 +59,7 @@ type Runner struct {
 }
 
 // Tree implements Resolver.
-func (r Runner) Tree(dir string) ([]byte, error) {
+func (r Runner) Tree(ctx context.Context, dir string) ([]byte, error) {
 	bin := r.Bin
 	if bin == "" {
 		bin = "npm"
@@ -68,23 +70,24 @@ func (r Runner) Tree(dir string) ([]byte, error) {
 		"--omit=dev", "--omit=peer", "--omit=optional",
 	}
 
-	// The CLI has no cancellation surface, so context.Background is the
-	// honest parent — the same reading internal/cargo takes.
 	//nolint:gosec // the binary name is operator configuration, the dir is the caller's tree
-	cmd := exec.CommandContext(context.Background(), bin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 
-	out, err := cmd.Output()
-	if err != nil {
-		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
-			return nil, fmt.Errorf("npm: ls in %s: %w: %s", dir, err,
-				strings.TrimSpace(string(exitErr.Stderr)))
+	var stdout, stderr bytes.Buffer
+
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := proc.Run(ctx, cmd); err != nil {
+		if _, ok := errors.AsType[*exec.ExitError](err); ok {
+			return nil, fmt.Errorf("npm: ls in %s: %w: %s", dir, err, strings.TrimSpace(stderr.String()))
 		}
 
 		return nil, fmt.Errorf("npm: ls in %s: %w", dir, err)
 	}
 
-	return out, nil
+	return stdout.Bytes(), nil
 }
 
 // lsNode is one node of npm's own output shape, read leniently: it
@@ -102,21 +105,24 @@ type lsDoc struct {
 	Name string `json:"name"`
 }
 
-// Closure returns the shipped package and everything reachable from
-// it, the dependencies deduplicated by (name, version) and ordered.
-// The root travels as its own return value, never as a position in a
-// sorted list — the same contract as cargo.Closure, for the same
-// reason.
-//
-//nolint:gocritic // unnamedResult: the root, its dependencies, and any error
-func Closure(tree []byte) (Package, []Package, error) {
+// Closure is the shipped package and everything reachable from it, the
+// dependencies deduplicated by (name, version) and ordered. The root is
+// its own field, never a position in a sorted list — the same contract
+// as cargo.Closure, for the same reason.
+type Closure struct {
+	Root         Package
+	Dependencies []Package
+}
+
+// ReadClosure reads the shipped package's closure out of npm's tree.
+func ReadClosure(tree []byte) (Closure, error) {
 	doc, err := jsonx.DecodeForeign[lsDoc](tree)
 	if err != nil {
-		return Package{}, nil, fmt.Errorf("npm: ls output: %w", err)
+		return Closure{}, fmt.Errorf("npm: ls output: %w", err)
 	}
 
 	if doc.Name == "" || doc.Version == "" {
-		return Package{}, nil, errors.New("npm: the tree names no versioned root package — an inventory of an" +
+		return Closure{}, errors.New("npm: the tree names no versioned root package — an inventory of an" +
 			" unnamed artifact describes nothing a consumer can hold")
 	}
 
@@ -124,7 +130,7 @@ func Closure(tree []byte) (Package, []Package, error) {
 	seen := map[string]Package{}
 
 	if err := collect(doc.Dependencies, seen); err != nil {
-		return Package{}, nil, err
+		return Closure{}, err
 	}
 
 	// The root is not its own dependency: it is the artifact the
@@ -144,7 +150,7 @@ func Closure(tree []byte) (Package, []Package, error) {
 		return out[i].Version < out[j].Version
 	})
 
-	return root, out, nil
+	return Closure{Root: root, Dependencies: out}, nil
 }
 
 // collect walks one dependency map. npm's tree nests the SAME

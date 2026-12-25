@@ -79,13 +79,28 @@ func (b Board) Seed(published Board) error {
 		return err
 	}
 
-	for _, c := range held {
+	if len(held) == 0 {
+		return nil
+	}
+
+	from, err := os.OpenRoot(published.Dir)
+	if err != nil {
+		return fmt.Errorf("board: opening the published board: %w", err)
+	}
+
+	return errors.Join(b.copyCells(from, held), from.Close())
+}
+
+// copyCells copies both documents of every cell out of the published
+// board's directory.
+func (b Board) copyCells(from *os.Root, cells []Cell) error {
+	for _, c := range cells {
 		if err := os.MkdirAll(filepath.Join(b.Dir, c.Repo), dirPerm); err != nil {
 			return fmt.Errorf("board: seeding %s: %w", c, err)
 		}
 
-		for _, doc := range []func(Cell) string{published.reportPath, published.shieldPath} {
-			if err := copyCellFile(doc(c), filepath.Join(b.Dir, c.Repo, filepath.Base(doc(c)))); err != nil {
+		for _, name := range []string{c.reportName(), c.shieldName()} {
+			if err := b.copyCellFile(from, name); err != nil {
 				return fmt.Errorf("board: seeding %s: %w", c, err)
 			}
 		}
@@ -116,21 +131,24 @@ func (b Board) mustBeEmpty() error {
 // copyCellFile copies one document of a cell, if the published board
 // has it: a cell may hold its shield without its report or the other
 // way about, and each is copied as it stands.
-func copyCellFile(from, to string) error {
-	src, err := os.Open(from) //nolint:gosec // G304: a path built from the board's own layout
+func (b Board) copyCellFile(from *os.Root, name string) error {
+	doc, err := from.ReadFile(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 
 	if err != nil {
-		return fmt.Errorf("reading %s: %w", from, err)
+		return fmt.Errorf("reading %s: %w", filepath.Join(from.Name(), name), err)
 	}
-	defer src.Close() //nolint:errcheck // read-only close
+
+	to := filepath.Join(b.Dir, name)
 
 	staged, err := staged(to, func(w io.Writer) error {
-		_, cerr := io.Copy(w, src)
+		if _, werr := w.Write(doc); werr != nil {
+			return fmt.Errorf("staging %s: %w", to, werr)
+		}
 
-		return cerr //nolint:wrapcheck // staged wraps it with the path
+		return nil
 	})
 	if err != nil {
 		return err
@@ -160,22 +178,28 @@ func (b Board) Compare(published Board) ([]Drift, error) {
 		return nil, err
 	}
 
+	both := slices.DeleteFunc(slices.Clone(measured), func(c Cell) bool { return !slices.Contains(held, c) })
+
+	now, err := b.shields(both)
+	if err != nil {
+		return nil, fmt.Errorf("board: reading %w", err)
+	}
+
+	was, err := published.shields(both)
+	if err != nil {
+		return nil, fmt.Errorf("board: reading published %w", err)
+	}
+
 	var drift []Drift
 
 	for _, c := range measured {
-		if !slices.Contains(held, c) {
+		switch {
+		case !slices.Contains(both, c):
 			drift = append(drift, Drift{Cell: c, Kind: NeverPublished})
-
-			continue
-		}
-
-		d, differs, cerr := b.differs(published, c)
-		if cerr != nil {
-			return nil, cerr
-		}
-
-		if differs {
-			drift = append(drift, d)
+		case !bytes.Equal(now[c], was[c]):
+			drift = append(drift, Drift{
+				Cell: c, Kind: Differs, Published: shieldMessage(was[c]), Measured: shieldMessage(now[c]),
+			})
 		}
 	}
 
@@ -188,31 +212,43 @@ func (b Board) Compare(published Board) ([]Drift, error) {
 	return drift, nil
 }
 
-// differs compares one cell's two shields byte for byte, and names
-// both messages when they differ.
-func (b Board) differs(published Board, c Cell) (Drift, bool, error) {
-	now, err := os.ReadFile(b.shieldPath(c))
+// shields reads the shield of each of cells, which the board holds.
+func (b Board) shields(cells []Cell) (map[Cell][]byte, error) {
+	if len(cells) == 0 {
+		return map[Cell][]byte{}, nil
+	}
+
+	root, err := os.OpenRoot(b.Dir)
 	if err != nil {
-		return Drift{}, false, fmt.Errorf("board: reading %s: %w", c, err)
+		return nil, fmt.Errorf("the board: %w", err)
 	}
 
-	was, err := os.ReadFile(published.shieldPath(c))
-	if err != nil {
-		return Drift{}, false, fmt.Errorf("board: reading published %s: %w", c, err)
+	shields, err := shieldsIn(root, cells)
+
+	return shields, errors.Join(err, root.Close())
+}
+
+// shieldsIn is shields inside the board's directory, opened.
+func shieldsIn(root *os.Root, cells []Cell) (map[Cell][]byte, error) {
+	shields := make(map[Cell][]byte, len(cells))
+
+	for _, c := range cells {
+		raw, err := root.ReadFile(c.shieldName())
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", c, err)
+		}
+
+		shields[c] = raw
 	}
 
-	if bytes.Equal(now, was) {
-		return Drift{}, false, nil
-	}
-
-	return Drift{Cell: c, Kind: Differs, Published: shieldMessage(was), Measured: shieldMessage(now)}, true, nil
+	return shields, nil
 }
 
 // shieldMessage reads a shield's message through the one shield
 // reader; a shield that will not read is named as such rather than
 // quoted.
 func shieldMessage(raw []byte) string {
-	s, err := level.DecodeShield(bytes.NewReader(raw))
+	s, err := level.DecodeShield(raw)
 	if err != nil {
 		return "an unreadable shield"
 	}

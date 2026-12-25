@@ -29,7 +29,7 @@ const valid = `{
 func decode(t *testing.T, doc string) *vsa.Predicate {
 	t.Helper()
 
-	p, err := jsonx.Decode[vsa.Predicate](strings.NewReader(doc))
+	p, err := jsonx.DecodeBytes[vsa.Predicate]([]byte(doc))
 	if err != nil {
 		t.Fatalf("Decode = %v", err)
 	}

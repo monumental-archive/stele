@@ -11,6 +11,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -30,20 +31,20 @@ type unreadForge struct {
 	assetErrs map[string]error
 }
 
-func (f *unreadForge) Attestations(owner, repo, hex string) ([]jsonx.Raw, error) {
+func (f *unreadForge) Attestations(ctx context.Context, owner, repo, hex string) ([]jsonx.Raw, error) {
 	if err, ok := f.attErrs[hex]; ok {
 		return nil, err
 	}
 
-	return f.storeForgeStream.Attestations(owner, repo, hex)
+	return f.storeForgeStream.Attestations(ctx, owner, repo, hex)
 }
 
-func (f *unreadForge) Asset(owner, repo, tag, name string) ([]byte, error) {
+func (f *unreadForge) Asset(ctx context.Context, owner, repo, tag, name string) ([]byte, error) {
 	if err, ok := f.assetErrs[name]; ok {
 		return nil, err
 	}
 
-	return f.levelForge.Asset(owner, repo, tag, name)
+	return f.levelForge.Asset(ctx, owner, repo, tag, name)
 }
 
 // The release these rows read: two binaries pinned by a digest
@@ -143,12 +144,12 @@ func TestBuildReleaseStoreUnreadable(t *testing.T) {
 			f := unreadRelease(t, tt.image)
 			f.attErrs, f.assetErrs, f.bundles = tt.attErrs, tt.assetErrs, tt.bundles
 
-			swapStreamSeams(t, f, scriptedOCI{}, map[string]*trust.Verified{
+			e := streamEnv(t, f, scriptedOCI{}, map[string]*trust.Verified{
 				"release provenance": {SAN: dbSAN, Payload: []byte(provenanceFor(t, "sha256:"+linuxDigest))},
 			})
 
 			la := &levelArgs{track: trackBuild, owner: "acme", name: "widget", repo: "acme/widget"}
-			run := buildReport(t, la, f)
+			run := buildReport(t, e, la, f)
 
 			if len(run.ev.Subjects) != tt.subjects {
 				t.Errorf("%d subject(s) judged, want %d\n%s", len(run.ev.Subjects), tt.subjects, run.log)
@@ -233,11 +234,11 @@ func TestDependencyReleaseAssetUnreadable(t *testing.T) {
 				f.files[name] = raw
 			}
 
-			swapStreamSeams(t, f, scriptedOCI{}, nil)
+			e := streamEnv(t, f, scriptedOCI{}, nil)
 
 			ev := &level.Evidence{Owner: "acme", Repo: "widget"}
 			la := &levelArgs{track: trackDependency, owner: "acme", name: "widget", repo: "acme/widget"}
-			la.gatherDependency(ev, f, &latch{w: &bytes.Buffer{}})
+			la.gatherDependency(t.Context(), e, ev, f, &latch{w: &bytes.Buffer{}})
 
 			var doc bytes.Buffer
 			if err := level.Assess(level.TrackDependency, ev).Report().Encode(&doc); err != nil {
@@ -320,11 +321,11 @@ func TestDependencyInventorySearchBound(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			swapStreamSeams(t, tt.forge, scriptedOCI{}, nil)
+			e := streamEnv(t, tt.forge, scriptedOCI{}, nil)
 
 			ev := &level.Evidence{Owner: "acme", Repo: "widget"}
 			la := &levelArgs{track: trackDependency, owner: "acme", name: "widget", repo: "acme/widget"}
-			la.gatherDependency(ev, tt.forge, &latch{w: &bytes.Buffer{}})
+			la.gatherDependency(t.Context(), e, ev, tt.forge, &latch{w: &bytes.Buffer{}})
 
 			var doc bytes.Buffer
 			if err := level.Assess(level.TrackDependency, ev).Report().Encode(&doc); err != nil {

@@ -2,29 +2,32 @@
 // result through the same reader that found the sites, and only then
 // touch the filesystem. The re-read is the verification — the splicer
 // is never trusted to check its own work (share the definition, never
-// share the derivation).
+// share the derivation). The filesystem is asked before it is changed:
+// every file is held open for writing, and still holds the bytes that
+// were read, before the first byte of any of them moves.
 
 package manifest
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
-	"path/filepath"
+	"slices"
 	"sort"
 )
 
-// ownerRW matches the permissions a checkout gives the files this
-// package rewrites.
-const ownerRW = 0o644
-
 // Rewrite sets every version site to next and the citation date site,
 // when there is one, to date. Nothing is written unless every file's
-// rewritten bytes re-read to exactly the expected sites and values.
+// rewritten bytes re-read to exactly the expected sites and values, and
+// every file can be written and has not changed since it was read.
 //
 // Idempotent by construction: sites already carrying next splice to the
 // same bytes, so re-running a release step rewrites nothing and refuses
-// nothing — safe to repeat, not destructive on the second run.
+// nothing — safe to repeat, not destructive on the second run, and the
+// way a rewrite that was interrupted between two files is finished.
 func (s *Set) Rewrite(next, date string) ([]string, error) {
 	rewritten := make(map[string][]byte, len(s.files))
 	maps.Copy(rewritten, s.files)
@@ -39,32 +42,93 @@ func (s *Set) Rewrite(next, date string) ([]string, error) {
 		perFile[s.DateSite.Path] = append(perFile[s.DateSite.Path], edit{site: *s.DateSite, to: date})
 	}
 
-	changed := make([]string, 0, len(perFile))
+	changed := slices.Sorted(maps.Keys(perFile))
 
-	for path, edits := range perFile {
-		out, err := splice(rewritten[path], edits)
+	for _, path := range changed {
+		out, err := splice(rewritten[path], perFile[path])
 		if err != nil {
 			return nil, fmt.Errorf("manifest: %s: %w", path, err)
 		}
 
 		rewritten[path] = out
-
-		changed = append(changed, path)
 	}
 
 	if err := s.verify(rewritten, next, date); err != nil {
 		return nil, err
 	}
 
-	for _, path := range changed {
-		if err := os.WriteFile(s.rooted(path), rewritten[path], ownerRW); err != nil {
-			return nil, fmt.Errorf("manifest: writing %s: %w", path, err)
-		}
+	tree, err := openTree(s.root)
+	if err != nil {
+		return nil, fmt.Errorf("manifest: writing: %w", err)
+	}
+	defer tree.Close() //nolint:errcheck // each file's own close is the one that can lose a write
+
+	held, err := s.hold(tree, changed)
+	if err != nil {
+		return nil, fmt.Errorf("manifest: %w", err)
 	}
 
-	sort.Strings(changed)
+	for i, path := range changed {
+		err = errors.Join(err, overwrite(held[i], rewritten[path]))
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("manifest: writing: %w", err)
+	}
 
 	return changed, nil
+}
+
+// hold opens every file at paths for a rewrite, or none: a refusal
+// closes the ones already open, and no file has changed.
+func (s *Set) hold(tree *os.Root, paths []string) ([]*os.File, error) {
+	held := make([]*os.File, 0, len(paths))
+
+	for _, path := range paths {
+		f, err := openUnchanged(tree, path, s.files[path])
+		if err != nil {
+			for _, earlier := range held {
+				err = errors.Join(err, earlier.Close())
+			}
+
+			return nil, err
+		}
+
+		held = append(held, f)
+	}
+
+	return held, nil
+}
+
+// openUnchanged opens a file the tree already holds for reading and
+// writing, and never creates or truncates one: a file that vanished,
+// cannot be written or leaves the tree is refused by the open, and one
+// that no longer holds the bytes that were read is refused by name.
+func openUnchanged(tree *os.Root, path string, read []byte) (*os.File, error) {
+	f, err := tree.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, fmt.Errorf("writing %s: %w", path, err)
+	}
+
+	current, err := io.ReadAll(f)
+	if err == nil && !bytes.Equal(current, read) {
+		err = fmt.Errorf("%s changed since it was read", path)
+	}
+
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+
+	return f, nil
+}
+
+// overwrite replaces the contents of a held file and closes it. The
+// write, the truncate and the close can each lose bytes, so they are
+// one error.
+func overwrite(f *os.File, data []byte) error {
+	_, err := f.WriteAt(data, 0)
+
+	return errors.Join(err, f.Truncate(int64(len(data))), f.Close())
 }
 
 // verify re-reads the rewritten bytes through the shared reader and
@@ -148,13 +212,4 @@ func splice(data []byte, edits []edit) ([]byte, error) {
 	}
 
 	return out, nil
-}
-
-// rooted resolves a relative manifest path against the tree root.
-func (s *Set) rooted(path string) string {
-	if s.root == "" {
-		return path
-	}
-
-	return filepath.Join(s.root, path)
 }

@@ -35,6 +35,7 @@ func graphServer(t *testing.T, body string, status int) *gh.Client {
 	c := gh.New("test-token")
 	ownTransport(c, srv)
 	c.Base = srv.URL
+	c.Sleep = noWait
 
 	return c
 }
@@ -53,7 +54,7 @@ func TestDependencyGraphSBOM(t *testing.T) {
 	t.Run("the recorded export", func(t *testing.T) {
 		t.Parallel()
 
-		doc, err := graphServer(t, string(recorded), http.StatusOK).DependencyGraphSBOM("acme", "widget")
+		doc, err := graphServer(t, string(recorded), http.StatusOK).DependencyGraphSBOM(t.Context(), "acme", "widget")
 		if err != nil {
 			t.Fatalf("DependencyGraphSBOM = %v", err)
 		}
@@ -81,6 +82,7 @@ func TestDependencyGraphSBOM(t *testing.T) {
 		{"no graph", `{"message": "Not Found"}`, http.StatusNotFound, "gh: acme/widget has no dependency graph to export"},
 		{"an envelope with no sbom", `{}`, http.StatusOK, "gh: dependency graph of acme/widget carries no sbom"},
 		{"a null sbom", `{"sbom": null}`, http.StatusOK, "gh: dependency graph of acme/widget carries no sbom"},
+		{"a null envelope", `null`, http.StatusOK, "gh: dependency graph of acme/widget carries no sbom"},
 		{"not JSON", `<html>`, http.StatusOK, "gh: dependency graph of acme/widget: jsonx: decode"},
 		{"a refused read", `{"message": "Forbidden"}`, http.StatusForbidden, "403"},
 	}
@@ -89,7 +91,7 @@ func TestDependencyGraphSBOM(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := graphServer(t, tt.body, tt.status).DependencyGraphSBOM("acme", "widget")
+			_, err := graphServer(t, tt.body, tt.status).DependencyGraphSBOM(t.Context(), "acme", "widget")
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("DependencyGraphSBOM error = %v\nwant it to carry %q", err, tt.want)
 			}

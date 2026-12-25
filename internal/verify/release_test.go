@@ -7,7 +7,7 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
-	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/vsa"
 )
@@ -147,7 +147,17 @@ func (w *releaseWorld) run(t *testing.T) (*verify.ReleaseVerdict, error) {
 	t.Helper()
 	w.build(t)
 
-	return verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store, fakeBV{}, discardLog)
+	return w.release(t)
+}
+
+// release verifies the world over the store as it stands, so a test may
+// spoil what build assembled.
+func (w *releaseWorld) release(t *testing.T) (*verify.ReleaseVerdict, error) {
+	t.Helper()
+
+	return verify.Release(
+		t.Context(), loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store.view(), fakeBV{}, discardLog,
+	)
 }
 
 // mutate reaches into the provenance statement by path — the rows
@@ -191,7 +201,7 @@ func TestReleaseRunnerEnvironmentIsDeclared(t *testing.T) {
 
 	const forgeHosted = "forge-hosted"
 
-	declared, err := policy.Load(strings.NewReader(strings.Replace(policyJSON,
+	declared, err := policyfile.Load([]byte(strings.Replace(policyJSON,
 		`"runnerEnvironments": ["github-hosted"]`, `"runnerEnvironments": ["`+forgeHosted+`"]`, 1)))
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +211,9 @@ func TestReleaseRunnerEnvironmentIsDeclared(t *testing.T) {
 	w.provExt.RunnerEnvironment = forgeHosted
 	w.build(t)
 
-	if _, err := verify.Release(declared, coords, w.subjects, w.plan(), pins, w.store, fakeBV{}, discardLog); err != nil {
+	if _, err := verify.Release(
+		t.Context(), declared.Verify(), coords, w.subjects, w.plan(), pins, w.store.view(), fakeBV{}, discardLog,
+	); err != nil {
 		t.Fatalf("Release = %v — a runner environment the policy lists must verify", err)
 	}
 
@@ -223,7 +235,9 @@ func TestReleaseWithoutDecisionPolicy(t *testing.T) {
 	p := loadPolicy(t)
 	p.Trust.Decision = nil
 
-	verdict, err := verify.Release(p, coords, w.subjects, verify.SBOMs{}, pins, w.store, fakeBV{}, discardLog)
+	verdict, err := verify.Release(
+		t.Context(), p, coords, w.subjects, verify.SBOMs{}, pins, w.store.view(), fakeBV{}, discardLog,
+	)
 	if err != nil {
 		t.Fatalf("Release without a decision policy = %v", err)
 	}
@@ -242,7 +256,9 @@ func TestReleaseProvenance(t *testing.T) {
 	w := newReleaseWorld()
 	w.build(t)
 
-	verdict, err := verify.ReleaseProvenance(loadPolicy(t), coords, w.subjects, pins, w.store, fakeBV{}, discardLog)
+	verdict, err := verify.ReleaseProvenance(
+		t.Context(), loadPolicy(t), coords, w.subjects, pins, w.store.view(), fakeBV{}, discardLog,
+	)
 	if err != nil {
 		t.Fatalf("ReleaseProvenance = %v", err)
 	}
@@ -258,7 +274,7 @@ func TestReleaseProvenance(t *testing.T) {
 	}
 
 	if _, perr := verify.ReleaseProvenance(
-		loadPolicy(t), coords, nil, pins, w.store, fakeBV{}, discardLog,
+		t.Context(), loadPolicy(t), coords, nil, pins, w.store.view(), fakeBV{}, discardLog,
 	); perr == nil {
 		t.Error("ReleaseProvenance verified an empty subject manifest")
 	}
@@ -495,7 +511,9 @@ func TestReleaseInputRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := verify.Release(loadPolicy(t), tt.coords, tt.subjects, w.plan(), tt.pins, w.store, fakeBV{}, discardLog)
+			_, err := verify.Release(
+				t.Context(), loadPolicy(t), tt.coords, tt.subjects, w.plan(), tt.pins, w.store.view(), fakeBV{}, discardLog,
+			)
 			if err == nil {
 				t.Fatal("Release accepted what it must refuse")
 			} else if !strings.Contains(err.Error(), tt.want) {
@@ -518,7 +536,7 @@ func TestReleaseStoreAndBundleFailures(t *testing.T) {
 		w.build(t)
 		delete(w.store.bundles, w.appSHA)
 
-		_, err := verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store, fakeBV{}, discardLog)
+		_, err := w.release(t)
 		if err == nil || !strings.Contains(err.Error(), "no attestation retrievable") {
 			t.Errorf("Release error = %v, want the fetch refusal", err)
 		}
@@ -531,7 +549,7 @@ func TestReleaseStoreAndBundleFailures(t *testing.T) {
 		w.build(t)
 		w.store.bundles[w.appSHA] = []verify.StoredBundle{{URI: "u", Bundle: []byte("not a bundle")}}
 
-		_, err := verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store, fakeBV{}, discardLog)
+		_, err := w.release(t)
 		if err == nil || !strings.Contains(err.Error(), "unreadable bundle") {
 			t.Errorf("Release error = %v, want the unreadable-bundle refusal", err)
 		}
@@ -545,7 +563,7 @@ func TestReleaseStoreAndBundleFailures(t *testing.T) {
 		bad := (&fakeBundle{Stmt: []byte(`[]`), SAN: w.provSAN, Issuer: issuer}).bytes(t)
 		w.store.bundles[w.appSHA] = []verify.StoredBundle{{URI: "u", Bundle: bad}}
 
-		_, err := verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store, fakeBV{}, discardLog)
+		_, err := w.release(t)
 		if err == nil || !strings.Contains(err.Error(), "not a statement") {
 			t.Errorf("Release error = %v, want the not-a-statement refusal", err)
 		}
@@ -572,7 +590,9 @@ func TestReleaseStoreAndBundleFailures(t *testing.T) {
 			w.sbomSHA: w2.store.bundles[w.sbomSHA],
 		}}
 
-		_, err := verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, store, fakeBV{}, discardLog)
+		_, err := verify.Release(
+			t.Context(), loadPolicy(t), coords, w.subjects, w.plan(), pins, store.view(), fakeBV{}, discardLog,
+		)
 		if err == nil || !strings.Contains(err.Error(), "disagrees on the source revision") {
 			t.Errorf("Release error = %v, want the revision-fold refusal", err)
 		}
@@ -606,7 +626,7 @@ func TestReleaseStoreAndBundleFailures(t *testing.T) {
 		}).bytes(t)
 		w.store.bundles[w.appSHA] = append(w.store.bundles[w.appSHA], verify.StoredBundle{URI: "d2", Bundle: dec2})
 
-		_, err := verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store, fakeBV{}, discardLog)
+		_, err := w.release(t)
 		if err == nil || !strings.Contains(err.Error(), "more than one SBOM asset carries a release decision") {
 			t.Errorf("Release error = %v, want the ambiguity refusal", err)
 		}
@@ -619,7 +639,7 @@ func TestReleaseStoreAndBundleFailures(t *testing.T) {
 		w.build(t)
 		w.store.bundles[w.sbomSHA] = w.store.bundles[w.sbomSHA][:1] // drop the decision bundle
 
-		_, err := verify.Release(loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store, fakeBV{}, discardLog)
+		_, err := w.release(t)
 		if err == nil || !strings.Contains(err.Error(), "no SBOM asset carries a verifiable release decision") {
 			t.Errorf("Release error = %v, want the missing-decision refusal", err)
 		}
@@ -641,7 +661,7 @@ func TestReleaseVSAPredicate(t *testing.T) {
 		t.Fatalf("Release = %v", err)
 	}
 
-	const policyURI = "https://github.com/acme/canon/blob/" + machineryPin + "/slsa/verify-policy.json"
+	const policyURI = "https://github.com/acme/canon/blob/" + machineryPin + "/slsa/policy.json"
 
 	pred, err := verdict.VSAPredicate(loadPolicy(t), coords, policyURI, machineryPin, "2026-08-15T12:00:00Z")
 	if err != nil {

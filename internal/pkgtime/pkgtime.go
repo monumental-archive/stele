@@ -42,7 +42,7 @@ type Resolver interface {
 	// Published reports the publication time of the version a package
 	// URL names. ok=false means this resolver does not serve that
 	// package's ecosystem, which is an answer and not an error.
-	Published(purl string) (when time.Time, ok bool, err error)
+	Published(ctx context.Context, purl string) (when time.Time, ok bool, err error)
 }
 
 // Client resolves publication times from public registries.
@@ -64,14 +64,14 @@ func New() *Client {
 
 // goInfo is the module proxy's version metadata document.
 type goInfo struct {
-	Version *string `json:"Version"` //nolint:tagliatelle // the proxy's own field names
-	Time    *string `json:"Time"`    //nolint:tagliatelle // the proxy's own field names
+	Version *string `json:"Version"`
+	Time    *string `json:"Time"`
 }
 
 // Published implements Resolver.
 //
-//nolint:gocritic // unnamedResult: when, ok, err — named on the interface
-func (c *Client) Published(purl string) (time.Time, bool, error) {
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (c *Client) Published(ctx context.Context, purl string) (time.Time, bool, error) {
 	module, version, ok := parseGoPurl(purl)
 	if !ok {
 		// Another ecosystem's package. Saying so is the honest answer;
@@ -86,7 +86,7 @@ func (c *Client) Published(purl string) (time.Time, bool, error) {
 
 	endpoint := fmt.Sprintf("%s/%s/@v/%s.info", c.GoProxy, escaped, url.PathEscape(version))
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return time.Time{}, false, fmt.Errorf("pkgtime: %w", err)
 	}

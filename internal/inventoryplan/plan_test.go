@@ -15,6 +15,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/inventoryplan"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/policyfile"
 )
 
 const plansFixtures = "testdata"
@@ -22,7 +23,9 @@ const plansFixtures = "testdata"
 // producerPolicy carries the canon's two producing shapes and one a
 // stranger's org might declare — a class this org does not have, with
 // its own naming shape — which must pass with no code change.
-const producerPolicy = `{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
+const producerPolicy = `{"schema": 11, "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
+  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
   "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json", "classes": {
     "rust-crate": {"bundles": ["a.intoto.jsonl"],
       "assetPrefixes": [{"prefix": "sbom-cargo-", "planned": true}],
@@ -41,9 +44,9 @@ const producerPolicy = `{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", "
 func producerClass(t *testing.T, class string) *assert.ClassPolicy {
 	t.Helper()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(producerPolicy))
+	pol, err := policyfile.Load([]byte(producerPolicy))
 	if err != nil {
-		t.Fatalf("LoadPolicy = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
 	cp, ok := pol.Evidence.Classes[class]
@@ -188,7 +191,6 @@ func writeCrate(t *testing.T, manifest string) string {
 
 	dir := t.TempDir()
 	if manifest != "" {
-		//nolint:gosec // G703: the path is the test's own temp dir; the manifest's bytes are content, not a path
 		if err := os.WriteFile(filepath.Join(dir, "Cargo.toml"), []byte(manifest), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -298,7 +300,7 @@ func TestPlanRefusals(t *testing.T) {
 			name:  "no crate manifest",
 			class: "pgrx-extension",
 			in:    crate(""),
-			want:  "reading the crate manifest:",
+			want:  "reading the crate manifest in ",
 		},
 		{
 			name:  "a manifest that is not TOML",

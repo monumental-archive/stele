@@ -6,6 +6,7 @@
 package emit_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -39,8 +40,8 @@ type fakeTrees struct {
 	fail  map[string]bool
 }
 
-//nolint:gocritic // unnamedResult: the Trees interface documents the results
-func (f fakeTrees) Read(tree, path string) ([]byte, bool, error) {
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (f fakeTrees) Read(_ context.Context, tree, path string) ([]byte, bool, error) {
 	if f.fail[tree+":"+path] {
 		return nil, false, errors.New("HTTP 503")
 	}
@@ -97,7 +98,7 @@ func enrInputs(sources []emit.Source) *emit.EnrichmentInputs {
 		ResourceURI:      "pkg:github/acme/widget@v1.0.0",
 		SourceRepository: "https://github.com/acme/widget",
 		SourceRevision:   enrSrc,
-		PolicyURI:        "https://policy.example/verify-policy.json",
+		PolicyURI:        "https://policy.example/policy.json",
 		PolicySHA256:     enrPolSHA,
 		PolicyCommit:     enrCommit,
 		Sources:          sources,
@@ -120,7 +121,7 @@ func TestEnrichmentClaims(t *testing.T) {
 
 	var logs []string
 
-	pred, err := emit.Enrichment(orgEnrichment(), enrInputs(orgSources("14", "16")), orgTrees(),
+	pred, err := emit.Enrichment(t.Context(), orgEnrichment(), enrInputs(orgSources("14", "16")), orgTrees(),
 		func(format string, _ ...any) { logs = append(logs, format) })
 	if err != nil {
 		t.Fatalf("Enrichment = %v", err)
@@ -154,7 +155,7 @@ func TestEnrichmentClaims(t *testing.T) {
 		t.Fatalf("the claim is bound to %q / %q / %q", *pred.ResourceURI, *pred.SourceRevision.URI, pred.Revision())
 	}
 
-	if p := pred.Policy; *p.URI != "https://policy.example/verify-policy.json" ||
+	if p := pred.Policy; *p.URI != "https://policy.example/policy.json" ||
 		p.Digest[intoto.AlgSHA256] != enrPolSHA || p.Digest[intoto.AlgGitCommit] != enrCommit {
 		t.Fatalf("policy descriptor = %v %v", *p.URI, p.Digest)
 	}
@@ -173,7 +174,9 @@ func TestEnrichmentClaims(t *testing.T) {
 func TestEnrichmentNoKeysClaimsNoRows(t *testing.T) {
 	t.Parallel()
 
-	pred, err := emit.Enrichment(orgEnrichment(), enrInputs(orgSources()), orgTrees(), func(string, ...any) {})
+	pred, err := emit.Enrichment(
+		t.Context(), orgEnrichment(), enrInputs(orgSources()), orgTrees(), func(string, ...any) {},
+	)
 	if err != nil {
 		t.Fatalf("Enrichment = %v", err)
 	}
@@ -322,7 +325,7 @@ func TestEnrichmentRefusals(t *testing.T) {
 				tt.edit(in)
 			}
 
-			pred, err := emit.Enrichment(pol, in, trees, func(string, ...any) {})
+			pred, err := emit.Enrichment(t.Context(), pol, in, trees, func(string, ...any) {})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Enrichment = %v, %v; want the refusal %q", pred, err, tt.want)
 			}
@@ -344,7 +347,7 @@ func TestEnrichmentRequiredClaimedNone(t *testing.T) {
 		}},
 	}
 
-	_, err := emit.Enrichment(pol, enrInputs(sources), orgTrees(), func(string, ...any) {})
+	_, err := emit.Enrichment(t.Context(), pol, enrInputs(sources), orgTrees(), func(string, ...any) {})
 	if err == nil || err.Error() != `emit: the policy requires enrichment name "pgrx-base" and the claim carries none` {
 		t.Fatalf("Enrichment = %v", err)
 	}

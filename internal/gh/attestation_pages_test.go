@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/monumental-archive/stele/internal/gh"
 )
@@ -41,7 +40,11 @@ func pagedStore(t *testing.T, pages []string, status map[int]int) (*gh.Client, *
 	var srv *httptest.Server
 
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
+		if calls.Add(1) > ladderEnd {
+			w.WriteHeader(http.StatusTeapot)
+
+			return
+		}
 
 		page := 1
 		if after := r.URL.Query().Get("after"); after != "" {
@@ -60,11 +63,11 @@ func pagedStore(t *testing.T, pages []string, status map[int]int) (*gh.Client, *
 			w.Header().Add("Link", "<"+next+`>; rel="next", <https://docs.github.com/api-versions>; rel="deprecation"`)
 		}
 
-		w.Write([]byte(pages[page-1])) //nolint:errcheck,gosec // test server write
+		w.Write([]byte(pages[page-1])) //nolint:errcheck // test server write
 	}))
 	t.Cleanup(srv.Close)
 
-	return &gh.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: func(time.Duration) {}}, &calls
+	return &gh.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}, &calls
 }
 
 func TestAttestationsFollowsTheNextPage(t *testing.T) {
@@ -72,7 +75,7 @@ func TestAttestationsFollowsTheNextPage(t *testing.T) {
 
 	c, calls := pagedStore(t, []string{pageOf("a", "b"), pageOf("c"), pageOf("d")}, nil)
 
-	got, err := c.Attestations("acme", "widget", attestedDigest)
+	got, err := c.Attestations(t.Context(), "acme", "widget", attestedDigest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +100,7 @@ func TestAttestationPagesNamesThePageEachBundleCameFrom(t *testing.T) {
 
 	c, _ := pagedStore(t, []string{pageOf("a"), pageOf("b")}, nil)
 
-	got, found, err := c.AttestationPages("/repos/acme/widget/attestations/sha256:" + attestedDigest)
+	got, found, err := c.AttestationPages(t.Context(), "/repos/acme/widget/attestations/sha256:"+attestedDigest)
 	if err != nil || !found || len(got) != 2 {
 		t.Fatalf("AttestationPages = %v, %t, %v", got, found, err)
 	}
@@ -118,7 +121,7 @@ func TestAttestationsNotFound(t *testing.T) {
 
 	c, _ := pagedStore(t, []string{pageOf("a")}, map[int]int{1: http.StatusNotFound})
 
-	got, err := c.Attestations("acme", "widget", attestedDigest)
+	got, err := c.Attestations(t.Context(), "acme", "widget", attestedDigest)
 	if err != nil || got != nil {
 		t.Errorf("Attestations = %v, %v, want an empty answer", got, err)
 	}
@@ -140,11 +143,11 @@ func TestAttestationPagesRefusals(t *testing.T) {
 
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Link", `<https://elsewhere.example/attestations?after=1>; rel="next"`)
-					w.Write([]byte(pageOf("a"))) //nolint:errcheck,gosec // test server write
+					w.Write([]byte(pageOf("a"))) //nolint:errcheck // test server write
 				}))
 				t.Cleanup(srv.Close)
 
-				return &gh.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: func(time.Duration) {}}
+				return &gh.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 			},
 			want: "page 1 links its next page off the API origin",
 		},
@@ -177,13 +180,13 @@ func TestAttestationPagesRefusals(t *testing.T) {
 
 				var srv *httptest.Server
 
-				srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				srv = httptest.NewServer(upTo(walkEnd, func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Link", "<"+srv.URL+r.URL.Path+`?per_page=100&after=again>; rel="next"`)
-					w.Write([]byte(pageOf("a"))) //nolint:errcheck,gosec // test server write
+					w.Write([]byte(pageOf("a"))) //nolint:errcheck // test server write
 				}))
 				t.Cleanup(srv.Close)
 
-				return &gh.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: func(time.Duration) {}}
+				return &gh.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 			},
 			want: "pagination did not converge in 50 pages",
 		},
@@ -215,32 +218,33 @@ func TestAttestationPagesRefusals(t *testing.T) {
 				path = "/repos/acme/widget/attestations/sha256:" + attestedDigest
 			}
 
-			got, _, err := tc.client(t).AttestationPages(path)
+			got, found, err := tc.client(t).AttestationPages(t.Context(), path)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("AttestationPages = %v, want %q", err, tc.want)
 			}
 
 			// A partial store is never returned as the store.
-			if got != nil {
-				t.Errorf("a refused read returned %d bundle(s)", len(got))
+			if found || got != nil {
+				t.Errorf("a refused read answered %d bundle(s), %v", len(got), found)
 			}
 		})
 	}
 }
 
 // Attempts bounds the transient ladder: one attempt hands a 500 back
-// at once, for a caller whose own ladder does the waiting.
+// at once, for a caller whose own ladder does the waiting. A number that
+// bounds nothing is the default.
 func TestAttemptsBoundsTheTransientLadder(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
 		attempts int
 		want     int32
-	}{{1, 1}, {0, 4}} {
+	}{{1, 1}, {0, 4}, {-1, 4}} {
 		c, calls := pagedStore(t, []string{pageOf("a")}, map[int]int{1: http.StatusInternalServerError})
 		c.Attempts = tc.attempts
 
-		if _, err := c.Attestations("acme", "widget", attestedDigest); err == nil {
+		if _, err := c.Attestations(t.Context(), "acme", "widget", attestedDigest); err == nil {
 			t.Fatal("a 500 read as a store")
 		}
 

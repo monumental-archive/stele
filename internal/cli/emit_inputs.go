@@ -22,6 +22,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -34,13 +35,6 @@ import (
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/workflow"
 )
-
-// resolveCommit is the forge's ref resolution, swapped only by tests.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var resolveCommit = func(owner, repo, ref string) (string, bool, error) {
-	return gh.New(forgeToken()).CommitSHA(owner, repo, ref)
-}
 
 // policyPin is the policy pin's alternative form: the ref the caller
 // pinned, resolved to the commit a verdict names as its policy digest,
@@ -147,7 +141,7 @@ func (p *policyPin) load(ea *emitArgs) error {
 		return errors.New("--policy-ref needs --policy-repo owner/repo: the repository the ref is resolved in")
 	}
 
-	rel, err := policyPathInTree(p.tree, ea.policyPath)
+	rel, err := policyPathInTree(p.tree, ea.policy.path)
 	if err != nil {
 		return err
 	}
@@ -172,7 +166,7 @@ func (v *vsaInputs) loadSigner(ea *emitArgs) error {
 		return err
 	}
 
-	files, err := readWorkflowDir(v.signerWorkflows)
+	files, err := readWorkflowDir("--signer-workflows", v.signerWorkflows)
 	if err != nil {
 		return err
 	}
@@ -194,13 +188,13 @@ const sbomsRequired = "--sboms is required unless --sbom-assets names the releas
 // SBOM assets, and the plan filtered from them. A refusal here is the
 // run's (exit 1): the inputs were well-formed and the forge's answer
 // would not do.
-func (v *vsaInputs) resolve(ea *emitArgs, log func(format string, args ...any)) error {
-	if err := ea.pin.resolve(ea, log); err != nil {
+func (v *vsaInputs) resolve(ctx context.Context, e *env, ea *emitArgs, log func(format string, args ...any)) error {
+	if err := ea.pin.resolve(ctx, e, ea, log); err != nil {
 		return err
 	}
 
 	if v.sbomSuffix != "" {
-		if err := v.resolveSBOMs(ea, log); err != nil {
+		if err := v.resolveSBOMs(ctx, e, ea, log); err != nil {
 			return err
 		}
 	}
@@ -226,7 +220,7 @@ func (v *vsaInputs) resolve(ea *emitArgs, log func(format string, args ...any)) 
 // resolve turns the ref, when one was given, into the commit the
 // verdict names, and names the policy document at that commit. No ref,
 // nothing to resolve: the explicit pin stands.
-func (p *policyPin) resolve(ea *emitArgs, log func(format string, args ...any)) error {
+func (p *policyPin) resolve(ctx context.Context, e *env, ea *emitArgs, log func(format string, args ...any)) error {
 	if p.ref == "" {
 		return nil
 	}
@@ -235,7 +229,7 @@ func (p *policyPin) resolve(ea *emitArgs, log func(format string, args ...any)) 
 
 	commit := p.ref
 	if !commitRE.MatchString(commit) {
-		sha, ok, err := resolveCommit(owner, repo, p.ref)
+		sha, ok, err := e.resolveCommit(ctx, owner, repo, p.ref)
 
 		switch {
 		case err != nil:
@@ -263,10 +257,12 @@ func (p *policyPin) resolve(ea *emitArgs, log func(format string, args ...any)) 
 // decision is selected from, in name order — which one carries the
 // decision is the verification's by-attestation selection, never a
 // guess made here.
-func (v *vsaInputs) resolveSBOMs(ea *emitArgs, log func(format string, args ...any)) error {
-	forge := newForge()
+func (v *vsaInputs) resolveSBOMs(
+	ctx context.Context, e *env, ea *emitArgs, log func(format string, args ...any),
+) error {
+	forge := e.newForge()
 
-	names, err := forge.ReleaseAssets(ea.coords.Owner, ea.coords.Repo, ea.tag)
+	names, err := forge.ReleaseAssets(ctx, ea.coords.Owner, ea.coords.Repo, ea.tag)
 	if err != nil {
 		return fmt.Errorf("emit: listing the release's assets: %w", err)
 	}
@@ -278,7 +274,7 @@ func (v *vsaInputs) resolveSBOMs(ea *emitArgs, log func(format string, args ...a
 			continue
 		}
 
-		content, err := forge.Asset(ea.coords.Owner, ea.coords.Repo, ea.tag, name)
+		content, err := forge.Asset(ctx, ea.coords.Owner, ea.coords.Repo, ea.tag, name)
 		if err != nil {
 			return fmt.Errorf("emit: downloading %s: %w", name, err)
 		}

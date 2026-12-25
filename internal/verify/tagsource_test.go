@@ -1,6 +1,8 @@
 package verify_test
 
 import (
+	"cmp"
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,7 +20,7 @@ import (
 )
 
 const (
-	sourcePolicyURI = "https://github.com/acme/canon/blob/x/slsa/verify-policy.json"
+	sourcePolicyURI = "https://github.com/acme/canon/blob/x/slsa/policy.json"
 	sourceWhen      = "2026-11-17T12:00:00Z"
 	// verdictSAN is the verdict identity at the machinery pin: the
 	// verifier workflow lives outside the repository under verification,
@@ -37,7 +39,7 @@ func tagProof() *trust.TagVerdict {
 }
 
 // chainLinks walks the default chain and returns its verdict.
-func chainLinks(t *testing.T, h fakeHistory) *verify.ChainVerdict {
+func chainLinks(t *testing.T, h *chain.History) *verify.ChainVerdict {
 	t.Helper()
 
 	v, err := runChain(t, h)
@@ -50,7 +52,7 @@ func chainLinks(t *testing.T, h fakeHistory) *verify.ChainVerdict {
 
 // genesisLink is the verified facts of the chain's founding link —
 // an interior link of the default chain, never its tip.
-func genesisLink(t *testing.T, h fakeHistory) *verify.TipFacts {
+func genesisLink(t *testing.T, h *chain.History) *verify.TipFacts {
 	t.Helper()
 
 	link, ok := chainLinks(t, h).Link(revC1)
@@ -120,7 +122,7 @@ func TestSourceVerdictStatementGolden(t *testing.T) {
 
 	stmt := sourceStatement(t, genesisLink(t, defaultChain(t)))
 
-	want, err := os.ReadFile(goldenSourceVerdict) //nolint:gosec // G304: a fixed path under testdata
+	want, err := os.ReadFile(goldenSourceVerdict)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,10 +149,8 @@ func TestNewSourceVerdictRefusals(t *testing.T) {
 	genesis := genesisLink(t, h)
 
 	cw := chainWorld{t: t}
-	levelless := defaultChain(t)
-	levelless.notes = map[string][]byte{revC1: cw.note(3,
-		cw.linkStmt(revC1, "ledgerPrev", nil, nil, false), cw.vsaStmt(revC1, []any{}))}
-	levelless.tips = map[string]string{"refs/heads/main": revC1}
+	levelless := line(t, map[string][]byte{revC1: cw.note(3,
+		cw.linkStmt(revC1, "ledgerPrev", nil, nil, false), cw.vsaStmt(revC1, []any{}))}, revC1)
 	empty := genesisLink(t, levelless)
 
 	tests := []struct {
@@ -293,13 +293,137 @@ func TestSourceVSA(t *testing.T) {
 	link := genesisLink(t, h)
 	env := sourceEnvelope(t, sourceStatement(t, link), nil)
 
-	got, err := verify.SourceVSA(loadPolicy(t), coords, pins, revC1, link, env, fakeBV{})
+	p := loadPolicy(t)
+
+	got, err := verify.SourceVSA(t.Context(), p, coords, pins, revC1, chainsOver(p, ledgers{mainRef: h}), env, fakeBV{})
 	if err != nil {
 		t.Fatalf("SourceVSA = %v", err)
 	}
 
 	if got.Commit() != revC1 || strings.Join(got.Levels(), " ") != "SLSA_SOURCE_LEVEL_3" {
 		t.Errorf("SourceVSA = %s %v", got.Commit(), got.Levels())
+	}
+}
+
+// ledgers serves each protected branch's history by its ref; a branch
+// it does not hold cannot be read.
+type ledgers map[string]*chain.History
+
+func (l ledgers) HistoryAt(_ context.Context, b *policy.ProtectedBranch, start string) (*chain.History, error) {
+	h, ok := l[b.Ref()]
+	if !ok || start != b.Ref() {
+		return nil, fakeError("no such ref " + start)
+	}
+
+	return h, nil
+}
+
+func chainsOver(p *policy.Policy, src verify.HistorySource) *verify.ProtectedChains {
+	return verify.NewProtectedChains(p, coords.Repository(), src, fakeBV{}, discardLog)
+}
+
+// TestSourceVerdictReadsTheLinkItNames: a commit first linked on the
+// later-declared branch, and a verdict minted from that link. It is read
+// against that link and no other, so it still verifies once the
+// earlier-declared branch reaches the commit and links it at a lower
+// level.
+func TestSourceVerdictReadsTheLinkItNames(t *testing.T) {
+	t.Parallel()
+
+	p := twoBranchPolicy(t)
+	stable := line(t, chainWorld{t: t, ref: stableRef}.ledger(revC1, revC2), revC2, revC1)
+
+	mains := chainWorld{t: t}
+	founded := mains.ledger(revC1)
+	lowered := map[string][]byte{revC1: founded[revC1], revC2: mains.note(3,
+		mains.linkStmt(revC2, "ledgerPrev", map[string]any{
+			"revision": revC1, "noteSha256": digestHex(founded[revC1]),
+		}, nil, false),
+		mains.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_2"}))}
+
+	before := ledgers{mainRef: line(t, founded, revC1), stableRef: stable}
+	after := ledgers{mainRef: line(t, lowered, revC2, revC1), stableRef: stable}
+
+	mint := func(src ledgers) []byte {
+		link, err := chainsOver(p, src).Link(t.Context(), revC2)
+		if err != nil {
+			t.Fatalf("Link = %v", err)
+		}
+
+		v, err := verify.NewSourceVerdict(coords, revC2, revC2, tagProof(), link)
+		if err != nil {
+			t.Fatalf("NewSourceVerdict = %v", err)
+		}
+
+		stmt, err := v.Statement(p, coords, sourcePolicyURI, machineryPin, sourceWhen)
+		if err != nil {
+			t.Fatalf("Statement = %v", err)
+		}
+
+		return stmt
+	}
+
+	stables := mint(before)
+	attested := func(m map[string]any) []any { return asList(predicateOf(m)["inputAttestations"]) }
+
+	const unnamed = "verify: source verdict for v1.2.3: it names no link a declared branch's ledger holds on " + revC2
+
+	for _, tt := range []struct {
+		name string
+		stmt []byte
+		src  ledgers
+		// levels is what the read reports; want is its refusal.
+		levels, want string
+	}{
+		{name: "before the earlier branch links the commit", stmt: stables, src: before, levels: "SLSA_SOURCE_LEVEL_3"},
+		{name: "after it does, at a lower level", stmt: stables, src: after, levels: "SLSA_SOURCE_LEVEL_3"},
+		{
+			// The policy's order decides what a new verdict rests on.
+			name: "a verdict minted after rests on the earlier branch", stmt: mint(after), src: after,
+			levels: "SLSA_SOURCE_LEVEL_2",
+		},
+		{
+			name: "a half signed by another bundle", src: after, want: unnamed,
+			stmt: restatement(t, stables, func(m map[string]any) {
+				asMap(attested(m)[0])["digest"] = map[string]any{"sha256": strings.Repeat("e", 64)}
+			}),
+		},
+		{
+			name: "one half of a link", src: after, want: unnamed,
+			stmt: restatement(t, stables, func(m map[string]any) {
+				predicateOf(m)["inputAttestations"] = attested(m)[:1]
+			}),
+		},
+		{
+			name: "no link named", src: after, want: unnamed,
+			stmt: restatement(t, stables, func(m map[string]any) { delete(predicateOf(m), "inputAttestations") }),
+		},
+		{
+			name: "a half with no address", src: after, want: unnamed,
+			stmt: restatement(t, stables, func(m map[string]any) { delete(asMap(attested(m)[1]), "uri") }),
+		},
+		{
+			name: "the branch it names cannot be walked", stmt: stables, src: ledgers{mainRef: after[mainRef]},
+			want: unnamed + " (walks refused: refs/heads/stable: no such ref refs/heads/stable)",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := verify.SourceVSA(t.Context(), p, coords, pins, revC2, chainsOver(p, tt.src),
+				sourceEnvelope(t, tt.stmt, nil), fakeBV{})
+			if tt.want != "" {
+				if err == nil || err.Error() != tt.want {
+					t.Fatalf("SourceVSA = %v, want %q", err, tt.want)
+				}
+
+				return
+			}
+
+			if err != nil || strings.Join(got.Levels(), " ") != tt.levels {
+				t.Fatalf("SourceVSA = %+v, %v, want %s", got, err, tt.levels)
+			}
+		})
 	}
 }
 
@@ -313,11 +437,11 @@ func TestSourceVSARefusals(t *testing.T) {
 	stmt := sourceStatement(t, link)
 
 	cw := chainWorld{t: t}
-	lower := defaultChain(t)
-	lower.notes = map[string][]byte{revC1: cw.note(3,
-		cw.linkStmt(revC1, "ledgerPrev", nil, nil, false), cw.vsaStmt(revC1, []any{"SLSA_SOURCE_LEVEL_2"}))}
-	lower.tips = map[string]string{"refs/heads/main": revC1}
-	lowLink := genesisLink(t, lower)
+	lower := line(t, map[string][]byte{revC1: cw.note(3,
+		cw.linkStmt(revC1, "ledgerPrev", nil, nil, false), cw.vsaStmt(revC1, []any{"SLSA_SOURCE_LEVEL_2"}))}, revC1)
+	overclaim := restatement(t, sourceStatement(t, genesisLink(t, lower)), func(m map[string]any) {
+		predicateOf(m)["verifiedLevels"] = []any{"SLSA_SOURCE_LEVEL_3"}
+	})
 
 	propertied := restatement(t, stmt, func(m map[string]any) {
 		predicateOf(m)["verifiedLevels"] = []any{"SLSA_SOURCE_LEVEL_3", "ORG_SOURCE_GATED"}
@@ -335,12 +459,12 @@ func TestSourceVSARefusals(t *testing.T) {
 		name   string
 		c      verify.Coords
 		commit string
-		link   *verify.TipFacts
-		noLink bool
-		env    []byte
-		mutate func(*policy.Policy)
-		pins   verify.Pins
-		want   string
+		// history is main's; nil is the default chain.
+		history *chain.History
+		env     []byte
+		mutate  func(*policy.Policy)
+		pins    verify.Pins
+		want    string
 	}{
 		{
 			name: "implausible tag", c: verify.Coords{Owner: "acme", Repo: "widget", Tag: "x"},
@@ -355,8 +479,9 @@ func TestSourceVSARefusals(t *testing.T) {
 			pins: verify.Pins{Signer: signerPin, Machinery: "main"}, want: "machinery digest is not a 40-hex commit",
 		},
 		{
-			name: "the commit has no link today", env: sourceEnvelope(t, stmt, nil), noLink: true,
-			want: "carries no verified chain link today",
+			name: "no ledger founds a chain", env: sourceEnvelope(t, stmt, nil), history: line(t, nil, revC1),
+			want: "source verdict for v1.2.3: it names no link a declared branch's ledger holds on " + revC1 +
+				" (walks refused: refs/heads/main: ",
 		},
 		{name: "not an envelope", env: []byte("not json"), want: "envelope:"},
 		{name: "foreign payload type", env: rawEnvelope(map[string]any{
@@ -427,7 +552,7 @@ func TestSourceVSARefusals(t *testing.T) {
 			predicateOf(m)["verificationResult"] = "FAILED"
 		}), want: `verificationResult is "FAILED", not PASSED`},
 		{
-			name: "higher than the link shows today", link: lowLink, env: sourceEnvelope(t, stmt, nil),
+			name: "higher than the link it names shows", history: lower, env: sourceEnvelope(t, overclaim, nil),
 			want: "claims SLSA_SOURCE_LEVEL_3, higher than the commit's link shows (SLSA_SOURCE_LEVEL_2)",
 		},
 		{
@@ -461,15 +586,9 @@ func TestSourceVSARefusals(t *testing.T) {
 				rowPins = pins
 			}
 
-			l := tt.link
-			switch {
-			case tt.noLink:
-				l = nil
-			case l == nil:
-				l = link
-			}
+			chains := chainsOver(p, ledgers{mainRef: cmp.Or(tt.history, h)})
 
-			_, err := verify.SourceVSA(p, c, rowPins, commit, l, tt.env, fakeBV{})
+			_, err := verify.SourceVSA(t.Context(), p, c, rowPins, commit, chains, tt.env, fakeBV{})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("SourceVSA = %v, want %q", err, tt.want)
 			}

@@ -74,40 +74,40 @@ func names(pkgs []cargo.Package) []string {
 func TestClosureIsScopedToTheArtifact(t *testing.T) {
 	t.Parallel()
 
-	cliRoot, cli, err := cargo.Closure([]byte(workspace), "lab-cli")
+	cli, err := cargo.ReadClosure([]byte(workspace), "lab-cli")
 	if err != nil {
-		t.Fatalf("Closure(lab-cli) = %v", err)
+		t.Fatalf("ReadClosure(lab-cli) = %v", err)
 	}
 
-	wasmRoot, wasm, err := cargo.Closure([]byte(workspace), "lab-wasm")
+	wasm, err := cargo.ReadClosure([]byte(workspace), "lab-wasm")
 	if err != nil {
-		t.Fatalf("Closure(lab-wasm) = %v", err)
+		t.Fatalf("ReadClosure(lab-wasm) = %v", err)
 	}
 
 	// The root arrives on its own, never as a position: "lab-wasm"
 	// sorts AFTER lab-core, so a positional reading would promote a
 	// dependency to artifact here.
-	if cliRoot.Name != "lab-cli" || wasmRoot.Name != "lab-wasm" {
-		t.Errorf("roots = %q, %q", cliRoot.Name, wasmRoot.Name)
+	if cli.Root.Name != "lab-cli" || wasm.Root.Name != "lab-wasm" {
+		t.Errorf("roots = %q, %q", cli.Root.Name, wasm.Root.Name)
 	}
 
-	if got := strings.Join(names(cli), ","); got != "lab-core,mimalloc,serde" {
+	if got := strings.Join(names(cli.Dependencies), ","); got != "lab-core,mimalloc,serde" {
 		t.Errorf("lab-cli closure = %s", got)
 	}
 
-	if got := strings.Join(names(wasm), ","); got != "lab-core,serde,wasm-bindgen" {
+	if got := strings.Join(names(wasm.Dependencies), ","); got != "lab-core,serde,wasm-bindgen" {
 		t.Errorf("lab-wasm closure = %s", got)
 	}
 
 	// Each other's exclusive dependencies are absent — the over-claim a
 	// workspace-wide inventory makes.
 	for _, absent := range []string{"wasm-bindgen"} {
-		if strings.Contains(strings.Join(names(cli), ","), absent) {
+		if strings.Contains(strings.Join(names(cli.Dependencies), ","), absent) {
 			t.Errorf("the binary's inventory claims %s, which only the npm package ships", absent)
 		}
 	}
 
-	if strings.Contains(strings.Join(names(wasm), ","), "mimalloc") {
+	if strings.Contains(strings.Join(names(wasm.Dependencies), ","), "mimalloc") {
 		t.Error("the npm package's inventory claims mimalloc, which only the binary ships")
 	}
 }
@@ -118,12 +118,12 @@ func TestClosureIsScopedToTheArtifact(t *testing.T) {
 func TestClosureFollowsOnlyNormalEdges(t *testing.T) {
 	t.Parallel()
 
-	_, cli, err := cargo.Closure([]byte(workspace), "lab-cli")
+	cli, err := cargo.ReadClosure([]byte(workspace), "lab-cli")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	joined := strings.Join(names(cli), ",")
+	joined := strings.Join(names(cli.Dependencies), ",")
 	for _, absent := range []string{"criterion", "cc"} {
 		if strings.Contains(joined, absent) {
 			t.Errorf("closure carries %s, which never reaches the artifact", absent)
@@ -143,13 +143,15 @@ func TestClosureTreatsAnUnkindedEdgeAsNormal(t *testing.T) {
 	  {"id": "a 1.0.0 (path+file:///a)", "deps": [{"pkg": "b 2.0.0 (registry+x)"}]},
 	  {"id": "b 2.0.0 (registry+x)", "deps": []}]}}`
 
-	root, got, err := cargo.Closure([]byte(legacy), "a")
+	closure, err := cargo.ReadClosure([]byte(legacy), "a")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if root.Name != "a" {
-		t.Errorf("root = %q", root.Name)
+	got := closure.Dependencies
+
+	if closure.Root.Name != "a" {
+		t.Errorf("root = %q", closure.Root.Name)
 	}
 
 	if strings.Join(names(got), ",") != "b" {
@@ -163,17 +165,19 @@ func TestClosureTreatsAnUnkindedEdgeAsNormal(t *testing.T) {
 func TestClosureCarriesProvenance(t *testing.T) {
 	t.Parallel()
 
-	root, got, err := cargo.Closure([]byte(workspace), "lab-cli")
+	closure, err := cargo.ReadClosure([]byte(workspace), "lab-cli")
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	got := closure.Dependencies
 
 	bySource := map[string]string{}
 	for _, p := range got {
 		bySource[p.Name] = p.Source
 	}
 
-	if root.Source != "" || bySource["lab-core"] != "" {
+	if closure.Root.Source != "" || bySource["lab-core"] != "" {
 		t.Error("a workspace member carries a registry source")
 	}
 
@@ -194,13 +198,15 @@ func TestClosureTerminatesOnACycle(t *testing.T) {
 	  {"id": "a 1.0.0 (path+file:///a)", "deps": [{"pkg": "b 1.0.0 (path+file:///b)", "dep_kinds": [{"kind": ""}]}]},
 	  {"id": "b 1.0.0 (path+file:///b)", "deps": [{"pkg": "a 1.0.0 (path+file:///a)", "dep_kinds": [{"kind": ""}]}]}]}}`
 
-	root, got, err := cargo.Closure([]byte(cyclic), "a")
+	closure, err := cargo.ReadClosure([]byte(cyclic), "a")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if root.Name != "a" || len(got) != 1 || got[0].Name != "b" {
-		t.Fatalf("closure = %s + %v, want the root and b once", root.Name, names(got))
+	got := closure.Dependencies
+
+	if closure.Root.Name != "a" || len(got) != 1 || got[0].Name != "b" {
+		t.Fatalf("closure = %s + %v, want the root and b once", closure.Root.Name, names(got))
 	}
 }
 
@@ -228,10 +234,12 @@ func TestClosureOrdersDuplicateNamesByVersion(t *testing.T) {
 	  {"id": "dup 0.52.0 (registry+x)", "deps": []},
 	  {"id": "dup 0.48.0 (registry+x)", "deps": []}]}}`
 
-	_, got, err := cargo.Closure([]byte(twice), "a")
+	closure, err := cargo.ReadClosure([]byte(twice), "a")
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	got := closure.Dependencies
 
 	// Both copies survive, and the older sorts first: discovery order
 	// reached 0.52.0 first, so an unstable tiebreak would show here.
@@ -275,9 +283,9 @@ func TestClosureRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := cargo.Closure([]byte(tt.metadata), tt.root)
+			_, err := cargo.ReadClosure([]byte(tt.metadata), tt.root)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("Closure = %v, want it to mention %q", err, tt.want)
+				t.Fatalf("ReadClosure = %v, want it to mention %q", err, tt.want)
 			}
 		})
 	}

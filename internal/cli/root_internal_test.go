@@ -1,13 +1,12 @@
 // The shared trusted-root surface: the plan the flags produce, the
 // document the resolution hands back, and the record the report
-// carries. TestMain is the structural half — the gate reaches
-// nothing, so a test that plans the TUF origin fails loudly here
-// instead of quietly depending on the live instance.
+// carries. The gate reaches nothing: a test that plans the TUF origin
+// meets noInstance, and fails loudly instead of quietly depending on the
+// live instance.
 
 package cli
 
 import (
-	"errors"
 	"flag"
 	"io"
 	"os"
@@ -20,49 +19,19 @@ import (
 	"github.com/monumental-archive/stele/internal/trust"
 )
 
-// TestMain fences the network out of the package's test binary. The
-// file origin resolves for real (it is just a read); the TUF origin
-// refuses, so any test that reaches it must swap this seam
-// deliberately and say what it is proving. Git fetches are fenced the
-// same way: every remote is a path that is not there, so a test that
-// fetches must build its repositories and say so (swapGitRemotes). It
-// also lets the binary serve as its own stand-in cosign
+// TestMain lets the binary serve as its own stand-in cosign
 // (internal/standin, stele#320).
-func TestMain(m *testing.M) {
-	resolveTrustedRoot = func(p trust.RootPlan) ([]byte, error) {
-		if p.Origin == trust.OriginTUF {
-			return nil, errors.New("the gate does not reach the network: plan " + p.Describe())
-		}
+func TestMain(m *testing.M) { os.Exit(standin.Main(m)) }
 
-		return trust.ResolveRoot(p)
-	}
-
-	productionGitSession = newGitSession
-	newGitSession = func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
-		return &gitfetch.Session{
-			Remote: func(owner, repo string) string {
-				return "file:///the-gate-does-not-reach-the-network/" + owner + "/" + repo
-			},
-			Want: want,
-			Log:  log,
-		}
-	}
-
-	os.Exit(standin.Main(m))
-}
-
-// productionGitSession is the seam as the binary ships it, kept for
-// the one test that pins it.
-var productionGitSession func(gitfetch.Want, func(string, ...any)) *gitfetch.Session
-
-// TestTheGitSessionReachesTheForgeServer pins the shipped seam: a
+// TestTheGitSessionReachesTheForgeServer pins what ships: a
 // repository is fetched from the forge server the forge reads go to,
 // under the same credential.
 func TestTheGitSessionReachesTheForgeServer(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "")
 	t.Setenv("GH_TOKEN", "the-gh-token")
 
-	s := productionGitSession(gitfetch.Want{Tags: true}, nil)
+	session := newEnv(io.Discard, io.Discard).newGitSession
+	s := session(gitfetch.Want{Tags: true}, nil)
 
 	if got := s.Remote("acme", "widget"); got != "https://github.com/acme/widget.git" {
 		t.Fatalf("Remote = %s", got)
@@ -74,7 +43,7 @@ func TestTheGitSessionReachesTheForgeServer(t *testing.T) {
 
 	t.Setenv("GITHUB_TOKEN", "the-github-token")
 
-	if got := productionGitSession(gitfetch.Want{Tags: true}, nil).Token; got != "the-github-token" {
+	if got := session(gitfetch.Want{Tags: true}, nil).Token; got != "the-github-token" {
 		t.Fatalf("Token = %q, want GITHUB_TOKEN ahead of GH_TOKEN", got)
 	}
 }
@@ -122,7 +91,7 @@ func TestRootFlagsResolveFile(t *testing.T) {
 		t.Fatalf("facts before resolve = %v, want none — nothing was trusted yet", got)
 	}
 
-	content, err := rf.resolve()
+	content, err := rf.resolve(t.Context(), noInstance)
 	if err != nil {
 		t.Fatalf("resolve = %v", err)
 	}
@@ -151,7 +120,7 @@ func TestRootFlagsResolveFile(t *testing.T) {
 func TestRootFlagsDefaultsToTUF(t *testing.T) {
 	rf := parseRoot(t)
 
-	_, err := rf.resolve()
+	_, err := rf.resolve(t.Context(), noInstance)
 	if err == nil {
 		t.Fatal("resolve reached a root with nothing named — the default must be the TUF origin")
 	}
@@ -197,7 +166,7 @@ func TestRootFlagsRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rf := parseRoot(t, tc.args...)
 
-			got, err := rf.resolve()
+			got, err := rf.resolve(t.Context(), noInstance)
 			if err == nil {
 				t.Fatalf("resolve(%v) = %q, want refusal", tc.args, got)
 			}

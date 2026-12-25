@@ -8,6 +8,7 @@
 package ghstore
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -34,7 +35,7 @@ type Client struct {
 	Base  string
 	Token string
 	HTTP  *http.Client
-	Sleep func(time.Duration)
+	Sleep func(context.Context, time.Duration) error
 	// Attempts is the propagation retry budget; 1 means fail fast.
 	Attempts int
 }
@@ -48,7 +49,7 @@ func New(token string) *Client {
 		Base:     "https://api.github.com",
 		Token:    token,
 		HTTP:     &http.Client{Timeout: httpTimeout},
-		Sleep:    time.Sleep,
+		Sleep:    gh.Sleep,
 		Attempts: DefaultAttempts,
 	}
 }
@@ -72,7 +73,7 @@ func New(token string) *Client {
 // A store the credential cannot read is the third fact, and the ladder
 // is not its answer: a 403 or a 401 returns gh.ErrForbidden after one
 // attempt (stele#216). Only the 404 is the propagation signal.
-func (c *Client) Bundles(slug, sha256Hex string) ([]verify.StoredBundle, error) {
+func (c *Client) Bundles(ctx context.Context, slug, sha256Hex string) ([]verify.StoredBundle, error) {
 	path := fmt.Sprintf("/repos/%s/attestations/sha256:%s", slug, sha256Hex)
 
 	// This ladder is the one that waits: the forge client below makes one
@@ -94,10 +95,12 @@ func (c *Client) Bundles(slug, sha256Hex string) ([]verify.StoredBundle, error) 
 			// The host's own number wins over this ladder's when it named
 			// one: waiting out a propagation and waiting out a throttle
 			// are different waits, and only one of them the host knows.
-			c.Sleep(gh.RetryWait(lastErr, time.Duration(attempt)*backoffStep))
+			if err := c.Sleep(ctx, gh.RetryWait(lastErr, time.Duration(attempt)*backoffStep)); err != nil {
+				return nil, fmt.Errorf("ghstore: %s: %w", c.Base+path, err)
+			}
 		}
 
-		bundles, err := read(forge, path)
+		bundles, err := read(ctx, forge, path)
 		if err == nil && len(bundles) > 0 {
 			return bundles, nil
 		}
@@ -127,8 +130,8 @@ var errNotYet = errors.New("HTTP 404: the store does not list this digest yet")
 // read walks every page of the listing once. A first page that answers
 // 404 is an empty store — the propagation signal the ladder waits on —
 // and each bundle carries the page that served it.
-func read(forge *gh.Client, path string) ([]verify.StoredBundle, error) {
-	listed, found, err := forge.AttestationPages(path)
+func read(ctx context.Context, forge *gh.Client, path string) ([]verify.StoredBundle, error) {
+	listed, found, err := forge.AttestationPages(ctx, path)
 	if err != nil {
 		return nil, err
 	}

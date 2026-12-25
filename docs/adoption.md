@@ -1,13 +1,13 @@
 # Adopting stele: a single repository, no org, no canon
 
-Everything in `docs/` up to here specifies formats. This page answers
-a different question: what does a stranger's repository — different
-shape, different controls, no organization behind it — actually need
-in order to use this tool? The universality law says the answer must
-never be "edit the code"; this page is that answer written down, and
-its policy examples are executed by the test suite
-(`internal/policy/doc_test.go`), so a floor this document claims and
-the validator refuses is a red build, not drift.
+Everything in `docs/` up to here specifies formats. This page answers a
+different question: what does a stranger's repository — different shape,
+different controls, no organization behind it — actually need in order
+to use this tool? The universality law says the answer must never be
+"edit the code"; this page is that answer written down, and its policy
+examples are executed by the test suite
+(`internal/policyfile/doc_test.go`), so a policy this document claims
+and the validator refuses is a red build, not drift.
 
 ## Day one: zero configuration
 
@@ -48,19 +48,22 @@ dependency:
   any CI that can run a binary under an OIDC identity can run this
   one.
 
-## The policy floor
+## The policy
 
-`policy.Load` validates by **declared obligation**: the minimal valid
-document is a schema, an issuer, and the one intrinsic obligation —
-who signs provenance. Every other section (`build`, `source`,
-`trust.verdict`, `trust.decision`) is absent until you build the
+One file, one `--policy` flag. `policyfile.Load` validates by **declared
+obligation**: every section but the floor is absent until you build the
 mechanism it describes; a verb refuses **at use** when the section it
-needs is undeclared, never at load for a section you don't. This is
-the floor, and the test suite loads it verbatim:
+needs is undeclared, never at load for a section you don't. The three
+documents below are loaded verbatim by the test suite.
+
+### The floor
+
+The minimal valid document is a schema, an issuer, and the one intrinsic
+obligation — who signs provenance:
 
 ```json policy-floor
 {
-  "schema": 9,
+  "schema": 11,
   "issuer": "https://token.actions.githubusercontent.com",
   "trust": {
     "provenance": {
@@ -74,34 +77,46 @@ The `{owner}`/`{repo}` placeholders make the identity a **role** —
 "each repository signs for itself" — so this exact document works for
 any repository without editing.
 
-### The chain-emission floor
+### If you verify
 
-A repository that emits source chain links (`stele emit chain`) owes
-one more section: `source`, whole. Every field the validator demands
-there is one the emitter or its verifying leg genuinely reads — the
-ledger ref, the signer identity, the protected branches and their
-claimed levels — and none is derivable: guessed defaults would be a
-second source of truth about your own claims. This is the smallest
-chain-emitting policy, also loaded by the suite:
+`verify release` reads `build`; `verify vsa` reads `trust.verdict`
+beside it; `verify chain` reads `source`, and so does a repository that
+emits its own chain (`stele emit chain`). Declare the ones whose
+mechanism you have. All of them, for a repository that signs its own
+releases, verdicts and source chain:
 
-```json policy-floor
+```json policy-verifier
 {
-  "schema": 9,
+  "schema": 11,
   "issuer": "https://token.actions.githubusercontent.com",
   "trust": {
     "provenance": {
-      "signerWorkflow": "{owner}/{repo}/.github/workflows/source-attest.yml"
+      "signerWorkflow": "{owner}/{repo}/.github/workflows/release.yml"
+    },
+    "verdict": {
+      "verifierWorkflow": "{owner}/{repo}/.github/workflows/verify-release.yml"
     }
+  },
+  "build": {
+    "buildTypes": {
+      "https://actions.github.io/buildtypes/workflow/v1": {
+        "externalParameterKeys": ["workflow"]
+      }
+    },
+    "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
+    "sourceRepository": "https://github.com/{owner}/{repo}",
+    "targetLevel": "SLSA_BUILD_LEVEL_2",
+    "runnerEnvironments": ["github-hosted"]
   },
   "source": {
     "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
-    "notesRef": "refs/notes/commits",
     "provenancePredicateType": "https://slsa.dev/source-provenance/draft",
     "propertyPrefix": "MY_SOURCE_",
     "resourceUri": "git+https://github.com/{owner}/{repo}",
     "protectedBranches": [
       {
         "name": "main",
+        "notesRef": "refs/notes/commits",
         "targetLevel": "SLSA_SOURCE_LEVEL_2",
         "levels": [
           {
@@ -119,17 +134,86 @@ chain-emitting policy, also loaded by the suite:
 }
 ```
 
-What each declaration is doing, briefly: `identity` is who may sign
-links (a role, templated); `protectedBranches[].levels` is **your**
-claim about what your controls establish — the judge deliberately
-does not fix requirements to rungs in code; `underclaimLevel` is the
-level the emitter writes while a claim is not yet provable;
-`healedContinuity: false` says your history carries no healed spans
-(the home org's says `true`, because its does — bad history is
-recorded, not designed around). Field semantics:
+A section is declared whole: every field the validator demands is one a
+verb genuinely reads, and none is derivable — guessed defaults would be
+a second source of truth about your own claims. What `source`'s are
+doing, briefly: `identity` is who may sign links (a role, templated);
+`protectedBranches[].notesRef` is the git notes ref that branch's links
+are kept in, one per branch (a second branch is a second entry with a
+ref of its own, and founds its own chain there); an optional
+`protectedBranches[].legacyLeaves` lists that branch's links the ledger
+does not reach, for a history that already forked;
+`protectedBranches[].levels` is **your** claim about what your controls
+establish — the judge deliberately does not fix requirements to rungs in
+code; `underclaimLevel` is the level the emitter writes while a claim is
+not yet provable; `healedContinuity: false` says your history carries no
+healed spans (the home org's says `true`, because its does — bad history
+is recorded, not designed around). Field semantics:
 [policy-schema](policy-schema.md).
 
-### Keeping the floor loadable across a pin bump
+### If you audit
+
+The audits hold a population to what the same document says it owes.
+`assert evidence` reads `evidence`, `assert chains` reads `chains` and
+walks what `source` protects, and every one of them enumerates through
+`population`:
+
+```json policy-auditor
+{
+  "schema": 11,
+  "issuer": "https://token.actions.githubusercontent.com",
+  "trust": {
+    "provenance": {
+      "signerWorkflow": "{owner}/{repo}/.github/workflows/release.yml"
+    }
+  },
+  "source": {
+    "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
+    "provenancePredicateType": "https://slsa.dev/source-provenance/draft",
+    "propertyPrefix": "MY_SOURCE_",
+    "resourceUri": "git+https://github.com/{owner}/{repo}",
+    "protectedBranches": [
+      {
+        "name": "main",
+        "notesRef": "refs/notes/commits",
+        "targetLevel": "SLSA_SOURCE_LEVEL_2",
+        "levels": [
+          {
+            "level": "SLSA_SOURCE_LEVEL_2",
+            "requiredProperties": [
+              {"name": "MY_SOURCE_GATED", "since": "2026-01-01T00:00:00Z"}
+            ]
+          }
+        ]
+      }
+    ],
+    "healedContinuity": false,
+    "underclaimLevel": "SLSA_SOURCE_LEVEL_1"
+  },
+  "population": {
+    "repositories": [
+      {"repo": "widget"},
+      {"repo": "site", "tracks": ["source"], "reason": "publishes no releases"}
+    ]
+  },
+  "evidence": {
+    "sbomSuffix": ".spdx.json",
+    "checksums": "checksums.txt",
+    "umbrellaBundle": "attestations.intoto.jsonl",
+    "manifestAsset": "evidence-manifest.json",
+    "classes": {
+      "binary": {"bundles": ["attestations-binaries.intoto.jsonl"]}
+    }
+  },
+  "chains": {
+    "exceptions": [
+      {"repo": "site", "reason": "no chain founded yet"}
+    ]
+  }
+}
+```
+
+### Keeping the policy loadable across a pin bump
 
 Your policy is committed beside a pinned stele, and an epoch bump
 moves what that binary accepts ([versioning](versioning.md)). Ask the
@@ -137,15 +221,13 @@ engine directly, in a lint rather than at the moment some unrelated
 verb runs:
 
 ```console
-stele verify policy --verify-policy path/to/verify-policy.json
-stele verify policy --assert-policy path/to/assert-policy.json
+stele verify policy --policy path/to/policy.json
 ```
 
-Offline, reaching nothing: a document that loads says nothing and
-exits 0, and any other exit prints the engine's own refusal. Run it
-over each committed document at the pin you actually ship, and a bump
-that would have broken your belt breaks one lint line instead, naming
-the cause.
+Offline, reaching nothing: a document that loads says nothing and exits
+0, and any other exit prints the engine's own refusal. Run it at the pin
+you actually ship, and a bump that would have broken your belt breaks
+one lint line instead, naming the cause.
 
 Do not build this guard by reading stele's epoch and comparing it to
 your document's — that is a second copy of a number whose whole
@@ -161,35 +243,36 @@ Stated honestly rather than discovered:
   capability boundary lives above this tool. Free in CI with OIDC;
   outside CI it is an interactive browser flow, and your
   `source.identity` must then admit a human identity.
+
 - **`derive claims` reads GitHub's branch-protection rules API**, and
   `emit chain` requires `--claims`. On another forge you can
   hand-write the claims payload — the format is stele's, not
   GitHub's — but no deriver exists for you yet; that is an absent
   mechanism, not a refused one.
+
 - **`assert` needs a forge with releases** (GitHub or GHES via
   `--server-url`). It is the org-corpus verb: it walks a population
   and holds it to a declared completeness contract. A single-repo
   adopter can run it with `--repo`, and mostly doesn't want it on
   day one.
 
-  **You do not have to be uniform.** By default the population is
-  every repository the listing shows, archived repositories and forks
-  aside — no configuration. When your repositories are not all the
-  same shape, the policy's `population` section says so per
-  repository and per track, and a repository declared outside a track
-  produces nothing there: no finding, no count, no cell. It is a
-  statement about what you OWN, never an excuse for what you owe —
-  see [assert-policy-schema.md](assert-policy-schema.md#population).
-  The same section scopes a single repository that chases one track
-  and not the others.
+  **You do not have to be uniform.** By default the population is every
+  repository the listing shows, archived repositories and forks aside —
+  no configuration. When your repositories are not all the same shape,
+  the policy's `population` section says so per repository and per
+  track, and a repository declared outside a track produces nothing
+  there: no finding, no count, no cell. It is a statement about what you
+  OWN, never an excuse for what you owe — see
+  [policy-schema.md](policy-schema.md#population). The same section
+  scopes a single repository that chases one track and not the others.
 
-  The exception is **`assert permissions`**, which needs neither a
-  forge nor a release: pointed at a checkout it reads workflow files
-  off disk and holds every caller to what the workflow it calls asks
-  for. A repository whose reusable workflows sit beside their callers
-  declares no shared tree at all and gets the join over its own
-  calls — see the `permissions` section in
-  [assert-policy-schema.md](assert-policy-schema.md).
+  The exception is **`assert permissions`**, which needs neither a forge
+  nor a release: pointed at a checkout it reads workflow files off disk
+  and holds every caller to what the workflow it calls asks for. A
+  repository whose reusable workflows sit beside their callers declares
+  no shared tree at all and gets the join over its own calls — see the
+  `permissions` section in
+  [policy-schema.md](policy-schema.md#the-permissions-section).
 
   It is also the exception to the paragraph above. It asks no track
   question — a repository that publishes nothing still has workflows

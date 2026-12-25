@@ -20,12 +20,9 @@ import (
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
-// matchJSON compiles a matcher and runs it against a candidate,
-// returning the witness rendered back to JSON so a row can state the
-// expectation as text.
-//
-//nolint:gocritic // unnamedResult: witness JSON, matched, why
-func matchJSON(t *testing.T, matcher, candidate string) (string, bool, string) {
+// matchJSON compiles a matcher and runs it against a candidate, both
+// written as JSON text.
+func matchJSON(t *testing.T, matcher, candidate string) matchResult {
 	t.Helper()
 
 	m, err := compile([]byte(matcher))
@@ -38,17 +35,7 @@ func matchJSON(t *testing.T, matcher, candidate string) (string, bool, string) {
 		t.Fatalf("candidate: %v", err)
 	}
 
-	w, matched, reason := m.match(c, "")
-	if !matched {
-		return "", false, reason
-	}
-
-	raw, err := jsonx.Marshal(w)
-	if err != nil {
-		t.Fatalf("marshal witness: %v", err)
-	}
-
-	return string(raw), true, ""
+	return m.match(c, "")
 }
 
 func TestCompileRefusals(t *testing.T) {
@@ -207,9 +194,9 @@ func TestMatchSemantics(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, ok, why := matchJSON(t, tt.matcher, tt.candidate)
-			if ok != tt.want {
-				t.Fatalf("match = %v (%s), want %v", ok, why, tt.want)
+			got := matchJSON(t, tt.matcher, tt.candidate)
+			if got.matched != tt.want {
+				t.Fatalf("match = %v (%s), want %v", got.matched, got.why, tt.want)
 			}
 		})
 	}
@@ -267,13 +254,18 @@ func TestWitnessIsTheExaminedPaths(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, ok, why := matchJSON(t, tt.matcher, tt.candidate)
-			if !ok {
-				t.Fatalf("match missed (%s), want a witness", why)
+			got := matchJSON(t, tt.matcher, tt.candidate)
+			if !got.matched {
+				t.Fatalf("match missed (%s), want a witness", got.why)
 			}
 
-			if got != tt.want {
-				t.Fatalf("witness = %s, want %s", got, tt.want)
+			witness, err := jsonx.Marshal(got.witness)
+			if err != nil {
+				t.Fatalf("marshal witness: %v", err)
+			}
+
+			if string(witness) != tt.want {
+				t.Fatalf("witness = %s, want %s", witness, tt.want)
 			}
 		})
 	}
@@ -316,14 +308,14 @@ func TestMissNamesThePath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, ok, why := matchJSON(t, tt.matcher, tt.candidate)
-			if ok {
+			got := matchJSON(t, tt.matcher, tt.candidate)
+			if got.matched {
 				t.Fatal("match succeeded, want a miss")
 			}
 
 			for _, want := range tt.want {
-				if !strings.Contains(why, want) {
-					t.Fatalf("why = %q, want it to mention %q", why, want)
+				if !strings.Contains(got.why, want) {
+					t.Fatalf("why = %q, want it to mention %q", got.why, want)
 				}
 			}
 		})
@@ -371,9 +363,9 @@ func TestNumbersCompareWithoutAFloatRoundTrip(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, ok, why := matchJSON(t, tt.matcher, tt.candidate)
-			if ok != tt.want {
-				t.Fatalf("match = %v (%s), want %v", ok, why, tt.want)
+			got := matchJSON(t, tt.matcher, tt.candidate)
+			if got.matched != tt.want {
+				t.Fatalf("match = %v (%s), want %v", got.matched, got.why, tt.want)
 			}
 		})
 	}
@@ -410,13 +402,13 @@ func TestMissRendersEveryScalarShape(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, ok, why := matchJSON(t, tt.matcher, tt.candidate)
-			if ok {
+			got := matchJSON(t, tt.matcher, tt.candidate)
+			if got.matched {
 				t.Fatal("match succeeded, want a miss")
 			}
 
-			if !strings.Contains(why, tt.want) {
-				t.Errorf("why = %q, want it to carry %q", why, tt.want)
+			if !strings.Contains(got.why, tt.want) {
+				t.Errorf("why = %q, want it to carry %q", got.why, tt.want)
 			}
 		})
 	}

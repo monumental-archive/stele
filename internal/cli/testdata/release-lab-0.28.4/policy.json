@@ -1,45 +1,19 @@
 {
-  "schema": 9,
+  "schema": 11,
   "issuer": "https://token.actions.githubusercontent.com",
-  "debtFile": "security/attestation-debt.txt",
-  "signerCertificates": {
-    "log": "https://ctfe.sigstore.dev/2022",
-    "signers": [
-      {
-        "workflow": "monumental-archive/signer/.github/workflows/sign.yml",
-        "callers": ["monumental-archive/.github"]
-      }
-    ]
+  "trust": {
+    "provenance": {
+      "signerWorkflow": "monumental-archive/signer/.github/workflows/sign.yml"
+    }
   },
+  "debtFile": "security/attestation-debt.txt",
   "population": {
     "repositories": [
-      {
-        "repo": ".github"
-      },
-      {
-        "repo": "release-lab",
-        "reason": "publishes on both archetypes: its tagged releases, and a continuous digest stream of its CLI image on every push to main through the canon's continuous.yml, so the level walk measures both publish paths and neither stands in for the other (#1329, stele#355). The stream surface's identity is the db's: the org signer's sign.yml signs the index provenance and continuous.yml's commit point attests each per-architecture digest's inventory and decisions",
-        "surfaces": [
-          {
-            "kind": "release"
-          },
-          {
-            "kind": "continuous-digest",
-            "registry": "ghcr.io/monumental-archive/release-lab",
-            "tag": "latest",
-            "identity": "^https://github\\.com/monumental-archive/(signer/\\.github/workflows/sign\\.yml|\\.github/\\.github/workflows/continuous\\.yml)@"
-          }
-        ]
-      },
-      {
-        "repo": "stele"
-      },
-      {
-        "repo": "iiif-server"
-      },
-      {
-        "repo": "edtf"
-      },
+      { "repo": ".github" },
+      { "repo": "release-lab" },
+      { "repo": "stele" },
+      { "repo": "iiif-server" },
+      { "repo": "edtf" },
       {
         "repo": "signer",
         "tracks": ["source"],
@@ -84,105 +58,48 @@
         "bundles": ["attestations-crates.intoto.jsonl"],
         "legacyVsaBundles": ["attestations-vsa-crates.intoto.jsonl"],
         "assetPrefixes": [
-          {
-            "prefix": "sbom-cargo-",
-            "owedFrom": "1.42.0",
-            "planned": true
-          }
-        ],
-        "inventory": {
-          "kind": "crates",
-          "artifactSuffix": "-crate"
-        }
+          { "prefix": "sbom-cargo-", "owedFrom": "1.42.0", "planned": true }
+        ]
       },
       "oci-image": {
-        "bundles": ["attestations-image.intoto.jsonl"],
-        "inventory": {
-          "kind": "none"
-        }
+        "bundles": ["attestations-image.intoto.jsonl"]
       },
       "oci-image-crate": {
         "bundles": ["attestations-image.intoto.jsonl"],
         "assetPrefixes": [
-          {
-            "prefix": "sbom-image-",
-            "owedFrom": "1.60.0",
-            "planned": true
-          }
-        ],
-        "inventory": {
-          "kind": "planned"
-        }
+          { "prefix": "sbom-image-", "owedFrom": "1.60.0", "planned": true }
+        ]
       },
       "rust-binary": {
         "bundles": ["attestations-binaries.intoto.jsonl"],
         "assetPrefixes": [
-          {
-            "prefix": "sbom-cargo-",
-            "owedFrom": "1.43.0",
-            "planned": true
-          }
-        ],
-        "inventory": {
-          "kind": "planned"
-        }
+          { "prefix": "sbom-cargo-", "owedFrom": "1.43.0", "planned": true }
+        ]
       },
       "go-binary": {
-        "bundles": ["attestations-go-binaries.intoto.jsonl"],
-        "inventory": {
-          "kind": "binaries"
-        }
+        "bundles": ["attestations-go-binaries.intoto.jsonl"]
       },
       "source-archive": {
-        "bundles": ["attestations-source.intoto.jsonl"],
-        "inventory": {
-          "kind": "planned"
-        }
+        "bundles": ["attestations-source.intoto.jsonl"]
       },
       "wasm-npm": {
         "bundles": ["attestations-npm.intoto.jsonl"],
         "legacyVsaBundles": ["attestations-vsa-npm.intoto.jsonl"],
         "assetPrefixes": [
-          {
-            "prefix": "sbom-npm-",
-            "owedFrom": "1.42.0",
-            "planned": true
-          }
-        ],
-        "inventory": {
-          "kind": "planned"
-        }
+          { "prefix": "sbom-npm-", "owedFrom": "1.42.0", "planned": true }
+        ]
       },
       "pgrx-extension": {
         "bundles": ["attestations-extensions.intoto.jsonl"],
         "assetPrefixes": [
-          {
-            "prefix": "attestations-extimg-pg"
-          },
-          {
-            "prefix": "sbom-pgrx-",
-            "owedFrom": "1.42.0",
-            "planned": true
-          }
+          { "prefix": "attestations-extimg-pg" },
+          { "prefix": "sbom-pgrx-", "owedFrom": "1.42.0", "planned": true }
         ],
-        "enrichment": ["pgrx-base-images", "pgrx-base"],
-        "inventory": {
-          "kind": "variants",
-          "artifact": "{package}-pg{variant}",
-          "features": ["pg{variant}"],
-          "noDefaultFeatures": true
-        }
+        "enrichment": ["pgrx-base-images", "pgrx-base"]
       },
       "pgrx-extension-image": {
         "bundles": [],
-        "assetPrefixes": [
-          {
-            "prefix": "attestations-extimg-pg"
-          }
-        ],
-        "inventory": {
-          "kind": "planned"
-        }
+        "assetPrefixes": [{ "prefix": "attestations-extimg-pg" }]
       }
     },
     "continuous": {
@@ -190,7 +107,6 @@
       "stubUses": "monumental-archive/.github/",
       "registry": "ghcr.io",
       "tag": "latest",
-      "signerWorkflow": "monumental-archive/signer/.github/workflows/sign.yml",
       "signerPinPattern": "monumental-archive/signer/.github/workflows/sign\\.yml@([0-9a-f]{40})"
     },
     "baseImages": {
@@ -220,7 +136,6 @@
       },
       "before": "certificate-transparency"
     },
-    "notesRef": "refs/notes/commits",
     "epochs": {
       ".github": "v1.23.1",
       "iiif-server": "v0.2.0",

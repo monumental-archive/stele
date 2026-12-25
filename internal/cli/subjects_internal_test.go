@@ -34,7 +34,7 @@ func plannedFile(t *testing.T, body string) string {
 func readGolden(t *testing.T, rel string) string {
 	t.Helper()
 
-	b, err := os.ReadFile(filepath.Join(subjectsFixtures, rel)) //nolint:gosec // a fixture path
+	b, err := os.ReadFile(filepath.Join(subjectsFixtures, rel))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestDeriveSubjectsFileClass(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := deriveCmd([]string{
+	code := runDeriveIn(t, newTestEnv(t), []string{
 		"subjects", "--policy", subjectsPolicy, "--class", "go-binary",
 		"--expected", filepath.Join(subjectsFixtures, "go", "expected.json"),
 		"--dir", filepath.Join(subjectsFixtures, "go", "assets"),
@@ -67,7 +67,7 @@ func TestDeriveSubjectsFileClass(t *testing.T) {
 	}
 
 	for path, golden := range map[string]string{subjects: "go/subjects.golden", legs: "go/leg-subjects.golden"} {
-		got, err := os.ReadFile(path) //nolint:gosec // a path this test chose
+		got, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -85,7 +85,7 @@ func TestDeriveSubjectsPgrxClass(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := deriveCmd([]string{
+	code := runDeriveIn(t, newTestEnv(t), []string{
 		"subjects", "--policy", subjectsPolicy, "--class", "pgrx-extension",
 		"--expected", filepath.Join(subjectsFixtures, "pgrx", "expected.json"),
 		"--dir", filepath.Join(subjectsFixtures, "pgrx", "assets"),
@@ -99,7 +99,7 @@ func TestDeriveSubjectsPgrxClass(t *testing.T) {
 		t.Errorf("stdout:\n%s\nwant:\n%s", stdout.String(), want)
 	}
 
-	got, err := os.ReadFile(legs) //nolint:gosec // a path this test chose
+	got, err := os.ReadFile(legs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestDeriveSubjectsRegistryClass(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := deriveCmd([]string{
+	code := runDeriveIn(t, newTestEnv(t), []string{
 		"subjects", "--policy", subjectsPolicy, "--class", "pgrx-extension-image",
 		"--expected", filepath.Join(subjectsFixtures, "images", "expected.json"),
 		"--dir", filepath.Join(subjectsFixtures, "images", "digests"),
@@ -131,7 +131,7 @@ func TestDeriveSubjectsRegistryClass(t *testing.T) {
 		t.Errorf("stdout:\n%s\nwant:\n%s", stdout.String(), want)
 	}
 
-	got, err := os.ReadFile(registry) //nolint:gosec // a path this test chose
+	got, err := os.ReadFile(registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestDeriveSubjectsUsage(t *testing.T) {
 		{
 			"a policy that does not load",
 			[]string{"--policy", goPlan, "--class", "go-binary", "--expected", goPlan, "--dir", goDir},
-			"assert: policy: jsonx: decode:",
+			": policy: jsonx: decode:",
 		},
 		{
 			"registry lines asked of a file class",
@@ -213,7 +213,8 @@ func TestDeriveSubjectsUsage(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if code := deriveCmd(append([]string{"subjects"}, tc.args...), &stdout, &stderr); code != exitUsage {
+			args := append([]string{"subjects"}, tc.args...)
+			if code := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitUsage {
 				t.Errorf("exit %d, want %d (stderr: %s)", code, exitUsage, stderr.String())
 			}
 
@@ -240,7 +241,7 @@ func TestDeriveSubjectsRefusals(t *testing.T) {
 	}{
 		{
 			"planned legs that cannot be read", "go-binary", "", goDir,
-			"derive subjects: reading the planned legs:",
+			"derive subjects: reading the planned legs (--expected):",
 		},
 		{
 			"planned legs that are not a list", "go-binary", `{"include":[]}`, goDir,
@@ -291,7 +292,7 @@ func TestDeriveSubjectsRefusals(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if code := deriveCmd(args, &stdout, &stderr); code != exitRefused {
+			if code := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitRefused {
 				t.Errorf("exit %d, want %d (stderr: %s)", code, exitRefused, stderr.String())
 			}
 
@@ -326,12 +327,13 @@ func TestDeriveSubjectsPlacementFailures(t *testing.T) {
 
 		bad := filepath.Join(t.TempDir(), "missing", "subjects")
 
-		code := deriveCmd(append(append([]string{}, goArgs...), "--subjects-out", bad), &stdout, &stderr)
+		code := runDeriveIn(t, newTestEnv(t), append(append([]string{}, goArgs...), "--subjects-out", bad), &stdout, &stderr)
 		if code != exitRefused {
 			t.Errorf("exit %d, want %d", code, exitRefused)
 		}
 
-		if want := "derive subjects: writing " + bad; !strings.Contains(stderr.String(), want) {
+		want := "derive subjects: writing the lines: --subjects-out: open " + bad
+		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("stderr %q lacks %q", stderr.String(), want)
 		}
 	})
@@ -341,7 +343,7 @@ func TestDeriveSubjectsPlacementFailures(t *testing.T) {
 
 		var stderr bytes.Buffer
 
-		if code := deriveCmd(goArgs, failWriterI{}, &stderr); code != exitIO {
+		if code := runDeriveIn(t, newTestEnv(t), goArgs, failWriterI{}, &stderr); code != exitIO {
 			t.Errorf("exit %d, want %d (stderr: %s)", code, exitIO, stderr.String())
 		}
 	})

@@ -15,9 +15,11 @@ import (
 func classesPolicy(t *testing.T) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "assert-policy.json")
+	path := filepath.Join(t.TempDir(), "policy.json")
 	doc := `{
-	  "schema": 9,
+	  "schema": 11,
+	  "issuer": "https://token.example.com",
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "evidence": {
 	    "sbomSuffix": ".spdx.json", "checksums": "SHA256SUMS",
 	    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
@@ -104,7 +106,7 @@ func TestDeriveClassesRefusals(t *testing.T) {
 			name: "a policy that is not there",
 			args: []string{"derive", "classes", "--policy", filepath.Join(t.TempDir(), "absent.json"), "--classes", "x"},
 			code: exitRefused,
-			says: "derive classes: open ",
+			says: "derive classes: reading the policy (--policy): open ",
 		},
 		{
 			name: "an empty request",

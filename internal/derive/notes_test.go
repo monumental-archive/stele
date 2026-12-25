@@ -38,26 +38,39 @@ func TestNewNotesRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		opts derive.NotesOptions
+		want string
 	}{
-		{name: "empty heading in the ordering", opts: derive.NotesOptions{Order: []string{""}}},
+		{
+			name: "empty heading in the ordering",
+			opts: derive.NotesOptions{Order: []string{""}},
+			want: "derive: an empty heading cannot be ordered",
+		},
 		{
 			name: "heading ordered twice",
 			opts: derive.NotesOptions{Order: []string{"Added", "Added"}},
+			want: `derive: heading "Added" is ordered twice`,
 		},
 		// Refused rather than appended last: silently ordering it is a
 		// decision nobody made, and it would move on the next addition.
 		{
 			name: "a heading appears in no ordering",
 			opts: derive.NotesOptions{Groups: map[string]string{"feat": "Added"}, Order: []string{"Fixed"}},
+			want: `derive: heading "Added" for type "feat" appears in no ordering`,
 		},
 		{
 			name: "the breaking heading appears in no ordering",
 			opts: derive.NotesOptions{Order: []string{"Added"}, BreakingGroup: "Breaking"},
+			want: `derive: breaking heading "Breaking" appears in no ordering`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := derive.NewNotes(&tc.opts); err == nil {
+			_, err := derive.NewNotes(&tc.opts)
+			if err == nil {
 				t.Fatal("NewNotes accepted conventions it cannot render deterministically")
+			}
+
+			if err.Error() != tc.want {
+				t.Errorf("NewNotes error = %q, want %q", err, tc.want)
 			}
 		})
 	}
@@ -65,8 +78,8 @@ func TestNewNotesRefuses(t *testing.T) {
 
 // An empty heading in Groups is DECLARED silence, not a configuration
 // defect: it silences exactly its key while the bare-type fallback still
-// applies to every other scope. Each row breaks one fact about that
-// contract.
+// applies to every other scope, and a break in the silenced scope still
+// surfaces.
 func TestDeclaredSilence(t *testing.T) {
 	notes, err := derive.NewNotes(&derive.NotesOptions{
 		Groups: map[string]string{
@@ -95,38 +108,45 @@ func TestDeclaredSilence(t *testing.T) {
 		t.Fatalf("Render: %v", err)
 	}
 
-	for _, tc := range []struct {
-		name, needle string
-		want         bool
-	}{
-		{name: "the silenced scope writes no entry", needle: "bump the canon pin", want: false},
-		{name: "an unlisted scope falls back to the bare type", needle: "- bump a dependency", want: true},
-		{name: "the bare type keeps its heading", needle: "- tidy the taskfile", want: true},
-		{name: "a break in the silenced scope still surfaces", needle: "- retire the v2 note format", want: true},
-		{name: "other types are untouched", needle: "- close the right file", want: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if strings.Contains(got, tc.needle) != tc.want {
-				t.Errorf("Render() contains %q = %v, want %v\n%s", tc.needle, !tc.want, tc.want, got)
-			}
-		})
+	want := "## 1.1.0 - 2026-08-18\n" +
+		"\n### Breaking\n\n- **canon:** retire the v2 note format\n" +
+		"\n### Fixed\n\n- close the right file\n" +
+		"\n### Miscellaneous\n\n- tidy the taskfile\n- **deps:** bump a dependency\n"
+	if got != want {
+		t.Errorf("Render() =\n%s\nwant\n%s", got, want)
 	}
 }
 
 func TestRenderRefuses(t *testing.T) {
-	t.Run("conventions not built by NewNotes", func(t *testing.T) {
-		var zero derive.Notes
+	for _, tc := range []struct {
+		name  string
+		notes *derive.Notes
+		rel   derive.Release
+		want  string
+	}{
+		{
+			name:  "conventions not built by NewNotes",
+			notes: &derive.Notes{},
+			rel:   derive.Release{Version: mustVersion(t, "1.0.0")},
+			want:  "derive: notes conventions were not built by NewNotes",
+		},
+		{
+			name:  "no version",
+			notes: testNotes(t),
+			want:  "derive: no version to render notes for",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.notes.Render(tc.rel, nil)
+			if err == nil {
+				t.Fatalf("Render() = %q, want an error", got)
+			}
 
-		if _, err := zero.Render(derive.Release{Version: mustVersion(t, "1.0.0")}, nil); err == nil {
-			t.Fatal("a zero Notes rendered")
-		}
-	})
-
-	t.Run("no version", func(t *testing.T) {
-		if _, err := testNotes(t).Render(derive.Release{}, nil); err == nil {
-			t.Fatal("rendered notes for no version")
-		}
-	})
+			if got != "" || err.Error() != tc.want {
+				t.Errorf("Render() = %q, %q; want no text and %q", got, err, tc.want)
+			}
+		})
+	}
 }
 
 // The shape the corpus renders, reproduced from commits alone.
@@ -165,7 +185,7 @@ func TestRenderSection(t *testing.T) {
 }
 
 // A break rendered identically to a feature loses the one fact a reader
-// most needs, so it is lifted out of its type's group.
+// most needs, so it stands under a heading of its own.
 func TestRenderLiftsBreakingChanges(t *testing.T) {
 	got, err := testNotes(t).Render(derive.Release{
 		Version:   mustVersion(t, "2.0.0"),
@@ -175,7 +195,9 @@ func TestRenderLiftsBreakingChanges(t *testing.T) {
 	}, parseAll(t,
 		"feat: an ordinary feature",
 		"feat!: a breaking feature",
-		"docs: a note\n\nBREAKING CHANGE: even a silent type can break",
+		"docs: a note\n\nBREAKING CHANGE: even a note can break",
+		"feat: one flag (#12)\n\nBREAKING CHANGE: the old flag\n- and its alias -\nare gone.",
+		"docs: a footer of spaces\n\nBREAKING CHANGE:   ",
 	))
 	if err != nil {
 		t.Fatalf("Render: %v", err)
@@ -189,13 +211,22 @@ func TestRenderLiftsBreakingChanges(t *testing.T) {
 		t.Fatalf("Render() =\n%s\nwant Breaking before Added", got)
 	}
 
-	for _, want := range []string{"- a breaking feature", "- even a silent type can break", "- an ordinary feature"} {
+	for _, want := range []string{
+		"- a breaking feature\n",
+		"- even a note can break\n",
+		// The commit body's wrap is not the sentence's: one entry, one line.
+		"- the old flag - and its alias - are gone. ([#12](https://example.test/o/r/pull/12))\n",
+		// A footer that says nothing leaves the subject to serve.
+		"- a footer of spaces\n",
+		"- an ordinary feature\n",
+	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("Render() =\n%s\nwant it to contain %q", got, want)
 		}
 	}
 
-	// The breaking feature was lifted OUT of Added, not copied into both.
+	// A break "!" alone declares has one text, so it is lifted OUT of
+	// Added and not copied into both.
 	if strings.Count(got, "a breaking feature") != 1 {
 		t.Error("a breaking change rendered in two groups")
 	}
@@ -239,6 +270,39 @@ func TestRenderWithoutLinks(t *testing.T) {
 	}
 
 	want := "## 1.0.1 - 2026-08-16\n\n### Fixed\n\n- repair it (#7)\n- repair another thing\n"
+	if got != want {
+		t.Errorf("Render() =\n%q\nwant\n%q", got, want)
+	}
+}
+
+// With no breaking heading, a breaking commit stays in its type's group,
+// whichever way it declared the break; with no compare prefix, a release
+// that has a predecessor links itself.
+func TestRenderWithoutBreakingGroupOrCompareURL(t *testing.T) {
+	n, err := derive.NewNotes(&derive.NotesOptions{
+		Groups:     map[string]string{"feat": "Added"},
+		Order:      []string{"Added"},
+		ReleaseURL: "https://example.test/o/r/releases/tag/",
+	})
+	if err != nil {
+		t.Fatalf("NewNotes: %v", err)
+	}
+
+	got, err := n.Render(derive.Release{
+		Version:   mustVersion(t, "2.0.0"),
+		Previous:  mustVersion(t, "1.0.0"),
+		TagPrefix: "v",
+		Date:      "2026-08-16",
+	}, parseAll(t,
+		"feat: a new flag\n\nBREAKING CHANGE: the old flag is gone",
+		"feat!: a new verb",
+	))
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+
+	want := "## [2.0.0](https://example.test/o/r/releases/tag/v2.0.0) - 2026-08-16\n" +
+		"\n### Added\n\n- a new flag\n- a new verb\n"
 	if got != want {
 		t.Errorf("Render() =\n%q\nwant\n%q", got, want)
 	}
@@ -329,13 +393,318 @@ func TestRenderScopedGroups(t *testing.T) {
 		t.Fatalf("Render: %v", err)
 	}
 
-	if !strings.Contains(got, "### Dependencies") || !strings.Contains(got, "update example to v2") {
-		t.Fatalf("notes lack the scoped dependencies entry:\n%s", got)
+	want := "## [1.1.0](https://example.test/o/r/compare/v1.0.0...v1.1.0) - 2026-08-18\n" +
+		"\n### Added\n\n- add the widget ([#1](https://example.test/o/r/pull/1))\n" +
+		"\n### Dependencies\n\n- update example to v2 ([#2](https://example.test/o/r/pull/2))\n"
+	if got != want {
+		t.Errorf("Render() =\n%s\nwant\n%s", got, want)
 	}
+}
 
-	for _, silent := range []string{"release v1.1.0", "bump the self-pin"} {
-		if strings.Contains(got, silent) {
-			t.Fatalf("unmapped chore %q reached the changelog:\n%s", silent, got)
-		}
+// What one entry says and where it stands: its scope, its text, its
+// place under the heading and the pull requests it carries. Every row
+// asserts the whole of what renders beneath the version line, so an entry
+// out of order, doubled or under another heading fails it.
+func TestRenderEntries(t *testing.T) {
+	const pull = "https://example.test/o/r/pull/"
+
+	for _, tc := range []struct {
+		name    string
+		commits []string
+		want    string
+	}{
+		{
+			name:    "a scoped commit prints its scope",
+			commits: []string{"fix(cli): skip a leading end-of-options marker (#336)"},
+			want: "\n### Fixed\n\n" +
+				"- **cli:** skip a leading end-of-options marker ([#336](" + pull + "336))\n",
+		},
+		{
+			name:    "an unscoped commit prints none",
+			commits: []string{"fix: close the file", "fix(cli): read the flag"},
+			want:    "\n### Fixed\n\n- close the file\n- **cli:** read the flag\n",
+		},
+		{
+			name:    "a scope that chose the heading is not printed",
+			commits: []string{"fix(deps): update example to v2", "fix(cli): read the flag"},
+			want: "\n### Fixed\n\n- **cli:** read the flag\n" +
+				"\n### Dependencies\n\n- update example to v2\n",
+		},
+		// The breaking heading is not the scope's: nothing above the entry
+		// says which part broke.
+		{
+			name:    "a break under a scoped key prints its scope",
+			commits: []string{"fix(deps)!: require example v2"},
+			want:    "\n### Breaking\n\n- **deps:** require example v2\n",
+		},
+		{
+			name: "entries are ordered by scope, unscoped first, landing order within one",
+			commits: []string{
+				"fix(normalize): z landed first",
+				"fix(cli): y landed second",
+				"fix: x landed third",
+				"fix(normalize): a landed fourth",
+				"fix: b landed fifth",
+				"fix(cli): c landed sixth",
+			},
+			want: "\n### Fixed\n\n" +
+				"- x landed third\n" +
+				"- b landed fifth\n" +
+				"- **cli:** y landed second\n" +
+				"- **cli:** c landed sixth\n" +
+				"- **normalize:** z landed first\n" +
+				"- **normalize:** a landed fourth\n",
+		},
+		{
+			name: "a release note is the entry's text",
+			commits: []string{
+				"fix(cli): read ranges through one grammar (#335)\n\nWhy it was two.\n\n" +
+					"Release-Note: a range inside a set is no longer refused.\n" +
+					"Signed-off-by: A Person <a@example.com>",
+			},
+			want: "\n### Fixed\n\n" +
+				"- **cli:** a range inside a set is no longer refused. ([#335](" + pull + "335))\n",
+		},
+		{
+			name:    "a release note on several lines is one line",
+			commits: []string{"fix: a subject\n\nRelease-Note: a range\n- inside   a set -\n\tis read."},
+			want:    "\n### Fixed\n\n- a range - inside a set - is read.\n",
+		},
+		{
+			name: "an entry whose subject holds a carriage return is one line",
+			commits: []string{
+				"fix(cli\rx): one thing\r## [9.9.9] - forged\r\rBREAKING CHANGE: the flag is gone",
+			},
+			want: "\n### Fixed\n\n" +
+				"- **cli x:** one thing ## [9.9.9] - forged BREAKING CHANGE: the flag is gone\n",
+		},
+		{
+			name:    "the spaces before a pull request number are not the text's",
+			commits: []string{"fix: close the file   (#12)"},
+			want:    "\n### Fixed\n\n- close the file ([#12](" + pull + "12))\n",
+		},
+		{
+			name:    "a footer's escape sequence is a space",
+			commits: []string{"fix: a subject\n\nRelease-Note: a\x1b[31m red\x1b[0m word"},
+			want:    "\n### Fixed\n\n- a [31m red [0m word\n",
+		},
+		{
+			name: "a breaking commit prints its note under its type and its break under Breaking",
+			commits: []string{
+				"feat: one flag (#1)\n\nRelease-Note: there is one flag.\nBREAKING CHANGE: the old flag is gone.",
+				"feat(cli): one verb\n\nBREAKING CHANGE: the old verb is gone.\nRelease-Note: there is one verb.",
+				"fix(cli): one range\n\nBREAKING CHANGE:\n  the old range\n  is gone.",
+			},
+			want: "\n### Breaking\n\n" +
+				"- the old flag is gone. ([#1](" + pull + "1))\n" +
+				"- **cli:** the old verb is gone.\n" +
+				"- **cli:** the old range is gone.\n" +
+				"\n### Added\n\n" +
+				"- there is one flag. ([#1](" + pull + "1))\n" +
+				"- **cli:** there is one verb.\n" +
+				"\n### Fixed\n\n- **cli:** one range\n",
+		},
+		{
+			name: "each breaking footer is an entry",
+			commits: []string{
+				"feat(cli)!: one flag (#1)\n\nBREAKING CHANGE: the old flag is gone.\n" +
+					"BREAKING CHANGE:   \nBREAKING-CHANGE: the config key is renamed.",
+			},
+			want: "\n### Breaking\n\n" +
+				"- **cli:** the old flag is gone. ([#1](" + pull + "1))\n" +
+				"- **cli:** the config key is renamed. ([#1](" + pull + "1))\n" +
+				"\n### Added\n\n- **cli:** one flag ([#1](" + pull + "1))\n",
+		},
+		// The scoped key chose the heading of the commit's own entry and
+		// not the breaking one.
+		{
+			name:    "a break footer under a scoped key prints its scope, the commit's own entry none",
+			commits: []string{"fix(deps): update example to v2\n\nBREAKING CHANGE: example v1 is refused."},
+			want: "\n### Breaking\n\n- **deps:** example v1 is refused.\n" +
+				"\n### Dependencies\n\n- update example to v2\n",
+		},
+		{
+			name: "a silent type prints its break and nothing else",
+			commits: []string{
+				"chore: tidy\n\nRelease-Note: tidied.\nBREAKING CHANGE:\n  the old flag is gone.",
+			},
+			want: "\n### Breaking\n\n- the old flag is gone.\n",
+		},
+		{
+			name:    "a break declared by ! alone takes its release note",
+			commits: []string{"feat!: one flag\n\nRelease-Note: the old flag is gone."},
+			want:    "\n### Breaking\n\n- the old flag is gone.\n",
+		},
+		{
+			name:    "a breaking footer of spaces leaves the release note",
+			commits: []string{"feat: one flag\n\nBREAKING CHANGE:   \nRelease-Note: the old flag is gone."},
+			want:    "\n### Breaking\n\n- the old flag is gone.\n",
+		},
+		{
+			name: "a release-note token is matched without case",
+			commits: []string{
+				"fix: a subject\n\nrelease-note: said in lower case.",
+				"fix: a subject\n\nRELEASE-NOTE: said in upper case.",
+			},
+			want: "\n### Fixed\n\n- said in lower case.\n- said in upper case.\n",
+		},
+		{
+			name:    "an empty release note leaves the subject",
+			commits: []string{"fix(cli): read the flag\n\nRelease-Note:   "},
+			want:    "\n### Fixed\n\n- **cli:** read the flag\n",
+		},
+		{
+			name: "each release note is an entry",
+			commits: []string{
+				"fix(cli): a subject (#1)\n\nRelease-Note:   \nRefs: #1\n" +
+					"Release-Note: the first.\nRelease-Note:\n  the second.",
+				"fix(cli): another subject (#2)\n\nRelease-Note: the second.",
+			},
+			want: "\n### Fixed\n\n" +
+				"- **cli:** the first. ([#1](" + pull + "1))\n" +
+				"- **cli:** the second. ([#1](" + pull + "1), [#2](" + pull + "2))\n",
+		},
+		// Silence is the type's, and a note does not lift it.
+		{
+			name:    "a release note gives a silent type no entry",
+			commits: []string{"chore: tidy\n\nRelease-Note: tidied.", "fix(cli): read the flag"},
+			want:    "\n### Fixed\n\n- **cli:** read the flag\n",
+		},
+		{
+			name: "identical entries render once with every pull request",
+			commits: []string{
+				"fix(deps): lock file maintenance (#9)",
+				"fix(deps): update example to v2 (#10)",
+				"fix(deps): lock file maintenance (#11)",
+				"fix(deps): lock file maintenance",
+				"fix(deps): lock file maintenance (#2)",
+				"fix(deps): update example to v2 (#12)",
+			},
+			want: "\n### Dependencies\n\n" +
+				"- lock file maintenance ([#9](" + pull + "9), [#11](" + pull + "11), [#2](" + pull + "2))\n" +
+				"- update example to v2 ([#10](" + pull + "10), [#12](" + pull + "12))\n",
+		},
+		{
+			name:    "one pull request is linked once",
+			commits: []string{"fix: repair it (#7)", "fix: repair it (#7)"},
+			want:    "\n### Fixed\n\n- repair it ([#7](" + pull + "7))\n",
+		},
+		// Same text about two parts, or under two headings, is two facts.
+		{
+			name: "entries that differ in scope or heading stay apart",
+			commits: []string{
+				"fix(cli): one name (#1)",
+				"fix: one name (#2)",
+				"feat: one name (#3)",
+				"fix(normalize): one name (#4)",
+			},
+			want: "\n### Added\n\n- one name ([#3](" + pull + "3))\n" +
+				"\n### Fixed\n\n" +
+				"- one name ([#2](" + pull + "2))\n" +
+				"- **cli:** one name ([#1](" + pull + "1))\n" +
+				"- **normalize:** one name ([#4](" + pull + "4))\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, err := derive.NewNotes(&derive.NotesOptions{
+				Groups:        map[string]string{"feat": "Added", "fix": "Fixed", "fix(deps)": "Dependencies"},
+				Order:         []string{"Breaking", "Added", "Fixed", "Dependencies"},
+				BreakingGroup: "Breaking",
+				PullURL:       pull,
+			})
+			if err != nil {
+				t.Fatalf("NewNotes: %v", err)
+			}
+
+			got, err := n.Render(derive.Release{
+				Version: mustVersion(t, "1.1.0"),
+				Date:    "2026-12-25",
+			}, parseAll(t, tc.commits...))
+			if err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+
+			if want := "## 1.1.0 - 2026-12-25\n" + tc.want; got != want {
+				t.Errorf("Render() =\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
+// What a release says of a record that lost lines: a measurement a
+// reader can repeat, so it stands whatever the commits said, after all of
+// them, and the path is printed as the tree holds it. Every row asserts
+// the whole of what renders beneath the version line.
+func TestRenderRecordEntries(t *testing.T) {
+	const recorded = " lines v1.0.0 recorded are changed or gone\n"
+
+	for _, tc := range []struct {
+		name    string
+		commits []string
+		records []derive.Record
+		want    string
+	}{
+		{
+			name: "a record that lost lines is an entry under Breaking after the commits'",
+			commits: []string{
+				"feat(cli)!: one verb",
+				"fix: one range\n\nBREAKING CHANGE: the old range is gone.",
+			},
+			records: []derive.Record{{Path: "api/v1.txt", Recorded: 104, Lost: 19}},
+			want: "\n### Breaking\n\n- the old range is gone.\n- **cli:** one verb\n" +
+				"- `api/v1.txt`: 19 of the 104" + recorded +
+				"\n### Fixed\n\n- one range\n",
+		},
+		{
+			name:    "two records print in path order",
+			commits: []string{"fix: a thing"},
+			records: []derive.Record{{Path: "a.txt", Recorded: 2, Lost: 1}, {Path: "b.txt", Recorded: 1, Lost: 1}},
+			want: "\n### Breaking\n\n- `a.txt`: 1 of the 2" + recorded + "- `b.txt`: 1 of the 1" + recorded +
+				"\n### Fixed\n\n- a thing\n",
+		},
+		{
+			name:    "a record that lost nothing prints nothing",
+			commits: []string{"fix: a thing"},
+			records: []derive.Record{{Path: "a.txt", Recorded: 2}},
+			want:    "\n### Fixed\n\n- a thing\n",
+		},
+		{
+			name:    "a path holding a newline is one line",
+			records: []derive.Record{{Path: "a\n## b.txt", Recorded: 2, Lost: 1}},
+			want:    "\n### Breaking\n\n- `a ## b.txt`: 1 of the 2" + recorded,
+		},
+		{
+			name:    "a path holding __ is printed as it is",
+			records: []derive.Record{{Path: "web/__snapshots__/a.json", Recorded: 2, Lost: 1}},
+			want:    "\n### Breaking\n\n- `web/__snapshots__/a.json`: 1 of the 2" + recorded,
+		},
+		{
+			name:    "a path holding a backtick takes a longer fence",
+			records: []derive.Record{{Path: "a``b`c.txt", Recorded: 2, Lost: 1}},
+			want:    "\n### Breaking\n\n- ```a``b`c.txt```: 1 of the 2" + recorded,
+		},
+		{
+			name: "a path ending in a backtick is padded",
+			records: []derive.Record{
+				{Path: "a.txt`", Recorded: 2, Lost: 1},
+				{Path: "`b.txt", Recorded: 2, Lost: 1},
+			},
+			want: "\n### Breaking\n\n- `` a.txt` ``: 1 of the 2" + recorded + "- `` `b.txt ``: 1 of the 2" + recorded,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := testNotes(t).Render(derive.Release{
+				Version: mustVersion(t, "2.0.0"), Previous: mustVersion(t, "1.0.0"), TagPrefix: "v",
+				Date: "2026-12-25", Records: tc.records,
+			}, parseAll(t, tc.commits...))
+			if err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+
+			want := "## [2.0.0](https://example.test/o/r/compare/v1.0.0...v2.0.0) - 2026-12-25\n" + tc.want
+			if got != want {
+				t.Errorf("Render() =\n%s\nwant\n%s", got, want)
+			}
+		})
 	}
 }

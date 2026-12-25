@@ -13,7 +13,6 @@ package cargodeny_test
 import (
 	"errors"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cargodeny"
@@ -42,7 +41,7 @@ func readFixture(t *testing.T) string {
 func TestReadsTheRecordedStream(t *testing.T) {
 	t.Parallel()
 
-	scan, err := cargodeny.Read(strings.NewReader(readFixture(t)))
+	scan, err := cargodeny.Read([]byte(readFixture(t)))
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
@@ -147,7 +146,7 @@ func TestRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := cargodeny.Read(strings.NewReader(tt.input))
+			_, err := cargodeny.Read([]byte(tt.input))
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("Read = %v, want %v", err, tt.want)
 			}
@@ -165,7 +164,7 @@ func TestALineThatIsNotJSONFailsTheRead(t *testing.T) {
 		"not json\n" + summary("0"),
 		diag("error", anAdvisory, oneGraph)[:40],
 	} {
-		if _, err := cargodeny.Read(strings.NewReader(input)); err == nil {
+		if _, err := cargodeny.Read([]byte(input)); err == nil {
 			t.Errorf("Read(%q) = nil error, want a refusal", input)
 		}
 	}
@@ -180,7 +179,7 @@ func TestOnlyErrorsAreFindings(t *testing.T) {
 		diag("warning", anAdvisory, oneGraph) + diag("note", "null", oneGraph) + diag("help", "null", `[]`) +
 		summary("0")
 
-	scan, err := cargodeny.Read(strings.NewReader(input))
+	scan, err := cargodeny.Read([]byte(input))
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
@@ -206,7 +205,7 @@ func TestAnErrorWithNoAdvisoryIsAFindingByItsCode(t *testing.T) {
 	input := `{"type":"diagnostic","fields":{"severity":"error","code":"yanked","graphs":` + twoGraphs + `}}` +
 		"\n" + summary("1")
 
-	scan, err := cargodeny.Read(strings.NewReader(input))
+	scan, err := cargodeny.Read([]byte(input))
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}

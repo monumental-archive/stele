@@ -10,6 +10,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -113,7 +114,7 @@ type releaseWorld struct {
 // mapStore serves the prepared bundles by subject digest.
 type mapStore map[string][]verify.StoredBundle
 
-func (m mapStore) Bundles(_, sha256Hex string) ([]verify.StoredBundle, error) {
+func (m mapStore) Bundles(_ context.Context, _, sha256Hex string) ([]verify.StoredBundle, error) {
 	return m[sha256Hex], nil
 }
 
@@ -209,10 +210,14 @@ func newReleaseWorld(t *testing.T) *releaseWorld {
 	}
 }
 
+// releaseManifests is where the subject and the SBOM manifest were
+// written.
+type releaseManifests struct {
+	subjects, sboms string
+}
+
 // manifests writes the two sha256sum manifests the verb reads.
-//
-//nolint:gocritic // unnamedResult: the subject and sbom manifest paths
-func (w *releaseWorld) manifests(t *testing.T) (string, string) {
+func (w *releaseWorld) manifests(t *testing.T) releaseManifests {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -230,7 +235,7 @@ func (w *releaseWorld) manifests(t *testing.T) (string, string) {
 		}
 	}
 
-	return subjects, sboms
+	return releaseManifests{subjects: subjects, sboms: sboms}
 }
 
 // TestVerifyReleasePasses drives the release mode over that world:
@@ -238,18 +243,18 @@ func (w *releaseWorld) manifests(t *testing.T) (string, string) {
 // fact the orchestration layer reads back.
 func TestVerifyReleasePasses(t *testing.T) {
 	w := newReleaseWorld(t)
-	swap(t, w.bv, w.store)
+	e := scriptedEnv(t, w.bv, w.store)
 
 	px := files(t)
-	subjects, sboms := w.manifests(t)
+	manifests := w.manifests(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "release", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,
-		"--subjects", subjects, "--sboms", sboms,
+		"--subjects", manifests.subjects, "--sboms", manifests.sboms,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
 	if code != exitOK {
@@ -278,31 +283,31 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 	w := newReleaseWorld(t)
 
 	px := files(t)
-	subjects, sboms := w.manifests(t)
+	manifests := w.manifests(t)
 
 	args := func(extra ...string) []string {
 		return append([]string{
 			"emit", "vsa",
 			"--policy", px.policy, "--trusted-root", px.root,
 			"--repo", "acme/widget", "--tag", relTag,
-			"--subjects", subjects, "--sboms", sboms,
+			"--subjects", manifests.subjects, "--sboms", manifests.sboms,
 			"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
-			"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/verify-policy.json",
+			"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 		}, extra...)
 	}
 
 	t.Run("to a named file", func(t *testing.T) {
-		swap(t, w.bv, w.store)
+		e := scriptedEnv(t, w.bv, w.store)
 
 		out := filepath.Join(t.TempDir(), "vsa.json")
 
 		var stdout, stderr bytes.Buffer
 
-		if code := Run(args("--out", out), &stdout, &stderr); code != exitOK {
+		if code := runIn(t, e, args("--out", out), &stdout, &stderr); code != exitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
-		written, err := os.ReadFile(out) //nolint:gosec // a path this test named
+		written, err := os.ReadFile(out)
 		if err != nil {
 			t.Fatalf("the predicate was not written: %v", err)
 		}
@@ -321,11 +326,11 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 	})
 
 	t.Run("to the stream when unnamed", func(t *testing.T) {
-		swap(t, w.bv, w.store)
+		e := scriptedEnv(t, w.bv, w.store)
 
 		var stdout, stderr bytes.Buffer
 
-		if code := Run(args(), &stdout, &stderr); code != exitOK {
+		if code := runIn(t, e, args(), &stdout, &stderr); code != exitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
@@ -339,13 +344,13 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 	})
 
 	t.Run("an unwritable --out refuses", func(t *testing.T) {
-		swap(t, w.bv, w.store)
+		e := scriptedEnv(t, w.bv, w.store)
 
 		var stdout, stderr bytes.Buffer
 
 		out := filepath.Join(t.TempDir(), "absent", "vsa.json")
 
-		code := Run(args("--out", out), &stdout, &stderr)
+		code := runIn(t, e, args("--out", out), &stdout, &stderr)
 		if code != exitRefused || !strings.Contains(stderr.String(), "writing the predicate") {
 			t.Fatalf("Run = %d, stderr %q — want the write refusal", code, stderr.String())
 		}
@@ -381,10 +386,10 @@ func writeManifest(t *testing.T, name, content string) string {
 // demanding one decision for the whole release.
 func TestVerifyReleaseWithAPlan(t *testing.T) {
 	w := newReleaseWorld(t)
-	swap(t, w.bv, w.store)
+	e := scriptedEnv(t, w.bv, w.store)
 
 	px := files(t)
-	subjects, _ := w.manifests(t)
+	subjects := w.manifests(t).subjects
 
 	viewSHA := chain.SHA256Hex([]byte("the release view"))
 	sboms := writeManifest(t, "sboms.sha256",
@@ -393,7 +398,7 @@ func TestVerifyReleaseWithAPlan(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"verify", "release", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,
@@ -417,7 +422,7 @@ func TestVerifyReleasePlanRefusals(t *testing.T) {
 	w := newReleaseWorld(t)
 
 	px := files(t)
-	subjects, sboms := w.manifests(t)
+	manifests := w.manifests(t)
 
 	tests := []struct {
 		name string
@@ -453,15 +458,15 @@ func TestVerifyReleasePlanRefusals(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			swap(t, w.bv, w.store)
+			e := scriptedEnv(t, w.bv, w.store)
 
 			var stdout, stderr bytes.Buffer
 
-			code := Run([]string{
+			code := runIn(t, e, []string{
 				"verify", "release",
 				"--policy", px.policy, "--trusted-root", px.root,
 				"--repo", "acme/widget", "--tag", relTag,
-				"--subjects", subjects, "--sboms", sboms, "--inventories", tt.plan(t),
+				"--subjects", manifests.subjects, "--sboms", manifests.sboms, "--inventories", tt.plan(t),
 				"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 			}, &stdout, &stderr)
 			if code != tt.want {
@@ -477,10 +482,10 @@ func TestVerifyReleasePlanRefusals(t *testing.T) {
 // loader, no second spelling of what the denominator is.
 func TestEmitVSAWithAPlan(t *testing.T) {
 	w := newReleaseWorld(t)
-	swap(t, w.bv, w.store)
+	e := scriptedEnv(t, w.bv, w.store)
 
 	px := files(t)
-	subjects, _ := w.manifests(t)
+	subjects := w.manifests(t).subjects
 
 	viewSHA := chain.SHA256Hex([]byte("the release view"))
 	sboms := writeManifest(t, "sboms.sha256",
@@ -489,13 +494,13 @@ func TestEmitVSAWithAPlan(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := Run([]string{
+	code := runIn(t, e, []string{
 		"emit", "vsa",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,
 		"--subjects", subjects, "--sboms", sboms, "--inventories", plan,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
-		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/verify-policy.json",
+		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())

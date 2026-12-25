@@ -2,6 +2,7 @@ package gitrepo
 
 import (
 	"bufio"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -15,11 +16,40 @@ const (
 	oidB = "2222222222222222222222222222222222222222"
 )
 
+// TestParseTagRefsKinds: only an annotated tag is a tag object. A
+// lightweight one names whatever it points at, a tree included.
+func TestParseTagRefsKinds(t *testing.T) {
+	t.Parallel()
+
+	for kind, annotated := range map[string]bool{"tag": true, "commit": false, "tree": false, "blob": false} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := parseTagRefs([]byte(kind + " " + oidA + " refs/tags/v1\n"))
+			if err != nil || !slices.Equal(got, []TagRef{{Name: "v1", ObjectSHA: oidA, Annotated: annotated}}) {
+				t.Fatalf("parseTagRefs = %+v, %v, want annotated %v", got, err, annotated)
+			}
+		})
+	}
+}
+
+// TestRefExistsAnswersNothingBesideAnError: a repository git cannot
+// read says neither that a ref is there nor that it is not.
+func TestRefExistsAnswersNothingBesideAnError(t *testing.T) {
+	t.Parallel()
+
+	found, err := (&Repo{dir: t.TempDir()}).refExists(t.Context(), "refs/notes/commits")
+	if err == nil || found {
+		t.Fatalf("refExists = %v, %v, want an error and nothing found", found, err)
+	}
+}
+
 func TestParseTagRefsRefusals(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct{ name, out string }{
 		{name: "too few fields", out: "tag " + oidA + "\n"},
+		{name: "too many fields", out: "tag " + oidA + " refs/tags/v1 more\n"},
 		{name: "not an object id", out: "tag abc refs/tags/v1\n"},
 		{name: "not under refs/tags", out: "tag " + oidA + " refs/heads/main\n"},
 	} {
@@ -29,6 +59,27 @@ func TestParseTagRefsRefusals(t *testing.T) {
 			if _, err := parseTagRefs([]byte(tc.out)); err == nil ||
 				!strings.Contains(err.Error(), "is not the requested format") {
 				t.Fatalf("parseTagRefs = %v, want the format refusal", err)
+			}
+		})
+	}
+}
+
+func TestParseFirstParents(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, line string }{
+		{name: "an empty line", line: "\n"},
+		{name: "a commit that is not a revision", line: "abc " + oidA + "\n"},
+		{name: "a parent that is not a revision", line: oidA + " abc\n"},
+		{name: "a second parent that is not one", line: oidA + " " + oidB + " abc\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			want := `gitrepo: rev-list line "` + strings.TrimSpace(tc.line) + `" is not a commit and its parents`
+
+			if got, err := parseFirstParents([]byte(oidB + "\n" + tc.line)); err == nil || err.Error() != want {
+				t.Fatalf("parseFirstParents = %v, %v, want %q", got, err, want)
 			}
 		})
 	}
@@ -98,6 +149,7 @@ func TestParseNotesListRefusals(t *testing.T) {
 
 	for _, tc := range []struct{ name, out string }{
 		{name: "one column", out: oidA + "\n"},
+		{name: "three columns", out: oidA + " " + oidB + " more\n"},
 		{name: "a short blob", out: "abc " + oidA + "\n"},
 		{name: "a short revision", out: oidA + " abc\n"},
 	} {
@@ -119,11 +171,16 @@ func TestBatchEntryRefusals(t *testing.T) {
 		{name: "an empty batch", out: "", says: "the batch ended early"},
 		{name: "a missing object", out: oidA + " missing\n", says: "the store answered"},
 		{name: "another object first", out: oidB + " blob 1\nx\n", says: "the store answered"},
+		{name: "an object sorted before it", out: strings.Repeat("0", 40) + " blob 1\nx\n", says: "the store answered"},
+		{name: "a header with no size", out: oidA + " blob\nx\n", says: "the store answered"},
+		{name: "a header with a column more", out: oidA + " blob 1 more\nx\n", says: "the store answered"},
 		{name: "not a blob", out: oidA + " tree 1\nx\n", says: "the store answered"},
-		{name: "an unreadable size", out: oidA + " blob many\nx\n", says: "size"},
-		{name: "a negative size", out: oidA + " blob -1\nx\n", says: "size"},
+		{name: "a type git does not have", out: oidA + " a 1\nx\n", says: "the store answered"},
+		{name: "an unreadable size", out: oidA + " blob many\nx\n", says: `size "many"`},
+		{name: "a negative size", out: oidA + " blob -1\nx\n", says: `size "-1"`},
 		{name: "content cut short", out: oidA + " blob 9\nx\n", says: "the batch ended early"},
 		{name: "an unterminated record", out: oidA + " blob 1\nxy", says: "is not terminated"},
+		{name: "a record ended by a tab", out: oidA + " blob 1\nx\t", says: "is not terminated"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -135,51 +192,10 @@ func TestBatchEntryRefusals(t *testing.T) {
 		})
 	}
 
-	got, err := batchEntry(bufio.NewReader(strings.NewReader(oidA+" blob 3\na\nb\n")), oidA)
-	if err != nil || string(got) != "a\nb" {
-		t.Fatalf("batchEntry = %q, %v — the content is read by size, newlines and all", got, err)
-	}
-}
-
-func TestParseCommit(t *testing.T) {
-	t.Parallel()
-
-	const tree = "tree " + oidA + "\n"
-
-	for _, tc := range []struct {
-		name, raw, says, subject string
-		epoch                    int64
-		parents                  int
-	}{
-		{name: "no committer", raw: tree + "author a <a@b> 1 +0000\n\nm\n", says: "carries no committer"},
-		{name: "a committer naming no time", raw: tree + "committer a\n\nm\n", says: "names no time"},
-		{name: "an unreadable time", raw: tree + "committer a <a@b> soon +0000\n\nm\n", says: "time \"soon\""},
-		{
-			// A signature header's continuation lines carry no key and
-			// are passed over, never read as a parent or a committer.
-			name: "a signed merge",
-			raw: tree + "parent " + oidA + "\nparent " + oidB + "\nauthor a <a@b> 5 +0000\n" +
-				"committer c <c@d> 7 +0100\ngpgsig -----BEGIN SSH SIGNATURE-----\n parent " + oidB +
-				"\n -----END SSH SIGNATURE-----\n\nmerge: two lines\nof subject\n\nbody\n",
-			subject: "merge: two lines", epoch: 7, parents: 2,
-		},
-		{name: "an empty message", raw: tree + "committer c <c@d> 9 +0000\n", epoch: 9},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			meta, err := parseCommit(oidB, []byte(tc.raw))
-			if tc.says != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.says) {
-					t.Fatalf("parseCommit = %v, want %q", err, tc.says)
-				}
-
-				return
-			}
-
-			if err != nil || meta.Subject != tc.subject || meta.CommitEpoch != tc.epoch || len(meta.Parents) != tc.parents {
-				t.Fatalf("parseCommit = %+v, %v", meta, err)
-			}
-		})
+	for out, want := range map[string]string{" blob 3\na\nb\n": "a\nb", " blob 0\n\n": ""} {
+		got, err := batchEntry(bufio.NewReader(strings.NewReader(oidA+out)), oidA)
+		if err != nil || string(got) != want {
+			t.Fatalf("batchEntry = %q, %v, want %q — the content is read by size, newlines and all", got, err, want)
+		}
 	}
 }

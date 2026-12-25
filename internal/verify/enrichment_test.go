@@ -13,6 +13,7 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -36,12 +37,12 @@ func enrichPolicy(t *testing.T) *policy.Policy {
 
 	spliced := strings.Replace(policyJSON, `"runnerEnvironments": ["github-hosted"]`, declared, 1)
 
-	p, err := policy.Load(strings.NewReader(spliced))
+	d, err := policyfile.Load([]byte(spliced))
 	if err != nil {
-		t.Fatalf("policy.Load = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
-	return p
+	return d.Verify()
 }
 
 // enrichWorld is one mutable, fully valid release: a verdict and the
@@ -101,7 +102,7 @@ func enrichStatement(appSHA, revision string) map[string]any {
 				"digest": map[string]any{"gitCommit": revision},
 			},
 			"policy": map[string]any{
-				"uri":    "https://github.com/acme/canon/blob/abc/slsa/verify-policy.json",
+				"uri":    "https://github.com/acme/canon/blob/abc/slsa/policy.json",
 				"digest": map[string]any{"sha256": digestHex([]byte("the policy tree"))},
 			},
 			"resolvedDependencies": []any{
@@ -124,7 +125,7 @@ func (w *enrichWorld) deps() []any { return asList(w.pred()["resolvedDependencie
 func (w *enrichWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
 	t.Helper()
 
-	return verify.VSA(w.policy, coords, w.subjects, pins, w.store(t), fakeBV{}, discardLog, &verify.EnrichmentDemand{})
+	return w.runDemand(t, &verify.EnrichmentDemand{})
 }
 
 // runDemand judges the world under a caller-shaped demand — the
@@ -132,15 +133,7 @@ func (w *enrichWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
 func (w *enrichWorld) runDemand(t *testing.T, d *verify.EnrichmentDemand) (*verify.VSAVerdict, error) {
 	t.Helper()
 
-	return verify.VSA(w.policy, coords, w.subjects, pins, w.store(t), fakeBV{}, discardLog, d)
-}
-
-// runLevels is the proving half alone — the entry point `stele level`
-// uses, which must prove everything `run` proves.
-func (w *enrichWorld) runLevels(t *testing.T, d *verify.EnrichmentDemand) ([]verify.SubjectLevels, string, error) {
-	t.Helper()
-
-	return verify.VSALevels(w.policy, coords, w.subjects, pins, w.store(t), fakeBV{}, discardLog, d)
+	return verify.VSA(t.Context(), w.policy, coords, w.subjects, pins, w.store(t).view(), fakeBV{}, discardLog, d)
 }
 
 // runVerdictOnly is the corpus entry point: the same world judged by
@@ -148,7 +141,7 @@ func (w *enrichWorld) runLevels(t *testing.T, d *verify.EnrichmentDemand) ([]ver
 func (w *enrichWorld) runVerdictOnly(t *testing.T) (*verify.VSAVerdict, error) {
 	t.Helper()
 
-	return verify.VSA(w.policy, coords, w.subjects, pins, w.store(t), fakeBV{}, discardLog, nil)
+	return w.runDemand(t, nil)
 }
 
 func (w *enrichWorld) store(t *testing.T) fakeStore {
@@ -489,8 +482,7 @@ func TestVSAVerdictOnly(t *testing.T) {
 
 // TestClassDemand is the class-keyed half (stele#122): names a
 // release's declared evidence classes owe on top of the universal
-// set, and the two-truths refusals that keep the class declarations
-// and the verify policy one vocabulary.
+// set, and the refusal of a demand no obligation covers.
 func TestClassDemand(t *testing.T) {
 	t.Parallel()
 
@@ -558,38 +550,34 @@ func TestClassDemand(t *testing.T) {
 		}
 	})
 
-	t.Run("an extra outside the closed set refuses the run", func(t *testing.T) {
-		t.Parallel()
+	// The loader refuses a class naming anything outside the closed set
+	// (internal/policyfile), so only a demand built by hand carries one.
+	// It widens nothing: unclaimed it is unmet, claimed it is refused.
+	for name, tt := range map[string]struct {
+		claimed bool
+		want    string
+	}{
+		"unclaimed": {false, `enrichment claims no "pgrx-base", which this release's evidence classes require of it`},
+		"claimed":   {true, `enrichment claims "pgrx-base", which the policy neither requires nor permits`},
+	} {
+		t.Run("an extra outside the closed set never passes: "+name, func(t *testing.T) {
+			t.Parallel()
 
-		// A policy defect, not a release finding: it fires before
-		// any subject is judged, so even a store with no claim at
-		// all sees this refusal and not an unmet-obligation one.
-		w := newEnrichWorld(t)
-		w.copies = 0
+			w := newEnrichWorld(t)
+			if tt.claimed {
+				w.pred()["resolvedDependencies"] = append(w.deps(), map[string]any{
+					"name":   "pgrx-base",
+					"uri":    "https://github.com/acme/canon/blob/abc/pgrx-base.json",
+					"digest": map[string]any{"sha256": digestHex([]byte("the base"))},
+				})
+			}
 
-		_, err := w.runDemand(t, demandOn("app.tar.gz", "pgrx-base"))
-		if err == nil || !strings.Contains(err.Error(), "class expectations and the closed set have diverged") {
-			t.Fatalf("VSA = %v, want the two-truths refusal", err)
-		}
-	})
-
-	t.Run("the closed set is judged across every artifact, not the first", func(t *testing.T) {
-		t.Parallel()
-
-		// A per-artifact demand made the vocabulary check a loop, and a
-		// loop that stopped at the first sound artifact would pass
-		// whichever release happened to list its good class first.
-		w := newEnrichWorld(t)
-		w.copies = 0
-
-		_, err := w.runDemand(t, &verify.EnrichmentDemand{ByArtifact: map[string][]string{
-			"app.tar.gz": {"base-images"},
-			"ext.tar.gz": {"pgrx-base"},
-		}})
-		if err == nil || !strings.Contains(err.Error(), "class expectations and the closed set have diverged") {
-			t.Fatalf("VSA = %v, want the two-truths refusal from the second artifact", err)
-		}
-	})
+			_, err := w.runDemand(t, demandOn("app.tar.gz", "pgrx-base"))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("VSA = %v, want %q", err, tt.want)
+			}
+		})
+	}
 
 	t.Run("extras against an undeclared obligation refuse the run", func(t *testing.T) {
 		t.Parallel()
@@ -608,84 +596,4 @@ func TestClassDemand(t *testing.T) {
 // assert walk derives per artifact (stele#206).
 func demandOn(artifact string, names ...string) *verify.EnrichmentDemand {
 	return &verify.EnrichmentDemand{ByArtifact: map[string][]string{artifact: names}}
-}
-
-// TestVSALevelsProvesTheSameObligation is the guard on the split's
-// invariant, in a test rather than only in a doc comment.
-//
-// `VSALevels` exists so `stele level` can compute an underclaim
-// instead of refusing on one — it drops the spec's step 7 and
-// NOTHING else. If a future split moved a proving obligation to the
-// demand half, `level` would become a cheaper proving path, and a
-// cheaper proving path is a declinable obligation: exactly how the
-// enrichment claim became decoration before #86 put it inside the
-// engine and #122 made its names class-keyed.
-//
-// So every row here asserts the same world through both entry
-// points and requires them to AGREE about the proof.
-func TestVSALevelsProvesTheSameObligation(t *testing.T) {
-	t.Parallel()
-
-	t.Run("an absent claim refuses on both sides of the split", func(t *testing.T) {
-		t.Parallel()
-
-		w := newEnrichWorld(t)
-		w.copies = 0
-
-		if _, _, err := w.runLevels(t, &verify.EnrichmentDemand{}); err == nil {
-			t.Fatal("VSALevels accepted a release with no enrichment claim while the policy declares one" +
-				" — the proving half must prove what VSA proves")
-		}
-
-		if _, err := w.run(t); err == nil {
-			t.Fatal("VSA accepted the same world — the fixture no longer tests the invariant")
-		}
-	})
-
-	t.Run("a broken claim refuses on both sides of the split", func(t *testing.T) {
-		t.Parallel()
-
-		w := newEnrichWorld(t)
-		w.pred()["resolvedDependencies"] = []any{}
-
-		if _, _, err := w.runLevels(t, &verify.EnrichmentDemand{}); err == nil {
-			t.Fatal("VSALevels accepted an enrichment resolving nothing")
-		}
-	})
-
-	t.Run("the withheld obligation is withheld on both sides too", func(t *testing.T) {
-		t.Parallel()
-
-		// The nil demand is pre-epoch history: a release that owes no
-		// claim is not held to one by either entry point. The split
-		// must not turn "not owed" into "owed" any more than it turns
-		// "owed" into "optional".
-		w := newEnrichWorld(t)
-		w.copies = 0
-
-		if _, _, err := w.runLevels(t, nil); err != nil {
-			t.Fatalf("VSALevels = %v — a release that owes no claim must not be held to one", err)
-		}
-	})
-
-	t.Run("a proved claim yields the same source revision through both", func(t *testing.T) {
-		t.Parallel()
-
-		w := newEnrichWorld(t)
-
-		verdict, err := w.run(t)
-		if err != nil {
-			t.Fatalf("VSA = %v", err)
-		}
-
-		_, revision, err := w.runLevels(t, &verify.EnrichmentDemand{})
-		if err != nil {
-			t.Fatalf("VSALevels = %v", err)
-		}
-
-		if revision != verdict.SourceRevision() || revision == "" {
-			t.Errorf("VSALevels revision = %q, VSA revision = %q — one proof, one answer",
-				revision, verdict.SourceRevision())
-		}
-	})
 }

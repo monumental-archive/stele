@@ -1,6 +1,6 @@
 // The build-time base gate (stele#402): every reference a build is
 // about to instantiate, judged BEFORE it is instantiated, under the
-// one declaration in the assert policy that claims it — a first-party
+// one declaration in the policy that claims it — a first-party
 // scope's provenance judgment, of whichever kind the scope is, or an
 // official image's published provenance held to its declared source.
 // The corpus walk (assert evidence) applies the same first-party
@@ -10,12 +10,12 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,13 +29,6 @@ import (
 
 // modeBase is the dispatch name for the build-time base gate.
 const modeBase = "base"
-
-// The upstream half's effect seam: the registry read of an index's
-// per-platform provenance. Everything below it is table-tested; the
-// read itself is proven in internal/oci against an in-process registry.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var newStatementReader = func() oci.StatementReader { return oci.Client{} }
 
 // baseRefs is the repeatable --ref: the references a build names, in
 // the order it names them.
@@ -102,17 +95,20 @@ func (c *baseClaim) assertion() string {
 	return c.upstream.Assertion()
 }
 
+// basePlan is the distinct references a build names by whether the
+// policy judges them: the claims it does, and the references outside
+// every declaration.
+type basePlan struct {
+	claims  []baseClaim
+	outside []string
+}
+
 // planBases partitions the references a build names: each distinct
 // one claimed by the one declaration covering it, or by none. A build
 // naming one base in two stages instantiates it once, so it is judged
 // once.
-//
-//nolint:gocritic // unnamedResult: claimed, then outside — the doc names both
-func planBases(b *assert.BaseImagesPolicy, refs []string) ([]baseClaim, []string) {
-	var (
-		claims  []baseClaim
-		outside []string
-	)
+func planBases(b *assert.BaseImagesPolicy, refs []string) basePlan {
+	var plan basePlan
 
 	seen := map[string]bool{}
 
@@ -124,15 +120,15 @@ func planBases(b *assert.BaseImagesPolicy, refs []string) ([]baseClaim, []string
 		seen[ref] = true
 
 		if s := b.Claimant(ref); s != nil {
-			claims = append(claims, baseClaim{ref: ref, scope: s})
+			plan.claims = append(plan.claims, baseClaim{ref: ref, scope: s})
 		} else if u := b.UpstreamFor(ref); u != nil {
-			claims = append(claims, baseClaim{ref: ref, upstream: u})
+			plan.claims = append(plan.claims, baseClaim{ref: ref, upstream: u})
 		} else {
-			outside = append(outside, ref)
+			plan.outside = append(plan.outside, ref)
 		}
 	}
 
-	return claims, outside
+	return plan
 }
 
 // checkUpstreamFlags refuses --bind and --facts-out unless exactly one
@@ -194,13 +190,13 @@ type baseRun struct {
 // judge runs every claim in order, recording what is wrong with each
 // base in the journal. A read the run could not make ends the run: the
 // references after it are unjudged, and the population says so.
-func (r *baseRun) judge() {
+func (r *baseRun) judge(ctx context.Context) {
 	for i := range r.claims {
 		c := &r.claims[i]
 		check := r.journal.Check(c.ref, c.assertion())
 
 		if c.scope != nil {
-			approval, err := c.scope.JudgeBase(c.ref, r.att, check.Diverged)
+			approval, err := c.scope.JudgeBase(ctx, c.ref, r.att, check.Diverged)
 			if err != nil {
 				r.out.logf("verify base: %v", err)
 
@@ -212,7 +208,7 @@ func (r *baseRun) judge() {
 				r.facts = append(r.facts, report.Fact{Name: approval.Fact + ":" + c.ref, Value: approval.Value})
 			}
 		} else {
-			facts, err := c.upstream.JudgeUpstream(c.ref, r.binds, r.reader, check.Diverged)
+			facts, err := c.upstream.JudgeUpstream(ctx, c.ref, r.binds, r.reader, check.Diverged)
 			if err != nil {
 				r.out.logf("verify base: %v", err)
 
@@ -231,72 +227,95 @@ func (r *baseRun) judge() {
 	}
 }
 
-// verifyBase runs the build-time base gate.
-func verifyBase(args []string, stdout, stderr io.Writer) int {
-	var (
-		policyPath, factsOut string
-		refs                 baseRefs
-		binds                baseBinds
-		jsonOut              bool
-		root                 rootFlags
-	)
+// gateName is the gate's command name, which its refusals say.
+const gateName = "stele verify base"
 
-	fs := flag.NewFlagSet("stele verify base", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.StringVar(&policyPath, "assert-policy", "",
-		"the assert policy whose evidence.baseImages declares the first-party scopes and upstream entries a"+
-			" reference is judged under (required)")
-	fs.Var(&refs, "ref",
+// baseArgs is the gate's surface.
+type baseArgs struct {
+	policy   policyFlag
+	root     rootFlags
+	refs     baseRefs
+	binds    baseBinds
+	factsOut string
+	jsonOut  bool
+}
+
+// parseBaseArgs parses the gate's flags.
+func parseBaseArgs(e *env, args []string) (*baseArgs, error) {
+	in := &baseArgs{}
+
+	fs := flag.NewFlagSet(gateName, flag.ContinueOnError)
+	in.policy.register(fs, ", whose evidence.baseImages declares the first-party scopes and upstream entries a"+
+		" reference is judged under (required)")
+	fs.Var(&in.refs, "ref",
 		"one base reference the build instantiates, as its build file pins it (image:tag@sha256:…); repeatable."+
 			" Each is judged under the one declaration that claims it, and one nothing claims is named as not"+
 			" judged. None at all (a FROM-scratch build) judges nothing and exits 0")
-	fs.Var(&binds, "bind",
+	fs.Var(&in.binds, "bind",
 		"<group>=<value>: the caller's own reading of one tag group of the upstream reference, held to what"+
 			" its entry's tag pattern reads; repeatable. Needs exactly one reference under an upstream entry")
-	fs.StringVar(&factsOut, "facts-out", "",
+	fs.StringVar(&in.factsOut, "facts-out", "",
 		"write the verified facts (sources, platforms, provenanceType) of the one reference under an upstream"+
 			" entry to this path, and only on PASS — the facts an approval of it signs")
-	fs.BoolVar(&jsonOut, "json", false,
+	fs.BoolVar(&in.jsonOut, "json", false,
 		"emit the verdict as one JSON report document on stdout (progress moves to stderr); a run with nothing"+
 			" to judge seals no verdict and writes no document")
-	root.register(fs)
+	in.root.register(fs)
 
-	if err := fs.Parse(args); err != nil {
-		return exitUsage
-	}
-
-	fail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele verify base: %s\n", msg); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	if err := e.parse(fs, args); err != nil {
+		return nil, err
 	}
 
 	switch {
 	case fs.NArg() > 0:
-		return fail(fmt.Sprintf("unexpected argument %q — every reference is passed as --ref", fs.Arg(0)))
-	case policyPath == "":
-		return fail("--assert-policy is required")
+		return nil, usageOf(gateName, fmt.Errorf("unexpected argument %q — every reference is passed as --ref", fs.Arg(0)))
+	case in.policy.path == "":
+		return nil, usageOf(gateName, errors.New("--policy is required"))
 	}
 
-	pol, err := loadBasePolicy(policyPath)
+	return in, nil
+}
+
+// attestThrough gives the run the store attestor a first-party judgment
+// proves through: the trust boundary over the resolved root, and the
+// forge.
+func (r *baseRun) attestThrough(ctx context.Context, e *env, root *rootFlags, issuer string) error {
+	rootJSON, err := root.resolve(ctx, e.resolveTrustedRoot)
 	if err != nil {
-		return fail(err.Error())
+		return err
 	}
 
-	claims, outside := planBases(pol.Evidence.BaseImages, refs)
-
-	if err := checkUpstreamFlags(claims, binds, factsOut); err != nil {
-		return fail(err.Error())
+	bv, err := e.newBundleVerifier(rootJSON)
+	if err != nil {
+		return err
 	}
 
-	out := &latch{w: stdout}
-	if jsonOut {
-		out = &latch{w: stderr}
+	r.att = e.newAttestor(e.newForge(), bv, issuer)
+
+	return nil
+}
+
+// verifyBase runs the build-time base gate.
+func verifyBase(ctx context.Context, e *env, args []string) error {
+	in, err := parseBaseArgs(e, args)
+	if err != nil {
+		return err
 	}
 
-	for _, ref := range outside {
+	pol, err := loadBasePolicy(&in.policy)
+	if err != nil {
+		return usageOf(gateName, err)
+	}
+
+	plan := planBases(pol.Evidence.BaseImages, in.refs)
+
+	if err := checkUpstreamFlags(plan.claims, in.binds, in.factsOut); err != nil {
+		return usageOf(gateName, err)
+	}
+
+	out := e.progress(in.jsonOut)
+
+	for _, ref := range plan.outside {
 		out.logf("verify base: not judged: %s — no declared scope's prefix or upstream entry claims it", ref)
 	}
 
@@ -304,114 +323,70 @@ func verifyBase(args []string, stdout, stderr io.Writer) int {
 	// all, because PASS over no subject is a pass nothing earned, and
 	// CANNOT_JUDGE would contradict the exit a build with no base to
 	// judge is owed. The reason is said instead.
-	if len(claims) == 0 {
-		out.logf("verify base: %s", nothingToJudge(len(outside)))
+	if len(plan.claims) == 0 {
+		out.logf("verify base: %s", nothingToJudge(len(plan.outside)))
 
 		if out.err != nil {
-			return exitIO
+			return asOutput(out.err)
 		}
 
-		return exitOK
+		return nil
 	}
 
 	run := &baseRun{
-		claims: claims, binds: binds, reader: newStatementReader(), out: out, journal: report.NewJournal(),
+		claims: plan.claims, binds: in.binds, reader: e.newStatementReader(), out: out, journal: report.NewJournal(),
 	}
 
-	if slices.ContainsFunc(claims, func(c baseClaim) bool { return c.scope != nil }) {
-		att, aerr := baseAttestor(&root, *pol.Issuer)
-		if aerr != nil {
-			return fail(aerr.Error())
+	if slices.ContainsFunc(plan.claims, func(c baseClaim) bool { return c.scope != nil }) {
+		if err := run.attestThrough(ctx, e, &in.root, *pol.Issuer); err != nil {
+			return usageOf(gateName, err)
 		}
-
-		run.att = att
 	}
 
-	run.judge()
+	run.judge(ctx)
 
 	if out.err != nil {
-		return exitIO
+		return asOutput(out.err)
 	}
 
-	rep := report.Seal("verify base", "base images", report.PopulationAgainstDeclared(run.judged, len(claims),
+	rep := report.Seal("verify base", "base images", report.PopulationAgainstDeclared(run.judged, len(plan.claims),
 		"base references under a declared scope or upstream entry"), run.journal, report.NoCanary(),
 		report.NoJudgedSet(), run.facts...)
 
-	code := emitReport(rep, jsonOut, stdout, stderr)
-	if code != exitOK || factsOut == "" {
-		return code
+	if err := e.emitReport(ctx, rep, in.jsonOut); err != nil {
+		return err
 	}
 
-	if err := writeUpstreamFacts(factsOut, &run.upstream); err != nil {
-		if _, werr := fmt.Fprintf(stderr, "stele verify base: %v\n", err); werr != nil {
-			return exitIO
-		}
-
-		return exitIO
+	if in.factsOut == "" {
+		return nil
 	}
 
-	return exitOK
-}
-
-// loadBasePolicy reads the assert policy and refuses one with no
-// evidence.baseImages section: a gate with nothing to judge against
-// would name every reference not judged and pass, and the likelier
-// cause is the wrong policy file.
-func loadBasePolicy(path string) (*assert.Policy, error) {
-	pf, err := os.Open(path) //nolint:gosec // the policy path is operator-supplied by design
-	if err != nil {
-		return nil, err //nolint:wrapcheck // the path is in the message; a prefix would say it twice
-	}
-	defer pf.Close() //nolint:errcheck // read-only close
-
-	pol, err := assert.LoadPolicy(pf)
-	if err != nil {
-		return nil, err
-	}
-
-	if pol.Evidence.BaseImages == nil {
-		return nil, fmt.Errorf("%s declares no evidence.baseImages section — there is nothing to judge a base"+
-			" against", path)
-	}
-
-	return pol, nil
-}
-
-// baseAttestor builds the store attestor a first-party judgment proves
-// through: the trust boundary over the resolved root, and the forge.
-//
-//nolint:ireturn // the judgment's own parameter type — the seam is the point
-func baseAttestor(root *rootFlags, issuer string) (assert.Attestor, error) {
-	rootJSON, err := root.resolve()
-	if err != nil {
-		return nil, err
-	}
-
-	bv, err := newBundleVerifier(rootJSON)
-	if err != nil {
-		return nil, err
-	}
-
-	return newAttestor(newForge(), bv, issuer), nil
-}
-
-// writeUpstreamFacts writes the verified upstream facts, the document
-// an approval of the image signs.
-func writeUpstreamFacts(path string, facts *baseimage.UpstreamFacts) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, ownerRW) //nolint:gosec // operator-supplied
-	if err != nil {
-		return fmt.Errorf("--facts-out: %w", err)
-	}
-
-	if err := jsonx.Encode(f, facts); err != nil {
-		_ = f.Close() //nolint:errcheck // the encode failure is the one reported
-
-		return fmt.Errorf("--facts-out: %w", err)
-	}
-
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("--facts-out: %w", err)
+	// The verified upstream facts: the document an approval of the image
+	// signs.
+	encode := func(w io.Writer) error { return jsonx.Encode(w, &run.upstream) }
+	if err := writeDoc("--facts-out", in.factsOut, ownerRW, encode); err != nil {
+		return asOutput(fmt.Errorf("%s: %w", gateName, err))
 	}
 
 	return nil
+}
+
+// loadBasePolicy reads the policy and refuses one with no
+// evidence.baseImages section: a gate with nothing to judge against
+// would name every reference not judged and pass, and the likelier
+// cause is the wrong policy file.
+func loadBasePolicy(policyAt *policyFlag) (*assert.Policy, error) {
+	doc, err := policyAt.load()
+	if err != nil {
+		return nil, err
+	}
+
+	pol := doc.Assert()
+
+	if pol.Evidence == nil || pol.Evidence.BaseImages == nil {
+		return nil, fmt.Errorf("%s declares no evidence.baseImages section — there is nothing to judge a base"+
+			" against", policyAt.path)
+	}
+
+	return pol, nil
 }

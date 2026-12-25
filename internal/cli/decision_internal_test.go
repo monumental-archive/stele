@@ -50,27 +50,28 @@ func (r decisionRun) args(extra ...string) []string {
 	}, extra...)
 }
 
-// pinDecisionClock stops the emit clock for one test.
-func pinDecisionClock(t *testing.T) {
+// decisionEnv is the environment a decision is made in: its clock is
+// stopped, and it needs nothing else.
+func decisionEnv(t *testing.T) *env {
 	t.Helper()
 
-	orig := emitNow
-	emitNow = func() time.Time { return time.Date(2026, 11, 17, 19, 49, 4, 0, time.UTC) }
+	e := newTestEnv(t)
+	e.stamps(time.Date(2026, 11, 17, 19, 49, 4, 0, time.UTC))
 
-	t.Cleanup(func() { emitNow = orig })
+	return e
 }
 
 // TestEmitDecisionWritesBoth: a passing run writes the predicate and
 // the subject lines, and says the policy's predicate type in the one
 // line a workflow step's outputs can take.
 func TestEmitDecisionWritesBoth(t *testing.T) {
-	pinDecisionClock(t)
+	e := decisionEnv(t)
 
 	r := newDecisionRun(t)
 
 	var stdout, stderr bytes.Buffer
 
-	if code := Run(r.args(), &stdout, &stderr); code != exitOK {
+	if code := runIn(t, e, r.args(), &stdout, &stderr); code != exitOK {
 		t.Fatalf("Run = %d: %s", code, stderr.String())
 	}
 
@@ -107,7 +108,7 @@ func TestEmitDecisionWritesBoth(t *testing.T) {
 // message, and a refused decision writes neither file — the signer
 // step after it has nothing to sign.
 func TestEmitDecisionRefusals(t *testing.T) {
-	pinDecisionClock(t)
+	e := decisionEnv(t)
 
 	for _, tt := range []struct {
 		name string
@@ -191,7 +192,7 @@ func TestEmitDecisionRefusals(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if code := Run(tt.args(r), &stdout, &stderr); code != tt.code {
+			if code := runIn(t, e, tt.args(r), &stdout, &stderr); code != tt.code {
 				t.Fatalf("Run = %d, want %d (stderr: %s)", code, tt.code, stderr.String())
 			}
 
@@ -211,17 +212,17 @@ func TestEmitDecisionRefusals(t *testing.T) {
 // TestEmitDecisionOutputFailures: a dead stdout after a passing run,
 // and a dead stderr on a usage error, each exit 3.
 func TestEmitDecisionOutputFailures(t *testing.T) {
-	pinDecisionClock(t)
+	e := decisionEnv(t)
 
 	r := newDecisionRun(t)
 
 	var stderr bytes.Buffer
 
-	if code := Run(r.args(), failWriterI{}, &stderr); code != exitIO {
+	if code := runIn(t, e, r.args(), failWriterI{}, &stderr); code != exitIO {
 		t.Fatalf("dead stdout: Run = %d, want %d", code, exitIO)
 	}
 
-	if code := Run([]string{"emit", "decision"}, failWriterI{}, failWriterI{}); code != exitIO {
+	if code := runIn(t, e, []string{"emit", "decision"}, failWriterI{}, failWriterI{}); code != exitIO {
 		t.Fatalf("dead stderr: Run = %d, want %d", code, exitIO)
 	}
 }

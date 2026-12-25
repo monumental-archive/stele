@@ -10,7 +10,7 @@
 package cli
 
 import (
-	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -26,6 +26,7 @@ import (
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -101,15 +102,16 @@ func (k *keyedFlags) Set(v string) error {
 
 // enrichmentArgs is everything the mode reads.
 type enrichmentArgs struct {
-	policyPath, policyTree, policyRepo, machinery string
-	repo, tag, source, out                        string
+	policy                            policyFlag
+	policyTree, policyRepo, machinery string
+	repo, tag, source, out            string
 
 	sources                       []emit.Source
 	tables, prefixes, files, keys keyedFlags
 }
 
 // emitEnrichmentCmd runs `stele emit enrichment`.
-func emitEnrichmentCmd(args []string, stdout, stderr io.Writer) int {
+func emitEnrichmentCmd(ctx context.Context, e *env, args []string) error {
 	ea := &enrichmentArgs{
 		tables:   keyedFlags{flag: "--rows-tables", values: map[string]string{}},
 		prefixes: keyedFlags{flag: "--rows-prefix", values: map[string]string{}},
@@ -118,9 +120,7 @@ func emitEnrichmentCmd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	flags := flag.NewFlagSet("stele emit "+emitEnrichment, flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	flags.StringVar(&ea.policyPath, "policy", "",
-		"the verify policy: build.enrichment says which names a claim must and may carry (required)")
+	ea.policy.register(flags, ": build.enrichment says which names a claim must and may carry (required)")
 	flags.StringVar(&ea.policyTree, "policy-tree", "", "the checkout the policy is read from (required)")
 	flags.StringVar(&ea.policyRepo, "policy-repo", "", "owner/repo the policy tree is (required)")
 	flags.StringVar(&ea.machinery, "machinery-digest", "",
@@ -140,25 +140,32 @@ func emitEnrichmentCmd(args []string, stdout, stderr io.Writer) int {
 		"<name>=<key>,...: the rows the build consumed; empty claims none, and not the file either")
 	flags.StringVar(&ea.out, "out", "", "write the predicate here instead of stdout")
 
-	if err := flags.Parse(args); err != nil {
-		return exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return err
 	}
 
 	in, p, err := ea.load()
 	if err != nil {
-		if _, werr := fmt.Fprintf(stderr, "stele emit %s: %v\n", emitEnrichment, err); werr != nil {
-			return exitIO
-		}
-
-		return exitUsage
+		return usageOf(flags.Name(), err)
 	}
 
 	owner, repo, _ := strings.Cut(ea.repo, "/")
-	trees := enrichTrees{args: ea, owner: owner, repo: repo, forge: newForge(), urls: gh.New("")}
 
-	return runDeriveMode(ea.out, stdout, stderr, func(doc io.Writer, log *latch) error {
-		pred, err := emit.Enrichment(p.Build.Enrichment, in, trees, log.logf)
+	policyTree, err := os.OpenRoot(ea.policyTree)
+	if err != nil {
+		return usageOf(flags.Name(), fmt.Errorf("the policy tree (--policy-tree): %w", err))
+	}
+	defer closeSession(policyTree, e.stderr)
+
+	trees := enrichTrees{args: ea, policyTree: policyTree, owner: owner, repo: repo, forge: e.newForge(), urls: gh.New("")}
+
+	return e.document(ea.out, func(doc io.Writer, log *latch) error {
+		pred, err := emit.Enrichment(ctx, p.Build.Enrichment, in, trees, log.logf)
 		if err != nil {
+			return err
+		}
+
+		if err := interrupted(ctx); err != nil {
 			return err
 		}
 
@@ -174,7 +181,7 @@ func (ea *enrichmentArgs) load() (*emit.EnrichmentInputs, *policy.Policy, error)
 	powner, prepo, pok := strings.Cut(ea.policyRepo, "/")
 
 	switch {
-	case ea.policyPath == "":
+	case ea.policy.path == "":
 		return nil, nil, errors.New("--policy is required")
 	case !ok || owner == "" || repo == "":
 		return nil, nil, errors.New("--repo must be owner/repo")
@@ -190,20 +197,22 @@ func (ea *enrichmentArgs) load() (*emit.EnrichmentInputs, *policy.Policy, error)
 		return nil, nil, errors.New("--policy-repo must be owner/repo")
 	}
 
-	rel, err := policyPathInTree(ea.policyTree, ea.policyPath)
+	rel, err := policyPathInTree(ea.policyTree, ea.policy.path)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	raw, err := os.ReadFile(ea.policyPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("reading the policy: %w", err)
-	}
-
-	p, err := policy.Load(bytes.NewReader(raw))
+	raw, err := ea.policy.read()
 	if err != nil {
 		return nil, nil, err
 	}
+
+	doc, err := policyfile.Load(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	p := doc.Verify()
 
 	if p.Build == nil {
 		return nil, nil, errors.New("the policy declares no build section — an enrichment binds to the " +
@@ -217,8 +226,8 @@ func (ea *enrichmentArgs) load() (*emit.EnrichmentInputs, *policy.Policy, error)
 	c := verify.Coords{Owner: owner, Repo: repo, Tag: ea.tag}
 
 	return &emit.EnrichmentInputs{
-		ResourceURI:      verify.Expand(*p.Build.ResourceURI, c),
-		SourceRepository: verify.Expand(*p.Build.SourceRepository, c),
+		ResourceURI:      p.Build.ResourceURI.For(c.Owner, c.Repo, c.Tag, c.Version()),
+		SourceRepository: p.Build.SourceRepository.For(c.Owner, c.Repo, c.Tag, c.Version()),
 		SourceRevision:   ea.source,
 		PolicyURI:        gh.New("").BlobURL(powner, prepo, ea.machinery, rel),
 		PolicySHA256:     chain.SHA256Hex(raw),
@@ -304,15 +313,16 @@ func (ea *enrichmentArgs) bindRows() error {
 // source through the forge, at the attested revision.
 type enrichTrees struct {
 	args        *enrichmentArgs
+	policyTree  *os.Root
 	owner, repo string
 	forge       gh.Forge
 	urls        *gh.Client
 }
 
-//nolint:gocritic // unnamedResult: the emit.Trees interface documents the results
-func (t enrichTrees) Read(tree, p string) ([]byte, bool, error) {
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (t enrichTrees) Read(ctx context.Context, tree, p string) ([]byte, bool, error) {
 	if tree == emit.TreeSource {
-		content, ok, err := t.forge.FileAt(t.owner, t.repo, p, t.args.source)
+		content, ok, err := t.forge.FileAt(ctx, t.owner, t.repo, p, t.args.source)
 		if err != nil {
 			return nil, false, fmt.Errorf("the forge: %w", err)
 		}
@@ -320,13 +330,13 @@ func (t enrichTrees) Read(tree, p string) ([]byte, bool, error) {
 		return content, ok, nil
 	}
 
-	content, err := os.ReadFile(filepath.Join(t.args.policyTree, filepath.FromSlash(p)))
+	content, err := t.policyTree.ReadFile(filepath.FromSlash(p))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
 
 	if err != nil {
-		return nil, false, fmt.Errorf("the policy tree: %w", err)
+		return nil, false, fmt.Errorf("the policy tree (--policy-tree): %w", err)
 	}
 
 	return content, true, nil

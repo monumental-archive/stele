@@ -12,6 +12,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,32 +26,14 @@ import (
 	"github.com/monumental-archive/stele/internal/claims"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
-	"github.com/monumental-archive/stele/internal/policy"
 )
 
 // deriveClaims is the mode name.
 const deriveClaims = "claims"
 
-// The rules-reading seam. Concrete on purpose: the live client is
-// both a Forge and a RulesReader, and a capture wraps the former to
-// record the latter — typing this as one interface would force a
-// type assertion whose failure branch no test can reach honestly.
-// Tests reach the engine through --snapshot, which is the seam that
-// matters.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var newRulesClient = func() *gh.Client {
-	token := os.Getenv("GITHUB_TOKEN")
-	if token == "" {
-		token = os.Getenv("GH_TOKEN")
-	}
-
-	return gh.New(token)
-}
-
 // claimsArgs is everything `derive claims` reads.
 type claimsArgs struct {
-	policyPath  string
+	policy      policyFlag
 	repo        string
 	branch      string
 	canonRoot   string
@@ -64,30 +47,24 @@ type claimsArgs struct {
 // the ref that names it, so a gated claim's evidence says which
 // reviewed code defined the control.
 //
-// Reads are confined to the tree by construction — a declared path
-// that escapes the root is refused rather than followed, because the
-// path comes from a policy file and a policy is data.
+// Reads are confined to the tree by construction — it is opened as a
+// root, so a declared path that leaves it is refused rather than
+// followed, because the path comes from a policy file and a policy is
+// data.
 type treeDir struct {
-	root string
+	root *os.Root
 	ref  string
 }
 
-//nolint:gocritic // unnamedResult: content, found, error — the TreeReader shape
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (t treeDir) File(path string) ([]byte, bool, error) {
-	full := filepath.Join(t.root, filepath.FromSlash(path))
-
-	rel, err := filepath.Rel(t.root, full)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil, false, fmt.Errorf("claims: %q escapes the reviewed tree", path)
-	}
-
-	content, err := os.ReadFile(full) //nolint:gosec // the path is policy-declared and confined above
+	content, err := t.root.ReadFile(filepath.FromSlash(path))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
 
 	if err != nil {
-		return nil, false, fmt.Errorf("claims: %w", err)
+		return nil, false, fmt.Errorf("claims: reading %s from the reviewed tree (--canon-root): %w", path, err)
 	}
 
 	return content, true, nil
@@ -96,15 +73,11 @@ func (t treeDir) File(path string) ([]byte, bool, error) {
 func (t treeDir) Ref() string { return t.ref }
 
 // parseClaimsArgs reads the flag surface.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseClaimsArgs(args []string, stderr io.Writer) (*claimsArgs, int) {
+func parseClaimsArgs(e *env, args []string) (*claimsArgs, error) {
 	ca := &claimsArgs{}
 
 	flags := flag.NewFlagSet("stele derive claims", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	flags.StringVar(&ca.policyPath, "policy", "",
-		"path to the committed policy whose source.claims declares the control table (required)")
+	ca.policy.register(flags, ", whose source.claims declares the control table (required)")
 	flags.StringVar(&ca.repo, "repo", "", "owner/name whose enforcement state is read (required)")
 	flags.StringVar(&ca.branch, "branch", "", "branch the claims are derived for (required)")
 	flags.StringVar(&ca.canonRoot, "canon-root", "",
@@ -115,38 +88,40 @@ func parseClaimsArgs(args []string, stderr io.Writer) (*claimsArgs, int) {
 	flags.StringVar(&ca.snapshotDir, "snapshot", "", "replay a captured snapshot directory instead of the live API")
 	flags.StringVar(&ca.captureDir, "capture", "", "record every live answer into this directory while reading")
 
-	if err := flags.Parse(args); err != nil {
-		return ca, exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return nil, err
 	}
 
-	usageFail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele derive claims: %s\n", msg); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	if err := ca.check(); err != nil {
+		return nil, usageOf(flags.Name(), err)
 	}
 
+	return ca, nil
+}
+
+// check refuses a run that does not state its inputs, or states two
+// that contradict each other.
+func (ca *claimsArgs) check() error {
 	switch {
-	case ca.policyPath == "":
-		return ca, usageFail("--policy is required")
+	case ca.policy.path == "":
+		return errors.New("--policy is required")
 	case ca.repo == "":
-		return ca, usageFail("--repo is required")
+		return errors.New("--repo is required")
 	case !strings.Contains(ca.repo, "/"):
-		return ca, usageFail("--repo must be owner/name")
+		return errors.New("--repo must be owner/name")
 	case ca.branch == "":
-		return ca, usageFail("--branch is required")
+		return errors.New("--branch is required")
 	case ca.snapshotDir != "" && ca.captureDir != "":
-		return ca, usageFail("--snapshot and --capture are exclusive: replay reads, capture writes")
+		return errors.New("--snapshot and --capture are exclusive: replay reads, capture writes")
 	}
 
-	return ca, exitOK
+	return nil
 }
 
 // runDeriveClaims loads the table, reads enforcement, and writes the
 // payload.
-func runDeriveClaims(ca *claimsArgs, doc io.Writer, out *latch) error {
-	table, err := claimsTable(ca.policyPath)
+func runDeriveClaims(ctx context.Context, e *env, ca *claimsArgs, doc io.Writer, out *latch) error {
+	table, err := claimsTable(&ca.policy)
 	if err != nil {
 		return err
 	}
@@ -165,23 +140,45 @@ func runDeriveClaims(ca *claimsArgs, doc io.Writer, out *latch) error {
 
 	switch {
 	case ca.snapshotDir != "":
-		rules = gh.Snapshot{Dir: ca.snapshotDir}
+		s, serr := openSnapshot(ca.snapshotDir)
+		if serr != nil {
+			return fmt.Errorf("derive claims: %w", serr)
+		}
+		defer closeSession(s, e.stderr)
+
+		rules = s
 	case ca.captureDir != "":
-		rules = gh.Capture{Live: newRulesClient(), Dir: ca.captureDir}
+		c := gh.NewCapture(e.newClient(), ca.captureDir)
+		defer closeSession(c, e.stderr)
+
+		rules = c
 	default:
-		rules = newRulesClient()
+		rules = e.newClient()
+	}
+
+	// A table that rests nothing on the tree never asks for it.
+	var tree claims.TreeReader
+
+	if table.NeedsTree() {
+		root, rerr := os.OpenRoot(ca.canonRoot)
+		if rerr != nil {
+			return fmt.Errorf("derive claims: opening the reviewed tree (--canon-root): %w", rerr)
+		}
+		defer closeSession(root, e.stderr)
+
+		tree = treeDir{root: root, ref: ca.canonRef}
 	}
 
 	owner, repo, _ := strings.Cut(ca.repo, "/")
 
 	deriver := &claims.Deriver{
 		Rules: rules,
-		Tree:  treeDir{root: ca.canonRoot, ref: ca.canonRef},
+		Tree:  tree,
 		Now:   func() time.Time { return time.Now().UTC() },
 		Log:   out.logf,
 	}
 
-	payload, err := deriver.Derive(table, owner, repo, ca.branch)
+	payload, err := deriver.Derive(ctx, table, owner, repo, ca.branch)
 	if err != nil {
 		return err
 	}
@@ -206,27 +203,21 @@ func runDeriveClaims(ca *claimsArgs, doc io.Writer, out *latch) error {
 // table, refusing at USE when the section is undeclared — the
 // universality law: absent means the obligation does not exist, and
 // the verb that needs it says so by name.
-func claimsTable(path string) (*claims.Table, error) {
-	f, err := os.Open(path) //nolint:gosec // the policy path is operator-supplied by design
+func claimsTable(policyAt *policyFlag) (*claims.Table, error) {
+	doc, err := policyAt.load()
 	if err != nil {
 		return nil, fmt.Errorf("derive claims: %w", err)
 	}
-	defer f.Close() //nolint:errcheck // read-only close
 
-	pol, err := policy.Load(f)
-	if err != nil {
-		return nil, err
-	}
-
-	if pol.Source == nil || pol.Source.Claims == nil {
+	if doc.Source == nil || doc.Source.Claims == nil {
 		return nil, errors.New("derive claims: the policy declares no source.claims table — the control table is" +
 			" an obligation an org declares, and this one has not")
 	}
 
-	return pol.Source.Claims, nil
+	return doc.Source.Claims, nil
 }
 
-// writeJSONDoc places one document: a named file, or the document
+// writeJSONDoc places one document: the file --out names, or the document
 // stream when unnamed. The latch is passed for its error latch alone,
 // so a failed document write is the same exitIO every other stream
 // failure is.
@@ -239,16 +230,7 @@ func writeJSONDoc(path string, doc any, stream io.Writer, out *latch) error {
 		return nil
 	}
 
-	f, err := os.Create(path) //nolint:gosec // the path is the --out flag; writing where asked is the feature
-	if err != nil {
-		return fmt.Errorf("derive: %w", err)
-	}
-
-	if err := jsonx.Encode(f, doc); err != nil {
-		return errors.Join(err, f.Close())
-	}
-
-	if err := f.Close(); err != nil {
+	if err := writeDoc("--out", path, sharedRW, func(w io.Writer) error { return jsonx.Encode(w, doc) }); err != nil {
 		return fmt.Errorf("derive: %w", err)
 	}
 

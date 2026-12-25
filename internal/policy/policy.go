@@ -1,8 +1,10 @@
-// Package policy decodes and validates the committed verify policy —
-// the universality boundary docs/policy-schema.md defines: everything
-// org-shaped lives in the policy file, zero org names in this code.
-// Every must-be-present field is a pointer so absent and zero never
-// conflate (the jsonx contract), and validation refuses nil
+// Package policy holds the policy document's sections that `verify` and
+// `emit` judge by — trust, build, source and slsaRootsOfTrust — and
+// each section's own rules. The document they are sections of, and its
+// one loader, are internal/policyfile's; docs/policy-schema.md defines
+// it. Everything org-shaped lives in that file, zero org names in this
+// code. Every must-be-present field is a pointer so absent and zero
+// never conflate (the jsonx contract), and validation refuses nil
 // explicitly: a policy field taken on faith would be a verdict input
 // taken on faith.
 package policy
@@ -10,7 +12,6 @@ package policy
 import (
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,34 +19,26 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/claims"
-	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/placeholder"
 )
 
-// Schema is the document epoch this implementation reads — any other
-// is refused, never best-efforted. It is ONE number across every
-// live-read stele document (both policies and the report), because
-// there are no dual readers: per-document numbers would buy no
-// tolerance a reader can use, and would drift the moment a human
-// bumped one and forgot another, which is what stele#107 found.
-// The number is defined once, at the version gate (jsonx.Epoch).
-// Identifiers written into history keep their own numbers — see
-// docs/versioning.md.
-const Schema = jsonx.Epoch
-
-// Policy is the decoded document. Field semantics live in
-// docs/policy-schema.md; this type carries exactly that shape.
+// Policy is what the verify and emit engines are held to: the
+// document's sections they read, and the issuer every signing identity
+// they expect carries. internal/policyfile builds it from the one
+// document; it is not itself a document, so it has no schema and no
+// loader.
 type Policy struct {
-	Schema *int    `json:"schema"`
-	Issuer *string `json:"issuer"`
-	Trust  *Trust  `json:"trust"`
-	Build  *Build  `json:"build"`
-	Source *Source `json:"source"`
+	// Issuer is the document's top-level issuer.
+	Issuer *string
+	Trust  *Trust
+	Build  *Build
+	Source *Source
 	// SLSARootsOfTrust is the spec's own root-of-trust map: which
 	// attesters this verifier vouches for, and up to which level per
 	// track. It bounds what `verify` will ACCEPT; it is deliberately
 	// not read by `stele level`, which measures rather than gates and
 	// must not be handed the answer it is computing.
-	SLSARootsOfTrust []RootOfTrust `json:"slsaRootsOfTrust,omitempty"`
+	SLSARootsOfTrust []RootOfTrust
 }
 
 // RootOfTrust is one attester and the maximum level per track this
@@ -77,37 +70,37 @@ type Trust struct {
 // The commit-level pin is deliberately not here — it is derived from
 // the consuming tree at invocation (docs/policy-schema.md).
 type ProvenanceTrust struct {
-	SignerWorkflow *string `json:"signerWorkflow"`
+	SignerWorkflow *placeholder.Repository `json:"signerWorkflow"`
 }
 
 // VerdictTrust is the identity VSAs verify against, plus the closed
 // list of grandfathered releases signed under an earlier root.
 type VerdictTrust struct {
-	VerifierWorkflow *string         `json:"verifierWorkflow"`
-	LegacyVerdicts   []LegacyVerdict `json:"legacyVerdicts"`
+	VerifierWorkflow *placeholder.Repository `json:"verifierWorkflow"`
+	LegacyVerdicts   []LegacyVerdict         `json:"legacyVerdicts"`
 }
 
 // LegacyVerdict grandfathers one release whose verdict predates the
 // current root. The set is closed history: enumerated, never derived.
 type LegacyVerdict struct {
-	Repository     *string `json:"repository"`
-	Tag            *string `json:"tag"`
-	SignerWorkflow *string `json:"signerWorkflow"`
+	Repository     *string                 `json:"repository"`
+	Tag            *string                 `json:"tag"`
+	SignerWorkflow *placeholder.Repository `json:"signerWorkflow"`
 }
 
 // DecisionTrust is the release-decision gate.
 type DecisionTrust struct {
-	SignerWorkflow     *string `json:"signerWorkflow"`
-	PredicateType      *string `json:"predicateType"`
-	RequiredConclusion *string `json:"requiredConclusion"`
+	SignerWorkflow     *placeholder.Repository `json:"signerWorkflow"`
+	PredicateType      *string                 `json:"predicateType"`
+	RequiredConclusion *string                 `json:"requiredConclusion"`
 }
 
 // Build carries the build-track expectations — all four of
 // verifying-artifacts' comparisons are named here or in Trust.
 type Build struct {
 	BuildTypes       map[string]BuildType `json:"buildTypes"`
-	ResourceURI      *string              `json:"resourceUri"`
-	SourceRepository *string              `json:"sourceRepository"`
+	ResourceURI      *placeholder.Release `json:"resourceUri"`
+	SourceRepository *placeholder.Release `json:"sourceRepository"`
 	TargetLevel      *string              `json:"targetLevel"`
 	// RunnerEnvironments are the runner environments a release's
 	// provenance may carry, compared exactly as the certificate writes
@@ -151,19 +144,17 @@ type BuildType struct {
 
 // Source carries the source-track policy.
 type Source struct {
-	Identity *string `json:"identity"`
+	Identity *placeholder.Repository `json:"identity"`
 	// LegacyIdentity is the OPTIONAL earlier source-signing identity a
 	// chain may have been signed under before Identity (stele#389).
 	// Absent, Identity is the only identity a link verifies under.
-	LegacyIdentity          *LegacyIdentity   `json:"legacyIdentity,omitempty"`
-	NotesRef                *string           `json:"notesRef"`
-	ProvenancePredicateType *string           `json:"provenancePredicateType"`
-	PropertyPrefix          *string           `json:"propertyPrefix"`
-	ResourceURI             *string           `json:"resourceUri"`
-	ProtectedBranches       []ProtectedBranch `json:"protectedBranches"`
-	HealedContinuity        *bool             `json:"healedContinuity"`
-	UnderclaimLevel         *string           `json:"underclaimLevel"`
-	LegacyLeaves            []LegacyLeaf      `json:"legacyLeaves"`
+	LegacyIdentity          *LegacyIdentity         `json:"legacyIdentity,omitempty"`
+	ProvenancePredicateType *string                 `json:"provenancePredicateType"`
+	PropertyPrefix          *string                 `json:"propertyPrefix"`
+	ResourceURI             *placeholder.Repository `json:"resourceUri"`
+	ProtectedBranches       []ProtectedBranch       `json:"protectedBranches"`
+	HealedContinuity        *bool                   `json:"healedContinuity"`
+	UnderclaimLevel         *string                 `json:"underclaimLevel"`
 	// Claims is the frozen control table: what makes each property
 	// live. An obligation like every other section — absent means the
 	// org does not derive claims with this tool. Declared, it is
@@ -178,25 +169,50 @@ type Source struct {
 // (internal/verify), the one place every reader of the source
 // identity goes through.
 type LegacyIdentity struct {
-	Identity *string `json:"identity"`
-	Until    *string `json:"until,omitempty"`
+	Identity *placeholder.Repository `json:"identity"`
+	Until    *string                 `json:"until,omitempty"`
 
-	// until is Until as Load parsed it — one parse, at load.
+	// until is Until as Validate parsed it — one parse, at load.
 	until time.Time
 }
 
-// UntilTime is the until instant Load parsed; ok=false when none is
-// declared. A value that never passed Load carries the zero instant
+// UntilTime is the until instant Validate parsed; ok=false when none is
+// declared. A value that never passed Validate carries the zero instant
 // for a declared until, so every legacy signing is after it: a rule
 // that skipped validation refuses, it never widens.
 func (l *LegacyIdentity) UntilTime() (time.Time, bool) {
 	return l.until, l.Until != nil
 }
 
-// ProtectedBranch is one branch's target level and the per-level
-// claims that establish it.
+// Branch finds the protected branch a fully qualified ref names. A
+// branch is its whole ref: refs/heads/release/1.x and
+// refs/heads/hotfix/1.x are two branches. A ref no entry names is
+// refused with the ones the policy declares.
+func (s *Source) Branch(ref string) (*ProtectedBranch, error) {
+	declared := make([]string, 0, len(s.ProtectedBranches))
+
+	for i := range s.ProtectedBranches {
+		b := &s.ProtectedBranches[i]
+		if b.Ref() == ref {
+			return b, nil
+		}
+
+		declared = append(declared, b.Ref())
+	}
+
+	return nil, fmt.Errorf("policy: %q is not a protected branch — source.protectedBranches declares %s",
+		ref, strings.Join(declared, ", "))
+}
+
+// ProtectedBranch is one branch, where its ledger lives, its target
+// level and the per-level claims that establish it.
 type ProtectedBranch struct {
-	Name        *string `json:"name"`
+	Name *string `json:"name"`
+	// NotesRef is the notes ref this branch's chain links live in. A
+	// notes ref holds one note per commit and one commit can be on two
+	// branches, so no two branches share one: a branch's ledger is
+	// every link in its own ref, and nothing else.
+	NotesRef    *string `json:"notesRef"`
 	TargetLevel *string `json:"targetLevel"`
 	// Levels declares, per level, what establishes it. The judge reads
 	// this rather than fixing requirements to rungs in code: WHICH
@@ -211,7 +227,13 @@ type ProtectedBranch struct {
 	// policy said nothing, which is not the same as the judge deciding
 	// nobody could.
 	Levels []LevelClaim `json:"levels"`
+	// LegacyLeaves are the OPTIONAL links of this branch's ledger that
+	// its pointers do not reach and that are accepted all the same.
+	LegacyLeaves []LegacyLeaf `json:"legacyLeaves,omitempty"`
 }
+
+// Ref is the branch's fully qualified ref.
+func (b *ProtectedBranch) Ref() string { return "refs/heads/" + *b.Name }
 
 // LevelClaim is one level an organization claims, and the properties
 // that establish it at that level.
@@ -233,9 +255,9 @@ type RequiredProperty struct {
 	Evaluator *string `json:"evaluator,omitempty"`
 }
 
-// LegacyLeaf is one ledger member accepted as known history. The
-// revision is the full 40-hex identifier — an exception to a
-// cryptographic walk is itself named cryptographically.
+// LegacyLeaf is one member of its branch's ledger accepted as known
+// history. The revision is the full 40-hex identifier — an exception to
+// a cryptographic walk is itself named cryptographically.
 type LegacyLeaf struct {
 	Repository *string `json:"repository"`
 	Revision   *string `json:"revision"`
@@ -246,25 +268,14 @@ var (
 	levelRE      = regexp.MustCompile(`^SLSA_[A-Z]+_LEVEL_\d+$`)
 	levelParseRE = regexp.MustCompile(`^SLSA_([A-Z]+)_LEVEL_(\d+)$`)
 	revisionRE   = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	repoRE       = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+	// notesRefRE is one whole ref: it reaches git as a refspec half, so
+	// a wildcard, a colon or a space would name something else.
+	notesRefRE = regexp.MustCompile(`^refs/[^*: ]+$`)
+	repoRE     = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 	// workflowRE is owner/repo/path-to-workflow — the identity shape
 	// every root of trust names.
-	workflowRE    = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+\.ya?ml$`)
-	placeholderRE = regexp.MustCompile(`\{[^{}]*\}`)
+	workflowRE = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+\.ya?ml$`)
 )
-
-// knownPlaceholder reports membership in the closed template
-// vocabulary. A placeholder outside it is a typo that would
-// substitute to nothing and then exact-match compare — refused at
-// load, not discovered at verify.
-func knownPlaceholder(ph string) bool {
-	switch ph {
-	case "{owner}", "{repo}", "{tag}", "{version}":
-		return true
-	default:
-		return false
-	}
-}
 
 // MaxLevel reports the maximum level the policy trusts one attester
 // to on one track, and whether the attester is in the map at all.
@@ -274,7 +285,7 @@ func knownPlaceholder(ph string) bool {
 func (p *Policy) MaxLevel(attesterID, track string) (int, bool) {
 	for _, r := range p.SLSARootsOfTrust {
 		if r.AttesterID != nil && *r.AttesterID == attesterID {
-			return r.trustedTo(track)
+			return r.TrustedTo(track)
 		}
 	}
 
@@ -300,38 +311,15 @@ func ParseLevel(s string) (track string, n int, ok bool) {
 	return m[1], num, true
 }
 
-// Load decodes and validates one policy document. Everything it
-// refuses is refused here, before any verification consumes a field.
-// The schema gate fires inside DecodeVersioned, BEFORE strict
-// decoding — so a policy from another schema refuses with a version
-// error, never incidentally with an unknown-field error (stele#107).
-func Load(r io.Reader) (*Policy, error) {
-	p, err := jsonx.DecodeVersioned[Policy](r, Schema)
-	if err != nil {
-		return nil, fmt.Errorf("policy: %w", err)
-	}
-
-	if err := p.validate(); err != nil {
-		return nil, fmt.Errorf("policy: %w", err)
-	}
-
-	return p, nil
-}
-
-// validate holds the universality principle (#79/#82): obligations
-// are declared; identities are roles; only provenance is intrinsic.
-// The minimal valid policy is schema + issuer + a provenance
-// identity (possibly templated to the repo itself). Every other
-// section — verdicts, decisions, the build and source tracks — is an
-// obligation an org declares when it builds the mechanism: absent
-// means the obligation does not exist; declared means every field of
-// it, validated strictly. The verbs refuse at USE when the section
-// they need is undeclared.
-func (p *Policy) validate() error {
-	if p.Issuer == nil || !strings.HasPrefix(*p.Issuer, "https://") {
-		return errors.New("issuer must be present and https")
-	}
-
+// Validate holds every declared section to its own rules. It follows
+// the universality principle (#79/#82): obligations are declared;
+// identities are roles; only provenance is intrinsic. Every section but
+// trust is an obligation an org declares when it builds the mechanism:
+// absent means the obligation does not exist; declared means every
+// field of it, validated strictly. The verbs refuse at USE when the
+// section they need is undeclared. A rule that spans two sections is
+// the document's (internal/policyfile), never this method's.
+func (p *Policy) Validate() error {
 	if err := p.validateTrust(); err != nil {
 		return err
 	}
@@ -347,12 +335,10 @@ func (p *Policy) validate() error {
 	}
 
 	if p.Source != nil {
-		if err := p.validateSource(); err != nil {
-			return err
-		}
+		return p.validateSource()
 	}
 
-	return p.validateReachable()
+	return nil
 }
 
 // validateRoots validates the OPTIONAL root-of-trust map. Declared
@@ -376,6 +362,7 @@ func (p *Policy) validateRoots() error {
 
 		seenAttester[*r.AttesterID] = true
 
+		//mutants:equivalent conditional_binary 6 == <= a length is never negative
 		if len(r.MaxLevels) == 0 {
 			return fmt.Errorf(
 				"slsaRootsOfTrust[%d].maxLevels is absent or empty — an attester trusted to nothing is not a root of trust", i,
@@ -404,58 +391,9 @@ func (p *Policy) validateRoots() error {
 	return nil
 }
 
-// validateReachable refuses a policy that demands more than it
-// vouches for. A target level no declared attester reaches is
-// unsatisfiable by construction: the judgment would cap below the
-// demand on every run, so the disagreement is in the file, not in the
-// evidence. Refused at load rather than reported every night.
-func (p *Policy) validateReachable() error {
-	if len(p.SLSARootsOfTrust) == 0 {
-		return nil // no map declared: the spec default applies, nothing to contradict
-	}
-
-	if p.Build != nil {
-		if err := p.reachable("build.targetLevel", *p.Build.TargetLevel); err != nil {
-			return err
-		}
-	}
-
-	if p.Source == nil {
-		return nil
-	}
-
-	for i, b := range p.Source.ProtectedBranches {
-		field := fmt.Sprintf("source.protectedBranches[%d].targetLevel", i)
-		if err := p.reachable(field, *b.TargetLevel); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// reachable reports whether some declared attester is trusted to at
-// least the demanded level on that level's track.
-func (p *Policy) reachable(field, want string) error {
-	track, n, ok := ParseLevel(want)
-	if !ok {
-		return fmt.Errorf("%s must be SLSA_<TRACK>_LEVEL_<N>", field)
-	}
-
-	for _, r := range p.SLSARootsOfTrust {
-		if trusted, found := r.trustedTo(track); found && trusted >= n {
-			return nil
-		}
-	}
-
-	return fmt.Errorf(
-		"%s demands %s but no slsaRootsOfTrust entry is trusted that far on the %s track",
-		field, want, track,
-	)
-}
-
-// max reports this attester's maximum level on one track.
-func (r RootOfTrust) trustedTo(track string) (int, bool) {
+// TrustedTo reports this attester's maximum level on one track, and
+// whether it declares the track at all.
+func (r RootOfTrust) TrustedTo(track string) (int, bool) {
 	for _, l := range r.MaxLevels {
 		if t, n, ok := ParseLevel(l); ok && t == track {
 			return n, true
@@ -502,7 +440,7 @@ func (p *Policy) validateVerdict() error {
 			return fmt.Errorf("trust.verdict.legacyVerdicts[%d].repository must be owner/repo", i)
 		}
 
-		if lv.Tag == nil || *lv.Tag == "" {
+		if blank(lv.Tag) {
 			return fmt.Errorf("trust.verdict.legacyVerdicts[%d].tag is absent or empty", i)
 		}
 
@@ -531,7 +469,7 @@ func (p *Policy) validateDecision() error {
 		return errors.New("trust.decision.predicateType must be present and an https URI")
 	}
 
-	if p.Trust.Decision.RequiredConclusion == nil || *p.Trust.Decision.RequiredConclusion == "" {
+	if blank(p.Trust.Decision.RequiredConclusion) {
 		return errors.New("trust.decision.requiredConclusion is absent or empty")
 	}
 
@@ -539,6 +477,7 @@ func (p *Policy) validateDecision() error {
 }
 
 func (p *Policy) validateBuild() error {
+	//mutants:equivalent conditional_binary 5 == <= a length is never negative
 	if len(p.Build.BuildTypes) == 0 {
 		return errors.New("build.buildTypes is absent or empty — a verifier accepting no buildType verifies nothing")
 	}
@@ -555,11 +494,11 @@ func (p *Policy) validateBuild() error {
 		}
 	}
 
-	if err := templateField("build.resourceUri", p.Build.ResourceURI); err != nil {
+	if err := releaseField("build.resourceUri", p.Build.ResourceURI); err != nil {
 		return err
 	}
 
-	if err := templateField("build.sourceRepository", p.Build.SourceRepository); err != nil {
+	if err := releaseField("build.sourceRepository", p.Build.SourceRepository); err != nil {
 		return err
 	}
 
@@ -582,40 +521,26 @@ func runnerEnvironments(envs []string) error {
 	switch {
 	case envs == nil:
 		return errors.New("build.runnerEnvironments is absent — the runner stance is declared, never defaulted")
+	//mutants:equivalent conditional_binary 7 == <= a length is never negative
 	case len(envs) == 0:
 		return errors.New("build.runnerEnvironments is empty — a policy admitting no runner environment" +
 			" admits no release")
 	}
 
-	for i, env := range envs {
-		if env == "" {
-			return fmt.Errorf("build.runnerEnvironments[%d] is empty — a certificate stating no runner"+
-				" environment is not one this list can name", i)
-		}
+	if i := slices.Index(envs, ""); i >= 0 {
+		return fmt.Errorf("build.runnerEnvironments[%d] is empty — a certificate stating no runner"+
+			" environment is not one this list can name", i)
 	}
 
 	return nil
 }
 
-// validateEnrichment validates the OPTIONAL enrichment section.
-//
-// Its one cross-section rule is the exception that proves #82's:
-// absent sections refuse at USE, but a DECLARED obligation whose
-// proof needs an identity nobody declared is unprovable by
-// construction — a malformed policy, not a missing one — so it
-// refuses at LOAD. The enrichment is signed by the verdict identity;
-// without trust.verdict there is nothing to verify it against.
+// validateEnrichment validates the OPTIONAL enrichment section. That
+// it needs trust.verdict beside it is the document's rule.
 func (p *Policy) validateEnrichment() error {
 	e := p.Build.Enrichment
 	if e == nil {
 		return nil
-	}
-
-	if p.Trust.Verdict == nil {
-		return errors.New(
-			"build.enrichment is declared but trust.verdict is not — " +
-				"the enrichment verifies under the verdict identity, so the obligation could never be proven",
-		)
 	}
 
 	if e.PredicateType == nil || !strings.HasPrefix(*e.PredicateType, "https://") {
@@ -625,6 +550,7 @@ func (p *Policy) validateEnrichment() error {
 	// An obligation requiring nothing would let an enrichment
 	// claiming nothing pass, which is the decoration this section
 	// exists to end.
+	//mutants:equivalent conditional_binary 5 == <= a length is never negative
 	if len(e.Required) == 0 {
 		return errors.New(
 			"build.enrichment.required is absent or empty — an obligation requiring nothing is not an obligation",
@@ -636,6 +562,7 @@ func (p *Policy) validateEnrichment() error {
 	for _, list := range [][]string{e.Required, e.Permitted} {
 		for _, name := range list {
 			switch {
+			//mutants:equivalent conditional_binary 9 == <= no string sorts before the empty one
 			case name == "":
 				return errors.New("build.enrichment names an empty dependency name")
 			case seen[name]:
@@ -655,7 +582,7 @@ func (p *Policy) validateEnrichment() error {
 func (p *Policy) validateSource() error {
 	s := p.Source
 
-	if err := templateField("source.identity", s.Identity); err != nil {
+	if err := sourceField("source.identity", s.Identity); err != nil {
 		return err
 	}
 
@@ -663,22 +590,19 @@ func (p *Policy) validateSource() error {
 		return err
 	}
 
-	if s.NotesRef == nil || !strings.HasPrefix(*s.NotesRef, "refs/") {
-		return errors.New("source.notesRef must be present and fully qualified (refs/...)")
-	}
-
 	if s.ProvenancePredicateType == nil || !strings.HasPrefix(*s.ProvenancePredicateType, "https://") {
 		return errors.New("source.provenancePredicateType must be present and an https URI")
 	}
 
-	if s.PropertyPrefix == nil || *s.PropertyPrefix == "" {
+	if blank(s.PropertyPrefix) {
 		return errors.New("source.propertyPrefix is absent or empty")
 	}
 
-	if err := templateField("source.resourceUri", s.ResourceURI); err != nil {
+	if err := sourceField("source.resourceUri", s.ResourceURI); err != nil {
 		return err
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= a length is never negative
 	if len(s.ProtectedBranches) == 0 {
 		return errors.New("source.protectedBranches is absent or empty — a source policy protecting nothing polices nothing")
 	}
@@ -689,6 +613,10 @@ func (p *Policy) validateSource() error {
 		}
 	}
 
+	if err := validateLedgers(s.ProtectedBranches); err != nil {
+		return err
+	}
+
 	if err := p.validateClaims(); err != nil {
 		return err
 	}
@@ -697,22 +625,27 @@ func (p *Policy) validateSource() error {
 		return errors.New("source.healedContinuity is absent — the stance is declared, never defaulted")
 	}
 
-	if err := levelField("source.underclaimLevel", s.UnderclaimLevel); err != nil {
-		return err
-	}
+	return levelField("source.underclaimLevel", s.UnderclaimLevel)
+}
 
-	for i, l := range s.LegacyLeaves {
-		if l.Repository == nil || !repoRE.MatchString(*l.Repository) {
-			return fmt.Errorf("source.legacyLeaves[%d].repository must be owner/repo", i)
+// validateLedgers holds the branches to one entry and one ledger each.
+// Two entries for one branch leave the second read by nothing, and two
+// branches in one notes ref cannot both hold a link on a commit they
+// share.
+func validateLedgers(branches []ProtectedBranch) error {
+	named, ledgers := map[string]bool{}, map[string]bool{}
+
+	for i, b := range branches {
+		if named[*b.Name] {
+			return fmt.Errorf("source.protectedBranches[%d] names %q twice — one branch, one entry", i, *b.Name)
 		}
 
-		if l.Revision == nil || !revisionRE.MatchString(*l.Revision) {
-			return fmt.Errorf("source.legacyLeaves[%d].revision must be the full 40-hex identifier", i)
+		if ledgers[*b.NotesRef] {
+			return fmt.Errorf("source.protectedBranches[%d] names notesRef %q twice — each branch keeps its ledger in"+
+				" its own notes ref", i, *b.NotesRef)
 		}
 
-		if l.Reason == nil || *l.Reason == "" {
-			return fmt.Errorf("source.legacyLeaves[%d].reason is absent or empty — a silent exception is silence", i)
-		}
+		named[*b.Name], ledgers[*b.NotesRef] = true, true
 	}
 
 	return nil
@@ -729,7 +662,7 @@ func validateLegacyIdentity(s *Source) error {
 		return nil
 	}
 
-	if err := templateField("source.legacyIdentity.identity", l.Identity); err != nil {
+	if err := sourceField("source.legacyIdentity.identity", l.Identity); err != nil {
 		return err
 	}
 
@@ -790,14 +723,20 @@ func (p *Policy) validateClaims() error {
 }
 
 func (p *Policy) validateBranch(i int, b ProtectedBranch) error {
-	if b.Name == nil || *b.Name == "" {
+	if blank(b.Name) {
 		return fmt.Errorf("source.protectedBranches[%d].name is absent or empty", i)
+	}
+
+	if b.NotesRef == nil || !notesRefRE.MatchString(*b.NotesRef) {
+		return fmt.Errorf("source.protectedBranches[%d].notesRef must be present and fully qualified"+
+			" (refs/...), with no wildcard", i)
 	}
 
 	if err := levelField(fmt.Sprintf("source.protectedBranches[%d].targetLevel", i), b.TargetLevel); err != nil {
 		return err
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= a length is never negative
 	if len(b.Levels) == 0 {
 		return fmt.Errorf(
 			"source.protectedBranches[%d].levels is absent or empty"+
@@ -805,9 +744,33 @@ func (p *Policy) validateBranch(i int, b ProtectedBranch) error {
 		)
 	}
 
-	return validateLevelClaims(
-		fmt.Sprintf("source.protectedBranches[%d]", i), b.Levels, p.Source.PropertyPrefix,
-	)
+	field := fmt.Sprintf("source.protectedBranches[%d]", i)
+
+	if err := validateLegacyLeaves(field, b.LegacyLeaves); err != nil {
+		return err
+	}
+
+	return validateLevelClaims(field, b.Levels, p.Source.PropertyPrefix)
+}
+
+// validateLegacyLeaves holds each leaf of one branch to a repository, a
+// whole revision and a reason.
+func validateLegacyLeaves(field string, leaves []LegacyLeaf) error {
+	for i, l := range leaves {
+		if l.Repository == nil || !repoRE.MatchString(*l.Repository) {
+			return fmt.Errorf("%s.legacyLeaves[%d].repository must be owner/repo", field, i)
+		}
+
+		if l.Revision == nil || !revisionRE.MatchString(*l.Revision) {
+			return fmt.Errorf("%s.legacyLeaves[%d].revision must be the full 40-hex identifier", field, i)
+		}
+
+		if blank(l.Reason) {
+			return fmt.Errorf("%s.legacyLeaves[%d].reason is absent or empty — a silent exception is silence", field, i)
+		}
+	}
+
+	return nil
 }
 
 // validateLevelClaims validates one track's per-level claims. prefix
@@ -829,6 +792,7 @@ func validateLevelClaims(field string, levels []LevelClaim, prefix *string) erro
 
 		seen[*lc.Level] = true
 
+		//mutants:equivalent conditional_binary 6 == <= a length is never negative
 		if len(lc.RequiredProperties) == 0 {
 			return fmt.Errorf(
 				"%s.levels[%d].requiredProperties is absent or empty"+
@@ -839,7 +803,7 @@ func validateLevelClaims(field string, levels []LevelClaim, prefix *string) erro
 		for j, rp := range lc.RequiredProperties {
 			where := fmt.Sprintf("%s.levels[%d].requiredProperties[%d]", field, i, j)
 
-			if rp.Name == nil || *rp.Name == "" {
+			if blank(rp.Name) {
 				return fmt.Errorf("%s.name is absent or empty", where)
 			}
 
@@ -860,6 +824,12 @@ func validateLevelClaims(field string, levels []LevelClaim, prefix *string) erro
 	return nil
 }
 
+// blank reports whether a string field is absent or empty.
+func blank(v *string) bool {
+	//mutants:equivalent conditional_binary 21 == <= no string sorts before the empty one
+	return v == nil || *v == ""
+}
+
 // workflowField refuses an absent or malformed workflow identity.
 // The identity is a ROLE (#82): `{owner}` and `{repo}` are accepted
 // so "each repository signs for itself" is expressible — a
@@ -867,23 +837,18 @@ func validateLevelClaims(field string, levels []LevelClaim, prefix *string) erro
 // Only those two placeholders: a workflow path templated on tag or
 // version would move the identity per release, which is not a role
 // but a wildcard.
-func workflowField(name string, v *string) error {
+func workflowField(name string, v *placeholder.Repository) error {
 	if v == nil {
 		return fmt.Errorf("%s must be present and owner/repo/path-to-workflow", name)
 	}
 
-	shape := *v
-
-	for _, ph := range placeholderRE.FindAllString(shape, -1) {
-		if ph != "{owner}" && ph != "{repo}" {
-			return fmt.Errorf("%s carries placeholder %s — workflow identities admit only {owner} and {repo}", name, ph)
-		}
+	if err := v.Check(name); err != nil {
+		return err
 	}
 
-	// Substitute a well-formed dummy so the shape check judges the
+	// Filled with a well-formed stand-in, so the shape check judges the
 	// template's own syntax, not the placeholders.
-	shape = strings.NewReplacer("{owner}", "o", "{repo}", "r").Replace(shape)
-	if !workflowRE.MatchString(shape) {
+	if !workflowRE.MatchString(v.For("o", "r")) {
 		return fmt.Errorf("%s must be present and owner/repo/path-to-workflow", name)
 	}
 
@@ -899,20 +864,23 @@ func levelField(name string, v *string) error {
 	return nil
 }
 
-// templateField refuses an absent template or one carrying a
-// placeholder outside the closed vocabulary — an unknown placeholder
-// would substitute to nothing and then exact-match compare, which is
-// a verification passing against a typo.
-func templateField(name string, v *string) error {
-	if v == nil || *v == "" {
+// releaseField refuses an absent template or one no release can fill.
+func releaseField(name string, v *placeholder.Release) error {
+	if v == nil || *v == (placeholder.Release{}) {
 		return fmt.Errorf("%s is absent or empty", name)
 	}
 
-	for _, ph := range placeholderRE.FindAllString(*v, -1) {
-		if !knownPlaceholder(ph) {
-			return fmt.Errorf("%s carries unknown placeholder %s", name, ph)
-		}
+	return v.Check(name)
+}
+
+// sourceField refuses an absent source-section template or one a
+// repository alone cannot fill: a chain belongs to a branch and its
+// links are signed per commit, before any tag exists, so nothing that
+// reads one has a tag or a version to fill in.
+func sourceField(name string, v *placeholder.Repository) error {
+	if v == nil || *v == (placeholder.Repository{}) {
+		return fmt.Errorf("%s is absent or empty", name)
 	}
 
-	return nil
+	return v.Check(name)
 }

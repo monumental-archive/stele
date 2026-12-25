@@ -10,6 +10,7 @@
 package verify
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -32,20 +33,13 @@ import (
 // track" into "we could not check", or worse, the reverse.
 var ErrNoChain = errors.New("no chain founded on this branch")
 
-// History is the git-side surface the walk reads: a branch tip, the
-// first-parent relation, and raw note blob bytes — raw because the
-// ledger's noteSha256 covers the blob exactly as stored.
-type History interface {
-	// Tip resolves a fully qualified ref to its commit.
-	Tip(ref string) (string, error)
-	// Parent returns the first parent, or "" at a root commit — a
-	// revision is never the empty string, so the sentinel is safe.
-	Parent(rev string) (string, error)
-	// Note returns the raw note blob bytes for rev, or nil when no
-	// note exists there — a stored note is never zero bytes.
-	Note(rev string) ([]byte, error)
-	// Noted lists every revision carrying a note.
-	Noted() ([]string, error)
+// HistorySource takes histories of one repository.
+type HistorySource interface {
+	// HistoryAt takes one protected branch's history, as it stands now:
+	// the line that starts at a ref or a full revision, and the ledger
+	// the branch declares. It takes the branch entry, so a history
+	// cannot be taken with another branch's ledger.
+	HistoryAt(ctx context.Context, b *policy.ProtectedBranch, start string) (*chain.History, error)
 }
 
 // ChainVerdict proves one branch's chain walked clean: coverage from
@@ -153,32 +147,32 @@ func (v *ChainVerdict) Tip() (*TipFacts, bool) {
 	return v.tip, true
 }
 
-// Chain verifies one repository branch's source chain. Every link's
-// two halves must verify under one source-signing identity over the
-// exact statement bytes the note carries, the identities in the order
-// SourceSigning permits; every revision since genesis must carry a
-// link; the ledger must reach every member.
-func Chain(p *policy.Policy, c Coords, ref string, h History, bv BundleVerifier, log Logf) (*ChainVerdict, error) {
+// Chain verifies the source chain of one protected branch, from the
+// revision its history starts at. Every link's two halves must verify
+// under one source-signing identity over the exact statement bytes the
+// note carries, the identities in the order SourceSigning permits, and
+// must attest this branch and no other; every revision since genesis
+// must carry a link; the branch's ledger must reach every member.
+func Chain(
+	p *policy.Policy, r Repository, b *policy.ProtectedBranch, h *chain.History, bv BundleVerifier, log Logf,
+) (*ChainVerdict, error) {
 	if p.Source == nil {
 		return nil, errors.New("verify: the policy declares no source section — the chain walk needs one")
 	}
 
-	if err := validateCoords(c, false); err != nil {
+	if err := r.validate(); err != nil {
 		return nil, err
 	}
 
-	if !refRE.MatchString(ref) {
-		return nil, fmt.Errorf("verify: ref %q is not a fully qualified branch ref", ref)
-	}
-
 	w := &walker{
-		p:    p,
-		c:    c,
-		bv:   bv,
-		sign: NewSourceSigning(p, c, bv),
+		p:      p,
+		repo:   r,
+		branch: b,
+		bv:     bv,
+		sign:   NewSourceSigning(p, r, bv),
 	}
 
-	verdict, err := w.coverage(ref, h, log)
+	verdict, err := w.coverage(h, log)
 	if err != nil {
 		return nil, err
 	}
@@ -188,18 +182,19 @@ func Chain(p *policy.Policy, c Coords, ref string, h History, bv BundleVerifier,
 	}
 
 	if verdict.changedAt != "" {
-		log("verify: chain %s: source signing identity changed at %s", c.Slug(), verdict.changedAt)
+		log("verify: chain %s: source signing identity changed at %s", r.Slug(), verdict.changedAt)
 	}
 
 	log("verify: chain %s: %d link(s) verified, ledger walk %d/%d",
-		c.Slug(), verdict.links, verdict.ledgerSteps, verdict.ledgerTotal)
+		r.Slug(), verdict.links, verdict.ledgerSteps, verdict.ledgerTotal)
 
 	return verdict, nil
 }
 
 type walker struct {
 	p      *policy.Policy
-	c      Coords
+	repo   Repository
+	branch *policy.ProtectedBranch
 	bv     BundleVerifier
 	sign   *SourceSigning
 	lstart string
@@ -208,27 +203,20 @@ type walker struct {
 	signings []Signing
 }
 
-// coverage walks first-parent from the tip. The genesis link ends
-// the walk; revisions between links are the holes this walk refuses.
-func (w *walker) coverage(ref string, h History, log Logf) (*ChainVerdict, error) {
-	rev, err := h.Tip(ref)
-	if err != nil {
-		return nil, fmt.Errorf("verify: %s: %w", ref, err)
-	}
-
+// coverage walks first-parent from the history's start. The genesis
+// link ends the walk; revisions between links are the holes this walk
+// refuses.
+func (w *walker) coverage(h *chain.History, log Logf) (*ChainVerdict, error) {
 	verdict := &ChainVerdict{verified: map[string]*TipFacts{}}
 
 	var holes []string
 
-	for rev != "" {
-		note, err := h.Note(rev)
-		if err != nil {
-			return nil, fmt.Errorf("verify: note for %s: %w", rev, err)
-		}
-
-		link, isLink := decodeLink(note)
+	for rev := h.Start(); rev != ""; {
+		link, isLink, err := h.Link(rev)
 
 		switch {
+		case err != nil:
+			return nil, fmt.Errorf("verify: %w", err)
 		case isLink:
 			facts, signing, genesis, lerr := w.verifyLink(rev, link)
 			if lerr != nil {
@@ -296,27 +284,6 @@ func refuseHoles(holes []string) error {
 	return fmt.Errorf("verify: %d unattested revision(s) since genesis: %v", len(holes), holes)
 }
 
-// decodeLink reports whether note bytes are a chain link. Non-JSON
-// and foreign shapes are scaffolding, not links — but this is the
-// ONLY lenient read in the walk: once something decodes as a link,
-// every subsequent defect refuses.
-func decodeLink(note []byte) (*chain.Note, bool) {
-	if note == nil {
-		return nil, false
-	}
-
-	link, err := jsonx.DecodeBytes[chain.Note](note)
-	if err != nil {
-		return nil, false
-	}
-
-	if err := link.Validate(); err != nil {
-		return nil, false
-	}
-
-	return link, true
-}
-
 // verifyLink proves one link: which source-signing identity signed
 // its provenance half (SourceSigning.Classify), both halves'
 // signatures under that one identity over the exact statement bytes,
@@ -324,17 +291,17 @@ func decodeLink(note []byte) (*chain.Note, bool) {
 // types, the source resource — and returns the classification, the
 // ledger interpretation and the facts the level computation reads.
 func (w *walker) verifyLink(rev string, link *chain.Note) (*TipFacts, Signing, bool, error) {
-	stmtBytes, digest, err := decodeHalf(rev, "provenance", link.Provenance)
+	half, err := decodeHalf(rev, "provenance", link.Provenance)
 	if err != nil {
 		return nil, Signing{}, false, err
 	}
 
-	signing, err := w.sign.Classify(rev, link.Provenance.Bundle, digest)
+	signing, err := w.sign.Classify(rev, link.Provenance.Bundle, half.digest)
 	if err != nil {
 		return nil, Signing{}, false, fmt.Errorf("verify: link at %s: provenance refused: %w", rev, err)
 	}
 
-	provStmt, err := parseHalf(rev, "provenance", stmtBytes)
+	provStmt, err := parseHalf(rev, "provenance", half.statement)
 	if err != nil {
 		return nil, Signing{}, false, err
 	}
@@ -353,7 +320,7 @@ func (w *walker) judgeLink(
 			rev, *provStmt.PredicateType)
 	}
 
-	if serr := subjectNamesRevision(provStmt, rev); serr != nil {
+	if serr := chain.AttestsRevision(provStmt, rev); serr != nil {
 		return nil, false, fmt.Errorf("verify: link at %s: %w", rev, serr)
 	}
 
@@ -370,6 +337,10 @@ func (w *walker) judgeLink(
 	pred, err := jsonx.DecodeBytes[chain.Predicate](provStmt.Predicate)
 	if err != nil {
 		return nil, false, fmt.Errorf("verify: link at %s: predicate: %w", rev, err)
+	}
+
+	if berr := chain.AttestsRef(rev, w.branch.Ref(), pred, provStmt, vsaStmt); berr != nil {
+		return nil, false, fmt.Errorf("verify: %w", berr)
 	}
 
 	_, genesis, err := pred.Ledger()
@@ -403,9 +374,9 @@ func (w *walker) judgeLink(
 // of the bundle that signed it — the bytes this walk verified. The
 // address is stele's own convention, built on the policy's declared
 // source resource rather than a host written here:
-// <source.resourceUri>@<notesRef>#<revision>/<half>.
+// <source.resourceUri>@<the branch's notesRef>#<revision>/<half>.
 func (w *walker) halfRef(rev, name string, env *chain.Envelope) Ref {
-	uri := expand(*w.p.Source.ResourceURI, w.c) + "@" + *w.p.Source.NotesRef + "#" + rev + "/" + name
+	uri := w.p.Source.ResourceURI.For(w.repo.Owner, w.repo.Name) + "@" + *w.branch.NotesRef + "#" + rev + "/" + name
 
 	return Ref{URI: uri, SHA256: sha256Hex(env.Bundle)}
 }
@@ -416,29 +387,34 @@ func (w *walker) halfRef(rev, name string, env *chain.Envelope) Ref {
 // signed encoding: a statement re-labelled as another document kind
 // fails here, not in a consumer's assumption.
 func (w *walker) verifyHalf(rev, name string, env *chain.Envelope, id trust.Identity) (*intoto.Statement, error) {
-	stmtBytes, digest, err := decodeHalf(rev, name, env)
+	half, err := decodeHalf(rev, name, env)
 	if err != nil {
 		return nil, err
 	}
 
-	if _, verr := w.bv.Blob(env.Bundle, id, digest); verr != nil {
+	if _, verr := w.bv.Blob(env.Bundle, id, half.digest); verr != nil {
 		return nil, fmt.Errorf("verify: link at %s: %s refused: %w", rev, name, verr)
 	}
 
-	return parseHalf(rev, name, stmtBytes)
+	return parseHalf(rev, name, half.statement)
 }
 
-// decodeHalf reads one half's exact statement bytes and the digest
-// its signature covers: the DSSE pre-authentication encoding.
-//
-//nolint:gocritic // unnamedResult: the pair is documented above — the statement bytes and the covered digest
-func decodeHalf(rev, name string, env *chain.Envelope) ([]byte, string, error) {
+// decodedHalf is one half's exact statement bytes and the digest its
+// signature covers: that of their DSSE pre-authentication encoding.
+type decodedHalf struct {
+	statement []byte
+	digest    string
+}
+
+// decodeHalf reads one half out of its envelope, before its signature
+// is verified.
+func decodeHalf(rev, name string, env *chain.Envelope) (decodedHalf, error) {
 	stmtBytes, err := dsse.DecodeBase64(*env.Statement)
 	if err != nil {
-		return nil, "", fmt.Errorf("verify: link at %s: %s statement: %w", rev, name, err)
+		return decodedHalf{}, fmt.Errorf("verify: link at %s: %s statement: %w", rev, name, err)
 	}
 
-	return stmtBytes, sha256Hex(dsse.PAE(*env.PayloadType, stmtBytes)), nil
+	return decodedHalf{statement: stmtBytes, digest: sha256Hex(dsse.PAE(*env.PayloadType, stmtBytes))}, nil
 }
 
 // parseHalf decodes and validates a half's statement — called only
@@ -482,47 +458,19 @@ func (w *walker) judgeLinkVSA(rev string, stmt *intoto.Statement, id trust.Ident
 			rev, *pred.Verifier.ID, id.SAN)
 	}
 
-	if want := expand(*w.p.Source.ResourceURI, w.c); *pred.ResourceURI != want {
+	if want := w.p.Source.ResourceURI.For(w.repo.Owner, w.repo.Name); *pred.ResourceURI != want {
 		return nil, fmt.Errorf("verify: link at %s: vsa names resource %q, expected %q", rev, *pred.ResourceURI, want)
 	}
 
 	return pred.VerifiedLevels, nil
 }
 
-// subjectNamesRevision requires the statement to attest exactly this
-// revision: at least one subject carries a gitCommit digest, and
-// every one that does names rev — content judged, never position
-// (the same rule as provenance.SourceRevision).
-func subjectNamesRevision(stmt *intoto.Statement, rev string) error {
-	found := false
-
-	for i, sub := range stmt.Subject {
-		got, ok := sub.Digest[intoto.AlgGitCommit]
-		if !ok {
-			continue
-		}
-
-		if got != rev {
-			return fmt.Errorf("subject[%d] attests revision %s, the note sits on %s", i, got, rev)
-		}
-
-		found = true
-	}
-
-	if !found {
-		return errors.New("no subject carries a gitCommit digest — the link attests no revision")
-	}
-
-	return nil
-}
-
 // linkage walks the LEDGER from the tip-most link via its own
 // pointers — independent of coverage, the property nothing checked
-// before #349 S3. Every member must be reachable; an unreachable
-// note is accepted only as an enumerated legacy leaf, and a
-// version-2 leaf is always a refusal: the v2 ledger must not fork.
-func (w *walker) linkage(verdict *ChainVerdict, h History, log Logf) error {
-	members, err := w.members(h)
+// before #349 S3. Every member must be reachable; an unreachable one
+// is accepted only as an enumerated legacy leaf.
+func (w *walker) linkage(verdict *ChainVerdict, h *chain.History, log Logf) error {
+	members, err := ledgerMembers(h)
 	if err != nil {
 		return err
 	}
@@ -540,7 +488,7 @@ func (w *walker) linkage(verdict *ChainVerdict, h History, log Logf) error {
 		visited[cur] = true
 		verdict.ledgerSteps++
 
-		next, err := w.step(cur, h)
+		next, err := step(cur, members, h)
 		if err != nil {
 			return err
 		}
@@ -548,28 +496,24 @@ func (w *walker) linkage(verdict *ChainVerdict, h History, log Logf) error {
 		cur = next
 	}
 
-	return w.leaves(members, visited, log)
+	return w.leaves(h.Noted(), members, visited, log)
 }
 
-// members collects every chain-link note — the ledger's population.
-// Scaffolding notes are not members and never count as reachable or
-// leaked.
-func (w *walker) members(h History) (map[string]int, error) {
-	noted, err := h.Noted()
-	if err != nil {
-		return nil, fmt.Errorf("verify: listing notes: %w", err)
-	}
+// ledgerMembers reads every chain link on the ledger, by revision — its
+// population. Scaffolding notes are not members and never count as
+// reachable or leaked; a malformed link anywhere on the ledger refuses
+// it.
+func ledgerMembers(h *chain.History) (map[string]*chain.Note, error) {
+	members := map[string]*chain.Note{}
 
-	members := map[string]int{}
-
-	for _, rev := range noted {
-		note, err := h.Note(rev)
+	for _, rev := range h.Noted() {
+		link, isLink, err := h.Link(rev)
 		if err != nil {
-			return nil, fmt.Errorf("verify: note for %s: %w", rev, err)
+			return nil, fmt.Errorf("verify: %w", err)
 		}
 
-		if link, isLink := decodeLink(note); isLink {
-			members[rev] = *link.Version
+		if isLink {
+			members[rev] = link
 		}
 	}
 
@@ -579,33 +523,13 @@ func (w *walker) members(h History) (map[string]int, error) {
 // step reads one ledger pointer and proves it: the named note must
 // exist and hash to exactly the recorded noteSha256, so any
 // re-encoding of a predecessor is detectable.
-func (w *walker) step(cur string, h History) (string, error) {
-	note, err := h.Note(cur)
-	if err != nil {
-		return "", fmt.Errorf("verify: note for %s: %w", cur, err)
-	}
-
-	link, isLink := decodeLink(note)
+func step(cur string, members map[string]*chain.Note, h *chain.History) (string, error) {
+	link, isLink := members[cur]
 	if !isLink {
 		return "", fmt.Errorf("verify: ledger names %s but no link exists there", cur)
 	}
 
-	stmtBytes, err := dsse.DecodeBase64(*link.Provenance.Statement)
-	if err != nil {
-		return "", fmt.Errorf("verify: link at %s: statement: %w", cur, err)
-	}
-
-	stmt, err := jsonx.DecodeBytes[intoto.Statement](stmtBytes)
-	if err != nil {
-		return "", fmt.Errorf("verify: link at %s: statement: %w", cur, err)
-	}
-
-	pred, err := jsonx.DecodeBytes[chain.Predicate](stmt.Predicate)
-	if err != nil {
-		return "", fmt.Errorf("verify: link at %s: predicate: %w", cur, err)
-	}
-
-	ptr, genesis, err := pred.Ledger()
+	ptr, genesis, err := link.Ledger()
 	if err != nil {
 		return "", fmt.Errorf("verify: link at %s: %w", cur, err)
 	}
@@ -614,11 +538,7 @@ func (w *walker) step(cur string, h History) (string, error) {
 		return "", nil
 	}
 
-	target, err := h.Note(*ptr.Revision)
-	if err != nil {
-		return "", fmt.Errorf("verify: note for %s: %w", *ptr.Revision, err)
-	}
-
+	target := h.Note(*ptr.Revision)
 	if target == nil {
 		return "", fmt.Errorf("verify: ledger step %s names %s, which has no note", cur, *ptr.Revision)
 	}
@@ -631,32 +551,51 @@ func (w *walker) step(cur string, h History) (string, error) {
 	return *ptr.Revision, nil
 }
 
-// leaves judges unreachable members: an exception to a cryptographic
-// walk is itself named cryptographically (docs/policy-schema.md), so
-// an off-ledger link must be enumerated in legacyLeaves or the walk
-// refuses — the ledger must not fork silently.
-func (w *walker) leaves(members map[string]int, visited map[string]bool, log Logf) error {
-	for rev := range members {
-		if visited[rev] {
+// leaves judges the members the pointer walk did not reach, in the
+// ledger's order: an exception to a cryptographic walk is itself named
+// cryptographically (docs/policy-schema.md), so an off-ledger link must
+// be enumerated in legacyLeaves or the walk refuses — the ledger must
+// not fork silently. The enumeration is held to the ledger in turn: an
+// entry that excuses nothing is refused, because it would excuse
+// whatever came to sit there next.
+func (w *walker) leaves(noted []string, members map[string]*chain.Note, visited map[string]bool, log Logf) error {
+	enumerated := w.enumeratedLeaves()
+
+	for _, rev := range noted {
+		if members[rev] == nil || visited[rev] {
 			continue
 		}
 
-		if !w.enumeratedLeaf(rev) {
-			return fmt.Errorf("verify: link at %s is off the ledger and not enumerated in source.legacyLeaves", rev)
+		if !slices.Contains(enumerated, rev) {
+			return fmt.Errorf("verify: link at %s is off the ledger and not enumerated in"+
+				" source.protectedBranches[].legacyLeaves", rev)
 		}
 
 		log("verify: link at %s is off the ledger — enumerated legacy leaf", rev[:12])
 	}
 
-	return nil
-}
-
-func (w *walker) enumeratedLeaf(rev string) bool {
-	for _, leaf := range w.p.Source.LegacyLeaves {
-		if *leaf.Repository == w.c.Slug() && *leaf.Revision == rev {
-			return true
+	for _, rev := range enumerated {
+		switch {
+		case visited[rev]:
+			return fmt.Errorf("verify: legacy leaf %s is stale — the ledger walk reached its link", rev)
+		case members[rev] == nil:
+			return fmt.Errorf("verify: legacy leaf %s is stale — it carries no link in %s", rev, *w.branch.NotesRef)
 		}
 	}
 
-	return false
+	return nil
+}
+
+// enumeratedLeaves is the revisions the walked branch's legacyLeaves
+// names for this repository.
+func (w *walker) enumeratedLeaves() []string {
+	var revs []string
+
+	for _, leaf := range w.branch.LegacyLeaves {
+		if *leaf.Repository == w.repo.Slug() {
+			revs = append(revs, *leaf.Revision)
+		}
+	}
+
+	return revs
 }

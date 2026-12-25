@@ -3,12 +3,146 @@
 All notable changes to this project are recorded here.
 
 <!-- rumdl-disable MD013 -->
-<!-- entries are commit subjects, verbatim: a recorded subject's
-length is a fact about history, not prose to reflow -->
+<!-- an entry is one line: each Release-Note footer of a commit, or its
+subject when it has none, under its type's heading; and each BREAKING
+CHANGE footer under Breaking, where a break no footer describes puts the
+commit's own entries instead; then one for each compatibility record
+that lost lines. A record of history, and none of them is prose to
+reflow -->
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
+
+## [0.30.0](https://github.com/monumental-archive/stele/compare/v0.29.0...v0.30.0) - 2026-12-25
+
+### Breaking
+
+- every document stele reads or writes live is schema 11.
+A policy file must change its schema from 10 to 11, and nothing else in
+it; a reader of the release plan accepts 11 and the new records key.
+--------- ([#673](https://github.com/monumental-archive/stele/pull/673))
+
+### Added
+
+- print an entry's scope and its release note ([#662](https://github.com/monumental-archive/stele/pull/662))
+- print how one commit message is read ([#670](https://github.com/monumental-archive/stele/pull/670))
+
+### Changed
+
+- declare a revision and its note once, as chain.Noted ([#642](https://github.com/monumental-archive/stele/pull/642))
+
+### Fixed
+
+- keep the squash separator out of breaking entries ([#644](https://github.com/monumental-archive/stele/pull/644))
+- judge a first release's mirrors by one rule ([#643](https://github.com/monumental-archive/stele/pull/643))
+- refuse a miscased key and a key stated twice ([#655](https://github.com/monumental-archive/stele/pull/655))
+- declare each placeholder vocabulary once ([#647](https://github.com/monumental-archive/stele/pull/647))
+- read a wrapped break and render every footer ([#669](https://github.com/monumental-archive/stele/pull/669))
+- read a file at a commit from the forge once ([#645](https://github.com/monumental-archive/stele/pull/645))
+- fold a scope and a description to one line ([#672](https://github.com/monumental-archive/stele/pull/672))
+- pass git only the variables that reach a remote ([#676](https://github.com/monumental-archive/stele/pull/676))
+
+### Testing
+
+- fake git with a standin, not a tracked or written script ([#646](https://github.com/monumental-archive/stele/pull/646))
+- fake gitrepo's git with a standin, not a written script ([#648](https://github.com/monumental-archive/stele/pull/648))
+
+## [0.29.0](https://github.com/monumental-archive/stele/compare/v0.28.4...v0.29.0) - 2026-12-22
+
+### Breaking
+
+- the verify policy and the assert policy are one document at schema 10, read with `--policy` by every mode. `--assert-policy` and `--verify-policy` are removed, and so is `evidence.continuous.signerWorkflow`: the signer is `trust.provenance.signerWorkflow`. ([#608](https://github.com/monumental-archive/stele/pull/608))
+- each `source.protectedBranches` entry requires its own `notesRef`, and `source.notesRef` and `tags.notesRef` are removed. `source.legacyLeaves` moves into the branch's entry, as `source.protectedBranches[].legacyLeaves`, and an entry that excuses nothing is refused. `verify chain --ref` takes only the full ref of a protected branch. ([#616](https://github.com/monumental-archive/stele/pull/616))
+
+### Changed
+
+- declare the command surface once as a tree ([#589](https://github.com/monumental-archive/stele/pull/589))
+- return one named value from engine functions ([#601](https://github.com/monumental-archive/stele/pull/601))
+- return one output from the git fetch runner ([#604](https://github.com/monumental-archive/stele/pull/604))
+- make a chain history a value in internal/chain ([#605](https://github.com/monumental-archive/stele/pull/605))
+- return one named value from each function ([#610](https://github.com/monumental-archive/stele/pull/610))
+- give each policy placeholder vocabulary one type ([#611](https://github.com/monumental-archive/stele/pull/611))
+- pass the run's context to every read and process ([#613](https://github.com/monumental-archive/stele/pull/613))
+- hand verify its context, environment and errors ([#615](https://github.com/monumental-archive/stele/pull/615))
+- hand derive its context, environment and errors ([#618](https://github.com/monumental-archive/stele/pull/618))
+- hand level its context, environment and errors ([#619](https://github.com/monumental-archive/stele/pull/619))
+- hand emit its context, environment and errors ([#625](https://github.com/monumental-archive/stele/pull/625))
+- return one named value from each function ([#628](https://github.com/monumental-archive/stele/pull/628))
+
+### Fixed
+
+- read and rewrite manifests through an opened tree ([#588](https://github.com/monumental-archive/stele/pull/588))
+- report the levels every subject's verdict claims ([#598](https://github.com/monumental-archive/stele/pull/598))
+- finish an interrupted rewrite and refuse up front ([#603](https://github.com/monumental-archive/stele/pull/603))
+- read each thing once per release through one view ([#602](https://github.com/monumental-archive/stele/pull/602))
+- return absence one way and refuse a broken notes ref ([#612](https://github.com/monumental-archive/stele/pull/612))
+- say why an output document was not written ([#620](https://github.com/monumental-archive/stele/pull/620))
+- update sigstore-go to v1.4.2 ([#623](https://github.com/monumental-archive/stele/pull/623))
+- open each file and directory one way ([#632](https://github.com/monumental-archive/stele/pull/632))
+
+### Documentation
+
+- give the setup lines that work in an unlinked clone ([#599](https://github.com/monumental-archive/stele/pull/599))
+
+### Testing
+
+- return one named value from each test helper ([#630](https://github.com/monumental-archive/stele/pull/630))
+- return one named value from each test helper ([#631](https://github.com/monumental-archive/stele/pull/631))
+
+### CI
+
+- name gofumpt's three extra rules ([#587](https://github.com/monumental-archive/stele/pull/587))
+- run gosec where its authors run it, not on tests ([#634](https://github.com/monumental-archive/stele/pull/634))
+
+## [0.28.4](https://github.com/monumental-archive/stele/compare/v0.28.3...v0.28.4) - 2026-12-22
+
+### Fixed
+
+- update github.com/sigstore/rekor to v1.6.6 ([#572](https://github.com/monumental-archive/stele/pull/572))
+- verify a source chain once per run ([#576](https://github.com/monumental-archive/stele/pull/576))
+- read one release's evidence from the forge once ([#577](https://github.com/monumental-archive/stele/pull/577))
+- read a chain history once and walk it in memory ([#582](https://github.com/monumental-archive/stele/pull/582))
+
+### Dependencies
+
+- update govulncheck to v1.11.0 ([#569](https://github.com/monumental-archive/stele/pull/569))
+- update github/codeql-action to v4.39.7 ([#571](https://github.com/monumental-archive/stele/pull/571))
+
+## [0.28.3](https://github.com/monumental-archive/stele/compare/v0.28.2...v0.28.3) - 2026-12-16
+
+### Fixed
+
+- update certificate-transparency-go to v1.5.0 ([#564](https://github.com/monumental-archive/stele/pull/564))
+- update sigstore-go to v1.4.1 ([#542](https://github.com/monumental-archive/stele/pull/542))
+- update golang.org/x/mod to v0.44.0 ([#567](https://github.com/monumental-archive/stele/pull/567))
+
+### Dependencies
+
+- update github/codeql-action to v4.39.6 ([#566](https://github.com/monumental-archive/stele/pull/566))
+
+## [0.28.2](https://github.com/monumental-archive/stele/compare/v0.28.1...v0.28.2) - 2026-12-16
+
+### Fixed
+
+- update github.com/sigstore/rekor to v1.6.2 ([#531](https://github.com/monumental-archive/stele/pull/531))
+- update github.com/sigstore/rekor to v1.6.3 ([#538](https://github.com/monumental-archive/stele/pull/538))
+- update github.com/sigstore/rekor to v1.6.5 ([#540](https://github.com/monumental-archive/stele/pull/540))
+- say every release-plan refusal whole ([#544](https://github.com/monumental-archive/stele/pull/544))
+- state the mise ceiling, pin canon v1.81.1 ([#550](https://github.com/monumental-archive/stele/pull/550))
+- update golang.org/x/net to v0.64.0 [security] ([#558](https://github.com/monumental-archive/stele/pull/558))
+- update pkcs7 to 7cfcfa4 ([#561](https://github.com/monumental-archive/stele/pull/561))
+
+### Documentation
+
+- point CLAUDE.md at the org's code standard ([#549](https://github.com/monumental-archive/stele/pull/549))
+
+### Dependencies
+
+- update ossf/scorecard-action to v2.6.0 ([#533](https://github.com/monumental-archive/stele/pull/533))
+- update github/codeql-action to v4.39.4 ([#536](https://github.com/monumental-archive/stele/pull/536))
+- update github/codeql-action to v4.39.5 ([#546](https://github.com/monumental-archive/stele/pull/546))
+- update go to 1.27.5 ([#563](https://github.com/monumental-archive/stele/pull/563))
 
 ## [0.28.1](https://github.com/monumental-archive/stele/compare/v0.28.0...v0.28.1) - 2026-11-21
 

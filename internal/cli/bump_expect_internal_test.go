@@ -1,7 +1,7 @@
 // `derive bump --check --expect / --manifest-dir` (stele#455): a stated
 // version judged against one crate's manifest, with no history read.
 // Real trees written per test, and no git repository anywhere: the
-// history seam is armed to fail, so a run that reached for history
+// history opener is armed to fail, so a run that reached for history
 // would refuse.
 
 package cli
@@ -43,12 +43,13 @@ func workspace(t *testing.T) string {
 func runExpect(t *testing.T, dir string, extra ...string) bumpRun {
 	t.Helper()
 
-	withHistory(t, nil, errors.New("history was read"))
+	e := newTestEnv(t)
+	withHistory(e, nil, errors.New("history was read"))
 
 	var outBuf, errBuf bytes.Buffer
 
 	args := append([]string{"bump", "--git-dir", dir}, extra...)
-	code := deriveCmd(args, &outBuf, &errBuf)
+	code := runDeriveIn(t, e, args, &outBuf, &errBuf)
 
 	return bumpRun{code: code, stdout: outBuf.String(), stderr: errBuf.String()}
 }
@@ -129,7 +130,21 @@ func TestBumpCheckExpectRows(t *testing.T) {
 			dir:  workspace,
 			args: []string{"--expect", "2.0.0"},
 			code: exitUsage,
-			says: "--expect and --manifest-dir judge, so they need --check",
+			says: "--expect and --manifest-dir judge, so they need --check; a rewrite takes its version from history",
+		},
+		{
+			name: "--manifest-dir without --check",
+			dir:  workspace,
+			args: []string{"--manifest-dir", "crates/pinned"},
+			code: exitUsage,
+			says: "--expect and --manifest-dir judge, so they need --check; a rewrite takes its version from history",
+		},
+		{
+			name: "a judged member is named",
+			dir:  workspace,
+			args: []string{"--expect", "0.7.1", "--manifest-dir", "crates/pinned"},
+			code: exitOK,
+			says: "kind=cargo-workspace\njudging crates/pinned/Cargo.toml package.version = \"0.7.1\"\n",
 		},
 		{
 			name: "the root's mirrors against --expect, agreeing",
@@ -208,5 +223,67 @@ func TestBumpCheckManifestDirWithHistory(t *testing.T) {
 	}), bumpHistory(), "--check", "--manifest-dir", "crates/pinned")
 	if r.code != exitRefused || !strings.Contains(r.stderr, `crates/pinned/Cargo.toml package.version = "0.3.0"`) {
 		t.Fatalf("code %d\nstderr: %s", r.code, r.stderr)
+	}
+}
+
+// TestBumpSaysWhatItDid: the log lines beside each outcome, which are
+// how a reader tells a check that ran from one that had nothing to
+// judge.
+func TestBumpSaysWhatItDid(t *testing.T) {
+	unreleased := bumpHistory()
+	unreleased.tags = nil
+
+	quiet := bumpHistory()
+	quiet.messages = map[string]string{"c1": "chore: tidy"}
+
+	for _, tt := range []struct {
+		name  string
+		files map[string]string
+		hist  *stubHistory
+		args  []string
+		code  int
+		says  string
+	}{
+		{
+			name: "--check with no mirrors", hist: bumpHistory(), args: []string{"--check"},
+			says: "kind=none\ncheck=no-mirrors\nno version mirrors in this tree; nothing to drift\n",
+		},
+		{
+			name: "--check before any release", hist: unreleased, args: []string{"--check"},
+			files: mirrors("0.0.1", "0.0.1", "2026-01-01"),
+			says: "check=agreement-only\nno release in this namespace yet; mirrors agree with each other, " +
+				"which is all there is to check\n",
+		},
+		{
+			name: "--check at the release being cut", hist: bumpHistory(), args: []string{"--check"},
+			files: mirrors("0.10.0", "0.10.0", "2026-01-01"),
+			says:  "check=pending\nmirrors carry 0.10.0, the release this range calls for; its tag follows\n",
+		},
+		{
+			name: "--check at the last release", hist: bumpHistory(), args: []string{"--check"},
+			files: mirrors("0.9.0", "0.9.0", "2026-01-01"),
+			says:  "check=ok\nevery mirror carries 0.9.0\n",
+		},
+		{
+			name: "--check over a manifest that does not parse", hist: bumpHistory(), args: []string{"--check"},
+			files: map[string]string{"Cargo.toml": "[package\n"}, code: exitRefused,
+			says: "manifest: parsing Cargo.toml",
+		},
+		{
+			name: "a rewrite with nothing to release", hist: quiet,
+			files: mirrors("0.9.0", "0.9.0", "2026-01-01"),
+			says:  "release=false\nnothing to release: no version-bumping commits since 0.9.0\n",
+		},
+		{
+			name: "a rewrite with no mirrors", hist: bumpHistory(),
+			says: "no version mirrors in this tree; tags are the only version source\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := runBump(t, crateTree(t, tt.files), tt.hist, tt.args...)
+			if r.code != tt.code || !strings.Contains(r.stdout+r.stderr, tt.says) {
+				t.Errorf("bump = %d, want %d saying %q\nstdout: %s\nstderr: %s", r.code, tt.code, tt.says, r.stdout, r.stderr)
+			}
+		})
 	}
 }

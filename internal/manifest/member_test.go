@@ -9,6 +9,7 @@ import (
 	"github.com/monumental-archive/stele/internal/manifest"
 )
 
+// tree lays files out in a temp dir, by slash path.
 func tree(t *testing.T, files map[string]string) string {
 	t.Helper()
 
@@ -126,6 +127,7 @@ func TestMemberVersionRefusals(t *testing.T) {
 		want    string
 	}{
 		{name: "outside the tree", dir: "../x", want: "../x is outside the tree"},
+		{name: "an absolute directory outside the tree", dir: "/elsewhere", want: "/elsewhere is outside the tree"},
 		{name: "no manifest", files: map[string]string{"a/README": ""}, dir: "a", want: "no Cargo.toml at a"},
 		{
 			name:  "a manifest that will not parse",
@@ -162,7 +164,7 @@ func TestMemberVersionRefusals(t *testing.T) {
 				"a/Cargo.toml": "[package]\nworkspace = \"../gone\"\nversion.workspace = true\n",
 			},
 			dir:  "a",
-			want: "a/Cargo.toml inherits its version: open",
+			want: "a/Cargo.toml inherits its version: reading gone/Cargo.toml: ",
 		},
 		{
 			name: "a workspace root that will not parse",

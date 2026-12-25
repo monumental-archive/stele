@@ -26,7 +26,9 @@ import (
 // declaring no planned prefixes at all — no vocabulary, so its plans
 // are absent from the judgment, not refused by it.
 const plansPolicy = `{
-  "schema": 9,
+  "schema": 11,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
     "sbomSuffix": ".spdx.json",
     "checksums": "checksums.txt",
@@ -52,9 +54,9 @@ const plansPolicy = `{
 func loadPlansPolicy(t *testing.T) *assert.Policy {
 	t.Helper()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(plansPolicy))
+	pol, err := loadPolicy(plansPolicy)
 	if err != nil {
-		t.Fatalf("LoadPolicy: %v", err)
+		t.Fatalf("Load: %v", err)
 	}
 
 	return pol

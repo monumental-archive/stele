@@ -25,7 +25,7 @@ func TestDocumentMembers(t *testing.T) {
 		{Repo: new("signer"), Tracks: &[]string{"source"}, Reason: new("the signing workflow repository")},
 	}}
 
-	set, err := population.Scope{Org: "acme"}.Resolve(theOrg(), decl)
+	set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), theOrg(), decl)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestDocumentNullTracksIsAbsent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	set, err := population.Scope{Org: "acme"}.Resolve(theOrg(), decl)
+	set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), theOrg(), decl)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestDocumentNullTracksIsAbsent(t *testing.T) {
 func TestDocumentDefaultPredicate(t *testing.T) {
 	t.Parallel()
 
-	set, err := population.Scope{Org: "acme"}.Resolve(theOrg(), nil)
+	set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), theOrg(), nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestDocumentReconciliation(t *testing.T) {
 				decl.Repositories = append(decl.Repositories, population.Entry{Repo: new(n)})
 			}
 
-			_, err := population.Scope{Org: "acme"}.Resolve(lister{repos: repos}, decl)
+			_, err := population.Scope{Org: "acme"}.Resolve(t.Context(), lister{repos: repos}, decl)
 
 			var re *population.ReconcileError
 			if !errors.As(err, &re) {
@@ -190,7 +190,7 @@ func TestDocumentUnexercised(t *testing.T) {
 		population.Entry{Repo: new("vault"), Visibility: new("private")},
 	)
 
-	set, err := population.Scope{Org: "acme"}.Resolve(theOrg(), decl)
+	set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), theOrg(), decl)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -217,7 +217,7 @@ func TestDocumentIsTheWalksPopulation(t *testing.T) {
 	}}
 
 	for _, d := range []*population.Declaration{nil, decl} {
-		set, err := population.Scope{Org: "acme"}.Resolve(theOrg(), d)
+		set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), theOrg(), d)
 		if err != nil {
 			t.Fatalf("Resolve: %v", err)
 		}
@@ -282,7 +282,7 @@ func TestDocumentVisibility(t *testing.T) {
 	for _, decl := range []*population.Declaration{nil, {Repositories: []population.Entry{
 		{Repo: new("canon")}, {Repo: new("vault")}, {Repo: new("plain")},
 	}}} {
-		set, err := population.Scope{Org: "acme"}.Resolve(listed, decl)
+		set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), listed, decl)
 		if err != nil {
 			t.Fatalf("Resolve: %v", err)
 		}
@@ -297,7 +297,7 @@ func TestDocumentVisibility(t *testing.T) {
 		}
 	}
 
-	single, err := population.Scope{Repo: "acme/canon"}.Resolve(nil, nil)
+	single, err := population.Scope{Repo: "acme/canon"}.Resolve(t.Context(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

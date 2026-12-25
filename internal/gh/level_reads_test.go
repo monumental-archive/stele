@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/monumental-archive/stele/internal/gh"
 )
@@ -59,7 +58,7 @@ func levelReadsServer(t *testing.T, branchRules string) *gh.Client {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	return &gh.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: func(time.Duration) {}}
+	return &gh.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 }
 
 // TestEnforcedControlsFromTheForge: the rule-type mapping is GitHub
@@ -98,7 +97,7 @@ func TestEnforcedControlsFromTheForge(t *testing.T) {
 	} {
 		c := levelReadsServer(t, tt.rules)
 
-		live, err := gh.EnforcedControls(c, "acme", "widget", "main")
+		live, err := gh.EnforcedControls(t.Context(), c, "acme", "widget", "main")
 		if err != nil {
 			t.Fatalf("%s: EnforcedControls = %v", tt.name, err)
 		}
@@ -119,7 +118,7 @@ func TestEnforcedControlsRefusesAnUnreadableAnswer(t *testing.T) {
 
 	c := levelReadsServer(t, `{"not": "a list"}`)
 
-	if _, err := gh.EnforcedControls(c, "acme", "widget", "main"); err == nil {
+	if _, err := gh.EnforcedControls(t.Context(), c, "acme", "widget", "main"); err == nil {
 		t.Error("EnforcedControls read a non-list answer as rules")
 	}
 }
@@ -133,7 +132,7 @@ func TestApprovalsCountsThePartiesTheSpecCounts(t *testing.T) {
 
 	c := levelReadsServer(t, `[]`)
 
-	parties, found, err := c.Approvals("acme", "widget", revMerged)
+	parties, found, err := c.Approvals(t.Context(), "acme", "widget", revMerged)
 	if err != nil || !found {
 		t.Fatalf("Approvals = %v, found=%v", err, found)
 	}
@@ -150,7 +149,7 @@ func TestApprovalsForADirectPush(t *testing.T) {
 
 	c := levelReadsServer(t, `[]`)
 
-	parties, found, err := c.Approvals("acme", "widget", revDirect)
+	parties, found, err := c.Approvals(t.Context(), "acme", "widget", revDirect)
 	if err != nil || !found {
 		t.Fatalf("Approvals = %v, found=%v", err, found)
 	}
@@ -167,7 +166,7 @@ func TestApprovalsAbsenceIsNotACount(t *testing.T) {
 
 	c := levelReadsServer(t, `[]`)
 
-	_, found, err := c.Approvals("acme", "widget", revGone)
+	_, found, err := c.Approvals(t.Context(), "acme", "widget", revGone)
 	if err != nil {
 		t.Fatalf("Approvals = %v", err)
 	}

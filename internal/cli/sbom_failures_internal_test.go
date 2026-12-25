@@ -12,6 +12,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,13 +28,14 @@ import (
 // the run must stop rather than describe an artifact from nothing.
 func TestDeriveSBOMCarriesTheResolversRefusal(t *testing.T) {
 	t.Run("cargo", func(t *testing.T) {
-		withResolver(t, &stubResolver{err: errors.New("cargo: the lock file needs to be updated")})
+		e := newTestEnv(t)
+		withResolver(e, &stubResolver{err: errors.New("cargo: the lock file needs to be updated")})
 
 		var stdout, stderr bytes.Buffer
 
 		args := []string{"sbom", "--cargo-package", "lab-cli", "--tree", "/w", "--created", created}
-		if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-			t.Fatalf("deriveCmd = %d, want %d", got, exitRefused)
+		if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitRefused {
+			t.Fatalf("derive = %d, want %d", got, exitRefused)
 		}
 
 		if !strings.Contains(stderr.String(), "the lock file needs to be updated") {
@@ -46,13 +48,14 @@ func TestDeriveSBOMCarriesTheResolversRefusal(t *testing.T) {
 	})
 
 	t.Run("npm", func(t *testing.T) {
-		withNpmResolver(t, &stubNpmResolver{err: errors.New("npm: missing: left-pad@1.3.0")})
+		e := newTestEnv(t)
+		withNpmResolver(e, &stubNpmResolver{err: errors.New("npm: missing: left-pad@1.3.0")})
 
 		var stdout, stderr bytes.Buffer
 
 		args := []string{"sbom", "--npm-dir", "/w", "--created", created}
-		if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-			t.Fatalf("deriveCmd = %d, want %d", got, exitRefused)
+		if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitRefused {
+			t.Fatalf("derive = %d, want %d", got, exitRefused)
 		}
 
 		if !strings.Contains(stderr.String(), "missing: left-pad@1.3.0") {
@@ -98,12 +101,13 @@ func TestDeriveSBOMRefusesAnUnusableClosure(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			withResolver(t, &stubResolver{metadata: tc.metadata})
+			e := newTestEnv(t)
+			withResolver(e, &stubResolver{metadata: tc.metadata})
 
 			var stdout, stderr bytes.Buffer
 
-			if got := deriveCmd(tc.args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runDeriveIn(t, e, tc.args, &stdout, &stderr); got != exitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -117,13 +121,14 @@ func TestDeriveSBOMRefusesAnUnusableClosure(t *testing.T) {
 // side: a tree naming no versioned root describes an artifact nobody
 // can hold.
 func TestDeriveSBOMNpmRefusesAnUnusableTree(t *testing.T) {
-	withNpmResolver(t, &stubNpmResolver{tree: []byte(`{"name": "@acme/w"}`)})
+	e := newTestEnv(t)
+	withNpmResolver(e, &stubNpmResolver{tree: []byte(`{"name": "@acme/w"}`)})
 
 	var stdout, stderr bytes.Buffer
 
 	args := []string{"sbom", "--npm-dir", "/w", "--created", created}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "no versioned root package") {
@@ -139,7 +144,8 @@ func TestDeriveSBOMPerArtifactWriteFailures(t *testing.T) {
 	unwritable := filepath.Join(t.TempDir(), "absent-dir", "doc.json")
 
 	t.Run("cargo", func(t *testing.T) {
-		withResolver(t, &stubResolver{metadata: cargoMetadata})
+		e := newTestEnv(t)
+		withResolver(e, &stubResolver{metadata: cargoMetadata})
 
 		var stdout, stderr bytes.Buffer
 
@@ -147,18 +153,19 @@ func TestDeriveSBOMPerArtifactWriteFailures(t *testing.T) {
 			"sbom", "--cargo-package", "lab-cli", "--tree", "/w",
 			"--created", created, "--out", unwritable,
 		}
-		if got := deriveCmd(args, &stdout, &stderr); got == exitOK {
+		if got := runDeriveIn(t, e, args, &stdout, &stderr); got == exitOK {
 			t.Fatalf("deriveCmd reported success writing to %s", unwritable)
 		}
 	})
 
 	t.Run("npm", func(t *testing.T) {
-		withNpmResolver(t, &stubNpmResolver{tree: []byte(`{"name": "w", "version": "1.0.0"}`)})
+		e := newTestEnv(t)
+		withNpmResolver(e, &stubNpmResolver{tree: []byte(`{"name": "w", "version": "1.0.0"}`)})
 
 		var stdout, stderr bytes.Buffer
 
 		args := []string{"sbom", "--npm-dir", "/w", "--created", created, "--out", unwritable}
-		if got := deriveCmd(args, &stdout, &stderr); got == exitOK {
+		if got := runDeriveIn(t, e, args, &stdout, &stderr); got == exitOK {
 			t.Fatalf("deriveCmd reported success writing to %s", unwritable)
 		}
 	})
@@ -214,8 +221,8 @@ func TestDeriveUnionRefusals(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
 			args := []string{"sbom", "--union", tc.union, "--union-name", "widget", "--created", created}
-			if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); got != exitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -242,8 +249,8 @@ func TestDeriveUnionSkipsEmptyListEntries(t *testing.T) {
 		"sbom", "--union", "," + one + ", ,",
 		"--union-name", "widget", "--created", created,
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
-		t.Fatalf("deriveCmd = %d (stderr: %s)", got, stderr.String())
+	if got := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); got != exitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
 	if !strings.Contains(stdout.String(), "widget-cli") {
@@ -265,7 +272,7 @@ func TestDeriveUnionWriteFailure(t *testing.T) {
 		"sbom", "--union", one, "--union-name", "widget", "--created", created,
 		"--out", filepath.Join(dir, "absent-dir", "view.json"),
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got == exitOK {
+	if got := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); got == exitOK {
 		t.Fatal("deriveCmd reported success writing into a directory that is not there")
 	}
 }
@@ -277,7 +284,8 @@ func TestDeriveUnionWriteFailure(t *testing.T) {
 func writeUnionInput(t *testing.T, path, artifact string) {
 	t.Helper()
 
-	withResolver(t, &stubResolver{metadata: cargoMetadata})
+	e := newTestEnv(t)
+	withResolver(e, &stubResolver{metadata: cargoMetadata})
 
 	var stdout, stderr bytes.Buffer
 
@@ -285,23 +293,26 @@ func writeUnionInput(t *testing.T, path, artifact string) {
 		"sbom", "--cargo-package", "lab-cli", "--tree", "/w",
 		"--created", created, "--artifact", artifact, "--out", path,
 	}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
 		t.Fatalf("seeding %s: deriveCmd = %d (stderr: %s)", path, got, stderr.String())
 	}
 }
 
-// TestResolverSeamsDefaultToTheRealToolchain. Both resolvers are
-// package-level seams every test swaps, so nothing else asserts what
-// they are when nobody has. A stub left behind as the default would
-// derive empty inventories for every artifact in the org, and every
-// one of them would look like a clean scan.
-func TestResolverSeamsDefaultToTheRealToolchain(t *testing.T) {
-	if _, ok := newCargoResolver().(cargo.Runner); !ok {
-		t.Errorf("newCargoResolver = %T, want the cargo binary", newCargoResolver())
+// TestResolversDefaultToTheRealToolchain. Every other test scripts both
+// resolvers, so nothing else asserts what the binary runs with. A stub
+// left behind there would derive empty inventories for every artifact in
+// the org, and every one of them would look like a clean scan.
+func TestResolversDefaultToTheRealToolchain(t *testing.T) {
+	t.Parallel()
+
+	e := newEnv(io.Discard, io.Discard)
+
+	if _, ok := e.newCargoResolver().(cargo.Runner); !ok {
+		t.Errorf("newCargoResolver = %T, want the cargo binary", e.newCargoResolver())
 	}
 
-	if _, ok := newNpmResolver().(npm.Runner); !ok {
-		t.Errorf("newNpmResolver = %T, want the npm binary", newNpmResolver())
+	if _, ok := e.newNpmResolver().(npm.Runner); !ok {
+		t.Errorf("newNpmResolver = %T, want the npm binary", e.newNpmResolver())
 	}
 }
 
@@ -316,15 +327,16 @@ func TestDeriveSBOMRefusesItsOwnVersionlessPURL(t *testing.T) {
   {"id": "lab-cli 0.1.0 (path+file:///w/cli)", "deps": [{"pkg": "ghost (registry+x)", "dep_kinds": [{"kind": ""}]}]},
   {"id": "ghost (registry+x)", "deps": []}]}}`
 
-	withResolver(t, &stubResolver{metadata: unversioned})
+	e := newTestEnv(t)
+	withResolver(e, &stubResolver{metadata: unversioned})
 
 	out := filepath.Join(t.TempDir(), "doc.spdx.json")
 
 	var stdout, stderr bytes.Buffer
 
 	args := []string{"sbom", "--cargo-package", "lab-cli", "--tree", "/w", "--created", created, "--out", out}
-	if got := deriveCmd(args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("deriveCmd = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitRefused {
+		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
 	}
 
 	want := "sbom: lab-cli@0.1.0 has 2 PURLs, 1 versionless (pkg:cargo/ghost@)"

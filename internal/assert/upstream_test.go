@@ -6,6 +6,7 @@
 package assert_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -30,9 +31,9 @@ const (
 func upstreamPolicy(t *testing.T, members string) *assert.Policy {
 	t.Helper()
 
-	pol, err := assert.LoadPolicy(strings.NewReader(storePolicy(`"baseImages": {` + members + `}`)))
+	pol, err := loadPolicy(storePolicy(`"baseImages": {` + members + `}`))
 	if err != nil {
-		t.Fatalf("LoadPolicy = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
 	return pol
@@ -115,9 +116,9 @@ func TestUpstreamRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := assert.LoadPolicy(strings.NewReader(storePolicy(`"baseImages": {` + tt.members + `}`)))
+			_, err := loadPolicy(storePolicy(`"baseImages": {` + tt.members + `}`))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("LoadPolicy = %v, want it to contain %q", err, tt.want)
+				t.Fatalf("Load = %v, want it to contain %q", err, tt.want)
 			}
 		})
 	}
@@ -129,7 +130,7 @@ type statements struct {
 	err       error
 }
 
-func (s statements) Statements(_, _, _ string) ([]oci.PlatformStatements, error) {
+func (s statements) Statements(_ context.Context, _, _, _ string) ([]oci.PlatformStatements, error) {
 	return s.platforms, s.err
 }
 
@@ -231,7 +232,7 @@ func TestUpstreamJudgment(t *testing.T) {
 
 			var findings []string
 
-			facts, err := entry.JudgeUpstream(tt.ref, tt.binds, tt.reader,
+			facts, err := entry.JudgeUpstream(t.Context(), tt.ref, tt.binds, tt.reader,
 				func(d string) { findings = append(findings, d) })
 			if err != nil {
 				t.Fatalf("JudgeUpstream = %v", err)
@@ -249,7 +250,7 @@ func TestUpstreamJudgment(t *testing.T) {
 
 	// The registry not answering is a read the run could not make,
 	// never a finding about the image.
-	_, err := entry.JudgeUpstream(pgPinRef, nil, statements{err: errors.New("connection refused")},
+	_, err := entry.JudgeUpstream(t.Context(), pgPinRef, nil, statements{err: errors.New("connection refused")},
 		func(string) { t.Fatal("a failed read was recorded as a finding") })
 	if err == nil || !strings.Contains(err.Error(), "verify: reading "+pgPinRef+"'s provenance: connection refused") {
 		t.Fatalf("a failed read = %v", err)
@@ -274,7 +275,7 @@ func TestUpstreamBinds(t *testing.T) {
 	}
 }
 
-// TestUpstreamHandBuilt holds the guards LoadPolicy shadows: an entry
+// TestUpstreamHandBuilt holds the guards Load shadows: an entry
 // built by hand with a pattern that does not compile, or an image that
 // is no reference, refuses rather than judging.
 func TestUpstreamHandBuilt(t *testing.T) {

@@ -1,4 +1,4 @@
-// `derive bump` end to end through the history seam and a real temp
+// `derive bump` end to end over a scripted history and a real temp
 // tree: the derivation decides the version, the mirrors move to it, and
 // every refusal a degraded state produces actually fires.
 
@@ -48,12 +48,13 @@ type bumpRun struct {
 func runBump(t *testing.T, dir string, h deriveHistory, extra ...string) bumpRun {
 	t.Helper()
 
-	withHistory(t, h, nil)
+	e := newTestEnv(t)
+	withHistory(e, h, nil)
 
 	var outBuf, errBuf bytes.Buffer
 
 	args := append([]string{"bump", "--git-dir", dir}, extra...)
-	code := deriveCmd(args, &outBuf, &errBuf)
+	code := runDeriveIn(t, e, args, &outBuf, &errBuf)
 
 	return bumpRun{code: code, stdout: outBuf.String(), stderr: errBuf.String()}
 }
@@ -74,7 +75,7 @@ func TestBumpRewritesTheMirrors(t *testing.T) {
 		}
 	}
 
-	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func TestBumpNothingToRelease(t *testing.T) {
 		t.Fatalf("bump = %d, want release=false:\n%s", r.code, r.stdout)
 	}
 
-	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,14 +118,14 @@ func TestBumpNoMirrors(t *testing.T) {
 	}
 }
 
-// The pre-write state must be the last release or the one being cut;
+// Every mirror must carry the last release or the one being cut;
 // anything else is drift and refuses, and a re-run stays safe.
 func TestBumpDriftAndRerun(t *testing.T) {
 	t.Run("a drifted mirror refuses", func(t *testing.T) {
 		dir := bumpTree(t, "0.4.7")
 
 		r := runBump(t, dir, bumpHistory())
-		if r.code != exitRefused || !strings.Contains(r.stderr, "mirrors carry \"0.4.7\"") {
+		if r.code != exitRefused || !strings.Contains(r.stderr, `mirrors carry Cargo.toml package.version = "0.4.7"`) {
 			t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 		}
 	})
@@ -138,7 +139,7 @@ func TestBumpDriftAndRerun(t *testing.T) {
 		}
 	})
 
-	t.Run("disagreeing mirrors refuse before anything moves", func(t *testing.T) {
+	t.Run("one drifted mirror among several refuses", func(t *testing.T) {
 		dir := bumpTree(t, "0.9.0")
 		citation := "version: 0.8.0\ndate-released: 2026-01-01\n"
 
@@ -147,7 +148,7 @@ func TestBumpDriftAndRerun(t *testing.T) {
 		}
 
 		r := runBump(t, dir, bumpHistory())
-		if r.code != exitRefused || !strings.Contains(r.stderr, "disagree") {
+		if r.code != exitRefused || !strings.Contains(r.stderr, `mirrors carry CITATION.cff version = "0.8.0"`) {
 			t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 		}
 	})
@@ -167,7 +168,7 @@ func TestBumpCitationDate(t *testing.T) {
 			t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 		}
 
-		got, err := os.ReadFile(filepath.Join(dir, "CITATION.cff")) //nolint:gosec // a path this test just wrote
+		got, err := os.ReadFile(filepath.Join(dir, "CITATION.cff"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -186,7 +187,7 @@ func TestBumpCitationDate(t *testing.T) {
 			t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 		}
 
-		got, err := os.ReadFile(filepath.Join(dir, "CITATION.cff")) //nolint:gosec // a path this test just wrote
+		got, err := os.ReadFile(filepath.Join(dir, "CITATION.cff"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -249,7 +250,7 @@ func TestBumpCheck(t *testing.T) {
 			}
 
 			// Check mode never writes.
-			cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+			cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -327,7 +328,7 @@ func TestBumpCarriesTheRewriteRefusal(t *testing.T) {
 		t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 	}
 
-	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +386,7 @@ func TestBumpWritesADeclaredVersion(t *testing.T) {
 		}
 	}
 
-	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,12 +423,90 @@ func TestBumpRefusedDeclarationWritesNothing(t *testing.T) {
 		t.Fatalf("bump = %d, want %d:\n%s", r.code, exitRefused, r.stdout)
 	}
 
-	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")) //nolint:gosec // a path this test just wrote
+	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	if !strings.Contains(string(cargo), "version = \"0.9.0\"") {
 		t.Errorf("a refused declaration moved the mirrors:\n%s", cargo)
+	}
+}
+
+// mirrors is a tree's two version mirrors, each at its own version.
+func mirrors(cargo, citation, date string) map[string]string {
+	return map[string]string{
+		"Cargo.toml":   "[package]\nname = \"demo\"\nversion = \"" + cargo + "\"\n",
+		"CITATION.cff": "version: " + citation + "\ndate-released: " + date + "\n",
+	}
+}
+
+// wantFiles holds the files of the tree at dir to their exact contents.
+func wantFiles(t *testing.T, dir string, want map[string]string) {
+	t.Helper()
+
+	for name, content := range want {
+		if got := readFile(t, filepath.Join(dir, name)); got != content {
+			t.Errorf("%s = %q, want %q", name, got, content)
+		}
+	}
+}
+
+// TestBumpFinishesAnInterruptedRewrite: some mirrors at the last
+// release and the rest at the one being cut is what an interrupted
+// rewrite leaves, so running it again completes it. A third version is
+// not that rewrite's work, and a check still judges agreement.
+func TestBumpFinishesAnInterruptedRewrite(t *testing.T) {
+	unreleased := bumpHistory()
+	unreleased.tags = nil
+
+	for _, tt := range []struct {
+		name            string
+		cargo, citation string
+		hist            *stubHistory
+		args            []string
+		// stdout is what a completed run reports; stderr is what a
+		// refused one says, and a refused run leaves the tree alone.
+		stdout, stderr string
+	}{
+		{
+			name:  "the last release and the next",
+			cargo: "0.9.0", citation: "0.10.0", hist: bumpHistory(),
+			stdout: "version=0.10.0\ntag=v0.10.0\nfiles=CITATION.cff Cargo.toml\n",
+		},
+		{
+			name:  "before a first release, one common version and the next",
+			cargo: "0.0.1", citation: "0.1.0", hist: unreleased,
+			stdout: "version=0.1.0\ntag=v0.1.0\nfiles=CITATION.cff Cargo.toml\n",
+		},
+		{
+			name:  "a third version",
+			cargo: "0.10.0", citation: "0.4.7", hist: bumpHistory(),
+			stderr: `mirrors carry CITATION.cff version = "0.4.7" but the last release is 0.9.0; ` +
+				"a mirror that moved on its own is evidence, not something to overwrite",
+		},
+		{
+			name:  "--check on the interrupted tree",
+			cargo: "0.9.0", citation: "0.10.0", hist: bumpHistory(), args: []string{"--check"},
+			stderr: `mirrors do not carry "0.9.0": CITATION.cff version = "0.10.0"`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			want := mirrors(tt.cargo, tt.citation, "2026-01-01")
+			dir := write2(t, want)
+			code := exitRefused
+
+			if tt.stderr == "" {
+				want = mirrors(tt.citation, tt.citation, "2026-08-18")
+				code = exitOK
+			}
+
+			r := runBump(t, dir, tt.hist, tt.args...)
+			if r.code != code || !strings.Contains(r.stdout, tt.stdout) || !strings.Contains(r.stderr, tt.stderr) {
+				t.Errorf("bump = %d, want %d\nstdout: %s\nstderr: %s", r.code, code, r.stdout, r.stderr)
+			}
+
+			wantFiles(t, dir, want)
+		})
 	}
 }

@@ -396,7 +396,7 @@ func TestBareDigestHasNoSubjectLines(t *testing.T) {
 
 // forbidden are this organisation's class names and asset-name
 // shapes: none may be written in non-test code (stele#442). They are
-// policy, declared on each class's assert-policy entry.
+// policy, declared on each class's evidence.classes entry.
 var forbidden = []string{
 	"go-binary", "rust-binary", "pgrx-extension", "pgrx-extension-image",
 	"-pg", "-linux-", "-debug",
@@ -450,7 +450,7 @@ type literal struct {
 func stringLiterals(t *testing.T, path string) []literal {
 	t.Helper()
 
-	src, err := os.ReadFile(path) //nolint:gosec // a path under this repository
+	src, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}

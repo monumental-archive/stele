@@ -63,7 +63,7 @@ func gitIn(t *testing.T, dir string) func(args ...string) string {
 	return func(args ...string) string {
 		t.Helper()
 
-		cmd := exec.Command("git", //nolint:gosec,noctx // fixed executable, test-owned args
+		cmd := exec.CommandContext(t.Context(), "git",
 			append([]string{"-C", dir}, args...)...)
 		cmd.Env = gitrepo.Env(
 			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
@@ -86,7 +86,7 @@ func gitIn(t *testing.T, dir string) func(args ...string) string {
 func openHistory(t *testing.T, dir string) *gitrepo.Repo {
 	t.Helper()
 
-	r, err := gitrepo.Open(dir, "refs/notes/commits")
+	r, err := gitrepo.Open(t.Context(), dir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -97,7 +97,7 @@ func openHistory(t *testing.T, dir string) *gitrepo.Repo {
 func TestTags(t *testing.T) {
 	h := historyRepo(t)
 
-	got, err := openHistory(t, h.dir).Tags("HEAD")
+	got, err := openHistory(t, h.dir).Tags(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatalf("Tags: %v", err)
 	}
@@ -137,12 +137,12 @@ func TestAllTagsIgnoresReachability(t *testing.T) {
 
 	repo := openHistory(t, h.dir)
 
-	reachable, err := repo.Tags("HEAD")
+	reachable, err := repo.Tags(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatalf("Tags: %v", err)
 	}
 
-	all, err := repo.AllTags()
+	all, err := repo.AllTags(t.Context())
 	if err != nil {
 		t.Fatalf("AllTags: %v", err)
 	}
@@ -172,7 +172,7 @@ func TestTagsWhenNothingIsReleased(t *testing.T) {
 	git("config", "user.email", "t@example.com")
 	git("commit", "-q", "--allow-empty", "-m", "feat: the first thing")
 
-	got, err := openHistory(t, dir).Tags("HEAD")
+	got, err := openHistory(t, dir).Tags(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatalf("Tags: %v", err)
 	}
@@ -195,7 +195,7 @@ func TestShallowCloneIsRefused(t *testing.T) {
 	shallow := openHistory(t, shallowDir)
 
 	t.Run("Tags", func(t *testing.T) {
-		got, err := shallow.Tags("HEAD")
+		got, err := shallow.Tags(t.Context(), "HEAD")
 		if err == nil {
 			t.Fatalf("Tags() = %v on a shallow clone, want a refusal", got)
 		}
@@ -210,7 +210,7 @@ func TestShallowCloneIsRefused(t *testing.T) {
 	})
 
 	t.Run("Commits", func(t *testing.T) {
-		got, err := shallow.Commits("", "HEAD")
+		got, err := shallow.Commits(t.Context(), "", "HEAD")
 		if err == nil {
 			t.Fatalf("Commits() = %v on a shallow clone, want a refusal", got)
 		}
@@ -227,7 +227,7 @@ func TestMessage(t *testing.T) {
 
 	// %B, not %s: the footer lives in the body, and it is one of the two
 	// ways Conventional Commits declares a break.
-	got, err := r.Message(h.mid)
+	got, err := r.Message(t.Context(), h.mid)
 	if err != nil {
 		t.Fatalf("Message: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestMessage(t *testing.T) {
 		t.Errorf("Message() = %q, want %q", got, want)
 	}
 
-	if _, err := r.Message("0000000000000000000000000000000000000000"); err == nil {
+	if _, err := r.Message(t.Context(), "0000000000000000000000000000000000000000"); err == nil {
 		t.Error("Message() of an absent revision returned no error")
 	}
 }
@@ -257,7 +257,7 @@ func TestCommits(t *testing.T) {
 		{name: "the whole history", from: "", want: []string{h.first, h.mid, h.tip}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := r.Commits(tc.from, "HEAD")
+			got, err := r.Commits(t.Context(), tc.from, "HEAD")
 			if err != nil {
 				t.Fatalf("Commits(%q): %v", tc.from, err)
 			}
@@ -277,7 +277,7 @@ func TestCommits(t *testing.T) {
 	}
 
 	t.Run("nothing since the tip", func(t *testing.T) {
-		got, err := r.Commits("HEAD", "HEAD")
+		got, err := r.Commits(t.Context(), "HEAD", "HEAD")
 		if err != nil {
 			t.Fatalf("Commits: %v", err)
 		}
@@ -288,7 +288,7 @@ func TestCommits(t *testing.T) {
 	})
 
 	t.Run("an unknown revision is an error", func(t *testing.T) {
-		if _, err := r.Commits("", "no-such-ref"); err == nil {
+		if _, err := r.Commits(t.Context(), "", "no-such-ref"); err == nil {
 			t.Error("Commits() over an unknown revision returned no error")
 		}
 	})
@@ -326,7 +326,7 @@ func TestCommitsWithPathsKeepMerges(t *testing.T) {
 
 	r := openHistory(t, dir)
 
-	got, err := r.Commits("", "HEAD", "pkg")
+	got, err := r.Commits(t.Context(), "", "HEAD", "pkg")
 	if err != nil {
 		t.Fatalf("Commits: %v", err)
 	}

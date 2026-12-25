@@ -1,0 +1,47 @@
+Usage of stele derive release-plan:
+  -also string
+        comma-separated further files the release commit carries — the lockfiles an ecosystem's own derivation refreshes beside the mirrors
+  -branch string
+        branch the release commit lands on; one branch, never one per version (default "release/next")
+  -breaking-group string
+        heading every break is listed under; empty lists a breaking commit under its type alone (default "Breaking")
+  -changelog string
+        changelog to splice the section into, above its newest section; empty prints instead
+  -compare-url string
+        URL prefix a <previous>...<version> range appends to; empty renders plain text
+  -compat-record pathspec
+        git pathspec naming tracked files that record what this component promises, one promise a line; a line the last release recorded and --ref no longer holds asks for a major. Repeatable
+  -date string
+        release date; defaults to the committer date of --ref, never a wall clock
+  -git-dir string
+        local clone with full history and tags fetched (required)
+  -group-order string
+        headings in the order they render; rendering never depends on map order (default "Breaking,Added,Changed,Fixed,Documentation")
+  -groups string
+        comma-separated type=Heading pairs, scoped keys like chore(deps)=Deps win over the bare type; a type with no heading writes no entry, and an explicit empty heading (chore(canon)=) declares silence for exactly that key while the bare type keeps its heading (default "feat=Added,fix=Fixed,perf=Changed,docs=Documentation")
+  -minor-types string
+        comma-separated commit types that raise the minor (default "feat")
+  -out string
+        file to write the plan to; empty prints to stdout
+  -paths string
+        comma-separated paths this component owns; only commits touching them count. One history releasing several components needs this, or each derives the others' changes
+  -prepare
+        write the tree the plan describes: the version mirrors, and the changelog section when --changelog is given
+  -pull-url string
+        URL prefix a pull request number appends to
+  -ref string
+        revision the release would be cut from (default "HEAD")
+  -release-as string
+        release this exact version instead of the derived one; refused unless it is an increase over the derived base and a name the namespace has not taken. The decision reports as declared
+  -release-url string
+        URL prefix a lone tag appends to, used for a first release
+  -silent-types string
+        comma-separated commit types that release nothing; every other type is a patch (default "chore,ci,docs,style,test")
+  -staging string
+        disposable ref the release commit is built on, so the release branch never equals the default one (default "release-staging/next")
+  -subject string
+        release commit subject template, carrying {version}; the tag leg compares a candidate commit against this rendering (default "chore: release v{version}")
+  -tag-prefix string
+        tag namespace to release within; one history may carry several (default "v")
+  -zero-major-bumps-minor
+        below 1.0.0, raise the minor for a breaking change rather than declaring 1.0.0 (default true)

@@ -42,7 +42,7 @@ func metaServer(t *testing.T, byRef map[string]string, description string) *gh.C
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client()}
+	return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 }
 
 func TestLicenceDetection(t *testing.T) {
@@ -70,7 +70,7 @@ func TestLicenceDetection(t *testing.T) {
 
 			client := metaServer(t, map[string]string{"deadbeef": tt.body}, `{}`)
 
-			id, ok, err := client.Licence("acme", "widget", "deadbeef")
+			id, ok, err := client.Licence(t.Context(), "acme", "widget", "deadbeef")
 			if err != nil {
 				t.Fatalf("Licence = %v", err)
 			}
@@ -89,7 +89,7 @@ func TestLicenceAbsentRef(t *testing.T) {
 
 	client := metaServer(t, map[string]string{"known": `{"license": {"spdx_id": "MIT"}}`}, `{}`)
 
-	if _, ok, err := client.Licence("acme", "widget", "unknown"); err != nil || ok {
+	if _, ok, err := client.Licence(t.Context(), "acme", "widget", "unknown"); err != nil || ok {
 		t.Fatalf("Licence for an unknown ref = %v, %v; want absent and no error", ok, err)
 	}
 }
@@ -102,7 +102,7 @@ func TestLicenceRefusesGarbage(t *testing.T) {
 
 	client := metaServer(t, map[string]string{"x": `not json at all`}, `{}`)
 
-	if _, _, err := client.Licence("acme", "widget", "x"); err == nil {
+	if _, _, err := client.Licence(t.Context(), "acme", "widget", "x"); err == nil {
 		t.Fatal("Licence accepted a body that is not JSON")
 	}
 }
@@ -126,7 +126,7 @@ func TestDescription(t *testing.T) {
 
 			client := metaServer(t, map[string]string{}, tt.body)
 
-			got, err := client.Description("acme", "widget")
+			got, err := client.Description(t.Context(), "acme", "widget")
 			if err != nil {
 				t.Fatalf("Description = %v", err)
 			}
@@ -143,7 +143,8 @@ func TestDescriptionRefusesGarbage(t *testing.T) {
 
 	client := metaServer(t, map[string]string{}, `{`)
 
-	if _, err := client.Description("acme", "widget"); err == nil || !strings.Contains(err.Error(), "decode") {
+	_, err := client.Description(t.Context(), "acme", "widget")
+	if err == nil || !strings.Contains(err.Error(), "decode") {
 		t.Fatalf("Description = %v, want a decode failure", err)
 	}
 }
@@ -164,6 +165,10 @@ func TestNewForServerDerivesTheAPIBase(t *testing.T) {
 		{"the public forge", "https://github.com", "https://api.github.com", "https://github.com"},
 		{"a trailing slash", "https://github.com/", "https://api.github.com", "https://github.com"},
 		{"an enterprise host", "https://ghes.example", "https://ghes.example/api/v3", "https://ghes.example"},
+		{
+			"an enterprise host that sorts after the public forge",
+			"https://source.example", "https://source.example/api/v3", "https://source.example",
+		},
 		{
 			"an enterprise host with a trailing slash",
 			"https://ghes.example/", "https://ghes.example/api/v3", "https://ghes.example",

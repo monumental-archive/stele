@@ -2,7 +2,7 @@ package convcommit_test
 
 import (
 	"errors"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/convcommit"
@@ -15,20 +15,26 @@ func TestParseRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		in   string
+		why  string // what follows the sentinel's own words
 	}{
-		{"empty message", ""},
-		{"prose with no colon", "update the readme"},
-		{"merge commit", "Merge branch 'main' into topic"},
-		{"colon with no space", "feat:no space after the colon"},
-		{"revert of a conventional commit is prose", `Revert "feat: add a thing"`},
-		{"no description", "feat: "},
-		{"whitespace-only description", "feat:    "},
-		{"no type", "(api): add a thing"},
-		{"unclosed scope", "feat(api: add a thing"},
-		{"empty scope", "feat(): add a thing"},
-		{"nested parentheses in scope", "feat((api)): add a thing"},
-		{"type carries a space", "my feat: add a thing"},
-		{"type carries punctuation", "feat.: add a thing"},
+		{"empty message", "", ""},
+		{"prose with no colon", "update the readme", ""},
+		{"merge commit", "Merge branch 'main' into topic", ""},
+		{"colon with no space", "feat:no space after the colon", ""},
+		{
+			"revert of a conventional commit is prose", `Revert "feat: add a thing"`,
+			`: type "Revert \"feat" is not a bare word`,
+		},
+		{"no description", "feat: ", ": no description after the type"},
+		{"whitespace-only description", "feat:    ", ": no description after the type"},
+		{"a description of control characters is none", "feat: \x00\x1b", ": no description after the type"},
+		{"no type", "(api): add a thing", ": no type"},
+		{"unclosed scope", "feat(api: add a thing", ": scope is not closed"},
+		{"empty scope", "feat(): add a thing", ": scope is empty"},
+		{"a scope of one no-break space is empty", "feat(\u00a0): add a thing", ": scope is empty"},
+		{"nested parentheses in scope", "feat((api)): add a thing", ": scope contains parentheses"},
+		{"type carries a space", "my feat: add a thing", `: type "my feat" is not a bare word`},
+		{"type carries punctuation", "feat.: add a thing", `: type "feat." is not a bare word`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := convcommit.Parse(tc.in)
@@ -38,6 +44,10 @@ func TestParseRefuses(t *testing.T) {
 
 			if !errors.Is(err, convcommit.ErrNotConventional) {
 				t.Errorf("Parse(%q) error = %v, want it to wrap ErrNotConventional", tc.in, err)
+			}
+
+			if want := "convcommit: message has no conventional commit header" + tc.why; err.Error() != want {
+				t.Errorf("Parse(%q) error = %q, want %q", tc.in, err, want)
 			}
 		})
 	}
@@ -82,8 +92,38 @@ func TestParseHeader(t *testing.T) {
 			typ: "build-system", desc: "retune",
 		},
 		{
+			name: "a type may hold the first and last of each range", in: "az-AZ-09: retune",
+			typ: "az-az-09", desc: "retune",
+		},
+		{
 			name: "description may contain a colon", in: "docs: release: describe the phases",
 			typ: "docs", desc: "release: describe the phases",
+		},
+		// A scope and a description are one line of text, whatever the
+		// header holds: both are printed on lines that programs read.
+		{
+			name: "a lone carriage return in a scope is a space", in: "feat(x\rbreaking=true): y",
+			typ: "feat", scope: "x breaking=true", desc: "y",
+		},
+		{
+			name: "a lone carriage return in a description is a space", in: "fix: one thing\r## forged",
+			typ: "fix", desc: "one thing ## forged",
+		},
+		{
+			name: "a control character that is not whitespace is a space", in: "fix: one\x1cthing",
+			typ: "fix", desc: "one thing",
+		},
+		{
+			name: "a separator that is not a control character is a space", in: "feat: add\u2028the widget (#12)",
+			typ: "feat", desc: "add the widget (#12)",
+		},
+		{
+			name: "an escape sequence in a scope is a space", in: "feat(\x1b[31mx): y",
+			typ: "feat", scope: "[31mx", desc: "y",
+		},
+		{
+			name: "runs of whitespace in a description are one space", in: "fix: one \t thing  more",
+			typ: "fix", desc: "one thing more",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -108,10 +148,6 @@ func TestParseHeader(t *testing.T) {
 				t.Errorf("IsBreaking() = %v, want %v", got.IsBreaking(), tc.breaking)
 			}
 
-			if got.Body() != "" {
-				t.Errorf("Body() = %q, want empty for a header-only commit", got.Body())
-			}
-
 			if len(got.Footers()) != 0 {
 				t.Errorf("Footers() = %v, want none for a header-only commit", got.Footers())
 			}
@@ -122,13 +158,14 @@ func TestParseHeader(t *testing.T) {
 // §12, §13 and §16: a break may be declared by "!" in the header or by a
 // footer, and the footer token has two legal spellings. IsBreaking must
 // answer the same for all of them — a reader that checks one mechanism
-// ships a major change as a minor one.
+// ships a major change as a minor one. What broke is every breaking
+// footer's own text, in the order written: "!" alone names nothing.
 func TestBreakingIsEitherMechanism(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		in       string
 		breaking bool
-		desc     string
+		breaks   []string
 	}{
 		{
 			name:     "bang alone",
@@ -139,19 +176,45 @@ func TestBreakingIsEitherMechanism(t *testing.T) {
 			name:     "spaced footer token",
 			in:       "chore: drop support for Node 6\n\nBREAKING CHANGE: use features unavailable in Node 6.",
 			breaking: true,
-			desc:     "use features unavailable in Node 6.",
+			breaks:   []string{"use features unavailable in Node 6."},
 		},
 		{
 			name:     "hyphenated footer token",
 			in:       "chore: drop support for Node 6\n\nBREAKING-CHANGE: use features unavailable in Node 6.",
 			breaking: true,
-			desc:     "use features unavailable in Node 6.",
+			breaks:   []string{"use features unavailable in Node 6."},
 		},
 		{
 			name:     "both mechanisms agree",
 			in:       "chore!: drop support for Node 6\n\nBREAKING CHANGE: node 6 is end of life.",
 			breaking: true,
-			desc:     "node 6 is end of life.",
+			breaks:   []string{"node 6 is end of life."},
+		},
+		{
+			name:     "two breaking footers are two breaks",
+			in:       "chore: drop Node\n\nBREAKING CHANGE: node 6 is gone.\nBREAKING-CHANGE: so is node 8.",
+			breaking: true,
+			breaks:   []string{"node 6 is gone.", "so is node 8."},
+		},
+		// What git stores of "BREAKING CHANGE: " and a newline: its
+		// cleanup strips the space that ends the line.
+		{
+			name:     "a breaking token that ends its line, the text below",
+			in:       "feat: replace the flag\n\nBREAKING CHANGE:\nthe old flag is gone",
+			breaking: true,
+			breaks:   []string{"the old flag is gone"},
+		},
+		{
+			name:     "a hyphened breaking token that ends its line, the text indented",
+			in:       "feat: replace the flag\n\nBREAKING-CHANGE:\n  the old flag is gone",
+			breaking: true,
+			breaks:   []string{"  the old flag is gone"},
+		},
+		{
+			name:     "a blank breaking footer is a break that says nothing",
+			in:       "feat: replace the flag\n\nBREAKING CHANGE:\n\nprose of no footer",
+			breaking: true,
+			breaks:   []string{""},
 		},
 		// §15's one exception: BREAKING CHANGE is the single
 		// case-sensitive unit. A lowercase token is an ordinary footer,
@@ -171,6 +234,11 @@ func TestBreakingIsEitherMechanism(t *testing.T) {
 			in:       "fix: a small thing\n\nRefs: #1",
 			breaking: false,
 		},
+		{
+			name:     "a token that sorts before the breaking ones is not one",
+			in:       "fix: a small thing\n\nAcked-by: Z",
+			breaking: false,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := convcommit.Parse(tc.in)
@@ -182,17 +250,47 @@ func TestBreakingIsEitherMechanism(t *testing.T) {
 				t.Errorf("IsBreaking() = %v, want %v", got.IsBreaking(), tc.breaking)
 			}
 
-			if got.BreakingDescription() != tc.desc {
-				t.Errorf("BreakingDescription() = %q, want %q", got.BreakingDescription(), tc.desc)
+			if !slices.Equal(got.Breaks(), tc.breaks) {
+				t.Errorf("Breaks() = %q, want %q", got.Breaks(), tc.breaks)
 			}
 		})
 	}
 }
 
-// The spec's multi-paragraph worked example: body paragraphs are kept
-// whole, and the footer section begins at the first token/separator pair.
-func TestParseBodyAndFooters(t *testing.T) {
-	const message = `fix: prevent racing of requests
+// footer is what a caller reads of one trailer.
+type footer struct{ token, value string }
+
+// checkFooters holds a message to the footers it carries, every one of
+// them, in the order written.
+func checkFooters(t *testing.T, message string, want []footer) {
+	t.Helper()
+
+	commit, err := convcommit.Parse(message)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	got := make([]footer, 0, len(want))
+	for _, f := range commit.Footers() {
+		got = append(got, footer{f.Token(), f.Value()})
+	}
+
+	if !slices.Equal(got, want) {
+		t.Errorf("Footers() = %q, want %q", got, want)
+	}
+}
+
+// Where the footers begin: at the first line that is one. The prose
+// before it, however many paragraphs, belongs to none.
+func TestFootersFollowTheProse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		want []footer
+	}{
+		{
+			name: "the spec's multi-paragraph worked example",
+			in: `fix: prevent racing of requests
 
 Introduce a request id and a reference to latest request. Dismiss
 incoming responses other than from latest request.
@@ -201,110 +299,113 @@ Remove timeouts which were used to mitigate the racing issue but are
 obsolete now.
 
 Reviewed-by: Z
-Refs: #123`
-
-	got, err := convcommit.Parse(message)
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-
-	wantBody := "Introduce a request id and a reference to latest request. Dismiss\n" +
-		"incoming responses other than from latest request.\n\n" +
-		"Remove timeouts which were used to mitigate the racing issue but are\n" +
-		"obsolete now."
-	if got.Body() != wantBody {
-		t.Errorf("Body() = %q, want %q", got.Body(), wantBody)
-	}
-
-	want := []struct{ token, value string }{
-		{"Reviewed-by", "Z"},
-		{"Refs", "#123"},
-	}
-
-	footers := got.Footers()
-	if len(footers) != len(want) {
-		t.Fatalf("Footers() = %d footers, want %d", len(footers), len(want))
-	}
-
-	for i, w := range want {
-		if footers[i].Token() != w.token || footers[i].Value() != w.value {
-			t.Errorf("footer %d = %q: %q, want %q: %q",
-				i, footers[i].Token(), footers[i].Value(), w.token, w.value)
-		}
+Refs: #123`,
+			want: []footer{{"Reviewed-by", "Z"}, {"Refs", "#123"}},
+		},
+		{
+			name: "prose alone",
+			in:   "docs: a thing\n\nplain prose with no trailer lines at all",
+		},
+		// git hands back whatever the committer's platform wrote, and a
+		// stray \r inside a line would silently stop it matching.
+		{
+			name: "CRLF line ends",
+			in:   "fix: a thing\r\n\r\njust prose\r\n\r\nRefs: #9\r\nRelease-Note:\r\n  a note\r\n",
+			want: []footer{{"Refs", "#9"}, {"Release-Note", "  a note"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkFooters(t, tc.in, tc.want) })
 	}
 }
 
-// §8's second separator, and §10's rule that a footer value runs until
-// the next token — including across newlines.
+// What makes a line a footer, §8's two separators and the first of them
+// as git stores it at the end of a line, and §10's rule that a value
+// runs until the next token, across the newlines of its paragraph.
 func TestFooterSeparatorsAndContinuation(t *testing.T) {
-	const message = `feat: a thing
-
-BREAKING CHANGE: the first line
-and a continuation line
-Closes #17
-Signed-off-by: A Person <a@example.com>`
-
-	got, err := convcommit.Parse(message)
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-
-	if !got.IsBreaking() {
-		t.Error("IsBreaking() = false, want true")
-	}
-
-	wantDesc := "the first line\nand a continuation line"
-	if got.BreakingDescription() != wantDesc {
-		t.Errorf("BreakingDescription() = %q, want %q", got.BreakingDescription(), wantDesc)
-	}
-
-	want := []struct{ token, value string }{
-		{"BREAKING CHANGE", wantDesc},
-		// The "#" belongs to the value: "Closes #17" refers to #17.
-		{"Closes", "#17"},
-		{"Signed-off-by", "A Person <a@example.com>"},
-	}
-
-	footers := got.Footers()
-	if len(footers) != len(want) {
-		t.Fatalf("Footers() = %d footers, want %d", len(footers), len(want))
-	}
-
-	for i, w := range want {
-		if footers[i].Token() != w.token || footers[i].Value() != w.value {
-			t.Errorf("footer %d = %q: %q, want %q: %q",
-				i, footers[i].Token(), footers[i].Value(), w.token, w.value)
-		}
+	for _, tc := range []struct {
+		name string
+		in   string
+		want []footer
+	}{
+		{
+			name: "a value runs to the next token",
+			in: "feat: a thing\n\nBREAKING CHANGE: the first line\nand a continuation line\n" +
+				"Closes #17\nSigned-off-by: A Person <a@example.com>",
+			want: []footer{
+				{"BREAKING CHANGE", "the first line\nand a continuation line"},
+				// The "#" belongs to the value: "Closes #17" refers to #17.
+				{"Closes", "#17"},
+				{"Signed-off-by", "A Person <a@example.com>"},
+			},
+		},
+		{
+			name: "a token that ends its line starts a footer",
+			in:   "fix: a thing\n\nRelease-Note:\nthe first line\nand the second",
+			want: []footer{{"Release-Note", "the first line\nand the second"}},
+		},
+		// The same message before git's cleanup and after it is the same
+		// footer.
+		{
+			name: "a separator that ends its line says nothing of its own",
+			in:   "fix: a thing\n\nRelease-Note: \nthe first line",
+			want: []footer{{"Release-Note", "the first line"}},
+		},
+		{
+			name: "a footer after a break ends the break's text",
+			in:   "feat: a thing\n\nBREAKING CHANGE: a break.\nRelease-Note:\n  a note",
+			want: []footer{{"BREAKING CHANGE", "a break."}, {"Release-Note", "  a note"}},
+		},
+		{
+			name: "an indented token is a continuation",
+			in:   "fix: a thing\n\nRelease-Note:\n  BREAKING CHANGE: quoted\n  Refs:",
+			want: []footer{{"Release-Note", "  BREAKING CHANGE: quoted\n  Refs:"}},
+		},
+		{
+			name: "a token with text straight after its colon is prose",
+			in:   "fix: a thing\n\nhttp://example.test/a moved\n\nRelease-Note:\nhttp://example.test/b is new",
+			want: []footer{{"Release-Note", "http://example.test/b is new"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkFooters(t, tc.in, tc.want) })
 	}
 }
 
-// A body with no footers at all, and CRLF input: git hands back whatever
-// the committer's platform wrote, and a stray \r inside a token would
-// silently stop it matching.
-func TestBodyWithoutFootersAndCRLF(t *testing.T) {
-	got, err := convcommit.Parse("fix: a thing\r\n\r\njust a body, no trailers\r\n\r\nRefs: #9")
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-
-	if got.Body() != "just a body, no trailers" {
-		t.Errorf("Body() = %q", got.Body())
-	}
-
-	if len(got.Footers()) != 1 || got.Footers()[0].Value() != "#9" {
-		t.Errorf("Footers() = %v, want one Refs footer with value #9", got.Footers())
-	}
-
-	bodyOnly, err := convcommit.Parse("docs: a thing\n\nplain prose with no trailer lines at all")
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-
-	if len(bodyOnly.Footers()) != 0 {
-		t.Errorf("Footers() = %v, want none", bodyOnly.Footers())
-	}
-
-	if !strings.HasPrefix(bodyOnly.Body(), "plain prose") {
-		t.Errorf("Body() = %q", bodyOnly.Body())
+// A footer's value is one paragraph: a blank line ends it, and what
+// stands after belongs to no footer until a line that is one. The rule is
+// where a line stands, never what it says, so a separator a forge writes
+// ahead of its own trailers and a line of prose are left out alike.
+func TestFooterValueEndsAtABlankLine(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		want []footer
+	}{
+		{
+			name: "a separator and trailers after a breaking change",
+			in: "feat: a thing\n\nBREAKING CHANGE: the first line\nand the second\n\n---------\n\n" +
+				"Signed-off-by: A Person <a@example.com>\nCo-authored-by: B Person <b@example.com>\n",
+			want: []footer{
+				{"BREAKING CHANGE", "the first line\nand the second"},
+				{"Signed-off-by", "A Person <a@example.com>"},
+				{"Co-authored-by", "B Person <b@example.com>"},
+			},
+		},
+		{
+			name: "prose after a blank line",
+			in:   "fix: a thing\n\nReviewed-by: Z\n\nprose of no footer\nover two lines",
+			want: []footer{{"Reviewed-by", "Z"}},
+		},
+		{
+			name: "a separator after a footer that is not breaking",
+			in:   "fix: a thing\n\nRefs: #12\n\n---------\n\nSigned-off-by: A Person <a@example.com>",
+			want: []footer{{"Refs", "#12"}, {"Signed-off-by", "A Person <a@example.com>"}},
+		},
+		{
+			name: "a line of spaces is blank",
+			in:   "fix: a thing\n\nRefs: #12\n  \nprose of no footer",
+			want: []footer{{"Refs", "#12"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkFooters(t, tc.in, tc.want) })
 	}
 }

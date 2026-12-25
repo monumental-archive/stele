@@ -8,7 +8,7 @@
 // `sha256sum ./*` produced over the same directory; the asset bytes
 // are tens of megabytes, so the golden enters after the hash and
 // hashing has rows of its own), the canon tree it was published with
-// (v1.68.4: its CITATION.cff, and its assert policy with only the
+// (v1.68.4: its CITATION.cff, and its policy with only the
 // epoch moved to today's), and each class's lines in the
 // `<target> <sha256>  <name>` shape its build legs emit, in the order
 // the canon's step passed them.
@@ -36,12 +36,14 @@ const labRelease = "testdata/release-lab-0.28.4"
 func TestEmitManifestReproducesARecordedRelease(t *testing.T) {
 	t.Parallel()
 
-	pol, err := loadEvidencePolicy(filepath.Join(labRelease, "assert-policy.json"))
+	declared, err := (&policyFlag{path: filepath.Join(labRelease, "policy.json")}).load()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	listed, err := digestManifest(filepath.Join(labRelease, "assets.sha256"))
+	pol := declared.Evidence
+
+	listed, err := digestManifest("the assets", filepath.Join(labRelease, "assets.sha256"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +86,7 @@ func TestEmitManifestReproducesARecordedRelease(t *testing.T) {
 	}
 
 	var doc bytes.Buffer
-	if err = runEmitManifest(ma, &doc, &latch{w: io.Discard}); err != nil {
+	if err = runEmitManifest(t.Context(), ma, &doc, &latch{w: io.Discard}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -134,7 +136,7 @@ func TestEmitManifestSplitsClassLines(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			out, _ := emitWants(t, theRelease(t).args("go-binary", tc.flags(t)...), exitOK)
+			out := emitWants(t, theRelease(t).args("go-binary", tc.flags(t)...), exitOK).stdout
 			if !strings.Contains(out, want) {
 				t.Errorf("manifest lacks %s:\n%s", want, out)
 			}
@@ -242,7 +244,7 @@ func TestEmitManifestClassLineRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, stderr := emitWants(t, theRelease(t).args("go-binary,oci-image", tc.flags(t)...), exitUsage)
+			stderr := emitWants(t, theRelease(t).args("go-binary,oci-image", tc.flags(t)...), exitUsage).stderr
 			if !strings.Contains(stderr, tc.want) {
 				t.Errorf("stderr %q\nlacks %q", stderr, tc.want)
 			}
@@ -260,7 +262,7 @@ func lockDir(t *testing.T, dir string) {
 	}
 
 	t.Cleanup(func() {
-		if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory's mode
+		if err := os.Chmod(dir, 0o700); err != nil {
 			t.Error(err)
 		}
 	})
@@ -407,7 +409,7 @@ func TestEmitManifestAssetsDirectoryRefusals(t *testing.T) {
 				args = r.args("go-binary", "--leg-lines", goBinaryLines(t))
 			}
 
-			_, stderr := emitWants(t, args, exitUsage)
+			stderr := emitWants(t, args, exitUsage).stderr
 			if !strings.Contains(stderr, tc.want) {
 				t.Errorf("stderr %q\nlacks %q", stderr, tc.want)
 			}
@@ -447,7 +449,7 @@ func TestEmitManifestMachineryTreeRefusals(t *testing.T) {
 				writeFile(t, path, tc.citation)
 			}
 
-			_, stderr := emitWants(t, r.args("go-binary", "--leg-lines", goBinaryLines(t)), exitUsage)
+			stderr := emitWants(t, r.args("go-binary", "--leg-lines", goBinaryLines(t)), exitUsage).stderr
 			if want := "--machinery-tree " + r.tree + tc.want; !strings.Contains(stderr, want) {
 				t.Errorf("stderr %q\nlacks %q", stderr, want)
 			}
@@ -521,7 +523,7 @@ func TestEmitManifestPlacesBundles(t *testing.T) {
 			args := append(r.args("go-binary", "--leg-lines", goBinaryLines(t),
 				"--out", filepath.Join(t.TempDir(), "m.json")), tc.extra...)
 
-			stdout, _ := emitWants(t, args, exitOK)
+			stdout := emitWants(t, args, exitOK).stdout
 
 			for _, name := range tc.placed {
 				if _, err := os.Stat(filepath.Join(r.assets, name)); err != nil {
@@ -578,7 +580,7 @@ func TestEmitManifestBundleRefusals(t *testing.T) {
 
 				bundleDirs(t, r.bundles, map[string]string{"attestation-bundle-go-binaries": "a\n"})
 			},
-			"--bundles-dir: attestation-bundle-go-binaries is not a name the assert policy's evidence vocabulary" +
+			"--bundles-dir: attestation-bundle-go-binaries is not a name the policy's evidence vocabulary" +
 				" declares",
 		},
 		{
@@ -667,12 +669,12 @@ func TestEmitManifestBundleRefusals(t *testing.T) {
 
 				bundleDirs(t, r.bundles, map[string]string{goBundle: "a\n"})
 
-				if err := os.Chmod(r.assets, 0o500); err != nil { //nolint:gosec // G302: a directory's mode
+				if err := os.Chmod(r.assets, 0o500); err != nil {
 					t.Fatal(err)
 				}
 
 				t.Cleanup(func() {
-					if err := os.Chmod(r.assets, 0o700); err != nil { //nolint:gosec // G302: a directory's mode
+					if err := os.Chmod(r.assets, 0o700); err != nil {
 						t.Error(err)
 					}
 				})
@@ -696,7 +698,7 @@ func TestEmitManifestBundleRefusals(t *testing.T) {
 			r := newRelease(t, map[string]string{widget: widgetBody}, nil)
 			tc.bundles(t, r)
 
-			_, stderr := emitWants(t, r.args("go-binary", "--leg-lines", goBinaryLines(t)), exitUsage)
+			stderr := emitWants(t, r.args("go-binary", "--leg-lines", goBinaryLines(t)), exitUsage).stderr
 			if !strings.Contains(stderr, tc.want) {
 				t.Errorf("stderr %q\nlacks %q", stderr, tc.want)
 			}

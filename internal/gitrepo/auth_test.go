@@ -13,11 +13,12 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/standin"
 )
 
 // tokenUnderTest is a made-up credential: the value these tests prove
 // never reaches an argument list, a file, or a message.
-const tokenUnderTest = "ghs_THE-TOKEN-UNDER-TEST" //nolint:gosec // G101: a made-up value, the one under test
+const tokenUnderTest = "ghs_THE-TOKEN-UNDER-TEST"
 
 // encodedToken is the token under test as the header carries it.
 func encodedToken() string {
@@ -30,8 +31,10 @@ func encodedToken() string {
 func TestAFailedCloneNeverPrintsTheToken(t *testing.T) {
 	t.Parallel()
 
-	_, err := gitrepo.Clone(filepath.Join(t.TempDir(), "scratch"), "file:///nonexistent/remote.git", tokenUnderTest,
-		"n", "e@example.com", "refs/heads/main", "refs/notes/commits")
+	_, err := gitrepo.Clone(
+		t.Context(), filepath.Join(t.TempDir(), "scratch"), "file:///nonexistent/remote.git", tokenUnderTest,
+		"n", "e@example.com", "refs/heads/main", "refs/notes/commits",
+	)
 	if err == nil {
 		t.Fatal("Clone fetched from a remote that is not there")
 	}
@@ -48,18 +51,16 @@ func TestAFailedCloneNeverPrintsTheToken(t *testing.T) {
 	}
 }
 
-// invocation is one recorded run of the stand-in git.
-type invocation struct {
-	args []string
-	env  []string
+// TestMain lets this test binary serve as its own stand-in git.
+func TestMain(m *testing.M) {
+	os.Exit(standin.Main(m))
 }
 
-// standInGit puts a git first on PATH that records every argument and
-// the whole environment of each run, then hands over to the real git —
-// so the commands under test still do their work, and the record is
-// of exactly what each one was given. Not parallel: PATH is the
-// process's.
-func standInGit(t *testing.T) func() []invocation {
+// plantGit puts a stand-in git first on PATH and returns its directory.
+// A call that names none of answers is passed on to the real git, so
+// the commands under test still do their work. Not parallel: PATH is
+// the process's.
+func plantGit(t *testing.T, answers map[string]standin.Answer) string {
 	t.Helper()
 
 	realGit, err := exec.LookPath("git")
@@ -67,49 +68,21 @@ func standInGit(t *testing.T) func() []invocation {
 		t.Fatalf("no git on PATH: %v", err)
 	}
 
-	bin, record := t.TempDir(), t.TempDir()
-	script := "#!/bin/sh\n" +
-		"n=$(ls '" + record + "' | grep -c '\\.args$')\n" +
-		"printf '%s\\n' \"$@\" > '" + record + "/'\"$n\".args\n" +
-		"env > '" + record + "/'\"$n\".env\n" +
-		"exec '" + realGit + "' \"$@\"\n"
+	dir := standin.Plant(t, "git", &standin.Spec{Answers: answers, PassOn: realGit})
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	//nolint:gosec // G306: an executable by design, in the test's own directory
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	return func() []invocation {
-		t.Helper()
-
-		var out []invocation
-
-		for n := 0; ; n++ {
-			args, aerr := os.ReadFile(filepath.Join(record, strconv.Itoa(n)+".args")) //nolint:gosec // the test's own record
-			if aerr != nil {
-				return out
-			}
-
-			env, eerr := os.ReadFile(filepath.Join(record, strconv.Itoa(n)+".env")) //nolint:gosec // the test's own record
-			if eerr != nil {
-				t.Fatal(eerr)
-			}
-
-			out = append(out, invocation{
-				args: strings.Split(strings.TrimRight(string(args), "\n"), "\n"),
-				env:  strings.Split(strings.TrimRight(string(env), "\n"), "\n"),
-			})
-		}
-	}
+	return dir
 }
 
-// emitWorld is a remote holding a branch and a ledger, and the commit
-// a note is written on.
-//
-//nolint:gocritic // unnamedResult: the remote, then the commit
-func emitWorld(t *testing.T) (string, string) {
+// emitRemote is a remote holding a branch and a ledger: its URL, and
+// the commit a note is written on.
+type emitRemote struct {
+	url string
+	tip string
+}
+
+// emitWorld builds the remote an emit run clones and pushes to.
+func emitWorld(t *testing.T) emitRemote {
 	t.Helper()
 
 	fx := repo(t)
@@ -117,7 +90,7 @@ func emitWorld(t *testing.T) (string, string) {
 	gitCmd(t, fx.dir)("clone", "-q", "--bare", fx.dir, remote)
 	gitCmd(t, remote)("fetch", "-q", fx.dir, "+refs/notes/*:refs/notes/*")
 
-	return "file://" + remote, fx.tip
+	return emitRemote{url: "file://" + remote, tip: fx.tip}
 }
 
 // TestTheTokenReachesGitOnlyThroughItsEnvironment (stele#395): every
@@ -126,47 +99,48 @@ func emitWorld(t *testing.T) (string, string) {
 // credential as one environment pair and nowhere else: never an
 // argument. With no token, no credential configuration is set at all.
 func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
-	remote, tip := emitWorld(t)
-	recorded := standInGit(t)
+	remote := emitWorld(t)
+	git := plantGit(t, nil)
 
-	r, err := gitrepo.Clone(filepath.Join(t.TempDir(), "scratch"), remote, tokenUnderTest,
+	r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "scratch"), remote.url, tokenUnderTest,
 		"n", "e@example.com", "refs/heads/main", notesRef)
 	if err != nil {
 		t.Fatalf("Clone = %v", err)
 	}
 
 	// Bound as emit binds it: the ledger is policy, the clone is not.
-	if err := r.SetNotesRef(notesRef); err != nil {
-		t.Fatalf("SetNotesRef = %v", err)
+	l, err := r.Ledger(notesRef)
+	if err != nil {
+		t.Fatalf("Ledger = %v", err)
 	}
 
-	if err := r.FetchNotes(remote, tokenUnderTest); err != nil {
+	if err := l.FetchNotes(t.Context(), remote.url, tokenUnderTest); err != nil {
 		t.Fatalf("FetchNotes = %v", err)
 	}
 
-	if err := r.DryRunPushNotes(remote, tokenUnderTest, tip); err != nil {
+	if err := l.DryRunPushNotes(t.Context(), remote.url, tokenUnderTest, remote.tip); err != nil {
 		t.Fatalf("DryRunPushNotes = %v", err)
 	}
 
-	if err := r.AddNote(tip, []byte("a note to push")); err != nil {
+	if err := l.AddNote(t.Context(), remote.tip, []byte("a note to push")); err != nil {
 		t.Fatalf("AddNote = %v", err)
 	}
 
-	if err := r.PushNotes(remote, tokenUnderTest); err != nil {
+	if err := l.PushNotes(t.Context(), remote.url, tokenUnderTest); err != nil {
 		t.Fatalf("PushNotes = %v", err)
 	}
 
-	runs := recorded()
+	runs := standin.Calls(t, git)
 	seen := map[string]int{}
 
 	for _, run := range runs {
-		for _, a := range run.args {
+		for _, a := range run.Args {
 			if strings.Contains(a, tokenUnderTest) || strings.Contains(a, encodedToken()) {
-				t.Fatalf("an argument carried the credential: %q", run.args)
+				t.Fatalf("an argument carried the credential: %q", run.Args)
 			}
 		}
 
-		entry := emitEntry(run.args)
+		entry := emitEntry(run.Args)
 		if entry == "" {
 			assertNoAuth(t, run)
 
@@ -178,11 +152,11 @@ func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
 	}
 
 	// Every entry the issue names ran with the token: the clone's
-	// branch fetch, its probe (remoteHasRef) and its ledger fetch; then
+	// branch fetch, its ledger probe and its ledger fetch; then
 	// FetchNotes — the second ledger fetch — the push proof and the
 	// push.
 	for entry, want := range map[string]int{
-		"Clone branch fetch": 1, "remoteHasRef": 1, "ledger fetch (Clone, FetchNotes)": 2,
+		"Clone branch fetch": 1, "ledger probe": 1, "ledger fetch (Clone, FetchNotes)": 2,
 		"DryRunPushNotes": 1, "PushNotes": 1,
 	} {
 		if seen[entry] != want {
@@ -194,32 +168,33 @@ func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
 // TestAnAnonymousCallSetsNoCredentialConfig: an empty token — a
 // file:// remote, a test — leaves the command exactly as it was.
 func TestAnAnonymousCallSetsNoCredentialConfig(t *testing.T) {
-	remote, tip := emitWorld(t)
-	recorded := standInGit(t)
+	remote := emitWorld(t)
+	git := plantGit(t, nil)
 
-	r, err := gitrepo.Clone(filepath.Join(t.TempDir(), "scratch"), remote, "",
+	r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "scratch"), remote.url, "",
 		"n", "e@example.com", "refs/heads/main", notesRef)
 	if err != nil {
 		t.Fatalf("Clone = %v", err)
 	}
 
-	if err := r.SetNotesRef(notesRef); err != nil {
-		t.Fatalf("SetNotesRef = %v", err)
+	l, err := r.Ledger(notesRef)
+	if err != nil {
+		t.Fatalf("Ledger = %v", err)
 	}
 
-	if err := r.FetchNotes(remote, ""); err != nil {
+	if err := l.FetchNotes(t.Context(), remote.url, ""); err != nil {
 		t.Fatalf("FetchNotes = %v", err)
 	}
 
-	if err := r.DryRunPushNotes(remote, "", tip); err != nil {
+	if err := l.DryRunPushNotes(t.Context(), remote.url, "", remote.tip); err != nil {
 		t.Fatalf("DryRunPushNotes = %v", err)
 	}
 
-	if err := r.PushNotes(remote, ""); err != nil {
+	if err := l.PushNotes(t.Context(), remote.url, ""); err != nil {
 		t.Fatalf("PushNotes = %v", err)
 	}
 
-	runs := recorded()
+	runs := standin.Calls(t, git)
 	if len(runs) == 0 {
 		t.Fatal("the stand-in recorded nothing")
 	}
@@ -234,7 +209,7 @@ func TestAnAnonymousCallSetsNoCredentialConfig(t *testing.T) {
 func emitEntry(args []string) string {
 	switch {
 	case slices.Contains(args, "ls-remote"):
-		return "remoteHasRef"
+		return "ledger probe"
 	case slices.Contains(args, "push") && slices.Contains(args, "--dry-run"):
 		return "DryRunPushNotes"
 	case slices.Contains(args, "push"):
@@ -252,14 +227,14 @@ func emitEntry(args []string) string {
 // encoded credential in exactly one environment value, keyed as the
 // extra header, no raw token anywhere in the environment, and no
 // credential helper or prompt left able to run.
-func assertAuthPairOnly(t *testing.T, entry string, run invocation) {
+func assertAuthPairOnly(t *testing.T, entry string, run standin.Call) {
 	t.Helper()
 
 	header := "AUTHORIZATION: basic " + encodedToken()
 
 	var carriers []string
 
-	for _, kv := range run.env {
+	for _, kv := range run.Env {
 		if strings.Contains(kv, tokenUnderTest) {
 			t.Fatalf("%s: the raw token is in the environment: %q", entry, kv)
 		}
@@ -281,26 +256,25 @@ func assertAuthPairOnly(t *testing.T, entry string, run invocation) {
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_TRACE_REDACT=1",
 	} {
-		if !slices.Contains(run.env, want) {
+		if !slices.Contains(run.Env, want) {
 			t.Fatalf("%s: the environment lacks %q", entry, want)
 		}
 	}
 
-	if !helperEmptied(run.env) {
+	if !emptied(run.Env, "credential.helper") {
 		t.Fatalf("%s: no emptied credential.helper in the environment config", entry)
 	}
 }
 
-// helperEmptied reports whether the environment config resets the
-// credential helper list to empty.
-func helperEmptied(env []string) bool {
+// emptied reports whether the environment config sets key to nothing.
+func emptied(env []string, key string) bool {
 	for _, kv := range env {
-		key, value, _ := strings.Cut(kv, "=")
-		if !strings.HasPrefix(key, "GIT_CONFIG_KEY_") || value != "credential.helper" {
+		name, value, _ := strings.Cut(kv, "=")
+		if !strings.HasPrefix(name, "GIT_CONFIG_KEY_") || value != key {
 			continue
 		}
 
-		n := strings.TrimPrefix(key, "GIT_CONFIG_KEY_")
+		n := strings.TrimPrefix(name, "GIT_CONFIG_KEY_")
 		if slices.Contains(env, "GIT_CONFIG_VALUE_"+n+"=") {
 			return true
 		}
@@ -311,23 +285,23 @@ func helperEmptied(env []string) bool {
 
 // assertNoAuth holds a command that carries no credential to carrying
 // no credential configuration either.
-func assertNoAuth(t *testing.T, run invocation) {
+func assertNoAuth(t *testing.T, run standin.Call) {
 	t.Helper()
 
-	for _, kv := range run.env {
+	for _, kv := range run.Env {
 		if strings.Contains(kv, "extraheader") || strings.Contains(kv, encodedToken()) ||
 			kv == "GIT_TERMINAL_PROMPT=0" {
-			t.Fatalf("%q ran with credential configuration %q", run.args, kv)
+			t.Fatalf("%q ran with credential configuration %q", run.Args, kv)
 		}
 	}
 }
 
 // TestGitsOwnTraceCannotPrintTheToken: a refusal carries git's own
 // words, and an operator's environment can ask git to trace its HTTP
-// with redaction off. The credential's environment turns redaction
-// back on, so even then the refusal holds no credential (measured:
-// with GIT_CURL_VERBOSE=1 and GIT_TRACE_REDACT=0, git prints the
-// header twice).
+// with redaction off. Env passes neither setting on, and the
+// credential's environment turns redaction on besides, so even then the
+// refusal holds no credential (measured: with GIT_CURL_VERBOSE=1 and
+// GIT_TRACE_REDACT=0, git prints the header twice).
 func TestGitsOwnTraceCannotPrintTheToken(t *testing.T) {
 	t.Setenv("GIT_CURL_VERBOSE", "1")
 	t.Setenv("GIT_TRACE_REDACT", "0")
@@ -339,12 +313,7 @@ func TestGitsOwnTraceCannotPrintTheToken(t *testing.T) {
 
 	fx := repo(t)
 
-	r, err := gitrepo.Open(fx.dir, notesRef)
-	if err != nil {
-		t.Fatalf("Open = %v", err)
-	}
-
-	err = r.FetchNotes(srv.URL+"/acme/widget.git", tokenUnderTest)
+	err := ledgerAt(t, fx.dir).FetchNotes(t.Context(), srv.URL+"/acme/widget.git", tokenUnderTest)
 	if err == nil {
 		t.Fatal("FetchNotes fetched from a server that refuses everything")
 	}
@@ -381,6 +350,9 @@ func TestAuthEnv(t *testing.T) {
 		{name: "a named remote", remote: "origin", token: "t", key: "http.extraheader"},
 		{name: "a file remote", remote: "file:///srv/widget.git", token: "t", key: "http.extraheader"},
 		{name: "an scp-like remote", remote: "git@github.com:acme/widget.git", token: "t", key: "http.extraheader"},
+		{name: "an ssh remote", remote: "ssh://git@github.com/acme/widget.git", token: "t", key: "http.extraheader"},
+		{name: "a git remote", remote: "git://github.com/acme/widget.git", token: "t", key: "http.extraheader"},
+		{name: "an https remote naming no host", remote: "https:///widget.git", token: "t", key: "http.extraheader"},
 		{name: "no token", remote: "https://github.com/acme/widget.git"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -397,8 +369,10 @@ func TestAuthEnv(t *testing.T) {
 				}
 			}
 
-			if !helperEmptied(env) {
-				t.Fatalf("AuthEnv leaves the credential helper list alone: %q", env)
+			for _, key := range []string{"credential.helper", "core.askPass"} {
+				if !emptied(env, key) {
+					t.Fatalf("AuthEnv leaves %s alone: %q", key, env)
+				}
 			}
 
 			if keyed := headerKeyIn(env); keyed != tc.key {

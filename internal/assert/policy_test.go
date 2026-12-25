@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -17,7 +19,24 @@ import (
 // the mutation to the same value and leave the row asserting a
 // refusal against a valid document.
 func schemaPlusOne() string {
-	return fmt.Sprintf(`"schema": %d`, assert.PolicySchema+1)
+	return fmt.Sprintf(`"schema": %d`, jsonx.Epoch+1)
+}
+
+// minimalMembers is what every policy document declares before the
+// section a row is about.
+const minimalMembers = `"schema": 11,
+  "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}}`
+
+// loadPolicy runs a document through the one loader and hands back the
+// sections this package judges by.
+func loadPolicy(doc string) (*assert.Policy, error) {
+	d, err := policyfile.Load([]byte(doc))
+	if err != nil {
+		return nil, err
+	}
+
+	return d.Assert(), nil
 }
 
 func TestLoadPolicyRefusals(t *testing.T) {
@@ -28,17 +47,17 @@ func TestLoadPolicyRefusals(t *testing.T) {
 		json string
 		want string
 	}{
-		{"wrong schema", strings.Replace(testPolicyJSON, `"schema": 9`, schemaPlusOne(), 1), "schema"},
-		{"unknown field", strings.Replace(testPolicyJSON, `"schema": 9`, `"schema": 9, "extra": true`, 1), "unknown"},
+		{"wrong schema", strings.Replace(testPolicyJSON, `"schema": 11`, schemaPlusOne(), 1), "schema"},
+		{"unknown field", strings.Replace(testPolicyJSON, `"schema": 11`, `"schema": 11, "extra": true`, 1), "unknown"},
 		{
 			"empty classes",
-			`{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
+			`{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
 			  "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json", "classes": {}}}`,
 			"classes is empty",
 		},
 		{
 			"a class requiring nothing",
-			`{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
+			`{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
 			  "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json",
 			  "classes": {"idle": {"bundles": []}}}}`,
 			"requires nothing",
@@ -48,21 +67,21 @@ func TestLoadPolicyRefusals(t *testing.T) {
 			// row proves the loader runs them, so a shape the derive leg
 			// could not judge is refused with the policy (stele#442).
 			"a subject shape of an unknown kind",
-			`{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
+			`{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
 			  "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json",
 			  "classes": {"a": {"bundles": ["b"], "subjects": {"kind": "tarballs", "entry": "^x$"}}}}}`,
 			`evidence.classes.a.subjects.kind "tarballs" is not a subject shape this stele implements`,
 		},
 		{
 			"a subject shape key no kind reads",
-			`{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
+			`{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
 			  "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json",
 			  "classes": {"a": {"bundles": ["b"], "subjects": {"kind": "files", "pattern": "x"}}}}}`,
-			`unknown field "pattern"`,
+			`unknown object member name "pattern"`,
 		},
 		{
 			"missing required string",
-			`{"schema": 9, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
+			`{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
 			  "umbrellaBundle": "u.jsonl",
 			  "classes": {"a": {"bundles": ["b"]}}}}`,
 			"manifestAsset",
@@ -176,7 +195,7 @@ func TestLoadPolicyRefusals(t *testing.T) {
 		{
 			"a pre-rename policy refuses as a version error",
 			strings.NewReplacer(
-				`"schema": 9`, `"schema": 1`,
+				`"schema": 11`, `"schema": 1`,
 				`"storeVsaFromVersion": "1.13.0"`, `"storeVsaFromCanon": "1.13.0"`,
 			).Replace(testPolicyJSON),
 			"not the implemented schema",
@@ -187,11 +206,45 @@ func TestLoadPolicyRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if _, err := assert.LoadPolicy(strings.NewReader(tt.json)); err == nil ||
+			if _, err := loadPolicy(tt.json); err == nil ||
 				!strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("error = %v, want substring %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// TestUndeclaredEvidenceRefusesAtUse: a policy declaring no evidence
+// section loads, and each engine that reads the section refuses by name
+// before it reads anything else.
+func TestUndeclaredEvidenceRefusesAtUse(t *testing.T) {
+	t.Parallel()
+
+	pol, err := loadPolicy(`{` + minimalMembers + `, "blastRadius": {"osEcosystems": ["debian"]}}`)
+	if err != nil {
+		t.Fatalf("a policy with no evidence section = %v, want it loaded", err)
+	}
+
+	for name, use := range map[string]func() error{
+		"the evidence walk": func() error {
+			_, uerr := assert.Evidence(t.Context(), pol, nil, nil, nil, nil, nil, nil, nil, nil)
+
+			return uerr
+		},
+		"the blast-radius walk": func() error {
+			_, uerr := assert.BlastRadius(t.Context(), pol, nil, nil, nil, nil, nil, nil)
+
+			return uerr
+		},
+		"the class declaration": func() error {
+			_, uerr := pol.DeclareClasses([]string{"oci-image"}, nil)
+
+			return uerr
+		},
+	} {
+		if uerr := use(); uerr == nil || uerr.Error() != "assert: the policy declares no evidence section" {
+			t.Errorf("%s = %v, want the undeclared section refused", name, uerr)
+		}
 	}
 }
 
@@ -200,15 +253,14 @@ func TestLoadPolicyRefusals(t *testing.T) {
 func TestTagsPolicyRefusals(t *testing.T) {
 	t.Parallel()
 
-	const base = `{"schema": 9, "issuer": "https://token.example.com",
+	const base = `{` + minimalMembers + `,
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
 	    "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json", 	    "classes": {"a": {"bundles": ["b"]}}},
 	  "tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
 	    "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
-	    "notesRef": "refs/notes/commits",
 	    "epochs": {"widget": "v1.0.0", "gadget": "pending"}}}`
 
-	if _, err := assert.LoadPolicy(strings.NewReader(base)); err != nil {
+	if _, err := loadPolicy(base); err != nil {
 		t.Fatalf("the base tags policy must load: %v", err)
 	}
 
@@ -216,7 +268,7 @@ func TestTagsPolicyRefusals(t *testing.T) {
 	// complete declaration (stele#391).
 	owed := strings.Replace(base, `"manifestAsset": "m.json",`,
 		`"manifestAsset": "m.json", "sourceVerdictFromVersion": "1.70.0", "sourceVerdictBundle": "source-verdict.json",`, 1)
-	if _, err := assert.LoadPolicy(strings.NewReader(owed)); err != nil {
+	if _, err := loadPolicy(owed); err != nil {
 		t.Fatalf("a source verdict owed beside the tags section must load: %v", err)
 	}
 
@@ -232,7 +284,6 @@ func TestTagsPolicyRefusals(t *testing.T) {
 			"bad identity pattern", `"identityPattern": "^https://github\\.com/acme/"`,
 			`"identityPattern": "("`, "pattern",
 		},
-		{"unqualified notes ref", `"notesRef": "refs/notes/commits"`, `"notesRef": "commits"`, "fully qualified"},
 		{
 			"missing proof floor", `"proofFloor": {"floor": "certificate-transparency"},`, ``,
 			"proofFloor",
@@ -315,7 +366,7 @@ func TestTagsPolicyRefusals(t *testing.T) {
 				t.Fatalf("mutation %q did not apply", tt.from)
 			}
 
-			if _, err := assert.LoadPolicy(strings.NewReader(doc)); err == nil ||
+			if _, err := loadPolicy(doc); err == nil ||
 				!strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("error = %v, want substring %q", err, tt.want)
 			}
@@ -337,7 +388,7 @@ func enrichedPolicy(t *testing.T) *assert.Policy {
 		`"assetPrefixes": [{"prefix": "attestations-extimg-pg"}]`,
 		`"assetPrefixes": [{"prefix": "attestations-extimg-pg"}], "enrichment": ["pgrx-base", "base-images"]`, 1)
 
-	p, err := assert.LoadPolicy(strings.NewReader(enriched))
+	p, err := loadPolicy(enriched)
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}

@@ -12,14 +12,16 @@ import (
 	"testing"
 )
 
-// boardPolicy writes an assert policy declaring a population, and
+// boardPolicy writes a policy declaring a population, and
 // returns its path.
 func boardPolicy(t *testing.T, population string) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "assert-policy.json")
+	path := filepath.Join(t.TempDir(), "policy.json")
 	doc := `{
-	  "schema": 9,
+	  "schema": 11,
+	  "issuer": "https://token.example.com",
+	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  ` + population + `
 	  "evidence": {
 	    "sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
@@ -55,7 +57,7 @@ func exists(t *testing.T, path string) bool {
 // holds gets its two documents, and a cell it does not hold gets no
 // file at all — not grey, not red, not there.
 func TestLevelBoardPublishesTheDeclaredGrid(t *testing.T) {
-	swapLevelSeams(t, &levelForge{repos: []string{"widget", "signer"}}, nil)
+	e := levelEnv(t, &levelForge{repos: []string{"widget", "signer"}}, nil)
 
 	dir := t.TempDir()
 	policy := boardPolicy(t, `"population": {"repositories": [
@@ -67,7 +69,7 @@ func TestLevelBoardPublishesTheDeclaredGrid(t *testing.T) {
 
 	// Nothing measures against this fixture, so every published cell
 	// is grey — and grey onto absence is information, never a finding.
-	if got := Run([]string{"level", "--org", "acme", "--out-dir", dir, "--policy", policy},
+	if got := runIn(t, e, []string{"level", "--org", "acme", "--out-dir", dir, "--policy", policy},
 		&stdout, &stderr); got != exitOK {
 		t.Fatalf("Run = %d, want 0 — grey onto absence must not page\nstderr: %s", got, stderr.String())
 	}
@@ -100,7 +102,7 @@ func TestLevelBoardPublishesTheDeclaredGrid(t *testing.T) {
 // verb: a run that cannot judge leaves the proven level alone and
 // goes red, because something that could be proven no longer can.
 func TestLevelBoardNeverOverwritesALevel(t *testing.T) {
-	swapLevelSeams(t, &levelForge{repos: []string{"widget"}}, nil)
+	e := levelEnv(t, &levelForge{repos: []string{"widget"}}, nil)
 
 	dir := t.TempDir()
 	proven := `{"schemaVersion":1,"label":"SLSA Source","message":"L3","color":"brightgreen"}`
@@ -115,7 +117,7 @@ func TestLevelBoardNeverOverwritesALevel(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := Run([]string{"level", "--org", "acme", "--out-dir", dir}, &stdout, &stderr); got != exitBlind {
+	if got := runIn(t, e, []string{"level", "--org", "acme", "--out-dir", dir}, &stdout, &stderr); got != exitBlind {
 		t.Fatalf("Run = %d, want %d — a cell that regressed must be loud\nstderr: %s",
 			got, exitBlind, stderr.String())
 	}
@@ -140,7 +142,7 @@ func TestLevelBoardNeverOverwritesALevel(t *testing.T) {
 // published and the population no longer holds is removed, and the
 // removal is named.
 func TestLevelBoardPrunesWhatLeftThePopulation(t *testing.T) {
-	swapLevelSeams(t, &levelForge{repos: []string{"widget"}}, nil)
+	e := levelEnv(t, &levelForge{repos: []string{"widget"}}, nil)
 
 	dir := t.TempDir()
 	stale := cellPath(dir, "retired", "build", ".report.json")
@@ -155,7 +157,7 @@ func TestLevelBoardPrunesWhatLeftThePopulation(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := Run([]string{"level", "--org", "acme", "--out-dir", dir}, &stdout, &stderr); got != exitOK {
+	if got := runIn(t, e, []string{"level", "--org", "acme", "--out-dir", dir}, &stdout, &stderr); got != exitOK {
 		t.Fatalf("Run = %d\nstderr: %s", got, stderr.String())
 	}
 
@@ -200,12 +202,6 @@ func TestLevelBoardRefusals(t *testing.T) {
 			want:  exitUsage, says: "--repo must be owner/repo",
 		},
 		{
-			name:  "--org with no track and nowhere to put the answer",
-			forge: &levelForge{},
-			args:  []string{"level", "--org", "acme"},
-			want:  exitUsage, says: "a track is required",
-		},
-		{
 			name:  "a listing that tore is not an organisation with no repositories",
 			forge: &levelForge{err: errors.New("the forge tore")},
 			args:  []string{"level", "--org", "acme", "--out-dir", dir},
@@ -224,15 +220,15 @@ func TestLevelBoardRefusals(t *testing.T) {
 			// Attributed to the verb that ran: the loader is shared with
 			// `derive vex-subjects` and once lent that verb's name to a
 			// board run nobody had asked it for (stele#260).
-			want: exitBlind, says: "level: open absent.json",
+			want: exitBlind, says: "level: reading the policy (--policy): open absent.json",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			swapLevelSeams(t, tc.forge, nil)
+			e := levelEnv(t, tc.forge, nil)
 
 			var stdout, stderr bytes.Buffer
 
-			if got := Run(tc.args, &stdout, &stderr); got != tc.want {
+			if got := runIn(t, e, tc.args, &stdout, &stderr); got != tc.want {
 				t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s",
 					got, tc.want, stdout.String(), stderr.String())
 			}
@@ -249,7 +245,7 @@ func TestLevelBoardRefusals(t *testing.T) {
 // IO failure named as one, never a run that quietly published less
 // than it measured.
 func TestLevelBoardWriterFails(t *testing.T) {
-	swapLevelSeams(t, &levelForge{repos: []string{"widget"}}, nil)
+	e := levelEnv(t, &levelForge{repos: []string{"widget"}}, nil)
 
 	dir := t.TempDir()
 
@@ -260,7 +256,7 @@ func TestLevelBoardWriterFails(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := Run([]string{"level", "--org", "acme", "--out-dir", dir}, &stdout, &stderr); got != exitIO {
+	if got := runIn(t, e, []string{"level", "--org", "acme", "--out-dir", dir}, &stdout, &stderr); got != exitIO {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", got, exitIO, stderr.String())
 	}
 }
@@ -277,11 +273,11 @@ func noOrgListing() *levelForge {
 
 // TestLevelBoardPerRepoNeedsNoOrgListing (stele#252) is the whole
 // first half: a repository publishes its own cells with a credential
-// over itself. The listing seam refuses throughout — so if this mode
+// over itself. The listing refuses throughout — so if this mode
 // enumerated anything at all, the run would end blind instead of
 // publishing.
 func TestLevelBoardPerRepoNeedsNoOrgListing(t *testing.T) {
-	swapLevelSeams(t, noOrgListing(), nil)
+	e := levelEnv(t, noOrgListing(), nil)
 
 	dir := t.TempDir()
 
@@ -299,7 +295,7 @@ func TestLevelBoardPerRepoNeedsNoOrgListing(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := Run([]string{"level", "--repo", "acme/widget", "--out-dir", dir}, &stdout, &stderr); got != exitOK {
+	if got := runIn(t, e, []string{"level", "--repo", "acme/widget", "--out-dir", dir}, &stdout, &stderr); got != exitOK {
 		t.Fatalf("Run = %d, want 0 — a repository judging itself enumerates nothing\nstderr: %s",
 			got, stderr.String())
 	}
@@ -324,7 +320,7 @@ func TestLevelBoardPerRepoNeedsNoOrgListing(t *testing.T) {
 // there is no reconciliation to fail, which is what lets one canon
 // policy serve every repository's own run.
 func TestLevelBoardPerRepoTakesItsRowFromThePolicy(t *testing.T) {
-	swapLevelSeams(t, noOrgListing(), nil)
+	e := levelEnv(t, noOrgListing(), nil)
 
 	dir := t.TempDir()
 	policy := boardPolicy(t, `"population": {"repositories": [
@@ -335,7 +331,7 @@ func TestLevelBoardPerRepoTakesItsRowFromThePolicy(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := Run([]string{"level", "--repo", "acme/widget", "--out-dir", dir, "--policy", policy},
+	if got := runIn(t, e, []string{"level", "--repo", "acme/widget", "--out-dir", dir, "--policy", policy},
 		&stdout, &stderr); got != exitOK {
 		t.Fatalf("Run = %d\nstderr: %s", got, stderr.String())
 	}
@@ -361,7 +357,7 @@ func TestLevelBoardPerRepoTakesItsRowFromThePolicy(t *testing.T) {
 // — while still clearing the cells that declaration used to hold, and
 // still leaving every other repository's alone.
 func TestLevelBoardPerRepoBearingNothing(t *testing.T) {
-	swapLevelSeams(t, noOrgListing(), nil)
+	e := levelEnv(t, noOrgListing(), nil)
 
 	dir := t.TempDir()
 	policy := boardPolicy(t, `"population": {"repositories": [
@@ -384,7 +380,7 @@ func TestLevelBoardPerRepoBearingNothing(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := Run([]string{"level", "--repo", "acme/widget", "--out-dir", dir, "--policy", policy},
+	if got := runIn(t, e, []string{"level", "--repo", "acme/widget", "--out-dir", dir, "--policy", policy},
 		&stdout, &stderr); got != exitOK {
 		t.Fatalf("Run = %d, want 0 — a declared exclusion is a fact, not a fault\nstderr: %s",
 			got, stderr.String())
@@ -410,7 +406,7 @@ func TestLevelBoardPerRepoBearingNothing(t *testing.T) {
 // them. A narrowed enumeration deleting a proven level is the
 // never-overwrite law evaded by the back door.
 func TestLevelBoardSparesWhatItCouldNotSee(t *testing.T) {
-	swapLevelSeams(t, &levelForge{repos: []string{"widget"}}, nil)
+	e := levelEnv(t, &levelForge{repos: []string{"widget"}}, nil)
 
 	dir := t.TempDir()
 	policy := boardPolicy(t, `"population": {
@@ -434,7 +430,7 @@ func TestLevelBoardSparesWhatItCouldNotSee(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := Run([]string{"level", "--org", "acme", "--out-dir", dir, "--policy", policy},
+	if got := runIn(t, e, []string{"level", "--org", "acme", "--out-dir", dir, "--policy", policy},
 		&stdout, &stderr); got != exitOK {
 		t.Fatalf("Run = %d, want 0 — a member outside the coverage is declared, not degraded\nstderr: %s",
 			got, stderr.String())
@@ -477,13 +473,13 @@ func TestStrangerExpressesBothModes(t *testing.T) {
 	t.Run("the org-wide mode reconciles what its enumeration covers", func(t *testing.T) {
 		// The listing is what a public-only credential returns: the two
 		// declared repositories, and no sign of the other thirty-eight.
-		swapLevelSeams(t, &levelForge{repos: []string{"widget", "signer"}}, nil)
+		e := levelEnv(t, &levelForge{repos: []string{"widget", "signer"}}, nil)
 
 		dir := t.TempDir()
 
 		var stdout, stderr bytes.Buffer
 
-		if got := Run([]string{"level", "--org", "acme", "--out-dir", dir, "--policy", policy},
+		if got := runIn(t, e, []string{"level", "--org", "acme", "--out-dir", dir, "--policy", policy},
 			&stdout, &stderr); got != exitOK {
 			t.Fatalf("Run = %d, want 0 — two repositories of forty is a normal adopter\nstderr: %s",
 				got, stderr.String())
@@ -497,13 +493,13 @@ func TestStrangerExpressesBothModes(t *testing.T) {
 	})
 
 	t.Run("the per-repository mode needs no enumeration at all", func(t *testing.T) {
-		swapLevelSeams(t, noOrgListing(), nil)
+		e := levelEnv(t, noOrgListing(), nil)
 
 		dir := t.TempDir()
 
 		var stdout, stderr bytes.Buffer
 
-		if got := Run([]string{"level", "--repo", "acme/widget", "--out-dir", dir, "--policy", policy},
+		if got := runIn(t, e, []string{"level", "--repo", "acme/widget", "--out-dir", dir, "--policy", policy},
 			&stdout, &stderr); got != exitOK {
 			t.Fatalf("Run = %d, want 0 — publishing your own cells must not need an org-read credential\nstderr: %s",
 				got, stderr.String())

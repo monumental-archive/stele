@@ -2,6 +2,7 @@ package emit_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"slices"
 	"strings"
@@ -9,11 +10,13 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/claims"
 	"github.com/monumental-archive/stele/internal/dsse"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -29,7 +32,7 @@ const (
 	identity   = "https://github.com/acme/widget/.github/workflows/source-attest.yml@refs/heads/main"
 
 	machineryPin = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	policyURI    = "https://github.com/acme/canon/blob/" + machineryPin + "/slsa/verify-policy.json"
+	policyURI    = "https://github.com/acme/canon/blob/" + machineryPin + "/slsa/policy.json"
 
 	rev1 = "1111111111111111111111111111111111111111"
 	rev2 = "2222222222222222222222222222222222222222"
@@ -38,7 +41,7 @@ const (
 )
 
 const policyJSON = `{
-  "schema": 9,
+  "schema": 11,
   "issuer": "` + issuer + `",
   "trust": {
     "provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
@@ -60,13 +63,13 @@ const policyJSON = `{
   },
   "source": {
     "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
-    "notesRef": "refs/notes/commits",
     "provenancePredicateType": "` + sourceType + `",
     "propertyPrefix": "ORG_SOURCE_",
     "resourceUri": "git+https://github.com/{owner}/{repo}",
     "protectedBranches": [
       {
         "name": "main",
+        "notesRef": "refs/notes/commits",
         "targetLevel": "SLSA_SOURCE_LEVEL_3",
         "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
           {"name": "ORG_SOURCE_GATED", "since": "2020-01-01T00:00:00Z"},
@@ -75,20 +78,19 @@ const policyJSON = `{
       }
     ],
     "healedContinuity": true,
-    "underclaimLevel": "SLSA_SOURCE_LEVEL_2",
-    "legacyLeaves": []
+    "underclaimLevel": "SLSA_SOURCE_LEVEL_2"
   }
 }`
 
 func loadPolicy(t *testing.T) *policy.Policy {
 	t.Helper()
 
-	p, err := policy.Load(strings.NewReader(policyJSON))
+	d, err := policyfile.Load([]byte(policyJSON))
 	if err != nil {
-		t.Fatalf("policy.Load = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
-	return p
+	return d.Verify()
 }
 
 func mustJSON(t *testing.T, v any) []byte {
@@ -118,18 +120,15 @@ type fakeGit struct {
 	ref    string
 	onPush func(g *fakeGit) error
 	pushes int
-	// readErr fails one named store operation — "Note:<rev>", "Noted"
-	// or "AddNote". The emitter reads the object store several times
-	// per link, and WHICH read tears decides which refusal it makes.
+	// readErr fails one named store operation — "HistoryAt",
+	// "Note:<rev>" or "AddNote". WHICH read tears decides which refusal
+	// the emitter makes.
 	readErr map[string]error
 	// mangle is what the store hands back for a revision instead of
 	// what was written: storage that rewrites a note into something
-	// else must refuse at the read-back, not verify red later.
+	// else must refuse at the read-back, not verify red later. A
+	// history is taken before a run writes, so it holds none of it.
 	mangle map[string][]byte
-	// mangleAfter delays that substitution by a number of successful
-	// reads, so a note can be whole when the chain is discovered and
-	// broken when the tail is proven — the emitter reads it twice.
-	mangleAfter map[string]*int
 }
 
 func newFakeGit() *fakeGit {
@@ -156,48 +155,45 @@ func cloneNotes(m map[string][]byte) map[string][]byte {
 	return out
 }
 
-func (g *fakeGit) Tip(ref string) (string, error) {
-	if ref != g.ref {
-		return "", fakeError("unknown ref " + ref)
-	}
-
-	return g.order[len(g.order)-1], nil
-}
-
-func (g *fakeGit) Parent(rev string) (string, error) {
-	i := g.index(rev)
-	if i < 0 {
-		return "", fakeError("unknown revision " + rev)
-	}
-
-	if i == 0 {
-		return "", nil
-	}
-
-	return g.order[i-1], nil
-}
-
-func (g *fakeGit) Parents(rev string) ([]string, error) {
-	p, err := g.Parent(rev)
-	if err != nil || p == "" {
+// HistoryAt takes the history from the branch's ref or a revision on
+// it, as the fake stands now.
+func (g *fakeGit) HistoryAt(_ context.Context, _ *policy.ProtectedBranch, ref string) (*chain.History, error) {
+	if err := g.readErr["HistoryAt"]; err != nil {
 		return nil, err
 	}
 
-	return []string{p}, nil
+	line := slices.Clone(g.order)
+	if ref != g.ref {
+		line = line[:g.index(ref)+1]
+	}
+
+	if len(line) == 0 {
+		return nil, fakeError("unknown revision " + ref)
+	}
+
+	slices.Reverse(line)
+
+	return chaintest.Line(g.notes, line[0], line[1:]...)
 }
 
-func (g *fakeGit) Note(rev string) ([]byte, error) {
+func (g *fakeGit) Parents(_ context.Context, rev string) ([]string, error) {
+	switch i := g.index(rev); i {
+	case -1:
+		return nil, fakeError("unknown revision " + rev)
+	case 0:
+		return nil, nil
+	default:
+		return []string{g.order[i-1]}, nil
+	}
+}
+
+func (g *fakeGit) Note(_ context.Context, rev string) ([]byte, error) {
 	if err := g.readErr["Note:"+rev]; err != nil {
 		return nil, err
 	}
 
 	if mangled, ok := g.mangle[rev]; ok {
-		left, delayed := g.mangleAfter[rev]
-		if !delayed || *left <= 0 {
-			return bytes.Clone(mangled), nil
-		}
-
-		*left--
+		return bytes.Clone(mangled), nil
 	}
 
 	n, ok := g.notes[rev]
@@ -208,20 +204,7 @@ func (g *fakeGit) Note(rev string) ([]byte, error) {
 	return bytes.Clone(n), nil
 }
 
-func (g *fakeGit) Noted() ([]string, error) {
-	if err := g.readErr["Noted"]; err != nil {
-		return nil, err
-	}
-
-	var revs []string
-	for rev := range g.notes {
-		revs = append(revs, rev)
-	}
-
-	return revs, nil
-}
-
-func (g *fakeGit) CommitTime(rev string) (string, error) {
+func (g *fakeGit) CommitTime(_ context.Context, rev string) (string, error) {
 	ct, ok := g.times[rev]
 	if !ok {
 		return "", fakeError("unknown revision " + rev)
@@ -230,7 +213,7 @@ func (g *fakeGit) CommitTime(rev string) (string, error) {
 	return ct, nil
 }
 
-func (g *fakeGit) IsAncestor(rev, ref string) (bool, error) {
+func (g *fakeGit) IsAncestor(_ context.Context, rev, ref string) (bool, error) {
 	if ref != g.ref {
 		return false, fakeError("unknown ref " + ref)
 	}
@@ -238,7 +221,7 @@ func (g *fakeGit) IsAncestor(rev, ref string) (bool, error) {
 	return g.index(rev) >= 0, nil
 }
 
-func (g *fakeGit) AddNote(rev string, note []byte) error {
+func (g *fakeGit) AddNote(_ context.Context, rev string, note []byte) error {
 	if err := g.readErr["AddNote"]; err != nil {
 		return err
 	}
@@ -251,17 +234,17 @@ func (g *fakeGit) AddNote(rev string, note []byte) error {
 	return nil
 }
 
-func (g *fakeGit) CommitterIdent() error { return nil }
+func (g *fakeGit) CommitterIdent(context.Context) error { return nil }
 
-func (g *fakeGit) DryRunPushNotes(string) error { return nil }
+func (g *fakeGit) DryRunPushNotes(context.Context, string) error { return nil }
 
-func (g *fakeGit) FetchNotes() error {
+func (g *fakeGit) FetchNotes(context.Context) error {
 	g.notes = cloneNotes(g.remote)
 
 	return nil
 }
 
-func (g *fakeGit) PushNotes() error {
+func (g *fakeGit) PushNotes(context.Context) error {
 	g.pushes++
 
 	if g.onPush != nil {
@@ -273,6 +256,30 @@ func (g *fakeGit) PushNotes() error {
 	g.remote = cloneNotes(g.notes)
 
 	return nil
+}
+
+// mainBranch is a policy's entry for main.
+func mainBranch(t *testing.T, p *policy.Policy) *policy.ProtectedBranch {
+	t.Helper()
+
+	b, err := p.Source.Branch("refs/heads/main")
+	if err != nil {
+		t.Fatalf("Branch = %v", err)
+	}
+
+	return b
+}
+
+// history takes a history a test then walks.
+func (g *fakeGit) history(t *testing.T, ref string) *chain.History {
+	t.Helper()
+
+	h, err := g.HistoryAt(t.Context(), nil, ref)
+	if err != nil {
+		t.Fatalf("HistoryAt(%s) = %v", ref, err)
+	}
+
+	return h
 }
 
 func (g *fakeGit) index(rev string) int { return slices.Index(g.order, rev) }
@@ -300,9 +307,9 @@ type fakeSigner struct {
 	loggedAt string
 }
 
-func (s fakeSigner) Check() error { return nil }
+func (s fakeSigner) Check(context.Context) error { return nil }
 
-func (s fakeSigner) Sign(payload []byte) ([]byte, error) {
+func (s fakeSigner) Sign(_ context.Context, payload []byte) ([]byte, error) {
 	return mustJSON(s.t, fakeBundle{
 		SAN: s.san, Issuer: issuer, Digests: []string{chain.SHA256Hex(payload)}, LoggedAt: s.loggedAt,
 	}), nil
@@ -398,7 +405,7 @@ func claimsPayload(epochs []int64, properties ...string) *claims.Payload {
 func (w *world) emit(t *testing.T) error {
 	t.Helper()
 
-	return emit.Chain(w.p, &w.in, w.g, w.s, fakeBV{}, fixedNow, discardLog)
+	return emit.Chain(t.Context(), w.p, &w.in, w.g, w.s, fakeBV{}, fixedNow, discardLog)
 }
 
 // found runs a genesis emission at rev1 so later tests extend a real
@@ -411,7 +418,7 @@ func (w *world) found(t *testing.T) {
 	in.Rev = rev1
 	in.Genesis = true
 
-	if err := emit.Chain(w.p, &in, w.g, w.s, fakeBV{}, fixedNow, discardLog); err != nil {
+	if err := emit.Chain(t.Context(), w.p, &in, w.g, w.s, fakeBV{}, fixedNow, discardLog); err != nil {
 		t.Fatalf("genesis emission = %v", err)
 	}
 }
@@ -421,9 +428,9 @@ func (w *world) found(t *testing.T) {
 func (w *world) walk(t *testing.T) *verify.ChainVerdict {
 	t.Helper()
 
-	coords := verify.Coords{Owner: "acme", Repo: "widget"}
+	repo := verify.Repository{Owner: "acme", Name: "widget"}
 
-	verdict, err := verify.Chain(w.p, coords, "refs/heads/main", w.g, fakeBV{}, discardLog)
+	verdict, err := verify.Chain(w.p, repo, mainBranch(t, w.p), w.g.history(t, "refs/heads/main"), fakeBV{}, discardLog)
 	if err != nil {
 		t.Fatalf("verify.Chain over the emitted chain = %v", err)
 	}
@@ -441,10 +448,7 @@ func TestChainGenesis(t *testing.T) {
 		t.Fatalf("genesis wrote notes on %d revision(s), want exactly rev1", len(w.g.notes))
 	}
 
-	link, ok := decodeLink(t, w.g.notes[rev1])
-	if !ok {
-		t.Fatal("the genesis note does not decode as a chain link")
-	}
+	link := readLink(t, w.g.notes[rev1])
 
 	if *link.Version != chain.NoteV3 {
 		t.Errorf("genesis link version = %d, want 2", *link.Version)
@@ -790,12 +794,12 @@ func loadPolicyWith(t *testing.T, from, to string) *policy.Policy {
 		t.Fatalf("substitution target %q occurs %d times, want exactly 1", from, n)
 	}
 
-	p, err := policy.Load(strings.NewReader(strings.Replace(policyJSON, from, to, 1)))
+	d, err := policyfile.Load([]byte(strings.Replace(policyJSON, from, to, 1)))
 	if err != nil {
-		t.Fatalf("policy.Load = %v", err)
+		t.Fatalf("Load = %v", err)
 	}
 
-	return p
+	return d.Verify()
 }
 
 func TestChainRefusals(t *testing.T) {
@@ -831,6 +835,23 @@ func TestChainRefusals(t *testing.T) {
 			"refusing to extend a chain that fails the published root of trust",
 		},
 		{
+			"the tail attests another branch",
+			func(w *world) {
+				w.found(t)
+				w.in.Rev = rev2
+
+				link := readLink(t, w.g.notes[rev1])
+				stmt := bytes.ReplaceAll(mustDecodeB64(t, *link.Provenance.Statement),
+					[]byte(`"refs/heads/main"`), []byte(`"refs/heads/stable"`))
+				encoded := base64.StdEncoding.EncodeToString(stmt)
+				link.Provenance.Statement = &encoded
+				w.g.notes[rev1] = append(mustJSON(t, link), '\n')
+
+				tamperTailIdentity(t, w.g, rev1, identity)
+			},
+			"emit: refusing to extend the chain: link at " + rev1 + " attests refs/heads/stable, not refs/heads/main",
+		},
+		{
 			"signer that cannot satisfy the published identity",
 			func(w *world) {
 				w.found(t)
@@ -842,7 +863,12 @@ func TestChainRefusals(t *testing.T) {
 		{
 			"branch outside the policy",
 			func(w *world) { w.g.ref = "refs/heads/next"; w.in.Ref = "refs/heads/next" },
-			"not a protected branch",
+			`emit: policy: "refs/heads/next" is not a protected branch — source.protectedBranches declares refs/heads/main`,
+		},
+		{
+			"branch that only ends like a protected one",
+			func(w *world) { w.in.Ref = "refs/heads/next/main" },
+			`emit: policy: "refs/heads/next/main" is not a protected branch`,
 		},
 		{
 			"malformed canon pin",
@@ -872,7 +898,7 @@ func TestChainRefusals(t *testing.T) {
 		{
 			"unqualified ref",
 			func(w *world) { w.in.Ref = "main" },
-			"not fully qualified",
+			`emit: policy: "main" is not a protected branch — source.protectedBranches declares refs/heads/main`,
 		},
 	}
 
@@ -999,10 +1025,7 @@ func TestClaimsValidate(t *testing.T) {
 func tamperTailIdentity(t *testing.T, g *fakeGit, rev, san string) {
 	t.Helper()
 
-	link, ok := decodeLink(t, g.notes[rev])
-	if !ok {
-		t.Fatal("tamper target does not decode as a chain link")
-	}
+	link := readLink(t, g.notes[rev])
 
 	stmtBytes := mustDecodeB64(t, *link.Provenance.Statement)
 	link.Provenance.Bundle = mustJSON(t, fakeBundle{
@@ -1015,31 +1038,23 @@ func tamperTailIdentity(t *testing.T, g *fakeGit, rev, san string) {
 	g.remote[rev] = bytes.Clone(note)
 }
 
-// decodeLink reads note bytes as a chain link the way a consumer
-// does.
-func decodeLink(t *testing.T, note []byte) (*chain.Note, bool) {
+// readLink reads note bytes as a chain link, through the one reader.
+func readLink(t *testing.T, note []byte) *chain.Note {
 	t.Helper()
 
-	link, err := jsonx.DecodeBytes[chain.Note](note)
-	if err != nil {
-		return nil, false
+	link, ok, err := chain.Read(note)
+	if err != nil || !ok {
+		t.Fatalf("Read = %v, %v, want a chain link", ok, err)
 	}
 
-	if err := link.Validate(); err != nil {
-		return nil, false
-	}
-
-	return link, true
+	return link
 }
 
 // provenancePredicate opens a link's provenance half.
 func provenancePredicate(t *testing.T, note []byte) *chain.Predicate {
 	t.Helper()
 
-	link, ok := decodeLink(t, note)
-	if !ok {
-		t.Fatal("note does not decode as a chain link")
-	}
+	link := readLink(t, note)
 
 	stmt := statementOf(t, *link.Provenance.Statement)
 
@@ -1055,10 +1070,7 @@ func provenancePredicate(t *testing.T, note []byte) *chain.Predicate {
 func claimedSourceLevel(t *testing.T, note []byte) string {
 	t.Helper()
 
-	link, ok := decodeLink(t, note)
-	if !ok {
-		t.Fatal("note does not decode as a chain link")
-	}
+	link := readLink(t, note)
 
 	stmt := statementOf(t, *link.VSA.Statement)
 
@@ -1128,31 +1140,36 @@ type failGit struct {
 	failOn string
 }
 
-func (g *failGit) Note(rev string) ([]byte, error) {
+func (g *failGit) Note(ctx context.Context, rev string) ([]byte, error) {
 	if g.fail("note") {
 		return nil, fakeError("object store torn")
 	}
 
-	return g.fakeGit.Note(rev)
+	return g.fakeGit.Note(ctx, rev)
 }
 
-func (g *failGit) Parent(rev string) (string, error) {
-	if g.fail("parent") {
-		return "", fakeError("object store torn")
+func (g *failGit) HistoryAt(ctx context.Context, b *policy.ProtectedBranch, ref string) (*chain.History, error) {
+	if g.fail("history") {
+		return nil, fakeError("object store torn")
 	}
 
-	return g.fakeGit.Parent(rev)
+	if g.fail("parent") {
+		// The line stops short of the parent it names.
+		return chain.NewHistory(ref, map[string]string{ref: rev1}, nil)
+	}
+
+	return g.fakeGit.HistoryAt(ctx, b, ref)
 }
 
-func (g *failGit) Parents(rev string) ([]string, error) {
+func (g *failGit) Parents(ctx context.Context, rev string) ([]string, error) {
 	if g.fail("parents") {
 		return nil, fakeError("object store torn")
 	}
 
-	return g.fakeGit.Parents(rev)
+	return g.fakeGit.Parents(ctx, rev)
 }
 
-func (g *failGit) CommitTime(rev string) (string, error) {
+func (g *failGit) CommitTime(ctx context.Context, rev string) (string, error) {
 	if g.fail("committime") {
 		return "", fakeError("object store torn")
 	}
@@ -1161,31 +1178,31 @@ func (g *failGit) CommitTime(rev string) (string, error) {
 		return "yesterday", nil
 	}
 
-	return g.fakeGit.CommitTime(rev)
+	return g.fakeGit.CommitTime(ctx, rev)
 }
 
-func (g *failGit) IsAncestor(rev, ref string) (bool, error) {
+func (g *failGit) IsAncestor(ctx context.Context, rev, ref string) (bool, error) {
 	if g.fail("ancestor") {
 		return false, fakeError("object store torn")
 	}
 
-	return g.fakeGit.IsAncestor(rev, ref)
+	return g.fakeGit.IsAncestor(ctx, rev, ref)
 }
 
-func (g *failGit) AddNote(rev string, note []byte) error {
+func (g *failGit) AddNote(ctx context.Context, rev string, note []byte) error {
 	if g.fail("addnote") {
 		return fakeError("object store torn")
 	}
 
-	return g.fakeGit.AddNote(rev, note)
+	return g.fakeGit.AddNote(ctx, rev, note)
 }
 
-func (g *failGit) FetchNotes() error {
+func (g *failGit) FetchNotes(ctx context.Context) error {
 	if g.fail("fetch") {
 		return fakeError("network torn")
 	}
 
-	return g.fakeGit.FetchNotes()
+	return g.fakeGit.FetchNotes(ctx)
 }
 
 func (g *failGit) fail(op string) bool { return g.failOn == op }
@@ -1197,9 +1214,9 @@ type checkOK struct{}
 
 type failSigner struct{}
 
-func (failSigner) Sign([]byte) ([]byte, error) { return nil, fakeError("no identity") }
+func (failSigner) Sign(context.Context, []byte) ([]byte, error) { return nil, fakeError("no identity") }
 
-func (failSigner) Check() error { return nil }
+func (failSigner) Check(context.Context) error { return nil }
 
 func TestChainDegradedStates(t *testing.T) {
 	t.Parallel()
@@ -1209,8 +1226,10 @@ func TestChainDegradedStates(t *testing.T) {
 		failOn string
 		want   string
 	}{
-		{"note read fails during discovery", "note", "object store torn"},
-		{"parent walk fails", "parent", "object store torn"},
+		{"the history cannot be taken", "history", "emit: history of " + rev2 + ": object store torn"},
+		{"the parent walk fails", "parent", "emit: parent of " + rev1 + ": chain: " + rev1 +
+			" is not on the first-parent line of " + rev2},
+		{"the tail's stored note cannot be read", "note", "emit: note for " + rev1 + ": object store torn"},
 		{"parents read fails during assembly", "parents", "object store torn"},
 		{"commit time read fails", "committime", "object store torn"},
 		{"commit time is not ISO 8601", "badtime", "commit time"},
@@ -1228,7 +1247,7 @@ func TestChainDegradedStates(t *testing.T) {
 
 			fg := &failGit{fakeGit: w.g, failOn: tt.failOn}
 
-			err := emit.Chain(w.p, &w.in, fg, w.s, fakeBV{}, fixedNow, discardLog)
+			err := emit.Chain(t.Context(), w.p, &w.in, fg, w.s, fakeBV{}, fixedNow, discardLog)
 			if err == nil {
 				t.Fatal("Chain succeeded in a degraded state")
 			} else if !strings.Contains(err.Error(), tt.want) {
@@ -1248,7 +1267,7 @@ func TestChainFetchFailureOnRetry(t *testing.T) {
 
 	fg := &failGit{fakeGit: w.g, failOn: "fetch"}
 
-	err := emit.Chain(w.p, &w.in, fg, w.s, fakeBV{}, fixedNow, discardLog)
+	err := emit.Chain(t.Context(), w.p, &w.in, fg, w.s, fakeBV{}, fixedNow, discardLog)
 	if err == nil || !strings.Contains(err.Error(), "refetching the notes ref") {
 		t.Errorf("Chain = %v, want the refetch failure", err)
 	}
@@ -1261,7 +1280,7 @@ func TestChainSignerFailure(t *testing.T) {
 	w.found(t)
 	w.in.Rev = rev2
 
-	err := emit.Chain(w.p, &w.in, w.g, failSigner{}, fakeBV{}, fixedNow, discardLog)
+	err := emit.Chain(t.Context(), w.p, &w.in, w.g, failSigner{}, fakeBV{}, fixedNow, discardLog)
 	if err == nil || !strings.Contains(err.Error(), "signing") {
 		t.Errorf("Chain = %v, want the signing failure", err)
 	}
@@ -1271,7 +1290,7 @@ func TestChainNilInputs(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
-	if err := emit.Chain(w.p, nil, w.g, w.s, fakeBV{}, fixedNow, discardLog); err == nil {
+	if err := emit.Chain(t.Context(), w.p, nil, w.g, w.s, fakeBV{}, fixedNow, discardLog); err == nil {
 		t.Error("Chain accepted nil inputs")
 	}
 }
@@ -1317,10 +1336,7 @@ func TestChainTailTampers(t *testing.T) {
 func tailStatement(t *testing.T, g *fakeGit, rev string) []byte {
 	t.Helper()
 
-	link, ok := decodeLink(t, g.notes[rev])
-	if !ok {
-		t.Fatal("target does not decode as a chain link")
-	}
+	link := readLink(t, g.notes[rev])
 
 	return mustDecodeB64(t, *link.Provenance.Statement)
 }
@@ -1331,10 +1347,7 @@ func tailStatement(t *testing.T, g *fakeGit, rev string) []byte {
 func tamperTailStatement(t *testing.T, g *fakeGit, rev string, stmt []byte) {
 	t.Helper()
 
-	link, ok := decodeLink(t, g.notes[rev])
-	if !ok {
-		t.Fatal("tamper target does not decode as a chain link")
-	}
+	link := readLink(t, g.notes[rev])
 
 	b64 := base64.StdEncoding.EncodeToString(stmt)
 	link.Provenance.Statement = &b64
@@ -1352,15 +1365,17 @@ func tamperTailStatement(t *testing.T, g *fakeGit, rev string, stmt []byte) {
 
 type badIdentGit struct{ *fakeGit }
 
-func (badIdentGit) CommitterIdent() error { return fakeError("no committer identity") }
+func (badIdentGit) CommitterIdent(context.Context) error { return fakeError("no committer identity") }
 
 type badPushGit struct{ *fakeGit }
 
-func (badPushGit) DryRunPushNotes(string) error { return fakeError("push proof rejected") }
+func (badPushGit) DryRunPushNotes(context.Context, string) error {
+	return fakeError("push proof rejected")
+}
 
 type badCheckSigner struct{ fakeSigner }
 
-func (badCheckSigner) Check() error { return fakeError("cosign is not usable") }
+func (badCheckSigner) Check(context.Context) error { return fakeError("cosign is not usable") }
 
 // TestChainPreflight pins the fold of preflight.sh into the engine:
 // every proof refuses by name BEFORE anything signs, the identity
@@ -1417,7 +1432,7 @@ func TestChainPreflight(t *testing.T) {
 		w.found(t)
 		w.in.Rev = rev2
 
-		err := emit.Chain(w.p, &w.in, w.g, badCheckSigner{w.s}, fakeBV{}, fixedNow, discardLog)
+		err := emit.Chain(t.Context(), w.p, &w.in, w.g, badCheckSigner{w.s}, fakeBV{}, fixedNow, discardLog)
 		if err == nil || !strings.Contains(err.Error(), "cosign is not usable") {
 			t.Fatalf("err = %v, want the signer refusal", err)
 		}
@@ -1430,7 +1445,7 @@ func TestChainPreflight(t *testing.T) {
 		w.found(t)
 		w.in.Rev = rev2
 
-		err := emit.Chain(w.p, &w.in, badIdentGit{w.g}, w.s, fakeBV{}, fixedNow, discardLog)
+		err := emit.Chain(t.Context(), w.p, &w.in, badIdentGit{w.g}, w.s, fakeBV{}, fixedNow, discardLog)
 		if err == nil || !strings.Contains(err.Error(), "committer identity") {
 			t.Fatalf("err = %v, want the identity refusal", err)
 		}
@@ -1443,7 +1458,7 @@ func TestChainPreflight(t *testing.T) {
 		w.found(t)
 		w.in.Rev = rev2
 
-		err := emit.Chain(w.p, &w.in, badPushGit{w.g}, w.s, fakeBV{}, fixedNow, discardLog)
+		err := emit.Chain(t.Context(), w.p, &w.in, badPushGit{w.g}, w.s, fakeBV{}, fixedNow, discardLog)
 		if err == nil || !strings.Contains(err.Error(), "push proof rejected") {
 			t.Fatalf("err = %v, want the push-proof refusal", err)
 		}
@@ -1455,7 +1470,7 @@ func TestChainPreflight(t *testing.T) {
 		w := newWorld(t)
 		w.in.Genesis = true
 
-		if err := emit.Chain(w.p, &w.in, badPushGit{w.g}, w.s, fakeBV{}, fixedNow, discardLog); err != nil {
+		if err := emit.Chain(t.Context(), w.p, &w.in, badPushGit{w.g}, w.s, fakeBV{}, fixedNow, discardLog); err != nil {
 			t.Fatalf("genesis with a failing push proof: %v — there is no ledger to prove against yet", err)
 		}
 	})

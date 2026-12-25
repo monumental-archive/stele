@@ -10,7 +10,7 @@
 //
 // The classes are not the engine's (stele#442): every row reads its
 // class's shape from testdata/subjects/policy.json, the organisation's
-// four shapes and a stranger's, through the assert policy's own
+// four shapes and a stranger's, through the policy's own
 // loader — so a golden row is also proof that the declaration
 // reproduces #429's bytes.
 
@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/release"
 )
 
@@ -48,12 +49,11 @@ func copyFixture(t *testing.T, src string) string {
 	}
 
 	for _, e := range entries {
-		b, rerr := os.ReadFile(filepath.Join(src, e.Name())) //nolint:gosec // a fixture path
+		b, rerr := os.ReadFile(filepath.Join(src, e.Name()))
 		if rerr != nil {
 			t.Fatal(rerr)
 		}
 
-		//nolint:gosec // G703: a fixture name, copied into this test's own directory
 		if werr := os.WriteFile(filepath.Join(dst, e.Name()), b, 0o600); werr != nil {
 			t.Fatal(werr)
 		}
@@ -120,7 +120,7 @@ func refused(t *testing.T, err error, want []string) {
 func golden(t *testing.T, path string) string {
 	t.Helper()
 
-	b, err := os.ReadFile(path) //nolint:gosec // a fixture path
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,13 +130,17 @@ func golden(t *testing.T, path string) string {
 
 // fixturePolicy is the one policy every row's class is read from.
 var fixturePolicy = sync.OnceValues(func() (*assert.Policy, error) {
-	f, err := os.Open(filepath.Join(fixtures, "policy.json"))
+	b, err := os.ReadFile(filepath.Join(fixtures, "policy.json"))
 	if err != nil {
 		return nil, fmt.Errorf("the fixture policy: %w", err)
 	}
-	defer f.Close() //nolint:errcheck // read-only close
 
-	return assert.LoadPolicy(f)
+	d, err := policyfile.Load(b)
+	if err != nil {
+		return nil, err
+	}
+
+	return d.Assert(), nil
 })
 
 // shape compiles the fixture policy's declaration for a class.

@@ -18,10 +18,12 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -32,6 +34,7 @@ import (
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/sbom"
 	"github.com/monumental-archive/stele/internal/triage"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -42,14 +45,9 @@ import (
 // deriveVEX is the mode name.
 const deriveVEX = "vex"
 
-// The scanner seam, swapped only by tests.
-//
-//nolint:gochecknoglobals // test seam, written only by test setup
-var newVEXScanner = func() osv.Scanner { return osv.Runner{} }
-
 // vexArgs is everything `derive vex` reads.
 type vexArgs struct {
-	policyPath  string
+	policy      policyFlag
 	subjects    string
 	inventories string
 	vexDir      string
@@ -60,32 +58,39 @@ type vexArgs struct {
 	// The coordinates the id and the release view's product derive
 	// from (stele#397): a release by its version, a stream publish by
 	// its run.
-	repo         string
-	version      string
-	run          string
-	releaseView  string
-	verifyPolicy string
+	repo        string
+	version     string
+	run         string
+	releaseView string
 }
 
 // subject pairs one artifact identifier with the inventory describing
 // it. The identifier is what a statement's product will be, so the
 // caller decides the unit of description — the release, or one
-// artifact within it.
+// artifact within it. File is the inventory's own name, for a message.
 type subject struct {
 	product   string
-	inventory string
+	file      string
+	inventory []byte
+}
+
+// namedSubject reads the inventory at path, which flagName named, for
+// the product it describes.
+func namedSubject(flagName, product, path string) (subject, error) {
+	inventory, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
+	if err != nil {
+		return subject{}, fmt.Errorf("derive vex: %s: reading its inventory (%s): %w", product, flagName, err)
+	}
+
+	return subject{product: product, file: filepath.Base(path), inventory: inventory}, nil
 }
 
 // parseVEXArgs reads the flag surface.
-//
-//nolint:gocritic // unnamedResult: the int is an exit code, cli.Run's established vocabulary
-func parseVEXArgs(args []string, stderr io.Writer) (*vexArgs, int) {
+func parseVEXArgs(e *env, args []string) (*vexArgs, error) {
 	va := &vexArgs{}
 
 	flags := flag.NewFlagSet("stele derive vex", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	flags.StringVar(&va.policyPath, "policy", "",
-		"path to the committed assert policy: blastRadius names the base-layer ecosystems and the author (required)")
+	va.policy.register(flags, ": blastRadius names the base-layer ecosystems and the author (required)")
 	flags.StringVar(&va.subjects, "subjects", "",
 		"comma-separated <product-id>=<inventory-path> pairs; one per artifact this release ships "+
 			"(this or --inventories)")
@@ -100,65 +105,58 @@ func parseVEXArgs(args []string, stderr io.Writer) (*vexArgs, int) {
 	flags.StringVar(&va.version, "version", "", "the release's version, without the tag's v (this or --run)")
 	flags.StringVar(&va.run, "run", "", "the run that made a stream publish (this or --version)")
 	flags.StringVar(&va.releaseView, "release-view", "",
-		"the release view's inventory: excluded from --inventories, its product is the verify policy's "+
+		"the release view's inventory: excluded from --inventories, its product is the policy's "+
 			"build.resourceUri for --repo and --version")
-	flags.StringVar(&va.verifyPolicy, "verify-policy", "",
-		"path to the committed verify policy (with --release-view, and only then)")
 	flags.StringVar(&va.released, "released", "",
 		"RFC 3339 instant of the release this document describes, never a clock reading (required)")
 	flags.StringVar(&va.out, "out", "", "file to write the document to; empty prints to stdout")
 
-	if err := flags.Parse(args); err != nil {
-		return va, exitUsage
+	if err := e.parse(flags, args); err != nil {
+		return nil, err
 	}
 
-	usageFail := func(msg string) int {
-		if _, err := fmt.Fprintf(stderr, "stele derive vex: %s\n", msg); err != nil {
-			return exitIO
-		}
-
-		return exitUsage
+	if err := va.check(); err != nil {
+		return nil, usageOf(flags.Name(), err)
 	}
 
-	switch {
-	case va.policyPath == "":
-		return va, usageFail("--policy is required")
-	case va.subjects == "" && va.inventories == "":
-		return va, usageFail("--subjects or --inventories is required")
-	case va.subjects != "" && va.inventories != "":
-		return va, usageFail("--subjects and --inventories are exclusive: one subject list, named once")
-	case va.vexDir == "":
-		return va, usageFail("--vex is required")
-	case va.released == "":
-		return va, usageFail("--released is required")
-	}
-
-	if msg := va.coordinateRefusal(); msg != "" {
-		return va, usageFail(msg)
-	}
-
-	return va, exitOK
+	return va, nil
 }
 
-// coordinateRefusal checks the coordinate flags against each other:
-// what derives the id, and what names the release view.
-func (va *vexArgs) coordinateRefusal() string {
+// check refuses a run that does not state its inputs, or states two
+// that contradict each other.
+func (va *vexArgs) check() error {
 	switch {
-	case va.version != "" && va.run != "":
-		return "--version and --run are exclusive: a document describes a release or a stream publish, not both"
-	case va.repo != "" && !strings.Contains(va.repo, "/"):
-		return "--repo must be owner/name"
-	case va.id == "" && (va.repo == "" || va.version == "" && va.run == ""):
-		return "--id is required unless --repo with --version or --run derives it from the policy's blastRadius.vexId"
-	case va.releaseView != "" && va.verifyPolicy == "":
-		return "--release-view needs --verify-policy: the view's product is that policy's build.resourceUri"
-	case va.verifyPolicy != "" && va.releaseView == "":
-		return "--verify-policy is read only for --release-view"
-	case va.releaseView != "" && (va.repo == "" || va.version == ""):
-		return "--release-view needs --repo and --version: the view's product is the release's resource"
+	case va.policy.path == "":
+		return errors.New("--policy is required")
+	case va.subjects == "" && va.inventories == "":
+		return errors.New("--subjects or --inventories is required")
+	case va.subjects != "" && va.inventories != "":
+		return errors.New("--subjects and --inventories are exclusive: one subject list, named once")
+	case va.vexDir == "":
+		return errors.New("--vex is required")
+	case va.released == "":
+		return errors.New("--released is required")
 	}
 
-	return ""
+	return va.checkCoordinates()
+}
+
+// checkCoordinates checks the coordinate flags against each other:
+// what derives the id, and what names the release view.
+func (va *vexArgs) checkCoordinates() error {
+	switch {
+	case va.version != "" && va.run != "":
+		return errors.New("--version and --run are exclusive: a document describes a release or a stream publish, not both")
+	case va.repo != "" && !strings.Contains(va.repo, "/"):
+		return errors.New("--repo must be owner/name")
+	case va.id == "" && (va.repo == "" || va.version == "" && va.run == ""):
+		return errors.New("--id is required unless --repo with --version or --run derives it from the policy's" +
+			" blastRadius.vexId")
+	case va.releaseView != "" && (va.repo == "" || va.version == ""):
+		return errors.New("--release-view needs --repo and --version: the view's product is the release's resource")
+	}
+
+	return nil
 }
 
 // parseSubjects reads the pairs. A pair whose product or inventory is
@@ -177,7 +175,12 @@ func parseSubjects(spec string) ([]subject, error) {
 			return nil, fmt.Errorf("derive vex: %q is not <product-id>=<inventory-path>", pair)
 		}
 
-		out = append(out, subject{product: strings.TrimSpace(product), inventory: strings.TrimSpace(inventory)})
+		s, err := namedSubject("--subjects", strings.TrimSpace(product), strings.TrimSpace(inventory))
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, s)
 	}
 
 	if len(out) == 0 {
@@ -189,24 +192,24 @@ func parseSubjects(spec string) ([]subject, error) {
 
 // runDeriveVEX scans every inventory, joins, refuses the undecided,
 // and renders what the decisions cover.
-func runDeriveVEX(va *vexArgs, doc io.Writer, out *latch) error {
-	pol, err := loadAssertPolicy(va.policyPath)
+func runDeriveVEX(ctx context.Context, e *env, va *vexArgs, doc io.Writer, out *latch) error {
+	policyDoc, err := va.policy.load()
 	if err != nil {
 		return fmt.Errorf("derive vex: %w", err)
 	}
 
-	br := pol.BlastRadius
+	br := policyDoc.BlastRadius
 
 	switch {
 	case br == nil:
 		return fmt.Errorf("derive vex: %s declares no blastRadius section — the base-layer"+
-			" classification this derivation reads has no source", va.policyPath)
+			" classification this derivation reads has no source", va.policy.path)
 	case br.VEXAuthor == nil:
 		return fmt.Errorf("derive vex: %s declares no blastRadius.vexAuthor — a document's statements"+
-			" are asserted by someone, and only the org can say who", va.policyPath)
+			" are asserted by someone, and only the org can say who", va.policy.path)
 	}
 
-	subjects, err := vexSubjects(va, *pol.Evidence.SBOMSuffix)
+	subjects, err := vexSubjects(va, policyDoc)
 	if err != nil {
 		return err
 	}
@@ -227,7 +230,7 @@ func runDeriveVEX(va *vexArgs, doc io.Writer, out *latch) error {
 	}
 
 	classes := &triage.Policy{BaseEcosystems: br.OSEcosystems}
-	scanner := newVEXScanner()
+	scanner := e.newScanner()
 
 	var (
 		coverage  []vex.Coverage
@@ -236,7 +239,7 @@ func runDeriveVEX(va *vexArgs, doc io.Writer, out *latch) error {
 	)
 
 	for _, s := range subjects {
-		split, serr := scanSubject(classes, scanner, decisions, s)
+		split, serr := scanSubject(ctx, classes, scanner, decisions, s)
 		if serr != nil {
 			return serr
 		}
@@ -296,21 +299,10 @@ func vexDocumentID(va *vexArgs, ids *assert.VEXIDPolicy) (string, error) {
 }
 
 // releaseViewSubject names the release view under the release's
-// resource — the verify policy's build.resourceUri, the definition
+// resource — the policy's build.resourceUri, the definition
 // the release verdict names, so the two documents speak for the same
 // thing by construction.
-func releaseViewSubject(va *vexArgs) (subject, error) {
-	f, err := os.Open(va.verifyPolicy)
-	if err != nil {
-		return subject{}, fmt.Errorf("derive vex: %w", err)
-	}
-	defer f.Close() //nolint:errcheck // read-only close
-
-	vp, err := policy.Load(f)
-	if err != nil {
-		return subject{}, fmt.Errorf("derive vex: verify policy: %w", err)
-	}
-
+func releaseViewSubject(va *vexArgs, vp *policy.Policy) (subject, error) {
 	owner, repo, _ := strings.Cut(va.repo, "/")
 
 	product, err := verify.ReleaseResource(vp, verify.Coords{Owner: owner, Repo: repo, Tag: "v" + va.version})
@@ -318,7 +310,7 @@ func releaseViewSubject(va *vexArgs) (subject, error) {
 		return subject{}, fmt.Errorf("derive vex: %w", err)
 	}
 
-	return subject{product: product, inventory: va.releaseView}, nil
+	return namedSubject("--release-view", product, va.releaseView)
 }
 
 // vexSubjects is the subject list: the caller's pairs, or the
@@ -327,7 +319,7 @@ func releaseViewSubject(va *vexArgs) (subject, error) {
 // on every run, each under its own document name. A document with no
 // name is refused: a statement about "" describes nothing, and a
 // product id composed in its place would be a fact nobody stated.
-func vexSubjects(va *vexArgs, suffix string) ([]subject, error) {
+func vexSubjects(va *vexArgs, doc *policyfile.Document) ([]subject, error) {
 	var out []subject
 
 	// The release view leads, as the release's own statements always
@@ -335,7 +327,7 @@ func vexSubjects(va *vexArgs, suffix string) ([]subject, error) {
 	var view os.FileInfo
 
 	if va.releaseView != "" {
-		s, err := releaseViewSubject(va)
+		s, err := releaseViewSubject(va, doc.Verify())
 		if err != nil {
 			return nil, err
 		}
@@ -353,41 +345,66 @@ func vexSubjects(va *vexArgs, suffix string) ([]subject, error) {
 		return append(out, pairs...), err
 	}
 
-	entries, err := os.ReadDir(va.inventories)
+	ev, err := doc.Assert().EvidenceSection()
 	if err != nil {
 		return nil, fmt.Errorf("derive vex: --inventories: %w", err)
 	}
 
-	discovered := 0
+	suffix := *ev.SBOMSuffix
 
-	for _, e := range entries { // os.ReadDir returns name order
-		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), suffix) {
-			continue
-		}
+	dir, err := os.OpenRoot(va.inventories)
+	if err != nil {
+		return nil, fmt.Errorf("derive vex: --inventories: %w", err)
+	}
 
-		path := filepath.Join(va.inventories, e.Name())
-
-		if view != nil {
-			if info, serr := os.Stat(path); serr == nil && os.SameFile(info, view) {
-				continue
-			}
-		}
-
-		name, nerr := inventoryName(path)
-		if nerr != nil {
-			return nil, nerr
-		}
-
-		out = append(out, subject{product: name, inventory: path})
-		discovered++
+	discovered, err := discoverSubjects(dir, suffix, view)
+	if err = errors.Join(err, dir.Close()); err != nil {
+		return nil, fmt.Errorf("derive vex: --inventories: %w", err)
 	}
 
 	// A release whose only inventory is its view (no per-artifact
 	// documents) is a release described whole; with no view, an empty
 	// directory describes nothing.
-	if discovered == 0 && view == nil {
+	if len(discovered) == 0 && view == nil {
 		return nil, fmt.Errorf("derive vex: %s holds no *%s inventory — a document describing nothing covers nothing",
 			va.inventories, suffix)
+	}
+
+	return append(out, discovered...), nil
+}
+
+// discoverSubjects reads every inventory in the directory, opened,
+// except the release view when it is one of them.
+func discoverSubjects(dir *os.Root, suffix string, view os.FileInfo) ([]subject, error) {
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return nil, fmt.Errorf("listing them: %w", err)
+	}
+
+	var out []subject
+
+	for _, e := range entries { // fs.ReadDir returns name order
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), suffix) {
+			continue
+		}
+
+		if view != nil {
+			if info, serr := dir.Stat(e.Name()); serr == nil && os.SameFile(info, view) {
+				continue
+			}
+		}
+
+		inventory, rerr := dir.ReadFile(e.Name())
+		if rerr != nil {
+			return nil, fmt.Errorf("reading %s: %w", e.Name(), rerr)
+		}
+
+		name, nerr := inventoryName(e.Name(), inventory)
+		if nerr != nil {
+			return nil, nerr
+		}
+
+		out = append(out, subject{product: name, file: e.Name(), inventory: inventory})
 	}
 
 	return out, nil
@@ -398,21 +415,15 @@ type spdxName struct {
 	Name *string `json:"name"`
 }
 
-// inventoryName reads an inventory's own document name.
-func inventoryName(path string) (string, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // a file in the directory the caller named
-	if err != nil {
-		return "", fmt.Errorf("derive vex: %w", err)
-	}
-
+// inventoryName reads the document name of the inventory in file.
+func inventoryName(file string, raw []byte) (string, error) {
 	doc, err := jsonx.DecodeForeign[spdxName](raw)
 	if err != nil {
-		return "", fmt.Errorf("derive vex: %s is not an inventory document: %w", filepath.Base(path), err)
+		return "", fmt.Errorf("%s is not an inventory document: %w", file, err)
 	}
 
 	if doc.Name == nil || strings.TrimSpace(*doc.Name) == "" {
-		return "", fmt.Errorf("derive vex: %s carries no name — its statements would name no product",
-			filepath.Base(path))
+		return "", fmt.Errorf("%s carries no name — its statements would name no product", file)
 	}
 
 	return *doc.Name, nil
@@ -420,28 +431,22 @@ func inventoryName(path string) (string, error) {
 
 // scanSubject scans one inventory and splits its findings.
 func scanSubject(
-	pol *triage.Policy, scanner osv.Scanner, decisions *vexjoin.Decisions, s subject,
+	ctx context.Context, pol *triage.Policy, scanner osv.Scanner, decisions *vexjoin.Decisions, s subject,
 ) (triage.Split, error) {
-	inventory, err := os.ReadFile(s.inventory)
-	if err != nil {
-		return triage.Split{}, fmt.Errorf("derive vex: %s: %w", s.product, err)
-	}
-
 	// The inventory is another tool's document as often as this one's
 	// (an image scanner's, the forge's dependency graph): admitted
 	// before it is scanned, because a versionless PURL is a package
 	// the scan cannot see and the coverage below would not cover.
-	if _, aerr := sbom.AdmitBytes(inventory); aerr != nil {
+	if _, aerr := sbom.AdmitBytes(s.inventory); aerr != nil {
 		return triage.Split{}, fmt.Errorf("derive vex: %s: %w", s.product, aerr)
 	}
 
-	report, err := scanner.Scan(inventory)
+	report, err := scanner.Scan(ctx, s.inventory)
 	if errors.Is(err, osv.ErrZeroPackages) {
 		// A scan that read nothing must not report clean: an inventory
 		// parsing to zero packages would derive a document asserting
 		// coverage of an empty dependency set.
-		return triage.Split{}, fmt.Errorf("derive vex: %s: %s parsed to zero packages", s.product,
-			filepath.Base(s.inventory))
+		return triage.Split{}, fmt.Errorf("derive vex: %s: %s parsed to zero packages", s.product, s.file)
 	}
 
 	if err != nil {

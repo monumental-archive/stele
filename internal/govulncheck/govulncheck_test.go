@@ -10,7 +10,6 @@ package govulncheck_test
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/govulncheck"
@@ -25,7 +24,7 @@ const configMsg = `{"config":{"protocol_version":"v1.0.0","scanner_name":"govuln
 func TestReadsTheScannerConfig(t *testing.T) {
 	t.Parallel()
 
-	scan, err := govulncheck.Read(strings.NewReader(configMsg))
+	scan, err := govulncheck.Read([]byte(configMsg))
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
@@ -66,7 +65,7 @@ func TestAScanThatDidNotRunIsRefused(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := govulncheck.Read(strings.NewReader(tt.input))
+			_, err := govulncheck.Read([]byte(tt.input))
 			if !errors.Is(err, govulncheck.ErrNoConfig) {
 				t.Fatalf("Read = %v, want ErrNoConfig", err)
 			}
@@ -81,7 +80,7 @@ func TestAScanThatDidNotRunIsRefused(t *testing.T) {
 func TestATruncatedStreamFailsWhole(t *testing.T) {
 	t.Parallel()
 
-	_, err := govulncheck.Read(strings.NewReader(configMsg + `{"finding":{"osv":"GO-1","trace":[{"mod`))
+	_, err := govulncheck.Read([]byte(configMsg + `{"finding":{"osv":"GO-1","trace":[{"mod`))
 	if err == nil {
 		t.Fatal("a truncated stream read as a complete scan")
 	}
@@ -123,7 +122,7 @@ func TestLevelComesFromTheVulnerableFrame(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			scan, err := govulncheck.Read(strings.NewReader(
+			scan, err := govulncheck.Read([]byte(
 				configMsg + `{"finding":{"osv":"GO-1","trace":[{` + tt.frame + `}]}}`,
 			))
 			if err != nil {
@@ -169,7 +168,7 @@ func TestOneRecordPerTripleAtTheHighestLevel(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			scan, err := govulncheck.Read(strings.NewReader(configMsg + tt.order))
+			scan, err := govulncheck.Read([]byte(configMsg + tt.order))
 			if err != nil {
 				t.Fatalf("Read: %v", err)
 			}
@@ -191,7 +190,7 @@ func TestOneRecordPerTripleAtTheHighestLevel(t *testing.T) {
 func TestFindingsWithNothingToKeyOnAreSkipped(t *testing.T) {
 	t.Parallel()
 
-	scan, err := govulncheck.Read(strings.NewReader(configMsg +
+	scan, err := govulncheck.Read([]byte(configMsg +
 		`{"finding":{"osv":"GO-1"}}` +
 		`{"finding":{"osv":"","trace":[{"module":"example.com/dep","version":"v1.0.0"}]}}` +
 		`{"finding":{"osv":"GO-2","trace":[{"version":"v1.0.0"}]}}` +
@@ -222,7 +221,7 @@ func TestFindingsAreOrdered(t *testing.T) {
 	}
 
 	for range 2 {
-		scan, err := govulncheck.Read(strings.NewReader(stream))
+		scan, err := govulncheck.Read([]byte(stream))
 		if err != nil {
 			t.Fatalf("Read: %v", err)
 		}
@@ -242,7 +241,7 @@ func TestFindingsAreOrdered(t *testing.T) {
 func TestUnknownMessagesAreTolerated(t *testing.T) {
 	t.Parallel()
 
-	scan, err := govulncheck.Read(strings.NewReader(configMsg +
+	scan, err := govulncheck.Read([]byte(configMsg +
 		`{"progress":{"message":"Scanning..."}}` +
 		`{"SBOM":{"modules":[]}}` +
 		`{"osv":{"id":"GO-1","summary":"something"}}` +
