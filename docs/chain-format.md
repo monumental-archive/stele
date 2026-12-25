@@ -276,7 +276,10 @@ refuses some.
 
 `stele emit chain` is the two halves run in order, by construction:
 one implementation, and on identical repositories the two forms
-publish the same notes ref, byte for byte.
+publish the same ledger. Commit for commit it has the same trees, so
+every note is the same byte for byte, under the same author, committer
+and message. The commit ids differ, because each notes commit carries
+the time it was written.
 
 ## Verifying a chain
 

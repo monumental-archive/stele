@@ -799,8 +799,6 @@ func parseAuthor(spec string) (gitrepo.Author, error) {
 		Email: strings.TrimSpace(identity[open+1:]),
 	}
 
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
-	//mutants:equivalent conditional_binary 26 == <= no string sorts before the empty one
 	if author.Name == "" || author.Email == "" {
 		return gitrepo.Author{}, fmt.Errorf("--committer %q names no author", spec)
 	}
