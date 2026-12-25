@@ -39,7 +39,6 @@ type builds struct {
 // major) — the classes are the policy's, never the code's (stele#442).
 // "docs-only" is declared with no subjects at all.
 const preReleasePolicy = `{
-  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {

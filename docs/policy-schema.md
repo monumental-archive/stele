@@ -71,8 +71,6 @@ message rather than against the doc.
 
 ```json policy
 {
-  "schema": 11,
-
   "issuer": "https://token.actions.githubusercontent.com",
 
   "trust": {
@@ -148,9 +146,9 @@ message rather than against the doc.
 ## Declared obligations (the universality principle, #79/#82)
 
 **Obligations are declared; identities are roles; only provenance is
-intrinsic.** The minimal valid policy is `schema` + `issuer` +
-`trust.provenance` — everything an adopter needs on day one, with the
-provenance identity possibly templated to the repository itself.
+intrinsic.** The minimal valid policy is `issuer` + `trust.provenance` —
+everything an adopter needs on day one, with the provenance identity
+possibly templated to the repository itself.
 Everything else is a section an org declares when it builds the
 mechanism: absent means the obligation does not exist; declared means
 every field of it, validated strictly. The verbs refuse at USE when the
@@ -187,19 +185,10 @@ wildcard, not a role.
 
 ## Field by field
 
-### `schema`
-
-Refusal boundary. A verifier reading a policy version it does not
-implement refuses; it never best-efforts a newer schema — and it refuses
-with a **version error from the gate**, which runs before strict
-decoding, never incidentally with an unknown-field error (stele#107).
-When the number moves is governed by
-[docs/versioning.md](versioning.md). Current: **11** — ONE epoch shared
-by every live-read document, so a bump cannot land on one and miss
-another (the drift #107 found). Identifiers written into history — the
-chain note version, the evidence-manifest schema — keep their own
-numbers, because the documents carrying them already exist and moving a
-number orphans every one of them until it is re-emitted.
+The document carries no version number. Its version is the version of the
+stele that reads it: an unknown key and a missing one are each refused by
+name, and [docs/versioning.md](versioning.md) says which changes to this
+shape are breaking.
 
 ### `issuer`
 
@@ -1159,11 +1148,9 @@ undeclared.
   it locally, with no pin comment, so its machinery version is its
   own tag. The
   pre-#79 names `storeVsaFromCanon`/`decisionFromCanon` are not
-  understood at all: a pre-rename policy is schema 1 and the version
-  gate refuses it as a version mismatch before strict decoding runs
-  (stele#107; the rule is [docs/versioning.md](versioning.md)). One
-  field, one name — no alias, no pointer, no shim (pre-v1,
-  correctness wins every tie).
+  understood at all: a policy that carries one is refused as an unknown
+  key, by that name. One field, one name — no alias, no pointer, no
+  shim (pre-v1, correctness wins every tie).
 
 - `decisionFromVersion` — the machinery version (inclusive) from
   which a release owes a VERIFIABLE release decision; the full-depth
@@ -2109,10 +2096,10 @@ not a document. The entries are therefore the assets published
 *beside* it, and nothing is lost — the manifest is an evidence
 document, and so is the checksum manifest that pins it.
 
-The manifest's `schema` is its own number, outside the live-document
-epoch ([versioning.md](versioning.md)): manifests are published
-release assets, immutable once shipped, so the number moves only
-when this format's own key set changes against documents that exist.
+The manifest carries a `schema` number of its own
+([versioning.md](versioning.md)): manifests are published release
+assets, immutable once shipped and read later by another stele, so the
+number moves only when this format's own key set changes.
 It moved to `2` when entries gained their type, to `3` when they
 gained their class, to `4` when they gained their target, and to `5`
 when a release could name what it published to a registry.

@@ -58,12 +58,11 @@ documents below are loaded verbatim by the test suite.
 
 ### The floor
 
-The minimal valid document is a schema, an issuer, and the one intrinsic
+The minimal valid document is an issuer and the one intrinsic
 obligation — who signs provenance:
 
 ```json policy-floor
 {
-  "schema": 11,
   "issuer": "https://token.actions.githubusercontent.com",
   "trust": {
     "provenance": {
@@ -87,7 +86,6 @@ releases, verdicts and source chain:
 
 ```json policy-verifier
 {
-  "schema": 11,
   "issuer": "https://token.actions.githubusercontent.com",
   "trust": {
     "provenance": {
@@ -160,7 +158,6 @@ walks what `source` protects, and every one of them enumerates through
 
 ```json policy-auditor
 {
-  "schema": 11,
   "issuer": "https://token.actions.githubusercontent.com",
   "trust": {
     "provenance": {
@@ -215,8 +212,9 @@ walks what `source` protects, and every one of them enumerates through
 
 ### Keeping the policy loadable across a pin bump
 
-Your policy is committed beside a pinned stele, and an epoch bump
-moves what that binary accepts ([versioning](versioning.md)). Ask the
+Your policy is committed beside a pinned stele, and a breaking release
+of stele moves what that binary accepts ([versioning](versioning.md)).
+Use a new policy key only once the stele you pin has it. Ask the
 engine directly, in a lint rather than at the moment some unrelated
 verb runs:
 
@@ -227,12 +225,7 @@ stele verify policy --policy path/to/policy.json
 Offline, reaching nothing: a document that loads says nothing and exits
 0, and any other exit prints the engine's own refusal. Run it at the pin
 you actually ship, and a bump that would have broken your belt breaks
-one lint line instead, naming the cause.
-
-Do not build this guard by reading stele's epoch and comparing it to
-your document's — that is a second copy of a number whose whole
-design is that it has one home. Ask the binary; the pin is a pointer
-to the authority.
+one lint line instead, naming the key.
 
 ## The couplings that are real
 

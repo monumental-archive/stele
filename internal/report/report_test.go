@@ -507,7 +507,6 @@ func origins(list []encodedExc) []string {
 // encodedDoc mirrors the wire shape for test-side decoding — the
 // package deliberately exports no decoder, so the test owns one.
 type encodedDoc struct {
-	Schema     *int             `json:"schema"`
 	Target     *string          `json:"target"`
 	Subject    *string          `json:"subject"`
 	Verdict    *string          `json:"verdict"`
@@ -556,7 +555,7 @@ func decodeDoc(t *testing.T, b []byte) *encodedDoc {
 
 // TestEncodeShape pins the wire document: verdict, provenance-bearing
 // population, canary, facts and findings all present under their
-// stable names — the schema assert and level will consume.
+// stable names.
 func TestEncodeShape(t *testing.T) {
 	t.Parallel()
 
@@ -582,8 +581,6 @@ func TestEncodeShape(t *testing.T) {
 	doc := decodeDoc(t, buf.Bytes())
 
 	switch {
-	case doc.Schema == nil || *doc.Schema != report.Schema:
-		t.Fatalf("schema = %v, want %d — every encoded report declares its version (stele#107)", doc.Schema, report.Schema)
 	case doc.Verdict == nil || *doc.Verdict != string(report.VerdictCannotJudge):
 		t.Fatalf("verdict = %v, want CANNOT_JUDGE", doc.Verdict)
 	case doc.Target == nil || *doc.Target != "verify vsa":
@@ -604,6 +601,27 @@ func TestEncodeShape(t *testing.T) {
 		t.Fatalf("findings = %+v", doc.Findings)
 	case string(doc.Judged) != `[{"doc":"sbom-npm-x"}]`:
 		t.Fatalf("judged = %s, want the engine's own rendering, carried verbatim", doc.Judged)
+	}
+}
+
+// TestReportCarriesNoSchema: a report's version is the version of the
+// stele that wrote it (stele#674).
+func TestReportCarriesNoSchema(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	if err := report.Seal("test", "s", report.PopulationFromEvidence(1, "x"), report.NewJournal(),
+		report.NoCanary(), report.NoJudgedSet()).Encode(&buf); err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+
+	doc, err := jsonx.DecodeForeign[map[string]jsonx.Raw](buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if number, carried := (*doc)["schema"]; carried {
+		t.Fatalf("the encoded report carries schema %s", number)
 	}
 }
 

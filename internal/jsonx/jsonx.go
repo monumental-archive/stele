@@ -171,18 +171,9 @@ func DecodeForeignStream[T any](b []byte) ([]T, error) {
 	}
 }
 
-// Epoch is the one document epoch every live-read stele document
-// carries — the policy and the report reference this constant,
-// never a local copy, so the "one number" of docs/versioning.md is
-// one definition and a bump that lands on one document and misses
-// another is unrepresentable (share the definition, never share the
-// derivation). Identifiers written into history — chain note
-// version, evidence-manifest schema — keep their own numbers and do
-// not reference this.
-const Epoch = 11
-
-// DecodeVersioned decodes one schema-versioned document under the
-// DecodeBytes contract, with the version gate structurally first: the
+// DecodeVersioned decodes one document that is stored and read later by
+// another stele, so carries a `schema` number of its own, under the
+// DecodeBytes contract with the version gate structurally first: the
 // declared `schema` field is peeked tolerantly before the strict
 // decode, so an absent or unimplemented schema refuses with a VERSION
 // error even when the rest of the document is unreadable to this

@@ -63,12 +63,13 @@ jq -n --arg repo "${repo}" --arg version "${version}" --arg created "${created}"
     evidenceClasses: $evidence, machineryVersion: $machinery, variants: $variants, run: $run}' \
   > "${set_dir}/inputs.json"
 
-# The policy at the run's canon pin, on the epoch this stele
-# reads, with the canon's inventory declarations.
+# The policy at the run's canon pin, without the version number this
+# stele's loader has no key for, and with the canon's inventory
+# declarations.
 gh api "repos/monumental-archive/.github/contents/slsa/policy.json?ref=${canon}" --jq .content \
   | base64 -d \
   | jq --slurpfile inv "${here}/canon-inventory.json" \
-    '.schema = 10 | .evidence.classes |= with_entries(
+    'del(.schema) | .evidence.classes |= with_entries(
        if $inv[0][.key] then .value.inventory = $inv[0][.key] else . end)' \
     > "${set_dir}/policy.json"
 

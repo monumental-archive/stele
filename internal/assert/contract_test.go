@@ -315,7 +315,6 @@ func TestSourcesOrder(t *testing.T) {
 // an unplanned prefix obligation beside its planned one, and one
 // bearing none at all.
 const plannedPolicyJSON = `{
-  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {

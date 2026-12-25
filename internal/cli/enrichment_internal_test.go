@@ -26,9 +26,9 @@ const (
 
 // enrPolicy is a policy owing the canon's enrichment names.
 func enrPolicy(build bool) string {
-	doc := fmt.Sprintf(`{"schema": %d, "issuer": "https://token.example.com",
+	doc := `{"issuer": "https://token.example.com",
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
-	    "verdict": {"verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml"}}`, jsonx.Epoch)
+	    "verdict": {"verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml"}}`
 
 	if build {
 		doc += `, "build": {
@@ -63,7 +63,7 @@ func newEnrWorld(t *testing.T) *enrWorld {
 		"canon/docker/pgrx-base-images.toml": "[build]\n\"14\" = \"postgres:14@sha256:aa\"\n" +
 			"[smoke]\n\"14\" = \"postgres:14-t@sha256:bb\"\n",
 		"outside.json":                         enrPolicy(true),
-		"canon/slsa/broken.json":               `{"schema": 1}`,
+		"canon/slsa/broken.json":               `{}`,
 		filepath.Join(files, "Cargo.lock"):     "cargo",
 		filepath.Join(files, "mise.toml", "x"): "a directory where the file is: the forge read fails",
 	})

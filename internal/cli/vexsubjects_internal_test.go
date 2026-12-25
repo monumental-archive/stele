@@ -137,10 +137,10 @@ func TestDeriveVEXSubjectsEndToEnd(t *testing.T) {
 func TestDeriveVEXSubjectsRefusals(t *testing.T) {
 	snap := vexSubjectsSnapshot(t)
 
-	// A policy written against a retired schema: the leg that fails
+	// A policy with a key this build does not have: the leg that fails
 	// with the file already open.
-	stale := filepath.Join(t.TempDir(), "stale-policy.json")
-	if err := os.WriteFile(stale, []byte(`{"schema": 6}`), 0o600); err != nil {
+	unread := filepath.Join(t.TempDir(), "unread-policy.json")
+	if err := os.WriteFile(unread, []byte(`{"surprise": true}`), 0o600); err != nil {
 		t.Fatalf("writing the policy: %v", err)
 	}
 
@@ -199,15 +199,15 @@ func TestDeriveVEXSubjectsRefusals(t *testing.T) {
 			says: "derive vex-subjects: reading the policy (--policy): open ",
 		},
 		{
-			name: "a policy this schema cannot read",
+			name: "a policy this build cannot read",
 			args: []string{
-				"derive", "vex-subjects", "--org", "acme", "--policy", stale,
+				"derive", "vex-subjects", "--org", "acme", "--policy", unread,
 				"--decision", snap.decision, "--snapshot", snap.dir,
 			},
 			want: exitRefused,
 			// The decode leg of the same guard: the loader owns the
 			// path, the caller owns the verb.
-			says: "derive vex-subjects: " + stale + ": policy:",
+			says: "derive vex-subjects: " + unread + ": policy:",
 		},
 	}
 

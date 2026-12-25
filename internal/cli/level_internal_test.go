@@ -276,7 +276,6 @@ func TestLevelOrgDeclaredPopulation(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "policy.json")
 	policy := `{
-	  "schema": 11,
 	  "issuer": "https://token.example.com",
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "population": {"repositories": [
@@ -321,10 +320,10 @@ func TestLevelOrgDeclaredPopulation(t *testing.T) {
 func TestLevelPolicyRefusals(t *testing.T) {
 	e := levelEnv(t, &levelForge{repos: []string{"widget"}}, nil)
 
-	// A policy written against a retired schema: the decode leg of the
+	// A policy with a key this build does not have: the decode leg of the
 	// same guard, which fails with the file already open.
-	stale := filepath.Join(t.TempDir(), "stale-policy.json")
-	if err := os.WriteFile(stale, []byte(`{"schema": 6}`), 0o600); err != nil {
+	unread := filepath.Join(t.TempDir(), "unread-policy.json")
+	if err := os.WriteFile(unread, []byte(`{"surprise": true}`), 0o600); err != nil {
 		t.Fatalf("writing the policy: %v", err)
 	}
 
@@ -351,12 +350,12 @@ func TestLevelPolicyRefusals(t *testing.T) {
 			doc: "level: reading the policy (--policy): open absent.json",
 		},
 		{
-			name: "a policy this schema cannot read is not a population",
-			args: []string{"level", "build", "--org", "acme", "--policy", stale},
+			name: "a policy this build cannot read is not a population",
+			args: []string{"level", "build", "--org", "acme", "--policy", unread},
 			want: exitBlind,
 			// The decode leg of the same guard: the loader owns the path,
 			// the caller owns the verb.
-			doc: "level: " + stale + ": policy:",
+			doc: "level: " + unread + ": policy:",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -926,7 +925,6 @@ func TestLevelOrgNamesWhatItCouldNotLookAt(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "policy.json")
 	policy := `{
-	  "schema": 11,
 	  "issuer": "https://token.example.com",
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "population": {

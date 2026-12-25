@@ -23,12 +23,11 @@ import (
 )
 
 // The smallest document, and the smallest that declares an evidence
-// section, at the implemented epoch. Both are floors, not samples:
+// section. Both are floors, not samples:
 // every field present is one the loader demands, so a row that breaks
 // one field breaks exactly that field.
 const (
 	cleanPolicy = `{
-	  "schema": 11,
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "trust": {
 	    "provenance": {
@@ -38,7 +37,6 @@ const (
 	}`
 
 	cleanEvidencePolicy = `{
-	  "schema": 11,
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "evidence": {
@@ -51,7 +49,7 @@ const (
 	}`
 )
 
-// The two base-approval shapes the epoch moved between (stele#247),
+// The two base-approval shapes the reshape moved between (stele#247),
 // as whole documents a consumer could have committed. The command is
 // how an adopter asks "does what I committed still load against what
 // I pin", so both directions are measured through it.
@@ -59,7 +57,6 @@ const (
 	// bothScopesPolicy names both mechanisms — the world the
 	// closed four-field block could not describe at any value.
 	bothScopesPolicy = `{
-	  "schema": 11,
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "evidence": {
@@ -90,11 +87,10 @@ const (
 	  }
 	}`
 
-	// preScopesPolicy is the block as it stood before the
-	// reshape, at the CURRENT epoch: the document a consumer holds
-	// when the pin moves ahead of the policy edit.
+	// preScopesPolicy is the block as it stood before the reshape: the
+	// document a consumer holds when the pin moves ahead of the policy
+	// edit.
 	preScopesPolicy = `{
-	  "schema": 11,
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "evidence": {
@@ -120,11 +116,6 @@ const (
 func TestVerifyPolicyMirrorsTheLoader(t *testing.T) {
 	t.Parallel()
 
-	// The epoch-5 shape is the canon's live incident (.github#617):
-	// a document one epoch behind the binary that reads it. The
-	// wrong-shape rows are at the RIGHT epoch, so they prove the gate
-	// let them through to the strict decode that refused them —
-	// #107's order, observed from outside.
 	rows := []struct {
 		name    string
 		content string
@@ -133,30 +124,28 @@ func TestVerifyPolicyMirrorsTheLoader(t *testing.T) {
 		{"the smallest policy", cleanPolicy, exitOK},
 		{"a policy declaring an evidence section", cleanEvidencePolicy, exitOK},
 		{
-			"a policy an epoch behind",
-			strings.Replace(cleanEvidencePolicy, `"schema": 11`, `"schema": 5`, 1), exitRefused,
+			"a policy still carrying the version number",
+			strings.Replace(cleanPolicy, `"issuer":`, `"schema": 11, "issuer":`, 1), exitRefused,
 		},
 		{
 			// proofFloor as a string is the shape the live incident
-			// carried before it became a floor-with-a-from: right
-			// epoch, wrong type, so only the strict decode can refuse
-			// it.
+			// carried before it became a floor-with-a-from.
 			"a policy whose proofFloor is a string",
 			strings.Replace(cleanEvidencePolicy, `"classes"`,
 				`"proofFloor": "certificate-transparency", "classes"`, 1), exitRefused,
 		},
 		{
 			"a policy declaring a key this engine has no field for",
-			strings.Replace(cleanPolicy, `"schema": 11`, `"schema": 11, "sourceLevel": 4`, 1), exitRefused,
+			strings.Replace(cleanPolicy, `"issuer":`, `"sourceLevel": 4, "issuer":`, 1), exitRefused,
 		},
 		{
-			"a document carrying no schema at all",
-			strings.Replace(cleanPolicy, `"schema": 11,`, ``, 1), exitRefused,
+			"a document carrying no issuer",
+			strings.Replace(cleanPolicy, `"issuer": "https://token.actions.githubusercontent.com",`, ``, 1), exitRefused,
 		},
 		// The stele#247 reshape, measured from outside in both
-		// directions: the scoped shape loads at this epoch, and the
-		// block it replaced refuses here rather than at whatever verb
-		// the consumer next runs.
+		// directions: the scoped shape loads, and the block it replaced
+		// refuses here rather than at whatever verb the consumer next
+		// runs.
 		{"a policy naming both approval scopes", bothScopesPolicy, exitOK},
 		{"a policy carrying the pre-scopes block", preScopesPolicy, exitRefused},
 	}
@@ -308,7 +297,7 @@ func TestVerifyPolicyReachesNothing(t *testing.T) {
 	}
 
 	clean := writePolicy(t, cleanPolicy)
-	stale := writePolicy(t, strings.Replace(cleanPolicy, `"schema": 11`, `"schema": 5`, 1))
+	refused := writePolicy(t, strings.Replace(cleanPolicy, `"issuer":`, `"sourceLevel": 4, "issuer":`, 1))
 
 	for _, row := range []struct {
 		name string
@@ -316,7 +305,7 @@ func TestVerifyPolicyReachesNothing(t *testing.T) {
 		want int
 	}{
 		{"a clean load", clean, exitOK},
-		{"a refusal", stale, exitRefused},
+		{"a refusal", refused, exitRefused},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -333,10 +322,10 @@ func TestVerifyPolicyReachesNothing(t *testing.T) {
 // loader's refusal and the command's own usage error. A clean load
 // writes nothing, so there is no stream on it to fail.
 func TestVerifyPolicyStreamGuards(t *testing.T) {
-	stale := writePolicy(t, strings.Replace(cleanEvidencePolicy, `"schema": 11`, `"schema": 5`, 1))
+	refused := writePolicy(t, strings.Replace(cleanEvidencePolicy, `"issuer":`, `"sourceLevel": 4, "issuer":`, 1))
 
 	t.Run("a refused document", func(t *testing.T) {
-		sweepIn(t, newTestEnv(t), []string{"verify", modePolicy, "--policy", stale})
+		sweepIn(t, newTestEnv(t), []string{"verify", modePolicy, "--policy", refused})
 	})
 
 	t.Run("a usage refusal", func(t *testing.T) {

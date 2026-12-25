@@ -36,13 +36,7 @@ import (
 	"github.com/Masterminds/semver/v3"
 
 	"github.com/monumental-archive/stele/internal/derive"
-	"github.com/monumental-archive/stele/internal/jsonx"
 )
-
-// Schema is the document epoch every stele document carries — one
-// number across the tree, defined at the version gate. See
-// docs/versioning.md.
-const Schema = jsonx.Epoch
 
 // The refusal causes. A cause is a vocabulary word an executor can
 // branch on; the detail is for the human reading the log.
@@ -61,7 +55,6 @@ const VersionToken = "{version}"
 // and no tag, so an executor reading it cannot act on a field that was
 // never decided.
 type Plan struct {
-	Schema  int  `json:"schema"`
 	Release bool `json:"release"`
 	// Refusals name the tree states that forbid this release. Present
 	// only on a refused plan, and a refused plan carries nothing else
@@ -199,7 +192,7 @@ func Assemble(in *Inputs) (*Plan, error) {
 		// Nothing to release is a plan, not a refusal: the range said
 		// so, and an executor reading it has one correct action, which
 		// is none.
-		return &Plan{Schema: Schema, Release: false, Records: in.Records}, nil
+		return &Plan{Release: false, Records: in.Records}, nil
 	}
 
 	if !strings.Contains(in.Subject, VersionToken) {
@@ -214,7 +207,7 @@ func Assemble(in *Inputs) (*Plan, error) {
 
 	//mutants:equivalent conditional_binary 44 > != a length is never negative
 	if refusals := in.refusals(version, tag); len(refusals) > 0 {
-		return &Plan{Schema: Schema, Release: false, Refusals: refusals, Records: in.Records}, nil
+		return &Plan{Release: false, Refusals: refusals, Records: in.Records}, nil
 	}
 
 	commit, err := in.commit(version)
@@ -228,7 +221,7 @@ func Assemble(in *Inputs) (*Plan, error) {
 	}
 
 	return &Plan{
-		Schema: Schema, Release: true,
+		Release: true,
 		Version: version, Base: base, Tag: tag,
 		Bump:    &Bump{Applied: in.AppliedBump, Requested: in.RequestedBump, Declared: in.Declared},
 		Records: in.Records,

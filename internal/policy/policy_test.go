@@ -1,12 +1,10 @@
 package policy_test
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/policyfile"
 )
@@ -15,7 +13,6 @@ import (
 // this document with exactly one fact broken, so a failing row names
 // its guard and nothing else.
 const valid = `{
-  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {
     "provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
@@ -217,16 +214,6 @@ func TestLoadTemplatedIdentities(t *testing.T) {
 	}
 }
 
-// schemaPlusOne renders the epoch this build does NOT implement. A
-// guard must not carry a second hand-maintained copy of the number it
-// guards: written as a literal, an epoch bump can sweep both sides of
-// the mutation to the same value, and the row then asserts a refusal
-// against a perfectly valid document (stele#107's lesson applied to
-// its own tests).
-func schemaPlusOne() string {
-	return fmt.Sprintf(`"schema": %d`, jsonx.Epoch+1)
-}
-
 func TestLoadRefusals(t *testing.T) {
 	t.Parallel()
 
@@ -237,24 +224,12 @@ func TestLoadRefusals(t *testing.T) {
 		want string
 	}{
 		{"not json at all", valid, "not json", "decode"},
-		{"unknown field", `"schema": 11`, `"schema": 11, "surprise": true`, wantUnknownField},
+		{"unknown field", `"issuer":`, `"surprise": true, "issuer":`, wantUnknownField},
 		{
 			"a key in another case",
 			`"issuer": "https://token.example.com"`,
 			`"ISSUER": "https://token.example.com"`,
 			`unknown object member name "ISSUER"`,
-		},
-		{"schema absent", `"schema": 11,`, ``, "schema is absent"},
-		{"schema newer", `"schema": 11`, schemaPlusOne(), "not the implemented schema"},
-		// The gate fires FIRST (stele#107): a schema-1 document
-		// carrying the pre-#84 vocabulary this decoder no longer knows
-		// must refuse as a VERSION mismatch, never incidentally as an
-		// unknown field — that is the whole reason the gate exists.
-		{
-			"old schema with old vocabulary is a version error",
-			`"schema": 11`,
-			`"schema": 1, "storeVsaFromCanon": true`,
-			"not the implemented schema",
 		},
 		{"issuer absent", `"issuer": "https://token.example.com",`, ``, "issuer"},
 		{"issuer not https", `"issuer": "https://token.example.com"`, `"issuer": "http://token.example.com"`, "issuer"},
@@ -893,10 +868,10 @@ func TestEnrichmentAbsent(t *testing.T) {
 func TestLoadSectionsAbsent(t *testing.T) {
 	t.Parallel()
 
-	const provenance = `{"schema": %d, "issuer": "https://token.example.com",
+	const provenance = `{"issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}}}`
 
-	p, err := policyfile.Load(fmt.Appendf(nil, provenance, jsonx.Epoch))
+	p, err := policyfile.Load([]byte(provenance))
 	if err != nil {
 		t.Fatalf("Load = %v, want provenance alone to be a policy", err)
 	}

@@ -64,7 +64,6 @@ decisions.
 
 ```json
 {
-  "schema": 11,
   "release": true,
   "version": "0.16.0",
   "base": "0.15.0",
@@ -81,8 +80,9 @@ decisions.
 }
 ```
 
-- `schema` — the document epoch every stele document carries
-  ([versioning.md](versioning.md)).
+The document carries no version number: its version is the version of the
+stele that wrote it ([versioning.md](versioning.md)).
+
 - `release` — whether this range releases anything. A quiet range is a
   plan with `release: false` and no refusals: the range said so, and
   the executor's one correct action is none.
@@ -167,7 +167,6 @@ the org.
 
 ```json
 {
-  "schema": 11,
   "release": false,
   "refusals": [
     { "cause": "mirror-drift", "detail": "the mirrors carry Cargo.toml package.version = \"0.14.7\" but the last release is 0.15.0 …" }
