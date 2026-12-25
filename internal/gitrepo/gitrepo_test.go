@@ -162,8 +162,11 @@ func TestRepoRefusals(t *testing.T) {
 	t.Run("open on a non-repository", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := gitrepo.Open(t.Context(), t.TempDir()); err == nil {
-			t.Error("Open accepted a directory git does not recognise")
+		dir := t.TempDir()
+
+		opened, err := gitrepo.Open(t.Context(), dir)
+		if opened != nil || err == nil || !strings.HasPrefix(err.Error(), "gitrepo: "+dir+" is not a git repository: ") {
+			t.Errorf("Open = %v, %v, want the named refusal", opened, err)
 		}
 	})
 
