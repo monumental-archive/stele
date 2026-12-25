@@ -32,9 +32,14 @@ import (
 const (
 	splitWorkflowRef = "acme/widget/.github/workflows/source-attest.yml@refs/heads/main"
 	splitIdentity    = "https://github.com/" + splitWorkflowRef
-	splitAuthor      = "source-attest <attest@example.test>"
+	splitCommitter   = "source-attest <attest@example.test>"
 	splitNotesRef    = "refs/notes/commits"
 )
+
+// splitAuthor is splitCommitter as the ledger is handed it.
+func splitAuthor() gitrepo.Author {
+	return gitrepo.Author{Name: "source-attest", Email: "attest@example.test"}
+}
 
 // digestBundle is what the scripted signer certifies: the identity and
 // the digest of exactly the bytes it signed.
@@ -188,9 +193,9 @@ func (w *splitWorld) publish(t *testing.T, remote string) {
 	splitGit(t, w.seed, "push", "-q", remote, "main")
 }
 
-// clone is a working clone of remote with its ledger fetched and a
-// committer identity in its config — the --git-dir a caller's own job
-// would hold.
+// clone is a working clone of remote with its ledger fetched and an
+// identity of its own in its config, which no note may be written as —
+// the --git-dir a caller's own job would hold.
 func clone(t *testing.T, remote string) string {
 	t.Helper()
 
@@ -212,7 +217,12 @@ func ledger(t *testing.T, repo string) string {
 
 // cloneFlags names a remote the engine clones itself.
 func cloneFlags(remote string) []string {
-	return []string{"--clone", remote, "--committer", splitAuthor}
+	return []string{"--clone", remote, "--committer", splitCommitter}
+}
+
+// dirFlags names a clone the caller holds.
+func dirFlags(dir string) []string {
+	return []string{"--git-dir", dir, "--committer", splitCommitter}
 }
 
 // chainArgs is `emit chain` against where, for rev, plus extra.
@@ -328,7 +338,7 @@ func TestEmitChainNoAppendLeavesTheLedger(t *testing.T) {
 	localRefs := splitGit(t, local, "for-each-ref", "refs/notes/")
 	remoteLedger := ledger(t, remote)
 
-	links := w.sign(t, []string{"--git-dir", local}, three)
+	links := w.sign(t, dirFlags(local), three)
 
 	if got := splitGit(t, local, "for-each-ref", "refs/notes/"); got != localRefs {
 		t.Fatalf("the signing half moved the local notes refs:\nbefore %s\nafter  %s", localRefs, got)
@@ -343,7 +353,7 @@ func TestEmitChainNoAppendLeavesTheLedger(t *testing.T) {
 		t.Fatalf("links written = %v, want %v", got, want)
 	}
 
-	if got := w.appendRun(t, []string{"--git-dir", local}, links); got.code != exitOK {
+	if got := w.appendRun(t, dirFlags(local), links); got.code != exitOK {
 		t.Fatalf("emit chain-append = %d: %s", got.code, got.stderr)
 	}
 
@@ -507,6 +517,85 @@ func TestEmitChainSplitGenesis(t *testing.T) {
 	}
 }
 
+// TestEmitChainNamesItsCommitter: --git-dir is no exception to
+// --committer. Every commit of the published ledger is the one it names,
+// from `emit chain` and from `emit chain-append`, though the clone's
+// config names another (stele#679).
+func TestEmitChainNamesItsCommitter(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		emit func(t *testing.T, w *splitWorld, local, rev string)
+	}{
+		{"emit chain", func(t *testing.T, w *splitWorld, local, rev string) {
+			t.Helper()
+			w.mustChain(t, dirFlags(local), rev)
+		}},
+		{"emit chain-append", func(t *testing.T, w *splitWorld, local, rev string) {
+			t.Helper()
+
+			links := w.sign(t, dirFlags(local), rev)
+			if got := w.appendRun(t, dirFlags(local), links); got.code != exitOK {
+				t.Fatalf("emit chain-append = %d: %s", got.code, got.stderr)
+			}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newSplitWorld(t)
+			remote := w.remote(t)
+			w.mustChain(t, cloneFlags(remote), splitGit(t, w.seed, "rev-parse", "HEAD"), "--genesis")
+
+			two := w.commit(t, "two")
+			w.publish(t, remote)
+			tt.emit(t, w, clone(t, remote), two)
+
+			const line = splitCommitter + " / " + splitCommitter
+
+			// The founding commit and the one this run published.
+			got := splitGit(t, remote, "log", "--format=%an <%ae> / %cn <%ce>", splitNotesRef)
+			if want := line + "\n" + line; got != want {
+				t.Errorf("the ledger's authors / committers:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
+// TestEmitChainRefusesANameGitRefuses: git will not write as some names,
+// and the run learns it before anything is signed
+// (monumental-archive/.github#236).
+func TestEmitChainRefusesANameGitRefuses(t *testing.T) {
+	w := newSplitWorld(t)
+	remote := w.remote(t)
+	one := splitGit(t, w.seed, "rev-parse", "HEAD")
+	w.mustChain(t, cloneFlags(remote), one, "--genesis")
+
+	two := w.commit(t, "two")
+	w.publish(t, remote)
+
+	before := ledger(t, remote)
+
+	for _, where := range [][]string{{"--clone", remote}, {"--git-dir", clone(t, remote)}} {
+		t.Run(where[0], func(t *testing.T) {
+			signed := 0
+			w.env.signs(interruptingSigner{Signer: digestSigner{}, interrupt: func() {}, signed: &signed})
+
+			got := ranIn(t, w.env, w.chainArgs(where, two, "--committer", "<> <attest@example.test>"))
+
+			const want = `emit: preflight: gitrepo: git will not write as "<>" <attest@example.test>: `
+			if got.code != exitRefused || !strings.Contains(got.stderr, want) {
+				t.Errorf("emit chain = %d: %s; want it to name %q", got.code, got.stderr, want)
+			}
+
+			if signed != 0 {
+				t.Errorf("signed %d statement(s) for a ledger git will not write", signed)
+			}
+
+			if ledger(t, remote) != before {
+				t.Error("a refused run moved the remote ledger")
+			}
+		})
+	}
+}
+
 // tamperLink rewrites a link file's provenance bundle to cover other
 // bytes — a link edited after it was signed.
 func tamperLink(t *testing.T, dir string) {
@@ -583,7 +672,7 @@ func TestEmitChainAppendRefusals(t *testing.T) {
 				t.Helper()
 
 				local := clone(t, remote)
-				links := w.sign(t, []string{"--git-dir", local}, two)
+				links := w.sign(t, dirFlags(local), two)
 
 				// A competing run an hour later: with the clock pinned
 				// it would publish byte-identical notes, and a push of
@@ -591,7 +680,7 @@ func TestEmitChainAppendRefusals(t *testing.T) {
 				w.env.stamps(time.Date(2026, 8, 19, 13, 0, 0, 0, time.UTC))
 				w.mustChain(t, cloneFlags(remote), two)
 
-				return links, []string{"--git-dir", local}
+				return links, dirFlags(local)
 			},
 			want: "notes push rejected — the ledger moved under this run; re-run it from the signing job",
 		},
@@ -637,7 +726,8 @@ func TestEmitChainSplitUsageRefusals(t *testing.T) {
 	chainCmd := func(extra ...string) []string {
 		return append([]string{
 			"emit", "chain", "--repo", "acme/widget",
-			"--policy", px.policy, "--trusted-root", px.root, "--git-dir", "x", "--claims", px.claims,
+			"--policy", px.policy, "--trusted-root", px.root, "--git-dir", "x", "--committer", splitCommitter,
+			"--claims", px.claims,
 		}, extra...)
 	}
 
@@ -660,20 +750,20 @@ func TestEmitChainSplitUsageRefusals(t *testing.T) {
 			appendArgs("--git-dir", "x", "--clone", "https://example.test/acme/widget.git"),
 			"--git-dir cannot accompany --clone",
 		},
-		{"append: links missing", appendArgs("--git-dir", "x"), "--links is required"},
+		{"append: links missing", appendArgs(dirFlags("x")...), "--links is required"},
 		{
 			"append: links directory absent",
-			appendArgs("--git-dir", "x", "--links", filepath.Join(t.TempDir(), "absent")),
+			appendArgs(append(dirFlags("x"), "--links", filepath.Join(t.TempDir(), "absent"))...),
 			"link directory",
 		},
 		{
 			"append: a stray file among the links",
-			appendArgs("--git-dir", "x", "--links", nonEmpty),
+			appendArgs(append(dirFlags("x"), "--links", nonEmpty)...),
 			"stray in the link directory is not a link file",
 		},
 		{
 			"append: takes no machinery digest",
-			appendArgs("--git-dir", "x", "--links", t.TempDir(), "--machinery-digest", strings.Repeat("b", 40)),
+			appendArgs(append(dirFlags("x"), "--links", t.TempDir(), "--machinery-digest", strings.Repeat("b", 40))...),
 			"flag provided but not defined: -machinery-digest",
 		},
 	} {
@@ -688,6 +778,42 @@ func TestEmitChainSplitUsageRefusals(t *testing.T) {
 				t.Errorf("stderr = %q, want it to name %q", stderr.String(), tt.want)
 			}
 		})
+	}
+}
+
+// TestEmitCommitterRefusals: both halves, over either repository, refuse
+// a run that does not say who writes the ledger, as a usage error: before
+// anything is opened (stele#679).
+func TestEmitCommitterRefusals(t *testing.T) {
+	px := emitFiles(t)
+
+	for _, tt := range []struct {
+		name      string
+		committer []string
+		want      string
+	}{
+		{"none", nil, "--committer \"\" is not `Name <email>`"},
+		{"no email", []string{"--committer", "nobody"}, "--committer \"nobody\" is not `Name <email>`"},
+		{"never opened", []string{"--committer", "n e>"}, "--committer \"n e>\" is not `Name <email>`"},
+		{"never closed", []string{"--committer", "n <e"}, "--committer \"n <e\" is not `Name <email>`"},
+		{"an address alone", []string{"--committer", "<e>"}, `--committer "<e>" names no author`},
+		{"a blank name", []string{"--committer", " <e>"}, `--committer " <e>" names no author`},
+		{"a blank address", []string{"--committer", "n < >"}, `--committer "n < >" names no author`},
+	} {
+		for _, mode := range []string{emitChain, emitChainAppend} {
+			for _, where := range []string{"--clone", "--git-dir"} {
+				t.Run(tt.name+"/"+mode+" "+where, func(t *testing.T) {
+					got := ranIn(t, scriptedEnv(t, scriptedBV{}, scriptedStore{}), append([]string{
+						verbEmit, mode, "--repo", "acme/widget", "--policy", px.policy, "--trusted-root", px.root,
+						where, t.TempDir(),
+					}, tt.committer...))
+
+					if want := "emit " + mode + ": " + tt.want; got.code != exitUsage || !strings.Contains(got.stderr, want) {
+						t.Errorf("Run = %d, stderr %q; want %d naming %q", got.code, got.stderr, exitUsage, want)
+					}
+				})
+			}
+		}
 	}
 }
 
@@ -814,10 +940,10 @@ func TestEmitChainSplitRefusals(t *testing.T) {
 
 				return []string{
 					"emit", "chain-append", "--repo", "acme/widget", "--policy", px.policy, "--trusted-root", px.root,
-					"--clone", "https://example.test/acme/widget.git", "--committer", "nobody", "--links", t.TempDir(),
+					"--clone", filepath.Join(t.TempDir(), "absent"), "--committer", splitCommitter, "--links", t.TempDir(),
 				}
 			},
-			want: "is not `Name <email>`",
+			want: "gitrepo: fetching refs/heads/main from ",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -856,7 +982,7 @@ func TestEmitChainAppendStagingDirectory(t *testing.T) {
 
 	code := runIn(t, e, []string{
 		"emit", "chain-append", "--repo", "acme/widget", "--policy", px.policy, "--trusted-root", px.root,
-		"--git-dir", "x", "--links", links,
+		"--git-dir", "x", "--committer", splitCommitter, "--links", links,
 	}, &stdout, &stderr)
 	if code != exitRefused || !strings.Contains(stderr.String(), "staging directory") {
 		t.Fatalf("Run = %d, stderr %q; want the staging-directory refusal", code, stderr.String())

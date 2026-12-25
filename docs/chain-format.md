@@ -266,6 +266,14 @@ repository:
   is another job, so the ledger moved under the run and the run is
   re-run from the signing job.
 
+Both commands are told who writes the ledger:
+`--committer "Name <email>"` is required, with `--clone` and with
+`--git-dir`, and is the author and the committer of every notes
+commit. The ledger is permanent, so no name is taken from the clone's
+config, the environment or the machine. `emit chain` asks git whether
+it will write as that name before it signs anything, because git
+refuses some.
+
 `stele emit chain` is the two halves run in order, by construction:
 one implementation, and on identical repositories the two forms
 publish the same notes ref, byte for byte.

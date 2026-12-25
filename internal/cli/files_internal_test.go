@@ -296,7 +296,7 @@ func TestDirectoriesThatReadNoLink(t *testing.T) {
 			"emit chain-append --links",
 			[]string{
 				"emit", "chain-append", "--policy", px.policy, "--trusted-root", px.root, "--repo", "acme/widget",
-				"--git-dir", ".", "--links", links,
+				"--git-dir", ".", "--committer", splitCommitter, "--links", links,
 			},
 			"--links: emit: " + link + " in the link directory is not a link file",
 		},
@@ -491,7 +491,7 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 			"--claims",
 			[]string{
 				"emit", "chain", "--policy", px.policy, "--trusted-root", px.root, "--repo", "acme/widget",
-				"--git-dir", ".", "--claims", gone,
+				"--git-dir", ".", "--committer", splitCommitter, "--claims", gone,
 			},
 			"reading the claims payload (--claims): open ",
 		},
@@ -499,7 +499,7 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 			"--links",
 			[]string{
 				"emit", "chain-append", "--policy", px.policy, "--trusted-root", px.root, "--repo", "acme/widget",
-				"--git-dir", ".", "--links", gone,
+				"--git-dir", ".", "--committer", splitCommitter, "--links", gone,
 			},
 			"--links: emit: link directory: open ",
 		},

@@ -45,32 +45,34 @@ const (
 const ownerRW = 0o600
 
 // openEmitGit opens the clone the chain halves work in.
-func openEmitGit(ctx context.Context, dir, notesRef, remote, token string) (*emitGit, error) {
+func openEmitGit(
+	ctx context.Context, dir, notesRef, remote, token string, author gitrepo.Author,
+) (*emitGit, error) {
 	r, err := gitrepo.Open(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
 
-	return newEmitGit(r, notesRef, remote, token)
+	return newEmitGit(r, notesRef, remote, token, author)
 }
 
 // cloneEmitGit prepares a scratch tree and fetches exactly the refs the
 // run needs: the branch under attestation and the ledger the policy
 // names for it.
 func cloneEmitGit(
-	ctx context.Context, dir, notesRef, remote, token, branch, name, email string,
+	ctx context.Context, dir, notesRef, remote, token, branch string, author gitrepo.Author,
 ) (*emitGit, error) {
-	r, err := gitrepo.Clone(ctx, dir, remote, token, name, email, branch, notesRef)
+	r, err := gitrepo.Clone(ctx, dir, remote, token, branch, notesRef)
 	if err != nil {
 		return nil, err
 	}
 
-	return newEmitGit(r, notesRef, remote, token)
+	return newEmitGit(r, notesRef, remote, token, author)
 }
 
-// emitGit curries the attested branch's ledger and the network
-// coordinates onto the repository, so the engine only ever says fetch
-// and push. Constructor: newEmitGit.
+// emitGit curries the attested branch's ledger, the network coordinates
+// and who writes the notes onto the repository, so the engine only ever
+// says add, fetch and push. Constructor: newEmitGit.
 type emitGit struct {
 	walkRepo
 
@@ -78,15 +80,16 @@ type emitGit struct {
 	// or the scratch copy StageNotes put in its place.
 	ledger        *gitrepo.Ledger
 	remote, token string
+	author        gitrepo.Author
 }
 
-func newEmitGit(r *gitrepo.Repo, notesRef, remote, token string) (*emitGit, error) {
+func newEmitGit(r *gitrepo.Repo, notesRef, remote, token string, author gitrepo.Author) (*emitGit, error) {
 	ledger, err := r.Ledger(notesRef)
 	if err != nil {
 		return nil, err
 	}
 
-	return &emitGit{Repo: r, ledger: ledger, remote: remote, token: token}, nil
+	return &emitGit{Repo: r, ledger: ledger, remote: remote, token: token, author: author}, nil
 }
 
 func (g *emitGit) Note(ctx context.Context, rev string) ([]byte, error) {
@@ -94,7 +97,11 @@ func (g *emitGit) Note(ctx context.Context, rev string) ([]byte, error) {
 }
 
 func (g *emitGit) AddNote(ctx context.Context, rev string, note []byte) error {
-	return g.ledger.AddNote(ctx, rev, note)
+	return g.ledger.AddNote(ctx, g.author, rev, note)
+}
+
+func (g *emitGit) CommitterIdent(ctx context.Context) error {
+	return g.Repo.CommitterIdent(ctx, g.author)
 }
 
 func (g *emitGit) FetchNotes(ctx context.Context) error {
@@ -106,7 +113,7 @@ func (g *emitGit) PushNotes(ctx context.Context) error {
 }
 
 func (g *emitGit) DryRunPushNotes(ctx context.Context, rev string) error {
-	return g.ledger.DryRunPushNotes(ctx, g.remote, g.token, rev)
+	return g.ledger.DryRunPushNotes(ctx, g.author, g.remote, g.token, rev)
 }
 
 // StageNotes implements notesStager: every note from here on is written
@@ -212,6 +219,7 @@ type emitArgs struct {
 	remote       string
 	clone        string
 	committer    string
+	author       gitrepo.Author
 	genesis      bool
 	policyURI    string
 	machineryPin string
@@ -432,12 +440,13 @@ func registerLedgerFlags(fs *flag.FlagSet, ea *emitArgs) {
 			"attestation and the ledger this policy names for it. Omitted, --git-dir must already exist and "+
 			"nothing networks before the push")
 	fs.StringVar(&ea.committer, "committer", "",
-		"name <email> every note this run writes is authored by; required with --clone, since a scratch "+
-			"tree has no identity to inherit and the author lands in a permanent ledger")
+		"`Name <email>` that authors and commits every note this run writes (required): it lands in a "+
+			"permanent ledger, so none is taken from a git config, the environment or the machine")
 }
 
-// loadTree refuses the repository flags' contradictions, and a policy
-// that names no ledger — the same rules for both chain halves.
+// loadTree refuses the repository flags' contradictions, a policy that
+// names no ledger and a run that names no author for it — the same
+// rules for both chain halves.
 func (ea *emitArgs) loadTree() error {
 	switch {
 	case ea.p.Source == nil:
@@ -449,7 +458,11 @@ func (ea *emitArgs) loadTree() error {
 		return errors.New("--git-dir is required without --clone")
 	}
 
-	return nil
+	var err error
+
+	ea.author, err = parseAuthor(ea.committer)
+
+	return err
 }
 
 // loadChainAppend reads the append half's links. The directory is
@@ -763,40 +776,33 @@ func emitRepo(ctx context.Context, e *env, ea *emitArgs, token, workDir string) 
 	}
 
 	if ea.clone == "" {
-		return e.openEmitGit(ctx, ea.gitDir, *branch.NotesRef, ea.remote, token)
-	}
-
-	author, err := splitCommitter(ea.committer)
-	if err != nil {
-		return nil, err
+		return e.openEmitGit(ctx, ea.gitDir, *branch.NotesRef, ea.remote, token, ea.author)
 	}
 
 	return e.cloneEmitGit(
 		ctx, filepath.Join(workDir, "scratch-repo"), *branch.NotesRef, ea.clone, token, branch.Ref(),
-		author.name, author.email,
+		ea.author,
 	)
 }
 
-// gitAuthor is who the ledger's commits are written as.
-type gitAuthor struct {
-	name  string
-	email string
-}
+// parseAuthor reads --committer's `Name <email>`.
+func parseAuthor(spec string) (gitrepo.Author, error) {
+	identity, closed := strings.CutSuffix(strings.TrimSpace(spec), ">")
 
-// splitCommitter reads a `Name <email>` identity.
-func splitCommitter(spec string) (gitAuthor, error) {
-	open := strings.LastIndex(spec, "<")
-	if open < 0 || !strings.HasSuffix(strings.TrimSpace(spec), ">") {
-		return gitAuthor{}, fmt.Errorf("emit: --committer %q is not `Name <email>`", spec)
+	open := strings.LastIndex(identity, "<")
+	if !closed || open < 0 {
+		return gitrepo.Author{}, fmt.Errorf("--committer %q is not `Name <email>`", spec)
 	}
 
-	author := gitAuthor{
-		name:  strings.TrimSpace(spec[:open]),
-		email: strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(spec)[open+1:], ">")),
+	author := gitrepo.Author{
+		Name:  strings.TrimSpace(identity[:open]),
+		Email: strings.TrimSpace(identity[open+1:]),
 	}
 
-	if author.name == "" || author.email == "" {
-		return gitAuthor{}, fmt.Errorf("emit: --committer %q names no author", spec)
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
+	//mutants:equivalent conditional_binary 26 == <= no string sorts before the empty one
+	if author.Name == "" || author.Email == "" {
+		return gitrepo.Author{}, fmt.Errorf("--committer %q names no author", spec)
 	}
 
 	return author, nil

@@ -1,7 +1,7 @@
 // Git behaving in ways this package must refuse rather than misread.
 // Every world here is a real repository in a real degraded state — a
 // SHA-256 object format, a corrupt object store, a clone that vanished
-// mid-run, an identity git will not guess — because this package IS
+// mid-run, an author git will not write as — because this package IS
 // the git boundary, and a stand-in git would leave the boundary
 // untested.
 
@@ -25,8 +25,6 @@ func sha256Repo(t *testing.T) fixture {
 	git := gitCmd(t, dir)
 
 	git("init", "-q", "-b", "main", "--object-format=sha256")
-	git("config", "user.name", "t")
-	git("config", "user.email", "t@example.com")
 
 	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
@@ -126,30 +124,25 @@ func TestNoteRefusesACorruptObjectStore(t *testing.T) {
 	}
 }
 
-// TestCommitterIdentRefusesWhenGitWillNotGuess: the ledger commit
-// needs an identity from the repository's own config, and
-// user.useConfigOnly is git's own switch for "do not invent one". The
-// identity the environment exports is not the repository's, so it does
-// not answer for it (stele#675). The refusal must be named here rather
-// than an exit 128 mid-append.
-func TestCommitterIdentRefusesWhenGitWillNotGuess(t *testing.T) {
-	t.Setenv("GIT_COMMITTER_NAME", "somebody else")
-	t.Setenv("GIT_COMMITTER_EMAIL", "else@example.test")
+// TestCommitterIdentRefusesANameGitRefuses: git strips some characters
+// from a name and will not write as one with nothing left. That is
+// asked of the author given, though the repository's config names one
+// git would take, and the refusal names who was refused rather than
+// leaving an exit 128 mid-append.
+func TestCommitterIdentRefusesANameGitRefuses(t *testing.T) {
+	t.Parallel()
 
 	fx := repo(t)
 	git := gitCmd(t, fx.dir)
 
-	git("config", "--unset", "user.name")
-	git("config", "--unset", "user.email")
-	git("config", "user.useConfigOnly", "true")
+	git("config", "user.name", "the clone's own")
+	git("config", "user.email", "clone@example.test")
 
-	r, err := gitrepo.Open(t.Context(), fx.dir)
-	if err != nil {
-		t.Fatalf("Open = %v", err)
-	}
+	const want = `gitrepo: git will not write as "<>" <attest@example.test>: `
 
-	if err := r.CommitterIdent(t.Context()); err == nil || !strings.Contains(err.Error(), "no usable committer identity") {
-		t.Fatalf("CommitterIdent = %v, want the named refusal", err)
+	err := openAt(t, fx.dir).CommitterIdent(t.Context(), gitrepo.Author{Name: "<>", Email: "attest@example.test"})
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("CommitterIdent = %v, want %q", err, want)
 	}
 }
 
@@ -165,11 +158,9 @@ func TestDryRunPushRefusals(t *testing.T) {
 		dir := t.TempDir()
 		git := gitCmd(t, dir)
 		git("init", "-q", "-b", "main")
-		git("config", "user.name", "t")
-		git("config", "user.email", "t@example.com")
 		git("commit", "-q", "--allow-empty", "-m", "one")
 
-		if err := ledgerAt(t, dir).DryRunPushNotes(t.Context(), "origin", "", "HEAD"); err == nil ||
+		if err := ledgerAt(t, dir).DryRunPushNotes(t.Context(), attester(), "origin", "", "HEAD"); err == nil ||
 			!strings.Contains(err.Error(), "nothing to prove a push against") {
 			t.Fatalf("DryRunPushNotes = %v, want the absent-ref refusal", err)
 		}
@@ -180,8 +171,8 @@ func TestDryRunPushRefusals(t *testing.T) {
 
 		fx := repo(t)
 
-		if err := ledgerAt(t, fx.dir).DryRunPushNotes(t.Context(), "origin", "", "not-a-valid-object"); err == nil ||
-			!strings.Contains(err.Error(), "could not annotate") {
+		err := ledgerAt(t, fx.dir).DryRunPushNotes(t.Context(), attester(), "origin", "", "not-a-valid-object")
+		if err == nil || !strings.Contains(err.Error(), "could not annotate") {
 			t.Fatalf("DryRunPushNotes = %v, want the annotate refusal", err)
 		}
 	})
@@ -244,8 +235,6 @@ func TestHistoryRefusesAVanishedClone(t *testing.T) {
 	dir := t.TempDir()
 	git := gitCmd(t, dir)
 	git("init", "-q", "-b", "main")
-	git("config", "user.name", "t")
-	git("config", "user.email", "t@example.com")
 	git("commit", "-q", "--allow-empty", "-m", "one")
 
 	r, err := gitrepo.Open(t.Context(), dir)

@@ -244,6 +244,12 @@ Stated honestly rather than discovered:
   outside CI it is an interactive browser flow, and your
   `source.identity` must then admit a human identity.
 
+- **`emit chain` and `emit chain-append` require
+  `--committer "Name <email>"`.** It names who writes the ledger's
+  commits, whether stele clones the repository (`--clone`) or you hand
+  it yours (`--git-dir`). Nothing is read from a git config: the ledger
+  is permanent and world-readable, so its author is stated.
+
 - **`derive claims` reads GitHub's branch-protection rules API**, and
   `emit chain` requires `--claims`. On another forge you can
   hand-write the claims payload — the format is stele's, not
