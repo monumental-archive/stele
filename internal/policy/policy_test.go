@@ -104,6 +104,24 @@ func TestLoadValid(t *testing.T) {
 	}
 }
 
+// TestLoadEvaluator: a required property may name the built-in that
+// proves it, and the name reaches the policy as declared.
+func TestLoadEvaluator(t *testing.T) {
+	t.Parallel()
+
+	const since = `"since": "2026-08-09T16:29:06+01:00"`
+
+	p, err := policyfile.Load([]byte(mutate(t, since, since+`, "evaluator": "linear-history"`)))
+	if err != nil {
+		t.Fatalf("Load = %v, want a property naming its evaluator to load", err)
+	}
+
+	got := p.Source.ProtectedBranches[0].Levels[0].RequiredProperties[0].Evaluator
+	if got == nil || *got != "linear-history" {
+		t.Errorf("evaluator = %v, want linear-history", got)
+	}
+}
+
 // TestLoadWithoutDecision pins the optional section: a release
 // decision is an obligation an org declares, never a precondition of
 // using the verifier — a fresh adopter or a single repository omits
