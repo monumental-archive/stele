@@ -8,6 +8,9 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"flag"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -164,6 +167,23 @@ func TestReleasePlanCarriesADeclaredVersion(t *testing.T) {
 		t.Error("the plan does not report the version as declared")
 	case got.plan.Bump.Applied != "major" || got.plan.Bump.Requested != "minor":
 		t.Errorf("bump = %+v, want the move described and the range's vote kept", got.plan.Bump)
+	}
+}
+
+// TestPlanFirstReleaseFromUntypedMirrors: before a first release a
+// manifest carries a placeholder nobody released, so a tree nobody
+// typed the next version into is planned, as `derive bump` rewrites it.
+func TestPlanFirstReleaseFromUntypedMirrors(t *testing.T) {
+	unreleased := bumpHistory()
+	unreleased.tags = nil
+
+	got := runPlan(t, planTree(t, "0.0.0"), unreleased)
+	if got.code != exitOK {
+		t.Fatalf("release-plan = %d, want %d\nstderr: %s", got.code, exitOK, got.stderr)
+	}
+
+	if got.plan == nil || !got.plan.Release || got.plan.Version != "0.1.0" {
+		t.Errorf("plan = %+v, want the release of 0.1.0", got.plan)
 	}
 }
 
@@ -459,8 +479,9 @@ func TestReleasePlanDerivesTheSameDocumentOnBothLegs(t *testing.T) {
 // TestReleasePlanFinishesAnInterruptedPrepare: some mirrors at the last
 // release and the rest at the one being cut is what an interrupted
 // --prepare leaves, so it is planned, and the leg that writes completes
-// it. Mirrors that disagree in any other way are refused with no file
-// changed. Both legs answer every tree with one document (stele#261).
+// it. Before a first release the placeholder stands where the last
+// release would. Mirrors that disagree in any other way are refused with
+// no file changed. Both legs answer every tree with one document (stele#261).
 func TestReleasePlanFinishesAnInterruptedPrepare(t *testing.T) {
 	unreleased := bumpHistory()
 	unreleased.tags = nil
@@ -501,9 +522,15 @@ func TestReleasePlanFinishesAnInterruptedPrepare(t *testing.T) {
 		},
 		{
 			name:  "before a first release, a version that is not the one being cut",
-			cargo: "0.0.1", citation: "0.1.0", hist: unreleased, code: exitRefused,
-			drift: `the mirrors carry Cargo.toml package.version = "0.0.1" ` +
-				"before any release in this namespace; nothing released them",
+			cargo: "0.0.1", citation: "0.1.0", hist: unreleased, code: exitOK,
+			prepared:  mirrors("0.1.0", "0.1.0", "2026-08-18"),
+			additions: "CITATION.cff Cargo.toml",
+		},
+		{
+			name:  "before a first release, two versions, neither the one being cut",
+			cargo: "0.0.1", citation: "0.0.2", hist: unreleased, code: exitRefused,
+			drift: `the mirrors carry Cargo.toml package.version = "0.0.1", CITATION.cff version = "0.0.2" ` +
+				"before any release in this namespace, and they do not agree with each other",
 		},
 		{
 			// Nothing is being cut, so no rewrite can be pending.
@@ -556,5 +583,203 @@ func TestReleasePlanFinishesAnInterruptedPrepare(t *testing.T) {
 				t.Errorf("plan = %+v, want no document", planned)
 			}
 		})
+	}
+}
+
+// TestReleasePlanSaysWhatItDid: the progress stream of a run, whole
+// from its verdict on, on both legs. The tree's own path is elided.
+func TestReleasePlanSaysWhatItDid(t *testing.T) {
+	const planned = "release=true\nversion=0.10.0\ntag=v0.10.0\ndeclared=false\n"
+
+	quiet := bumpHistory()
+	quiet.messages = map[string]string{"c1": "chore: tidy"}
+
+	crate := map[string]string{
+		"Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.9.0\"\n", "CHANGELOG.md": "# Changelog\n",
+	}
+
+	for _, tt := range []struct {
+		name  string
+		files map[string]string
+		hist  *stubHistory
+		args  []string
+		says  string
+	}{
+		{name: "a plan", files: crate, hist: bumpHistory(), says: planned + "files=Cargo.toml\n"},
+		{
+			name: "a prepared tree", files: crate, hist: bumpHistory(),
+			args: []string{"--prepare", "--changelog", "CHANGELOG.md"},
+			says: planned + "files=CHANGELOG.md Cargo.toml\nprepared mirrors: Cargo.toml\n" +
+				"wrote the 0.10.0 section to <tree>/CHANGELOG.md\nprepared changelog: CHANGELOG.md\n",
+		},
+		{
+			name: "a prepared tree with mirrors in two files", files: mirrors("0.9.0", "0.9.0", "2026-01-01"),
+			hist: bumpHistory(), args: []string{"--prepare"},
+			says: planned + "files=CITATION.cff Cargo.toml\nprepared mirrors: CITATION.cff Cargo.toml\n",
+		},
+		{
+			name: "a prepared tree with no mirrors and no changelog", hist: bumpHistory(),
+			args: []string{"--prepare"}, says: planned + "files=\n",
+		},
+		{name: "a quiet range with no mirrors", hist: quiet, args: []string{"--prepare"}, says: "release=false\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := crateTree(t, tt.files)
+
+			got := runPlan(t, dir, tt.hist, tt.args...)
+			if got.code != exitOK {
+				t.Fatalf("release-plan = %d, stderr: %s", got.code, got.stderr)
+			}
+
+			said := strings.ReplaceAll(got.stderr, dir, "<tree>")
+			if from := strings.Index(said, "release="); from < 0 || said[from:] != tt.says {
+				t.Errorf("stderr = %q, want it to end %q", said, tt.says)
+			}
+		})
+	}
+}
+
+// TestReleasePlanNamesASkippedTag: a tag the names-taken check could
+// not read is said, not dropped.
+func TestReleasePlanNamesASkippedTag(t *testing.T) {
+	h := bumpHistory()
+	h.allTags = []string{"v0.9.0", "v0.9-pre-import"}
+
+	got := runPlan(t, planTree(t, "0.9.0"), h)
+	if want := `skipped "v0.9-pre-import": in the "v" namespace but not a version`; !strings.Contains(got.stderr, want) {
+		t.Errorf("stderr = %q, want %q", got.stderr, want)
+	}
+}
+
+// dateOnce is a history that dates its ref once and then cannot.
+type dateOnce struct {
+	*stubHistory
+
+	asked bool
+}
+
+func (h *dateOnce) CommitTime(ctx context.Context, ref string) (string, error) {
+	if h.asked {
+		return "", errors.New("the date went away")
+	}
+
+	h.asked = true
+
+	return h.stubHistory.CommitTime(ctx, ref)
+}
+
+// TestReleasePlanCarriesEachFailure: a step that cannot go on stops the
+// run with its own words, and no document describes what did not happen.
+func TestReleasePlanCarriesEachFailure(t *testing.T) {
+	undated := bumpHistory()
+	undated.timeErr = errors.New("no committer date")
+
+	untagged := bumpHistory()
+	untagged.allTagsErr = errors.New("no tag listing")
+
+	for _, tt := range []struct {
+		name string
+		hist deriveHistory
+		args []string
+		// spoil makes the tree one the run cannot finish on.
+		spoil func(t *testing.T, dir string)
+		says  string
+	}{
+		{name: "notes with no date", hist: undated, says: "no committer date"},
+		{
+			name: "a manifest that does not parse", hist: bumpHistory(),
+			spoil: func(t *testing.T, dir string) {
+				t.Helper()
+				writeTree(t, dir, map[string]string{"Cargo.toml": "[package\n"})
+			},
+			says: "manifest: parsing Cargo.toml",
+		},
+		{name: "names taken that cannot be listed", hist: untagged, says: "no tag listing"},
+		{
+			name: "a citation with no date to write", hist: &dateOnce{stubHistory: bumpHistory()},
+			args: []string{"--prepare"}, says: "the date went away",
+		},
+		{
+			name: "a date the citation cannot hold", hist: bumpHistory(),
+			args: []string{"--prepare", "--date", "2026-01-01 # comment"},
+			spoil: func(t *testing.T, dir string) {
+				t.Helper()
+				writeTree(t, dir, mirrors("0.9.0", "0.9.0", "2026-01-01"))
+			},
+			says: "reads back",
+		},
+		{
+			name: "a changelog that cannot be written", hist: bumpHistory(),
+			args: []string{"--prepare", "--changelog", "CHANGELOG.md"},
+			spoil: func(t *testing.T, dir string) {
+				t.Helper()
+
+				if err := os.Chmod(filepath.Join(dir, "CHANGELOG.md"), 0o400); err != nil {
+					t.Fatal(err)
+				}
+			},
+			says: "derive notes: writing the changelog",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := planTree(t, "0.9.0")
+			if tt.spoil != nil {
+				tt.spoil(t, dir)
+			}
+
+			got := runPlan(t, dir, tt.hist, tt.args...)
+			if got.code != exitRefused || !strings.Contains(got.stderr, tt.says) {
+				t.Errorf("release-plan = %d, want %d saying %q\nstderr: %s", got.code, exitRefused, tt.says, got.stderr)
+			}
+
+			if got.plan != nil {
+				t.Errorf("plan = %+v, want no document", got.plan)
+			}
+		})
+	}
+}
+
+// TestReleasePlanDatesTheCitation: --date reaches the prepared mirrors,
+// and no clock or ref is read in its place.
+func TestReleasePlanDatesTheCitation(t *testing.T) {
+	dir := write2(t, mirrors("0.9.0", "0.9.0", "2026-01-01"))
+
+	got := runPlan(t, dir, bumpHistory(), "--prepare", "--date", "2026-12-01")
+	if got.code != exitOK {
+		t.Fatalf("release-plan = %d, stderr: %s", got.code, got.stderr)
+	}
+
+	wantFiles(t, dir, mirrors("0.10.0", "0.10.0", "2026-12-01"))
+}
+
+// TestReleasePlanFlags: the mode's own flags as its help states them,
+// each default an org convention a caller may be relying on.
+func TestReleasePlanFlags(t *testing.T) {
+	const want = `  -also string
+    	comma-separated further files the release commit carries — ` +
+		`the lockfiles an ecosystem's own derivation refreshes beside the mirrors
+  -branch string
+    	branch the release commit lands on; one branch, never one per version (default "release/next")
+  -out string
+    	file to write the plan to; empty prints to stdout
+  -prepare
+    	write the tree the plan describes: the version mirrors, and the changelog section when --changelog is given
+  -staging string
+    	disposable ref the release commit is built on, ` +
+		`so the release branch never equals the default one (default "release-staging/next")
+  -subject string
+    	release commit subject template, carrying {version}; ` +
+		`the tag leg compares a candidate commit against this rendering (default "chore: release v{version}")
+`
+
+	var help bytes.Buffer
+
+	fs := flag.NewFlagSet(deriveReleasePlan, flag.ContinueOnError)
+	fs.SetOutput(&help)
+	registerPlanFlags(fs, &planArgs{})
+	fs.PrintDefaults()
+
+	if help.String() != want {
+		t.Errorf("flags = %s\nwant    %s", help.String(), want)
 	}
 }

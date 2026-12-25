@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -150,10 +151,10 @@ type Inputs struct {
 	// MirrorFiles are the version mirrors the release commit carries,
 	// from the one detection that also rewrites them.
 	MirrorFiles []string
-	// MirrorDrift names each mirror that carries neither the last
-	// release nor the one being cut, as `<path> <field> = "<value>"`;
-	// before a first release, each that does not carry the one being
-	// cut. Empty is no drift.
+	// MirrorDrift names each mirror that forbids the release, as
+	// `<path> <field> = "<value>"`, from the one judgement
+	// `derive bump` rewrites by (manifest.Set.Forbidding). Empty is no
+	// drift.
 	MirrorDrift []string
 	// Changelog is the file the notes are spliced into, when the
 	// caller keeps one.
@@ -201,6 +202,7 @@ func Assemble(in *Inputs) (*Plan, error) {
 	version := in.Next.String()
 	tag := in.TagPrefix + version
 
+	//mutants:equivalent conditional_binary 44 > != a length is never negative
 	if refusals := in.refusals(version, tag); len(refusals) > 0 {
 		return &Plan{Schema: Schema, Release: false, Refusals: refusals}, nil
 	}
@@ -231,25 +233,21 @@ func Assemble(in *Inputs) (*Plan, error) {
 func (in *Inputs) refusals(version, tag string) []Refusal {
 	var out []Refusal
 
-	for _, taken := range in.Taken {
-		if taken.Equal(in.Next) {
-			out = append(out, Refusal{
-				Cause: CauseTagTaken,
-				Detail: fmt.Sprintf(
-					"the namespace already carries %s, so minting %s would name one release twice", version, tag,
-				),
-			})
-
-			break
-		}
+	if slices.ContainsFunc(in.Taken, in.Next.Equal) {
+		out = append(out, Refusal{
+			Cause: CauseTagTaken,
+			Detail: fmt.Sprintf(
+				"the namespace already carries %s, so minting %s would name one release twice", version, tag,
+			),
+		})
 	}
 
-	// Each mirror must carry the version last released or the one being
-	// released, which is that release's own write (a re-run, or a run
-	// that finishes an interrupted one). Anything else is a mirror that
-	// moved on its own, which is evidence — surfaced, never overwritten.
+	// Which mirrors forbid the release is judged where mirrors are
+	// defined; this only words it. With no release to have moved from,
+	// the one thing mirrors can show is that they disagree.
+	//mutants:equivalent conditional_binary 5 > != a length is never negative
 	if len(in.MirrorDrift) > 0 {
-		why := "before any release in this namespace; nothing released them"
+		why := "before any release in this namespace, and they do not agree with each other"
 		if in.Base != nil {
 			why = fmt.Sprintf("but the last release is %s; a mirror that moved on its own is evidence", in.Base)
 		}
@@ -268,18 +266,13 @@ func (in *Inputs) refusals(version, tag string) []Refusal {
 // the old half of a rename — a deletion the commit must carry, or the
 // rename never lands.
 func (in *Inputs) commit(version string) (*Commit, error) {
-	named := make([]string, 0, len(in.MirrorFiles)+len(in.Also)+1)
-	named = append(named, in.MirrorFiles...)
-	named = append(named, in.Also...)
-
-	if in.Changelog != "" {
-		named = append(named, in.Changelog)
-	}
-
+	// No changelog is the empty path, which names no file.
+	named := slices.Concat(in.MirrorFiles, in.Also, []string{in.Changelog})
 	commit := &Commit{Subject: strings.ReplaceAll(in.Subject, VersionToken, version)}
 	seen := map[string]bool{}
 
 	for _, path := range named {
+		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if path == "" || seen[path] {
 			continue
 		}
