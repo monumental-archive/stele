@@ -3,8 +3,9 @@
 All notable changes to this project are recorded here.
 
 <!-- rumdl-disable MD013 -->
-<!-- an entry is a commit subject, or a breaking change's footer on
-one line: a record of history, and neither is prose to reflow -->
+<!-- an entry is a commit subject, or on one line the footer that
+speaks for it (BREAKING CHANGE, Release-Note): a record of history,
+and none of them is prose to reflow -->
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
