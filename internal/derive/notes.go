@@ -69,9 +69,9 @@ type NotesOptions struct {
 	// reproduced.
 	Order []string
 
-	// BreakingGroup heads the breaking changes, which are lifted out of
-	// their type's group. A break rendered identically to a feature is
-	// the one fact a reader most needs and cannot recover; Keep a
+	// BreakingGroup heads what broke, which stands apart from what each
+	// type's group says changed. A break rendered identically to a feature
+	// is the one fact a reader most needs and cannot recover; Keep a
 	// Changelog has no group for it, so this one is named here.
 	BreakingGroup string
 
@@ -190,11 +190,14 @@ func (n *Notes) Render(rel Release, commits []convcommit.Commit) (string, error)
 	return b.String(), nil
 }
 
-// group sorts commits under their headings, lifting breaking changes out
-// of their type's group. Entries under a heading are ordered by scope,
-// the unscoped first, so what a release changed in one part reads
-// together; within a scope they keep the order the commits landed — the
-// history's own order, not one this package invents.
+// group sorts the commits' entries under their headings. A commit has
+// entries of its own, which say what changed, and an entry for each break
+// its footers describe, which say what broke: two facts for two readers,
+// so the second stand under the breaking heading beside the first under
+// their type's. Entries under a heading are ordered by scope, the
+// unscoped first, so what a release changed in one part reads together;
+// within a scope they keep the order the commits landed — the history's
+// own order, not one this package invents.
 //
 // A type with no heading, absent or declared, groups under the empty
 // one, which NewNotes lets no ordering hold: it renders nothing.
@@ -204,41 +207,51 @@ func (n *Notes) group(commits []convcommit.Commit) map[string][]entry {
 	for i := range commits {
 		commit := &commits[i]
 
-		// The pull request number lives in the subject whatever the entry
+		// The pull request number lives in the subject whatever an entry
 		// ends up saying, so it is taken from there in every case.
-		e := splitPR(commit.Description())
-		e.scope = commit.Scope()
-		e.text = cmp.Or(releaseNote(commit), e.text)
+		subject := splitPR(commit.Description())
+		subject.scope = commit.Scope()
+
+		own := each(subject, releaseNotes(commit))
+		//mutants:equivalent conditional_binary 6 == <= no length is negative
+		if len(own) == 0 {
+			own = []entry{subject}
+		}
 
 		// A scoped key wins over the bare type, so `chore(deps)` can
 		// carry a heading while bare `chore` stays out of the notes —
 		// the release-commit/dependency-bump split every changelog
 		// convention wants and type-only grouping cannot express.
 		headline, scoped := n.opts.Groups[commit.Type()+"("+commit.Scope()+")"]
+		if !scoped {
+			headline = n.opts.Groups[commit.Type()]
+		}
 
-		switch {
 		// Over unmapped and declared-silent types alike: silence is about
 		// noise, and a breaking change is never noise. A convention that
 		// could silence a break would hide the one fact a reader most
 		// needs and cannot recover.
-		//
-		// Under a breaking heading, a footer-declared break describes
-		// itself: s12 makes the footer the description of what broke,
-		// while the subject describes the change that broke it. "docs: a
-		// note" under Breaking tells a reader nothing; the footer tells
-		// them what to fix. A break declared by "!" alone has no footer,
-		// and says what every other commit does.
-		//mutants:equivalent conditional_binary 31 != > no string sorts before the empty one
-		case commit.IsBreaking() && n.opts.BreakingGroup != "":
-			headline = n.opts.BreakingGroup
-			e.text = cmp.Or(oneLine(commit.BreakingDescription()), e.text)
-		case scoped:
-			e.scope = "" // it chose the heading, which already says it
-		default:
-			headline = n.opts.Groups[commit.Type()]
+		//mutants:equivalent conditional_binary 29 != > no string sorts before the empty one
+		if commit.IsBreaking() && n.opts.BreakingGroup != "" {
+			breaks := each(subject, commit.Breaks())
+
+			// No footer says what broke, so what changed is all there is
+			// to say of it.
+			//mutants:equivalent conditional_binary 7 == <= no length is negative
+			if len(breaks) == 0 {
+				headline, scoped = n.opts.BreakingGroup, false
+			}
+
+			grouped[n.opts.BreakingGroup] = merge(grouped[n.opts.BreakingGroup], breaks...)
 		}
 
-		grouped[headline] = merge(grouped[headline], e)
+		if scoped {
+			for j := range own {
+				own[j].scope = "" // it chose the heading, which already says it
+			}
+		}
+
+		grouped[headline] = merge(grouped[headline], own...)
 	}
 
 	for _, entries := range grouped {
@@ -248,40 +261,61 @@ func (n *Notes) group(commits []convcommit.Commit) map[string][]entry {
 	return grouped
 }
 
-// merge adds one entry to those under its heading. An entry that says
-// what an earlier one said, about the same part, is that entry again: the
-// reader learns nothing from the second line but its pull request, so
-// that is what the first one gains.
-func merge(entries []entry, e entry) []entry {
-	at := slices.IndexFunc(entries, func(said entry) bool {
-		return said.scope == e.scope && said.text == e.text
-	})
-	if at < 0 {
-		return append(entries, e)
-	}
+// each makes an entry of every value that says something, in the order
+// given. All of them carry the scope and the pull request of about, the
+// commit they speak for.
+func each(about entry, values []string) []entry {
+	var entries []entry
 
-	for _, pr := range e.prs {
-		if !slices.Contains(entries[at].prs, pr) {
-			entries[at].prs = append(entries[at].prs, pr)
+	for _, value := range values {
+		text := oneLine(value)
+		//mutants:equivalent conditional_binary 6 != > no string sorts before the empty one
+		if text != "" {
+			entries = append(entries, entry{scope: about.scope, text: text, prs: about.prs})
 		}
 	}
 
 	return entries
 }
 
-// releaseNote reads the commit's Release-Note footer, the first that says
-// something, and is empty when none does. The token is matched without
-// case, as git matches a trailer's.
-func releaseNote(commit *convcommit.Commit) string {
-	var note string
+// merge adds entries to those under one heading. An entry that says what
+// an earlier one said, about the same part, is that entry again: the
+// reader learns nothing from the second line but its pull request, so
+// that is what the first one gains.
+func merge(entries []entry, added ...entry) []entry {
+	for _, e := range added {
+		at := slices.IndexFunc(entries, func(said entry) bool {
+			return said.scope == e.scope && said.text == e.text
+		})
+		if at < 0 {
+			entries = append(entries, e)
 
-	for _, footer := range commit.Footers() {
-		if strings.EqualFold(footer.Token(), releaseNoteToken) {
-			note = cmp.Or(note, oneLine(footer.Value()))
+			continue
+		}
+
+		for _, pr := range e.prs {
+			if !slices.Contains(entries[at].prs, pr) {
+				entries[at].prs = append(entries[at].prs, pr)
+			}
 		}
 	}
 
-	return note
+	return entries
+}
+
+// releaseNotes reads the value of every Release-Note footer the commit
+// has, in the order written. The token is matched without case, as git
+// matches a trailer's.
+func releaseNotes(commit *convcommit.Commit) []string {
+	var notes []string
+
+	for _, footer := range commit.Footers() {
+		if strings.EqualFold(footer.Token(), releaseNoteToken) {
+			notes = append(notes, footer.Value())
+		}
+	}
+
+	return notes
 }
 
 // oneLine joins a footer's value into the one line an entry is, every run
