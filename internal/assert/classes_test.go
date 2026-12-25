@@ -327,7 +327,7 @@ func TestExpansionLoadRefusals(t *testing.T) {
 			`{"kind": "after", "class": "t", "output": "k"}, {"kind": "after", "class": "u", "output": "k"}`,
 			"", `.output "k" is already`,
 		},
-		{"a parameter no kind reads", `{"kind": "after", "class": "t", "unless": "x"}`, "", "unknown field"},
+		{"a parameter no kind reads", `{"kind": "after", "class": "t", "unless": "x"}`, "", "unknown object member name"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

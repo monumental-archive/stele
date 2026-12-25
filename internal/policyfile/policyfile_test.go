@@ -195,7 +195,7 @@ func TestLoadRefusals(t *testing.T) {
 		},
 		{
 			"a key no section owns", document(issuerMember, trustMember, `"surprise": true`),
-			`policy: jsonx: decode: json: unknown field "surprise"`,
+			`policy: jsonx: decode: unknown object member name "surprise"`,
 		},
 		{"no issuer", document(trustMember), "policy: issuer must be present and https"},
 		{
@@ -223,7 +223,7 @@ func TestLoadRefusals(t *testing.T) {
 			// (stele#494): the key that restated it is gone.
 			"a continuous section naming its own signer",
 			document(issuerMember, trustMember, evidenceMember(`"continuous": {"signerWorkflow": "acme/signer/s.yml"},`, "")),
-			`policy: jsonx: decode: json: unknown field "signerWorkflow"`,
+			`policy: jsonx: decode: unknown object member name "signerWorkflow" within "/evidence/continuous"`,
 		},
 		{
 			"a class owing a name outside the closed set",
