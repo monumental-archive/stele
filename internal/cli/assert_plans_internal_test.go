@@ -14,7 +14,7 @@ import (
 )
 
 const plansTestPolicy = `{
-  "schema": 10,
+  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {

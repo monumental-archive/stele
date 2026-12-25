@@ -890,7 +890,7 @@ func storeSnapshot(t *testing.T) snapshotFiles {
 	dir := filepath.Dir(snap)
 	policy := filepath.Join(dir, "store-policy.json")
 
-	content := `{"schema": 10, "issuer": "https://token.actions.githubusercontent.com",
+	content := `{"schema": 11, "issuer": "https://token.actions.githubusercontent.com",
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 	    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",

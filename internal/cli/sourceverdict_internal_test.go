@@ -935,7 +935,7 @@ func TestVerifySourceVSARefusals(t *testing.T) {
 	w.repo.Annotated("v1.2.4", w.commit, srcMinter, true)
 
 	bare := sourcePolicy(t, false, signingEpochs)
-	notAPolicy := writePolicy(t, `{"schema": 10}`)
+	notAPolicy := writePolicy(t, `{"schema": 11}`)
 
 	tests := []struct {
 		name  string

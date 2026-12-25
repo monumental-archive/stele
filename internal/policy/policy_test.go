@@ -15,7 +15,7 @@ import (
 // this document with exactly one fact broken, so a failing row names
 // its guard and nothing else.
 const valid = `{
-  "schema": 10,
+  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {
     "provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
@@ -237,22 +237,22 @@ func TestLoadRefusals(t *testing.T) {
 		want string
 	}{
 		{"not json at all", valid, "not json", "decode"},
-		{"unknown field", `"schema": 10`, `"schema": 10, "surprise": true`, wantUnknownField},
+		{"unknown field", `"schema": 11`, `"schema": 11, "surprise": true`, wantUnknownField},
 		{
 			"a key in another case",
 			`"issuer": "https://token.example.com"`,
 			`"ISSUER": "https://token.example.com"`,
 			`unknown object member name "ISSUER"`,
 		},
-		{"schema absent", `"schema": 10,`, ``, "schema is absent"},
-		{"schema newer", `"schema": 10`, schemaPlusOne(), "not the implemented schema"},
+		{"schema absent", `"schema": 11,`, ``, "schema is absent"},
+		{"schema newer", `"schema": 11`, schemaPlusOne(), "not the implemented schema"},
 		// The gate fires FIRST (stele#107): a schema-1 document
 		// carrying the pre-#84 vocabulary this decoder no longer knows
 		// must refuse as a VERSION mismatch, never incidentally as an
 		// unknown field — that is the whole reason the gate exists.
 		{
 			"old schema with old vocabulary is a version error",
-			`"schema": 10`,
+			`"schema": 11`,
 			`"schema": 1, "storeVsaFromCanon": true`,
 			"not the implemented schema",
 		},

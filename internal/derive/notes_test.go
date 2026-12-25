@@ -612,3 +612,81 @@ func TestRenderEntries(t *testing.T) {
 		})
 	}
 }
+
+// What a release says of a record that lost lines: a measurement a
+// reader can repeat, so it stands whatever the commits said, after all of
+// them, and the path is printed as the tree holds it. Every row asserts
+// the whole of what renders beneath the version line.
+func TestRenderRecordEntries(t *testing.T) {
+	const recorded = " lines v1.0.0 recorded are changed or gone\n"
+
+	for _, tc := range []struct {
+		name    string
+		commits []string
+		records []derive.Record
+		want    string
+	}{
+		{
+			name: "a record that lost lines is an entry under Breaking after the commits'",
+			commits: []string{
+				"feat(cli)!: one verb",
+				"fix: one range\n\nBREAKING CHANGE: the old range is gone.",
+			},
+			records: []derive.Record{{Path: "api/v1.txt", Recorded: 104, Lost: 19}},
+			want: "\n### Breaking\n\n- the old range is gone.\n- **cli:** one verb\n" +
+				"- `api/v1.txt`: 19 of the 104" + recorded +
+				"\n### Fixed\n\n- one range\n",
+		},
+		{
+			name:    "two records print in path order",
+			commits: []string{"fix: a thing"},
+			records: []derive.Record{{Path: "a.txt", Recorded: 2, Lost: 1}, {Path: "b.txt", Recorded: 1, Lost: 1}},
+			want: "\n### Breaking\n\n- `a.txt`: 1 of the 2" + recorded + "- `b.txt`: 1 of the 1" + recorded +
+				"\n### Fixed\n\n- a thing\n",
+		},
+		{
+			name:    "a record that lost nothing prints nothing",
+			commits: []string{"fix: a thing"},
+			records: []derive.Record{{Path: "a.txt", Recorded: 2}},
+			want:    "\n### Fixed\n\n- a thing\n",
+		},
+		{
+			name:    "a path holding a newline is one line",
+			records: []derive.Record{{Path: "a\n## b.txt", Recorded: 2, Lost: 1}},
+			want:    "\n### Breaking\n\n- `a ## b.txt`: 1 of the 2" + recorded,
+		},
+		{
+			name:    "a path holding __ is printed as it is",
+			records: []derive.Record{{Path: "web/__snapshots__/a.json", Recorded: 2, Lost: 1}},
+			want:    "\n### Breaking\n\n- `web/__snapshots__/a.json`: 1 of the 2" + recorded,
+		},
+		{
+			name:    "a path holding a backtick takes a longer fence",
+			records: []derive.Record{{Path: "a``b`c.txt", Recorded: 2, Lost: 1}},
+			want:    "\n### Breaking\n\n- ```a``b`c.txt```: 1 of the 2" + recorded,
+		},
+		{
+			name: "a path ending in a backtick is padded",
+			records: []derive.Record{
+				{Path: "a.txt`", Recorded: 2, Lost: 1},
+				{Path: "`b.txt", Recorded: 2, Lost: 1},
+			},
+			want: "\n### Breaking\n\n- `` a.txt` ``: 1 of the 2" + recorded + "- `` `b.txt ``: 1 of the 2" + recorded,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := testNotes(t).Render(derive.Release{
+				Version: mustVersion(t, "2.0.0"), Previous: mustVersion(t, "1.0.0"), TagPrefix: "v",
+				Date: "2026-12-25", Records: tc.records,
+			}, parseAll(t, tc.commits...))
+			if err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+
+			want := "## [2.0.0](https://example.test/o/r/compare/v1.0.0...v2.0.0) - 2026-12-25\n" + tc.want
+			if got != want {
+				t.Errorf("Render() =\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}

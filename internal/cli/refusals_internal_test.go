@@ -121,7 +121,7 @@ func TestAssertUsageMatrix(t *testing.T) {
 	dir := t.TempDir()
 
 	notAPolicy := filepath.Join(dir, "not-a-policy.json")
-	if err := os.WriteFile(notAPolicy, []byte(`{"schema": 10}`), 0o600); err != nil {
+	if err := os.WriteFile(notAPolicy, []byte(`{"schema": 11}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

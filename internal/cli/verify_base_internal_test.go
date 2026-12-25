@@ -46,7 +46,7 @@ func basePolicy() string { return scopedPolicy(orgSigner, "github-hosted") }
 
 // scopedPolicy is basePolicy with the scope's runner environment named.
 func scopedPolicy(signer, runner string) string {
-	return `{"schema": 10, "issuer": "https://token.actions.githubusercontent.com",
+	return `{"schema": 11, "issuer": "https://token.actions.githubusercontent.com",
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 	    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
@@ -265,7 +265,7 @@ func TestVerifyBaseRecorded(t *testing.T) {
 // with the identity the schema document's example spells — each
 // repository signing with its own publish workflow at the release tag.
 func documentedPolicy() string {
-	return `{"schema": 10, "issuer": "https://token.actions.githubusercontent.com",
+	return `{"schema": 11, "issuer": "https://token.actions.githubusercontent.com",
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 	    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
@@ -460,7 +460,7 @@ func TestVerifyBaseUsage(t *testing.T) {
 			`--bind names group "major" twice — one group, one value`,
 		},
 		{"an unknown flag", "", []string{"--refs", pgBaseRef}, "flag provided but not defined: -refs"},
-		{"a policy that does not load", `{"schema": 10}`, nil, ": policy: issuer must be present"},
+		{"a policy that does not load", `{"schema": 11}`, nil, ": policy: issuer must be present"},
 		{"a policy with no base section", noSection, nil, "declares no evidence.baseImages section — there is" +
 			" nothing to judge a base against"},
 		{

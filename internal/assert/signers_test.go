@@ -48,7 +48,7 @@ func signersPolicyOver(t *testing.T, logURL, issuer, signers, pop string) *asser
 	t.Helper()
 
 	doc := fmt.Sprintf(`{
-  "schema": 10,
+  "schema": 11,
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": %q,
   "population": %s,

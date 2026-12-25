@@ -154,7 +154,7 @@ var (
 // sections a row is about.
 func storePolicy(sections ...string) string {
 	return `{
-  "schema": 10,
+  "schema": 11,
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": "https://token.actions.githubusercontent.com",
   "evidence": {
@@ -1210,7 +1210,7 @@ func TestBaseImagesEpochBothDirections(t *testing.T) {
 	t.Run("the old block at the old epoch refuses as a version", func(t *testing.T) {
 		t.Parallel()
 
-		doc := strings.Replace(storePolicy(oldShape), `"schema": 10`, `"schema": 6`, 1)
+		doc := strings.Replace(storePolicy(oldShape), `"schema": 11`, `"schema": 6`, 1)
 
 		_, err := loadPolicy(doc)
 		want := fmt.Sprintf("schema 6 is not the implemented schema %d", jsonx.Epoch)

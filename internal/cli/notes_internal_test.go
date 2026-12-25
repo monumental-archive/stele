@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,16 +64,12 @@ func TestNotesPrintsASection(t *testing.T) {
 		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
 	}
 
-	for _, want := range []string{
-		"## [1.1.0](https://example.test/o/r/compare/v1.0.0...v1.1.0) - 2026-08-16",
-		"### Added",
-		"- add a thing ([#12](https://example.test/o/r/pull/12))",
-		"### Fixed",
-		"- repair another ([#13](https://example.test/o/r/pull/13))",
-	} {
-		if !strings.Contains(got.stdout, want) {
-			t.Errorf("stdout =\n%s\nwant it to contain %q", got.stdout, want)
-		}
+	want := "base 1.0.0, 2 commit(s) in range\n" +
+		"## [1.1.0](https://example.test/o/r/compare/v1.0.0...v1.1.0) - 2026-08-16\n" +
+		"\n### Added\n\n- add a thing ([#12](https://example.test/o/r/pull/12))\n" +
+		"\n### Fixed\n\n- repair another ([#13](https://example.test/o/r/pull/13))\n"
+	if got.stdout != want {
+		t.Errorf("stdout =\n%s\nwant\n%s", got.stdout, want)
 	}
 }
 
@@ -194,22 +191,12 @@ func TestNotesSplicesIntoAChangelog(t *testing.T) {
 		t.Errorf("stdout = %q, want it to say what it wrote", got.stdout)
 	}
 
-	content := readFile(t, path)
-
-	if !strings.HasPrefix(content, preamble) {
-		t.Errorf("content =\n%s\nwant the preamble untouched", content)
-	}
-
-	// Newest first: the new section must precede the one it supersedes.
-	newer := strings.Index(content, "## 1.1.0 - ")
-	old := strings.Index(content, "## [1.0.0]")
-
-	if newer < 0 || old < 0 || newer > old {
-		t.Errorf("content =\n%s\nwant 1.1.0 above 1.0.0", content)
-	}
-
-	if !strings.Contains(content, "- the first thing") {
-		t.Error("the older section was lost")
+	// Newest first: the new section precedes the one it supersedes, a
+	// blank line between them, and nothing else of the file moves.
+	want := preamble + "## 1.1.0 - 2026-08-16\n" +
+		"\n### Added\n\n- add a thing (#12)\n\n### Fixed\n\n- repair another (#13)\n\n" + older
+	if content := readFile(t, path); content != want {
+		t.Errorf("content =\n%s\nwant\n%s", content, want)
 	}
 }
 
@@ -331,13 +318,66 @@ func TestNotesSpliceMissingFile(t *testing.T) {
 }
 
 func TestParseGroups(t *testing.T) {
-	groups, err := parseGroups(" feat=Added , fix=Fixed ,, ")
+	groups, err := parseGroups(" feat=Added ,, fix=Fixed , ")
 	if err != nil {
 		t.Fatalf("parseGroups: %v", err)
 	}
 
 	if len(groups) != 2 || groups["feat"] != "Added" || groups["fix"] != "Fixed" {
 		t.Errorf("parseGroups = %v", groups)
+	}
+}
+
+// What cannot be rendered is no text at all, and so is a range that
+// releases nothing: nothing stands in for a section.
+func TestRenderNotesAnswersNothing(t *testing.T) {
+	quiet := releaseHistory()
+	quiet.messages = map[string]string{"a": "chore: tidy", "b": "chore: tidy again"}
+
+	undated := releaseHistory()
+	undated.timeErr = errors.New("git said no")
+
+	conventions := notesArgs{groups: "feat=Added", order: "Added"}
+
+	for _, tc := range []struct {
+		name  string
+		hist  *stubHistory
+		notes notesArgs
+		want  string
+	}{
+		{name: "nothing is released", hist: quiet, notes: conventions},
+		{
+			name: "a malformed group", hist: releaseHistory(), notes: notesArgs{groups: "feat"},
+			want: `derive notes: "feat" is not type=Heading`,
+		},
+		{
+			name: "a heading in no ordering", hist: releaseHistory(), notes: notesArgs{groups: "feat=Added"},
+			want: `derive: heading "Added" for type "feat" appears in no ordering`,
+		},
+		{name: "no date", hist: undated, notes: conventions, want: "git said no"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			withHistory(e, tc.hist, nil)
+
+			da := &deriveArgs{ref: "HEAD", prefix: "v", votes: voteFlags{minor: "feat", silent: "chore"}, notes: &tc.notes}
+
+			d, err := deriveRelease(t.Context(), e, da, &latch{w: io.Discard})
+			if err != nil {
+				t.Fatalf("deriveRelease: %v", err)
+			}
+
+			said := ""
+
+			got, err := renderNotes(t.Context(), da, d)
+			if err != nil {
+				said = err.Error()
+			}
+
+			if got != "" || said != tc.want {
+				t.Errorf("renderNotes() = %q, %q; want no text and %q", got, said, tc.want)
+			}
+		})
 	}
 }
 

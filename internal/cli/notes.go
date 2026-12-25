@@ -9,6 +9,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/derive"
@@ -38,6 +40,7 @@ func parseGroups(s string) (map[string]string, error) {
 
 	for pair := range strings.SplitSeq(s, ",") {
 		pair = strings.TrimSpace(pair)
+		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if pair == "" {
 			continue
 		}
@@ -81,6 +84,7 @@ func runDeriveNotes(ctx context.Context, e *env, da *deriveArgs, out *latch) err
 		return err
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if da.notes.changelog == "" {
 		out.logf("%s", strings.TrimRight(section, "\n"))
 
@@ -100,7 +104,7 @@ func runDeriveNotes(ctx context.Context, e *env, da *deriveArgs, out *latch) err
 // the empty string rather than an error: there is no defect in a quiet
 // range.
 func renderNotes(ctx context.Context, da *deriveArgs, d *derived) (string, error) {
-	na := &da.notes
+	na := da.notes
 
 	next, releases := d.decision.Next()
 	if !releases {
@@ -125,6 +129,7 @@ func renderNotes(ctx context.Context, da *deriveArgs, d *derived) (string, error
 	}
 
 	date := na.date
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if date == "" {
 		// The ref's own committer date, never a wall clock: a renderer
 		// that reads the time renders a different document every run, and
@@ -139,6 +144,7 @@ func renderNotes(ctx context.Context, da *deriveArgs, d *derived) (string, error
 		Previous:  d.base.Version,
 		TagPrefix: da.prefix,
 		Date:      date,
+		Records:   d.records,
 	}, d.commits)
 }
 
@@ -196,6 +202,7 @@ func spliced(path, section, version, tag string) ([]byte, error) {
 	// A file with no preamble gets none invented for it: writing the
 	// separator unconditionally would start an adopted empty changelog
 	// with two blank lines, which is what first-line lint rules refuse.
+	//mutants:equivalent conditional_binary 51 != > no string sorts before the empty one
 	if before := strings.TrimRight(at.before, "\n"); before != "" {
 		b.WriteString(before)
 		b.WriteString("\n\n")
@@ -232,43 +239,16 @@ type split struct {
 	found    bool
 }
 
-// mentionsVersion reports whether the line carries any needle as a
+// mentionsVersion reports whether the line carries any of the names as a
 // whole token — bounded on each side by a character that could not be
 // part of a version. SemVer's alphabet (§9, §10) is alphanumerics,
 // ".", "-" and "+"; anything else, or the line's edge, delimits.
-func mentionsVersion(line string, needles ...string) bool {
-	for _, needle := range needles {
-		for from := 0; ; {
-			at := strings.Index(line[from:], needle)
-			if at < 0 {
-				break
-			}
+func mentionsVersion(line string, names ...string) bool {
+	const edge = `[^0-9A-Za-z.+-]`
 
-			at += from
-
-			end := at + len(needle)
-			if (at == 0 || !isVersionChar(line[at-1])) &&
-				(end == len(line) || !isVersionChar(line[end])) {
-				return true
-			}
-
-			from = at + 1
-		}
-	}
-
-	return false
-}
-
-// isVersionChar reports whether b can appear inside a semantic version.
-func isVersionChar(b byte) bool {
-	switch {
-	case b >= '0' && b <= '9', b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z':
-		return true
-	case b == '.', b == '-', b == '+':
-		return true
-	default:
-		return false
-	}
+	return slices.ContainsFunc(names, func(name string) bool {
+		return regexp.MustCompile(`(^|` + edge + `)` + regexp.QuoteMeta(name) + `($|` + edge + `)`).MatchString(line)
+	})
 }
 
 // cutAtFirstSection splits a changelog at its newest section heading.

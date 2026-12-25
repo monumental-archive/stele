@@ -43,7 +43,7 @@ var (
 )
 
 const policyJSON = `{
-  "schema": 10,
+  "schema": 11,
   "issuer": "` + issuer + `",
   "trust": {
     "provenance": {"signerWorkflow": "` + signerWF + `"},

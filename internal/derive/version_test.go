@@ -66,28 +66,40 @@ func TestParseTag(t *testing.T) {
 		prefix  string
 		in      string
 		want    string
-		wantErr bool
+		refusal string
 	}{
 		{name: "plain tag", prefix: "v", in: "v1.2.3", want: "1.2.3"},
 		{name: "prerelease tag", prefix: "v", in: "v1.0.0-rc.1", want: "1.0.0-rc.1"},
 		{name: "build metadata tag", prefix: "v", in: "v1.0.0+exp.sha.5114f8", want: "1.0.0+exp.sha.5114f8"},
 		// A real monorepo namespace, from a repository carrying seven.
 		{name: "component namespace", prefix: "edtf-core-v", in: "edtf-core-v1.0.0", want: "1.0.0"},
-		{name: "no prefix at all", prefix: "v", in: "1.2.3", wantErr: true},
-		{name: "uppercase V is a different ref", prefix: "v", in: "V1.2.3", wantErr: true},
-		{name: "prefix alone", prefix: "v", in: "v", wantErr: true},
-		{name: "partial version", prefix: "v", in: "v1.2", wantErr: true},
-		{name: "leading zero", prefix: "v", in: "v01.2.3", wantErr: true},
-		{name: "not a version at all", prefix: "v", in: "vlatest", wantErr: true},
+		{
+			name: "no prefix at all", prefix: "v", in: "1.2.3",
+			refusal: `derive: tag "1.2.3" is not in the "v" namespace`,
+		},
+		{
+			name: "uppercase V is a different ref", prefix: "v", in: "V1.2.3",
+			refusal: `derive: tag "V1.2.3" is not in the "v" namespace`,
+		},
+		{name: "prefix alone", prefix: "v", in: "v", refusal: `derive: tag "v": `},
+		{name: "partial version", prefix: "v", in: "v1.2", refusal: `derive: tag "v1.2": `},
+		{name: "leading zero", prefix: "v", in: "v01.2.3", refusal: `derive: tag "v01.2.3": `},
+		{name: "not a version at all", prefix: "v", in: "vlatest", refusal: `derive: tag "vlatest": `},
 		// Both real, from monument-legacy.
-		{name: "pre-adoption debris in the namespace", prefix: "v", in: "v0.9-pre-import", wantErr: true},
-		{name: "another component's tag", prefix: "v", in: "edtf-cli-v1.0.0", wantErr: true},
+		{
+			name: "pre-adoption debris in the namespace", prefix: "v", in: "v0.9-pre-import",
+			refusal: `derive: tag "v0.9-pre-import": `,
+		},
+		{
+			name: "another component's tag", prefix: "v", in: "edtf-cli-v1.0.0",
+			refusal: `derive: tag "edtf-cli-v1.0.0" is not in the "v" namespace`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := derive.ParseTag(tc.prefix, tc.in)
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("ParseTag(%q, %q) = %s, want an error", tc.prefix, tc.in, got)
+			if tc.refusal != "" {
+				if err == nil || !strings.HasPrefix(err.Error(), tc.refusal) {
+					t.Fatalf("ParseTag(%q, %q) = %s, %v; want %q", tc.prefix, tc.in, got, err, tc.refusal)
 				}
 
 				return
@@ -170,8 +182,13 @@ func TestLatestTag(t *testing.T) {
 		// not debris inside it, and must not be named on a clean run.
 		{
 			name:   "a sibling namespace sharing the prefix is not debris",
-			prefix: "v", tags: []string{"vault-v1.2.3", "vlatest", "v1.0.0"},
+			prefix: "v", tags: []string{"vault-v1.2.3", "vlatest", "vx1.0.0", "v1.0.0"},
 			wantVersion: "1.0.0", wantTag: "v1.0.0",
+		},
+		{
+			name:   "a version may begin with the last digit",
+			prefix: "v", tags: []string{"v8.0.0", "v9.0.0"},
+			wantVersion: "9.0.0", wantTag: "v9.0.0",
 		},
 		// The tag is REPORTED, not recomposed. edtf published its
 		// extension under a per-crate scheme before the import, and the
@@ -221,48 +238,115 @@ func TestNewRulesRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		minor, silent []string
+		want          string
 	}{
-		{name: "empty type in minor", minor: []string{""}},
-		{name: "empty type in silent", silent: []string{""}},
-		{name: "type listed twice across lists", minor: []string{"feat"}, silent: []string{"feat"}},
-		{name: "type listed twice in one list", minor: []string{"feat", "feat"}},
+		{name: "empty type in minor", minor: []string{""}, want: "derive: an empty commit type cannot vote"},
+		{name: "empty type in silent", silent: []string{""}, want: "derive: an empty commit type cannot vote"},
+		{
+			name: "type listed twice across lists", minor: []string{"feat"}, silent: []string{"feat"},
+			want: `derive: commit type "feat" is listed twice`,
+		},
+		{
+			name: "type listed twice in one list", minor: []string{"feat", "feat"},
+			want: `derive: commit type "feat" is listed twice`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := derive.NewRules(tc.minor, tc.silent, false); err == nil {
-				t.Fatal("NewRules accepted an ambiguous rule set")
+			if _, err := derive.NewRules(tc.minor, tc.silent, false); err == nil || err.Error() != tc.want {
+				t.Fatalf("NewRules() = %v, want %q", err, tc.want)
 			}
 		})
 	}
 }
 
 func TestDecideRefuses(t *testing.T) {
-	t.Run("rules not built by NewRules", func(t *testing.T) {
-		var zero derive.Rules
+	candidate, err := semver.StrictNewVersion("1.2.0-rc.1")
+	if err != nil {
+		t.Fatalf("StrictNewVersion: %v", err)
+	}
 
-		if _, err := zero.Decide(mustVersion(t, "1.0.0"), nil); err == nil {
-			t.Fatal("a zero Rules decided a version; an unbuilt rule set must not vote silently")
-		}
-	})
+	for _, tc := range []struct {
+		name  string
+		rules derive.Rules
+		base  *semver.Version
+		want  string
+	}{
+		{
+			name: "rules not built by NewRules", base: mustVersion(t, "1.0.0"),
+			want: "derive: rules were not built by NewRules",
+		},
+		{
+			name: "no base", rules: testRules(t, false),
+			want: "derive: no base version to measure the range from",
+		},
+		// Also the one input where the library's IncPatch means "promote
+		// the candidate" rather than "increment the patch": refusing it
+		// keeps that ambiguity unreachable instead of resolved by accident.
+		{
+			name: "a prerelease base", rules: testRules(t, false), base: candidate,
+			want: "derive: base 1.2.0-rc.1 is a prerelease; promote or pin it before deciding a bump",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := tc.rules.Decide(tc.base, nil, nil); err == nil || err.Error() != tc.want {
+				t.Errorf("Decide() = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
 
-	t.Run("no base", func(t *testing.T) {
-		if _, err := testRules(t, false).Decide(nil, nil); err == nil {
-			t.Fatal("a nil base decided a version")
-		}
-	})
+// A record that lost a line is a vote like a commit's, and the largest
+// one there is: every rule after the vote treats the two alike.
+func TestDecideTakesARecordsVote(t *testing.T) {
+	kept := derive.Record{Path: "api/a.txt", Recorded: 3}
+	lost := derive.Record{Path: "api/b.txt", Recorded: 3, Lost: 1}
 
-	// Also the one input where the library's IncPatch means "promote the
-	// candidate" rather than "increment the patch": refusing it keeps
-	// that ambiguity unreachable instead of resolved by accident.
-	t.Run("prerelease base", func(t *testing.T) {
-		base, err := semver.StrictNewVersion("1.2.0-rc.1")
-		if err != nil {
-			t.Fatalf("StrictNewVersion: %v", err)
-		}
+	for _, tc := range []struct {
+		name      string
+		base      string
+		records   []derive.Record
+		declare   string
+		requested derive.Bump
+		applied   derive.Bump
+		next      string
+	}{
+		{
+			name: "a lost line is a major over a fix", base: "1.2.3", records: []derive.Record{lost, kept},
+			requested: derive.BumpMajor, applied: derive.BumpMajor, next: "2.0.0",
+		},
+		{
+			name: "an added line votes nothing", base: "1.2.3",
+			records:   []derive.Record{derive.CompareRecord("api/a.txt", []byte("one\n"), []byte("one\ntwo\n"))},
+			requested: derive.BumpPatch, applied: derive.BumpPatch, next: "1.2.4",
+		},
+		{
+			name: "a lost line below 1.0.0 is absorbed into the minor", base: "0.4.2", records: []derive.Record{lost},
+			requested: derive.BumpMajor, applied: derive.BumpMinor, next: "0.5.0",
+		},
+		{
+			name: "a declared version reports the vote as requested", base: "1.2.3", records: []derive.Record{lost},
+			declare: "1.3.0", requested: derive.BumpMajor, applied: derive.BumpMinor, next: "1.3.0",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := testRules(t, true).Decide(mustVersion(t, tc.base), parseAll(t, "fix: repair it"), tc.records)
+			if err != nil {
+				t.Fatalf("Decide: %v", err)
+			}
 
-		if _, err := testRules(t, false).Decide(base, nil); err == nil {
-			t.Fatal("a prerelease base decided a bump; promote-or-increment must be the caller's choice")
-		}
-	})
+			if tc.declare != "" {
+				if got, err = got.Declare(mustVersion(t, tc.declare), nil); err != nil {
+					t.Fatalf("Declare: %v", err)
+				}
+			}
+
+			next, releases := got.Next()
+			if !releases || next.String() != tc.next || got.Requested() != tc.requested || got.Applied() != tc.applied {
+				t.Errorf("Decide() = %v (%v), requested %s, applied %s; want %s, %s, %s",
+					next, releases, got.Requested(), got.Applied(), tc.next, tc.requested, tc.applied)
+			}
+		})
+	}
 }
 
 // The range decides by its LARGEST change, whatever order the commits
@@ -344,7 +428,7 @@ func TestDecideTakesTheLargestChange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			base := mustVersion(t, tc.base)
 
-			got, err := testRules(t, false).Decide(base, parseAll(t, tc.messages...))
+			got, err := testRules(t, false).Decide(base, parseAll(t, tc.messages...), nil)
 			if err != nil {
 				t.Fatalf("Decide: %v", err)
 			}
@@ -364,10 +448,6 @@ func TestDecideTakesTheLargestChange(t *testing.T) {
 			next, releases := got.Next()
 			if releases != (tc.next != "") {
 				t.Fatalf("Next() releases = %v, want %v", releases, tc.next != "")
-			}
-
-			if got.Releases() != releases {
-				t.Errorf("Releases() = %v, disagrees with Next()'s ok", got.Releases())
 			}
 
 			if releases && next.String() != tc.next {
@@ -418,7 +498,7 @@ func TestZeroMajorRule(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := testRules(t, tc.on).Decide(mustVersion(t, tc.base), parseAll(t, tc.messages...))
+			got, err := testRules(t, tc.on).Decide(mustVersion(t, tc.base), parseAll(t, tc.messages...), nil)
 			if err != nil {
 				t.Fatalf("Decide: %v", err)
 			}
@@ -488,7 +568,7 @@ func TestUnreleased(t *testing.T) {
 		t.Error("Unreleased() returned a shared pointer")
 	}
 
-	got, err := testRules(t, true).Decide(derive.Unreleased(), parseAll(t, "feat: the first thing"))
+	got, err := testRules(t, true).Decide(derive.Unreleased(), parseAll(t, "feat: the first thing"), nil)
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -551,12 +631,14 @@ func TestDeclare(t *testing.T) {
 		{
 			name: "the base itself is not an increase",
 			base: "1.4.2", commits: []string{"fix: repair it"}, declare: "1.4.2",
-			wantRefus: "not an increase over the derived base 1.4.2",
+			wantRefus: "derive: declared version 1.4.2 is not an increase over the derived base 1.4.2;" +
+				" a declaration chooses the next release, never a published one",
 		},
 		{
 			name: "a walk backwards is refused, naming the base",
 			base: "1.4.2", commits: []string{"fix: repair it"}, declare: "1.0.0",
-			wantRefus: "not an increase over the derived base 1.4.2",
+			wantRefus: "derive: declared version 1.0.0 is not an increase over the derived base 1.4.2;" +
+				" a declaration chooses the next release, never a published one",
 		},
 		{
 			// The maintenance branch: v2.0.0 is published on another
@@ -564,8 +646,9 @@ func TestDeclare(t *testing.T) {
 			// would mint a name twice.
 			name: "a name the namespace already carries is refused",
 			base: "1.4.2", commits: []string{"fix: repair it"}, declare: "2.0.0",
-			taken:     []string{"1.4.2", "2.0.0"},
-			wantRefus: "namespace already carries 2.0.0",
+			taken: []string{"1.4.2", "2.0.0"},
+			wantRefus: "derive: the namespace already carries 2.0.0 (derived base 1.4.2);" +
+				" a released version is a name, and a name is taken once",
 		},
 		{
 			name: "a prerelease of a taken version is its own name",
@@ -575,7 +658,7 @@ func TestDeclare(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			decided, err := testRules(t, true).Decide(mustVersion(t, tc.base), parseAll(t, tc.commits...))
+			decided, err := testRules(t, true).Decide(mustVersion(t, tc.base), parseAll(t, tc.commits...), nil)
 			if err != nil {
 				t.Fatalf("Decide: %v", err)
 			}
@@ -583,12 +666,8 @@ func TestDeclare(t *testing.T) {
 			got, err := decided.Declare(mustVersion(t, tc.declare), versions(t, tc.taken...))
 
 			if tc.wantRefus != "" {
-				if err == nil {
-					t.Fatalf("Declare(%s) was accepted, want a refusal mentioning %q", tc.declare, tc.wantRefus)
-				}
-
-				if !strings.Contains(err.Error(), tc.wantRefus) {
-					t.Fatalf("Declare(%s) refused with %q, want it to mention %q", tc.declare, err, tc.wantRefus)
+				if err == nil || err.Error() != tc.wantRefus {
+					t.Fatalf("Declare(%s) = %v, want %q", tc.declare, err, tc.wantRefus)
 				}
 
 				return
@@ -623,17 +702,19 @@ func TestDeclare(t *testing.T) {
 func TestDeclareRefusesWithoutInputs(t *testing.T) {
 	var undecided derive.Decision
 
-	if _, err := undecided.Declare(mustVersion(t, "1.0.0"), nil); err == nil {
-		t.Error("declaring against a decision with no base was accepted")
+	want := "derive: no derived base to judge a declared version against"
+	if _, err := undecided.Declare(mustVersion(t, "1.0.0"), nil); err == nil || err.Error() != want {
+		t.Errorf("Declare() on no decision = %v, want %q", err, want)
 	}
 
-	decided, err := testRules(t, true).Decide(mustVersion(t, "1.0.0"), parseAll(t, "fix: repair it"))
+	decided, err := testRules(t, true).Decide(mustVersion(t, "1.0.0"), parseAll(t, "fix: repair it"), nil)
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
 
-	if _, err := decided.Declare(nil, nil); err == nil {
-		t.Error("declaring no version was accepted")
+	want = "derive: no version was declared"
+	if _, err := decided.Declare(nil, nil); err == nil || err.Error() != want {
+		t.Errorf("Declare(nil) = %v, want %q", err, want)
 	}
 }
 
@@ -641,7 +722,7 @@ func TestDeclareRefusesWithoutInputs(t *testing.T) {
 // about how the number was reached, not a flag only the declaring path
 // remembers to set.
 func TestDerivedDecisionIsNotDeclared(t *testing.T) {
-	decided, err := testRules(t, true).Decide(mustVersion(t, "1.0.0"), parseAll(t, "feat: a thing"))
+	decided, err := testRules(t, true).Decide(mustVersion(t, "1.0.0"), parseAll(t, "feat: a thing"), nil)
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}

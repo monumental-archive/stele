@@ -179,7 +179,7 @@ func DecodeForeignStream[T any](b []byte) ([]T, error) {
 // derivation). Identifiers written into history — chain note
 // version, evidence-manifest schema — keep their own numbers and do
 // not reference this.
-const Epoch = 10
+const Epoch = 11
 
 // DecodeVersioned decodes one schema-versioned document under the
 // DecodeBytes contract, with the version gate structurally first: the

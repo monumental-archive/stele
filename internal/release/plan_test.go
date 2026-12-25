@@ -8,7 +8,6 @@ package release_test
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 
+	"github.com/monumental-archive/stele/internal/derive"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/release"
 )
@@ -382,15 +382,23 @@ func TestPlanWireShape(t *testing.T) {
 
 	releasing := inputs(t, root)
 	releasing.MirrorFiles = []string{"Cargo.toml", "gone.sql"}
+	releasing.Records = []derive.Record{{Path: "api/a.txt", Recorded: 3, Lost: 1}, {Path: "api/b.txt", Recorded: 2}}
 
 	refused := inputs(t, root)
 	refused.Taken = []*semver.Version{version(t, "0.16.0")}
 	refused.MirrorDrift = []string{"m"}
+	refused.Records = []derive.Record{{Path: "api/a.txt", Recorded: 3, Lost: 1}}
 
 	quiet := inputs(t, root)
 	quiet.Next = nil
 
-	schema := fmt.Sprintf(`{"schema":%d,`, release.Schema)
+	// A declaration that matched nothing is said, and no declaration is
+	// not: the last row carries no key.
+	unmatched := inputs(t, root)
+	unmatched.Next = nil
+	unmatched.Records = []derive.Record{}
+
+	const schema = `{"schema":11,`
 
 	for _, tc := range []struct {
 		name string
@@ -400,7 +408,9 @@ func TestPlanWireShape(t *testing.T) {
 		{
 			name: "a release", in: releasing,
 			want: schema + `"release":true,"version":"0.16.0","base":"0.15.0","tag":"v0.16.0",` +
-				`"bump":{"applied":"minor","requested":"minor","declared":false},"notes":"## 0.16.0\n",` +
+				`"bump":{"applied":"minor","requested":"minor","declared":false},` +
+				`"records":[{"path":"api/a.txt","recorded":3,"lost":1},{"path":"api/b.txt","recorded":2,"lost":0}],` +
+				`"notes":"## 0.16.0\n",` +
 				`"commit":{"subject":"chore: release v0.16.0","additions":["Cargo.toml"],"deletions":["gone.sql"]},` +
 				`"branch":{"name":"release/next","staging":"release-staging/next"}}`,
 		},
@@ -410,7 +420,12 @@ func TestPlanWireShape(t *testing.T) {
 				`{"cause":"tag-taken","detail":"the namespace already carries 0.16.0, ` +
 				`so minting v0.16.0 would name one release twice"},` +
 				`{"cause":"mirror-drift","detail":"the mirrors carry m but the last release is 0.15.0; ` +
-				`a mirror that moved on its own is evidence"}]}`,
+				`a mirror that moved on its own is evidence"}],` +
+				`"records":[{"path":"api/a.txt","recorded":3,"lost":1}]}`,
+		},
+		{
+			name: "a quiet range whose declared records match nothing", in: unmatched,
+			want: schema + `"release":false,"records":[]}`,
 		},
 		{name: "a quiet range", in: quiet, want: schema + `"release":false}`},
 	} {

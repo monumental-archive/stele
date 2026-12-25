@@ -49,6 +49,17 @@ func (s *stubHistory) Commits(_ context.Context, _, _ string, _ ...string) ([]st
 	return s.commits, s.revsErr
 }
 
+// PathsBetween and FileAt answer for a repository that keeps no records:
+// the rows that measure one read a real repository.
+func (s *stubHistory) PathsBetween(context.Context, string, string, ...string) ([]string, error) {
+	return nil, nil
+}
+
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (s *stubHistory) FileAt(context.Context, string, string) ([]byte, bool, error) {
+	return nil, false, nil
+}
+
 func (s *stubHistory) CommitTime(context.Context, string) (string, error) {
 	if s.timeErr != nil {
 		return "", s.timeErr

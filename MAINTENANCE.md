@@ -36,7 +36,7 @@ the same statement as this one and tested against it.
 | `stele verify base` | every base a build is about to instantiate, judged under the one declaration in the policy that claims it — a first-party scope's provenance, or an upstream entry's declared source — and a reference nothing claims named as not judged |
 | `stele verify policy` | one committed policy document run through this engine's own loader, offline: exit 0 if it loads, else the loader's refusal verbatim |
 | `stele derive` | facts turned into claims |
-| `stele derive version` | the release a history's conventional commits call for, within one tag namespace; `--release-as` declares one instead, judged against the derived base and the names the namespace has taken |
+| `stele derive version` | the release a history's conventional commits call for, within one tag namespace; `--compat-record` names tracked files of promises, and a line lost from one since the last release asks for a major; `--release-as` declares one instead, judged against the derived base and the names the namespace has taken |
 | `stele derive notes` | that release's changelog section, printed or spliced into a file |
 | `stele derive bump` | that release's version written into the tree's version mirrors; `--check` asserts them instead |
 | `stele derive release-plan` | the release decisions as one document a forge executor runs: version, notes, commit contents, branch, tag; `--prepare` writes the tree it names |
@@ -102,6 +102,9 @@ humans go to stderr precisely so they are not part of this promise.
 - `key=value` lines from the derive modes — `release=`, `version=`,
   `tag=`, `bump=`, `declared=`, `kind=`, `files=`, `check=` — which the
   canon's release scripts read with `awk -F=`.
+- `previous=` and, where `--compat-record` is given, `records=` from
+  `derive version`, each one line of JSON: the release the range was
+  measured from, and what each compatibility record lost since it.
 - `derive commit`'s lines, in this order: `conventional=true`, `type=`,
   `scope=`, `breaking=` and `bump=`, or `conventional=false` and
   `reason=`, for a caller that asks about a message not yet committed.

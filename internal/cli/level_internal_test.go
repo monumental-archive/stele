@@ -276,7 +276,7 @@ func TestLevelOrgDeclaredPopulation(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "policy.json")
 	policy := `{
-	  "schema": 10,
+	  "schema": 11,
 	  "issuer": "https://token.example.com",
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "population": {"repositories": [
@@ -926,7 +926,7 @@ func TestLevelOrgNamesWhatItCouldNotLookAt(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "policy.json")
 	policy := `{
-	  "schema": 10,
+	  "schema": 11,
 	  "issuer": "https://token.example.com",
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "population": {

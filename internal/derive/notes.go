@@ -146,6 +146,11 @@ type Release struct {
 	// different document every run, and this one must be reproducible
 	// from its inputs alone.
 	Date string
+
+	// Records are the compatibility records the release was measured
+	// against. One that lost lines is a break the notes state, so they
+	// need a breaking heading to state it under.
+	Records []Record
 }
 
 // entry is one rendered line: the part of the repository it is about,
@@ -169,6 +174,12 @@ func (n *Notes) Render(rel Release, commits []convcommit.Commit) (string, error)
 	}
 
 	grouped := n.group(commits)
+
+	for i := range rel.Records {
+		if record := &rel.Records[i]; record.broken() {
+			grouped[n.opts.BreakingGroup] = append(grouped[n.opts.BreakingGroup], recordEntry(rel, record))
+		}
+	}
 
 	var b strings.Builder
 
@@ -316,6 +327,32 @@ func releaseNotes(commit *convcommit.Commit) []string {
 	}
 
 	return notes
+}
+
+// recordEntry says what a record lost since the last release. It stands
+// after every commit's entry and is never merged into one: it is a
+// measurement, which a reader can repeat between the two tags whether or
+// not a commit described the break.
+func recordEntry(rel Release, record *Record) entry {
+	return entry{text: fmt.Sprintf("%s: %d of the %d lines %s recorded are changed or gone",
+		codeSpan(oneLine(record.Path)), record.Lost, record.Recorded, Tag(rel.TagPrefix, rel.Previous))}
+}
+
+// codeSpan is text as a Markdown code span, in which nothing is markup.
+// The fence is CommonMark's: longer than any run of backticks in the
+// text, and set off by a space where the text begins or ends with one,
+// which the span strips.
+func codeSpan(text string) string {
+	fence := "`"
+	for strings.Contains(text, fence) {
+		fence += "`"
+	}
+
+	if strings.HasPrefix(text, "`") || strings.HasSuffix(text, "`") {
+		text = " " + text + " "
+	}
+
+	return fence + text + fence
 }
 
 // oneLine joins a footer's value into the one line an entry is, every run

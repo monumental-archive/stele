@@ -63,7 +63,7 @@ obligation — who signs provenance:
 
 ```json policy-floor
 {
-  "schema": 10,
+  "schema": 11,
   "issuer": "https://token.actions.githubusercontent.com",
   "trust": {
     "provenance": {
@@ -87,7 +87,7 @@ releases, verdicts and source chain:
 
 ```json policy-verifier
 {
-  "schema": 10,
+  "schema": 11,
   "issuer": "https://token.actions.githubusercontent.com",
   "trust": {
     "provenance": {
@@ -160,7 +160,7 @@ walks what `source` protects, and every one of them enumerates through
 
 ```json policy-auditor
 {
-  "schema": 10,
+  "schema": 11,
   "issuer": "https://token.actions.githubusercontent.com",
   "trust": {
     "provenance": {

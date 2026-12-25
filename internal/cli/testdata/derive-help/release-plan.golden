@@ -9,6 +9,8 @@ Usage of stele derive release-plan:
         changelog to splice the section into, above its newest section; empty prints instead
   -compare-url string
         URL prefix a <previous>...<version> range appends to; empty renders plain text
+  -compat-record pathspec
+        git pathspec naming tracked files that record what this component promises, one promise a line; a line the last release recorded and --ref no longer holds asks for a major. Repeatable
   -date string
         release date; defaults to the committer date of --ref, never a wall clock
   -git-dir string
