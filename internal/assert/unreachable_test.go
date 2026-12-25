@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/report"
 )
 
@@ -29,7 +29,7 @@ func TestTagsUnreachableGenesisWitnessesNothing(t *testing.T) {
 	t.Parallel()
 
 	f := preGenesisTags()
-	f.stable = map[string][]gitrepo.ChainNote{"widget": {{Rev: unreachableRev, Note: foundingLink}}}
+	f.stable = map[string][]chain.Noted{"widget": {{Rev: unreachableRev, Note: foundingLink}}}
 	f.unheld = map[string]bool{unreachableRev: true}
 
 	run := runTagsLogged(t, f, &fakeTagVerifier{})

@@ -10,6 +10,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/gittest"
+	"github.com/monumental-archive/stele/internal/standin"
 )
 
 // tagWorld is a repository carrying every shape a tag walk reads: a
@@ -138,8 +139,11 @@ func TestTagObjectRefusals(t *testing.T) {
 
 	for _, tc := range []struct{ name, sha, says string }{
 		{name: "an abbreviated id", sha: w.signedSHA[:12], says: "is not a full object id"},
-		{name: "an object that is not a tag", sha: w.root, says: "gitrepo: tag object " + w.root},
-		{name: "an absent object", sha: strings.Repeat("0", 40), says: "gitrepo: tag object " + strings.Repeat("0", 40)},
+		{name: "an object that is not a tag", sha: w.root, says: "gitrepo: tag object " + w.root + ": git cat-file"},
+		{
+			name: "an absent object", sha: strings.Repeat("0", 40),
+			says: "gitrepo: tag object " + strings.Repeat("0", 40) + ": git cat-file",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -178,13 +182,41 @@ func TestResolveTagIsTheOneResolution(t *testing.T) {
 		}
 	}
 
-	if _, err := r.TagCommit(t.Context(), "v9.9.9"); err == nil || !strings.Contains(err.Error(), "no tag v9.9.9") {
-		t.Fatalf("TagCommit(absent) = %v, want the absence named", err)
+	// One name sorts between the tags there are, one after them all.
+	for _, absent := range []string{"v0.5.0", "v9.9.9"} {
+		got, err := r.TagCommit(t.Context(), absent)
+		if err == nil || !strings.Contains(err.Error(), "no tag "+absent) || got != "" {
+			t.Fatalf("TagCommit(%s) = %q, %v, want the absence named", absent, got, err)
+		}
 	}
 
 	broken := gitrepo.TagRef{Name: "v0.0.1", ObjectSHA: w.root, Annotated: true}
-	if _, _, err := r.ResolveTag(t.Context(), broken); err == nil {
-		t.Fatal("ResolveTag read a commit as a tag object")
+	if target, obj, err := r.ResolveTag(t.Context(), broken); err == nil || target != "" || obj != nil {
+		t.Fatalf("ResolveTag = %q, %+v, %v: it read a commit as a tag object", target, obj, err)
+	}
+}
+
+// TestTagsOfAVanishedRepository: tags git could not list are an error,
+// never a repository with no tags.
+func TestTagsOfAVanishedRepository(t *testing.T) {
+	t.Parallel()
+
+	g := gittest.New(t)
+	g.Commit("feat: one")
+	r := openAt(t, g.Dir)
+
+	if err := os.RemoveAll(g.Dir); err != nil {
+		t.Fatal(err)
+	}
+
+	const want = "gitrepo: listing tags: "
+
+	if refs, err := r.TagRefs(t.Context()); err == nil || !strings.HasPrefix(err.Error(), want) || refs != nil {
+		t.Errorf("TagRefs = %v, %v, want an error starting %q", refs, err, want)
+	}
+
+	if got, err := r.TagCommit(t.Context(), "v1.0.0"); err == nil || !strings.HasPrefix(err.Error(), want) || got != "" {
+		t.Errorf("TagCommit = %q, %v, want an error starting %q", got, err, want)
 	}
 }
 
@@ -238,6 +270,63 @@ func TestChainNotesOfAMissingRef(t *testing.T) {
 	if err != nil || found || got != nil {
 		t.Fatalf("ChainNotes = %v, %v, %v — an absent notes ref is an empty chain", got, found, err)
 	}
+}
+
+// TestChainNotesOfAnEmptiedLedger: a ledger whose last note was removed
+// is still there, and holds nothing.
+func TestChainNotesOfAnEmptiedLedger(t *testing.T) {
+	t.Parallel()
+
+	g := gittest.New(t)
+	tip := g.Commit("feat: one")
+	g.Note(notesRef, tip, []byte("a note"))
+	g.Git("notes", "--ref", notesRef, "remove", tip)
+
+	got, found, err := openAt(t, g.Dir).ChainNotes(t.Context(), notesRef)
+	if err != nil || !found || len(got) != 0 {
+		t.Fatalf("ChainNotes = %v, %v, %v, want a ledger with no notes", got, found, err)
+	}
+}
+
+// refuseChainNotes requires a read of the ledger to fail with this
+// message's start, and to answer nothing beside the error.
+func refuseChainNotes(t *testing.T, dir, want string) {
+	t.Helper()
+
+	got, found, err := openAt(t, dir).ChainNotes(t.Context(), notesRef)
+	if err == nil || !strings.HasPrefix(err.Error(), want) || found || got != nil {
+		t.Fatalf("ChainNotes = %v, %v, %v, want an error starting %q", got, found, err, want)
+	}
+}
+
+// TestChainNotesRefusesPartOfALedger: a ledger that is there and cannot
+// be read whole answers nothing, whichever read failed.
+func TestChainNotesRefusesPartOfALedger(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a notes ref that is not one", func(t *testing.T) {
+		t.Parallel()
+
+		fx := repo(t)
+		git := gitCmd(t, fx.dir)
+		git("update-ref", notesRef, git("notes", "list", fx.tip))
+		refuseChainNotes(t, fx.dir, "gitrepo: notes list: ")
+	})
+
+	t.Run("ids that are not 40 hex", func(t *testing.T) {
+		t.Parallel()
+
+		refuseChainNotes(t, sha256Repo(t).dir, "gitrepo: notes list line ")
+	})
+}
+
+// TestChainNotesRefusesAFailedBatch: a cat-file that fails is an error,
+// never a ledger of empty notes. Not parallel: PATH is the process's.
+func TestChainNotesRefusesAFailedBatch(t *testing.T) {
+	fx := repo(t)
+
+	plantGit(t, map[string]standin.Answer{"cat-file": {Exit: 1}})
+	refuseChainNotes(t, fx.dir, "gitrepo: reading note blobs: ")
 }
 
 // brokenLedgers are the files that, holding garbage, leave the notes

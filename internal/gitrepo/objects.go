@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/monumental-archive/stele/internal/chain"
 )
 
 // The git objects a tag or chain walk judges: tag refs, tag objects
@@ -44,21 +46,13 @@ type TagObject struct {
 	Signature []byte
 }
 
-// ChainNote is one note blob keyed by the revision it annotates.
-//
-// Note is the blob's BYTES, and the type says so (stele#193). A note
-// is whatever git stores at that path: chain links are JSON, and the
-// same ledgers carry plain-text scaffolding notes beside them. Every
-// consumer takes these bytes and decides for itself whether they parse
-// (a link) or not (scaffolding); none may assume.
-type ChainNote struct {
-	Rev  string
-	Note []byte
-}
-
-// signatureRE opens a signature block inside a tag object: the
-// OpenPGP, X.509 (gitsign, CMS) and SSH forms git itself recognises.
-var signatureRE = regexp.MustCompile(`^-----BEGIN (?:PGP SIGNATURE|PGP MESSAGE|SIGNED MESSAGE|SSH SIGNATURE)-----`)
+// signedRE splits a signed tag object into what the signature covers and
+// the signature block: the OpenPGP, X.509 (gitsign, CMS) and SSH forms
+// git itself recognises. The first group is greedy, so the block starts
+// at the last line that opens one.
+var signedRE = regexp.MustCompile(
+	`(?s)^(.*\n|)(-----BEGIN (?:PGP SIGNATURE|PGP MESSAGE|SIGNED MESSAGE|SSH SIGNATURE)-----.*)$`,
+)
 
 // TagRefs lists every tag ref, in ref-name order — the order git
 // itself keeps them in.
@@ -137,36 +131,16 @@ func parseTagObject(sha string, raw []byte) (*TagObject, error) {
 		}
 	}
 
+	//mutants:equivalent conditional_binary 39 == <= no string sorts before the empty one
 	if !revRE.MatchString(obj.Target) || obj.Tagger == "" {
 		return nil, fmt.Errorf("gitrepo: tag object %s: missing tagger or target", sha)
 	}
 
-	if at := signatureStart(raw); at >= 0 {
-		obj.Payload, obj.Signature = raw[:at], raw[at:]
+	if split := signedRE.FindSubmatch(raw); split != nil {
+		obj.Payload, obj.Signature = split[1], split[2]
 	}
 
 	return obj, nil
-}
-
-// signatureStart is the offset of the last line opening a signature
-// block, or -1 when the object carries none.
-func signatureStart(raw []byte) int {
-	at := -1
-
-	for pos := 0; pos < len(raw); {
-		line := raw[pos:]
-		if eol := bytes.IndexByte(line, '\n'); eol >= 0 {
-			line = line[:eol+1]
-		}
-
-		if signatureRE.Match(line) {
-			at = pos
-		}
-
-		pos += len(line)
-	}
-
-	return at
 }
 
 // ResolveTag resolves one tag ref to the object it targets: a
@@ -219,7 +193,7 @@ func (r *Repo) TagCommit(ctx context.Context, name string) (string, error) {
 // The blobs come out of one cat-file batch rather than one process per
 // note: a ledger is hundreds of notes, and the bytes are the same
 // bytes Ledger.Note reads one at a time.
-func (r *Repo) ChainNotes(ctx context.Context, notesRef string) ([]ChainNote, bool, error) {
+func (r *Repo) ChainNotes(ctx context.Context, notesRef string) ([]chain.Noted, bool, error) {
 	ledger, err := r.Ledger(notesRef)
 	if err != nil {
 		return nil, false, err
@@ -274,9 +248,9 @@ func (r *Repo) refExists(ctx context.Context, ref string) (bool, error) {
 // parseNotesList reads `notes list`, which prints one
 // "<note blob> <annotated object>" pair per line, into the notes (bytes
 // still to come) and the blobs to read for them, in the same order.
-func parseNotesList(out []byte) ([]ChainNote, []string, error) {
+func parseNotesList(out []byte) ([]chain.Noted, []string, error) {
 	var (
-		notes []ChainNote
+		notes []chain.Noted
 		blobs []string
 	)
 
@@ -289,7 +263,7 @@ func parseNotesList(out []byte) ([]ChainNote, []string, error) {
 				strings.TrimSpace(line))
 		}
 
-		notes = append(notes, ChainNote{Rev: fields[1]})
+		notes = append(notes, chain.Noted{Rev: fields[1]})
 		blobs = append(blobs, fields[0])
 	}
 
@@ -300,11 +274,7 @@ func parseNotesList(out []byte) ([]ChainNote, []string, error) {
 // asked. A missing object, or one that is not a blob, refuses the
 // whole read: a ledger read with a hole in it is not a ledger.
 func (r *Repo) blobs(ctx context.Context, oids []string) ([][]byte, error) {
-	if len(oids) == 0 {
-		return nil, nil
-	}
-
-	out, err := r.gitIn(ctx, []byte(strings.Join(oids, "\n")+"\n"), "cat-file", "--batch")
+	out, err := r.gitIn(ctx, []byte(strings.Join(oids, "\n")), "cat-file", "--batch")
 	if err != nil {
 		return nil, fmt.Errorf("gitrepo: reading note blobs: %w", err)
 	}

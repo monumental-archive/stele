@@ -129,10 +129,7 @@ func (s *Session) Close() error {
 	var errs []error
 
 	for key, f := range s.repos {
-		if err := f.Close(); err != nil {
-			errs = append(errs, err)
-		}
-
+		errs = append(errs, f.Close())
 		delete(s.repos, key)
 	}
 
@@ -176,7 +173,7 @@ func (s *Session) TagCommit(ctx context.Context, owner, repo, tag string) (strin
 // the session fetched: asked for another, it refuses rather than read
 // a ledger it never brought down. found is false when the repository
 // has no such ref.
-func (s *Session) ChainNotes(ctx context.Context, owner, repo, notesRef string) ([]gitrepo.ChainNote, bool, error) {
+func (s *Session) ChainNotes(ctx context.Context, owner, repo, notesRef string) ([]chain.Noted, bool, error) {
 	if err := s.fetched(notesRef); err != nil {
 		return nil, false, err
 	}

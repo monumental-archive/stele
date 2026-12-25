@@ -41,7 +41,7 @@ func TestOnBranch(t *testing.T) {
 			},
 			Want: want,
 		}
-		t.Cleanup(func() { _ = s.Close() }) //nolint:errcheck // the test's own scratch
+		closeAtEnd(t, s)
 
 		return s
 	}

@@ -37,12 +37,7 @@ func (r *Repo) Snapshot(ctx context.Context, ref, notesRef string) (*chain.Histo
 		return nil, err
 	}
 
-	notes := make([]chain.Noted, 0, len(ledger))
-	for _, n := range ledger {
-		notes = append(notes, chain.Noted(n))
-	}
-
-	return chain.NewHistory(start, parents, notes)
+	return chain.NewHistory(start, parents, ledger)
 }
 
 // parseFirstParents reads `rev-list --first-parent --parents`: one
@@ -53,11 +48,13 @@ func parseFirstParents(out []byte) (map[string]string, error) {
 
 	for line := range strings.Lines(string(out)) {
 		revs := strings.Fields(line)
+		//mutants:equivalent conditional_binary 6 == <= a length is never negative
 		if len(revs) == 0 || slices.ContainsFunc(revs, func(rev string) bool { return !revRE.MatchString(rev) }) {
 			return nil, fmt.Errorf("gitrepo: rev-list line %q is not a commit and its parents", strings.TrimSpace(line))
 		}
 
 		first := ""
+		//mutants:equivalent conditional_binary 6 > != the refusal above has returned for length 0
 		if len(revs) > 1 {
 			first = revs[1]
 		}
