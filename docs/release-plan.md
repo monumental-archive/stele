@@ -101,6 +101,15 @@ decisions.
   one string, so the text a reviewer approves and the text that ships
   cannot be two renderings of the same range made at different
   moments.
+  An entry is `- **<scope>:** <text> (<pull requests>)`, the scope
+  left out where the commit names none or where a scoped `--groups`
+  key chose the heading, which already says it. Under a heading the
+  unscoped entries come first, then the scopes in byte order, and one
+  scope's entries in the order they landed. The text is the commit's
+  `Release-Note` footer (the token in any case, the first that says
+  something) or, without one, its subject; under the breaking heading
+  the `BREAKING CHANGE` footer comes before both. Entries with the
+  same scope and text are one entry carrying every pull request.
 - `commit.subject` — the `--subject` template with `{version}`
   substituted. The tag leg compares a candidate commit's subject
   against this rendering, so one template decides both the writing and

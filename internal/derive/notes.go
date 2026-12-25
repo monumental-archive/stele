@@ -17,9 +17,11 @@
 package derive
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -32,6 +34,11 @@ import (
 // been asked to network. Extracted rather than left in the text, so the
 // number appears once — as a link — instead of twice.
 var prSuffixRE = regexp.MustCompile(`\s*\(#(\d+)\)$`)
+
+// releaseNoteToken is the footer that says, for whoever uses the
+// software, what a commit changed for them. The subject cannot: it is
+// written for the maintainer, in the columns a subject has.
+const releaseNoteToken = "Release-Note"
 
 // NotesOptions is the whole configurable surface: which commit type
 // lands under which heading, the order headings appear in, and the URL
@@ -141,10 +148,14 @@ type Release struct {
 	Date string
 }
 
-// entry is one rendered line.
+// entry is one rendered line: the part of the repository it is about,
+// what it says, and the pull requests that said it, in landing order.
+// The scope is empty when the commit named none, and when the heading
+// above the entry already says it.
 type entry struct {
-	text string
-	pr   string
+	scope string
+	text  string
+	prs   []string
 }
 
 // Render writes the release notes for one version.
@@ -180,8 +191,10 @@ func (n *Notes) Render(rel Release, commits []convcommit.Commit) (string, error)
 }
 
 // group sorts commits under their headings, lifting breaking changes out
-// of their type's group. Order within a group is the order the commits
-// landed — the history's own order, not one this package invents.
+// of their type's group. Entries under a heading are ordered by scope,
+// the unscoped first, so what a release changed in one part reads
+// together; within a scope they keep the order the commits landed — the
+// history's own order, not one this package invents.
 //
 // A type with no heading, absent or declared, groups under the empty
 // one, which NewNotes lets no ordering hold: it renders nothing.
@@ -191,19 +204,19 @@ func (n *Notes) group(commits []convcommit.Commit) map[string][]entry {
 	for i := range commits {
 		commit := &commits[i]
 
+		// The pull request number lives in the subject whatever the entry
+		// ends up saying, so it is taken from there in every case.
+		e := splitPR(commit.Description())
+		e.scope = commit.Scope()
+		e.text = cmp.Or(releaseNote(commit), e.text)
+
 		// A scoped key wins over the bare type, so `chore(deps)` can
 		// carry a heading while bare `chore` stays out of the notes —
 		// the release-commit/dependency-bump split every changelog
 		// convention wants and type-only grouping cannot express.
 		headline, scoped := n.opts.Groups[commit.Type()+"("+commit.Scope()+")"]
-		if !scoped {
-			headline = n.opts.Groups[commit.Type()]
-		}
 
-		// The pull request number lives in the subject whatever the entry
-		// ends up saying, so it is taken from there in every case.
-		e := splitPR(commit.Description())
-
+		switch {
 		// Over unmapped and declared-silent types alike: silence is about
 		// noise, and a breaking change is never noise. A convention that
 		// could silence a break would hide the one fact a reader most
@@ -214,25 +227,69 @@ func (n *Notes) group(commits []convcommit.Commit) map[string][]entry {
 		// while the subject describes the change that broke it. "docs: a
 		// note" under Breaking tells a reader nothing; the footer tells
 		// them what to fix. A break declared by "!" alone has no footer,
-		// and s13 says the subject serves — which is what remains here.
-		//
-		// An entry is one line, so every run of whitespace is one space:
-		// the footer's line breaks are the commit body's layout, and a
-		// line starting in column 0 can be read as Markdown structure.
-		//mutants:equivalent conditional_binary 29 != > no string sorts before the empty one
-		if commit.IsBreaking() && n.opts.BreakingGroup != "" {
+		// and says what every other commit does.
+		//mutants:equivalent conditional_binary 31 != > no string sorts before the empty one
+		case commit.IsBreaking() && n.opts.BreakingGroup != "":
 			headline = n.opts.BreakingGroup
-
-			//mutants:equivalent conditional_binary 81 != > no string sorts before the empty one
-			if broke := strings.Join(strings.Fields(commit.BreakingDescription()), " "); broke != "" {
-				e.text = broke
-			}
+			e.text = cmp.Or(oneLine(commit.BreakingDescription()), e.text)
+		case scoped:
+			e.scope = "" // it chose the heading, which already says it
+		default:
+			headline = n.opts.Groups[commit.Type()]
 		}
 
-		grouped[headline] = append(grouped[headline], e)
+		grouped[headline] = merge(grouped[headline], e)
+	}
+
+	for _, entries := range grouped {
+		slices.SortStableFunc(entries, func(a, b entry) int { return cmp.Compare(a.scope, b.scope) })
 	}
 
 	return grouped
+}
+
+// merge adds one entry to those under its heading. An entry that says
+// what an earlier one said, about the same part, is that entry again: the
+// reader learns nothing from the second line but its pull request, so
+// that is what the first one gains.
+func merge(entries []entry, e entry) []entry {
+	at := slices.IndexFunc(entries, func(said entry) bool {
+		return said.scope == e.scope && said.text == e.text
+	})
+	if at < 0 {
+		return append(entries, e)
+	}
+
+	for _, pr := range e.prs {
+		if !slices.Contains(entries[at].prs, pr) {
+			entries[at].prs = append(entries[at].prs, pr)
+		}
+	}
+
+	return entries
+}
+
+// releaseNote reads the commit's Release-Note footer, the first that says
+// something, and is empty when none does. The token is matched without
+// case, as git matches a trailer's.
+func releaseNote(commit *convcommit.Commit) string {
+	var note string
+
+	for _, footer := range commit.Footers() {
+		if strings.EqualFold(footer.Token(), releaseNoteToken) {
+			note = cmp.Or(note, oneLine(footer.Value()))
+		}
+	}
+
+	return note
+}
+
+// oneLine joins a footer's value into the one line an entry is, every run
+// of whitespace one space: the value's line breaks are the commit body's
+// layout, and a line starting in column 0 can be read as Markdown
+// structure. A value of whitespace alone says nothing, and is empty.
+func oneLine(value string) string {
+	return strings.Join(strings.Fields(value), " ")
 }
 
 // heading renders the version line: a compare link when there is a
@@ -255,20 +312,38 @@ func (n *Notes) heading(rel Release) string {
 	return fmt.Sprintf("## [%s](%s) - %s\n", rel.Version, prefix+target, rel.Date)
 }
 
-// line renders one entry, linking its pull request when there is both a
-// number and somewhere to point it.
+// line renders one entry: its scope when it has one, its text, and its
+// pull requests when it carries any.
 func (n *Notes) line(e entry) string {
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
-	if e.pr == "" {
-		return "- " + e.text + "\n"
+	text := e.text
+
+	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
+	if e.scope != "" {
+		text = "**" + e.scope + ":** " + text
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= no length is negative
+	if len(e.prs) == 0 {
+		return "- " + text + "\n"
+	}
+
+	links := make([]string, len(e.prs))
+	for i, pr := range e.prs {
+		links[i] = n.pull(pr)
+	}
+
+	return fmt.Sprintf("- %s (%s)\n", text, strings.Join(links, ", "))
+}
+
+// pull renders one pull request's number, linked when there is somewhere
+// to point it.
+func (n *Notes) pull(pr string) string {
 	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if n.opts.PullURL == "" {
-		return fmt.Sprintf("- %s (#%s)\n", e.text, e.pr)
+		return "#" + pr
 	}
 
-	return fmt.Sprintf("- %s ([#%s](%s))\n", e.text, e.pr, n.opts.PullURL+e.pr)
+	return fmt.Sprintf("[#%s](%s)", pr, n.opts.PullURL+pr)
 }
 
 // splitPR separates a trailing "(#123)" from the description. Returning
@@ -281,5 +356,8 @@ func splitPR(description string) entry {
 		return entry{text: description}
 	}
 
-	return entry{text: strings.TrimSpace(description[:len(description)-len(m[0])]), pr: m[1]}
+	return entry{
+		text: strings.TrimSpace(description[:len(description)-len(m[0])]),
+		prs:  []string{m[1]},
+	}
 }
