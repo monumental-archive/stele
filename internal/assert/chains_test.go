@@ -8,6 +8,7 @@ package assert_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -109,6 +110,66 @@ func TestChainsVerifiedPopulation(t *testing.T) {
 	}
 }
 
+// TestChainsStatesWhatItCovered: the report and the log both say what
+// the walk verified, across every repository, and an excused repository
+// says which declaration excuses it.
+func TestChainsStatesWhatItCovered(t *testing.T) {
+	t.Parallel()
+
+	forge := &fakeForge{repos: []string{"widget", "gadget", "lab"}}
+	tags := &fakeTags{notes: map[string][]chain.Noted{"widget": foundedLedger(), "gadget": foundedLedger()}}
+	cv := &fakeChainVerifier{links: map[string]int{"widget": 3, "gadget": 4}}
+
+	var logged []string
+
+	rep, err := assert.Chains(t.Context(), loadChainsPolicy(t), orgPop(t, forge, nil), tags, cv, mainOnly,
+		report.NewJournal(), func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) })
+	if err != nil {
+		t.Fatalf("Chains = %v", err)
+	}
+
+	assertFact(t, rep, "chainsVerified", "2")
+	assertFact(t, rep, "links", "7")
+
+	if rep.Target() != "assert chains" {
+		t.Errorf("target = %q, want the verb's own name", rep.Target())
+	}
+
+	want := []string{
+		"assert: chains: acme/widget " + mainRef + ": 3 link(s) verified",
+		"assert: chains: acme/gadget " + mainRef + ": 4 link(s) verified",
+	}
+	if !slices.Equal(logged, want) {
+		t.Errorf("log = %q, want %q", logged, want)
+	}
+
+	var doc strings.Builder
+	if err := rep.Encode(&doc); err != nil {
+		t.Fatalf("Encode = %v", err)
+	}
+
+	const origin = `"policy chains.exceptions: lab-first activation, tracked in acme#1"`
+	if !strings.Contains(doc.String(), origin) {
+		t.Errorf("report = %s, want the excuse's origin %s", doc.String(), origin)
+	}
+}
+
+// TestChainsRefusesAPopulationOutsideItsTrack: a policy that puts every
+// repository outside the source track leaves this walk nothing to judge,
+// which is an error and never an empty report.
+func TestChainsRefusesAPopulationOutsideItsTrack(t *testing.T) {
+	t.Parallel()
+
+	pop := orgPop(t, oneRepo(), &population.Declaration{Repositories: []population.Entry{
+		{Repo: new("widget"), Tracks: &[]string{}, Reason: new("it bears no evidence")},
+	}})
+
+	rep, err := runChains(t, loadChainsPolicy(t), pop, &fakeTags{}, &fakeChainVerifier{})
+	if err == nil || !strings.Contains(err.Error(), "outside the source track") || rep != nil {
+		t.Fatalf("Chains = %v, %v, want the track contradiction", rep, err)
+	}
+}
+
 func TestChainsUnactivatedWithoutExceptionIsRed(t *testing.T) {
 	t.Parallel()
 
@@ -153,7 +214,7 @@ func TestChainsOptOutCannotExcuseABrokenChain(t *testing.T) {
 
 	findings := rep.Findings()
 	if len(findings) != 1 || findings[0].Assertion != "chains" ||
-		!strings.Contains(findings[0].Detail, "signature refused") {
+		findings[0].Detail != mainRef+": link 2: signature refused" {
 		t.Fatalf("findings = %+v, want the chain defect carried through", findings)
 	}
 }

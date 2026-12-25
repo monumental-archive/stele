@@ -69,6 +69,7 @@ func Chains(
 		return nil, errors.New("assert: the policy declares no chains section")
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= a length is never negative
 	if len(branches) == 0 {
 		return nil, errors.New("assert: chains needs at least one protected branch")
 	}
