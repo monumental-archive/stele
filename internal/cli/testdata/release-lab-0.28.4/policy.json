@@ -1,5 +1,5 @@
 {
-  "schema": 10,
+  "schema": 11,
   "issuer": "https://token.actions.githubusercontent.com",
   "trust": {
     "provenance": {

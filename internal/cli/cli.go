@@ -135,7 +135,7 @@ takes --policy --classes --repo --version --created --out-dir
 [--given name=value...]; derive commit takes --message-file
 [--minor-types --silent-types]; the other
 derive modes take --git-dir [--ref
---tag-prefix --paths --minor-types
+--tag-prefix --paths --compat-record... --minor-types
 --silent-types --zero-major-bumps-minor --release-as]; notes adds [--groups
 --group-order --breaking-group --compare-url --release-url --pull-url
 --date --changelog]; bump adds [--check --date --expect

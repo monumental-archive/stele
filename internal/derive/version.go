@@ -1,5 +1,6 @@
 // Package derive turns facts into claims. This file holds the version
-// decision: which release a range of conventional commits calls for.
+// decision: which release a range calls for, by its conventional commits
+// and by the compatibility records it changed.
 //
 // Semantic Versioning itself is not implemented here. Masterminds/semver
 // is the library for it, and StrictNewVersion is exactly SemVer 2.0.0 —
@@ -132,6 +133,7 @@ func ReadNamespace(prefix string, tags []string) Namespace {
 
 	for _, tag := range tags {
 		rest, found := strings.CutPrefix(tag, prefix)
+		//mutants:equivalent conditional_binary 16 == <= no string sorts before the empty one
 		if !found || rest == "" || rest[0] < '0' || rest[0] > '9' {
 			continue
 		}
@@ -262,6 +264,7 @@ func NewRules(minor, silent []string, zeroMajorBumpsMinor bool) (Rules, error) {
 		into  map[string]bool
 	}{{minor, rules.minor}, {silent, rules.silent}} {
 		for _, typ := range group.types {
+			//mutants:equivalent conditional_binary 7 == <= no string sorts before the empty one
 			if typ == "" {
 				return Rules{}, errors.New("derive: an empty commit type cannot vote")
 			}
@@ -290,8 +293,8 @@ type Decision struct {
 	next      *semver.Version
 }
 
-// Requested reports the bump the commits called for, before any rule
-// about 0.x lines is applied.
+// Requested reports the bump the range called for, by its commits and
+// its records, before any rule about 0.x lines is applied.
 func (d *Decision) Requested() Bump { return d.requested }
 
 // Applied reports the bump actually made to the version.
@@ -307,12 +310,10 @@ func (d *Decision) Declared() bool { return d.declared }
 // Base reports the version the range was measured from.
 func (d *Decision) Base() *semver.Version { return d.base }
 
-// Releases reports whether this range releases anything.
-func (d *Decision) Releases() bool { return d.applied != BumpNone }
-
 // Next reports the version to release, and false when the range
 // releases nothing.
 func (d *Decision) Next() (*semver.Version, bool) {
+	//mutants:equivalent conditional_binary 5 == <= no bump is smaller than none
 	if d.applied == BumpNone {
 		return nil, false
 	}
@@ -320,8 +321,13 @@ func (d *Decision) Next() (*semver.Version, bool) {
 	return d.next, true
 }
 
-// Decide reads a parsed commit range against the rules and reports what
-// to release.
+// Decide reads a parsed commit range, and what the range did to the
+// compatibility records, against the rules and reports what to release.
+//
+// The two are one vote. A commit says what it changed, and a record that
+// lost a line since the base shows a break no commit may have named: it
+// asks for the major a declared one asks for, and every rule after the
+// vote treats it alike.
 //
 // The commits must already be parsed: a message that is not a
 // conventional commit says nothing about versioning, and what to do with
@@ -329,7 +335,7 @@ func (d *Decision) Next() (*semver.Version, bool) {
 // that read the history. The consequence is worth stating plainly: a
 // breaking change described only in prose is invisible to every
 // implementation of this format, this one included.
-func (r Rules) Decide(base *semver.Version, commits []convcommit.Commit) (Decision, error) {
+func (r Rules) Decide(base *semver.Version, commits []convcommit.Commit, records []Record) (Decision, error) {
 	if !r.valid {
 		return Decision{}, errors.New("derive: rules were not built by NewRules")
 	}
@@ -343,6 +349,7 @@ func (r Rules) Decide(base *semver.Version, commits []convcommit.Commit) (Decisi
 	// the choice. It is also the one input where the library's IncPatch
 	// means "promote" rather than "increment", so refusing it keeps that
 	// ambiguity out of reach rather than resolved by accident.
+	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if base.Prerelease() != "" {
 		return Decision{}, fmt.Errorf("derive: base %s is a prerelease; promote or pin it before deciding a bump", base)
 	}
@@ -353,11 +360,19 @@ func (r Rules) Decide(base *semver.Version, commits []convcommit.Commit) (Decisi
 		requested = max(requested, r.vote(&commits[i]))
 	}
 
+	for i := range records {
+		if records[i].broken() {
+			requested = BumpMajor
+		}
+	}
+
 	applied := requested
 
 	// The 0.x rule, applied once to the decided bump: below 1.0.0 the
 	// major is not yet a compatibility promise, so a break raises the
 	// minor instead of declaring 1.0.0 by accident.
+	//mutants:equivalent conditional_binary 30 == <= a major version is never negative
+	//mutants:equivalent conditional_binary 51 == >= no bump is larger than a major
 	if r.zeroMajorBumpsMinor && base.Major() == 0 && applied == BumpMajor {
 		applied = BumpMinor
 	}
@@ -436,17 +451,19 @@ func (d *Decision) Declare(version *semver.Version, taken []*semver.Version) (De
 // bumpBetween reports the size of the move from one version to
 // another: the largest component that changed. It describes a
 // declaration rather than deciding one, so a jump across several
-// components reports the largest, which is what moved.
+// components reports the largest, which is what moved. Declare has
+// refused every version that is not above the base, so where neither of
+// the larger two moved the patch did.
 func bumpBetween(base, next *semver.Version) Bump {
 	switch {
+	//mutants:equivalent conditional_binary 7 != > a version above the base never has a smaller major
 	case next.Major() != base.Major():
 		return BumpMajor
+	//mutants:equivalent conditional_binary 7 != > a version above the base in one major never has a smaller minor
 	case next.Minor() != base.Minor():
 		return BumpMinor
-	case next.Patch() != base.Patch():
-		return BumpPatch
 	default:
-		return BumpNone
+		return BumpPatch
 	}
 }
 
@@ -468,7 +485,7 @@ func (r Rules) vote(c *convcommit.Commit) Bump {
 // apply performs the bump. BumpNone yields the base unchanged, which
 // Decision.Next refuses to hand out.
 func apply(base *semver.Version, bump Bump) *semver.Version {
-	var next semver.Version
+	next := *base
 
 	switch bump {
 	case BumpMajor:
@@ -478,7 +495,6 @@ func apply(base *semver.Version, bump Bump) *semver.Version {
 	case BumpPatch:
 		next = base.IncPatch()
 	case BumpNone:
-		return base
 	}
 
 	return &next

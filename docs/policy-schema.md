@@ -71,7 +71,7 @@ message rather than against the doc.
 
 ```json policy
 {
-  "schema": 10,
+  "schema": 11,
 
   "issuer": "https://token.actions.githubusercontent.com",
 
@@ -194,7 +194,7 @@ implement refuses; it never best-efforts a newer schema — and it refuses
 with a **version error from the gate**, which runs before strict
 decoding, never incidentally with an unknown-field error (stele#107).
 When the number moves is governed by
-[docs/versioning.md](versioning.md). Current: **10** — ONE epoch shared
+[docs/versioning.md](versioning.md). Current: **11** — ONE epoch shared
 by every live-read document, so a bump cannot land on one and miss
 another (the drift #107 found). Identifiers written into history — the
 chain note version, the evidence-manifest schema — keep their own

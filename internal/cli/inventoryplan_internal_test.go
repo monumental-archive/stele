@@ -26,7 +26,7 @@ import (
 // class whose binaries carry their own inventory, and a class with no
 // inventory declared.
 const inventoryPlanPolicy = `{
-  "schema": 10,
+  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
@@ -210,7 +210,7 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 // asserted by message.
 func TestDeriveInventoryPlanRefusals(t *testing.T) {
 	policy := writeInventoryPlanPolicy(t, inventoryPlanPolicy)
-	notAPolicy := writeInventoryPlanPolicy(t, `{"schema": 10}`)
+	notAPolicy := writeInventoryPlanPolicy(t, `{"schema": 11}`)
 
 	tests := []struct {
 		name string

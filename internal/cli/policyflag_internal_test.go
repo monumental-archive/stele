@@ -18,7 +18,7 @@ import (
 
 // minimalMembers is what every policy document declares before the
 // section a test is about.
-const minimalMembers = `"schema": 10,
+const minimalMembers = `"schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}}`
 

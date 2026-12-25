@@ -1,8 +1,10 @@
   stele derive <mode>    turn facts into claims; modes:
     version         the release this history's conventional commits call
-                    for, measured within one tag namespace; --release-as
-                    declares a version instead, judged against the derived
-                    base and the names the namespace has taken
+                    for, measured within one tag namespace; a line lost
+                    from a file --compat-record names asks for a major
+                    whatever the commits say; --release-as declares a
+                    version instead, judged against the derived base and
+                    the names the namespace has taken
     notes           that release's changelog section, in the Keep a
                     Changelog shape, printed or spliced into a file
     bump            that release's version written into the tree's version

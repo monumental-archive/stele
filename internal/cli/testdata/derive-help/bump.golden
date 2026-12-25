@@ -1,6 +1,8 @@
 Usage of stele derive bump:
   -check
         assert every mirror carries the version last released, rewriting nothing; the drift gate a CI run holds between releases. Mirrors carrying exactly the version this range derives are the release being cut (check=pending), not drift
+  -compat-record pathspec
+        git pathspec naming tracked files that record what this component promises, one promise a line; a line the last release recorded and --ref no longer holds asks for a major. Repeatable
   -date string
         release date for CITATION.cff's date-released; defaults to the committer date of --ref, never a wall clock
   -expect string

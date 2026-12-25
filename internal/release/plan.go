@@ -35,6 +35,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 
+	"github.com/monumental-archive/stele/internal/derive"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
@@ -73,6 +74,12 @@ type Plan struct {
 	Base    string `json:"base,omitempty"`
 	Tag     string `json:"tag,omitempty"`
 	Bump    *Bump  `json:"bump,omitempty"`
+	// Records are the compatibility records the range was measured
+	// against (stele#665), as `derive version` reports them. They are a
+	// measurement and no instruction, so every plan carries them, one
+	// that releases nothing included. Absent is a caller that declared
+	// none; an empty list is a declaration that matched nothing.
+	Records []derive.Record `json:"records,omitzero"`
 	// Notes is the changelog section for this release, rendered once.
 	// The section spliced into the changelog and the body a release
 	// carries are this one string, so the reviewed text and the
@@ -146,6 +153,9 @@ type Inputs struct {
 	// version decision.
 	AppliedBump, RequestedBump string
 	Declared                   bool
+	// Records are the compatibility records the decision was measured
+	// against, nil where the caller declared none.
+	Records []derive.Record
 	// Notes is the rendered changelog section.
 	Notes string
 	// MirrorFiles are the version mirrors the release commit carries,
@@ -189,7 +199,7 @@ func Assemble(in *Inputs) (*Plan, error) {
 		// Nothing to release is a plan, not a refusal: the range said
 		// so, and an executor reading it has one correct action, which
 		// is none.
-		return &Plan{Schema: Schema, Release: false}, nil
+		return &Plan{Schema: Schema, Release: false, Records: in.Records}, nil
 	}
 
 	if !strings.Contains(in.Subject, VersionToken) {
@@ -204,7 +214,7 @@ func Assemble(in *Inputs) (*Plan, error) {
 
 	//mutants:equivalent conditional_binary 44 > != a length is never negative
 	if refusals := in.refusals(version, tag); len(refusals) > 0 {
-		return &Plan{Schema: Schema, Release: false, Refusals: refusals}, nil
+		return &Plan{Schema: Schema, Release: false, Refusals: refusals, Records: in.Records}, nil
 	}
 
 	commit, err := in.commit(version)
@@ -220,10 +230,11 @@ func Assemble(in *Inputs) (*Plan, error) {
 	return &Plan{
 		Schema: Schema, Release: true,
 		Version: version, Base: base, Tag: tag,
-		Bump:   &Bump{Applied: in.AppliedBump, Requested: in.RequestedBump, Declared: in.Declared},
-		Notes:  in.Notes,
-		Commit: commit,
-		Branch: &Branch{Name: in.Branch, Staging: in.Staging},
+		Bump:    &Bump{Applied: in.AppliedBump, Requested: in.RequestedBump, Declared: in.Declared},
+		Records: in.Records,
+		Notes:   in.Notes,
+		Commit:  commit,
+		Branch:  &Branch{Name: in.Branch, Staging: in.Staging},
 	}, nil
 }
 

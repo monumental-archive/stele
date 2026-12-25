@@ -19,7 +19,7 @@ stele derive population --policy policy.json \
 
 ```json
 {
-  "schema": 10,
+  "schema": 11,
   "owner": "example-org",
   "declared": true,
   "members": [

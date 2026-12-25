@@ -319,7 +319,7 @@ func signerFillers(n int) [][]byte {
 func signerPolicyFile(t *testing.T, logURL string) string {
 	t.Helper()
 
-	doc := fmt.Sprintf(`{"schema": 10, "issuer": "https://token.actions.githubusercontent.com",
+	doc := fmt.Sprintf(`{"schema": 11, "issuer": "https://token.actions.githubusercontent.com",
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "population": {"repositories": [{"repo": ".github"}, {"repo": "signer"}]},
   "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt", "umbrellaBundle": "u.jsonl",
@@ -1050,7 +1050,7 @@ func signingWorld(t *testing.T, e *env, deleteSigner, deleteCaller, unreachable 
 	e.reads(signingForge(t, run, publish, release))
 
 	policy := filepath.Join(t.TempDir(), "policy.json")
-	if err := os.WriteFile(policy, []byte(fmt.Sprintf(`{"schema": 10,
+	if err := os.WriteFile(policy, []byte(fmt.Sprintf(`{"schema": 11,
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "population": {"repositories": [{"repo": ".github"}, {"repo": "signer"}, {"repo": "widget"}]},

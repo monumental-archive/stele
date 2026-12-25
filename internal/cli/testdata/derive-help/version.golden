@@ -1,4 +1,6 @@
 Usage of stele derive version:
+  -compat-record pathspec
+        git pathspec naming tracked files that record what this component promises, one promise a line; a line the last release recorded and --ref no longer holds asks for a major. Repeatable
   -git-dir string
         local clone with full history and tags fetched (required)
   -minor-types string

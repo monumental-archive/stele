@@ -34,6 +34,8 @@ type deriveHistory interface {
 	Commits(ctx context.Context, from, to string, paths ...string) ([]string, error)
 	Message(ctx context.Context, rev string) (string, error)
 	CommitTime(ctx context.Context, rev string) (string, error)
+	PathsBetween(ctx context.Context, from, to string, pathspecs ...string) ([]string, error)
+	FileAt(ctx context.Context, rev, path string) (content []byte, found bool, err error)
 }
 
 // derived is one reading of a history: the base, the range, and the
@@ -46,6 +48,10 @@ type derived struct {
 	decision derive.Decision
 	commits  []convcommit.Commit
 	ref      string
+
+	// records are the compatibility records the decision was measured
+	// against, nil where the caller declared none.
+	records []derive.Record
 }
 
 // date reads the release date from the ref being released.
@@ -82,13 +88,14 @@ type deriveArgs struct {
 	prefix    string
 	votes     voteFlags
 	paths     string
+	records   lineFlag
 	releaseAs string
 	repo      string
 	zeroX     bool
 
 	// What one mode reads beyond the flags above; the others leave theirs
-	// empty.
-	notes notesArgs
+	// empty. notes is nil in a mode that renders none.
+	notes *notesArgs
 	bump  bumpArgs
 	plan  planArgs
 }
@@ -115,9 +122,11 @@ func deriveCommand() *command {
 		subs: []*command{
 			shared(deriveVersion, registerVersionFlags, historyLines(runDeriveVersion),
 				`the release this history's conventional commits call
-for, measured within one tag namespace; --release-as
-declares a version instead, judged against the derived
-base and the names the namespace has taken`),
+for, measured within one tag namespace; a line lost
+from a file --compat-record names asks for a major
+whatever the commits say; --release-as declares a
+version instead, judged against the derived base and
+the names the namespace has taken`),
 			shared(deriveNotes, registerNotesFlags, historyLines(runDeriveNotes),
 				`that release's changelog section, in the Keep a
 Changelog shape, printed or spliced into a file`),
@@ -387,6 +396,9 @@ func parseDeriveArgs(
 		"comma-separated paths this component owns; only commits touching them count. "+
 			"One history releasing several components needs this, or each derives the others' changes")
 	da.votes.register(fs)
+	fs.Var(&da.records, "compat-record",
+		"git `pathspec` naming tracked files that record what this component promises, one promise a line; "+
+			"a line the last release recorded and --ref no longer holds asks for a major. Repeatable")
 	fs.StringVar(&da.releaseAs, "release-as", "",
 		"release this exact version instead of the derived one; refused unless it is an increase over the "+
 			"derived base and a name the namespace has not taken. The decision reports as declared")
@@ -418,6 +430,8 @@ func registerVersionFlags(fs *flag.FlagSet, da *deriveArgs) {
 // registerNotesFlags declares the conventions a changelog section is
 // rendered under.
 func registerNotesFlags(fs *flag.FlagSet, da *deriveArgs) {
+	da.notes = &notesArgs{}
+
 	fs.StringVar(&da.notes.groups, "groups", "feat=Added,fix=Fixed,perf=Changed,docs=Documentation",
 		"comma-separated type=Heading pairs, scoped keys like chore(deps)=Deps win over the bare type;"+
 			" a type with no heading writes no entry, and an explicit empty heading (chore(canon)=)"+
@@ -472,6 +486,14 @@ func (da *deriveArgs) check() error {
 
 	if err := da.bump.refusal(); err != nil {
 		return err
+	}
+
+	// A break a record shows is printed whether or not a commit names it,
+	// so where notes are rendered there has to be somewhere to print it.
+	//mutants:equivalent conditional_binary 24 > != no length is negative
+	//mutants:equivalent conditional_binary 47 == <= no string sorts before the empty one
+	if da.notes != nil && len(da.records) > 0 && da.notes.breaking == "" {
+		return errors.New("--compat-record needs a --breaking-group: a break it measures prints under that heading")
 	}
 
 	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
@@ -554,6 +576,11 @@ func deriveRelease(ctx context.Context, e *env, da *deriveArgs, out *latch) (*de
 		return nil, err
 	}
 
+	records, err := readRecords(ctx, history, from, da)
+	if err != nil {
+		return nil, err
+	}
+
 	// A namespace with no release starts from 0.0.0, so a first feature
 	// lands on 0.1.0. Stated here rather than defaulted inside the
 	// engine: "never released" and "released 0.0.0" are different facts,
@@ -565,7 +592,7 @@ func deriveRelease(ctx context.Context, e *env, da *deriveArgs, out *latch) (*de
 		out.logf("no release in the %q namespace; deriving the first one", da.prefix)
 	}
 
-	decision, err := rules.Decide(start, commits)
+	decision, err := rules.Decide(start, commits, records)
 	if err != nil {
 		return nil, err
 	}
@@ -579,7 +606,9 @@ func deriveRelease(ctx context.Context, e *env, da *deriveArgs, out *latch) (*de
 		}
 	}
 
-	return &derived{history: history, base: base, decision: decision, commits: commits, ref: da.ref}, nil
+	return &derived{
+		history: history, base: base, decision: decision, commits: commits, ref: da.ref, records: records,
+	}, nil
 }
 
 // declare judges the caller's declared version against the derivation.
@@ -727,27 +756,39 @@ func readRange(
 
 // reportVersion renders the decision.
 //
-// The previous block is reported FIRST and unconditionally, before
-// the branch on whether anything releases. It describes the
-// derivation's input, not its outcome: which release this range was
-// measured from is the same fact whether or not the range calls for a
-// new one, and a consumer that had to run a release to learn it would
-// be back to guessing.
+// What the range was measured from is reported FIRST and
+// unconditionally, before the branch on whether anything releases: the
+// previous release, and the compatibility records where the caller
+// declared any. They are the derivation's input, not its outcome, the
+// same facts whether or not the range calls for a release, and a consumer
+// that had to run one to learn them would be back to guessing.
 //
-// The block is one line of JSON, the shape `derive facts` established for a
-// value a caller decodes rather than reads. One encoded object rather
-// than a spray of flat keys, because the distinctions it carries are
+// Each is one line of JSON, the shape `derive facts` established for a
+// value a caller decodes rather than reads. One encoded value rather than
+// a spray of flat keys, because the distinctions it carries are
 // structural: a first release has no version and no tag, and flat keys
 // can only spell that as empty strings — the very thing a consumer would
 // then have to interpret.
 func reportVersion(prefix string, d *derived, previous *derive.Previous, out *latch) error {
-	encoded, err := jsonx.Marshal(previous)
-	//mutants:unreachable branch_condition 2 err\s!=\snil false jsonx.Marshal cannot fail on strings, integers and booleans
-	if err != nil {
-		return fmt.Errorf("derive version: %w", err)
+	type measured struct {
+		key   string
+		value any
 	}
 
-	out.logf("previous=%s", encoded)
+	input := []measured{{key: "previous", value: previous}}
+	if d.records != nil {
+		input = append(input, measured{key: "records", value: d.records})
+	}
+
+	for _, m := range input {
+		encoded, err := jsonx.Marshal(m.value)
+		//mutants:unreachable branch_condition 3 err\s!=\snil false jsonx.Marshal cannot fail on strings, ints and bools
+		if err != nil {
+			return fmt.Errorf("derive version: %w", err)
+		}
+
+		out.logf("%s=%s", m.key, encoded)
+	}
 
 	decision := d.decision
 

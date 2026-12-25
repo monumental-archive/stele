@@ -628,7 +628,7 @@ func TestNoFallbackBetweenSurfaces(t *testing.T) {
 // names throughout. It must LOAD and it must JUDGE with no edit to
 // this engine — the stranger condition, executed rather than asserted.
 const strangerStreamPolicy = `{
-  "schema": 10,
+  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "population": {"repositories": [

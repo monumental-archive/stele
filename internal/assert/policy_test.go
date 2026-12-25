@@ -24,7 +24,7 @@ func schemaPlusOne() string {
 
 // minimalMembers is what every policy document declares before the
 // section a row is about.
-const minimalMembers = `"schema": 10,
+const minimalMembers = `"schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}}`
 
@@ -47,8 +47,8 @@ func TestLoadPolicyRefusals(t *testing.T) {
 		json string
 		want string
 	}{
-		{"wrong schema", strings.Replace(testPolicyJSON, `"schema": 10`, schemaPlusOne(), 1), "schema"},
-		{"unknown field", strings.Replace(testPolicyJSON, `"schema": 10`, `"schema": 10, "extra": true`, 1), "unknown"},
+		{"wrong schema", strings.Replace(testPolicyJSON, `"schema": 11`, schemaPlusOne(), 1), "schema"},
+		{"unknown field", strings.Replace(testPolicyJSON, `"schema": 11`, `"schema": 11, "extra": true`, 1), "unknown"},
 		{
 			"empty classes",
 			`{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
@@ -195,7 +195,7 @@ func TestLoadPolicyRefusals(t *testing.T) {
 		{
 			"a pre-rename policy refuses as a version error",
 			strings.NewReplacer(
-				`"schema": 10`, `"schema": 1`,
+				`"schema": 11`, `"schema": 1`,
 				`"storeVsaFromVersion": "1.13.0"`, `"storeVsaFromCanon": "1.13.0"`,
 			).Replace(testPolicyJSON),
 			"not the implemented schema",

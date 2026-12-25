@@ -28,7 +28,7 @@ import (
 // one field breaks exactly that field.
 const (
 	cleanPolicy = `{
-	  "schema": 10,
+	  "schema": 11,
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "trust": {
 	    "provenance": {
@@ -38,7 +38,7 @@ const (
 	}`
 
 	cleanEvidencePolicy = `{
-	  "schema": 10,
+	  "schema": 11,
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "evidence": {
@@ -59,7 +59,7 @@ const (
 	// bothScopesPolicy names both mechanisms — the world the
 	// closed four-field block could not describe at any value.
 	bothScopesPolicy = `{
-	  "schema": 10,
+	  "schema": 11,
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "evidence": {
@@ -94,7 +94,7 @@ const (
 	// reshape, at the CURRENT epoch: the document a consumer holds
 	// when the pin moves ahead of the policy edit.
 	preScopesPolicy = `{
-	  "schema": 10,
+	  "schema": 11,
 	  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
 	  "issuer": "https://token.actions.githubusercontent.com",
 	  "evidence": {
@@ -134,7 +134,7 @@ func TestVerifyPolicyMirrorsTheLoader(t *testing.T) {
 		{"a policy declaring an evidence section", cleanEvidencePolicy, exitOK},
 		{
 			"a policy an epoch behind",
-			strings.Replace(cleanEvidencePolicy, `"schema": 10`, `"schema": 5`, 1), exitRefused,
+			strings.Replace(cleanEvidencePolicy, `"schema": 11`, `"schema": 5`, 1), exitRefused,
 		},
 		{
 			// proofFloor as a string is the shape the live incident
@@ -147,11 +147,11 @@ func TestVerifyPolicyMirrorsTheLoader(t *testing.T) {
 		},
 		{
 			"a policy declaring a key this engine has no field for",
-			strings.Replace(cleanPolicy, `"schema": 10`, `"schema": 10, "sourceLevel": 4`, 1), exitRefused,
+			strings.Replace(cleanPolicy, `"schema": 11`, `"schema": 11, "sourceLevel": 4`, 1), exitRefused,
 		},
 		{
 			"a document carrying no schema at all",
-			strings.Replace(cleanPolicy, `"schema": 10,`, ``, 1), exitRefused,
+			strings.Replace(cleanPolicy, `"schema": 11,`, ``, 1), exitRefused,
 		},
 		// The stele#247 reshape, measured from outside in both
 		// directions: the scoped shape loads at this epoch, and the
@@ -308,7 +308,7 @@ func TestVerifyPolicyReachesNothing(t *testing.T) {
 	}
 
 	clean := writePolicy(t, cleanPolicy)
-	stale := writePolicy(t, strings.Replace(cleanPolicy, `"schema": 10`, `"schema": 5`, 1))
+	stale := writePolicy(t, strings.Replace(cleanPolicy, `"schema": 11`, `"schema": 5`, 1))
 
 	for _, row := range []struct {
 		name string
@@ -333,7 +333,7 @@ func TestVerifyPolicyReachesNothing(t *testing.T) {
 // loader's refusal and the command's own usage error. A clean load
 // writes nothing, so there is no stream on it to fail.
 func TestVerifyPolicyStreamGuards(t *testing.T) {
-	stale := writePolicy(t, strings.Replace(cleanEvidencePolicy, `"schema": 10`, `"schema": 5`, 1))
+	stale := writePolicy(t, strings.Replace(cleanEvidencePolicy, `"schema": 11`, `"schema": 5`, 1))
 
 	t.Run("a refused document", func(t *testing.T) {
 		sweepIn(t, newTestEnv(t), []string{"verify", modePolicy, "--policy", stale})

@@ -29,7 +29,7 @@ refusal share one definition.
 ## One epoch for live-read documents
 
 Every stele document that is **read live** carries the SAME number,
-`schema`, currently **10**:
+`schema`, currently **11**:
 
 | document | where |
 | --- | --- |
@@ -79,7 +79,7 @@ verbatim:
 
 ```console
 $ stele verify policy --policy slsa/policy.json
-policy: jsonx: schema 9 is not the implemented schema 10 — refusing, never best-efforting
+policy: jsonx: schema 10 is not the implemented schema 11 — refusing, never best-efforting
 ```
 
 The command is offline and side-effect-free: it reads one file, runs the

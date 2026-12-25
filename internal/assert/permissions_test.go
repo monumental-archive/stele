@@ -19,7 +19,7 @@ import (
 )
 
 const permissionsPolicyJSON = `{
-  "schema": 10,
+  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
@@ -38,7 +38,7 @@ const permissionsPolicyJSON = `{
 // localOnlyPolicyJSON declares no reusable tree: the adopter whose
 // reusable workflows all live beside their callers.
 const localOnlyPolicyJSON = `{
-  "schema": 10,
+  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {

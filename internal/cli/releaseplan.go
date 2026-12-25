@@ -144,7 +144,7 @@ func planInputs(
 	in := &release.Inputs{
 		Root: da.gitDir, Base: d.base.Version, TagPrefix: da.prefix,
 		AppliedBump: d.decision.Applied().String(), RequestedBump: d.decision.Requested().String(),
-		Declared: d.decision.Declared(), Notes: notes, Changelog: da.notes.changelog,
+		Declared: d.decision.Declared(), Records: d.records, Notes: notes, Changelog: da.notes.changelog,
 		Also: splitTypes(pa.also), Subject: pa.subject, Branch: pa.branch, Staging: pa.staging,
 	}
 
