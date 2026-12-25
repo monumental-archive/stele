@@ -27,9 +27,11 @@ func TestParseRefuses(t *testing.T) {
 		},
 		{"no description", "feat: ", ": no description after the type"},
 		{"whitespace-only description", "feat:    ", ": no description after the type"},
+		{"a description of control characters is none", "feat: \x00\x1b", ": no description after the type"},
 		{"no type", "(api): add a thing", ": no type"},
 		{"unclosed scope", "feat(api: add a thing", ": scope is not closed"},
 		{"empty scope", "feat(): add a thing", ": scope is empty"},
+		{"a scope of one no-break space is empty", "feat(\u00a0): add a thing", ": scope is empty"},
 		{"nested parentheses in scope", "feat((api)): add a thing", ": scope contains parentheses"},
 		{"type carries a space", "my feat: add a thing", `: type "my feat" is not a bare word`},
 		{"type carries punctuation", "feat.: add a thing", `: type "feat." is not a bare word`},
@@ -96,6 +98,32 @@ func TestParseHeader(t *testing.T) {
 		{
 			name: "description may contain a colon", in: "docs: release: describe the phases",
 			typ: "docs", desc: "release: describe the phases",
+		},
+		// A scope and a description are one line of text, whatever the
+		// header holds: both are printed on lines that programs read.
+		{
+			name: "a lone carriage return in a scope is a space", in: "feat(x\rbreaking=true): y",
+			typ: "feat", scope: "x breaking=true", desc: "y",
+		},
+		{
+			name: "a lone carriage return in a description is a space", in: "fix: one thing\r## forged",
+			typ: "fix", desc: "one thing ## forged",
+		},
+		{
+			name: "a control character that is not whitespace is a space", in: "fix: one\x1cthing",
+			typ: "fix", desc: "one thing",
+		},
+		{
+			name: "a separator that is not a control character is a space", in: "feat: add\u2028the widget (#12)",
+			typ: "feat", desc: "add the widget (#12)",
+		},
+		{
+			name: "an escape sequence in a scope is a space", in: "feat(\x1b[31mx): y",
+			typ: "feat", scope: "[31mx", desc: "y",
+		},
+		{
+			name: "runs of whitespace in a description are one space", in: "fix: one \t thing  more",
+			typ: "fix", desc: "one thing more",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
