@@ -2,8 +2,11 @@ package manifest_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Masterminds/semver/v3"
 
 	"github.com/monumental-archive/stele/internal/manifest"
 )
@@ -47,7 +50,7 @@ func TestDetectKinds(t *testing.T) {
 		{
 			name:  "cargo workspace with citation",
 			files: map[string]string{"Cargo.toml": workspaceToml, "CITATION.cff": citationCff},
-			kind:  manifest.KindCargoWorkspace,
+			kind:  "cargo-workspace",
 			// workspace version, two internal constraints, citation version
 			// — and NOT serde (external) or local-tool (no version).
 			sites: 4,
@@ -55,19 +58,19 @@ func TestDetectKinds(t *testing.T) {
 		{
 			name:  "single crate",
 			files: map[string]string{"Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.9.0\"\n"},
-			kind:  manifest.KindCargoPackage,
+			kind:  "cargo-package",
 			sites: 1,
 		},
 		{
 			name:  "no manifest at all",
 			files: map[string]string{},
-			kind:  manifest.KindNone,
+			kind:  "none",
 			sites: 0,
 		},
 		{
 			name:  "citation only",
 			files: map[string]string{"CITATION.cff": citationCff},
-			kind:  manifest.KindNone,
+			kind:  "none",
 			sites: 1,
 		},
 	} {
@@ -162,9 +165,13 @@ func TestVersionAgreement(t *testing.T) {
 			t.Fatalf("Detect: %v", err)
 		}
 
-		_, err = set.Version()
+		version, err := set.Version()
 		if err == nil || !strings.Contains(err.Error(), "CITATION.cff version = \"0.8.7\"") {
 			t.Fatalf("Version() error = %v, want the disagreeing site named", err)
+		}
+
+		if version != "" {
+			t.Errorf("Version() = %q beside its refusal, want none", version)
 		}
 	})
 
@@ -174,10 +181,53 @@ func TestVersionAgreement(t *testing.T) {
 			t.Fatalf("Detect: %v", err)
 		}
 
-		if _, err := set.Version(); err == nil {
-			t.Fatal("Version() reported a version for a tree with no mirrors")
+		version, err := set.Version()
+		if err == nil || err.Error() != "manifest: no version mirrors in this tree" {
+			t.Errorf("Version() error = %v, want the absence of mirrors said", err)
+		}
+
+		if version != "" {
+			t.Errorf("Version() = %q for a tree with no mirrors, want none", version)
 		}
 	})
+}
+
+// TestAgree: whether the mirrors, if there are any, carry one value.
+func TestAgree(t *testing.T) {
+	t.Parallel()
+
+	const evidence = "; a disagreeing mirror is evidence of a broken earlier release, not something to repair here"
+
+	for _, tt := range []struct {
+		name    string
+		values  []string
+		refusal string
+	}{
+		{name: "no mirrors"},
+		{name: "a lone mirror", values: []string{"0.9.0"}},
+		{name: "one value", values: []string{"0.9.0", "0.9.0"}},
+		{
+			name: "every mirror off the first is named", values: []string{"0.9.0", "0.8.0", "0.9.0", "0.10.0"},
+			refusal: `manifest: mirrors disagree — f f0 = "0.9.0", but f f1 = "0.8.0", f f3 = "0.10.0"` + evidence,
+		},
+		{
+			name: "whichever sorts first", values: []string{"0.8.0", "0.9.0"},
+			refusal: `manifest: mirrors disagree — f f0 = "0.8.0", but f f1 = "0.9.0"` + evidence,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := ""
+			if err := versioned(tt.values).Agree(); err != nil {
+				got = err.Error()
+			}
+
+			if got != tt.refusal {
+				t.Errorf("Agree = %q, want %q", got, tt.refusal)
+			}
+		})
+	}
 }
 
 // TestPending: which mirrors a rewrite to 0.10.0 may start from, after
@@ -185,22 +235,24 @@ func TestVersionAgreement(t *testing.T) {
 func TestPending(t *testing.T) {
 	t.Parallel()
 
+	released := semver.MustParse("0.9.0")
+
 	for _, tt := range []struct {
 		name    string
-		base    string
+		base    *semver.Version
 		values  []string
 		refusal string
 	}{
-		{name: "every site at the last release", base: "0.9.0", values: []string{"0.9.0", "0.9.0"}},
-		{name: "every site at the next", base: "0.9.0", values: []string{"0.10.0", "0.10.0"}},
-		{name: "an interrupted rewrite", base: "0.9.0", values: []string{"0.10.0", "0.9.0"}},
+		{name: "every site at the last release", base: released, values: []string{"0.9.0", "0.9.0"}},
+		{name: "every site at the next", base: released, values: []string{"0.10.0", "0.10.0"}},
+		{name: "an interrupted rewrite", base: released, values: []string{"0.10.0", "0.9.0"}},
 		{
-			name: "each site outside the two is named", base: "0.9.0", values: []string{"0.8.0", "0.9.0", "0.8.1"},
+			name: "each site outside the two is named", base: released, values: []string{"0.8.0", "0.9.0", "0.8.1"},
 			refusal: `manifest: mirrors carry f f0 = "0.8.0", f f2 = "0.8.1" but the last release is 0.9.0; ` +
 				"a mirror that moved on its own is evidence, not something to overwrite",
 		},
 		{
-			name: "sites that agree on a third version", base: "0.9.0", values: []string{"0.8.0", "0.8.0"},
+			name: "sites that agree on a third version", base: released, values: []string{"0.8.0", "0.8.0"},
 			refusal: `manifest: mirrors carry f f0 = "0.8.0", f f1 = "0.8.0" but the last release is 0.9.0; ` +
 				"a mirror that moved on its own is evidence, not something to overwrite",
 		},
@@ -227,12 +279,138 @@ func TestPending(t *testing.T) {
 			}
 
 			got := ""
-			if err := set.Pending(tt.base, "0.10.0"); err != nil {
+			if err := set.Pending(tt.base, semver.MustParse("0.10.0")); err != nil {
 				got = err.Error()
 			}
 
 			if got != tt.refusal {
 				t.Errorf("Pending = %q, want %q", got, tt.refusal)
+			}
+		})
+	}
+}
+
+// versioned is a set of one site per value, each a field of one file.
+func versioned(values []string) *manifest.Set {
+	set := &manifest.Set{}
+	for i, value := range values {
+		set.Sites = append(set.Sites, manifest.Site{Path: "f", Field: fmt.Sprintf("f%d", i), Value: value})
+	}
+
+	return set
+}
+
+// TestForbidding: the sites that forbid a rewrite to 0.10.0, by the
+// index of each, after a release and before the first.
+func TestForbidding(t *testing.T) {
+	t.Parallel()
+
+	released := semver.MustParse("0.9.0")
+
+	for _, tt := range []struct {
+		name   string
+		base   *semver.Version
+		values []string
+		want   []int
+	}{
+		{name: "no sites", base: released},
+		{name: "the last release and the next, in a mix", base: released, values: []string{"0.10.0", "0.9.0"}},
+		{
+			name: "only the sites that carry neither", base: released,
+			values: []string{"0.8.0", "0.9.0", "0.10.0", "0.8.1"}, want: []int{0, 3},
+		},
+		{name: "agreeing on a third version", base: released, values: []string{"0.8.0", "0.8.0"}, want: []int{0, 1}},
+		{name: "no release, no sites"},
+		{name: "no release, every site at the next", values: []string{"0.10.0", "0.10.0"}},
+		{name: "no release, one common version", values: []string{"0.0.1", "0.0.1"}},
+		{name: "no release, one common version and the next", values: []string{"0.0.1", "0.10.0", "0.0.1"}},
+		{
+			name:   "no release, every site not yet at the next when they disagree",
+			values: []string{"0.0.1", "0.10.0", "0.0.1", "0.0.2"}, want: []int{0, 2, 3},
+		},
+		{
+			name:   "no release, whichever of the two versions comes first",
+			values: []string{"0.0.2", "0.0.1"}, want: []int{0, 1},
+		},
+		{name: "no release, a lone site not yet at the next", values: []string{"0.10.0", "0.0.1"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			set := versioned(tt.values)
+
+			var want []manifest.Site
+			for _, i := range tt.want {
+				want = append(want, set.Sites[i])
+			}
+
+			if got := set.Forbidding(tt.base, semver.MustParse("0.10.0")); !slices.Equal(got, want) {
+				t.Errorf("Forbidding = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// TestStanding: what the drift gate finds, with and without a release
+// behind the tree and one called for ahead of it.
+func TestStanding(t *testing.T) {
+	t.Parallel()
+
+	released, called := semver.MustParse("0.9.0"), semver.MustParse("0.10.0")
+
+	for _, tt := range []struct {
+		name       string
+		base, next *semver.Version
+		values     []string
+		want       manifest.Standing
+		refusal    string
+	}{
+		{name: "no mirrors", base: released, next: called, want: "no-mirrors"},
+		{name: "no mirrors and no release", want: "no-mirrors"},
+		{
+			name: "no release, one common version", next: called,
+			values: []string{"0.0.1", "0.0.1"}, want: "agreement-only",
+		},
+		{
+			name: "no release, a common version and the next", next: called, values: []string{"0.0.1", "0.10.0"},
+			refusal: `manifest: mirrors disagree — f f0 = "0.0.1", but f f1 = "0.10.0"; ` +
+				"a disagreeing mirror is evidence of a broken earlier release, not something to repair here",
+		},
+		{
+			name: "every mirror at the last release", base: released, next: called,
+			values: []string{"0.9.0", "0.9.0"}, want: "ok",
+		},
+		{
+			name: "every mirror at the release the range calls for", base: released, next: called,
+			values: []string{"0.10.0", "0.10.0"}, want: "pending",
+		},
+		{
+			name: "an interrupted rewrite", base: released, next: called, values: []string{"0.9.0", "0.10.0"},
+			refusal: `manifest: mirrors do not carry "0.9.0": f f1 = "0.10.0"`,
+		},
+		{
+			name: "a third version", base: released, next: called, values: []string{"0.8.0", "0.9.0"},
+			refusal: `manifest: mirrors do not carry "0.9.0": f f0 = "0.8.0"`,
+		},
+		{
+			name: "ahead of a range that releases nothing", base: released, values: []string{"0.10.0"},
+			refusal: `manifest: mirrors do not carry "0.9.0": f f0 = "0.10.0"`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			set := versioned(tt.values)
+
+			got, err := set.Standing(tt.base, tt.next)
+
+			refusal := ""
+			if err != nil {
+				refusal = err.Error()
+			}
+
+			if got != tt.want || refusal != tt.refusal {
+				t.Errorf("Standing = %q, %q; want %q, %q", got, refusal, tt.want, tt.refusal)
 			}
 		})
 	}
