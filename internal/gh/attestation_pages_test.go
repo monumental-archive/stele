@@ -214,28 +214,29 @@ func TestAttestationPagesRefusals(t *testing.T) {
 				path = "/repos/acme/widget/attestations/sha256:" + attestedDigest
 			}
 
-			got, _, err := tc.client(t).AttestationPages(t.Context(), path)
+			got, found, err := tc.client(t).AttestationPages(t.Context(), path)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("AttestationPages = %v, want %q", err, tc.want)
 			}
 
 			// A partial store is never returned as the store.
-			if got != nil {
-				t.Errorf("a refused read returned %d bundle(s)", len(got))
+			if found || got != nil {
+				t.Errorf("a refused read answered %d bundle(s), %v", len(got), found)
 			}
 		})
 	}
 }
 
 // Attempts bounds the transient ladder: one attempt hands a 500 back
-// at once, for a caller whose own ladder does the waiting.
+// at once, for a caller whose own ladder does the waiting. A number that
+// bounds nothing is the default.
 func TestAttemptsBoundsTheTransientLadder(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
 		attempts int
 		want     int32
-	}{{1, 1}, {0, 4}} {
+	}{{1, 1}, {0, 4}, {-1, 4}} {
 		c, calls := pagedStore(t, []string{pageOf("a")}, map[int]int{1: http.StatusInternalServerError})
 		c.Attempts = tc.attempts
 

@@ -154,6 +154,7 @@ type fakeForge struct {
 	assetReads []string // repo@tag/name
 	storeReads []string // digest
 	fileReads  []string // repo:ref:path
+	runReads   []string // repo@tag
 }
 
 // viewOf is the view of a repository's v1.0.0 over a forge.
@@ -295,6 +296,8 @@ func (f *fakeForge) Workflows(_ context.Context, _, repo string) ([]workflow.Fil
 }
 
 func (f *fakeForge) FailedRuns(_ context.Context, _, repo, branch string) ([]string, error) {
+	f.runReads = append(f.runReads, repo+"@"+branch)
+
 	return f.failedRuns[repo+"@"+branch], f.tear("FailedRuns")
 }
 

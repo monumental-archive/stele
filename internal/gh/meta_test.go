@@ -166,6 +166,10 @@ func TestNewForServerDerivesTheAPIBase(t *testing.T) {
 		{"a trailing slash", "https://github.com/", "https://api.github.com", "https://github.com"},
 		{"an enterprise host", "https://ghes.example", "https://ghes.example/api/v3", "https://ghes.example"},
 		{
+			"an enterprise host that sorts after the public forge",
+			"https://source.example", "https://source.example/api/v3", "https://source.example",
+		},
+		{
 			"an enterprise host with a trailing slash",
 			"https://ghes.example/", "https://ghes.example/api/v3", "https://ghes.example",
 		},

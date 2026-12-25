@@ -28,7 +28,7 @@ func TestPagedRefusesAPathCarryingItsOwnQuery(t *testing.T) {
 		{
 			"a pre-formatted filter is refused rather than mangled",
 			"/repos/acme/widget/rulesets?includes_parents=true",
-			"carries its own query",
+			"the path carries its own query; pass filters as arguments so pagination owns the query string",
 		},
 		{
 			"even a bare question mark, since the forge parses the whole thing as one name",
@@ -385,6 +385,12 @@ func TestNextLink(t *testing.T) {
 		{"a comma inside the URL", []string{`<https://a/x?ids=1,2>; rel="next"`}, "https://a/x?ids=1,2"},
 		{"split across header lines", []string{`<https://a/l>; rel="last"`, `<https://a/n>; rel="next"`}, "https://a/n"},
 		{"only last and first", []string{`<https://a/l>; rel="last", <https://a/f>; rel="first"`}, ""},
+		{
+			"an entry with no rel before the next",
+			[]string{`<https://a/d>; title="d", <https://a/n>; rel="next"`},
+			"https://a/n",
+		},
+		{"an entry's second rel is not read", []string{`<https://a/l>; rel="last"; rel="next"`}, ""},
 		{"a next with no rel parameter", []string{`<https://a/n>; title="next"`}, ""},
 	}
 

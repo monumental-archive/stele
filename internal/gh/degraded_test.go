@@ -13,6 +13,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -32,38 +33,94 @@ type read struct {
 	// decodes records the reads that parse the body; the two that do
 	// not carry opaque bytes through by design.
 	decodes bool
+	// asks is the first address the read requests, and accepts the
+	// answer it says it can take.
+	asks, accepts string
 }
 
-// everyRead is the whole Forge surface, once each.
+// The accept types the reads name: an asset download names none.
+const (
+	acceptJSON = "application/vnd.github+json"
+	acceptRaw  = "application/vnd.github.raw+json"
+)
+
+// everyRead is the client's whole read surface over release facts, once
+// each.
 func everyRead() []read {
+	const (
+		repo    = "/repos/acme/widget"
+		perPage = "?per_page=100"
+	)
+
 	return []read{
-		{name: "ListRepos", decodes: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
-			out, err := c.ListRepos(ctx, "acme")
+		{
+			name: "ListRepos", decodes: true, asks: "/orgs/acme/repos" + perPage, accepts: acceptJSON,
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, err := c.ListRepos(ctx, "acme")
 
-			return len(out) > 0, err
-		}},
-		{name: "ReleaseTags", decodes: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
-			out, err := c.ReleaseTags(ctx, "acme", "widget")
+				return len(out) > 0, err
+			},
+		},
+		{
+			name: "ReleaseTags", decodes: true, asks: repo + "/releases" + perPage, accepts: acceptJSON,
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, err := c.ReleaseTags(ctx, "acme", "widget")
 
-			return len(out) > 0, err
-		}},
-		{name: "ReleaseAssets", decodes: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
-			out, err := c.ReleaseAssets(ctx, "acme", "widget", "v1.0.0")
+				return len(out) > 0, err
+			},
+		},
+		{
+			name: "ReleaseAssets", decodes: true, asks: repo + "/releases/tags/v1.0.0", accepts: acceptJSON,
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, err := c.ReleaseAssets(ctx, "acme", "widget", "v1.0.0")
 
-			return len(out) > 0, err
-		}},
-		{name: "Asset", call: func(ctx context.Context, c *gh.Client) (bool, error) {
-			out, err := c.Asset(ctx, "acme", "widget", "v1.0.0", "app.bin")
+				return len(out) > 0, err
+			},
+		},
+		{
+			name: "ReleaseDate", decodes: true, asks: repo + "/releases/tags/v1.0.0", accepts: acceptJSON,
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, err := c.ReleaseDate(ctx, "acme", "widget", "v1.0.0")
 
-			return len(out) > 0, err
-		}},
-		{name: "FileAt", absentIsAnswer: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
-			_, ok, err := c.FileAt(ctx, "acme", "widget", "ci.yml", "v1.0.0")
+				return !out.IsZero(), err
+			},
+		},
+		{
+			name: "ReleaseByTag", absentIsAnswer: true, decodes: true,
+			asks: repo + "/releases/tags/v1.0.0", accepts: acceptJSON,
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, ok, err := c.ReleaseByTag(ctx, "acme", "widget", "v1.0.0")
 
-			return ok, err
-		}},
+				return ok || out != nil, err
+			},
+		},
+		{
+			name: "Asset", asks: "/acme/widget/releases/download/v1.0.0/app.bin",
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, err := c.Asset(ctx, "acme", "widget", "v1.0.0", "app.bin")
+
+				return len(out) > 0, err
+			},
+		},
+		{
+			name: "FileAt", absentIsAnswer: true, asks: repo + "/contents/ci.yml?ref=v1.0.0", accepts: acceptRaw,
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, ok, err := c.FileAt(ctx, "acme", "widget", "ci.yml", "v1.0.0")
+
+				return ok || len(out) > 0, err
+			},
+		},
+		{
+			name: "CommitSHA", absentIsAnswer: true, decodes: true, asks: repo + "/commits/v1.0.0", accepts: acceptJSON,
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, ok, err := c.CommitSHA(ctx, "acme", "widget", "v1.0.0")
+
+				return ok || out != "", err
+			},
+		},
 		{
 			name: "Attestations", absentIsAnswer: true, decodes: true,
+			asks: repo + "/attestations/sha256:" + testHex + perPage, accepts: acceptJSON,
 			call: func(ctx context.Context, c *gh.Client) (bool, error) {
 				out, err := c.Attestations(ctx, "acme", "widget", testHex)
 
@@ -72,29 +129,99 @@ func everyRead() []read {
 		},
 		// The owner's store is named by the owner's kind, read first: a
 		// 404 there is an owner that does not exist, never an answer.
-		{name: "OwnerAttestations", decodes: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
-			out, err := c.Attestations(ctx, "acme", "", testHex)
+		{
+			name: "OwnerAttestations", decodes: true, asks: "/users/acme", accepts: acceptJSON,
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, err := c.Attestations(ctx, "acme", "", testHex)
 
-			return len(out) > 0, err
-		}},
-		{name: "PackageVersionDigest", decodes: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
-			out, err := c.PackageVersionDigest(ctx, "acme", "widget", "latest")
+				return len(out) > 0, err
+			},
+		},
+		{
+			name: "DependencyGraphSBOM", decodes: true, asks: repo + "/dependency-graph/sbom", accepts: acceptJSON,
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, err := c.DependencyGraphSBOM(ctx, "acme", "widget")
 
-			return out != "", err
-		}},
-		{name: "Workflows", absentIsAnswer: true, decodes: true, call: func(ctx context.Context, c *gh.Client) (bool, error) {
-			out, err := c.Workflows(ctx, "acme", "widget")
+				return len(out) > 0, err
+			},
+		},
+		{
+			name: "PackageVersionDigest", decodes: true,
+			asks: "/orgs/acme/packages/container/widget/versions" + perPage, accepts: acceptJSON,
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, err := c.PackageVersionDigest(ctx, "acme", "widget", "latest")
 
-			return len(out) > 0, err
-		}},
+				return out != "", err
+			},
+		},
+		{
+			name: "Workflows", absentIsAnswer: true, decodes: true,
+			asks: repo + "/contents/.github/workflows", accepts: acceptJSON,
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, err := c.Workflows(ctx, "acme", "widget")
+
+				return len(out) > 0, err
+			},
+		},
 		{
 			name: "FailedRuns", absentIsAnswer: true, decodes: true,
+			asks: repo + "/actions/runs?branch=v1.0.0&per_page=100", accepts: acceptJSON,
 			call: func(ctx context.Context, c *gh.Client) (bool, error) {
 				out, err := c.FailedRuns(ctx, "acme", "widget", "v1.0.0")
 
 				return len(out) > 0, err
 			},
 		},
+	}
+}
+
+// TestEveryReadAsksInFull: the address each read asks first, the answer
+// it says it can take, the API version it was written against, and the
+// credential, sent when the client holds one and not otherwise.
+func TestEveryReadAsksInFull(t *testing.T) {
+	t.Parallel()
+
+	for _, r := range everyRead() {
+		for token, authorization := range map[string]string{"": "", "test-token": "Bearer test-token"} {
+			t.Run(r.name+" with the token "+strconv.Quote(token), func(t *testing.T) {
+				t.Parallel()
+
+				asked := make(chan *http.Request, 1)
+
+				// A 404 is no read's to retry, so one request is all of it.
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					asked <- req
+
+					w.WriteHeader(http.StatusNotFound)
+				}))
+				t.Cleanup(srv.Close)
+
+				c := &gh.Client{Base: srv.URL, Download: srv.URL, Token: token, HTTP: srv.Client()}
+
+				if _, err := r.call(t.Context(), c); err != nil && r.absentIsAnswer {
+					t.Fatalf("%s = %v", r.name, err)
+				}
+
+				req := <-asked
+
+				if got := req.URL.RequestURI(); got != r.asks {
+					t.Errorf("asked %s, want %s", got, r.asks)
+				}
+
+				version := "2022-11-28"
+				if r.accepts == "" {
+					version = "" // the download host is not the API
+				}
+
+				for name, want := range map[string]string{
+					"Accept": r.accepts, "X-Github-Api-Version": version, "Authorization": authorization,
+				} {
+					if got := strings.Join(req.Header.Values(name), ", "); got != want {
+						t.Errorf("%s = %q, want %q", name, got, want)
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -133,8 +260,13 @@ func TestEveryReadRefusesAnUnreadableForge(t *testing.T) {
 			t.Parallel()
 
 			answered, err := r.call(t.Context(), c)
-			if err == nil {
-				t.Fatalf("%s answered %v over a forbidden forge — unreadable is not empty", r.name, answered)
+			if answered || err == nil {
+				t.Fatalf("%s = %v, %v over a forbidden forge — unreadable is not empty", r.name, answered, err)
+			}
+
+			// The download host is not the API, and its 403 is not typed.
+			if r.accepts != "" && !errors.Is(err, gh.ErrForbidden) {
+				t.Fatalf("%s = %v, want ErrForbidden", r.name, err)
 			}
 		})
 	}
@@ -157,8 +289,8 @@ func TestAbsenceIsAnswerOrRefusal(t *testing.T) {
 			answered, err := r.call(t.Context(), c)
 
 			if !r.absentIsAnswer {
-				if err == nil {
-					t.Fatalf("%s answered %v over a missing population source", r.name, answered)
+				if answered || err == nil {
+					t.Fatalf("%s = %v, %v over a missing population source", r.name, answered, err)
 				}
 
 				return
@@ -192,8 +324,8 @@ func TestDecodingReadsRefuseGarbage(t *testing.T) {
 			answered, err := r.call(t.Context(), c)
 
 			if r.decodes {
-				if err == nil {
-					t.Fatalf("%s answered %v over an unparsable body", r.name, answered)
+				if answered || err == nil {
+					t.Fatalf("%s = %v, %v over an unparsable body", r.name, answered, err)
 				}
 
 				return
@@ -449,9 +581,13 @@ func TestHalfAnsweredReads(t *testing.T) {
 	t.Run("an envelope that declares base64 and is not", func(t *testing.T) {
 		t.Parallel()
 
-		if _, _, err := c.FileAt(t.Context(), "acme", "widget", "badb64.yml", "v1"); err == nil ||
-			!strings.Contains(err.Error(), "base64") {
+		content, found, err := c.FileAt(t.Context(), "acme", "widget", "badb64.yml", "v1")
+		if err == nil || !strings.HasPrefix(err.Error(), "gh: contents of acme/widget:badb64.yml: gh: base64: ") {
 			t.Fatalf("FileAt = %v, want the base64 refusal", err)
+		}
+
+		if found || content != nil {
+			t.Fatalf("FileAt = %q, %v beside a refusal", content, found)
 		}
 	})
 

@@ -81,6 +81,7 @@ func TestDependencyGraphSBOM(t *testing.T) {
 		{"no graph", `{"message": "Not Found"}`, http.StatusNotFound, "gh: acme/widget has no dependency graph to export"},
 		{"an envelope with no sbom", `{}`, http.StatusOK, "gh: dependency graph of acme/widget carries no sbom"},
 		{"a null sbom", `{"sbom": null}`, http.StatusOK, "gh: dependency graph of acme/widget carries no sbom"},
+		{"a null envelope", `null`, http.StatusOK, "gh: dependency graph of acme/widget carries no sbom"},
 		{"not JSON", `<html>`, http.StatusOK, "gh: dependency graph of acme/widget: jsonx: decode"},
 		{"a refused read", `{"message": "Forbidden"}`, http.StatusForbidden, "403"},
 	}

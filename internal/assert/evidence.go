@@ -87,6 +87,7 @@ func Evidence(
 
 	facts := append(append([]report.Fact{}, runFacts...),
 		report.Fact{Name: "releasesChecked", Value: strconv.Itoa(w.checked)})
+	//mutants:equivalent conditional_binary 5 > != a length is never below zero
 	if len(w.legacy) > 0 {
 		facts = append(facts, report.Fact{Name: "legacyReleases", Value: strings.Join(w.legacy, " ")})
 	}
@@ -165,7 +166,7 @@ func (w *evidenceWalk) release(ctx context.Context, repo, tag string) error {
 	}
 
 	bundles := w.requiredAssets(subject, contract, assets, have)
-	sourceVerdict := w.sourceVerdictPresent(repo, tag, contract, have)
+	sourceVerdict := w.sourceVerdictPresent(rel, contract, have)
 
 	if contract.StoreVSA {
 		if err := w.storeVerdicts(ctx, rel, rel.classBundles(ctx, bundles)); err != nil {
@@ -191,10 +192,10 @@ func (w *evidenceWalk) release(ctx context.Context, repo, tag string) error {
 // repository signs this tag — a tag nobody signed cannot be bound by
 // a verdict, so a repository declared unsigned, or a tag before its
 // repository's signing epoch, owes none.
-func (w *evidenceWalk) sourceVerdictPresent(repo, tag string, contract *Contract, have map[string]bool) bool {
-	subject := repo + "@" + tag
+func (w *evidenceWalk) sourceVerdictPresent(rel *ReleaseView, contract *Contract, have map[string]bool) bool {
+	subject := rel.subject()
 
-	if duty := SourceVerdictOwed(w.pol, w.tags, repo, tag, contract.MachineryVersion); !duty.Owed {
+	if duty := SourceVerdictOwed(w.pol, w.tags, rel.at.Repo, rel.at.Tag, contract.MachineryVersion); !duty.Owed {
 		if w.pol.SourceVerdictFromVersion != nil {
 			w.log("assert: evidence: %s owes no source verdict — %s", subject, duty.Why)
 		}
@@ -277,8 +278,6 @@ func (w *evidenceWalk) requiredAssets(
 		cp, ok := w.pol.Classes[class]
 		if c := w.check(subject, "class:"+class); !ok {
 			c.Diverged("the contract names a class the policy does not define")
-
-			continue
 		}
 
 		for _, prefix := range cp.owedPrefixes(contract.MachineryVersion) {
@@ -308,11 +307,7 @@ func (e *EvidencePolicy) owedBundles(contract *Contract) []string {
 	var required []string
 
 	for _, class := range contract.Classes {
-		cp, ok := e.Classes[class]
-		if !ok {
-			continue
-		}
-
+		cp := e.Classes[class]
 		required = append(required, cp.Bundles...)
 
 		if !contract.StoreVSA {
@@ -335,6 +330,7 @@ type bundleSplit struct {
 // which it does not. One bundle covering the whole release truthfully
 // takes the umbrella name — the single-bundle case.
 func (e *EvidencePolicy) presentBundles(required []string, have map[string]bool) bundleSplit {
+	//mutants:equivalent conditional_binary 14 == <= with nothing owed, nothing below asks for the umbrella
 	umbrella := len(required) == 1 && have[*e.UmbrellaBundle]
 
 	split := bundleSplit{absent: map[string]bool{}}
@@ -416,6 +412,7 @@ func (w *evidenceWalk) storeVerdicts(ctx context.Context, rel *ReleaseView, bund
 		}
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= a length is never below zero
 	if len(w.vsaFindings(subject)) == 0 {
 		return nil
 	}
@@ -450,6 +447,7 @@ func (w *evidenceWalk) storeVerdicts(ctx context.Context, rel *ReleaseView, bund
 // policy field exists.
 func (w *evidenceWalk) burnedBy(failed []string) (string, bool) {
 	for _, name := range failed {
+		//mutants:equivalent conditional_binary 6 == <= a length is never below zero
 		if len(w.pol.PublishWorkflows) == 0 {
 			return name, true
 		}
@@ -509,7 +507,7 @@ func subjectDigests(raw []byte) ([]string, error) {
 
 	err := eachStatement(raw, func(_ int, stmt *stmtSubjects) error {
 		for _, s := range stmt.Subject {
-			if d, ok := s.Digest["sha256"]; ok && hex64OnlyRE.MatchString(d) {
+			if d := s.Digest["sha256"]; hex64OnlyRE.MatchString(d) {
 				out = append(out, d)
 			}
 		}
@@ -533,6 +531,7 @@ func eachStatement(raw []byte, visit func(line int, stmt *stmtSubjects) error) e
 	lines := 0
 
 	for line := range strings.SplitSeq(string(raw), "\n") {
+		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -558,6 +557,7 @@ func eachStatement(raw []byte, visit func(line int, stmt *stmtSubjects) error) e
 		}
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= lines are counted up from none
 	if lines == 0 {
 		return errors.New("the bundle asset is empty")
 	}

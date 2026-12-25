@@ -207,6 +207,10 @@ func TestFileURLs(t *testing.T) {
 			ent.RawURL("acme", "widget", rev, "sub/package-lock.json"),
 			"https://forge.example.com/acme/widget/raw/" + rev + "/sub/package-lock.json",
 		},
+		{
+			gh.NewForServer("https://source.example.com", "").RawURL("acme", "widget", rev, "Cargo.lock"),
+			"https://source.example.com/acme/widget/raw/" + rev + "/Cargo.lock",
+		},
 	}
 
 	for _, tt := range tests {
