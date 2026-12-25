@@ -14,6 +14,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [0.30.0](https://github.com/monumental-archive/stele/compare/v0.29.0...v0.30.0) - 2026-12-25
+
+### Breaking
+
+- every document stele reads or writes live is schema 11.
+A policy file must change its schema from 10 to 11, and nothing else in
+it; a reader of the release plan accepts 11 and the new records key.
+--------- ([#673](https://github.com/monumental-archive/stele/pull/673))
+
+### Added
+
+- print an entry's scope and its release note ([#662](https://github.com/monumental-archive/stele/pull/662))
+- print how one commit message is read ([#670](https://github.com/monumental-archive/stele/pull/670))
+
+### Changed
+
+- declare a revision and its note once, as chain.Noted ([#642](https://github.com/monumental-archive/stele/pull/642))
+
+### Fixed
+
+- keep the squash separator out of breaking entries ([#644](https://github.com/monumental-archive/stele/pull/644))
+- judge a first release's mirrors by one rule ([#643](https://github.com/monumental-archive/stele/pull/643))
+- refuse a miscased key and a key stated twice ([#655](https://github.com/monumental-archive/stele/pull/655))
+- declare each placeholder vocabulary once ([#647](https://github.com/monumental-archive/stele/pull/647))
+- read a wrapped break and render every footer ([#669](https://github.com/monumental-archive/stele/pull/669))
+- read a file at a commit from the forge once ([#645](https://github.com/monumental-archive/stele/pull/645))
+- fold a scope and a description to one line ([#672](https://github.com/monumental-archive/stele/pull/672))
+- pass git only the variables that reach a remote ([#676](https://github.com/monumental-archive/stele/pull/676))
+
+### Testing
+
+- fake git with a standin, not a tracked or written script ([#646](https://github.com/monumental-archive/stele/pull/646))
+- fake gitrepo's git with a standin, not a written script ([#648](https://github.com/monumental-archive/stele/pull/648))
+
 ## [0.29.0](https://github.com/monumental-archive/stele/compare/v0.28.4...v0.29.0) - 2026-12-22
 
 ### Breaking
