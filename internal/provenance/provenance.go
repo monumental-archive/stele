@@ -18,10 +18,19 @@ import (
 // PredicateType is the spec's predicate type URI.
 const PredicateType = "https://slsa.dev/provenance/v1"
 
-// Predicate is the provenance predicate, decoded strictly.
+// Predicate is the provenance predicate, read by Parse alone.
 type Predicate struct {
 	BuildDefinition *BuildDefinition `json:"buildDefinition"`
 	RunDetails      *RunDetails      `json:"runDetails"`
+}
+
+// Parse reads one predicate as the specification says to: "Consumers
+// MUST ignore unrecognized fields unless otherwise noted". The one place
+// it notes otherwise is externalParameters, which stays raw here and is
+// held to the policy's closed key list by the caller. What the predicate
+// must carry is Validate's question, not this one.
+func Parse(b []byte) (*Predicate, error) {
+	return jsonx.DecodeForeign[Predicate](b)
 }
 
 // BuildDefinition describes the build. BuildType and

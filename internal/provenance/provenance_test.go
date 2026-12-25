@@ -1,10 +1,12 @@
 package provenance_test
 
 import (
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/intoto"
 	"github.com/monumental-archive/stele/internal/provenance"
 )
 
@@ -38,9 +40,9 @@ const valid = `{
 func decode(t *testing.T, doc string) *provenance.Predicate {
 	t.Helper()
 
-	p, err := jsonx.DecodeBytes[provenance.Predicate]([]byte(doc))
+	p, err := provenance.Parse([]byte(doc))
 	if err != nil {
-		t.Fatalf("Decode = %v", err)
+		t.Fatalf("Parse = %v", err)
 	}
 
 	return p
@@ -133,21 +135,87 @@ func TestValidateRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			doc := mutate(t, tt.from, tt.to)
-
-			p, err := jsonx.DecodeBytes[provenance.Predicate]([]byte(doc))
-			if err != nil {
-				if !strings.Contains(err.Error(), tt.want) {
-					t.Errorf("Decode error = %q, want it to name %q", err, tt.want)
-				}
-
-				return
-			}
-
-			if err := p.Validate(); err == nil {
+			if err := decode(t, mutate(t, tt.from, tt.to)).Validate(); err == nil {
 				t.Fatal("Validate accepted a predicate it must refuse")
 			} else if !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("Validate error = %q, want it to name %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// TestParseIgnoresAnUnrecognisedField: a recorded predicate parses the
+// same with a field added that this version of the format does not name.
+func TestParseIgnoresAnUnrecognisedField(t *testing.T) {
+	t.Parallel()
+
+	// monumental-archive-db's index, as its build attested it.
+	recorded, err := os.ReadFile("../cli/testdata/monumental-archive-db-latest/index.provenance.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stmt, err := intoto.Parse(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doc := string(stmt.Predicate)
+
+	want := decode(t, doc)
+	if err := want.Validate(); err != nil {
+		t.Fatalf("Validate(recorded) = %v", err)
+	}
+
+	for _, tt := range []struct{ name, before string }{
+		{"in the predicate", `"buildDefinition":`},
+		{"in the build definition", `"buildType":`},
+		{"in the builder", `"id":`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if n := strings.Count(doc, tt.before); n != 1 {
+				t.Fatalf("%q occurs %d times, want exactly 1", tt.before, n)
+			}
+
+			got := decode(t, strings.Replace(doc, tt.before, `"aFieldFromSlsa13": {"any": ["value"]}, `+tt.before, 1))
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("Parse = %+v, want the predicate without the field, %+v", got, want)
+			}
+		})
+	}
+}
+
+// TestParseRefusals: an unknown field is all Parse forgives. Bytes two
+// readers could read differently are refused, an ignored field's too,
+// and so are those of the parameters carried raw.
+func TestParseRefusals(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct{ name, doc, want string }{
+		{
+			"a repeated key", mutate(t, `"runDetails":`, `"runDetails": null, "runDetails":`),
+			`duplicate object member name "runDetails"`,
+		},
+		{
+			"a repeated key in externalParameters",
+			mutate(t, `{"workflow": {"ref": "refs/tags/v1.0.0"}}`, `{"workflow": {}, "workflow": {"ref": "refs/tags/v1.0.0"}}`),
+			`duplicate object member name "workflow"`,
+		},
+		{
+			"an unrecognised key repeated", mutate(t, `"runDetails":`, `"novel": 1, "novel": 2, "runDetails":`),
+			`duplicate object member name "novel"`,
+		},
+		{"a second document", valid + `{}`, "jsonx: trailing data after value"},
+		{"not an object", `[]`, "jsonx: decode: JSON array where Go provenance.Predicate is wanted"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := provenance.Parse([]byte(tt.doc))
+			if err == nil || !strings.Contains(err.Error(), tt.want) || got != nil {
+				t.Fatalf("Parse = %+v, %v, want %q", got, err, tt.want)
 			}
 		})
 	}

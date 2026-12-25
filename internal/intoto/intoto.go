@@ -25,7 +25,7 @@ const (
 	AlgGitCommit = "gitCommit"
 )
 
-// Statement is the in-toto Statement, decoded strictly. Predicate
+// Statement is the in-toto Statement, read by Parse alone. Predicate
 // stays raw: a statement is valid or not independent of whether its
 // predicate type is known.
 type Statement struct {
@@ -33,6 +33,13 @@ type Statement struct {
 	Subject       []ResourceDescriptor `json:"subject"`
 	PredicateType *string              `json:"predicateType"`
 	Predicate     jsonx.Raw            `json:"predicate"`
+}
+
+// Parse reads one statement as the specification says to: a field it
+// does not name is ignored, and changes nothing the statement says. What
+// the statement must carry is Validate's question, not this one.
+func Parse(b []byte) (*Statement, error) {
+	return jsonx.DecodeForeign[Statement](b)
 }
 
 // ResourceDescriptor is the spec's full field set — all optional but

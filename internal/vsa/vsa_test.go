@@ -1,9 +1,12 @@
 package vsa_test
 
 import (
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/intoto"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/vsa"
 )
@@ -29,9 +32,9 @@ const valid = `{
 func decode(t *testing.T, doc string) *vsa.Predicate {
 	t.Helper()
 
-	p, err := jsonx.DecodeBytes[vsa.Predicate]([]byte(doc))
+	p, err := vsa.Parse([]byte(doc))
 	if err != nil {
-		t.Fatalf("Decode = %v", err)
+		t.Fatalf("Parse = %v", err)
 	}
 
 	return p
@@ -159,6 +162,102 @@ func TestValidateMinimal(t *testing.T) {
 	}
 }
 
+// recorded is the summary among the attestations the store held for a
+// release image, 2026-11-17 (../cli/testdata/base-images/SOURCE.md).
+func recorded(t *testing.T) string {
+	t.Helper()
+
+	raw, err := os.ReadFile("../cli/testdata/base-images/monumental-archive/attestations/" +
+		"ca2d60b355aeaf2837e96cdb5b7595cf09398260c864e08bcf39c91f79f76384.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bundles, err := jsonx.DecodeForeign[[]struct {
+		Envelope struct {
+			Payload []byte `json:"payload"`
+		} `json:"dsseEnvelope"`
+	}](raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, b := range *bundles {
+		stmt, err := intoto.Parse(b.Envelope.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if *stmt.PredicateType == vsa.PredicateType {
+			return string(stmt.Predicate)
+		}
+	}
+
+	t.Fatal("the recording holds no verification summary")
+
+	return ""
+}
+
+// TestParseIgnoresAnUnrecognisedField: a recorded summary parses the
+// same with a field added that this version of the format does not name.
+func TestParseIgnoresAnUnrecognisedField(t *testing.T) {
+	t.Parallel()
+
+	doc := recorded(t)
+
+	want := decode(t, doc)
+	if err := want.Validate(); err != nil {
+		t.Fatalf("Validate(recorded) = %v", err)
+	}
+
+	for _, tt := range []struct{ name, before string }{
+		{"in the predicate", `"verifier":`},
+		{"in the verifier", `"id":`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if n := strings.Count(doc, tt.before); n != 1 {
+				t.Fatalf("%q occurs %d times, want exactly 1", tt.before, n)
+			}
+
+			got := decode(t, strings.Replace(doc, tt.before, `"aFieldFromSlsa13": {"any": ["value"]}, `+tt.before, 1))
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("Parse = %+v, want the predicate without the field, %+v", got, want)
+			}
+		})
+	}
+}
+
+// TestParseRefusals: an unknown field is all Parse forgives. Bytes two
+// readers could read differently are refused, an ignored field's too.
+func TestParseRefusals(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct{ name, doc, want string }{
+		{
+			"a repeated key",
+			mutate(t, `"verificationResult": "PASSED"`, `"verificationResult": "FAILED", "verificationResult": "PASSED"`),
+			`duplicate object member name "verificationResult"`,
+		},
+		{
+			"an unrecognised key repeated", mutate(t, `"slsaVersion":`, `"novel": 1, "novel": 2, "slsaVersion":`),
+			`duplicate object member name "novel"`,
+		},
+		{"a second document", valid + `{}`, "jsonx: trailing data after value"},
+		{"not an object", `[]`, "jsonx: decode: JSON array where Go vsa.Predicate is wanted"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := vsa.Parse([]byte(tt.doc))
+			if err == nil || !strings.Contains(err.Error(), tt.want) || got != nil {
+				t.Fatalf("Parse = %+v, %v, want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
 func TestNew(t *testing.T) {
 	t.Parallel()
 
@@ -184,11 +283,7 @@ func TestNew(t *testing.T) {
 		t.Fatalf("Marshal = %v", err)
 	}
 
-	back, err := jsonx.DecodeBytes[vsa.Predicate](b)
-	if err != nil {
-		t.Fatalf("DecodeBytes = %v", err)
-	}
-
+	back := decode(t, string(b))
 	if err := back.Validate(); err != nil {
 		t.Fatalf("Validate(round-trip) = %v", err)
 	}

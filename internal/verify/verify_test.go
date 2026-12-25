@@ -265,3 +265,78 @@ func (s fakeStore) view() *verify.StoreView { return verify.NewStoreView(s) }
 func discardLog(string, ...any) {}
 
 func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
+
+// extend adds to each object a field no version of its format names.
+func extend(objects ...map[string]any) {
+	for _, o := range objects {
+		o["aFieldFromSlsa13"] = map[string]any{"any": []any{"value"}}
+	}
+}
+
+// TestUnrecognisedFieldsChangeNoVerdict: a builder or a verifier that
+// writes a later version of a format the specifications own is judged on
+// the fields this one names, by every walk that reads it.
+func TestUnrecognisedFieldsChangeNoVerdict(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a release", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReleaseWorld()
+		extend(
+			w.provStmt, subjectOf(w.provStmt), predicateOf(w.provStmt),
+			dig(w.provStmt, "predicate", "buildDefinition"), dig(w.provStmt, "predicate", "runDetails", "builder"),
+			w.decStmt, subjectOf(w.decStmt),
+		)
+
+		got, err := w.run(t)
+		if err != nil || got.SourceRevision() != srcRev {
+			t.Fatalf("Release = %+v, %v, want the revision %s", got, err, srcRev)
+		}
+	})
+
+	t.Run("a verdict and its enrichment", func(t *testing.T) {
+		t.Parallel()
+
+		w := newEnrichWorld(t)
+		extend(
+			w.vsaStmt, subjectOf(w.vsaStmt), predicateOf(w.vsaStmt), dig(w.vsaStmt, "predicate", "verifier"),
+			w.claim, subjectOf(w.claim),
+		)
+
+		got, err := w.run(t)
+		if err != nil || !slices.Equal(got.Levels(), []string{"SLSA_BUILD_LEVEL_3"}) || got.SourceRevision() != builtFrom {
+			t.Fatalf("VSA = %+v, %v, want build level 3 from %s", got, err, builtFrom)
+		}
+	})
+
+	t.Run("a chain and a source verdict", func(t *testing.T) {
+		t.Parallel()
+
+		cw := chainWorld{t: t}
+		source := cw.linkStmt(revC1, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false)
+		summary := cw.vsaStmt(revC1, []any{"SLSA_SOURCE_LEVEL_3"})
+		extend(
+			source, subjectOf(source),
+			summary, subjectOf(summary), predicateOf(summary), dig(summary, "predicate", "verifier"),
+		)
+
+		h := line(t, map[string][]byte{revC1: cw.note(3, source, summary)}, revC1)
+		want := []string{"SLSA_SOURCE_LEVEL_3"}
+
+		measured, err := measure(t, h, fakeMeasurer{})
+		if err != nil || !measured.ReachedGenesis() {
+			t.Fatalf("MeasureChain = %+v, %v, want one that reaches genesis", measured, err)
+		}
+
+		verdict := restatement(t, sourceStatement(t, genesisLink(t, h)), func(m map[string]any) {
+			extend(m, subjectOf(m), predicateOf(m), dig(m, "predicate", "verifier"))
+		})
+
+		got, err := verify.SourceVSA(t.Context(), loadPolicy(t), coords, pins, revC1,
+			chainsOver(loadPolicy(t), ledgers{mainRef: h}), sourceEnvelope(t, verdict, nil), fakeBV{})
+		if err != nil || !slices.Equal(got.Levels(), want) {
+			t.Fatalf("SourceVSA = %+v, %v, want %v", got, err, want)
+		}
+	})
+}

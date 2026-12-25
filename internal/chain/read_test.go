@@ -44,6 +44,11 @@ func TestRead(t *testing.T) {
 			name: "a key the format does not have", note: strings.Replace(link, `{`, `{"surprise": true, `, 1),
 			want: `chain: jsonx: decode: unknown object member name "surprise"`,
 		},
+		{
+			name: "a key an envelope does not have",
+			note: strings.Replace(link, `{"payloadType"`, `{"surprise": true, "payloadType"`, 1),
+			want: `chain: jsonx: decode: unknown object member name "surprise" within "/provenance"`,
+		},
 		{name: "a valid note", note: link, link: true},
 		{name: "a valid note as git stores it", note: link + "\n", link: true},
 	} {
@@ -96,6 +101,10 @@ func TestGenesis(t *testing.T) {
 			want: "chain: ledgerPrev is absent — absent and genesis-null are different facts",
 		},
 		{
+			name: "a field the statement's specification does not name", genesis: true,
+			note: provenance(`{"novel": {"any": 1}, "subject": [{"novel": 1}], "predicate": {"ledgerPrev": null}}`),
+		},
+		{
 			name: "the predicate is not one", note: provenance(`{"predicate": {"surprise": true}}`),
 			want: `chain: provenance predicate: jsonx: decode: unknown object member name "surprise"`,
 		},
@@ -125,24 +134,30 @@ func TestGenesis(t *testing.T) {
 
 	// The cause's own words are the JSON library's, so only their
 	// presence is held.
-	t.Run("the statement is not JSON", func(t *testing.T) {
-		t.Parallel()
+	for name, statement := range map[string]string{
+		"the statement is not JSON":               "not json",
+		"the statement repeats a key":             `{"predicate": {"ledgerPrev": null}, "predicate": {}}`,
+		"the statement's predicate repeats a key": `{"predicate": {"ledgerPrev": null, "ledgerPrev": null}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-		link, ok, err := chain.Read(provenance("not json"))
-		if err != nil || !ok {
-			t.Fatalf("Read = %v, %v, want a link", ok, err)
-		}
+			link, ok, err := chain.Read(provenance(statement))
+			if err != nil || !ok {
+				t.Fatalf("Read = %v, %v, want a link", ok, err)
+			}
 
-		got, err := link.Genesis()
-		if err == nil || got {
-			t.Fatalf("Genesis = %v, %v, want a refusal", got, err)
-		}
+			got, err := link.Genesis()
+			if err == nil || got {
+				t.Fatalf("Genesis = %v, %v, want a refusal", got, err)
+			}
 
-		cause, named := strings.CutPrefix(err.Error(), "chain: provenance statement: jsonx: decode: ")
-		if !named || cause == "" {
-			t.Fatalf("Genesis = %v, want the statement named and a cause after it", err)
-		}
-	})
+			cause, named := strings.CutPrefix(err.Error(), "chain: provenance statement: jsonx: decode: ")
+			if !named || cause == "" {
+				t.Fatalf("Genesis = %v, want the statement named and a cause after it", err)
+			}
+		})
+	}
 }
 
 // TestLedgerOfAnUndecodableStatement: a note Validate never saw is

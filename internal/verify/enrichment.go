@@ -154,7 +154,7 @@ func judgeEnrichment(
 // enrichmentPredicate decodes the VERIFIED payload — never the peek —
 // down to a validated predicate.
 func enrichmentPredicate(s Subject, payload []byte, predicateType string) (*enrichment.Predicate, error) {
-	stmt, err := jsonx.DecodeBytes[intoto.Statement](payload)
+	stmt, err := intoto.Parse(payload)
 	if err != nil {
 		return nil, fmt.Errorf("verify: %s: verified payload is not a statement: %w", s.Name, err)
 	}
