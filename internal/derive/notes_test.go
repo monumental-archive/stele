@@ -520,10 +520,11 @@ func TestRenderEntries(t *testing.T) {
 				"fix(deps): lock file maintenance (#11)",
 				"fix(deps): lock file maintenance",
 				"fix(deps): lock file maintenance (#2)",
+				"fix(deps): update example to v2 (#12)",
 			},
 			want: "\n### Dependencies\n\n" +
 				"- lock file maintenance ([#9](" + pull + "9), [#11](" + pull + "11), [#2](" + pull + "2))\n" +
-				"- update example to v2 ([#10](" + pull + "10))\n",
+				"- update example to v2 ([#10](" + pull + "10), [#12](" + pull + "12))\n",
 		},
 		{
 			name:    "one pull request is linked once",
@@ -532,10 +533,18 @@ func TestRenderEntries(t *testing.T) {
 		},
 		// Same text about two parts, or under two headings, is two facts.
 		{
-			name:    "entries that differ in scope or heading stay apart",
-			commits: []string{"fix(cli): one name (#1)", "fix: one name (#2)", "feat: one name (#3)"},
+			name: "entries that differ in scope or heading stay apart",
+			commits: []string{
+				"fix(cli): one name (#1)",
+				"fix: one name (#2)",
+				"feat: one name (#3)",
+				"fix(normalize): one name (#4)",
+			},
 			want: "\n### Added\n\n- one name ([#3](" + pull + "3))\n" +
-				"\n### Fixed\n\n- one name ([#2](" + pull + "2))\n- **cli:** one name ([#1](" + pull + "1))\n",
+				"\n### Fixed\n\n" +
+				"- one name ([#2](" + pull + "2))\n" +
+				"- **cli:** one name ([#1](" + pull + "1))\n" +
+				"- **normalize:** one name ([#4](" + pull + "4))\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
