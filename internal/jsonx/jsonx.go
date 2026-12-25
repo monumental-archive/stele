@@ -36,6 +36,14 @@ import (
 // ErrTrailingData reports input that continues past the first value.
 var ErrTrailingData = errors.New("jsonx: trailing data after value")
 
+// strict is what every reader here refuses in the text itself, whatever
+// type it is read into: a repeated key and invalid Unicode. It is stated
+// once because the library's own defaults differ by function: a decoder
+// refuses both, and jsontext.Value.Compact permits both.
+func strict() []jsontext.Options {
+	return []jsontext.Options{jsontext.AllowDuplicateNames(false), jsontext.AllowInvalidUTF8(false)}
+}
+
 // Raw is a deferred JSON value, byte-preserved. It exists so decode
 // types outside this package can carry an arbitrary sub-document (an
 // in-toto predicate) without importing encoding/json themselves —
@@ -52,7 +60,7 @@ func DecodeBytes[T any](b []byte) (*T, error) {
 // value from b into a fresh T, and nothing after it. what names the
 // caller's operation in the refusal.
 func decodeOne[T any](b []byte, what string, opts ...jsonv2.Options) (*T, error) {
-	dec := jsontext.NewDecoder(bytes.NewReader(b))
+	dec := jsontext.NewDecoder(bytes.NewReader(b), strict()...)
 
 	value := new(T)
 	if err := jsonv2.UnmarshalDecode(dec, value, opts...); err != nil {
@@ -143,7 +151,7 @@ func DecodeForeign[T any](b []byte) (*T, error) {
 // partial run as a complete one. The caller gets everything or the
 // failure, never a prefix it cannot tell from the whole.
 func DecodeForeignStream[T any](b []byte) ([]T, error) {
-	dec := jsontext.NewDecoder(bytes.NewReader(b))
+	dec := jsontext.NewDecoder(bytes.NewReader(b), strict()...)
 
 	var out []T
 
@@ -187,7 +195,7 @@ func DecodeVersioned[T any](b []byte, want int) (*T, error) {
 		Schema *int `json:"schema"`
 	}
 
-	dec := jsontext.NewDecoder(bytes.NewReader(b))
+	dec := jsontext.NewDecoder(bytes.NewReader(b), strict()...)
 	if err := jsonv2.UnmarshalDecode(dec, &peek); err != nil {
 		return nil, fmt.Errorf("jsonx: decode: %w", refusal(err))
 	}
@@ -267,6 +275,7 @@ func Value(b []byte) (any, error) {
 // value is a number, and leaves the decoding itself to the package.
 func keepNumber(dec *jsontext.Decoder, v *any) error {
 	if dec.PeekKind() == jsontext.KindNumber {
+		//mutants:equivalent string_literal 15 "" "mutated" the decoder overwrites the text, only the type is kept
 		*v = Number("")
 	}
 
@@ -276,13 +285,12 @@ func keepNumber(dec *jsontext.Decoder, v *any) error {
 // Compact renders one JSON value with its insignificant whitespace
 // removed and nothing else changed — key order, string escapes and
 // number spellings stay exactly as written, the `jq -c` rendering of a
-// document whose bytes carry nothing jq would respell. What the decoders
-// refuse is refused here too: a repeated key, text that is not valid
-// Unicode, anything that is not exactly one value. The library permits
-// the first two when it compacts unless told otherwise.
+// document whose bytes carry nothing jq would respell. It refuses a
+// repeated key, text that is not valid Unicode, and anything that is not
+// exactly one value.
 func Compact(b []byte) ([]byte, error) {
 	out := jsontext.Value(bytes.Clone(b))
-	if err := out.Compact(jsontext.AllowDuplicateNames(false), jsontext.AllowInvalidUTF8(false)); err != nil {
+	if err := out.Compact(strict()...); err != nil {
 		return nil, fmt.Errorf("jsonx: compact: %w", err)
 	}
 
