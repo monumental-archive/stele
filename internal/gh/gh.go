@@ -268,7 +268,7 @@ func (t Throttle) String() string {
 	reset := quoted(t.Reset)
 	// The reset is epoch seconds; the same instant in UTC is what a
 	// person reading a log compares against the run's timestamps.
-	if secs, err := strconv.ParseInt(t.Reset, 10, 0); err == nil {
+	if secs, err := strconv.ParseInt(t.Reset, 10, 64); err == nil {
 		//mutants:equivalent boundary_value 35 0 1 the printed form holds no nanoseconds
 		reset += " (" + time.Unix(secs, 0).UTC().Format(time.RFC3339) + ")"
 	}

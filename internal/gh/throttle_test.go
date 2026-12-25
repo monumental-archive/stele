@@ -1051,6 +1051,22 @@ func TestRetryAfterIsTheOneReading(t *testing.T) {
 	}
 }
 
+// TestThrottleReadsAResetOfAnyWidth: a reset is a whole 64-bit number of
+// seconds, so the smallest that 63 bits do not hold still prints an
+// instant beside it.
+func TestThrottleReadsAResetOfAnyWidth(t *testing.T) {
+	t.Parallel()
+
+	const reset = "4611686018427387904"
+
+	header := http.Header{}
+	header.Set("X-Ratelimit-Reset", reset)
+
+	if got := gh.ThrottleEvidence(header).String(); !strings.Contains(got, `x-ratelimit-reset: "`+reset+`" (`) {
+		t.Fatalf("String() = %s, want an instant beside the reset", got)
+	}
+}
+
 // TestThrottleWithNoMarkerSaysSo pins the guard in String: evidence
 // built with no marker prints the marker absent, never an empty field.
 func TestThrottleWithNoMarkerSaysSo(t *testing.T) {

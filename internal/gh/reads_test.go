@@ -260,19 +260,24 @@ func answering(status int, body io.ReadCloser) *gh.Client {
 	})}}
 }
 
-// zeros never ends.
-type zeros struct{}
+// zeros never ends, and counts what was read of it.
+type zeros struct{ read int }
 
-func (zeros) Read(p []byte) (int, error) {
+func (z *zeros) Read(p []byte) (int, error) {
 	clear(p)
+
+	z.read += len(p)
 
 	return len(p), nil
 }
 
 // TestResponsesAreReadToTheBoundAndClosed: an answer's body is closed
-// whichever host sent it, and no host can fill the memory of a run.
+// whichever host sent it, one as long as the bound arrives whole, and no
+// host can fill the memory of a run.
 func TestResponsesAreReadToTheBoundAndClosed(t *testing.T) {
 	t.Parallel()
+
+	const bound = 64 << 20
 
 	t.Run("the API", func(t *testing.T) {
 		t.Parallel()
@@ -292,17 +297,30 @@ func TestResponsesAreReadToTheBoundAndClosed(t *testing.T) {
 	t.Run("the download host", func(t *testing.T) {
 		t.Parallel()
 
-		const bound = 64 << 20
-
-		body := &watchedBody{Reader: io.LimitReader(zeros{}, bound+1)}
+		body := &watchedBody{Reader: io.LimitReader(&zeros{}, bound)}
 
 		got, err := answering(http.StatusOK, body).Asset(t.Context(), "acme", "widget", "v1", "app.bin")
 		if err != nil || len(got) != bound {
-			t.Fatalf("Asset read %d bytes, %v, want the bound of %d", len(got), err, bound)
+			t.Fatalf("Asset read %d bytes, %v, want all %d", len(got), err, bound)
 		}
 
 		if !body.closed {
 			t.Error("the download's body was left open")
+		}
+	})
+
+	// What becomes of a longer answer is not this test's to say: one byte
+	// past the bound is enough to know that there is one.
+	t.Run("an answer that never ends", func(t *testing.T) {
+		t.Parallel()
+
+		endless := &zeros{}
+
+		//nolint:errcheck // how much was read is the question, not the answer
+		answering(http.StatusOK, io.NopCloser(endless)).Asset(t.Context(), "acme", "widget", "v1", "app.bin")
+
+		if endless.read > bound+1 {
+			t.Fatalf("Asset read %d bytes of an endless answer, want no more than %d", endless.read, bound+1)
 		}
 	})
 
