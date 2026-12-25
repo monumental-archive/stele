@@ -263,12 +263,14 @@ func (n *Notes) group(commits []convcommit.Commit) map[string][]entry {
 
 // each makes an entry of every value that says something, in the order
 // given. All of them carry the scope and the pull request of about, the
-// commit they speak for.
+// commit they speak for. An entry is one line: a value's line breaks are
+// the commit body's layout, and a line starting in column 0 can be read
+// as Markdown structure.
 func each(about entry, values []string) []entry {
 	var entries []entry
 
 	for _, value := range values {
-		text := oneLine(value)
+		text := convcommit.OneLine(value)
 		//mutants:equivalent conditional_binary 6 != > no string sorts before the empty one
 		if text != "" {
 			entries = append(entries, entry{scope: about.scope, text: text, prs: about.prs})
@@ -316,14 +318,6 @@ func releaseNotes(commit *convcommit.Commit) []string {
 	}
 
 	return notes
-}
-
-// oneLine joins a footer's value into the one line an entry is, every run
-// of whitespace one space: the value's line breaks are the commit body's
-// layout, and a line starting in column 0 can be read as Markdown
-// structure. A value of whitespace alone says nothing, and is empty.
-func oneLine(value string) string {
-	return strings.Join(strings.Fields(value), " ")
 }
 
 // heading renders the version line: a compare link when there is a
@@ -391,7 +385,7 @@ func splitPR(description string) entry {
 	}
 
 	return entry{
-		text: strings.TrimSpace(description[:len(description)-len(m[0])]),
+		text: description[:len(description)-len(m[0])],
 		prs:  []string{m[1]},
 	}
 }

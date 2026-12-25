@@ -75,6 +75,11 @@ func TestDeriveCommit(t *testing.T) {
 			message: "fix(cli): read the flag\r\n\r\nBREAKING CHANGE: the old flag is gone\r\n",
 			want:    "conventional=true\ntype=fix\nscope=cli\nbreaking=true\nbump=major\n",
 		},
+		{
+			name:    "a scope holding a line end prints one line a key",
+			message: "feat(x\rbreaking=true): y",
+			want:    "conventional=true\ntype=feat\nscope=x breaking=true\nbreaking=false\nbump=minor\n",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
