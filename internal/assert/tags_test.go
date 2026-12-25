@@ -880,7 +880,7 @@ func TestTagsWalkEdges(t *testing.T) {
 		"a link that cannot say whether it founds the chain ends the walk": {
 			note: chaintest.Link("7"),
 			want: "assert: link at " + unlinkedRev + " in " + notesRef + " of acme/widget: chain: ledgerPrev: " +
-				"jsonx: decode: json: cannot unmarshal number into Go value of type chain.Pointer",
+				"jsonx: decode: JSON number where Go chain.Pointer is wanted",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

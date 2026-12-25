@@ -12,9 +12,10 @@ derivation"):
 
 There is no additive exemption. "An old reader ignores a section it
 does not know" was proposed and withdrawn on #107: ours does not
-ignore it, it dies on `unknown field`, which is a refusal for the
-wrong reason. Adding an optional section moves the number like any
-other key-set change; the bump rides the same change that adds it.
+ignore it, it dies on `unknown object member name`, which is a
+refusal for the wrong reason. Adding an optional section moves the
+number like any other key-set change; the bump rides the same change
+that adds it.
 
 The identifier is a **refusal boundary, not a compatibility hint**.
 Pre-v1 there are no shims and no dual readers: a reader implements

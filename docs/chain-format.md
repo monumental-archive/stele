@@ -149,10 +149,10 @@ agreement.
 | `machineryRef` | The commit of the machinery (action code and policy tree) that produced this link — always a full SHA. |
 | `repaired` | Present **exactly on healed links**: `{at}`, the moment the late link was emitted. Its presence is the deviation marker consumers gate on; absent otherwise. |
 
-Decoding is strict throughout: unknown fields are refused
-(`internal/jsonx`), and absent is distinguished from null and from
-zero — the decode types use pointer fields precisely so that
-distinction survives.
+Decoding is strict throughout: an unknown field, a key in another
+letter case and a repeated key are refused (`internal/jsonx`), and
+absent is distinguished from null and from zero — the decode types use
+pointer fields precisely so that distinction survives.
 
 ## The ledger
 

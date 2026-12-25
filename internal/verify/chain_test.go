@@ -445,7 +445,7 @@ func TestChainRefusals(t *testing.T) {
 
 				return h
 			},
-			"unknown field",
+			"unknown object member name",
 		},
 		{
 			"ledger hash mismatch",

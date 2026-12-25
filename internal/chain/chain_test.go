@@ -188,7 +188,7 @@ func TestLedgerRefusals(t *testing.T) {
 		{
 			"pointer with unknown field",
 			`{"ledgerPrev": {"revision": "` + revHex + `", "noteSha256": "` + noteHex + `", "extra": 1}}`,
-			"unknown field",
+			"unknown object member name",
 		},
 	}
 

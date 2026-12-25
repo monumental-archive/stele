@@ -104,7 +104,7 @@ func TestReadCheckpointRefusals(t *testing.T) {
 	cases := []struct{ name, from, to, want string }{
 		{"another version", `"schema": 1`, `"schema": 2`, "schema 2 is not the implemented schema 1"},
 		{"no version", `"schema": 1, `, ``, "schema is absent"},
-		{"an unknown field", `"next"`, `"nxt"`, `unknown field "nxt"`},
+		{"an unknown field", `"next"`, `"nxt"`, `unknown object member name "nxt"`},
 		{"no log", `"log": "https://ct.example/2026", `, ``, "log is absent or empty"},
 		{"an empty log", `"log": "https://ct.example/2026"`, `"log": ""`, "log is absent or empty"},
 		{

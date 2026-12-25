@@ -72,7 +72,7 @@ func TestInventoryDeclarations(t *testing.T) {
 		{
 			name:    "an unknown parameter",
 			members: `, "inventory": {"kind": "none", "prefix": "x"}`,
-			want:    "unknown field",
+			want:    "unknown object member name",
 		},
 		{
 			name: "a kind owing no plan beside two planned prefixes",
