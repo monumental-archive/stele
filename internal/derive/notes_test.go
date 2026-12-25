@@ -185,7 +185,7 @@ func TestRenderSection(t *testing.T) {
 }
 
 // A break rendered identically to a feature loses the one fact a reader
-// most needs, so it is lifted out of its type's group.
+// most needs, so it stands under a heading of its own.
 func TestRenderLiftsBreakingChanges(t *testing.T) {
 	got, err := testNotes(t).Render(derive.Release{
 		Version:   mustVersion(t, "2.0.0"),
@@ -195,7 +195,7 @@ func TestRenderLiftsBreakingChanges(t *testing.T) {
 	}, parseAll(t,
 		"feat: an ordinary feature",
 		"feat!: a breaking feature",
-		"docs: a note\n\nBREAKING CHANGE: even a silent type can break",
+		"docs: a note\n\nBREAKING CHANGE: even a note can break",
 		"feat: one flag (#12)\n\nBREAKING CHANGE: the old flag\n- and its alias -\nare gone.",
 		"docs: a footer of spaces\n\nBREAKING CHANGE:   ",
 	))
@@ -213,7 +213,7 @@ func TestRenderLiftsBreakingChanges(t *testing.T) {
 
 	for _, want := range []string{
 		"- a breaking feature\n",
-		"- even a silent type can break\n",
+		"- even a note can break\n",
 		// The commit body's wrap is not the sentence's: one entry, one line.
 		"- the old flag - and its alias - are gone. ([#12](https://example.test/o/r/pull/12))\n",
 		// A footer that says nothing leaves the subject to serve.
@@ -225,7 +225,8 @@ func TestRenderLiftsBreakingChanges(t *testing.T) {
 		}
 	}
 
-	// The breaking feature was lifted OUT of Added, not copied into both.
+	// A break "!" alone declares has one text, so it is lifted OUT of
+	// Added and not copied into both.
 	if strings.Count(got, "a breaking feature") != 1 {
 		t.Error("a breaking change rendered in two groups")
 	}
@@ -274,9 +275,9 @@ func TestRenderWithoutLinks(t *testing.T) {
 	}
 }
 
-// With no breaking heading, a break stays in its type's group under its
-// subject; with no compare prefix, a release that has a predecessor
-// links itself.
+// With no breaking heading, a breaking commit stays in its type's group,
+// whichever way it declared the break; with no compare prefix, a release
+// that has a predecessor links itself.
 func TestRenderWithoutBreakingGroupOrCompareURL(t *testing.T) {
 	n, err := derive.NewNotes(&derive.NotesOptions{
 		Groups:     map[string]string{"feat": "Added"},
@@ -292,13 +293,16 @@ func TestRenderWithoutBreakingGroupOrCompareURL(t *testing.T) {
 		Previous:  mustVersion(t, "1.0.0"),
 		TagPrefix: "v",
 		Date:      "2026-08-16",
-	}, parseAll(t, "feat: a new flag\n\nBREAKING CHANGE: the old flag is gone"))
+	}, parseAll(t,
+		"feat: a new flag\n\nBREAKING CHANGE: the old flag is gone",
+		"feat!: a new verb",
+	))
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
 
 	want := "## [2.0.0](https://example.test/o/r/releases/tag/v2.0.0) - 2026-08-16\n" +
-		"\n### Added\n\n- a new flag\n"
+		"\n### Added\n\n- a new flag\n- a new verb\n"
 	if got != want {
 		t.Errorf("Render() =\n%q\nwant\n%q", got, want)
 	}
@@ -467,12 +471,46 @@ func TestRenderEntries(t *testing.T) {
 			want:    "\n### Fixed\n\n- a range - inside a set - is read.\n",
 		},
 		{
-			name: "under the breaking heading the breaking footer wins over the release note",
+			name: "a breaking commit prints its note under its type and its break under Breaking",
 			commits: []string{
-				"feat: one flag\n\nRelease-Note: there is one flag.\nBREAKING CHANGE: the old flag is gone.",
+				"feat: one flag (#1)\n\nRelease-Note: there is one flag.\nBREAKING CHANGE: the old flag is gone.",
 				"feat(cli): one verb\n\nBREAKING CHANGE: the old verb is gone.\nRelease-Note: there is one verb.",
+				"fix(cli): one range\n\nBREAKING CHANGE:\n  the old range\n  is gone.",
 			},
-			want: "\n### Breaking\n\n- the old flag is gone.\n- **cli:** the old verb is gone.\n",
+			want: "\n### Breaking\n\n" +
+				"- the old flag is gone. ([#1](" + pull + "1))\n" +
+				"- **cli:** the old verb is gone.\n" +
+				"- **cli:** the old range is gone.\n" +
+				"\n### Added\n\n" +
+				"- there is one flag. ([#1](" + pull + "1))\n" +
+				"- **cli:** there is one verb.\n" +
+				"\n### Fixed\n\n- **cli:** one range\n",
+		},
+		{
+			name: "each breaking footer is an entry",
+			commits: []string{
+				"feat(cli)!: one flag (#1)\n\nBREAKING CHANGE: the old flag is gone.\n" +
+					"BREAKING CHANGE:   \nBREAKING-CHANGE: the config key is renamed.",
+			},
+			want: "\n### Breaking\n\n" +
+				"- **cli:** the old flag is gone. ([#1](" + pull + "1))\n" +
+				"- **cli:** the config key is renamed. ([#1](" + pull + "1))\n" +
+				"\n### Added\n\n- **cli:** one flag ([#1](" + pull + "1))\n",
+		},
+		// The scoped key chose the heading of the commit's own entry and
+		// not the breaking one.
+		{
+			name:    "a break footer under a scoped key prints its scope, the commit's own entry none",
+			commits: []string{"fix(deps): update example to v2\n\nBREAKING CHANGE: example v1 is refused."},
+			want: "\n### Breaking\n\n- **deps:** example v1 is refused.\n" +
+				"\n### Dependencies\n\n- update example to v2\n",
+		},
+		{
+			name: "a silent type prints its break and nothing else",
+			commits: []string{
+				"chore: tidy\n\nRelease-Note: tidied.\nBREAKING CHANGE:\n  the old flag is gone.",
+			},
+			want: "\n### Breaking\n\n- the old flag is gone.\n",
 		},
 		{
 			name:    "a break declared by ! alone takes its release note",
@@ -497,14 +535,16 @@ func TestRenderEntries(t *testing.T) {
 			commits: []string{"fix(cli): read the flag\n\nRelease-Note:   "},
 			want:    "\n### Fixed\n\n- **cli:** read the flag\n",
 		},
-		// A footer with an empty value is no footer, so the note is the
-		// first one that says something.
 		{
-			name: "the first release note that says something is the text",
+			name: "each release note is an entry",
 			commits: []string{
-				"fix: a subject\n\nRelease-Note:   \nRefs: #1\nRelease-Note: the first.\nRelease-Note: the second.",
+				"fix(cli): a subject (#1)\n\nRelease-Note:   \nRefs: #1\n" +
+					"Release-Note: the first.\nRelease-Note:\n  the second.",
+				"fix(cli): another subject (#2)\n\nRelease-Note: the second.",
 			},
-			want: "\n### Fixed\n\n- the first.\n",
+			want: "\n### Fixed\n\n" +
+				"- **cli:** the first. ([#1](" + pull + "1))\n" +
+				"- **cli:** the second. ([#1](" + pull + "1), [#2](" + pull + "2))\n",
 		},
 		// Silence is the type's, and a note does not lift it.
 		{
