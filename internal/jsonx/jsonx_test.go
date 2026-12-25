@@ -1,9 +1,12 @@
 package jsonx_test
 
 import (
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -97,8 +100,9 @@ func TestEncodeIndent(t *testing.T) {
 		t.Fatalf("EncodeIndent wrote %q, want %q", got, want)
 	}
 
-	if err := jsonx.EncodeIndent(failWriter{}, v); err == nil {
-		t.Fatal("EncodeIndent to a failing writer succeeded, want error")
+	err := jsonx.EncodeIndent(failWriter{}, v)
+	if want := "jsonx: encode: " + errSink.Error(); err == nil || err.Error() != want {
+		t.Fatalf("EncodeIndent to a failing writer = %v, want %s", err, want)
 	}
 }
 
@@ -110,8 +114,9 @@ var errSink = errors.New("sink closed")
 func (failWriter) Write([]byte) (int, error) { return 0, errSink }
 
 func TestEncodeWriteFailure(t *testing.T) {
-	if err := jsonx.Encode(failWriter{}, claim{}); err == nil {
-		t.Fatal("Encode to a failing writer succeeded, want error")
+	err := jsonx.Encode(failWriter{}, claim{})
+	if want := "jsonx: encode: " + errSink.Error(); err == nil || err.Error() != want {
+		t.Fatalf("Encode to a failing writer = %v, want %s", err, want)
 	}
 }
 
@@ -293,8 +298,8 @@ func TestMarshalRefusesUnrenderable(t *testing.T) {
 	t.Parallel()
 
 	got, err := jsonx.Marshal(make(chan int))
-	if err == nil {
-		t.Fatalf("Marshal(chan) = %q, want a refusal", got)
+	if want := "jsonx: marshal: json: unsupported type: chan int"; err == nil || err.Error() != want {
+		t.Fatalf("Marshal(chan) = %q, %v; want the refusal %s", got, err, want)
 	}
 
 	if got != nil {
@@ -438,8 +443,9 @@ func TestCompact(t *testing.T) {
 	}{
 		{"whitespace only", "{\n  \"b\": 1,\n  \"a\": [ 1.0, \"x\\u00e9\" ]\n}\n", "{\"b\":1,\"a\":[1.0,\"x\\u00e9\"]}", ""},
 		{"already compact", `{"a":null}`, `{"a":null}`, ""},
-		{"not JSON", `{"a":`, "", "jsonx: value"},
-		{"two values", `{} {}`, "", "trailing data"},
+		{"not JSON", `{"a":`, "", "jsonx: compact: jsontext: unexpected EOF"},
+		{"nothing", ``, "", "jsonx: compact: jsontext: unexpected EOF"},
+		{"two values", `{} {}`, "", "after top-level value"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -674,6 +680,18 @@ func (e *enclosed) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// firstKey is an object read by its own method for its first key, so an
+// empty object is refused at the brace that ends it.
+type firstKey struct{}
+
+func (*firstKey) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if _, err := dec.ReadToken(); err != nil {
+		return fmt.Errorf("first key: %w", err)
+	}
+
+	return &jsonv2.SemanticError{JSONKind: dec.PeekKind(), GoType: reflect.TypeFor[string]()}
+}
+
 // TestDecodeRefusalSentence (stele#650): what a refusal says is this
 // package's, whole and the same in every process. The library's own
 // sentence is not: it opens with one of two verbs at random.
@@ -688,6 +706,7 @@ func TestDecodeRefusalSentence(t *testing.T) {
 		Name  *string   `json:"name"`
 		Leaf  *leaf     `json:"leaf"`
 		Inner *enclosed `json:"inner"`
+		First *firstKey `json:"first"`
 	}
 
 	for _, tt := range []struct{ name, in, want string }{
@@ -697,6 +716,8 @@ func TestDecodeRefusalSentence(t *testing.T) {
 		{"a string", `{"leaf": {"count": "x"}}`, `JSON string where Go int is wanted within "/leaf/count"`},
 		{"an object", `{"name": {}}`, `JSON object where Go string is wanted within "/name"`},
 		{"an array", `{"name": []}`, `JSON array where Go string is wanted within "/name"`},
+		{"a boolean", `{"name": true}`, `JSON true where Go string is wanted within "/name"`},
+		{"an object that ends too soon", `{"first": {}}`, `JSON } where Go string is wanted within "/first"`},
 		{
 			"a value of the right kind that does not fit", `{"leaf": {"count": 1.5}}`,
 			`JSON number where Go int is wanted within "/leaf/count": invalid syntax`,
@@ -721,6 +742,15 @@ func TestDecodeRefusalSentence(t *testing.T) {
 		})
 	}
 
+	t.Run("in a foreign document", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := jsonx.DecodeForeign[document]([]byte(`{"name": 3}`))
+		if want := `jsonx: decode: JSON number where Go string is wanted within "/name"`; err == nil || err.Error() != want {
+			t.Fatalf("DecodeForeign = %v\nwant %s", err, want)
+		}
+	})
+
 	t.Run("in a stream, by the value that does not fit", func(t *testing.T) {
 		t.Parallel()
 
@@ -739,4 +769,19 @@ func TestDecodeRefusalSentence(t *testing.T) {
 			t.Fatalf("DecodeVersioned = %v\nwant %s", err, want)
 		}
 	})
+}
+
+// TestEpochIsTheDocumentedOne: docs/policy-schema.md tells an adopter
+// which schema number to declare, and the gate refuses every other.
+func TestEpochIsTheDocumentedOne(t *testing.T) {
+	t.Parallel()
+
+	doc, err := os.ReadFile("../../docs/policy-schema.md")
+	if err != nil {
+		t.Fatalf("read the schema document: %v", err)
+	}
+
+	if want := fmt.Sprintf("Current: **%d** ", jsonx.Epoch); !strings.Contains(string(doc), want) {
+		t.Fatalf("docs/policy-schema.md does not state %q, the epoch the gate implements", want)
+	}
 }

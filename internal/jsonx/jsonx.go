@@ -95,6 +95,7 @@ func refusal(err error) error {
 // within places a refusal in the document, and says nothing where the
 // place is the whole document.
 func within(place jsontext.Pointer) string {
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if place == "" {
 		return ""
 	}
@@ -275,15 +276,13 @@ func keepNumber(dec *jsontext.Decoder, v *any) error {
 // Compact renders one JSON value with its insignificant whitespace
 // removed and nothing else changed — key order, string escapes and
 // number spellings stay exactly as written, the `jq -c` rendering of a
-// document whose bytes carry nothing jq would respell. Anything that
-// is not exactly one value is refused, as Value refuses it.
+// document whose bytes carry nothing jq would respell. What the decoders
+// refuse is refused here too: a repeated key, text that is not valid
+// Unicode, anything that is not exactly one value. The library permits
+// the first two when it compacts unless told otherwise.
 func Compact(b []byte) ([]byte, error) {
-	if _, err := Value(b); err != nil {
-		return nil, err
-	}
-
 	out := jsontext.Value(bytes.Clone(b))
-	if err := out.Compact(); err != nil {
+	if err := out.Compact(jsontext.AllowDuplicateNames(false), jsontext.AllowInvalidUTF8(false)); err != nil {
 		return nil, fmt.Errorf("jsonx: compact: %w", err)
 	}
 
