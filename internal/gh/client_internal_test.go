@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -20,7 +21,17 @@ import (
 func statusServer(t *testing.T, status int, header map[string]string, body string) *Client {
 	t.Helper()
 
+	var asked atomic.Int32
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Past any ladder's end, a status none runs again: a ladder that
+		// lost its end fails its test rather than holding the run open.
+		if asked.Add(1) > 2*transientAttempts {
+			w.WriteHeader(http.StatusTeapot)
+
+			return
+		}
+
 		for k, v := range header {
 			w.Header().Set(k, v)
 		}

@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/gh"
@@ -175,20 +176,22 @@ func everyRead() []read {
 	}
 }
 
-// firstAsked makes one read against a server that has nothing, and
-// returns the first request it was sent. Neither side waits for the
-// other: a read that asks twice, or never, fails its test rather than
-// holding the run open.
-func firstAsked(t *testing.T, r read, token string) *http.Request {
+// onlyAsked makes one read against a server that has nothing, and
+// returns the request it was sent. A 404 is no read's to retry, so one
+// request is all of it.
+func onlyAsked(t *testing.T, r read, token string) *http.Request {
 	t.Helper()
 
-	asked := make(chan *http.Request, 1)
+	var (
+		mu    sync.Mutex
+		asked []*http.Request
+	)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		select {
-		case asked <- req:
-		default:
-		}
+		mu.Lock()
+		defer mu.Unlock()
+
+		asked = append(asked, req)
 
 		w.WriteHeader(http.StatusNotFound)
 	}))
@@ -200,17 +203,17 @@ func firstAsked(t *testing.T, r read, token string) *http.Request {
 		t.Fatalf("%s = %v", r.name, err)
 	}
 
-	select {
-	case req := <-asked:
-		return req
-	default:
-		t.Fatalf("%s asked nothing", r.name)
+	mu.Lock()
+	defer mu.Unlock()
 
-		return nil
+	if len(asked) != 1 {
+		t.Fatalf("%s sent %d requests, want one", r.name, len(asked))
 	}
+
+	return asked[0]
 }
 
-// TestEveryReadAsksInFull: the address each read asks first, the answer
+// TestEveryReadAsksInFull: the address each read asks, the answer
 // it says it can take, the API version it was written against, and the
 // credential, sent when the client holds one and not otherwise.
 func TestEveryReadAsksInFull(t *testing.T) {
@@ -221,7 +224,7 @@ func TestEveryReadAsksInFull(t *testing.T) {
 			t.Run(r.name+" with the token "+strconv.Quote(token), func(t *testing.T) {
 				t.Parallel()
 
-				req := firstAsked(t, r, token)
+				req := onlyAsked(t, r, token)
 
 				if got := req.URL.RequestURI(); got != r.asks {
 					t.Errorf("asked %s, want %s", got, r.asks)

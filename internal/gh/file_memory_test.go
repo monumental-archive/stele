@@ -37,10 +37,10 @@ func contentsForge(t *testing.T) (*gh.Client, *atomic.Int32) {
 	asked := &atomic.Int32{}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked.Add(1)
+		n := asked.Add(1)
 
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/absent"):
+		case n > ladderEnd, strings.HasSuffix(r.URL.Path, "/absent"):
 			w.WriteHeader(http.StatusNotFound)
 		case strings.HasSuffix(r.URL.Path, "/torn"):
 			w.WriteHeader(http.StatusServiceUnavailable)

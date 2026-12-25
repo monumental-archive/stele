@@ -424,3 +424,9 @@ func TestPackageAndWorkflowReads(t *testing.T) {
 
 // noWait is a retry clock that takes no wall time.
 func noWait(context.Context, time.Duration) error { return nil }
+
+// ladderEnd is more requests than any test's reads send. A fake that
+// would be asked again for as long as it fails answers past it with a
+// status no ladder runs again, so a ladder that lost its end fails its
+// test rather than holding the run open.
+const ladderEnd = 20

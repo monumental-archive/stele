@@ -40,7 +40,11 @@ func pagedStore(t *testing.T, pages []string, status map[int]int) (*gh.Client, *
 	var srv *httptest.Server
 
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
+		if calls.Add(1) > ladderEnd {
+			w.WriteHeader(http.StatusTeapot)
+
+			return
+		}
 
 		page := 1
 		if after := r.URL.Query().Get("after"); after != "" {

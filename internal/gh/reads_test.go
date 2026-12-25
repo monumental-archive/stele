@@ -150,6 +150,10 @@ func newAssetHost(t *testing.T, status int, header map[string]string) *assetHost
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		h.asked++
 
+		if h.asked > ladderEnd {
+			status = http.StatusTeapot
+		}
+
 		for k, v := range header {
 			w.Header().Set(k, v)
 		}
@@ -255,7 +259,7 @@ func (b *watchedBody) Close() error {
 // answering is a client every request of which is answered with one
 // status and one body.
 func answering(status int, body io.ReadCloser) *gh.Client {
-	return &gh.Client{HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) *http.Response {
+	return &gh.Client{Sleep: noWait, HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) *http.Response {
 		return &http.Response{StatusCode: status, Header: http.Header{}, Body: body, Request: r}
 	})}}
 }
@@ -311,16 +315,17 @@ func TestResponsesAreReadToTheBoundAndClosed(t *testing.T) {
 
 	// What becomes of a longer answer is not this test's to say: one byte
 	// past the bound is enough to know that there is one.
-	t.Run("an answer that never ends", func(t *testing.T) {
+	t.Run("an answer longer than the bound", func(t *testing.T) {
 		t.Parallel()
 
-		endless := &zeros{}
+		longer := &zeros{}
 
 		//nolint:errcheck // how much was read is the question, not the answer
-		answering(http.StatusOK, io.NopCloser(endless)).Asset(t.Context(), "acme", "widget", "v1", "app.bin")
+		answering(http.StatusOK, io.NopCloser(io.LimitReader(longer, bound+2))).
+			Asset(t.Context(), "acme", "widget", "v1", "app.bin")
 
-		if endless.read > bound+1 {
-			t.Fatalf("Asset read %d bytes of an endless answer, want no more than %d", endless.read, bound+1)
+		if longer.read > bound+1 {
+			t.Fatalf("Asset read %d bytes of a longer answer, want no more than %d", longer.read, bound+1)
 		}
 	})
 
@@ -403,7 +408,7 @@ func TestWorkflowsAreTheFilesAtTheDefaultBranch(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	got, err := (&gh.Client{Base: srv.URL, HTTP: srv.Client()}).Workflows(t.Context(), "acme", "widget")
+	got, err := (&gh.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}).Workflows(t.Context(), "acme", "widget")
 
 	want := []workflow.File{
 		{Name: "ci.yml", Content: []byte(dir + "/ci.yml?ref=HEAD")},

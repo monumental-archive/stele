@@ -35,6 +35,7 @@ func graphServer(t *testing.T, body string, status int) *gh.Client {
 	c := gh.New("test-token")
 	ownTransport(c, srv)
 	c.Base = srv.URL
+	c.Sleep = noWait
 
 	return c
 }
