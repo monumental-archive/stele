@@ -96,11 +96,6 @@ func TestGenesis(t *testing.T) {
 			want: "chain: ledgerPrev is absent — absent and genesis-null are different facts",
 		},
 		{
-			name: "the statement is not JSON", note: provenance("not json"),
-			want: "chain: provenance statement: jsonx: decode: " +
-				"jsontext: invalid character 'o' in literal null (expecting 'u') after offset 1",
-		},
-		{
 			name: "the predicate is not one", note: provenance(`{"predicate": {"surprise": true}}`),
 			want: `chain: provenance predicate: jsonx: decode: unknown object member name "surprise"`,
 		},
@@ -127,6 +122,27 @@ func TestGenesis(t *testing.T) {
 			}
 		})
 	}
+
+	// The cause's own words are the JSON library's, so only their
+	// presence is held.
+	t.Run("the statement is not JSON", func(t *testing.T) {
+		t.Parallel()
+
+		link, ok, err := chain.Read(provenance("not json"))
+		if err != nil || !ok {
+			t.Fatalf("Read = %v, %v, want a link", ok, err)
+		}
+
+		got, err := link.Genesis()
+		if err == nil || got {
+			t.Fatalf("Genesis = %v, %v, want a refusal", got, err)
+		}
+
+		cause, named := strings.CutPrefix(err.Error(), "chain: provenance statement: jsonx: decode: ")
+		if !named || cause == "" {
+			t.Fatalf("Genesis = %v, want the statement named and a cause after it", err)
+		}
+	})
 }
 
 // TestLedgerOfAnUndecodableStatement: a note Validate never saw is

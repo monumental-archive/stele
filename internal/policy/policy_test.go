@@ -226,12 +226,6 @@ func TestLoadRefusals(t *testing.T) {
 			`"ISSUER": "https://token.example.com"`,
 			`unknown object member name "ISSUER"`,
 		},
-		{
-			"a key stated twice",
-			`"issuer": "https://token.example.com"`,
-			`"issuer": "https://token.example.com", "issuer": "https://token.example.com"`,
-			`duplicate object member name "issuer"`,
-		},
 		{"schema absent", `"schema": 10,`, ``, "schema is absent"},
 		{"schema newer", `"schema": 10`, schemaPlusOne(), "not the implemented schema"},
 		// The gate fires FIRST (stele#107): a schema-1 document
@@ -606,6 +600,24 @@ func TestLoadRefusals(t *testing.T) {
 				t.Errorf("Load error = %q, want it to name %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// TestLoadRefusesAKeyStatedTwice: the refusal opens in stele's words and
+// names the key. The words between are the JSON library's.
+func TestLoadRefusesAKeyStatedTwice(t *testing.T) {
+	t.Parallel()
+
+	const issuer = `"issuer": "https://token.example.com"`
+
+	_, err := policyfile.Load([]byte(mutate(t, issuer, issuer+", "+issuer)))
+	if err == nil {
+		t.Fatal("Load accepted a policy that states its issuer twice")
+	}
+
+	cause, opened := strings.CutPrefix(err.Error(), "policy: jsonx: decode: ")
+	if !opened || !strings.Contains(cause, `"issuer"`) {
+		t.Fatalf("Load error = %q, want a decode refusal naming the key", err)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -475,6 +476,22 @@ type attested struct {
 	AttesterID *string `json:"attesterId"`
 }
 
+// opening is what a decoder of allDecoders says before the cause of a
+// refusal. The cause's own words are the library's, and no test holds
+// them: a Go release may reword them.
+func opening(decoder string) string {
+	switch decoder {
+	case "Value":
+		return "jsonx: value: "
+	case "Compact":
+		return "jsonx: compact: "
+	case "DecodeForeignStream":
+		return "jsonx: decode stream: value 1: "
+	default:
+		return "jsonx: decode: "
+	}
+}
+
 // strictDecoders refuse what they do not know; foreignDecoders tolerate
 // an unknown key and nothing else.
 func strictDecoders() map[string]func([]byte) (*attested, error) {
@@ -570,8 +587,8 @@ func TestDecodeRefusesARepeatedKey(t *testing.T) {
 				t.Parallel()
 
 				err := decode([]byte(in))
-				if want := `duplicate object member name "attesterId"`; err == nil || !strings.Contains(err.Error(), want) {
-					t.Fatalf("%s(%s) = %v, want a refusal naming %q", name, in, err, want)
+				if !errors.Is(err, jsontext.ErrDuplicateName) || !strings.HasPrefix(err.Error(), opening(name)) {
+					t.Fatalf("%s(%s) = %v, want %q and ErrDuplicateName", name, in, err, opening(name))
 				}
 			})
 		}
@@ -581,8 +598,8 @@ func TestDecodeRefusesARepeatedKey(t *testing.T) {
 		t.Parallel()
 
 		got, err := jsonx.DecodeForeign[attested]([]byte(`{"novel": {"k": 1, "k": 2}}`))
-		if want := `duplicate object member name "k"`; err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("DecodeForeign = %+v, %v; want a refusal naming %q", got, err, want)
+		if !errors.Is(err, jsontext.ErrDuplicateName) || !strings.HasPrefix(err.Error(), "jsonx: decode: ") {
+			t.Fatalf("DecodeForeign = %+v, %v; want ErrDuplicateName", got, err)
 		}
 	})
 
@@ -649,17 +666,19 @@ func TestDecodeTellsAbsentFromNull(t *testing.T) {
 func TestDecodeRefusesInvalidUnicode(t *testing.T) {
 	t.Parallel()
 
-	for _, tt := range []struct{ name, in, want string }{
-		{"an invalid byte", "{\"schema\": 1, \"attesterId\": \"\xff\"}", `invalid UTF-8 within "/attesterId"`},
-		{"an unpaired surrogate", `{"schema": 1, "attesterId": "\ud800"}`, "invalid surrogate pair"},
+	for _, tt := range []struct{ name, in string }{
+		{"an invalid byte", "{\"schema\": 1, \"attesterId\": \"\xff\"}"},
+		{"an unpaired surrogate", `{"schema": 1, "attesterId": "\ud800"}`},
 	} {
 		for name, decode := range allDecoders() {
 			t.Run(tt.name+"/"+name, func(t *testing.T) {
 				t.Parallel()
 
 				err := decode([]byte(tt.in))
-				if err == nil || !strings.Contains(err.Error(), tt.want) {
-					t.Fatalf("%s(%q) = %v, want a refusal naming %q", name, tt.in, err, tt.want)
+
+				_, unreadable := errors.AsType[*jsontext.SyntacticError](err)
+				if !unreadable || !strings.HasPrefix(err.Error(), opening(name)) {
+					t.Fatalf("%s(%q) = %v, want %q and the cause", name, tt.in, err, opening(name))
 				}
 			})
 		}
@@ -721,17 +740,9 @@ func TestDecodeRefusalSentence(t *testing.T) {
 		{"a boolean", `{"name": true}`, `JSON true where Go string is wanted within "/name"`},
 		{"an object that ends too soon", `{"first": {}}`, `JSON } where Go string is wanted within "/first"`},
 		{
-			"a value of the right kind that does not fit", `{"leaf": {"count": 1.5}}`,
-			`JSON number where Go int is wanted within "/leaf/count": invalid syntax`,
-		},
-		{
 			"a misfit inside a misfit", `{"inner": "{\"name\": 3}"}`,
 			`JSON string where Go jsonx_test.enclosed is wanted within "/inner": ` +
 				`JSON number where Go string is wanted within "/name"`,
-		},
-		{
-			"a repeated key, in the library's words", `{"name": "a", "name": "b"}`,
-			`jsontext: duplicate object member name "name"`,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -743,6 +754,17 @@ func TestDecodeRefusalSentence(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("a value of the right kind that does not fit", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := jsonx.DecodeBytes[document]([]byte(`{"leaf": {"count": 1.5}}`))
+		if want := `jsonx: decode: JSON number where Go int is wanted within "/leaf/count": `; !errors.Is(
+			err, strconv.ErrSyntax,
+		) || !strings.HasPrefix(err.Error(), want) {
+			t.Fatalf("DecodeBytes = %v\nwant %s and the cause", err, want)
+		}
+	})
 
 	t.Run("in a foreign document", func(t *testing.T) {
 		t.Parallel()

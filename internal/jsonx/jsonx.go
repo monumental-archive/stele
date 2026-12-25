@@ -87,7 +87,7 @@ func refusal(err error) error {
 	}
 
 	if errors.Is(misfit.Err, jsonv2.ErrUnknownName) {
-		return fmt.Errorf("%w %q%s", jsonv2.ErrUnknownName,
+		return fmt.Errorf("unknown object member name %q%s",
 			misfit.JSONPointer.LastToken(), within(misfit.JSONPointer.Parent()))
 	}
 
