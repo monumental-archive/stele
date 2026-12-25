@@ -144,12 +144,8 @@ over whole, and only then does the next open. State and next step:
    batches into the same canon handover.
 
    The canon cutover is deliberately NOT per-leg. One batched handover,
-   filed as .github#545, and inside it the stele pin bump lands BEFORE
-   the policy edit — inverted from the canon's usual policy-then-pin,
-   because `jsonx` disallows unknown fields and `policyfile.Load`
-   version-gates before strict decode, so a policy declaring a new
-   section against an older pinned stele fails belt-wide with a correct
-   cause and a useless message.
+   filed as .github#545. A policy uses a key only once the pinned stele
+   has it.
 
 Each handover also moves that mechanism's documentation: the canon doc
 that used to specify the behavior shrinks to org narrative plus a

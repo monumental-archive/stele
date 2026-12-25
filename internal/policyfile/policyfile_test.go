@@ -6,11 +6,9 @@
 package policyfile_test
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 
-	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policyfile"
 )
 
@@ -95,14 +93,14 @@ func rootsMember(levels string) string {
 	return `"slsaRootsOfTrust": [{"attesterId": "https://github.com/acme/signer", "maxLevels": [` + levels + `]}]`
 }
 
-// document composes the members into a document at this build's epoch.
+// document composes the members into a document.
 func document(members ...string) []byte {
-	return fmt.Appendf(nil, "{\n  \"schema\": %d,\n  %s\n}", jsonx.Epoch, strings.Join(members, ",\n  "))
+	return []byte("{\n  " + strings.Join(members, ",\n  ") + "\n}")
 }
 
-// TestLoadMinimal: a schema, an issuer and a provenance identity are a
-// whole policy (#82), and every section it leaves out reaches both
-// engines as absent.
+// TestLoadMinimal: an issuer and a provenance identity are a whole
+// policy (#82), with no version number beside them (#674), and every
+// section it leaves out reaches both engines as absent.
 func TestLoadMinimal(t *testing.T) {
 	t.Parallel()
 
@@ -184,14 +182,11 @@ func TestLoadRefusals(t *testing.T) {
 		doc  []byte
 		want string
 	}{
-		{"no schema", []byte(`{` + issuerMember + `, ` + trustMember + `}`), "policy: jsonx: schema is absent"},
 		{
-			// The version gate fires before strict decoding (stele#107):
-			// the unknown key is never reached.
-			"another epoch, carrying a key this build does not know",
-			fmt.Appendf(nil, `{"schema": %d, "surprise": true}`, jsonx.Epoch-1),
-			fmt.Sprintf("policy: jsonx: schema %d is not the implemented schema %d — refusing, never best-efforting",
-				jsonx.Epoch-1, jsonx.Epoch),
+			// The version number older documents declared (stele#674): no
+			// shim reads and discards it.
+			"a document still carrying the version number", document(`"schema": 11`, issuerMember, trustMember),
+			`policy: jsonx: decode: unknown object member name "schema"`,
 		},
 		{
 			"a key no section owns", document(issuerMember, trustMember, `"surprise": true`),

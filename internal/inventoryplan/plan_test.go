@@ -23,7 +23,7 @@ const plansFixtures = "testdata"
 // producerPolicy carries the canon's two producing shapes and one a
 // stranger's org might declare — a class this org does not have, with
 // its own naming shape — which must pass with no code change.
-const producerPolicy = `{"schema": 11, "issuer": "https://token.example.com",
+const producerPolicy = `{"issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
   "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json", "classes": {

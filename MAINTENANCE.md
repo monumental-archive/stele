@@ -126,9 +126,9 @@ Field names, their meanings, and which are required. These files are
 the universality boundary — everything org-shaped lives in them and
 nothing org-shaped lives in the code — so a repository's committed
 policy must keep working across a minor bump. Requiring a new field is
-breaking; accepting a new optional one is a minor. Both carry a
-`schema` version and refuse a version they do not implement rather
-than best-efforting it ([docs/versioning.md](docs/versioning.md)).
+breaking; accepting a new optional one is a minor. The policy
+document carries no version number: a key this build does not have is
+refused by its name ([docs/versioning.md](docs/versioning.md)).
 
 | Schema | Spec |
 | --- | --- |

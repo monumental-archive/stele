@@ -1,35 +1,16 @@
 # When a version identifier moves
 
-One rule, applied everywhere a stele-owned format carries a version
-identifier — never a local judgement per document (stele#107; the
-same reasoning as "share the definition, never share the
-derivation"):
+A stele-owned document is one of two kinds, and only one of them carries
+a version number:
 
-> **A version identifier moves when a reader of the old shape would
-> misread the new one. Because stele's readers are strict — unknown
-> fields are refused, by the jsonx contract — every key-set change is
-> a misread. The number names the key set.**
+- a document **read or written by the stele in hand** carries none;
+- a document **stored and read later by another stele** carries a number
+  of its own.
 
-There is no additive exemption. "An old reader ignores a section it
-does not know" was proposed and withdrawn on #107: ours does not
-ignore it, it dies on `unknown object member name`, which is a
-refusal for the wrong reason. Adding an optional section moves the
-number like any other key-set change; the bump rides the same change
-that adds it.
+## Live documents carry no number
 
-The identifier is a **refusal boundary, not a compatibility hint**.
-Pre-v1 there are no shims and no dual readers: a reader implements
-exactly one version and refuses every other — but it must refuse **as
-a version mismatch, by the gate**, never incidentally as an
-unknown-field error from the strict decoder. The gate therefore runs
-structurally first: `jsonx.DecodeVersioned` peeks the declared
-version tolerantly before the strict decode, so both legs of the
-refusal share one definition.
-
-## One epoch for live-read documents
-
-Every stele document that is **read live** carries the SAME number,
-`schema`, currently **11**:
+> **The version of these four documents is the version of the stele that
+> reads or writes them. They carry no number.**
 
 | document | where |
 | --- | --- |
@@ -38,36 +19,42 @@ Every stele document that is **read live** carries the SAME number,
 | release plan | `internal/release`, [release-plan.md](release-plan.md) |
 | population | `internal/population`, [population.md](population.md) |
 
-Live-read means nothing historical carries the number: the policy is
-read from the consuming tree as it stands now, and a report or a release
-plan is generated fresh by the run that emits it. Bumping them costs a
-text edit and nothing else.
+The policy is read from the consuming tree as it stands now, by the
+stele that tree pins. A report, a release plan and a population are
+written fresh by the run that prints them, for a caller that pins the
+stele it runs. There is no other stele's document to tell apart, so a
+number would restate the pin and nothing else.
 
-Per-document numbers were considered and rejected. They buy
-tolerance no reader can use — there are no dual readers, so every
-consumer already refuses anything but the one implemented number —
-while costing exactly the failure #107 found: a human moves one
-number and forgets another, and now an identifier names two shapes.
-One number cannot drift from itself. It moves when ANY live-read
-document's key set changes, and every document moves with it.
+What holds a policy to the stele that reads it is the strict decoder and
+the loader's validation. An unknown key is refused, a missing one is
+refused, and the refusal names the key:
 
-"One number" is also one definition: the constant lives beside the
-gate that enforces it (`jsonx.Epoch`), and every document package
-references it rather than carrying a copy — share the definition,
-never share the derivation.
+```console
+$ stele verify policy --policy slsa/policy.json
+policy: jsonx: decode: unknown object member name "newSection"
+```
 
-The boundary it guards is **shipped documents meeting shipped
-tools**, not pull requests meeting each other: the number names the
-key set of a *released* stele, so every key-set change landing
-between two releases shares one bump.
+So a change to the policy's shape is one of these:
+
+| change | what a committed policy meets | commit type |
+| --- | --- | --- |
+| a key added as optional | it loads | not breaking |
+| a key removed, renamed, retyped or made required | the loader refuses and names the key | breaking, typed `!` |
+| a key whose meaning changes | the key is **renamed in the same change**, so a policy written for the old meaning is refused and never misread | breaking, typed `!` |
+
+A key removed, renamed or retyped on one of the three outputs is
+breaking in the same way, for the caller that reads it. A key added to
+one is not.
+
+A policy uses a new key only once the stele it pins has that key: the pin
+moves first, or in the same change.
 
 ## Asking whether a committed document still loads
 
 A consumer pins a stele and commits a policy document beside it. When
-the pin moves across an epoch bump, that document stops loading —
-correctly, and loudly, but at the moment some unrelated verb runs. The
-question "does what I committed still load against what I pin?" has its
-own entry point:
+the pin moves across a breaking change, that document may stop loading,
+at the moment some unrelated verb runs. The question "does what I
+committed still load against what I pin?" has its own entry point:
 
 ```console
 stele verify policy --policy slsa/policy.json
@@ -75,45 +62,47 @@ stele verify policy --policy slsa/policy.json
 
 A document that loads says nothing and exits 0 — silence is the
 whole answer. Any other exit prints the engine's own refusal,
-verbatim:
-
-```console
-$ stele verify policy --policy slsa/policy.json
-policy: jsonx: schema 10 is not the implemented schema 11 — refusing, never best-efforting
-```
+verbatim.
 
 The command is offline and side-effect-free: it reads one file, runs the
 loader every policy-reading verb uses, and exits. It reaches no network,
 no repository and no evidence store, so it belongs in a lint task rather
 than an audit.
 
-Two properties are deliberate, and both follow from "one number, one
-definition":
-
-- **It never prints the implemented epoch.** A consumer given the
-  number would compare it to their own, which is a second copy of
-  `jsonx.Epoch` living in a caller — exactly the drift the one-number
-  rule exists to prevent. The question is load-or-refuse, never
-  compare.
-- **A guard must be this command, not a re-derivation.** Reading the
-  constant out of stele's source, or parsing it from release notes,
-  makes a third copy of the definition. The pinned binary is the
-  authority; a pin is a pointer to it.
-
-There is one policy document and one loader (`internal/policyfile`), and
-the check IS that loader, never a second reader that agrees with it
-today.
+**A guard must be this command, not a re-derivation.** There is one
+policy document and one loader (`internal/policyfile`), and the check IS
+that loader, never a second reader that agrees with it today. The pinned
+binary is the authority; a pin is a pointer to it.
 
 ## Identifiers written into history keep their own numbers
 
-Three identifiers are NOT part of the epoch, because the documents
-carrying them already exist and cannot be rewritten on demand:
+A document that is stored and read later by another stele states which
+shape it was written in, because the reader cannot know otherwise. One
+rule says when such a number moves, applied to every one of them and
+never judged locally per document (stele#107; the same reasoning as
+"share the definition, never share the derivation"):
 
-| identifier | why it is separate |
+> **A version identifier moves when a reader of the old shape would
+> misread the new one. Because stele's readers are strict — unknown
+> fields are refused, by the jsonx contract — every key-set change is
+> a misread. The number names the key set.**
+
+The identifier is a **refusal boundary, not a compatibility hint**.
+Pre-v1 there are no shims and no dual readers: a reader that implements
+one version refuses every other, and it refuses **as a version mismatch,
+by the gate**, never incidentally as an unknown-field error from the
+strict decoder. The gate therefore runs structurally first:
+`jsonx.DecodeVersioned` peeks the declared version tolerantly before the
+strict decode.
+
+Three documents carry such a number, each its own, so that a change to
+one never renumbers another:
+
+| identifier | why it is stored, and what moving it costs |
 | --- | --- |
-| chain note `version` (`internal/chain`, [chain-format.md](chain-format.md)) | Notes live in a walked ledger. Moving the number means re-emitting every link; under one epoch, a report field gaining a key would force a ledger re-emission. |
-| evidence-manifest `schema` (`internal/evidence`) | Manifests are published assets on releases that already shipped. Moving the number orphans every one of them until it is re-emitted, so under one epoch a report field gaining a key would force a re-emission across the corpus. It moved to 2 when entries gained their type (stele#156), to 3 when they gained the class that built them (stele#185), to 4 when they gained the target that produced them (stele#223), and to 5 when a release could name what it published to a registry (stele#329). |
-| signer-certificates checkpoint `schema` (`internal/ctlog`, [policy-schema.md](policy-schema.md#the-signercertificates-section)) | A checkpoint persists between runs wherever its caller keeps it, and is the judged prefix of a log. Under one epoch a policy key change would orphan every watch's checkpoint, and the only way back is a person re-founding it by `--start-at` — a gap in the watch bought by an unrelated key. It is 1 (stele#387). |
+| chain note `version` (`internal/chain`, [chain-format.md](chain-format.md)) | Notes live in a walked ledger. Moving the number means re-emitting every link. |
+| evidence-manifest `schema` (`internal/evidence`) | Manifests are published assets on releases that already shipped. They are immutable, so moving the number leaves every one of them at the shape it was written in. It moved to 2 when entries gained their type (stele#156), to 3 when they gained the class that built them (stele#185), to 4 when they gained the target that produced them (stele#223), and to 5 when a release could name what it published to a registry (stele#329). |
+| signer-certificates checkpoint `schema` (`internal/ctlog`, [policy-schema.md](policy-schema.md#the-signercertificates-section)) | A checkpoint persists between runs wherever its caller keeps it, and is the judged prefix of a log. Moving the number orphans every watch's checkpoint, and the only way back is a person re-founding it by `--start-at` — a gap in the watch. It is 1 (stele#387). |
 
 All three therefore move only when their OWN shape moves, under the
 same rule. History is honest about what it holds; it is never renumbered

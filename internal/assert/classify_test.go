@@ -21,7 +21,6 @@ import (
 // declared evidence suffix, per-class bundles, a legacy VSA bundle,
 // and a prefixed asset.
 const classifyPolicyJSON = `{
-  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
@@ -188,7 +187,6 @@ func TestClassifyIsEpochFree(t *testing.T) {
 // verdict declared (stele#471): the epoch, the asset name, and the tag
 // obligation the epoch needs.
 const sourceVerdictPolicyJSON = `{
-  "schema": 11,
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": "https://token.example.com",
   "evidence": {

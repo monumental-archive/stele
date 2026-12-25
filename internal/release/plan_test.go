@@ -229,12 +229,33 @@ func TestAssemble(t *testing.T) {
 				t.Fatalf("Assemble: %v", err)
 			}
 
-			if plan.Schema != release.Schema {
-				t.Errorf("schema = %d, want %d", plan.Schema, release.Schema)
-			}
-
 			tc.want(t, plan)
 		})
+	}
+}
+
+// TestPlanCarriesNoSchema: a plan's version is the version of the stele
+// that wrote it (stele#674).
+func TestPlanCarriesNoSchema(t *testing.T) {
+	t.Parallel()
+
+	plan, err := release.Assemble(inputs(t, tree(t, "Cargo.toml", "CHANGELOG.md")))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+
+	b, err := jsonx.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doc, err := jsonx.DecodeForeign[map[string]jsonx.Raw](b)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if number, carried := (*doc)["schema"]; carried {
+		t.Fatalf("the encoded plan carries schema %s", number)
 	}
 }
 
@@ -398,8 +419,6 @@ func TestPlanWireShape(t *testing.T) {
 	unmatched.Next = nil
 	unmatched.Records = []derive.Record{}
 
-	const schema = `{"schema":11,`
-
 	for _, tc := range []struct {
 		name string
 		in   *release.Inputs
@@ -407,7 +426,7 @@ func TestPlanWireShape(t *testing.T) {
 	}{
 		{
 			name: "a release", in: releasing,
-			want: schema + `"release":true,"version":"0.16.0","base":"0.15.0","tag":"v0.16.0",` +
+			want: `{"release":true,"version":"0.16.0","base":"0.15.0","tag":"v0.16.0",` +
 				`"bump":{"applied":"minor","requested":"minor","declared":false},` +
 				`"records":[{"path":"api/a.txt","recorded":3,"lost":1},{"path":"api/b.txt","recorded":2,"lost":0}],` +
 				`"notes":"## 0.16.0\n",` +
@@ -416,7 +435,7 @@ func TestPlanWireShape(t *testing.T) {
 		},
 		{
 			name: "a refusal for each cause", in: refused,
-			want: schema + `"release":false,"refusals":[` +
+			want: `{"release":false,"refusals":[` +
 				`{"cause":"tag-taken","detail":"the namespace already carries 0.16.0, ` +
 				`so minting v0.16.0 would name one release twice"},` +
 				`{"cause":"mirror-drift","detail":"the mirrors carry m but the last release is 0.15.0; ` +
@@ -425,9 +444,9 @@ func TestPlanWireShape(t *testing.T) {
 		},
 		{
 			name: "a quiet range whose declared records match nothing", in: unmatched,
-			want: schema + `"release":false,"records":[]}`,
+			want: `{"release":false,"records":[]}`,
 		},
-		{name: "a quiet range", in: quiet, want: schema + `"release":false}`},
+		{name: "a quiet range", in: quiet, want: `{"release":false}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan, err := release.Assemble(tc.in)

@@ -25,8 +25,7 @@ import (
 // Policy is what the verify and emit engines are held to: the
 // document's sections they read, and the issuer every signing identity
 // they expect carries. internal/policyfile builds it from the one
-// document; it is not itself a document, so it has no schema and no
-// loader.
+// document; it is not itself a document, so it has no loader.
 type Policy struct {
 	// Issuer is the document's top-level issuer.
 	Issuer *string

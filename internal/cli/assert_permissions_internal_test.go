@@ -16,7 +16,6 @@ import (
 )
 
 const permissionsCLIPolicy = `{
-  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
@@ -38,7 +37,6 @@ const permissionsCLIPolicy = `{
 // are two spellings of the same exclusion and the join must read past
 // both.
 const permissionsCLIExcludedPolicy = `{
-  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
@@ -526,7 +524,7 @@ func TestAssertPermissionsUnreadableInputs(t *testing.T) {
 				root := t.TempDir()
 				path := filepath.Join(root, "policy.json")
 
-				if err := os.WriteFile(path, []byte(`{"schema": 11}`), 0o600); err != nil {
+				if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
 					t.Fatal(err)
 				}
 

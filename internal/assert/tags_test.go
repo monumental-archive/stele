@@ -23,7 +23,6 @@ import (
 )
 
 const tagsPolicyJSON = `{
-  "schema": 11,
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": "https://token.example.com",
   "evidence": {
@@ -212,7 +211,6 @@ func conformantTags() *fakeTags {
 // stance and before it certificate transparency. gadget is declared
 // unsigned and never appears in `from`.
 const raisedFloorPolicyJSON = `{
-  "schema": 11,
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": "https://token.example.com",
   "evidence": {

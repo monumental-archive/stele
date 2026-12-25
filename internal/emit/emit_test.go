@@ -41,7 +41,6 @@ const (
 )
 
 const policyJSON = `{
-  "schema": 11,
   "issuer": "` + issuer + `",
   "trust": {
     "provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
