@@ -275,9 +275,9 @@ func TestRenderWithoutLinks(t *testing.T) {
 	}
 }
 
-// With no breaking heading, a break stays in its type's group under its
-// subject; with no compare prefix, a release that has a predecessor
-// links itself.
+// With no breaking heading, a breaking commit stays in its type's group,
+// whichever way it declared the break; with no compare prefix, a release
+// that has a predecessor links itself.
 func TestRenderWithoutBreakingGroupOrCompareURL(t *testing.T) {
 	n, err := derive.NewNotes(&derive.NotesOptions{
 		Groups:     map[string]string{"feat": "Added"},
@@ -293,13 +293,16 @@ func TestRenderWithoutBreakingGroupOrCompareURL(t *testing.T) {
 		Previous:  mustVersion(t, "1.0.0"),
 		TagPrefix: "v",
 		Date:      "2026-08-16",
-	}, parseAll(t, "feat: a new flag\n\nBREAKING CHANGE: the old flag is gone"))
+	}, parseAll(t,
+		"feat: a new flag\n\nBREAKING CHANGE: the old flag is gone",
+		"feat!: a new verb",
+	))
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
 
 	want := "## [2.0.0](https://example.test/o/r/releases/tag/v2.0.0) - 2026-08-16\n" +
-		"\n### Added\n\n- a new flag\n"
+		"\n### Added\n\n- a new flag\n- a new verb\n"
 	if got != want {
 		t.Errorf("Render() =\n%q\nwant\n%q", got, want)
 	}
