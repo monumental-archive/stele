@@ -147,7 +147,8 @@ func TestEvidenceSourceVerdictDeep(t *testing.T) {
 		deep := &fakeDeep{}
 
 		rep := runDeepWalkPolicy(t, deepForge(), deep, sourcePolicy(t, "1.70.0"))
-		if !hasFinding(rep, sourceAsset, "absent") || len(deep.sourceEnvelopes) != 0 {
+		if !hasFinding(rep, sourceAsset, "absent") || hasFinding(rep, sourceAsset+":deep", "") ||
+			len(deep.sourceEnvelopes) != 0 {
 			t.Fatalf("findings = %+v, reads %d — want presence alone", rep.Findings(), len(deep.sourceEnvelopes))
 		}
 	})
@@ -205,6 +206,10 @@ func TestEvidenceSourceVerdictBlind(t *testing.T) {
 		{"the asset read is forbidden", func(f *fakeForge, _ *fakeDeep) {
 			f.assetErr = map[string]error{"widget@v1.0.0/" + sourceAsset: forbidden}
 		}, "deep source verdict check of widget@v1.0.0: the credential cannot read widget@v1.0.0's " + sourceAsset},
+		{"the pins' read is forbidden, and the release check had none to make", func(f *fakeForge, _ *fakeDeep) {
+			delete(f.assetBytes["widget@v1.0.0"], "checksums.txt")
+			f.fileAtErr = map[string]error{"widget:v1.0.0:.github/workflows/publish.yml": forbidden}
+		}, "deep source verdict check of widget@v1.0.0: the credential cannot read widget@v1.0.0's signing pins"},
 		{"the engine's read is forbidden", func(_ *fakeForge, d *fakeDeep) {
 			d.sourceErr = forbidden
 		}, "deep source verdict check of widget@v1.0.0: the credential cannot read widget@v1.0.0's source verdict"},

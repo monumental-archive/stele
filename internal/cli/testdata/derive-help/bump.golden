@@ -1,0 +1,25 @@
+Usage of stele derive bump:
+  -check
+        assert every mirror carries the version last released, rewriting nothing; the drift gate a CI run holds between releases. Mirrors carrying exactly the version this range derives are the release being cut (check=pending), not drift
+  -date string
+        release date for CITATION.cff's date-released; defaults to the committer date of --ref, never a wall clock
+  -expect string
+        with --check: hold the mirrors against this stated version instead of the last release; history is not read, so --git-dir need only be the tree
+  -git-dir string
+        local clone with full history and tags fetched (required)
+  -manifest-dir string
+        with --check: judge the Cargo package at this directory (relative to --git-dir), its version resolved by Cargo's inheritance rule; the root's mirrors are still held to agree
+  -minor-types string
+        comma-separated commit types that raise the minor (default "feat")
+  -paths string
+        comma-separated paths this component owns; only commits touching them count. One history releasing several components needs this, or each derives the others' changes
+  -ref string
+        revision the release would be cut from (default "HEAD")
+  -release-as string
+        release this exact version instead of the derived one; refused unless it is an increase over the derived base and a name the namespace has not taken. The decision reports as declared
+  -silent-types string
+        comma-separated commit types that release nothing; every other type is a patch (default "chore,ci,docs,style,test")
+  -tag-prefix string
+        tag namespace to release within; one history may carry several (default "v")
+  -zero-major-bumps-minor
+        below 1.0.0, raise the minor for a breaking change rather than declaring 1.0.0 (default true)

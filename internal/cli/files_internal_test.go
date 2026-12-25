@@ -456,6 +456,11 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 			"reading the workflow (--workflow): open ",
 		},
 		{
+			"--message-file",
+			[]string{"derive", "commit", "--message-file", gone},
+			"reading the message (--message-file): open ",
+		},
+		{
 			"--expected",
 			[]string{
 				"derive", "subjects", "--policy", subjectsPolicy, "--class", "go-binary", "--expected", gone,

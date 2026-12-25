@@ -73,7 +73,7 @@ func rulesServer(t *testing.T) *gh.Client {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client()}
+	return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 }
 
 func TestBranchRulesMergesPages(t *testing.T) {

@@ -98,6 +98,8 @@ type harness struct {
 	listing []string
 	// failSavesAfter, when positive, fails every save after that many.
 	failSavesAfter int
+	// declared are the exceptions the run's journal opens with.
+	declared []report.Exception
 	// trusted, when set, is the trusted material instead of the log's.
 	trusted ctlog.LogSource
 
@@ -196,7 +198,7 @@ func (h *harness) run(startAt uint64) (*report.Report, error) {
 		},
 	}
 
-	return assert.SignerCertificates(h.t.Context(), w, report.NewJournal())
+	return assert.SignerCertificates(h.t.Context(), w, report.NewJournal(h.declared...))
 }
 
 func rosterOf(pol *assert.Policy) []string {

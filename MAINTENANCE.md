@@ -40,6 +40,7 @@ the same statement as this one and tested against it.
 | `stele derive notes` | that release's changelog section, printed or spliced into a file |
 | `stele derive bump` | that release's version written into the tree's version mirrors; `--check` asserts them instead |
 | `stele derive release-plan` | the release decisions as one document a forge executor runs: version, notes, commit contents, branch, tag; `--prepare` writes the tree it names |
+| `stele derive commit` | how the engine reads one commit message, from `--message-file` and with no repository: type, scope, whether it declares a break, and the bump it votes for before the 0.x rule |
 | `stele derive sbom` | an artifact's inventory (SPDX 2.3), or the release view folded from per-artifact documents |
 | `stele derive facts` | the OCI image metadata one release asserts on its images |
 | `stele derive vex` | this release's coverage document, findings joined to recorded decisions; the base-layer ecosystems and the author read from the policy, the inventories given as pairs or found in a directory |
@@ -101,6 +102,9 @@ humans go to stderr precisely so they are not part of this promise.
 - `key=value` lines from the derive modes — `release=`, `version=`,
   `tag=`, `bump=`, `declared=`, `kind=`, `files=`, `check=` — which the
   canon's release scripts read with `awk -F=`.
+- `derive commit`'s lines, in this order: `conventional=true`, `type=`,
+  `scope=`, `breaking=` and `bump=`, or `conventional=false` and
+  `reason=`, for a caller that asks about a message not yet committed.
 - The decision's inventory list from `derive inventories`: one JSON
   array on stdout, the names of the per-artifact documents the release
   decision covers, or `[""]` for a release that decides as one.

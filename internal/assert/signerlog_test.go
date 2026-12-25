@@ -59,6 +59,9 @@ type fakeLog struct {
 	onEntriesSent func(served uint64)
 }
 
+// maxLogRequests is more requests than any test's run makes of one log.
+const maxLogRequests = 200
+
 // fakeLogTime is the moment every tree head this log signs carries.
 var fakeLogTime = time.Date(2026, 11, 17, 13, 21, 0, 0, time.UTC)
 
@@ -181,6 +184,14 @@ func (l *fakeLog) seen() []string {
 func (l *fakeLog) serve(w http.ResponseWriter, r *http.Request) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+
+	// A reader that never gets on would be answered for ever: past more
+	// requests than any test's run makes, it is refused.
+	if len(l.requests) >= maxLogRequests {
+		http.Error(w, "too many requests for one test", http.StatusBadRequest)
+
+		return
+	}
 
 	q := r.URL.Query()
 

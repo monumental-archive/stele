@@ -1,6 +1,6 @@
-// The release view and the commit-file view: each thing is asked of the
-// forge once, and a refusal is remembered as one. Beside them, the
-// adapter between a forge and the engine's Store.
+// The release view: each thing is asked of the forge once, and a
+// refusal is remembered as one. Beside it, the adapter between a forge
+// and the engine's Store.
 
 package assert
 
@@ -91,19 +91,11 @@ func (f *tallyForge) Asset(_ context.Context, _, _, _, name string) ([]byte, err
 	return f.answer(name)
 }
 
-// FileAt answers a 404 for "absent": an answer, and remembered as one.
-//
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (f *tallyForge) FileAt(_ context.Context, _, _, path, ref string) ([]byte, bool, error) {
-	if path == "absent" {
-		f.asked = append(f.asked, path)
-
-		return nil, false, nil
-	}
-
+func (f *tallyForge) FileAt(_ context.Context, _, _, path, _ string) ([]byte, bool, error) {
 	content, err := f.answer(path)
 
-	return append(content, "@"+ref...), err == nil, err
+	return content, err == nil, err
 }
 
 func (f *tallyForge) TagCommit(context.Context, string, string, string) (string, error) {
@@ -128,7 +120,7 @@ func TestClassBundles(t *testing.T) {
 	t.Parallel()
 
 	f := &tallyForge{}
-	got := NewReleaseView(f, NewCommitFiles(f), "acme", "widget", "v1.0.0").
+	got := NewReleaseView(f, "acme", "widget", "v1.0.0").
 		classBundles(t.Context(), []string{"held", "lost", "held", "lost"})
 
 	if !slices.Equal(f.asked, []string{"held", "lost"}) {
@@ -206,7 +198,7 @@ func TestReleaseViewRemembersRefusals(t *testing.T) {
 			t.Parallel()
 
 			f := &tallyForge{}
-			rel := NewReleaseView(f, NewCommitFiles(f), "acme", "widget", "v1.0.0")
+			rel := NewReleaseView(f, "acme", "widget", "v1.0.0")
 			roots := &PinRoots{Tags: f, SelfSigned: true}
 
 			for range 2 {
@@ -220,87 +212,4 @@ func TestReleaseViewRemembersRefusals(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestCommitFiles: a full commit id is read once, whatever the answer,
-// and any other ref is refused unread.
-func TestCommitFiles(t *testing.T) {
-	t.Parallel()
-
-	sha1, sha256 := strings.Repeat("a", 40), strings.Repeat("b", 64)
-
-	for _, tc := range []struct {
-		name, path, sha string
-		content         string
-		found           bool
-		refusal         string
-		asked           int
-	}{
-		{name: "a file at a commit", path: "held", sha: sha1, content: "bytes@" + sha1, found: true, asked: 1},
-		{
-			name: "a commit in the longer object format", path: "held", sha: sha256,
-			content: "bytes@" + sha256, found: true, asked: 1,
-		},
-		{name: "a file absent at the commit", path: "absent", sha: sha1, asked: 1},
-		{name: "a refused read", path: "lost", sha: sha1, refusal: "lost torn, refusal 1", asked: 1},
-		{
-			name: "a tag", path: "held", sha: "v1.0.0",
-			refusal: `acme/canon/held at "v1.0.0": the ref is not a full commit id`,
-		},
-		{
-			name: "an abbreviated commit", path: "held", sha: sha1[:12],
-			refusal: `acme/canon/held at "aaaaaaaaaaaa": the ref is not a full commit id`,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			f := &tallyForge{}
-			files := NewCommitFiles(f)
-
-			for range 2 {
-				content, found, err := files.FileAt(t.Context(), "acme", "canon", tc.path, tc.sha)
-
-				var refusal string
-				if err != nil {
-					refusal = err.Error()
-				}
-
-				if refusal != tc.refusal {
-					t.Errorf("refusal = %q, want %q both times", refusal, tc.refusal)
-				}
-
-				if err == nil && (string(content) != tc.content || found != tc.found) {
-					t.Errorf("FileAt = %q, %v, want %q, %v", content, found, tc.content, tc.found)
-				}
-			}
-
-			if len(f.asked) != tc.asked {
-				t.Errorf("the forge was asked %d times, want %d", len(f.asked), tc.asked)
-			}
-		})
-	}
-
-	t.Run("each file at each commit is its own question", func(t *testing.T) {
-		t.Parallel()
-
-		f := &tallyForge{}
-		files := NewCommitFiles(f)
-
-		for _, q := range [][4]string{
-			{"acme", "canon", "held", sha1},
-			{"other", "canon", "held", sha1},
-			{"acme", "other", "held", sha1},
-			{"acme", "canon", "absent", sha1},
-			{"acme", "canon", "held", sha256},
-		} {
-			if _, _, err := files.FileAt(t.Context(), q[0], q[1], q[2], q[3]); err != nil {
-				t.Fatalf("FileAt(%v) = %v", q, err)
-			}
-		}
-
-		if len(f.asked) != 5 {
-			t.Errorf("the forge was asked %d times for 5 different files", len(f.asked))
-		}
-	})
 }

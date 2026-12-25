@@ -154,12 +154,12 @@ type fakeForge struct {
 	assetReads []string // repo@tag/name
 	storeReads []string // digest
 	fileReads  []string // repo:ref:path
+	runReads   []string // repo@tag
 }
 
-// viewOf is the view of a repository's v1.0.0 over a forge, as a run
-// that audits nothing else would build it.
+// viewOf is the view of a repository's v1.0.0 over a forge.
 func viewOf(f *fakeForge, repo string) *assert.ReleaseView {
-	return assert.NewReleaseView(f, assert.NewCommitFiles(f), testOrg, repo, "v1.0.0")
+	return assert.NewReleaseView(f, testOrg, repo, "v1.0.0")
 }
 
 // reads counts how often a recorded list of reads names one thing.
@@ -296,6 +296,8 @@ func (f *fakeForge) Workflows(_ context.Context, _, repo string) ([]workflow.Fil
 }
 
 func (f *fakeForge) FailedRuns(_ context.Context, _, repo, branch string) ([]string, error) {
+	f.runReads = append(f.runReads, repo+"@"+branch)
+
 	return f.failedRuns[repo+"@"+branch], f.tear("FailedRuns")
 }
 
