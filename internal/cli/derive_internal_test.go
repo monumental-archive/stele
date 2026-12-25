@@ -105,15 +105,15 @@ func TestDeriveCmdUsage(t *testing.T) {
 // TestDeriveHelp holds what the verb says of itself: the synopsis of its
 // modes, and the flags of each mode this file declares, whose defaults
 // are conventions a caller that passes none relies on. A text changed on
-// purpose is changed in its record under testdata/derive-help too.
+// purpose is changed in its golden under testdata/derive-help too.
 func TestDeriveHelp(t *testing.T) {
 	t.Parallel()
 
-	recorded := func(name string) string {
-		return readFile(t, filepath.Join("testdata", "derive-help", name+".txt"))
+	golden := func(name string) string {
+		return readFile(t, filepath.Join("testdata", "derive-help", name+".golden"))
 	}
 
-	if got, want := deriveCommand().synopsis(), recorded("synopsis"); got != want {
+	if got, want := deriveCommand().synopsis(), golden("synopsis"); got != want {
 		t.Errorf("synopsis =\n%s\nwant\n%s", got, want)
 	}
 
@@ -127,7 +127,7 @@ func TestDeriveHelp(t *testing.T) {
 		// The flag package indents with a tab, which no text file of this
 		// tree holds.
 		got := strings.ReplaceAll(stdout.String(), "\t", "    ")
-		if want := recorded(mode); got != want {
+		if want := golden(mode); got != want {
 			t.Errorf("derive %s -h =\n%s\nwant\n%s", mode, got, want)
 		}
 	}

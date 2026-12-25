@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"flag"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -750,36 +749,4 @@ func TestReleasePlanDatesTheCitation(t *testing.T) {
 	}
 
 	wantFiles(t, dir, mirrors("0.10.0", "0.10.0", "2026-12-01"))
-}
-
-// TestReleasePlanFlags: the mode's own flags as its help states them,
-// each default an org convention a caller may be relying on.
-func TestReleasePlanFlags(t *testing.T) {
-	const want = `  -also string
-    	comma-separated further files the release commit carries — ` +
-		`the lockfiles an ecosystem's own derivation refreshes beside the mirrors
-  -branch string
-    	branch the release commit lands on; one branch, never one per version (default "release/next")
-  -out string
-    	file to write the plan to; empty prints to stdout
-  -prepare
-    	write the tree the plan describes: the version mirrors, and the changelog section when --changelog is given
-  -staging string
-    	disposable ref the release commit is built on, ` +
-		`so the release branch never equals the default one (default "release-staging/next")
-  -subject string
-    	release commit subject template, carrying {version}; ` +
-		`the tag leg compares a candidate commit against this rendering (default "chore: release v{version}")
-`
-
-	var help bytes.Buffer
-
-	fs := flag.NewFlagSet(deriveReleasePlan, flag.ContinueOnError)
-	fs.SetOutput(&help)
-	registerPlanFlags(fs, &planArgs{})
-	fs.PrintDefaults()
-
-	if help.String() != want {
-		t.Errorf("flags = %s\nwant    %s", help.String(), want)
-	}
 }
