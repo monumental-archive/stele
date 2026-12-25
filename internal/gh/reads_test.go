@@ -39,6 +39,8 @@ func TestRefusalsNameWhatWasRead(t *testing.T) {
 		{"Workflows", `[1]`, "gh: workflows of acme/widget: jsonx: decode: "},
 		{"FailedRuns", `[1]`, "gh: runs of acme/widget@v1.0.0: jsonx: decode: "},
 		{"ReleaseByTag", `[1]`, "gh: release acme/widget@v1.0.0: jsonx: decode: "},
+		// A listing is decoded whole, so one release's bad date refuses it.
+		{"ReleaseTags", `[{"tag_name": "v1.0.0", "published_at": "x"}]`, "gh: releases of acme/widget: jsonx: decode: "},
 		{"ListRepos", "", "gh: /orgs/acme/repos: not found"},
 		{"ReleaseAssets", "", "gh: release acme/widget@v1.0.0: not found"},
 	} {
@@ -92,7 +94,7 @@ func TestReleaseDate(t *testing.T) {
 		},
 		{
 			name: "a date that is not one", status: http.StatusOK, body: `{"published_at": "last Tuesday"}`,
-			refuses: "gh: release acme/widget@v1.0.0: ",
+			refuses: "gh: release acme/widget@v1.0.0: jsonx: decode: ",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -115,6 +117,20 @@ func TestReleaseDate(t *testing.T) {
 				t.Errorf("err = %v, want a refusal opening %q", err, tc.refuses)
 			}
 		})
+	}
+}
+
+// TestReleaseTagsReadsADateThatIsNotThere: a draft has no publication
+// date, and the releases beside it are still listed.
+func TestReleaseTagsReadsADateThatIsNotThere(t *testing.T) {
+	t.Parallel()
+
+	c := everyPath(t, http.StatusOK, `[{"tag_name": "v2.0.0", "draft": true, "published_at": null},
+	  {"tag_name": "v1.1.0", "published_at": null}, {"tag_name": "v1.0.0", "published_at": "2026-08-01T12:30:00Z"}]`)
+
+	got, err := c.ReleaseTags(t.Context(), "acme", "widget")
+	if err != nil || !slices.Equal(got, []string{"v1.1.0", "v1.0.0"}) {
+		t.Errorf("ReleaseTags = %v, %v, want both releases that are no draft", got, err)
 	}
 }
 

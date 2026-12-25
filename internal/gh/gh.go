@@ -574,12 +574,12 @@ func (c *Client) ListRepos(ctx context.Context, org string) ([]Repo, error) {
 }
 
 type releaseEntry struct {
-	ID          int64   `json:"id"`
-	TagName     string  `json:"tag_name"`
-	Name        string  `json:"name"`
-	HTMLURL     string  `json:"html_url"`
-	Draft       bool    `json:"draft"`
-	PublishedAt *string `json:"published_at"`
+	ID          int64      `json:"id"`
+	TagName     string     `json:"tag_name"`
+	Name        string     `json:"name"`
+	HTMLURL     string     `json:"html_url"`
+	Draft       bool       `json:"draft"`
+	PublishedAt *time.Time `json:"published_at"`
 	Assets      []struct {
 		Name string `json:"name"`
 		URL  string `json:"browser_download_url"`
@@ -659,12 +659,7 @@ func (c *Client) ReleaseDate(ctx context.Context, owner, repo, tag string) (time
 		return time.Time{}, fmt.Errorf("gh: release %s/%s@%s carries no publication date", owner, repo, tag)
 	}
 
-	when, err := time.Parse(time.RFC3339, *rel.PublishedAt)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("gh: release %s/%s@%s: %w", owner, repo, tag, err)
-	}
-
-	return when, nil
+	return *rel.PublishedAt, nil
 }
 
 // ReleaseAssets implements Forge.
@@ -1293,16 +1288,12 @@ func (c *Client) sleep(ctx context.Context, d time.Duration) error {
 // Sleep waits for d, or until ctx ends, which is its error. Every retry
 // ladder in the module waits through it.
 func Sleep(ctx context.Context, d time.Duration) error {
-	wait, stop := context.WithTimeout(ctx, d)
-	defer stop()
-
-	<-wait.Done()
-
-	if ctx.Err() != nil {
+	select {
+	case <-time.After(d):
+		return nil
+	case <-ctx.Done():
 		return fmt.Errorf("interrupted while waiting: %w", context.Cause(ctx))
 	}
-
-	return nil
 }
 
 // once performs one API read. A 404 is found=false and no error;
@@ -1508,15 +1499,12 @@ func nextLink(header http.Header) string {
 	for _, value := range header.Values("Link") {
 		//mutants:equivalent boundary_value 65 1 2 any negative count asks for every match
 		for _, entry := range linkEntry.FindAllStringSubmatch(value, -1) {
-			rel := relParam.FindStringSubmatch(entry[2])
-			if rel == nil {
-				continue
-			}
-
-			// One of the two spellings matched, and the other is empty.
-			for kind := range strings.FieldsSeq(rel[1] + rel[2]) {
-				if strings.EqualFold(kind, "next") {
-					return entry[1]
+			for _, rel := range relParam.FindAllStringSubmatch(entry[2], 1) {
+				// One of the two spellings matched, and the other is empty.
+				for kind := range strings.FieldsSeq(rel[1] + rel[2]) {
+					if strings.EqualFold(kind, "next") {
+						return entry[1]
+					}
 				}
 			}
 		}
