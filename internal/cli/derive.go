@@ -97,27 +97,38 @@ type deriveArgs struct {
 // history through one argument surface; every other mode reads its own
 // inputs.
 func deriveCommand() *command {
-	shared := func(mode, about string) *command {
+	shared := func(
+		mode string, register func(*flag.FlagSet, *deriveArgs), run historyRun, about string,
+	) *command {
 		return &command{name: mode, about: about, run: func(ctx context.Context, e *env, args []string) error {
-			return deriveMode(ctx, e, mode, args)
+			da, err := parseDeriveArgs(e, mode, register, args)
+			if err != nil {
+				return err
+			}
+
+			return run(ctx, e, da)
 		}}
 	}
 
 	return &command{
 		name: verbDerive, noun: nounMode, about: `turn facts into claims; modes:`,
 		subs: []*command{
-			shared(deriveVersion, `the release this history's conventional commits call
+			shared(deriveVersion, registerVersionFlags, historyLines(runDeriveVersion),
+				`the release this history's conventional commits call
 for, measured within one tag namespace; --release-as
 declares a version instead, judged against the derived
 base and the names the namespace has taken`),
-			shared(deriveNotes, `that release's changelog section, in the Keep a
+			shared(deriveNotes, registerNotesFlags, historyLines(runDeriveNotes),
+				`that release's changelog section, in the Keep a
 Changelog shape, printed or spliced into a file`),
-			shared(deriveBump, `that release's version written into the tree's version
+			shared(deriveBump, registerBumpFlags, historyLines(runDeriveBump),
+				`that release's version written into the tree's version
 mirrors (Cargo workspace or single-crate version,
 internal path-dependency constraints, CITATION.cff),
 parsed and re-read, never pattern-matched; --check
 instead asserts the mirrors carry the released version`),
-			shared(deriveReleasePlan, `the release decisions as one document a forge
+			shared(deriveReleasePlan, registerReleasePlanFlags, historyPlan,
+				`the release decisions as one document a forge
 executor runs: the version, the notes, the commit's
 contents, the branch it lands on and the tag that
 follows — safe to compute twice, and --prepare writes
@@ -186,27 +197,23 @@ printed as classes=<list> and each declared output`},
 	}
 }
 
-// deriveMode runs one of the modes deriveArgs serves.
-func deriveMode(ctx context.Context, e *env, mode string, args []string) error {
-	da, err := parseDeriveArgs(e, mode, args)
-	if err != nil {
-		return err
-	}
+// historyRun is what one mode does with the history arguments it was
+// given.
+type historyRun func(ctx context.Context, e *env, da *deriveArgs) error
 
-	switch mode {
-	case deriveReleasePlan:
-		// The plan writes a document, so it owns stdout the way every
-		// other document mode does: the payload alone when no --out is
-		// named.
-		return e.document(da.plan.out,
-			func(doc io.Writer, log *latch) error { return runDeriveReleasePlan(ctx, e, da, doc, log) })
-	case deriveNotes:
-		return e.lines(func(out *latch) error { return runDeriveNotes(ctx, e, da, out) })
-	case deriveBump:
-		return e.lines(func(out *latch) error { return runDeriveBump(ctx, e, da, out) })
-	default:
-		return e.lines(func(out *latch) error { return runDeriveVersion(ctx, e, da, out) })
+// historyLines is the run of a mode that reports lines on stdout.
+func historyLines(run func(ctx context.Context, e *env, da *deriveArgs, out *latch) error) historyRun {
+	return func(ctx context.Context, e *env, da *deriveArgs) error {
+		return e.lines(func(out *latch) error { return run(ctx, e, da, out) })
 	}
+}
+
+// historyPlan is the plan's run. It writes a document, so it owns stdout
+// the way every other document mode does: the payload alone when no
+// --out is named.
+func historyPlan(ctx context.Context, e *env, da *deriveArgs) error {
+	return e.document(da.plan.out,
+		func(doc io.Writer, log *latch) error { return runDeriveReleasePlan(ctx, e, da, doc, log) })
 }
 
 // deriveSBOMCmd runs `stele derive sbom`: it reads binaries, not a git
@@ -347,6 +354,7 @@ func (e *env) lines(run func(out *latch) error) error {
 // production. When the document has a file of its own, progress keeps
 // stdout.
 func (e *env) document(docPath string, run func(doc io.Writer, log *latch) error) error {
+	//mutants:equivalent conditional_binary 20 == <= no string sorts before the empty one
 	out := e.progress(docPath == "")
 
 	return out.outcome(run(e.stdout, out))
@@ -363,8 +371,11 @@ func (l *latch) outcome(err error) error {
 	return err
 }
 
-// parseDeriveArgs reads the flag surface.
-func parseDeriveArgs(e *env, mode string, args []string) (*deriveArgs, error) {
+// parseDeriveArgs reads the flag surface: the flags every history mode
+// takes, and the ones register declares for this mode.
+func parseDeriveArgs(
+	e *env, mode string, register func(*flag.FlagSet, *deriveArgs), args []string,
+) (*deriveArgs, error) {
 	da := &deriveArgs{}
 
 	fs := flag.NewFlagSet("stele derive "+mode, flag.ContinueOnError)
@@ -382,52 +393,7 @@ func parseDeriveArgs(e *env, mode string, args []string) (*deriveArgs, error) {
 	fs.BoolVar(&da.zeroX, "zero-major-bumps-minor", true,
 		"below 1.0.0, raise the minor for a breaking change rather than declaring 1.0.0")
 
-	if mode == deriveVersion {
-		fs.StringVar(&da.repo, "repo", "",
-			"owner/name to ask which release hangs on the previous tag; the previous block reports the "+
-				"release and where its assets live. Omitted, the tag is still reported and the block says "+
-				"plainly that no forge was asked — never that the tag carries nothing")
-	}
-
-	if mode == deriveNotes || mode == deriveReleasePlan {
-		fs.StringVar(&da.notes.groups, "groups", "feat=Added,fix=Fixed,perf=Changed,docs=Documentation",
-			"comma-separated type=Heading pairs, scoped keys like chore(deps)=Deps win over the bare type;"+
-				" a type with no heading writes no entry, and an explicit empty heading (chore(canon)=)"+
-				" declares silence for exactly that key while the bare type keeps its heading")
-		fs.StringVar(&da.notes.order, "group-order", "Breaking,Added,Changed,Fixed,Documentation",
-			"headings in the order they render; rendering never depends on map order")
-		fs.StringVar(&da.notes.breaking, "breaking-group", "Breaking",
-			"heading breaking changes are lifted into; empty leaves them in their type's group")
-		fs.StringVar(&da.notes.compareURL, "compare-url", "",
-			"URL prefix a <previous>...<version> range appends to; empty renders plain text")
-		fs.StringVar(&da.notes.releaseURL, "release-url", "",
-			"URL prefix a lone tag appends to, used for a first release")
-		fs.StringVar(&da.notes.pullURL, "pull-url", "", "URL prefix a pull request number appends to")
-		fs.StringVar(&da.notes.date, "date", "",
-			"release date; defaults to the committer date of --ref, never a wall clock")
-		fs.StringVar(&da.notes.changelog, "changelog", "",
-			"changelog to splice the section into, above its newest section; empty prints instead")
-	}
-
-	if mode == deriveReleasePlan {
-		registerPlanFlags(fs, &da.plan)
-	}
-
-	if mode == deriveBump {
-		fs.BoolVar(&da.bump.check, "check", false,
-			"assert every mirror carries the version last released, rewriting nothing; "+
-				"the drift gate a CI run holds between releases. Mirrors carrying exactly "+
-				"the version this range derives are the release being cut (check=pending), "+
-				"not drift")
-		fs.StringVar(&da.bump.date, "date", "",
-			"release date for CITATION.cff's date-released; defaults to the committer date of --ref, never a wall clock")
-		fs.StringVar(&da.bump.expect, "expect", "",
-			"with --check: hold the mirrors against this stated version instead of the last release; history "+
-				"is not read, so --git-dir need only be the tree")
-		fs.StringVar(&da.bump.manifestDir, "manifest-dir", "",
-			"with --check: judge the Cargo package at this directory (relative to --git-dir), its version "+
-				"resolved by Cargo's inheritance rule; the root's mirrors are still held to agree")
-	}
+	register(fs, da)
 
 	if err := e.parse(fs, args); err != nil {
 		return nil, err
@@ -440,9 +406,66 @@ func parseDeriveArgs(e *env, mode string, args []string) (*deriveArgs, error) {
 	return da, nil
 }
 
+// registerVersionFlags declares what `derive version` reads beyond the
+// shared flags.
+func registerVersionFlags(fs *flag.FlagSet, da *deriveArgs) {
+	fs.StringVar(&da.repo, "repo", "",
+		"owner/name to ask which release hangs on the previous tag; the previous block reports the "+
+			"release and where its assets live. Omitted, the tag is still reported and the block says "+
+			"plainly that no forge was asked — never that the tag carries nothing")
+}
+
+// registerNotesFlags declares the conventions a changelog section is
+// rendered under.
+func registerNotesFlags(fs *flag.FlagSet, da *deriveArgs) {
+	fs.StringVar(&da.notes.groups, "groups", "feat=Added,fix=Fixed,perf=Changed,docs=Documentation",
+		"comma-separated type=Heading pairs, scoped keys like chore(deps)=Deps win over the bare type;"+
+			" a type with no heading writes no entry, and an explicit empty heading (chore(canon)=)"+
+			" declares silence for exactly that key while the bare type keeps its heading")
+	fs.StringVar(&da.notes.order, "group-order", "Breaking,Added,Changed,Fixed,Documentation",
+		"headings in the order they render; rendering never depends on map order")
+	fs.StringVar(&da.notes.breaking, "breaking-group", "Breaking",
+		"heading every break is listed under; empty lists a breaking commit under its type alone")
+	fs.StringVar(&da.notes.compareURL, "compare-url", "",
+		"URL prefix a <previous>...<version> range appends to; empty renders plain text")
+	fs.StringVar(&da.notes.releaseURL, "release-url", "",
+		"URL prefix a lone tag appends to, used for a first release")
+	fs.StringVar(&da.notes.pullURL, "pull-url", "", "URL prefix a pull request number appends to")
+	fs.StringVar(&da.notes.date, "date", "",
+		"release date; defaults to the committer date of --ref, never a wall clock")
+	fs.StringVar(&da.notes.changelog, "changelog", "",
+		"changelog to splice the section into, above its newest section; empty prints instead")
+}
+
+// registerReleasePlanFlags declares what the plan reads: it renders the
+// notes, so it takes their conventions beside its own.
+func registerReleasePlanFlags(fs *flag.FlagSet, da *deriveArgs) {
+	registerNotesFlags(fs, da)
+	registerPlanFlags(fs, &da.plan)
+}
+
+// registerBumpFlags declares how the version mirrors are rewritten or
+// judged.
+func registerBumpFlags(fs *flag.FlagSet, da *deriveArgs) {
+	fs.BoolVar(&da.bump.check, "check", false,
+		"assert every mirror carries the version last released, rewriting nothing; "+
+			"the drift gate a CI run holds between releases. Mirrors carrying exactly "+
+			"the version this range derives are the release being cut (check=pending), "+
+			"not drift")
+	fs.StringVar(&da.bump.date, "date", "",
+		"release date for CITATION.cff's date-released; defaults to the committer date of --ref, never a wall clock")
+	fs.StringVar(&da.bump.expect, "expect", "",
+		"with --check: hold the mirrors against this stated version instead of the last release; history "+
+			"is not read, so --git-dir need only be the tree")
+	fs.StringVar(&da.bump.manifestDir, "manifest-dir", "",
+		"with --check: judge the Cargo package at this directory (relative to --git-dir), its version "+
+			"resolved by Cargo's inheritance rule; the root's mirrors are still held to agree")
+}
+
 // check refuses a run that does not state its inputs, or states two
 // that contradict each other.
 func (da *deriveArgs) check() error {
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if da.gitDir == "" {
 		return errors.New("--git-dir is required")
 	}
@@ -451,6 +474,7 @@ func (da *deriveArgs) check() error {
 		return err
 	}
 
+	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if da.repo != "" && !strings.Contains(da.repo, "/") {
 		return errors.New("--repo must be owner/name")
 	}
@@ -484,6 +508,7 @@ func splitTypes(s string) []string {
 	var out []string
 
 	for part := range strings.SplitSeq(s, ",") {
+		//mutants:equivalent conditional_binary 36 != > no string sorts before the empty one
 		if t := strings.TrimSpace(part); t != "" {
 			out = append(out, t)
 		}
@@ -524,16 +549,9 @@ func deriveRelease(ctx context.Context, e *env, da *deriveArgs, out *latch) (*de
 		from = derive.Tag(da.prefix, base.Version)
 	}
 
-	commits, unconventional, err := readRange(ctx, history, from, da.ref, splitTypes(da.paths))
+	commits, err := readRange(ctx, history, from, da, out)
 	if err != nil {
 		return nil, err
-	}
-
-	// Counted and reported rather than silently dropped. A break stated
-	// only in prose is invisible to every implementation of this format,
-	// so the honest thing is to say how much prose was in the range.
-	if unconventional > 0 {
-		out.logf("%d commit(s) in the range are not conventional and cast no vote", unconventional)
 	}
 
 	// A namespace with no release starts from 0.0.0, so a first feature
@@ -554,6 +572,7 @@ func deriveRelease(ctx context.Context, e *env, da *deriveArgs, out *latch) (*de
 
 	out.logf("base %s, %d commit(s) in range", start, len(commits))
 
+	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if da.releaseAs != "" {
 		if decision, err = declare(ctx, da, history, decision, out); err != nil {
 			return nil, err
@@ -634,6 +653,7 @@ func resolvePrevious(
 ) (*derive.Previous, error) {
 	previous := derive.PreviousOf(base)
 
+	//mutants:equivalent conditional_binary 25 == <= no string sorts before the empty one
 	if !previous.Exists || da.repo == "" {
 		return &previous, nil
 	}
@@ -666,40 +686,43 @@ func resolvePrevious(
 	return &previous, nil
 }
 
-// readRange lists the commits a release would cover and parses each
-// message, counting the ones that say nothing about versioning.
+// readRange reads the commits a release would cover: those from the base
+// to the ref, every one whose message is conventional.
 func readRange(
-	ctx context.Context, history deriveHistory, from, to string, paths []string,
-) ([]convcommit.Commit, int, error) {
-	revs, err := history.Commits(ctx, from, to, paths...)
+	ctx context.Context, history deriveHistory, from string, da *deriveArgs, out *latch,
+) ([]convcommit.Commit, error) {
+	revs, err := history.Commits(ctx, from, da.ref, splitTypes(da.paths)...)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 
 	commits := make([]convcommit.Commit, 0, len(revs))
-	unconventional := 0
 
 	for _, rev := range revs {
-		message, msgErr := history.Message(ctx, rev)
-		if msgErr != nil {
-			return nil, 0, msgErr
+		message, err := history.Message(ctx, rev)
+		if err != nil {
+			return nil, err
 		}
 
-		commit, parseErr := convcommit.Parse(message)
-		if parseErr != nil {
-			if errors.Is(parseErr, convcommit.ErrNotConventional) {
-				unconventional++
-
-				continue
-			}
-
-			return nil, 0, parseErr
+		// Parse refuses for one reason: the message is not conventional.
+		commit, err := convcommit.Parse(message)
+		if err != nil {
+			continue
 		}
 
 		commits = append(commits, commit)
 	}
 
-	return commits, unconventional, nil
+	// Counted and reported rather than silently dropped. A break stated
+	// only in prose is invisible to every implementation of this format,
+	// so the honest thing is to say how much prose was in the range.
+	prose := len(revs) - len(commits)
+	//mutants:equivalent conditional_binary 5 > != no more commits are kept than were read
+	if prose > 0 {
+		out.logf("%d commit(s) in the range are not conventional and cast no vote", prose)
+	}
+
+	return commits, nil
 }
 
 // reportVersion renders the decision.
@@ -710,10 +733,21 @@ func readRange(
 // measured from is the same fact whether or not the range calls for a
 // new one, and a consumer that had to run a release to learn it would
 // be back to guessing.
+//
+// The block is one line of JSON, the shape `derive facts` established for a
+// value a caller decodes rather than reads. One encoded object rather
+// than a spray of flat keys, because the distinctions it carries are
+// structural: a first release has no version and no tag, and flat keys
+// can only spell that as empty strings — the very thing a consumer would
+// then have to interpret.
 func reportVersion(prefix string, d *derived, previous *derive.Previous, out *latch) error {
-	if err := reportPrevious(previous, out); err != nil {
-		return err
+	encoded, err := jsonx.Marshal(previous)
+	//mutants:unreachable branch_condition 2 err\s!=\snil false jsonx.Marshal cannot fail on strings, integers and booleans
+	if err != nil {
+		return fmt.Errorf("derive version: %w", err)
 	}
+
+	out.logf("previous=%s", encoded)
 
 	decision := d.decision
 
@@ -732,6 +766,7 @@ func reportVersion(prefix string, d *derived, previous *derive.Previous, out *la
 	switch {
 	case decision.Declared():
 		out.logf("bump=%s (declared; the range requested %s)", decision.Applied(), decision.Requested())
+	//mutants:equivalent conditional_binary 7 != > the 0.x rule only ever lowers a bump
 	case decision.Requested() != decision.Applied():
 		out.logf("bump=%s (requested %s, absorbed by the 0.x rule)", decision.Applied(), decision.Requested())
 	default:
@@ -742,25 +777,6 @@ func reportVersion(prefix string, d *derived, previous *derive.Previous, out *la
 	out.logf("release=true")
 	out.logf("version=%s", next)
 	out.logf("tag=%s", derive.Tag(prefix, next))
-
-	return nil
-}
-
-// reportPrevious renders the previous block as one line of JSON, the
-// shape `derive facts` established for a value a caller decodes
-// rather than reads.
-//
-// One encoded object rather than a spray of flat keys, because the
-// distinctions it carries are structural: a first release has no
-// version and no tag, and flat keys can only spell that as empty
-// strings — the very thing a consumer would then have to interpret.
-func reportPrevious(previous *derive.Previous, out *latch) error {
-	encoded, err := jsonx.Marshal(previous)
-	if err != nil {
-		return fmt.Errorf("derive version: %w", err)
-	}
-
-	out.logf("previous=%s", encoded)
 
 	return nil
 }
