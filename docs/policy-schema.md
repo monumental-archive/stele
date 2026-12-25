@@ -28,9 +28,12 @@ document first.
 
 ## Shape
 
-One JSON document, decoded strictly (unknown fields refused,
-`internal/jsonx`). Must-be-present fields are pointers in the decode
-type and nil is refused — absent and zero never conflate.
+One JSON document, decoded strictly (`internal/jsonx`): a key is
+matched exactly, so an unknown one, or a known one in another letter
+case, is refused, and so is a key stated twice in one object or text
+that is not valid Unicode.
+Must-be-present fields are pointers in the decode type and nil is
+refused — absent and zero never conflate.
 
 Templates are substituted verbatim, nothing else interpolated, and
 which placeholders a field takes follows from what it names. The two

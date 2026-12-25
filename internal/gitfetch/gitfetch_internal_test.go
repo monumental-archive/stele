@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/cgi"
@@ -66,6 +67,18 @@ func newWorld(t *testing.T) world {
 
 var everything = Want{Branches: []string{"refs/heads/main"}, NotesRefs: []string{notesRef}, Tags: true}
 
+// closeAtEnd closes what a test opened when the test ends, and fails
+// the test if it cannot be closed.
+func closeAtEnd(t *testing.T, c io.Closer) {
+	t.Helper()
+
+	t.Cleanup(func() {
+		if err := c.Close(); err != nil {
+			t.Errorf("Close = %v", err)
+		}
+	})
+}
+
 func fetch(t *testing.T, f *Fetcher, remote, token string, want Want) *Fetched {
 	t.Helper()
 
@@ -74,7 +87,7 @@ func fetch(t *testing.T, f *Fetcher, remote, token string, want Want) *Fetched {
 		t.Fatalf("Fetch = %v", err)
 	}
 
-	t.Cleanup(func() { _ = got.Close() }) //nolint:errcheck // the test's own scratch
+	closeAtEnd(t, got)
 
 	return got
 }
@@ -142,10 +155,10 @@ func TestFetchedHistoryAnswersAsTheSourceDoes(t *testing.T) {
 
 func equal(a, b any) bool {
 	switch x := a.(type) {
-	case []gitrepo.ChainNote:
-		y, ok := b.([]gitrepo.ChainNote)
+	case []chain.Noted:
+		y, ok := b.([]chain.Noted)
 
-		return ok && slices.EqualFunc(x, y, func(p, q gitrepo.ChainNote) bool {
+		return ok && slices.EqualFunc(x, y, func(p, q chain.Noted) bool {
 			return p.Rev == q.Rev && bytes.Equal(p.Note, q.Note)
 		})
 	case []byte:

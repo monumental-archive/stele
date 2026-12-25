@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/jsonx"
@@ -100,8 +101,8 @@ type fakeTags struct {
 	refs    map[string][]gitrepo.TagRef
 	objects map[string]*gitrepo.TagObject
 	// notes is main's ledger per repository, stable the second branch's.
-	notes    map[string][]gitrepo.ChainNote
-	stable   map[string][]gitrepo.ChainNote
+	notes    map[string][]chain.Noted
+	stable   map[string][]chain.Noted
 	ancestry map[string]bool // "base...head"
 	// unheld are the revisions no branch or tag reaches; every other
 	// revision is reachable.
@@ -135,8 +136,8 @@ func (f *fakeTags) ResolveTag(_ context.Context, _, _ string, ref gitrepo.TagRef
 	return obj.Target, obj, nil
 }
 
-func (f *fakeTags) ChainNotes(_ context.Context, _, repo, ref string) ([]gitrepo.ChainNote, bool, error) {
-	ledgers := map[string]map[string][]gitrepo.ChainNote{notesRef: f.notes, stableNotesRef: f.stable}
+func (f *fakeTags) ChainNotes(_ context.Context, _, repo, ref string) ([]chain.Noted, bool, error) {
+	ledgers := map[string]map[string][]chain.Noted{notesRef: f.notes, stableNotesRef: f.stable}
 	notes, found := ledgers[ref][repo]
 
 	return notes, found, f.tear("ChainNotes")
@@ -191,7 +192,7 @@ func conformantTags() *fakeTags {
 			"widget": {{Name: "v1.1.0", ObjectSHA: tagObjSHA, Annotated: true}},
 		},
 		objects: map[string]*gitrepo.TagObject{tagObjSHA: signedTagObject(linkedRev)},
-		notes: map[string][]gitrepo.ChainNote{
+		notes: map[string][]chain.Noted{
 			"widget": {
 				{Rev: genesisRev, Note: foundingLink},
 				{Rev: linkedRev, Note: laterLink},
@@ -287,7 +288,7 @@ func mixedTags() *fakeTags {
 // note, so no founded genesis and nothing the chain can witness.
 func unfoundedTags() *fakeTags {
 	f := conformantTags()
-	f.notes["widget"] = []gitrepo.ChainNote{{Rev: preGenesisRev, Note: []byte(`{"seed": true}`)}}
+	f.notes["widget"] = []chain.Noted{{Rev: preGenesisRev, Note: []byte(`{"seed": true}`)}}
 
 	return f
 }
@@ -880,14 +881,14 @@ func TestTagsWalkEdges(t *testing.T) {
 		"a link that cannot say whether it founds the chain ends the walk": {
 			note: chaintest.Link("7"),
 			want: "assert: link at " + unlinkedRev + " in " + notesRef + " of acme/widget: chain: ledgerPrev: " +
-				"jsonx: decode: json: cannot unmarshal number into Go value of type chain.Pointer",
+				"jsonx: decode: JSON number where Go chain.Pointer is wanted",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			f := conformantTags()
-			f.notes["widget"] = append(f.notes["widget"], gitrepo.ChainNote{Rev: unlinkedRev, Note: broken.note})
+			f.notes["widget"] = append(f.notes["widget"], chain.Noted{Rev: unlinkedRev, Note: broken.note})
 
 			_, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/widget"),
 				f, &fakeTagVerifier{}, mainOnly, report.NewJournal(), func(string, ...any) {})

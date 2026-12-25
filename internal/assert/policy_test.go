@@ -77,7 +77,7 @@ func TestLoadPolicyRefusals(t *testing.T) {
 			`{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
 			  "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json",
 			  "classes": {"a": {"bundles": ["b"], "subjects": {"kind": "files", "pattern": "x"}}}}}`,
-			`unknown field "pattern"`,
+			`unknown object member name "pattern"`,
 		},
 		{
 			"missing required string",

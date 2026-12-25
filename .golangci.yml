@@ -94,12 +94,12 @@ linters:
           msg: enumerate through internal/population — a second listing is a second population
     depguard:
       rules:
-        # encoding/json silently turns an absent field into a zero
-        # value — hostile in a tool whose job is asserting facts are
-        # PRESENT, and invisible to every linter because it is a data
-        # property. The id-token move (#392): ban the primitive
-        # everywhere except one internal package that exposes a
-        # pointer-field decoder, and lint the boundary.
+        # encoding/json, v2 included, silently turns an absent field
+        # into a zero value — hostile in a tool whose job is asserting
+        # facts are PRESENT, and invisible to every linter because it
+        # is a data property. The id-token move (#392): ban the
+        # primitive everywhere except one internal package that exposes
+        # a pointer-field decoder, and lint the boundary.
         jsonx:
           files:
             - $all
@@ -107,6 +107,10 @@ linters:
           deny:
             - pkg: encoding/json$
               desc: use internal/jsonx — absent and zero must be distinguishable
+            - pkg: encoding/json/v2$
+              desc: use internal/jsonx — absent and zero must be distinguishable
+            - pkg: encoding/json/jsontext$
+              desc: use internal/jsonx — one reader decides what a document may spell
         stdlib:
           files:
             - $all

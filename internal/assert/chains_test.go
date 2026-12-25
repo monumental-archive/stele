@@ -8,12 +8,13 @@ package assert_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/report"
@@ -72,9 +73,9 @@ const (
 // oneRepo is the smallest listing a chains walk can cover.
 func oneRepo() *fakeForge { return &fakeForge{repos: []string{"widget"}} }
 
-// chainNotes builds one repo's notes map entry: a link-shaped note.
-func foundedLedger() []gitrepo.ChainNote {
-	return []gitrepo.ChainNote{{Rev: linkedRev, Note: foundingLink}}
+// foundedLedger is a ledger of one note: the link that founds a chain.
+func foundedLedger() []chain.Noted {
+	return []chain.Noted{{Rev: linkedRev, Note: foundingLink}}
 }
 
 func runChains(
@@ -90,7 +91,7 @@ func TestChainsVerifiedPopulation(t *testing.T) {
 	t.Parallel()
 
 	forge := &fakeForge{repos: []string{"widget", "lab"}}
-	tags := &fakeTags{notes: map[string][]gitrepo.ChainNote{"widget": foundedLedger()}}
+	tags := &fakeTags{notes: map[string][]chain.Noted{"widget": foundedLedger()}}
 	cv := &fakeChainVerifier{links: map[string]int{"widget": 3}}
 
 	rep, err := runChains(t, loadChainsPolicy(t), orgPop(t, forge, nil), tags, cv)
@@ -109,11 +110,71 @@ func TestChainsVerifiedPopulation(t *testing.T) {
 	}
 }
 
+// TestChainsStatesWhatItCovered: the report and the log both say what
+// the walk verified, across every repository, and an excused repository
+// says which declaration excuses it.
+func TestChainsStatesWhatItCovered(t *testing.T) {
+	t.Parallel()
+
+	forge := &fakeForge{repos: []string{"widget", "gadget", "lab"}}
+	tags := &fakeTags{notes: map[string][]chain.Noted{"widget": foundedLedger(), "gadget": foundedLedger()}}
+	cv := &fakeChainVerifier{links: map[string]int{"widget": 3, "gadget": 4}}
+
+	var logged []string
+
+	rep, err := assert.Chains(t.Context(), loadChainsPolicy(t), orgPop(t, forge, nil), tags, cv, mainOnly,
+		report.NewJournal(), func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) })
+	if err != nil {
+		t.Fatalf("Chains = %v", err)
+	}
+
+	assertFact(t, rep, "chainsVerified", "2")
+	assertFact(t, rep, "links", "7")
+
+	if rep.Target() != "assert chains" {
+		t.Errorf("target = %q, want the verb's own name", rep.Target())
+	}
+
+	want := []string{
+		"assert: chains: acme/widget " + mainRef + ": 3 link(s) verified",
+		"assert: chains: acme/gadget " + mainRef + ": 4 link(s) verified",
+	}
+	if !slices.Equal(logged, want) {
+		t.Errorf("log = %q, want %q", logged, want)
+	}
+
+	var doc strings.Builder
+	if err := rep.Encode(&doc); err != nil {
+		t.Fatalf("Encode = %v", err)
+	}
+
+	const origin = `"policy chains.exceptions: lab-first activation, tracked in acme#1"`
+	if !strings.Contains(doc.String(), origin) {
+		t.Errorf("report = %s, want the excuse's origin %s", doc.String(), origin)
+	}
+}
+
+// TestChainsRefusesAPopulationOutsideItsTrack: a policy that puts every
+// repository outside the source track leaves this walk nothing to judge,
+// which is an error and never an empty report.
+func TestChainsRefusesAPopulationOutsideItsTrack(t *testing.T) {
+	t.Parallel()
+
+	pop := orgPop(t, oneRepo(), &population.Declaration{Repositories: []population.Entry{
+		{Repo: new("widget"), Tracks: &[]string{}, Reason: new("it bears no evidence")},
+	}})
+
+	rep, err := runChains(t, loadChainsPolicy(t), pop, &fakeTags{}, &fakeChainVerifier{})
+	if err == nil || !strings.Contains(err.Error(), "outside the source track") || rep != nil {
+		t.Fatalf("Chains = %v, %v, want the track contradiction", rep, err)
+	}
+}
+
 func TestChainsUnactivatedWithoutExceptionIsRed(t *testing.T) {
 	t.Parallel()
 
 	forge := &fakeForge{repos: []string{"widget", "gadget"}}
-	tags := &fakeTags{notes: map[string][]gitrepo.ChainNote{"widget": foundedLedger()}}
+	tags := &fakeTags{notes: map[string][]chain.Noted{"widget": foundedLedger()}}
 	cv := &fakeChainVerifier{links: map[string]int{"widget": 1}}
 
 	rep, err := runChains(t, loadChainsPolicy(t), orgPop(t, forge, nil), tags, cv)
@@ -139,7 +200,7 @@ func TestChainsOptOutCannotExcuseABrokenChain(t *testing.T) {
 	// assertion alone, so the defect stays red and the excuse goes
 	// stale, both visible.
 	forge := &fakeForge{repos: []string{"lab"}}
-	tags := &fakeTags{notes: map[string][]gitrepo.ChainNote{"lab": foundedLedger()}}
+	tags := &fakeTags{notes: map[string][]chain.Noted{"lab": foundedLedger()}}
 	cv := &fakeChainVerifier{broken: map[string]error{"lab": errors.New("link 2: signature refused")}}
 
 	rep, err := runChains(t, loadChainsPolicy(t), orgPop(t, forge, nil), tags, cv)
@@ -153,7 +214,7 @@ func TestChainsOptOutCannotExcuseABrokenChain(t *testing.T) {
 
 	findings := rep.Findings()
 	if len(findings) != 1 || findings[0].Assertion != "chains" ||
-		!strings.Contains(findings[0].Detail, "signature refused") {
+		findings[0].Detail != mainRef+": link 2: signature refused" {
 		t.Fatalf("findings = %+v, want the chain defect carried through", findings)
 	}
 }
@@ -164,7 +225,7 @@ func TestChainsScaffoldingNotesAreNotAFoundedChain(t *testing.T) {
 	// Notes exist but none is link-shaped: unactivated, and the
 	// engine is never asked to walk what is not there.
 	forge := &fakeForge{repos: []string{"gadget"}}
-	tags := &fakeTags{notes: map[string][]gitrepo.ChainNote{
+	tags := &fakeTags{notes: map[string][]chain.Noted{
 		"gadget": {{Rev: linkedRev, Note: []byte(`{"scaffold": true}`)}},
 	}}
 	cv := &fakeChainVerifier{}
@@ -261,11 +322,11 @@ func TestChainsJudgesEachBranchByItsOwnLedger(t *testing.T) {
 			" — earlier formats were retired whole with their ledgers"
 	)
 
-	bad := []gitrepo.ChainNote{{Rev: unlinkedRev, Note: []byte(`{"version": 2}`)}}
+	bad := []chain.Noted{{Rev: unlinkedRev, Note: []byte(`{"version": 2}`)}}
 
 	for _, tt := range []struct {
 		name         string
-		main, stable []gitrepo.ChainNote
+		main, stable []chain.Noted
 		calls        []string
 		want         []report.Finding
 	}{
@@ -289,9 +350,9 @@ func TestChainsJudgesEachBranchByItsOwnLedger(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			tags := &fakeTags{notes: map[string][]gitrepo.ChainNote{"widget": tt.main}}
+			tags := &fakeTags{notes: map[string][]chain.Noted{"widget": tt.main}}
 			if tt.stable != nil {
-				tags.stable = map[string][]gitrepo.ChainNote{"widget": tt.stable}
+				tags.stable = map[string][]chain.Noted{"widget": tt.stable}
 			}
 
 			cv := &fakeChainVerifier{links: map[string]int{"widget": 1}}
