@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -75,6 +76,7 @@ type call struct {
 
 // find walks the tree to the command args name.
 func find(args []string) (*call, error) {
+	//mutants:equivalent conditional_binary 5 == <= no length is negative
 	if len(args) == 0 {
 		return nil, asUsage(errors.New(strings.TrimSuffix(synopsisText(), "\n")))
 	}
@@ -83,6 +85,7 @@ func find(args []string) (*call, error) {
 	path := node.name
 
 	for node.run == nil {
+		//mutants:equivalent conditional_binary 6 == <= no length is negative
 		if len(args) == 0 {
 			return nil, asUsage(errors.New(node.missing(path)))
 		}
@@ -129,7 +132,8 @@ takes --policy --classes --repo --version --created --out-dir
 [--evidence-classes --machinery-version --name --tree --binaries-dir
 --expect-revision --variants] [<plan>...]; derive population takes --policy
 --org|--repo [--tracks --out]; derive classes takes --policy --classes
-[--given name=value...]; the other
+[--given name=value...]; derive commit takes --message-file
+[--minor-types --silent-types]; the other
 derive modes take --git-dir [--ref
 --tag-prefix --paths --minor-types
 --silent-types --zero-major-bumps-minor --release-as]; notes adds [--groups
@@ -233,22 +237,29 @@ func runHelp(_ context.Context, e *env, _ []string) error {
 
 // runVersion is `stele version`.
 func runVersion(_ context.Context, e *env, _ []string) error {
-	if err := version(e.stdout); err != nil {
+	info, _ := debug.ReadBuildInfo()
+
+	if err := version(e.stdout, buildVersion(info)); err != nil {
 		return asOutput(err)
 	}
 
 	return nil
 }
 
-// version reports the module version stamped into the binary by the Go
-// toolchain — read from the shipped bytes, never from a constant that
-// could drift from them.
-func version(w io.Writer) error {
-	ver := develVersion
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
-		ver = info.Main.Version
+// buildVersion is the module version the Go toolchain stamped into the
+// binary — read from the shipped bytes, never from a constant that could
+// drift from them. A binary with no stamp, or with no build information
+// at all (nil), is one no tag names.
+func buildVersion(info *debug.BuildInfo) string {
+	if info == nil {
+		return develVersion
 	}
 
+	return cmp.Or(info.Main.Version, develVersion)
+}
+
+// version writes the version line.
+func version(w io.Writer, ver string) error {
 	if _, err := fmt.Fprintf(w, "stele %s\n", ver); err != nil {
 		return fmt.Errorf("write version: %w", err)
 	}

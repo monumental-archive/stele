@@ -1,0 +1,7 @@
+Usage of stele derive commit:
+  -message-file string
+        file holding the commit message, read whole and as it is: cleaning it as git would is the caller's (required)
+  -minor-types string
+        comma-separated commit types that raise the minor (default "feat")
+  -silent-types string
+        comma-separated commit types that release nothing; every other type is a patch (default "chore,ci,docs,style,test")
