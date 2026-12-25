@@ -46,9 +46,13 @@ type TagObject struct {
 	Signature []byte
 }
 
-// signatureRE opens a signature block inside a tag object: the
-// OpenPGP, X.509 (gitsign, CMS) and SSH forms git itself recognises.
-var signatureRE = regexp.MustCompile(`^-----BEGIN (?:PGP SIGNATURE|PGP MESSAGE|SIGNED MESSAGE|SSH SIGNATURE)-----`)
+// signedRE splits a signed tag object into what the signature covers and
+// the signature block: the OpenPGP, X.509 (gitsign, CMS) and SSH forms
+// git itself recognises. The first group is greedy, so the block starts
+// at the last line that opens one.
+var signedRE = regexp.MustCompile(
+	`(?s)^(.*\n|)(-----BEGIN (?:PGP SIGNATURE|PGP MESSAGE|SIGNED MESSAGE|SSH SIGNATURE)-----.*)$`,
+)
 
 // TagRefs lists every tag ref, in ref-name order — the order git
 // itself keeps them in.
@@ -127,36 +131,16 @@ func parseTagObject(sha string, raw []byte) (*TagObject, error) {
 		}
 	}
 
+	//mutants:equivalent conditional_binary 39 == <= no string sorts before the empty one
 	if !revRE.MatchString(obj.Target) || obj.Tagger == "" {
 		return nil, fmt.Errorf("gitrepo: tag object %s: missing tagger or target", sha)
 	}
 
-	if at := signatureStart(raw); at >= 0 {
-		obj.Payload, obj.Signature = raw[:at], raw[at:]
+	if split := signedRE.FindSubmatch(raw); split != nil {
+		obj.Payload, obj.Signature = split[1], split[2]
 	}
 
 	return obj, nil
-}
-
-// signatureStart is the offset of the last line opening a signature
-// block, or -1 when the object carries none.
-func signatureStart(raw []byte) int {
-	at := -1
-
-	for pos := 0; pos < len(raw); {
-		line := raw[pos:]
-		if eol := bytes.IndexByte(line, '\n'); eol >= 0 {
-			line = line[:eol+1]
-		}
-
-		if signatureRE.Match(line) {
-			at = pos
-		}
-
-		pos += len(line)
-	}
-
-	return at
 }
 
 // ResolveTag resolves one tag ref to the object it targets: a
@@ -290,11 +274,7 @@ func parseNotesList(out []byte) ([]chain.Noted, []string, error) {
 // asked. A missing object, or one that is not a blob, refuses the
 // whole read: a ledger read with a hole in it is not a ledger.
 func (r *Repo) blobs(ctx context.Context, oids []string) ([][]byte, error) {
-	if len(oids) == 0 {
-		return nil, nil
-	}
-
-	out, err := r.gitIn(ctx, []byte(strings.Join(oids, "\n")+"\n"), "cat-file", "--batch")
+	out, err := r.gitIn(ctx, []byte(strings.Join(oids, "\n")), "cat-file", "--batch")
 	if err != nil {
 		return nil, fmt.Errorf("gitrepo: reading note blobs: %w", err)
 	}

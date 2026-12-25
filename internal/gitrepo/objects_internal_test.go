@@ -2,6 +2,7 @@ package gitrepo
 
 import (
 	"bufio"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -15,11 +16,40 @@ const (
 	oidB = "2222222222222222222222222222222222222222"
 )
 
+// TestParseTagRefsKinds: only an annotated tag is a tag object. A
+// lightweight one names whatever it points at, a tree included.
+func TestParseTagRefsKinds(t *testing.T) {
+	t.Parallel()
+
+	for kind, annotated := range map[string]bool{"tag": true, "commit": false, "tree": false, "blob": false} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := parseTagRefs([]byte(kind + " " + oidA + " refs/tags/v1\n"))
+			if err != nil || !slices.Equal(got, []TagRef{{Name: "v1", ObjectSHA: oidA, Annotated: annotated}}) {
+				t.Fatalf("parseTagRefs = %+v, %v, want annotated %v", got, err, annotated)
+			}
+		})
+	}
+}
+
+// TestRefExistsAnswersNothingBesideAnError: a repository git cannot
+// read says neither that a ref is there nor that it is not.
+func TestRefExistsAnswersNothingBesideAnError(t *testing.T) {
+	t.Parallel()
+
+	found, err := (&Repo{dir: t.TempDir()}).refExists(t.Context(), "refs/notes/commits")
+	if err == nil || found {
+		t.Fatalf("refExists = %v, %v, want an error and nothing found", found, err)
+	}
+}
+
 func TestParseTagRefsRefusals(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct{ name, out string }{
 		{name: "too few fields", out: "tag " + oidA + "\n"},
+		{name: "too many fields", out: "tag " + oidA + " refs/tags/v1 more\n"},
 		{name: "not an object id", out: "tag abc refs/tags/v1\n"},
 		{name: "not under refs/tags", out: "tag " + oidA + " refs/heads/main\n"},
 	} {
@@ -119,6 +149,7 @@ func TestParseNotesListRefusals(t *testing.T) {
 
 	for _, tc := range []struct{ name, out string }{
 		{name: "one column", out: oidA + "\n"},
+		{name: "three columns", out: oidA + " " + oidB + " more\n"},
 		{name: "a short blob", out: "abc " + oidA + "\n"},
 		{name: "a short revision", out: oidA + " abc\n"},
 	} {
@@ -140,11 +171,16 @@ func TestBatchEntryRefusals(t *testing.T) {
 		{name: "an empty batch", out: "", says: "the batch ended early"},
 		{name: "a missing object", out: oidA + " missing\n", says: "the store answered"},
 		{name: "another object first", out: oidB + " blob 1\nx\n", says: "the store answered"},
+		{name: "an object sorted before it", out: strings.Repeat("0", 40) + " blob 1\nx\n", says: "the store answered"},
+		{name: "a header with no size", out: oidA + " blob\nx\n", says: "the store answered"},
+		{name: "a header with a column more", out: oidA + " blob 1 more\nx\n", says: "the store answered"},
 		{name: "not a blob", out: oidA + " tree 1\nx\n", says: "the store answered"},
-		{name: "an unreadable size", out: oidA + " blob many\nx\n", says: "size"},
-		{name: "a negative size", out: oidA + " blob -1\nx\n", says: "size"},
+		{name: "a type git does not have", out: oidA + " a 1\nx\n", says: "the store answered"},
+		{name: "an unreadable size", out: oidA + " blob many\nx\n", says: `size "many"`},
+		{name: "a negative size", out: oidA + " blob -1\nx\n", says: `size "-1"`},
 		{name: "content cut short", out: oidA + " blob 9\nx\n", says: "the batch ended early"},
 		{name: "an unterminated record", out: oidA + " blob 1\nxy", says: "is not terminated"},
+		{name: "a record ended by a tab", out: oidA + " blob 1\nx\t", says: "is not terminated"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -156,8 +192,10 @@ func TestBatchEntryRefusals(t *testing.T) {
 		})
 	}
 
-	got, err := batchEntry(bufio.NewReader(strings.NewReader(oidA+" blob 3\na\nb\n")), oidA)
-	if err != nil || string(got) != "a\nb" {
-		t.Fatalf("batchEntry = %q, %v — the content is read by size, newlines and all", got, err)
+	for out, want := range map[string]string{" blob 3\na\nb\n": "a\nb", " blob 0\n\n": ""} {
+		got, err := batchEntry(bufio.NewReader(strings.NewReader(oidA+out)), oidA)
+		if err != nil || string(got) != want {
+			t.Fatalf("batchEntry = %q, %v, want %q — the content is read by size, newlines and all", got, err, want)
+		}
 	}
 }
