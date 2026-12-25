@@ -129,7 +129,8 @@ takes --policy --classes --repo --version --created --out-dir
 [--evidence-classes --machinery-version --name --tree --binaries-dir
 --expect-revision --variants] [<plan>...]; derive population takes --policy
 --org|--repo [--tracks --out]; derive classes takes --policy --classes
-[--given name=value...]; the other
+[--given name=value...]; derive commit takes --message-file
+[--minor-types --silent-types]; the other
 derive modes take --git-dir [--ref
 --tag-prefix --paths --minor-types
 --silent-types --zero-major-bumps-minor --release-as]; notes adds [--groups

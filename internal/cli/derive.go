@@ -80,8 +80,7 @@ type deriveArgs struct {
 	gitDir    string
 	ref       string
 	prefix    string
-	minor     string
-	silent    string
+	votes     voteFlags
 	paths     string
 	releaseAs string
 	repo      string
@@ -96,7 +95,7 @@ type deriveArgs struct {
 
 // deriveCommand declares `stele derive <mode>`. Four modes read a git
 // history through one argument surface; every other mode reads its own
-// inputs, and shares nothing with them but the verb.
+// inputs.
 func deriveCommand() *command {
 	shared := func(mode, about string) *command {
 		return &command{name: mode, about: about, run: func(ctx context.Context, e *env, args []string) error {
@@ -123,6 +122,11 @@ executor runs: the version, the notes, the commit's
 contents, the branch it lands on and the tag that
 follows — safe to compute twice, and --prepare writes
 the tree it names`),
+			{name: deriveCommit, run: deriveCommitCmd, about: `how this engine reads one commit message, from a file
+and with no repository: its type and scope, whether it
+declares a break and the bump it votes for, before the
+0.x rule; a message that is not conventional is an
+answer, and says why`},
 			{name: deriveSBOM, run: deriveSBOMCmd, about: `an artifact's inventory (SPDX 2.3), from one of three
 sources: the shipped binaries' embedded module lists
 (stamped with the released commit, --expect-revision),
@@ -371,9 +375,7 @@ func parseDeriveArgs(e *env, mode string, args []string) (*deriveArgs, error) {
 	fs.StringVar(&da.paths, "paths", "",
 		"comma-separated paths this component owns; only commits touching them count. "+
 			"One history releasing several components needs this, or each derives the others' changes")
-	fs.StringVar(&da.minor, "minor-types", "feat", "comma-separated commit types that raise the minor")
-	fs.StringVar(&da.silent, "silent-types", "chore,ci,docs,style,test",
-		"comma-separated commit types that release nothing; every other type is a patch")
+	da.votes.register(fs)
 	fs.StringVar(&da.releaseAs, "release-as", "",
 		"release this exact version instead of the derived one; refused unless it is an increase over the "+
 			"derived base and a name the namespace has not taken. The decision reports as declared")
@@ -456,6 +458,26 @@ func (da *deriveArgs) check() error {
 	return nil
 }
 
+// voteFlags is which commit types raise the minor and which release
+// nothing: declared and read one way by every mode that takes a
+// commit's vote, so no two of them can answer differently by default.
+type voteFlags struct {
+	minor  string
+	silent string
+}
+
+// register declares the two lists.
+func (v *voteFlags) register(fs *flag.FlagSet) {
+	fs.StringVar(&v.minor, "minor-types", "feat", "comma-separated commit types that raise the minor")
+	fs.StringVar(&v.silent, "silent-types", "chore,ci,docs,style,test",
+		"comma-separated commit types that release nothing; every other type is a patch")
+}
+
+// rules builds the conventions the lists state.
+func (v *voteFlags) rules(zeroMajorBumpsMinor bool) (derive.Rules, error) {
+	return derive.NewRules(splitTypes(v.minor), splitTypes(v.silent), zeroMajorBumpsMinor)
+}
+
 // splitTypes reads a comma-separated type list, dropping the empty
 // string a bare "" or a trailing comma would otherwise contribute.
 func splitTypes(s string) []string {
@@ -473,7 +495,7 @@ func splitTypes(s string) []string {
 // deriveRelease is the whole derivation: find the namespace's latest
 // release, read the commits since it, and decide what they call for.
 func deriveRelease(ctx context.Context, e *env, da *deriveArgs, out *latch) (*derived, error) {
-	rules, err := derive.NewRules(splitTypes(da.minor), splitTypes(da.silent), da.zeroX)
+	rules, err := da.votes.rules(da.zeroX)
 	if err != nil {
 		return nil, err
 	}

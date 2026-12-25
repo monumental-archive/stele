@@ -170,13 +170,13 @@ func TestRunWalk(t *testing.T) {
 		},
 		{
 			name: "derive with no mode", args: []string{"derive"}, want: exitUsage,
-			stderr: "stele derive: a mode is required: version, notes, bump, release-plan, sbom, facts, vex, claims," +
-				" vex-subjects, signer-digest, subjects, inventories, inventory-plan, population or classes\n",
+			stderr: "stele derive: a mode is required: version, notes, bump, release-plan, commit, sbom, facts, vex," +
+				" claims, vex-subjects, signer-digest, subjects, inventories, inventory-plan, population or classes\n",
 		},
 		{
 			name: "derive with an unknown mode", args: []string{"derive", "nope"}, want: exitUsage,
-			stderr: "stele derive: unknown mode \"nope\" (version, notes, bump, release-plan, sbom, facts, vex, claims," +
-				" vex-subjects, signer-digest, subjects, inventories, inventory-plan, population, classes)\n",
+			stderr: "stele derive: unknown mode \"nope\" (version, notes, bump, release-plan, commit, sbom, facts, vex," +
+				" claims, vex-subjects, signer-digest, subjects, inventories, inventory-plan, population, classes)\n",
 		},
 		{
 			name: "assert with no target", args: []string{"assert"}, want: exitUsage,
