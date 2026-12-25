@@ -59,10 +59,13 @@ func TestRunOutputFailure(t *testing.T) {
 	tests := []struct {
 		name string
 		args []string
+		// said is what a live stderr hears of the dead stdout, empty
+		// where stderr is the stream the command had to write to.
+		said string
 	}{
 		{name: "usage to a dead stream", args: nil},
-		{name: "help to a dead stream", args: []string{"help"}},
-		{name: "version to a dead stream", args: []string{"version"}},
+		{name: "help to a dead stream", args: []string{"help"}, said: "write usage: sink closed\n"},
+		{name: "version to a dead stream", args: []string{"version"}, said: "write version: sink closed\n"},
 		{name: "unknown-command report to a dead stream", args: []string{"conjure"}},
 	}
 
@@ -70,6 +73,15 @@ func TestRunOutputFailure(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := cli.Run(tt.args, failWriter{}, failWriter{}); got != 3 {
 				t.Fatalf("Run(%v) with failing writers = %d, want 3", tt.args, got)
+			}
+
+			if tt.said == "" {
+				return
+			}
+
+			var stderr bytes.Buffer
+			if got := cli.Run(tt.args, failWriter{}, &stderr); got != 3 || stderr.String() != tt.said {
+				t.Fatalf("Run(%v) = %d, %q; want 3 and %q", tt.args, got, stderr.String(), tt.said)
 			}
 		})
 	}
