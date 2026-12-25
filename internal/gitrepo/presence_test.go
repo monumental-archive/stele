@@ -114,6 +114,26 @@ func TestHasCommit(t *testing.T) {
 	}
 }
 
+// TestAnInheritedTraceIsNoAnswer: git's trace goes to stderr, where
+// "not held" is the empty one, so an operator who traces their own git
+// must not turn an absence into a failure (stele#675).
+func TestAnInheritedTraceIsNoAnswer(t *testing.T) {
+	t.Setenv("GIT_TRACE", "1")
+
+	src := gittest.New(t)
+	src.Commit("feat: on main")
+
+	r, err := gitrepo.Open(t.Context(), src.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := r.HasCommit(t.Context(), "0123456789abcdef0123456789abcdef01234567")
+	if held || err != nil {
+		t.Fatalf("HasCommit of an absent commit = %v, %v, want not held and no error", held, err)
+	}
+}
+
 // TestHasCommitOnAStoreGitCannotRead: a store that stopped being one
 // is git failing, never "not held".
 func TestHasCommitOnAStoreGitCannotRead(t *testing.T) {

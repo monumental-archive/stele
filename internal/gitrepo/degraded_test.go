@@ -60,8 +60,9 @@ func TestSHA256RepositoryIsRefusedByName(t *testing.T) {
 		t.Fatalf("tip = %q, want a 64-hex SHA-256 object id", fx.tip)
 	}
 
-	if _, err := r.Tip(t.Context(), "refs/heads/main"); err == nil || !strings.Contains(err.Error(), "not a commit") {
-		t.Errorf("Tip = %v, want the non-revision refusal", err)
+	if tip, err := r.Tip(t.Context(), "refs/heads/main"); tip != "" || err == nil ||
+		!strings.Contains(err.Error(), "not a commit") {
+		t.Errorf("Tip = %q, %v, want the non-revision refusal", tip, err)
 	}
 
 	if _, err := r.Snapshot(t.Context(), "refs/heads/main", notesRef); err == nil ||
@@ -93,7 +94,7 @@ func TestParentsRequiresAFullRevision(t *testing.T) {
 		t.Fatalf("Open = %v", err)
 	}
 
-	for _, name := range []string{"HEAD", fx.tip[:8]} {
+	for _, name := range []string{"HEAD", "main", fx.tip[:8]} {
 		if _, err := r.Parents(t.Context(), name); err == nil || !strings.Contains(err.Error(), "rev-list for") {
 			t.Errorf("Parents(%q) = %v, want the echo refusal", name, err)
 		}
@@ -128,16 +129,12 @@ func TestNoteRefusesACorruptObjectStore(t *testing.T) {
 // TestCommitterIdentRefusesWhenGitWillNotGuess: the ledger commit
 // needs an identity from the repository's own config, and
 // user.useConfigOnly is git's own switch for "do not invent one". The
-// refusal must be named here rather than an exit 128 mid-append.
+// identity the environment exports is not the repository's, so it does
+// not answer for it (stele#675). The refusal must be named here rather
+// than an exit 128 mid-append.
 func TestCommitterIdentRefusesWhenGitWillNotGuess(t *testing.T) {
-	// Not parallel: the identity also comes from the environment, and
-	// clearing it is process-wide.
-	for _, key := range []string{
-		"GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
-		"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "EMAIL",
-	} {
-		t.Setenv(key, "")
-	}
+	t.Setenv("GIT_COMMITTER_NAME", "somebody else")
+	t.Setenv("GIT_COMMITTER_EMAIL", "else@example.test")
 
 	fx := repo(t)
 	git := gitCmd(t, fx.dir)

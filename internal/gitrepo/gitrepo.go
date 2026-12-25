@@ -13,62 +13,54 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/proc"
 )
 
-// repoLocal are the environment variables git itself names as
-// repository-local (`git rev-parse --local-env-vars`), plus
-// GIT_NAMESPACE: each decides, independently of `-C dir`, which
-// repository a child git opens, what configuration it reads, or what
-// history a read sees. A git hook exports GIT_DIR, so a child git
-// spawned under a hook (the belt's pre-push runs this package's
-// tests) would silently operate on the hook's repository; an
-// inherited GIT_CONFIG_PARAMETERS or GIT_CONFIG_COUNT would carry
-// configuration past the /dev/null pins; GIT_SHALLOW_FILE, the graft
-// file and the replace-object switches change the history a signed
-// walk reports. Every git this package or its tests spawn scrubs
-// them via Env; nothing else builds a git environment.
+// remoteReach are the git variables a spawned git inherits: the ones
+// that say how to reach a remote, which the machine stele runs on
+// decides. A name ends in "="; a family of names is its prefix.
 //
-// A constant, never git's own answer read at run time: the scrub
-// must not depend on the git it protects against. The test suite
-// reads the installed git's list and reds when a release adds one.
-func repoLocal() []string {
+// A constant, never git's own answer read at run time: what reaches
+// git must not depend on the git it reaches.
+func remoteReach() []string {
 	return []string{
-		"GIT_ALTERNATE_OBJECT_DIRECTORIES=",
-		"GIT_CONFIG=",
-		"GIT_CONFIG_PARAMETERS=",
-		"GIT_CONFIG_COUNT=",
-		"GIT_OBJECT_DIRECTORY=",
-		"GIT_DIR=",
-		"GIT_WORK_TREE=",
-		"GIT_IMPLICIT_WORK_TREE=",
-		"GIT_GRAFT_FILE=",
-		"GIT_INDEX_FILE=",
-		"GIT_NO_REPLACE_OBJECTS=",
-		"GIT_REPLACE_REF_BASE=",
-		"GIT_PREFIX=",
-		"GIT_SHALLOW_FILE=",
-		"GIT_COMMON_DIR=",
-		"GIT_NAMESPACE=",
-		// The pairs GIT_CONFIG_COUNT indexes, by prefix: their
-		// numbers are unbounded, and a pair left behind would be
-		// read by any count an extra later sets.
-		"GIT_CONFIG_KEY_",
-		"GIT_CONFIG_VALUE_",
+		"GIT_ALLOW_PROTOCOL=",
+		"GIT_ASKPASS=",
+		"GIT_EXEC_PATH=",
+		"GIT_SSH=",
+		"GIT_TERMINAL_PROMPT=",
+		"GIT_HTTP_",
+		"GIT_PROXY_",
+		"GIT_SSH_",
+		"GIT_SSL_",
 	}
 }
 
 // Env renders the environment for a spawned git: the process
-// environment minus every repository-local GIT_* variable (so `-C
-// dir` is the ONE way a child git finds its repository, and nothing
-// inherited configures it), with global and
-// system config pinned to /dev/null and lazy fetching refused, plus
-// the caller's extras.
+// environment minus every GIT_* variable except those that say how to
+// reach a remote (remoteReach), with global and system config pinned
+// to /dev/null and lazy fetching refused, plus the caller's extras.
+// Every git this package or its tests spawn runs under it; nothing
+// else builds a git environment.
+//
+// A git variable is dropped because it is git's, never because it is
+// known to do harm (stele#675): each release may add one, and each may
+// change an answer or a record. Under a git hook an inherited GIT_DIR
+// points a child git at the hook's repository, where `-C dir` must be
+// the ONE way it finds its own; GIT_CONFIG_COUNT carries configuration
+// past the /dev/null pins; GIT_SHALLOW_FILE changes the history a
+// signed walk reports; GIT_COMMITTER_NAME signs a permanent ledger
+// with a name nobody gave; GIT_TRACE writes on the stderr an answer is
+// read from. A caller that means to set one passes it as an extra.
+// Every variable that is not git's passes: PATH, HOME, the proxies,
+// the certificates, SSH_AUTH_SOCK.
 //
 // Lazy fetching is the one way a READ networks: in a partial clone, a
 // command that touches an object the fetch withheld asks the promisor
@@ -79,27 +71,14 @@ func repoLocal() []string {
 // and anything that truly needs a withheld object refuses instead.
 // Explicit fetches and pushes are unaffected.
 func Env(extra ...string) []string {
-	out := make([]string, 0, len(os.Environ())+3+len(extra))
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, "GIT_") &&
+			!slices.ContainsFunc(remoteReach(), func(name string) bool { return strings.HasPrefix(kv, name) })
+	})
 
-	for _, kv := range os.Environ() {
-		scrubbed := false
+	env = append(env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_NO_LAZY_FETCH=1")
 
-		for _, loc := range repoLocal() {
-			if strings.HasPrefix(kv, loc) {
-				scrubbed = true
-
-				break
-			}
-		}
-
-		if !scrubbed {
-			out = append(out, kv)
-		}
-	}
-
-	out = append(out, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_NO_LAZY_FETCH=1")
-
-	return append(out, extra...)
+	return append(env, extra...)
 }
 
 // Repo is one local git directory. It holds no notes ref: a repository
@@ -163,12 +142,12 @@ func (r *Repo) Parents(ctx context.Context, rev string) ([]string, error) {
 		return nil, fmt.Errorf("gitrepo: parents of %s: %w", rev, err)
 	}
 
-	fields := strings.Fields(string(out))
-	if len(fields) == 0 || fields[0] != rev {
+	self, parents, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	if self != rev {
 		return nil, fmt.Errorf("gitrepo: rev-list for %s returned %q", rev, out)
 	}
 
-	return fields[1:], nil
+	return strings.Fields(parents), nil
 }
 
 // CommitTime returns rev's committer time in strict ISO 8601 — the
@@ -222,8 +201,11 @@ func (r *Repo) CommitterIdent(ctx context.Context) error {
 // reaches a remote, and a run that does not call it does not network.
 func Clone(ctx context.Context, dir, remote, token, name, email, branch, notesRef string) (*Repo, error) {
 	switch {
+	//mutants:equivalent conditional_binary 7 == <= no string sorts before the empty one
 	case remote == "":
 		return nil, errors.New("gitrepo: a remote is required to clone")
+	//mutants:equivalent conditional_binary 7 == <= no string sorts before the empty one
+	//mutants:equivalent conditional_binary 21 == <= no string sorts before the empty one
 	case name == "" || email == "":
 		return nil, errors.New("gitrepo: a committer name and email are required — every note this writes" +
 			" carries its author into a permanent ledger")
@@ -254,9 +236,9 @@ func Clone(ctx context.Context, dir, remote, token, name, email, branch, notesRe
 		return nil, fmt.Errorf("gitrepo: init %s: %w", dir, err)
 	}
 
-	for _, cfg := range [][2]string{{"user.name", name}, {"user.email", email}} {
-		if _, err := r.git(ctx, "config", cfg[0], cfg[1]); err != nil {
-			return nil, fmt.Errorf("gitrepo: config %s: %w", cfg[0], err)
+	for _, cfg := range []struct{ key, value string }{{"user.name", name}, {"user.email", email}} {
+		if _, err := r.git(ctx, "config", cfg.key, cfg.value); err != nil {
+			return nil, fmt.Errorf("gitrepo: config %s: %w", cfg.key, err)
 		}
 	}
 
@@ -268,34 +250,34 @@ func Clone(ctx context.Context, dir, remote, token, name, email, branch, notesRe
 		return nil, fmt.Errorf("gitrepo: fetching %s from %s: %w", branch, remote, err)
 	}
 
-	// The ledger is fetched only if the remote has it: absence is the
-	// unfounded chain the genesis run exists to found, judged by the
-	// engine — never a fetch failure. The probe is ls-remote, asked
-	// deterministically (empty output IS the answer), not a parse of
-	// the strict fetch's error text.
-	hasLedger, err := r.remoteHasRef(ctx, remote, token, notesRef)
-	if err != nil {
+	if err := r.fetchFounded(ctx, remote, token, notesRef); err != nil {
 		return nil, err
-	}
-
-	if hasLedger {
-		if _, err := r.gitAuth(ctx, remote, token, "fetch", "-q", remote, "+"+notesRef+":"+notesRef); err != nil {
-			return nil, fmt.Errorf("gitrepo: fetching %s from %s: %w", notesRef, remote, err)
-		}
 	}
 
 	return r, nil
 }
 
-// remoteHasRef reports whether the remote currently has the exact
-// ref, via ls-remote — zero matching lines means absent.
-func (r *Repo) remoteHasRef(ctx context.Context, remote, token, ref string) (bool, error) {
-	out, err := r.gitAuth(ctx, remote, token, "ls-remote", "--refs", remote, ref)
+// fetchFounded fetches the ledger if the remote has it: absence is the
+// unfounded chain the genesis run exists to found, judged by the
+// engine — never a fetch failure. The probe is ls-remote, asked
+// deterministically (empty output IS the answer), not a parse of a
+// strict fetch's error text.
+func (r *Repo) fetchFounded(ctx context.Context, remote, token, notesRef string) error {
+	listed, err := r.gitAuth(ctx, remote, token, "ls-remote", "--refs", remote, notesRef)
 	if err != nil {
-		return false, fmt.Errorf("gitrepo: probing %s on %s: %w", ref, remote, err)
+		return fmt.Errorf("gitrepo: probing %s on %s: %w", notesRef, remote, err)
 	}
 
-	return strings.TrimSpace(string(out)) != "", nil
+	//mutants:equivalent conditional_binary 5 == <= a length is never negative
+	if len(listed) == 0 {
+		return nil
+	}
+
+	if _, err := r.gitAuth(ctx, remote, token, "fetch", "-q", remote, "+"+notesRef+":"+notesRef); err != nil {
+		return fmt.Errorf("gitrepo: fetching %s from %s: %w", notesRef, remote, err)
+	}
+
+	return nil
 }
 
 // gitAuth runs one network subcommand against remote. With a token, the
@@ -304,6 +286,7 @@ func (r *Repo) remoteHasRef(ctx context.Context, remote, token, ref string) (boo
 // prints carry none (stele#395). Anonymous (file-protocol remotes,
 // tests) the command runs exactly as any other.
 func (r *Repo) gitAuth(ctx context.Context, remote, token string, args ...string) ([]byte, error) {
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if token == "" {
 		return r.git(ctx, args...)
 	}
@@ -315,21 +298,21 @@ func (r *Repo) gitAuth(ctx context.Context, remote, token string, args ...string
 // environment: no user config, no system config — a verifier's read
 // of the object store must not vary with the operator's dotfiles.
 func (r *Repo) git(ctx context.Context, args ...string) ([]byte, error) {
-	return r.gitIn(ctx, nil, args...)
+	return r.run(ctx, nil, nil, args...)
 }
 
 // gitIn is git with bytes on stdin — how note content reaches
 // `notes add -F -` without ever transiting a string variable that
 // could normalise it.
 func (r *Repo) gitIn(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
-	return r.run(ctx, nil, stdin, args...)
+	return r.run(ctx, nil, bytes.NewReader(stdin), args...)
 }
 
 // run is the one spawn: git in the repository, under the hermetic
-// environment plus extra, with stdin when given. A failure names the
-// arguments — they are what makes it diagnosable, and no argument
-// carries a credential — then git's own words.
-func (r *Repo) run(ctx context.Context, extra []string, stdin []byte, args ...string) ([]byte, error) {
+// environment plus extra, reading stdin, or nothing when it is nil. A
+// failure names the arguments — they are what makes it diagnosable, and
+// no argument carries a credential — then git's own words.
+func (r *Repo) run(ctx context.Context, extra []string, stdin io.Reader, args ...string) ([]byte, error) {
 	full := append([]string{"-C", r.dir}, args...)
 
 	// The argument vector is built from validated inputs and this
@@ -342,10 +325,7 @@ func (r *Repo) run(ctx context.Context, extra []string, stdin []byte, args ...st
 
 	var stdout, stderr bytes.Buffer
 
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
-	}
-
+	cmd.Stdin = stdin
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 

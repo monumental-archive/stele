@@ -102,12 +102,18 @@ func splitEnv(t *testing.T) []string {
 	})
 }
 
-// splitGit runs real git in dir under splitEnv.
+// splitGit runs real git in dir under splitEnv, with the identity and
+// the date of every commit pinned, so identical histories have
+// identical object names.
 func splitGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 
 	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = splitEnv(t)
+	cmd.Env = append(splitEnv(t),
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
+		"GIT_AUTHOR_DATE=@1700000000 +0000", "GIT_COMMITTER_DATE=@1700000000 +0000",
+	)
 
 	var out bytes.Buffer
 
@@ -128,9 +134,8 @@ type splitWorld struct {
 	px   chainFiles
 }
 
-// newSplitWorld scripts the signer, the verifier and the clock, pins
-// every git identity and date so identical histories have identical
-// object names, and builds a seed with one commit.
+// newSplitWorld scripts the signer, the verifier and the clock, and
+// builds a seed with one commit.
 func newSplitWorld(t *testing.T) *splitWorld {
 	t.Helper()
 
@@ -141,12 +146,6 @@ func newSplitWorld(t *testing.T) *splitWorld {
 		"GITHUB_WORKFLOW_REF": splitWorkflowRef,
 		"GITHUB_TOKEN":        "",
 		"GH_TOKEN":            "",
-		"GIT_AUTHOR_NAME":     "t",
-		"GIT_AUTHOR_EMAIL":    "t@example.com",
-		"GIT_COMMITTER_NAME":  "t",
-		"GIT_COMMITTER_EMAIL": "t@example.com",
-		"GIT_AUTHOR_DATE":     "@1700000000 +0000",
-		"GIT_COMMITTER_DATE":  "@1700000000 +0000",
 	} {
 		t.Setenv(k, v)
 	}
@@ -189,14 +188,17 @@ func (w *splitWorld) publish(t *testing.T, remote string) {
 	splitGit(t, w.seed, "push", "-q", remote, "main")
 }
 
-// clone is a working clone of remote with its ledger fetched — the
-// --git-dir a caller's own job would hold.
+// clone is a working clone of remote with its ledger fetched and a
+// committer identity in its config — the --git-dir a caller's own job
+// would hold.
 func clone(t *testing.T, remote string) string {
 	t.Helper()
 
 	dir := filepath.Join(t.TempDir(), "clone")
 	splitGit(t, filepath.Dir(dir), "clone", "-q", "-b", "main", remote, dir)
 	splitGit(t, dir, "fetch", "-q", "origin", "+"+splitNotesRef+":"+splitNotesRef)
+	splitGit(t, dir, "config", "user.name", "t")
+	splitGit(t, dir, "config", "user.email", "t@example.com")
 
 	return dir
 }
@@ -431,7 +433,9 @@ func TestEmitChainForASecondBranch(t *testing.T) {
 
 // TestEmitChainSplitMatchesOnePiece: on two identical repositories,
 // `emit chain` in one piece and the two halves in order publish the
-// same notes ref, byte for byte — commit, tree and every note.
+// same ledger: commit for commit the same tree, so every note byte for
+// byte, under the same author, committer and message. The dates are the
+// moment each half ran, so the commit ids differ.
 func TestEmitChainSplitMatchesOnePiece(t *testing.T) {
 	w := newSplitWorld(t)
 	one := splitGit(t, w.seed, "rev-parse", "HEAD")
@@ -456,10 +460,12 @@ func TestEmitChainSplitMatchesOnePiece(t *testing.T) {
 		t.Fatalf("emit chain-append = %d: %s", got.code, got.stderr)
 	}
 
-	if got, want := ledger(t, split), ledger(t, whole); got != want {
-		t.Fatalf("the halves published notes ref %s, the one-piece emitter %s:\n%s\n---\n%s", got, want,
-			splitGit(t, split, "log", "--format=%H %T %cI %cn", splitNotesRef),
-			splitGit(t, whole, "log", "--format=%H %T %cI %cn", splitNotesRef))
+	published := func(repo string) string {
+		return splitGit(t, repo, "log", "--format=%T %an <%ae> %cn <%ce> %B", splitNotesRef)
+	}
+
+	if got, want := published(split), published(whole); got != want {
+		t.Fatalf("the halves published:\n%s\n--- the one-piece emitter:\n%s", got, want)
 	}
 
 	w.walk(t, split)

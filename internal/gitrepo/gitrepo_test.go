@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/gittest"
+	"github.com/monumental-archive/stele/internal/standin"
 )
 
 const notesRef = "refs/notes/commits"
@@ -160,8 +162,11 @@ func TestRepoRefusals(t *testing.T) {
 	t.Run("open on a non-repository", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := gitrepo.Open(t.Context(), t.TempDir()); err == nil {
-			t.Error("Open accepted a directory git does not recognise")
+		dir := t.TempDir()
+
+		opened, err := gitrepo.Open(t.Context(), dir)
+		if opened != nil || err == nil || !strings.HasPrefix(err.Error(), "gitrepo: "+dir+" is not a git repository: ") {
+			t.Errorf("Open = %v, %v, want the named refusal", opened, err)
 		}
 	})
 
@@ -185,8 +190,9 @@ func TestRepoRefusals(t *testing.T) {
 	t.Run("tip of a missing ref", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := r.Tip(t.Context(), "refs/heads/absent"); err == nil {
-			t.Error("Tip resolved a ref that does not exist")
+		tip, err := r.Tip(t.Context(), "refs/heads/absent")
+		if tip != "" || err == nil || !strings.HasPrefix(err.Error(), "gitrepo: resolve refs/heads/absent: ") {
+			t.Errorf("Tip = %q, %v, want no commit and the named refusal", tip, err)
 		}
 	})
 
@@ -225,8 +231,11 @@ func TestEmitSurface(t *testing.T) {
 		t.Errorf("Parents(root) = %v, %v — want none", rootParents, err)
 	}
 
-	if _, perr := r.Parents(t.Context(), "0000000000000000000000000000000000000000"); perr == nil {
-		t.Error("Parents accepted a revision the object store does not hold")
+	const absent = "0000000000000000000000000000000000000000"
+
+	if _, perr := r.Parents(t.Context(), absent); perr == nil ||
+		!strings.HasPrefix(perr.Error(), "gitrepo: parents of "+absent+": ") {
+		t.Errorf("Parents of a revision the store does not hold = %v, want the named refusal", perr)
 	}
 
 	ct, err := r.CommitTime(t.Context(), fx.tip)
@@ -238,13 +247,39 @@ func TestEmitSurface(t *testing.T) {
 		t.Errorf("CommitTime = %q, not strict ISO 8601: %v", ct, perr)
 	}
 
-	if _, cerr := r.CommitTime(t.Context(), "not-a-revision"); cerr == nil {
-		t.Error("CommitTime accepted an implausible revision")
+	none, cerr := r.CommitTime(t.Context(), "not-a-revision")
+	if none != "" || cerr == nil || !strings.HasPrefix(cerr.Error(), "gitrepo: commit time of not-a-revision: ") {
+		t.Errorf("CommitTime of an implausible revision = %q, %v, want no time and the named refusal", none, cerr)
 	}
 
 	ancestor, err := r.IsAncestor(t.Context(), fx.root, "refs/heads/main")
 	if err != nil || !ancestor {
 		t.Errorf("IsAncestor(root, main) = %v, %v — want true", ancestor, err)
+	}
+}
+
+// TestAnAnnotatedTagReadsAsItsCommit: a ref may name a tag object, and
+// both reads answer for the commit under it.
+func TestAnAnnotatedTagReadsAsItsCommit(t *testing.T) {
+	t.Parallel()
+
+	src := gittest.New(t)
+	commit := src.Commit("feat: tagged")
+	src.Annotated("v1.0.0", commit, "release-mint[bot]", false)
+
+	r := openAt(t, src.Dir)
+
+	if tip, err := r.Tip(t.Context(), "refs/tags/v1.0.0"); err != nil || tip != commit {
+		t.Errorf("Tip = %q, %v, want %q", tip, err, commit)
+	}
+
+	want, err := r.CommitTime(t.Context(), commit)
+	if err != nil {
+		t.Fatalf("CommitTime = %v", err)
+	}
+
+	if got, err := r.CommitTime(t.Context(), "refs/tags/v1.0.0"); err != nil || got != want {
+		t.Errorf("CommitTime = %q, %v, want %q", got, err, want)
 	}
 }
 
@@ -275,8 +310,36 @@ func TestIsAncestorFalseAndError(t *testing.T) {
 		t.Errorf("IsAncestor(side, main) = %v, %v — want false without error", ancestor, err)
 	}
 
-	if _, aerr := r.IsAncestor(t.Context(), "0000000000000000000000000000000000000000", "refs/heads/main"); aerr == nil {
-		t.Error("IsAncestor accepted a revision the object store does not hold")
+	const absent = "0000000000000000000000000000000000000000"
+
+	ancestor, err = r.IsAncestor(t.Context(), absent, "refs/heads/main")
+	if ancestor || err == nil || !strings.HasPrefix(err.Error(), "gitrepo: ancestry of "+absent+" in refs/heads/main: ") {
+		t.Errorf("IsAncestor(absent, main) = %v, %v, want the named refusal", ancestor, err)
+	}
+}
+
+// TestAKilledGitIsNotAFalseAnswer: a git that something else on the
+// machine killed has said nothing about ancestry.
+func TestAKilledGitIsNotAFalseAnswer(t *testing.T) {
+	fx := repo(t)
+	r := openAt(t, fx.dir)
+
+	// The stand-in passes `-C <dir> merge-base …` on to sh, which reads
+	// it as an option of its own and then a script to run: the
+	// repository's path, now a script that kills its own shell.
+	plantGit(t, map[string]standin.Answer{"merge-base": {PassOn: "/bin/sh"}})
+
+	if err := os.RemoveAll(fx.dir); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(fx.dir, []byte("kill -KILL $$\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ancestor, err := r.IsAncestor(t.Context(), fx.root, "refs/heads/main")
+	if ancestor || err == nil || !strings.Contains(err.Error(), "signal: killed") {
+		t.Fatalf("IsAncestor = %v, %v, want the killed git as an error", ancestor, err)
 	}
 }
 
@@ -335,7 +398,8 @@ func TestCloneMaterializesTheScratchTree(t *testing.T) {
 	local("push", "-q", "origin", notesRef+":"+notesRef)
 
 	// The scratch path does not exist — not even its parent.
-	scratch := filepath.Join(t.TempDir(), "work", "repo")
+	work := t.TempDir()
+	scratch := filepath.Join(work, "work", "repo")
 
 	if _, err := gitrepo.Clone(t.Context(), scratch, remoteDir, "",
 		"source-attest", "source-attest@example.invalid",
@@ -348,6 +412,109 @@ func TestCloneMaterializesTheScratchTree(t *testing.T) {
 		if got := git("rev-parse", "--verify", ref); got == "" {
 			t.Errorf("Clone did not fetch %s", ref)
 		}
+	}
+
+	// What the mode asked for comes to under this process's umask.
+	const traversable = 0o750
+
+	reference := filepath.Join(work, "reference")
+	if err := os.Mkdir(reference, traversable); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := modeOf(t, scratch), modeOf(t, reference); got != want {
+		t.Errorf("the scratch directory's mode = %v, want %v", got, want)
+	}
+}
+
+// modeOf is the permissions of the file at path.
+func modeOf(t *testing.T, path string) os.FileMode {
+	t.Helper()
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return info.Mode().Perm()
+}
+
+// TestCloneNamesTheStepThatFailed: each command of a clone that fails
+// ends it, and the refusal says which.
+func TestCloneNamesTheStepThatFailed(t *testing.T) {
+	remote := emitWorld(t)
+	ledgerSpec := "+" + notesRef + ":" + notesRef
+
+	for _, tt := range []struct{ name, arg, want string }{
+		{"the init", "init", "gitrepo: init "},
+		{"the committer's name", "user.name", "gitrepo: config user.name: "},
+		{"the committer's email", "user.email", "gitrepo: config user.email: "},
+		{"the ledger probe", "ls-remote", "gitrepo: probing " + notesRef + " on " + remote.url + ": "},
+		{"the ledger fetch", ledgerSpec, "gitrepo: fetching " + notesRef + " from " + remote.url + ": "},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			plantGit(t, map[string]standin.Answer{tt.arg: {Stderr: "fatal: no", Exit: 128}})
+
+			r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "repo"), remote.url, "",
+				"n", "e@example.com", "refs/heads/main", notesRef)
+			if r != nil || err == nil || !strings.HasPrefix(err.Error(), tt.want) {
+				t.Fatalf("Clone = %v, %v, want %q", r, err, tt.want)
+			}
+		})
+	}
+}
+
+// TestCloneWritesTheLedgerAsTheCommitterItWasGiven: the identity Clone
+// is given is the one the ledger carries for good, whatever identity
+// the environment exports (stele#675).
+func TestCloneWritesTheLedgerAsTheCommitterItWasGiven(t *testing.T) {
+	for _, role := range []string{"AUTHOR", "COMMITTER"} {
+		t.Setenv("GIT_"+role+"_NAME", "somebody else")
+		t.Setenv("GIT_"+role+"_EMAIL", "else@example.test")
+	}
+
+	fx := repo(t)
+	scratch := filepath.Join(t.TempDir(), "repo")
+
+	r, err := gitrepo.Clone(t.Context(), scratch, fx.dir, "",
+		"source-attest", "attest@example.test", "refs/heads/main", notesRef)
+	if err != nil {
+		t.Fatalf("Clone = %v", err)
+	}
+
+	l, err := r.Ledger(notesRef)
+	if err != nil {
+		t.Fatalf("Ledger = %v", err)
+	}
+
+	if aerr := l.AddNote(t.Context(), fx.root, []byte(`{"a":"link"}`)); aerr != nil {
+		t.Fatalf("AddNote = %v", aerr)
+	}
+
+	const want = "source-attest <attest@example.test> / source-attest <attest@example.test>"
+
+	if got := gitCmd(t, scratch)("log", "-1", "--format=%an <%ae> / %cn <%ce>", notesRef); got != want {
+		t.Errorf("the ledger commit's author / committer = %s, want %s", got, want)
+	}
+}
+
+// TestCloneIgnoresAnInheritedObjectFormat: the scratch repository takes
+// git's own default object format, never one the environment names,
+// which would refuse every fetch from an ordinary repository
+// (stele#675).
+func TestCloneIgnoresAnInheritedObjectFormat(t *testing.T) {
+	fx := repo(t)
+
+	t.Setenv("GIT_DEFAULT_HASH", "sha256")
+
+	r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "repo"), fx.dir, "",
+		"source-attest", "attest@example.test", "refs/heads/main", notesRef)
+	if err != nil {
+		t.Fatalf("Clone of a SHA-1 repository = %v", err)
+	}
+
+	if tip, terr := r.Tip(t.Context(), "refs/heads/main"); terr != nil || tip != fx.tip {
+		t.Errorf("Tip = %q, %v, want %q", tip, terr, fx.tip)
 	}
 }
 
@@ -398,12 +565,15 @@ func TestCloneOfAnUnfoundedChain(t *testing.T) {
 func TestCloneRefusals(t *testing.T) {
 	t.Parallel()
 
+	const anonymous = "gitrepo: a committer name and email are required — " +
+		"every note this writes carries its author into a permanent ledger"
+
 	for _, tc := range []struct {
 		name, remote, committer, email, branch, notes, want string
 	}{
 		{"no remote", "", "n", "e", "refs/heads/main", "refs/notes/x", "a remote is required"},
-		{"no committer", "r", "", "e", "refs/heads/main", "refs/notes/x", "committer name and email"},
-		{"no email", "r", "n", "", "refs/heads/main", "refs/notes/x", "committer name and email"},
+		{"no committer", "r", "", "e", "refs/heads/main", "refs/notes/x", anonymous},
+		{"no email", "r", "n", "", "refs/heads/main", "refs/notes/x", anonymous},
 		{"unqualified branch", "r", "n", "e", "main", "refs/notes/x", "not fully qualified"},
 		{"unqualified notes ref", "r", "n", "e", "refs/heads/main", "commits", "not fully qualified"},
 	} {
@@ -633,7 +803,8 @@ func TestPreflightProofs(t *testing.T) {
 // command into the REAL repository (observed live: fixture commits
 // landing on a work branch during push, stele#101's PR); an inherited
 // config variable carries configuration past the /dev/null pins
-// (stele#426). A git release that adds a local variable reds this.
+// (stele#426). A git release that names one of Env's exceptions
+// repository-local reds this.
 func TestEnvScrubsEveryLocalEnvVar(t *testing.T) {
 	out, err := exec.CommandContext(t.Context(), "git", "rev-parse", "--local-env-vars").Output()
 	if err != nil {
@@ -654,6 +825,47 @@ func TestEnvScrubsEveryLocalEnvVar(t *testing.T) {
 		if slices.Contains(names, name) {
 			t.Errorf("Env() carries %s — an inherited repository-local variable reaches every spawned git", kv)
 		}
+	}
+}
+
+// TestEnvPassesOnlyWhatReachesARemote: of git's own variables a child
+// git inherits the ones that say how to reach a remote and no other,
+// and everything that is not git's passes (stele#675).
+func TestEnvPassesOnlyWhatReachesARemote(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		passes bool
+	}{
+		{"GIT_ALLOW_PROTOCOL", true},
+		{"GIT_ASKPASS", true},
+		{"GIT_EXEC_PATH", true},
+		{"GIT_SSH", true},
+		{"GIT_TERMINAL_PROMPT", true},
+		{"GIT_HTTP_USER_AGENT", true},
+		{"GIT_PROXY_COMMAND", true},
+		{"GIT_SSH_COMMAND", true},
+		{"GIT_SSH_VARIANT", true},
+		{"GIT_SSL_CAINFO", true},
+		{"SSH_AUTH_SOCK", true},
+		{"HTTPS_PROXY", true},
+		{"NOT_GIT_TRACE", true},
+		{"GIT_AUTHOR_NAME", false},
+		{"GIT_COMMITTER_NAME", false},
+		{"GIT_CURL_VERBOSE", false},
+		{"GIT_DEFAULT_HASH", false},
+		{"GIT_TRACE", false},
+		// Named like an exception, and not one.
+		{"GIT_ASKPASS_LATER", false},
+		{"GIT_SSHD", false},
+		{"GIT_A_VARIABLE_NO_RELEASE_HAS_YET", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(tt.name, "inherited")
+
+			if got := slices.Contains(gitrepo.Env(), tt.name+"=inherited"); got != tt.passes {
+				t.Errorf("Env() carries the inherited %s = %v, want %v", tt.name, got, tt.passes)
+			}
+		})
 	}
 }
 
