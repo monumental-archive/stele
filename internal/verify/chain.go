@@ -106,15 +106,6 @@ func (f *TipFacts) Properties() []string {
 // marker.
 func (f *TipFacts) Repaired() bool { return f.repaired }
 
-// VSALevels lists the levels the link's own summary half claimed —
-// track levels and the org property values that ride beside them.
-func (f *TipFacts) VSALevels() []string {
-	out := make([]string, len(f.vsaLevels))
-	copy(out, f.vsaLevels)
-
-	return out
-}
-
 // Halves names the link's two signed halves — provenance, then the
 // summary — by the ledger address they were read from and the sha256
 // of each half's signature bundle: the evidence a verdict copying this
