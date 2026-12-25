@@ -92,6 +92,19 @@ func TestThrottledClassifiesOneResponse(t *testing.T) {
 			body:    forbiddenBody,
 		},
 		{
+			name:    "the last request of a budget is not a spent one",
+			status:  http.StatusForbidden,
+			headers: map[string]string{"X-RateLimit-Remaining": "1"},
+			body:    forbiddenBody,
+		},
+		{
+			name:    "a budget overspent is spent",
+			status:  http.StatusForbidden,
+			headers: map[string]string{"X-RateLimit-Remaining": "-1"},
+			body:    forbiddenBody,
+			want:    true,
+		},
+		{
 			name:    "a counter that will not parse is no counter",
 			status:  http.StatusForbidden,
 			headers: map[string]string{"X-RateLimit-Remaining": "unknown"},
@@ -713,7 +726,7 @@ func TestAttestationStoreThrottleIsTyped(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			srv := httptest.NewServer(upTo(ladderEnd, func(w http.ResponseWriter, _ *http.Request) {
 				tc.respond(w)
 			}))
 			t.Cleanup(srv.Close)
@@ -1013,11 +1026,13 @@ func TestRetryAfterIsTheOneReading(t *testing.T) {
 		want        time.Duration
 	}{
 		{name: "a named wait", value: "60", want: 60 * time.Second},
+		{name: "the shortest wait there is", value: "1", want: time.Second},
 		{name: "surrounding space is no part of the number", value: " 45 ", want: 45 * time.Second},
 		{name: "absent names no wait", value: ""},
 		{name: "a value that will not parse names no wait", value: "in a little while"},
 		{name: "zero names no wait", value: "0"},
 		{name: "a negative wait names none", value: "-30"},
+		{name: "a number too large to read names no wait", value: "9223372036854775808"},
 		{name: "past the bound is clamped", value: "86400", want: 120 * time.Second},
 		{name: "an overflowing wait is clamped, not inverted", value: "9223372036854775807", want: 120 * time.Second},
 	} {
@@ -1033,6 +1048,22 @@ func TestRetryAfterIsTheOneReading(t *testing.T) {
 				t.Fatalf("RetryAfter(%q) = %v, want %v", tc.value, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestThrottleReadsAResetOfAnyWidth: a reset is a whole 64-bit number of
+// seconds, so the smallest that 63 bits do not hold still prints an
+// instant beside it.
+func TestThrottleReadsAResetOfAnyWidth(t *testing.T) {
+	t.Parallel()
+
+	const reset = "4611686018427387904"
+
+	header := http.Header{}
+	header.Set("X-Ratelimit-Reset", reset)
+
+	if got := gh.ThrottleEvidence(header).String(); !strings.Contains(got, `x-ratelimit-reset: "`+reset+`" (`) {
+		t.Fatalf("String() = %s, want an instant beside the reset", got)
 	}
 }
 

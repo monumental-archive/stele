@@ -42,7 +42,7 @@ func metaServer(t *testing.T, byRef map[string]string, description string) *gh.C
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client()}
+	return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 }
 
 func TestLicenceDetection(t *testing.T) {
@@ -165,6 +165,10 @@ func TestNewForServerDerivesTheAPIBase(t *testing.T) {
 		{"the public forge", "https://github.com", "https://api.github.com", "https://github.com"},
 		{"a trailing slash", "https://github.com/", "https://api.github.com", "https://github.com"},
 		{"an enterprise host", "https://ghes.example", "https://ghes.example/api/v3", "https://ghes.example"},
+		{
+			"an enterprise host that sorts after the public forge",
+			"https://source.example", "https://source.example/api/v3", "https://source.example",
+		},
 		{
 			"an enterprise host with a trailing slash",
 			"https://ghes.example/", "https://ghes.example/api/v3", "https://ghes.example",

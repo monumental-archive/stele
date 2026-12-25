@@ -150,6 +150,31 @@ func TestSignerClaimShapes(t *testing.T) {
 			message:   `no Run Invocation URI a run can be read from: "https://elsewhere.example/acme/x/actions/runs/1"`,
 		},
 		{
+			name: "a Run Invocation URI naming no host",
+			leaf: func(t *testing.T) []byte {
+				t.Helper()
+
+				return syntheticLeaf(t, sanAt+releaseSigner,
+					utf8Ext(t, oidIssuerV2, githubIssuer),
+					utf8Ext(t, oidBuildSignerDigst, releaseSigner),
+					utf8Ext(t, oidRunInvocationURI, "/"+captureCanon+"/actions/runs/"+releaseRun))
+			},
+			verdict:   report.VerdictFail,
+			condition: "run",
+			message:   `no Run Invocation URI a run can be read from: "/` + captureCanon + "/actions/runs/" + releaseRun + `"`,
+		},
+		{
+			name: "a workflow whose name begins with the signer's: not a match",
+			leaf: func(t *testing.T) []byte {
+				t.Helper()
+
+				return syntheticLeaf(t, "https://github.com/"+captureSignYML+".bak@refs/heads/main",
+					utf8Ext(t, oidIssuerV2, githubIssuer),
+					utf8Ext(t, oidBuildSignerDigst, "main"))
+			},
+			verdict: report.VerdictPass,
+		},
+		{
 			name: "a run id no run can have",
 			leaf: func(t *testing.T) []byte {
 				t.Helper()
@@ -216,6 +241,10 @@ func TestSignerClaimShapes(t *testing.T) {
 
 			if tc.condition == "" {
 				return
+			}
+
+			if got := fact(t, rep, "matches"); got != "1" {
+				t.Errorf("%s matches, want the one certificate", got)
 			}
 
 			findings := rep.Findings()

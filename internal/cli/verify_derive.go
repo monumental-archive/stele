@@ -22,19 +22,15 @@ import (
 // checkedTags is the tag resolver pins resolve through: the same git
 // session the deep walk reads tags with (stele#384), checked and
 // fetched only if a pin needs a tag's commit — the two-hop topology
-// never does. The check is the refusal openFullDepth makes up front.
+// never does, and no topology needs a second. The check is the refusal
+// openFullDepth makes up front.
 type checkedTags struct {
-	s       *gitfetch.Session
-	checked bool
+	s *gitfetch.Session
 }
 
 func (c *checkedTags) TagCommit(ctx context.Context, owner, repo, tag string) (string, error) {
-	if !c.checked {
-		if err := c.s.Check(ctx); err != nil {
-			return "", err
-		}
-
-		c.checked = true
+	if err := c.s.Check(ctx); err != nil {
+		return "", err
 	}
 
 	return c.s.TagCommit(ctx, owner, repo, tag)
@@ -51,18 +47,25 @@ func contractSources(ev *assert.EvidencePolicy) assert.Sources {
 
 // subjectsDerived and sbomsDerived report which inputs the run reads
 // from the release rather than from a flag.
-func (va *verifyArgs) subjectsDerived() bool { return va.subjects == "" }
+func (va *verifyArgs) subjectsDerived() bool {
+	//mutants:equivalent conditional_binary 9 == <= no string sorts before the empty one
+	return va.subjects == ""
+}
 
-func (va *verifyArgs) sbomsDerived() bool { return va.mode == modeRelease && va.sboms == "" }
+func (va *verifyArgs) sbomsDerived() bool {
+	//mutants:equivalent conditional_binary 35 == <= no string sorts before the empty one
+	return va.mode == modeRelease && va.sboms == ""
+}
 
 // derive fills every absent input of a release or vsa run from the
 // release itself, printing each value it derived.
 func (va *verifyArgs) derive(ctx context.Context, e *env, out *latch) error {
 	// One view of the release for both derivations, so what the pins
 	// read the contract does not read again (stele#579).
-	forge := e.newForge()
-	rel := assert.NewReleaseView(forge, assert.NewCommitFiles(forge), va.coords.Owner, va.coords.Repo, va.tag)
+	rel := assert.NewReleaseView(e.newForge(), va.coords.Owner, va.coords.Repo, va.tag)
 
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
+	//mutants:equivalent conditional_binary 27 == <= no string sorts before the empty one
 	if va.signerPin == "" || va.machineryPin == "" {
 		if err := va.derivePins(ctx, e, rel, out); err != nil {
 			return fmt.Errorf("verify: the signing pins of %s: %w", rel, err)
@@ -95,6 +98,7 @@ func (va *verifyArgs) derive(ctx context.Context, e *env, out *latch) error {
 
 		// An explicit plan is used as given; only an absent one is the
 		// release's own.
+		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if va.inventories == "" {
 			va.inventoryList = in.SBOMs.Planned
 			for _, s := range va.inventoryList {
@@ -139,11 +143,13 @@ func (va *verifyArgs) derivePins(ctx context.Context, e *env, rel *assert.Releas
 		return err
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if va.signerPin == "" {
 		va.signerPin = pins.Signer
 		out.logf("verify: derived --signer-digest %s", va.signerPin)
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if va.machineryPin == "" {
 		va.machineryPin = pins.Machinery
 		out.logf("verify: derived --machinery-digest %s", va.machineryPin)

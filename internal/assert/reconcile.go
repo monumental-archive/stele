@@ -36,6 +36,7 @@ package assert
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -72,11 +73,6 @@ type SignerForge interface {
 	OnDefaultBranch(ctx context.Context, owner, repo, sha string) (bool, error)
 }
 
-// commitRE is a full git commit id, in either of git's object formats:
-// what a Build Signer Digest must be, and the only ref the commit-file
-// view answers for.
-var commitRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
-
 // runURIRE is the path of a Run Invocation URI under the forge's web
 // origin: /owner/repo/actions/runs/id, optionally one attempt.
 var runURIRE = regexp.MustCompile(`^/([^/]+)/([^/]+)/actions/runs/([0-9]+)(?:/attempts/[0-9]+)?$`)
@@ -92,9 +88,10 @@ type signer struct {
 }
 
 // reconciler holds the declared signers, the population and the
-// forge, and remembers every completed forge read for the run: a
-// release mints one certificate per signing, and each is reconciled
-// against the same run and files.
+// forge, and remembers each run and each branch question for its own
+// life: a release mints one certificate per signing, and each is
+// reconciled against the same run and commits. The files it reads are
+// all at commits, which the forge's own client remembers.
 type reconciler struct {
 	server  string
 	issuer  string
@@ -102,11 +99,15 @@ type reconciler struct {
 	members map[string]bool
 	forge   SignerForge
 
-	runs     map[string]runRead
-	files    map[string]fileRead
-	branches map[string]bool
+	runs     answers[runQuestion, runRead]
+	branches answers[string, bool]
 
 	matches, reconciled int
+}
+
+type runQuestion struct {
+	repo string
+	id   uint64
 }
 
 type runRead struct {
@@ -114,20 +115,14 @@ type runRead struct {
 	found bool
 }
 
-type fileRead struct {
-	content []byte
-	found   bool
-}
-
 func newReconciler(w *SignerWatch, names []string) *reconciler {
 	r := &reconciler{
-		server:   strings.TrimSuffix(w.Server, "/"),
+		server:   w.Server,
 		issuer:   *w.Policy.Issuer,
 		members:  map[string]bool{},
 		forge:    w.Forge,
-		runs:     map[string]runRead{},
-		files:    map[string]fileRead{},
-		branches: map[string]bool{},
+		runs:     answers[runQuestion, runRead]{},
+		branches: answers[string, bool]{},
 	}
 
 	for _, name := range names {
@@ -135,10 +130,10 @@ func newReconciler(w *SignerWatch, names []string) *reconciler {
 	}
 
 	for _, sp := range w.Policy.SignerCertificates.Signers {
-		parts := strings.SplitN(*sp.Workflow, "/", minWorkflowSegments)
+		file, _ := cutWorkflow(*sp.Workflow)
 		s := signer{
 			workflow: *sp.Workflow,
-			repo:     parts[0] + "/" + parts[1],
+			repo:     file.repo,
 			subject:  r.server + "/" + *sp.Workflow + "@",
 			callers:  map[string]bool{},
 		}
@@ -153,6 +148,21 @@ func newReconciler(w *SignerWatch, names []string) *reconciler {
 	return r
 }
 
+// workflowFile is a workflow named without its ref: the repository,
+// owner/name, and the file's path in it.
+type workflowFile struct {
+	repo, path string
+}
+
+// cutWorkflow reads a workflow's name; found is false when it carries
+// no path.
+func cutWorkflow(name string) (workflowFile, bool) {
+	owner, rest, _ := strings.Cut(name, "/")
+	repo, path, found := strings.Cut(rest, "/")
+
+	return workflowFile{repo: owner + "/" + repo, path: path}, found
+}
+
 // signerMatch is one certificate issued to a declared signer.
 type signerMatch struct {
 	index  uint64
@@ -162,7 +172,7 @@ type signerMatch struct {
 	// unreadable says why, when the certificate carries a signer's
 	// subject but its claims could not be read: still a match, never
 	// skipped.
-	unreadable string
+	unreadable error
 }
 
 // match reports whether an entry's certificate was issued to a
@@ -172,17 +182,9 @@ type signerMatch struct {
 // signer's carries those bytes verbatim, so an entry without them
 // cannot be one — the scan is exact, and costs a byte search.
 func (r *reconciler) match(e *ctlog.Entry) *signerMatch {
-	var hit *signer
-
-	for i := range r.signers {
-		if bytes.Contains(e.LeafInput, []byte(r.signers[i].subject)) {
-			hit = &r.signers[i]
-
-			break
-		}
-	}
-
-	if hit == nil {
+	if !slices.ContainsFunc(r.signers, func(s signer) bool {
+		return bytes.Contains(e.LeafInput, []byte(s.subject))
+	}) {
 		return nil
 	}
 
@@ -190,7 +192,7 @@ func (r *reconciler) match(e *ctlog.Entry) *signerMatch {
 	if err != nil {
 		r.matches++
 
-		return &signerMatch{index: e.Index, signer: hit, unreadable: err.Error()}
+		return &signerMatch{index: e.Index, unreadable: err}
 	}
 
 	m := r.subjectMatch(e.Index, cert)
@@ -198,15 +200,9 @@ func (r *reconciler) match(e *ctlog.Entry) *signerMatch {
 		return nil
 	}
 
-	ext, err := cert.Fulcio()
-
-	switch {
-	case err != nil:
-		m.unreadable = err.Error()
-	case ext.Issuer != r.issuer:
+	m.ext, m.unreadable = cert.Fulcio()
+	if m.unreadable == nil && m.ext.Issuer != r.issuer {
 		return nil
-	default:
-		m.ext = ext
 	}
 
 	r.matches++
@@ -283,9 +279,15 @@ func (v *signerVerdict) record(j *report.Journal, log string) {
 	}
 }
 
+// reconciled reports whether every condition checked held.
+func (v *signerVerdict) reconciled() bool {
+	//mutants:equivalent conditional_binary 9 == <= a length is never below zero
+	return len(v.failed) == 0
+}
+
 // line is the verdict as one log line.
 func (v *signerVerdict) line() string {
-	if len(v.failed) == 0 {
+	if v.reconciled() {
 		return fmt.Sprintf("reconciled %s: %s", v.subject(), strings.Join(v.held, "; "))
 	}
 
@@ -302,14 +304,14 @@ func (v *signerVerdict) line() string {
 func (r *reconciler) reconcile(ctx context.Context, m *signerMatch) (*signerVerdict, error) {
 	v := &signerVerdict{index: m.index, claims: renderClaims(m)}
 
-	if m.unreadable != "" {
-		v.fail(assertSignerInRun, "signer claim unreadable: "+m.unreadable)
+	if err := m.unreadable; err != nil {
+		v.fail(assertSignerInRun, fmt.Sprintf("signer claim unreadable: %v", err))
 
 		return v, nil
 	}
 
 	digest := m.ext.BuildSignerDigest
-	if !commitRE.MatchString(digest) {
+	if !gh.IsCommitID(digest) {
 		v.fail(assertSignerInRun, fmt.Sprintf("signer claim unreadable: Build Signer Digest %q is not a commit", digest))
 
 		return v, nil
@@ -347,7 +349,7 @@ func (r *reconciler) reconcile(ctx context.Context, m *signerMatch) (*signerVerd
 		v.fail(assertSignerBranch, fmt.Sprintf("signer commit %s is not on %s's default branch", digest, m.signer.repo))
 	}
 
-	if len(v.failed) == 0 {
+	if v.reconciled() {
 		r.reconciled++
 	}
 
@@ -384,29 +386,27 @@ func (r *reconciler) readRun(ctx context.Context, v *signerVerdict, m *signerMat
 		return nil, false, nil
 	}
 
-	key := repo + "#" + parts[3]
+	read := r.runs.ask(runQuestion{repo: repo, id: id}, func() (runRead, error) {
+		run, found, err := r.forge.WorkflowRun(ctx, owner, name, id)
 
-	read, seen := r.runs[key]
-	if !seen {
-		got, exists, rerr := r.forge.WorkflowRun(ctx, owner, name, id)
-		if rerr != nil {
-			return nil, false, fmt.Errorf("reading run %d in %s: %w", id, repo, rerr)
-		}
-
-		read = runRead{run: got, found: exists}
-		r.runs[key] = read
+		return runRead{run: run, found: found}, err
+	})
+	if read.err != nil {
+		return nil, false, fmt.Errorf("reading run %d in %s: %w", id, repo, read.err)
 	}
 
-	if !read.found {
+	if !read.value.found {
 		v.fail(assertSignerRun, fmt.Sprintf("run %d does not exist in %s (never existed, or deleted)", id, repo))
 
 		return nil, false, nil
 	}
 
 	v.check(assertSignerRun)
-	v.held = append(v.held, fmt.Sprintf("run %s (%s, %s)", read.run.HTMLURL, read.run.Path, read.run.Event))
 
-	return read.run, true, nil
+	run := read.value.run
+	v.held = append(v.held, fmt.Sprintf("run %s (%s, %s)", run.HTMLURL, run.Path, run.Event))
+
+	return run, true, nil
 }
 
 // runID reads a run id; the URI pattern has already made it digits, so
@@ -422,6 +422,9 @@ type candidate struct {
 	repo, path, sha string
 }
 
+// String names the file and the commit it is read at.
+func (c candidate) String() string { return c.repo + "/" + c.path + "@" + c.sha }
+
 // candidates judges `foreign` and `signer-in-run` over the reusable
 // workflows the run called, and collects the chain's candidates.
 func (r *reconciler) candidates(v *signerVerdict, run *gh.WorkflowRun, s *signer, digest string) []candidate {
@@ -435,13 +438,14 @@ func (r *reconciler) candidates(v *signerVerdict, run *gh.WorkflowRun, s *signer
 
 	for _, ref := range run.Referenced {
 		target, _, _ := strings.Cut(ref.Path, "@")
-		parts := strings.SplitN(target, "/", minWorkflowSegments)
+		file, found := cutWorkflow(target)
+		callers := found && s.callers[file.repo]
 
 		switch {
 		case target == s.workflow:
 			signerSHAs = append(signerSHAs, ref.SHA)
-		case len(parts) == minWorkflowSegments && s.callers[parts[0]+"/"+parts[1]]:
-			out = append(out, candidate{repo: parts[0] + "/" + parts[1], path: parts[2], sha: ref.SHA})
+		case callers:
+			out = append(out, candidate{repo: file.repo, path: file.path, sha: ref.SHA})
 		default:
 			v.fail(assertSignerForeign, fmt.Sprintf(
 				"the run called %s, which is neither a callers repository's workflow nor the signer's", ref.Path,
@@ -450,11 +454,8 @@ func (r *reconciler) candidates(v *signerVerdict, run *gh.WorkflowRun, s *signer
 	}
 
 	if !slices.Contains(signerSHAs, digest) {
-		called := "no commit"
-		if len(signerSHAs) > 0 {
-			slices.Sort(signerSHAs)
-			called = strings.Join(slices.Compact(signerSHAs), ", ")
-		}
+		slices.Sort(signerSHAs)
+		called := cmp.Or(strings.Join(slices.Compact(signerSHAs), ", "), "no commit")
 
 		v.fail(assertSignerInRun, fmt.Sprintf("the run called %s at %s, the certificate says %s", s.workflow, called, digest))
 	}
@@ -463,9 +464,7 @@ func (r *reconciler) candidates(v *signerVerdict, run *gh.WorkflowRun, s *signer
 		out = append(out, candidate{repo: run.Repository, path: run.Path, sha: run.HeadSHA})
 	}
 
-	slices.SortFunc(out, func(a, b candidate) int {
-		return strings.Compare(a.repo+"/"+a.path+"@"+a.sha, b.repo+"/"+b.path+"@"+b.sha)
-	})
+	slices.SortFunc(out, func(a, b candidate) int { return strings.Compare(a.String(), b.String()) })
 
 	return slices.Compact(out)
 }
@@ -482,9 +481,9 @@ func (r *reconciler) direct(ctx context.Context, v *signerVerdict, run *gh.Workf
 
 	owner, name, _ := strings.Cut(run.Repository, "/")
 
-	content, found, err := r.fileAt(ctx, owner, name, run.Path, run.HeadSHA)
+	content, found, err := r.forge.FileAt(ctx, owner, name, run.Path, run.HeadSHA)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading %s/%s@%s: %w", run.Repository, run.Path, run.HeadSHA, err)
 	}
 
 	where := fmt.Sprintf("%s's %s at %s", run.Repository, run.Path, run.HeadSHA)
@@ -497,13 +496,16 @@ func (r *reconciler) direct(ctx context.Context, v *signerVerdict, run *gh.Workf
 		return nil
 	}
 
-	calls, perr := callsSigner(content, s, "")
-
-	switch {
-	case perr != nil:
+	refs, perr := signerRefs(content, s)
+	if perr != nil {
 		v.fail(assertSignerDirect, fmt.Sprintf("%s does not parse, so it cannot be shown not to call the signer: %v",
 			where, perr))
-	case calls:
+
+		return nil
+	}
+
+	//mutants:equivalent conditional_binary 5 > != a length is never below zero
+	if len(refs) > 0 {
 		v.fail(assertSignerDirect, where+" calls the signer itself")
 	}
 
@@ -515,11 +517,9 @@ func (r *reconciler) direct(ctx context.Context, v *signerVerdict, run *gh.Workf
 func (r *reconciler) chain(ctx context.Context, v *signerVerdict, cands []candidate, s *signer, digest string) error {
 	v.check(assertSignerChain)
 
-	if len(cands) > 0 {
-		v.check(assertCallerBranch)
-	}
-
 	for _, c := range cands {
+		v.check(assertCallerBranch)
+
 		owner, name, _ := strings.Cut(c.repo, "/")
 
 		on, err := r.onDefaultBranch(ctx, owner, name, c.sha)
@@ -537,25 +537,25 @@ func (r *reconciler) chain(ctx context.Context, v *signerVerdict, cands []candid
 	for _, c := range cands {
 		owner, name, _ := strings.Cut(c.repo, "/")
 
-		content, found, err := r.fileAt(ctx, owner, name, c.path, c.sha)
+		content, found, err := r.forge.FileAt(ctx, owner, name, c.path, c.sha)
 		if err != nil {
-			return err
+			return fmt.Errorf("reading %s: %w", c, err)
 		}
 
 		if !found {
-			unread = append(unread, fmt.Sprintf("%s/%s@%s is absent", c.repo, c.path, c.sha))
+			unread = append(unread, c.String()+" is absent")
 
 			continue
 		}
 
-		pins, perr := callsSigner(content, s, digest)
+		refs, perr := signerRefs(content, s)
 		if perr != nil {
-			unread = append(unread, fmt.Sprintf("%s/%s@%s does not parse: %v", c.repo, c.path, c.sha, perr))
+			unread = append(unread, fmt.Sprintf("%s does not parse: %v", c, perr))
 
 			continue
 		}
 
-		if pins {
+		if slices.Contains(refs, digest) {
 			v.held = append(v.held, fmt.Sprintf("chain %s/%s@%s calls %s@%s", c.repo, c.path, short(c.sha),
 				s.workflow, short(digest)))
 
@@ -564,6 +564,7 @@ func (r *reconciler) chain(ctx context.Context, v *signerVerdict, cands []candid
 	}
 
 	why := fmt.Sprintf("no callers workflow the run used calls %s@%s", s.workflow, digest)
+	//mutants:equivalent conditional_binary 5 > != a length is never below zero
 	if len(unread) > 0 {
 		why += " (" + strings.Join(unread, "; ") + ")"
 	}
@@ -573,79 +574,48 @@ func (r *reconciler) chain(ctx context.Context, v *signerVerdict, cands []candid
 	return nil
 }
 
-// callsSigner reports whether a workflow file has a job calling the
-// signer — at digest when one is given, at any ref otherwise. A
+// signerRefs is every ref a workflow file's jobs call the signer at. A
 // `uses:` the platform's grammar cannot read is not a call this file
 // makes: the platform would refuse it too.
-func callsSigner(content []byte, s *signer, digest string) (bool, error) {
+func signerRefs(content []byte, s *signer) ([]string, error) {
 	doc, err := workflow.Parse(content)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
+
+	var refs []string
 
 	for _, job := range doc.Jobs {
-		if job.Uses == "" {
-			continue
-		}
-
 		ref, rerr := workflow.ParseRef(job.Uses)
-		if rerr != nil || ref.Local {
-			continue
-		}
-
-		if ref.Owner+"/"+ref.Repo+"/"+ref.Path == s.workflow && (digest == "" || ref.Version == digest) {
-			return true, nil
+		if rerr == nil && ref.Owner+"/"+ref.Repo+"/"+ref.Path == s.workflow {
+			refs = append(refs, ref.Version)
 		}
 	}
 
-	return false, nil
-}
-
-// fileAt reads a file at a commit once per run.
-//
-//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (r *reconciler) fileAt(ctx context.Context, owner, repo, path, sha string) ([]byte, bool, error) {
-	key := owner + "/" + repo + "/" + path + "@" + sha
-
-	if read, ok := r.files[key]; ok {
-		return read.content, read.found, nil
-	}
-
-	content, found, err := r.forge.FileAt(ctx, owner, repo, path, sha)
-	if err != nil {
-		return nil, false, fmt.Errorf("reading %s: %w", key, err)
-	}
-
-	r.files[key] = fileRead{content: content, found: found}
-
-	return content, found, nil
+	return refs, nil
 }
 
 func (r *reconciler) onDefaultBranch(ctx context.Context, owner, repo, sha string) (bool, error) {
 	key := owner + "/" + repo + "@" + sha
 
-	if on, ok := r.branches[key]; ok {
-		return on, nil
+	on := r.branches.ask(key, func() (bool, error) {
+		return r.forge.OnDefaultBranch(ctx, owner, repo, sha)
+	})
+	if on.err != nil {
+		return false, fmt.Errorf("asking whether %s is on its default branch: %w", key, on.err)
 	}
 
-	on, err := r.forge.OnDefaultBranch(ctx, owner, repo, sha)
-	if err != nil {
-		return false, fmt.Errorf("asking whether %s is on its default branch: %w", key, err)
-	}
-
-	r.branches[key] = on
-
-	return on, nil
+	return on.value, nil
 }
 
 // renderClaims is the claims a finding carries: what the certificate
 // said, so a person can read the certificate's story without the log.
 func renderClaims(m *signerMatch) string {
-	if m.unreadable != "" {
+	if m.unreadable != nil {
 		return "san=" + m.uri
 	}
 
-	pairs := [][2]string{
+	claims := []struct{ name, value string }{
 		{"build_config_uri", m.ext.BuildConfigURI},
 		{"build_signer_digest", m.ext.BuildSignerDigest},
 		{"build_signer_uri", m.ext.BuildSignerURI},
@@ -657,11 +627,12 @@ func renderClaims(m *signerMatch) string {
 		{"source_repository_uri", m.ext.SourceRepositoryURI},
 	}
 
-	out := make([]string, 0, len(pairs))
+	out := make([]string, 0, len(claims))
 
-	for _, p := range pairs {
-		if p[1] != "" {
-			out = append(out, p[0]+"="+p[1])
+	for _, c := range claims {
+		//mutants:equivalent conditional_binary 6 != > no string sorts before the empty one
+		if c.value != "" {
+			out = append(out, c.name+"="+c.value)
 		}
 	}
 

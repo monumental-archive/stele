@@ -20,6 +20,36 @@ import (
 	"github.com/monumental-archive/stele/internal/published"
 )
 
+// interruptBound is how long an interrupted read may still take: far
+// longer than one that heeds its context needs, and shorter than any
+// ladder's whole wait.
+const interruptBound = 5 * time.Second
+
+// endsWith is what read ended with. One that has not ended soon after
+// ctx did fails the test, which does not wait for it.
+func endsWith(ctx context.Context, t *testing.T, read func() error) error {
+	t.Helper()
+
+	ended := make(chan error, 1)
+
+	go func() { ended <- read() }()
+
+	select {
+	case err := <-ended:
+		return err
+	case <-ctx.Done():
+	}
+
+	select {
+	case err := <-ended:
+		return err
+	case <-time.After(interruptBound):
+		t.Fatalf("the read had not ended %v after its context", interruptBound)
+
+		return nil
+	}
+}
+
 func TestInterruptEndsEveryRetryLadder(t *testing.T) {
 	t.Parallel()
 
@@ -95,7 +125,10 @@ func TestInterruptEndsEveryRetryLadder(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			ctx, cancel := context.WithCancel(t.Context())
+			// The interrupt is the host's; the timeout is for a read that
+			// neither asks the host nor ends.
+			ctx, cancel := context.WithTimeout(t.Context(), 2*interruptBound)
+			defer cancel()
 
 			var asked atomic.Int32
 
@@ -108,7 +141,8 @@ func TestInterruptEndsEveryRetryLadder(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			if err := tt.read(ctx, srv); !errors.Is(err, context.Canceled) {
+			err := endsWith(ctx, t, func() error { return tt.read(ctx, srv) })
+			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("the read ended with %v, want the context's error", err)
 			}
 
@@ -152,9 +186,16 @@ func TestInterruptEndsARequest(t *testing.T) {
 
 			ctx, cancel := context.WithCancel(t.Context())
 
+			// A client that never hangs up is answered in the end, so its
+			// read ends with something else than the interrupt, and the
+			// server, which waits for its open requests, can close.
 			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				cancel()
-				<-r.Context().Done()
+
+				select {
+				case <-r.Context().Done():
+				case <-time.After(interruptBound):
+				}
 			}))
 			t.Cleanup(srv.Close)
 

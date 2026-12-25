@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,18 +71,21 @@ func capturedLeaf(t *testing.T, index int) []byte {
 	return leaf
 }
 
+// capturedCall is one reusable workflow a run called.
+type capturedCall struct {
+	Path string `json:"path"`
+	Ref  string `json:"ref,omitempty"`
+	SHA  string `json:"sha"`
+}
+
 // capturedRun is a run as the forge answered it.
 type capturedRun struct {
-	Event      string `json:"event"`
-	HeadSHA    string `json:"head_sha"`
-	HTMLURL    string `json:"html_url"`
-	ID         int64  `json:"id"`
-	Path       string `json:"path"`
-	Referenced []struct {
-		Path string `json:"path"`
-		Ref  string `json:"ref,omitempty"`
-		SHA  string `json:"sha"`
-	} `json:"referenced_workflows"`
+	Event      string         `json:"event"`
+	HeadSHA    string         `json:"head_sha"`
+	HTMLURL    string         `json:"html_url"`
+	ID         int64          `json:"id"`
+	Path       string         `json:"path"`
+	Referenced []capturedCall `json:"referenced_workflows"`
 	Repository struct {
 		FullName string `json:"full_name"`
 	} `json:"repository"`
@@ -264,6 +268,21 @@ func (f *captureForge) editRelease() *capturedRun {
 	}
 
 	return run
+}
+
+// callSigner makes the captured release run call the signer at exactly
+// these commits, beside whatever else it called.
+func (f *captureForge) callSigner(shas ...string) {
+	f.t.Helper()
+
+	run := f.editRelease()
+	run.Referenced = slices.DeleteFunc(run.Referenced, func(c capturedCall) bool {
+		return strings.HasPrefix(c.Path, captureSigner+"/")
+	})
+
+	for _, sha := range shas {
+		run.Referenced = append(run.Referenced, capturedCall{Path: captureSignYML + "@" + sha, SHA: sha})
+	}
 }
 
 // putFile answers a contents read with this text.

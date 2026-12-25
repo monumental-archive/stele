@@ -28,7 +28,7 @@ func TestPagedRefusesAPathCarryingItsOwnQuery(t *testing.T) {
 		{
 			"a pre-formatted filter is refused rather than mangled",
 			"/repos/acme/widget/rulesets?includes_parents=true",
-			"carries its own query",
+			"the path carries its own query; pass filters as arguments so pagination owns the query string",
 		},
 		{
 			"even a bare question mark, since the forge parses the whole thing as one name",
@@ -89,7 +89,7 @@ func TestPagedBuildsOneQueryStringWithFilters(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	c := &Client{Base: srv.URL, HTTP: srv.Client()}
+	c := &Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 
 	if _, err := c.paged(t.Context(), "/repos/acme/widget/rulesets", "includes_parents=true"); err != nil {
 		t.Fatalf("paged = %v", err)
@@ -133,7 +133,7 @@ func TestPagedJoinsEveryFilter(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	c := &Client{Base: srv.URL, HTTP: srv.Client()}
+	c := &Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 
 	if _, err := c.paged(t.Context(), "/x", "a=1", "b=2"); err != nil {
 		t.Fatalf("paged = %v", err)
@@ -153,7 +153,8 @@ type answer struct {
 }
 
 // linkServer serves answer for every request, writing the Link header
-// GitHub's way, and counts the requests.
+// GitHub's way, and counts the requests. Past twice the pages a walk may
+// read it refuses, so a walk that lost its bound still ends.
 func linkServer(t *testing.T, script func(*http.Request) answer) *linkFake {
 	t.Helper()
 
@@ -162,7 +163,14 @@ func linkServer(t *testing.T, script func(*http.Request) answer) *linkFake {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.reqs++
+		lost := f.reqs > 2*maxPages
 		f.mu.Unlock()
+
+		if lost {
+			w.WriteHeader(http.StatusTeapot)
+
+			return
+		}
 
 		a := script(r)
 
@@ -297,7 +305,7 @@ func TestPagedFollowsTheLinkHeader(t *testing.T) {
 
 			fake := linkServer(t, tt.answer)
 
-			c := &Client{Base: fake.srv.URL, HTTP: fake.srv.Client()}
+			c := &Client{Base: fake.srv.URL, HTTP: fake.srv.Client(), Sleep: noWait}
 
 			pages, err := c.paged(t.Context(), "/x")
 
@@ -347,7 +355,7 @@ func TestPagedUsesTheNextURLVerbatim(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	c := &Client{Base: srv.URL, HTTP: srv.Client()}
+	c := &Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 
 	if _, err := c.paged(t.Context(), "/x", "includes_parents=true"); err != nil {
 		t.Fatalf("paged = %v", err)
@@ -385,6 +393,12 @@ func TestNextLink(t *testing.T) {
 		{"a comma inside the URL", []string{`<https://a/x?ids=1,2>; rel="next"`}, "https://a/x?ids=1,2"},
 		{"split across header lines", []string{`<https://a/l>; rel="last"`, `<https://a/n>; rel="next"`}, "https://a/n"},
 		{"only last and first", []string{`<https://a/l>; rel="last", <https://a/f>; rel="first"`}, ""},
+		{
+			"an entry with no rel before the next",
+			[]string{`<https://a/d>; title="d", <https://a/n>; rel="next"`},
+			"https://a/n",
+		},
+		{"an entry's second rel is not read", []string{`<https://a/l>; rel="last"; rel="next"`}, ""},
 		{"a next with no rel parameter", []string{`<https://a/n>; title="next"`}, ""},
 	}
 
