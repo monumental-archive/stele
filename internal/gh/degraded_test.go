@@ -175,6 +175,41 @@ func everyRead() []read {
 	}
 }
 
+// firstAsked makes one read against a server that has nothing, and
+// returns the first request it was sent. Neither side waits for the
+// other: a read that asks twice, or never, fails its test rather than
+// holding the run open.
+func firstAsked(t *testing.T, r read, token string) *http.Request {
+	t.Helper()
+
+	asked := make(chan *http.Request, 1)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		select {
+		case asked <- req:
+		default:
+		}
+
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	c := &gh.Client{Base: srv.URL, Download: srv.URL, Token: token, HTTP: srv.Client(), Sleep: noWait}
+
+	if _, err := r.call(t.Context(), c); err != nil && r.absentIsAnswer {
+		t.Fatalf("%s = %v", r.name, err)
+	}
+
+	select {
+	case req := <-asked:
+		return req
+	default:
+		t.Fatalf("%s asked nothing", r.name)
+
+		return nil
+	}
+}
+
 // TestEveryReadAsksInFull: the address each read asks first, the answer
 // it says it can take, the API version it was written against, and the
 // credential, sent when the client holds one and not otherwise.
@@ -186,23 +221,7 @@ func TestEveryReadAsksInFull(t *testing.T) {
 			t.Run(r.name+" with the token "+strconv.Quote(token), func(t *testing.T) {
 				t.Parallel()
 
-				asked := make(chan *http.Request, 1)
-
-				// A 404 is no read's to retry, so one request is all of it.
-				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-					asked <- req
-
-					w.WriteHeader(http.StatusNotFound)
-				}))
-				t.Cleanup(srv.Close)
-
-				c := &gh.Client{Base: srv.URL, Download: srv.URL, Token: token, HTTP: srv.Client()}
-
-				if _, err := r.call(t.Context(), c); err != nil && r.absentIsAnswer {
-					t.Fatalf("%s = %v", r.name, err)
-				}
-
-				req := <-asked
+				req := firstAsked(t, r, token)
 
 				if got := req.URL.RequestURI(); got != r.asks {
 					t.Errorf("asked %s, want %s", got, r.asks)
