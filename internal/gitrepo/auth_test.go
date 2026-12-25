@@ -299,10 +299,10 @@ func assertNoAuth(t *testing.T, run standin.Call) {
 
 // TestGitsOwnTraceCannotPrintTheToken: a refusal carries git's own
 // words, and an operator's environment can ask git to trace its HTTP
-// with redaction off. The credential's environment turns redaction
-// back on, so even then the refusal holds no credential (measured:
-// with GIT_CURL_VERBOSE=1 and GIT_TRACE_REDACT=0, git prints the
-// header twice).
+// with redaction off. Env passes neither setting on, and the
+// credential's environment turns redaction on besides, so even then the
+// refusal holds no credential (measured: with GIT_CURL_VERBOSE=1 and
+// GIT_TRACE_REDACT=0, git prints the header twice).
 func TestGitsOwnTraceCannotPrintTheToken(t *testing.T) {
 	t.Setenv("GIT_CURL_VERBOSE", "1")
 	t.Setenv("GIT_TRACE_REDACT", "0")

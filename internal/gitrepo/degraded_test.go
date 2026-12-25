@@ -128,16 +128,12 @@ func TestNoteRefusesACorruptObjectStore(t *testing.T) {
 // TestCommitterIdentRefusesWhenGitWillNotGuess: the ledger commit
 // needs an identity from the repository's own config, and
 // user.useConfigOnly is git's own switch for "do not invent one". The
-// refusal must be named here rather than an exit 128 mid-append.
+// identity the environment exports is not the repository's, so it does
+// not answer for it (stele#675). The refusal must be named here rather
+// than an exit 128 mid-append.
 func TestCommitterIdentRefusesWhenGitWillNotGuess(t *testing.T) {
-	// Not parallel: the identity also comes from the environment, and
-	// clearing it is process-wide.
-	for _, key := range []string{
-		"GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
-		"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "EMAIL",
-	} {
-		t.Setenv(key, "")
-	}
+	t.Setenv("GIT_COMMITTER_NAME", "somebody else")
+	t.Setenv("GIT_COMMITTER_EMAIL", "else@example.test")
 
 	fx := repo(t)
 	git := gitCmd(t, fx.dir)

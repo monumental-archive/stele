@@ -16,59 +16,50 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/proc"
 )
 
-// repoLocal are the environment variables git itself names as
-// repository-local (`git rev-parse --local-env-vars`), plus
-// GIT_NAMESPACE: each decides, independently of `-C dir`, which
-// repository a child git opens, what configuration it reads, or what
-// history a read sees. A git hook exports GIT_DIR, so a child git
-// spawned under a hook (the belt's pre-push runs this package's
-// tests) would silently operate on the hook's repository; an
-// inherited GIT_CONFIG_PARAMETERS or GIT_CONFIG_COUNT would carry
-// configuration past the /dev/null pins; GIT_SHALLOW_FILE, the graft
-// file and the replace-object switches change the history a signed
-// walk reports. Every git this package or its tests spawn scrubs
-// them via Env; nothing else builds a git environment.
+// remoteReach are the git variables a spawned git inherits: the ones
+// that say how to reach a remote, which the machine stele runs on
+// decides. A name ends in "="; a family of names is its prefix.
 //
-// A constant, never git's own answer read at run time: the scrub
-// must not depend on the git it protects against. The test suite
-// reads the installed git's list and reds when a release adds one.
-func repoLocal() []string {
+// A constant, never git's own answer read at run time: what reaches
+// git must not depend on the git it reaches.
+func remoteReach() []string {
 	return []string{
-		"GIT_ALTERNATE_OBJECT_DIRECTORIES=",
-		"GIT_CONFIG=",
-		"GIT_CONFIG_PARAMETERS=",
-		"GIT_CONFIG_COUNT=",
-		"GIT_OBJECT_DIRECTORY=",
-		"GIT_DIR=",
-		"GIT_WORK_TREE=",
-		"GIT_IMPLICIT_WORK_TREE=",
-		"GIT_GRAFT_FILE=",
-		"GIT_INDEX_FILE=",
-		"GIT_NO_REPLACE_OBJECTS=",
-		"GIT_REPLACE_REF_BASE=",
-		"GIT_PREFIX=",
-		"GIT_SHALLOW_FILE=",
-		"GIT_COMMON_DIR=",
-		"GIT_NAMESPACE=",
-		// The pairs GIT_CONFIG_COUNT indexes, by prefix: their
-		// numbers are unbounded, and a pair left behind would be
-		// read by any count an extra later sets.
-		"GIT_CONFIG_KEY_",
-		"GIT_CONFIG_VALUE_",
+		"GIT_ALLOW_PROTOCOL=",
+		"GIT_ASKPASS=",
+		"GIT_EXEC_PATH=",
+		"GIT_SSH=",
+		"GIT_TERMINAL_PROMPT=",
+		"GIT_HTTP_",
+		"GIT_PROXY_",
+		"GIT_SSH_",
+		"GIT_SSL_",
 	}
 }
 
 // Env renders the environment for a spawned git: the process
-// environment minus every repository-local GIT_* variable (so `-C
-// dir` is the ONE way a child git finds its repository, and nothing
-// inherited configures it), with global and
-// system config pinned to /dev/null and lazy fetching refused, plus
-// the caller's extras.
+// environment minus every GIT_* variable except those that say how to
+// reach a remote (remoteReach), with global and system config pinned
+// to /dev/null and lazy fetching refused, plus the caller's extras.
+// Every git this package or its tests spawn runs under it; nothing
+// else builds a git environment.
+//
+// A git variable is dropped because it is git's, never because it is
+// known to do harm (stele#675): each release may add one, and each may
+// change an answer or a record. Under a git hook an inherited GIT_DIR
+// points a child git at the hook's repository, where `-C dir` must be
+// the ONE way it finds its own; GIT_CONFIG_COUNT carries configuration
+// past the /dev/null pins; GIT_SHALLOW_FILE changes the history a
+// signed walk reports; GIT_COMMITTER_NAME signs a permanent ledger
+// with a name nobody gave; GIT_TRACE writes on the stderr an answer is
+// read from. A caller that means to set one passes it as an extra.
+// Every variable that is not git's passes: PATH, HOME, the proxies,
+// the certificates, SSH_AUTH_SOCK.
 //
 // Lazy fetching is the one way a READ networks: in a partial clone, a
 // command that touches an object the fetch withheld asks the promisor
@@ -79,27 +70,14 @@ func repoLocal() []string {
 // and anything that truly needs a withheld object refuses instead.
 // Explicit fetches and pushes are unaffected.
 func Env(extra ...string) []string {
-	out := make([]string, 0, len(os.Environ())+3+len(extra))
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, "GIT_") &&
+			!slices.ContainsFunc(remoteReach(), func(name string) bool { return strings.HasPrefix(kv, name) })
+	})
 
-	for _, kv := range os.Environ() {
-		scrubbed := false
+	env = append(env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_NO_LAZY_FETCH=1")
 
-		for _, loc := range repoLocal() {
-			if strings.HasPrefix(kv, loc) {
-				scrubbed = true
-
-				break
-			}
-		}
-
-		if !scrubbed {
-			out = append(out, kv)
-		}
-	}
-
-	out = append(out, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_NO_LAZY_FETCH=1")
-
-	return append(out, extra...)
+	return append(env, extra...)
 }
 
 // Repo is one local git directory. It holds no notes ref: a repository

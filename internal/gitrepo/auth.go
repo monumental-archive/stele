@@ -24,11 +24,11 @@ import (
 //     on stele#384);
 //   - no prompt opens: no terminal prompt, no askpass program;
 //   - no inherited `-c` setting rides along (GIT_CONFIG_PARAMETERS);
-//   - git's own trace output redacts the header, so an operator who
-//     turned HTTP tracing on with redaction off cannot have the
-//     credential printed into a refusal (measured: with
-//     GIT_CURL_VERBOSE=1 and GIT_TRACE_REDACT=0, git prints the header
-//     twice).
+//   - git's own trace output redacts the header. Env passes on no
+//     trace switch an operator set, and a caller that sets one beside
+//     this still cannot have the credential printed into a refusal
+//     (measured: with GIT_CURL_VERBOSE=1 and GIT_TRACE_REDACT=0, git
+//     prints the header twice).
 //
 // The header is scoped to an HTTP remote's own origin, so it goes to
 // that host alone. A named remote's URL lives in the repository's

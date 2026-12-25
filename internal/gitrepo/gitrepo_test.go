@@ -351,6 +351,60 @@ func TestCloneMaterializesTheScratchTree(t *testing.T) {
 	}
 }
 
+// TestCloneWritesTheLedgerAsTheCommitterItWasGiven: the identity Clone
+// is given is the one the ledger carries for good, whatever identity
+// the environment exports (stele#675).
+func TestCloneWritesTheLedgerAsTheCommitterItWasGiven(t *testing.T) {
+	for _, role := range []string{"AUTHOR", "COMMITTER"} {
+		t.Setenv("GIT_"+role+"_NAME", "somebody else")
+		t.Setenv("GIT_"+role+"_EMAIL", "else@example.test")
+	}
+
+	fx := repo(t)
+	scratch := filepath.Join(t.TempDir(), "repo")
+
+	r, err := gitrepo.Clone(t.Context(), scratch, fx.dir, "",
+		"source-attest", "attest@example.test", "refs/heads/main", notesRef)
+	if err != nil {
+		t.Fatalf("Clone = %v", err)
+	}
+
+	l, err := r.Ledger(notesRef)
+	if err != nil {
+		t.Fatalf("Ledger = %v", err)
+	}
+
+	if aerr := l.AddNote(t.Context(), fx.root, []byte(`{"a":"link"}`)); aerr != nil {
+		t.Fatalf("AddNote = %v", aerr)
+	}
+
+	const want = "source-attest <attest@example.test> / source-attest <attest@example.test>"
+
+	if got := gitCmd(t, scratch)("log", "-1", "--format=%an <%ae> / %cn <%ce>", notesRef); got != want {
+		t.Errorf("the ledger commit's author / committer = %s, want %s", got, want)
+	}
+}
+
+// TestCloneIgnoresAnInheritedObjectFormat: the scratch repository takes
+// git's own default object format, never one the environment names,
+// which would refuse every fetch from an ordinary repository
+// (stele#675).
+func TestCloneIgnoresAnInheritedObjectFormat(t *testing.T) {
+	fx := repo(t)
+
+	t.Setenv("GIT_DEFAULT_HASH", "sha256")
+
+	r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "repo"), fx.dir, "",
+		"source-attest", "attest@example.test", "refs/heads/main", notesRef)
+	if err != nil {
+		t.Fatalf("Clone of a SHA-1 repository = %v", err)
+	}
+
+	if tip, terr := r.Tip(t.Context(), "refs/heads/main"); terr != nil || tip != fx.tip {
+		t.Errorf("Tip = %q, %v, want %q", tip, terr, fx.tip)
+	}
+}
+
 // TestCloneOfAnUnfoundedChain pins the genesis half of the fetch
 // split: a remote WITHOUT the ledger ref is a repository whose chain
 // has not been founded yet — data the engine judges, never a fetch
@@ -633,7 +687,8 @@ func TestPreflightProofs(t *testing.T) {
 // command into the REAL repository (observed live: fixture commits
 // landing on a work branch during push, stele#101's PR); an inherited
 // config variable carries configuration past the /dev/null pins
-// (stele#426). A git release that adds a local variable reds this.
+// (stele#426). A git release that names one of Env's exceptions
+// repository-local reds this.
 func TestEnvScrubsEveryLocalEnvVar(t *testing.T) {
 	out, err := exec.CommandContext(t.Context(), "git", "rev-parse", "--local-env-vars").Output()
 	if err != nil {
@@ -654,6 +709,47 @@ func TestEnvScrubsEveryLocalEnvVar(t *testing.T) {
 		if slices.Contains(names, name) {
 			t.Errorf("Env() carries %s — an inherited repository-local variable reaches every spawned git", kv)
 		}
+	}
+}
+
+// TestEnvPassesOnlyWhatReachesARemote: of git's own variables a child
+// git inherits the ones that say how to reach a remote and no other,
+// and everything that is not git's passes (stele#675).
+func TestEnvPassesOnlyWhatReachesARemote(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		passes bool
+	}{
+		{"GIT_ALLOW_PROTOCOL", true},
+		{"GIT_ASKPASS", true},
+		{"GIT_EXEC_PATH", true},
+		{"GIT_SSH", true},
+		{"GIT_TERMINAL_PROMPT", true},
+		{"GIT_HTTP_USER_AGENT", true},
+		{"GIT_PROXY_COMMAND", true},
+		{"GIT_SSH_COMMAND", true},
+		{"GIT_SSH_VARIANT", true},
+		{"GIT_SSL_CAINFO", true},
+		{"SSH_AUTH_SOCK", true},
+		{"HTTPS_PROXY", true},
+		{"NOT_GIT_TRACE", true},
+		{"GIT_AUTHOR_NAME", false},
+		{"GIT_COMMITTER_NAME", false},
+		{"GIT_CURL_VERBOSE", false},
+		{"GIT_DEFAULT_HASH", false},
+		{"GIT_TRACE", false},
+		// Named like an exception, and not one.
+		{"GIT_ASKPASS_LATER", false},
+		{"GIT_SSHD", false},
+		{"GIT_A_VARIABLE_NO_RELEASE_HAS_YET", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(tt.name, "inherited")
+
+			if got := slices.Contains(gitrepo.Env(), tt.name+"=inherited"); got != tt.passes {
+				t.Errorf("Env() carries the inherited %s = %v, want %v", tt.name, got, tt.passes)
+			}
+		})
 	}
 }
 
