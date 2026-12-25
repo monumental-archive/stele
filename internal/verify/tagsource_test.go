@@ -537,8 +537,8 @@ func TestSourceVSARefusals(t *testing.T) {
 			subjectOf(m)["annotations"] = map[string]any{"sourceRefs": []any{"refs/tags/v1.2.3", "refs/heads/main"}}
 		}), want: "not exactly refs/tags/v1.2.3"},
 		{name: "predicate not a VSA", env: envOf(func(m map[string]any) {
-			m["predicate"] = map[string]any{"surprise": true}
-		}), want: "predicate:"},
+			m["predicate"] = []any{}
+		}), want: "source verdict for v1.2.3: predicate: jsonx: decode: JSON array where Go vsa.Predicate is wanted"},
 		{name: "predicate breaks the format", env: envOf(func(m map[string]any) {
 			predicateOf(m)["verificationResult"] = "MAYBE"
 		}), want: `verificationResult "MAYBE" is neither`},

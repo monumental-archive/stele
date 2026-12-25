@@ -190,7 +190,7 @@ func measureLink(
 		return nil, false, fmt.Errorf("verify: link at %s: the summary half is not a verification summary", rev)
 	}
 
-	vsaPred, err := jsonx.DecodeBytes[vsa.Predicate](vsaStmt.Predicate)
+	vsaPred, err := vsa.Parse(vsaStmt.Predicate)
 	if err != nil {
 		return nil, false, fmt.Errorf("verify: link at %s: vsa predicate: %w", rev, err)
 	}
@@ -249,7 +249,7 @@ func measureHalf(rev, name string, env *chain.Envelope, m Measurer) (*intoto.Sta
 		return nil, "", fmt.Errorf("verify: link at %s: %s did not verify: %w", rev, name, err)
 	}
 
-	stmt, err := jsonx.DecodeBytes[intoto.Statement](stmtBytes)
+	stmt, err := intoto.Parse(stmtBytes)
 	if err != nil {
 		return nil, "", fmt.Errorf("verify: link at %s: %s statement: %w", rev, name, err)
 	}

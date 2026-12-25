@@ -3,8 +3,8 @@
 // which is what makes a fetch here also a proof that the attestation
 // was persisted where the runbook's consumer recipe reads. The API's
 // response envelope is somebody else's schema and decodes leniently
-// (jsonx.DecodeForeign); every bundle inside it is evidence and is
-// judged strictly downstream.
+// (jsonx.DecodeForeign); every bundle inside it is evidence, and is
+// verified and judged downstream.
 package ghstore
 
 import (

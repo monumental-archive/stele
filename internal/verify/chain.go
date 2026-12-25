@@ -420,7 +420,7 @@ func decodeHalf(rev, name string, env *chain.Envelope) (decodedHalf, error) {
 // parseHalf decodes and validates a half's statement — called only
 // after its signature verified.
 func parseHalf(rev, name string, stmtBytes []byte) (*intoto.Statement, error) {
-	stmt, err := jsonx.DecodeBytes[intoto.Statement](stmtBytes)
+	stmt, err := intoto.Parse(stmtBytes)
 	if err != nil {
 		return nil, fmt.Errorf("verify: link at %s: %s statement: %w", rev, name, err)
 	}
@@ -440,7 +440,7 @@ func (w *walker) judgeLinkVSA(rev string, stmt *intoto.Statement, id trust.Ident
 		return nil, fmt.Errorf("verify: link at %s: summary predicate type is not the VSA type", rev)
 	}
 
-	pred, err := jsonx.DecodeBytes[vsa.Predicate](stmt.Predicate)
+	pred, err := vsa.Parse(stmt.Predicate)
 	if err != nil {
 		return nil, fmt.Errorf("verify: link at %s: vsa predicate: %w", rev, err)
 	}

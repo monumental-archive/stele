@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/intoto"
+	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
 // PredicateType is the spec's predicate type URI.
@@ -28,7 +29,7 @@ const (
 // — pinned once, in the package that owns the predicate.
 const SpecVersion = "1.2"
 
-// Predicate is the VSA predicate — decoded strictly, and also the
+// Predicate is the VSA predicate — read by Parse alone, and also the
 // shape both of the org's VSA kinds are EMITTED through (the one
 // assembler: New below). One type owning the field set is what makes
 // a field added for one kind structurally present in the other.
@@ -44,6 +45,14 @@ type Predicate struct {
 	VerifiedLevels     []string                    `json:"verifiedLevels"`
 	DependencyLevels   map[string]int              `json:"dependencyLevels,omitempty"`
 	SlsaVersion        *string                     `json:"slsaVersion,omitempty"`
+}
+
+// Parse reads one predicate as the specification says to: "Consumers
+// MUST ignore unrecognized fields", so one a later version adds changes
+// no verdict. What the predicate must carry is Validate's question, not
+// this one.
+func Parse(b []byte) (*Predicate, error) {
+	return jsonx.DecodeForeign[Predicate](b)
 }
 
 // Verifier identifies who computed the verdict. ID is required; in

@@ -20,7 +20,7 @@ import (
 // in-toto statement, of the type the policy names, whose predicate
 // decodes strictly as the decision's documented field set.
 func decodeDecision(payload []byte, p *policy.Policy) (*intoto.Statement, *decisionPredicate, error) {
-	stmt, err := jsonx.DecodeBytes[intoto.Statement](payload)
+	stmt, err := intoto.Parse(payload)
 	if err != nil {
 		return nil, nil, fmt.Errorf("verified payload is not a statement: %w", err)
 	}

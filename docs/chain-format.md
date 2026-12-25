@@ -149,10 +149,15 @@ agreement.
 | `machineryRef` | The commit of the machinery (action code and policy tree) that produced this link — always a full SHA. |
 | `repaired` | Present **exactly on healed links**: `{at}`, the moment the late link was emitted. Its presence is the deviation marker consumers gate on; absent otherwise. |
 
-Decoding is strict throughout: an unknown field, a key in another
-letter case and a repeated key are refused (`internal/jsonx`), and
-absent is distinguished from null and from zero — the decode types use
-pointer fields precisely so that distinction survives.
+A format stele owns is read strictly: in the note, its envelopes, the
+source-provenance predicate and the ledger pointer, an unknown field is
+refused, and a key in another letter case is an unknown field. A format
+a specification owns is read as the specification says: in the in-toto
+statement and the verification summary, an unknown field is ignored and
+changes no verdict. In both, an object that states a key twice is never
+read (`internal/jsonx`), and absent is distinguished from null and from
+zero — the decode types use pointer fields precisely so that distinction
+survives.
 
 ## The ledger
 
@@ -332,4 +337,6 @@ The format's full refusal list, each entry table-tested:
   with a `gitCommit` digest
 - a `ref`, or a `sourceRefs`, that is not exactly the branch whose
   ledger holds the link
-- unknown fields anywhere a typed decode reads
+- an unknown field in the note, an envelope or the source-provenance
+  predicate
+- a repeated key in a statement, its predicate included
