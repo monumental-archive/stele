@@ -22,10 +22,10 @@ func scriptedClient(t *testing.T, path string, status int, body string) *gh.Clie
 	t.Helper()
 
 	mux := http.NewServeMux()
-	mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc(path, upTo(ladderEnd, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(status)
 		writeBody(w, []byte(body))
-	})
+	}))
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

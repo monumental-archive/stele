@@ -516,7 +516,7 @@ func TestPaginationBound(t *testing.T) {
 
 	page := []byte(`[{"name": "widget", "archived": false, "fork": false}]`)
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(upTo(walkEnd, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Link", "<http://"+r.Host+r.URL.RequestURI()+`>; rel="next"`)
 		writeBody(w, page)
 	}))

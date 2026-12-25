@@ -7,6 +7,7 @@
 package gh
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -21,8 +22,12 @@ func TestSleepDefaultsToTheRealClock(t *testing.T) {
 
 	c := &Client{}
 
+	// A wait that never ends is ended here, as a refusal.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
 	start := time.Now()
-	if err := c.sleep(t.Context(), wait); err != nil {
+	if err := c.sleep(ctx, wait); err != nil {
 		t.Fatalf("sleep = %v", err)
 	}
 

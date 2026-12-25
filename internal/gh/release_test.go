@@ -44,7 +44,7 @@ func releaseServer(t *testing.T, bodies map[string]string, statuses map[string]i
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client()}
+	return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 }
 
 func TestReleaseByTagDecodes(t *testing.T) {
@@ -240,6 +240,7 @@ func TestCommitSHA(t *testing.T) {
 
 	c := gh.New("")
 	c.Base = srv.URL
+	c.Sleep = noWait
 	ownTransport(c, srv)
 
 	got, ok, err := c.CommitSHA(t.Context(), "acme", "canon", "v1.68.8")

@@ -180,7 +180,7 @@ func TestAttestationPagesRefusals(t *testing.T) {
 
 				var srv *httptest.Server
 
-				srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				srv = httptest.NewServer(upTo(walkEnd, func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Link", "<"+srv.URL+r.URL.Path+`?per_page=100&after=again>; rel="next"`)
 					w.Write([]byte(pageOf("a"))) //nolint:errcheck // test server write
 				}))

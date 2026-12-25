@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -130,6 +131,7 @@ func testServer(t *testing.T) *gh.Client {
 	ownTransport(c, srv)
 	c.Base = srv.URL
 	c.Download = srv.URL
+	c.Sleep = noWait
 
 	return c
 }
@@ -430,3 +432,22 @@ func noWait(context.Context, time.Duration) error { return nil }
 // status no ladder runs again, so a ladder that lost its end fails its
 // test rather than holding the run open.
 const ladderEnd = 20
+
+// walkEnd is the same for a listing: more pages than a walk may read.
+const walkEnd = 100
+
+// upTo is h for that many requests, and past them the status no ladder
+// runs again.
+func upTo(most int32, h http.HandlerFunc) http.HandlerFunc {
+	var asked atomic.Int32
+
+	return func(w http.ResponseWriter, r *http.Request) {
+		if asked.Add(1) > most {
+			w.WriteHeader(http.StatusTeapot)
+
+			return
+		}
+
+		h(w, r)
+	}
+}

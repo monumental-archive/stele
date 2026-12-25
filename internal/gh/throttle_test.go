@@ -726,7 +726,7 @@ func TestAttestationStoreThrottleIsTyped(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			srv := httptest.NewServer(upTo(ladderEnd, func(w http.ResponseWriter, _ *http.Request) {
 				tc.respond(w)
 			}))
 			t.Cleanup(srv.Close)

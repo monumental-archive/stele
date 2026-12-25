@@ -42,7 +42,7 @@ func metaServer(t *testing.T, byRef map[string]string, description string) *gh.C
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client()}
+	return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 }
 
 func TestLicenceDetection(t *testing.T) {

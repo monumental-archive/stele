@@ -46,9 +46,12 @@ func statusServer(t *testing.T, status int, header map[string]string, body strin
 
 	return &Client{
 		Base: srv.URL, HTTP: srv.Client(),
-		Sleep: func(context.Context, time.Duration) error { return nil },
+		Sleep: noWait,
 	}
 }
+
+// noWait is the clock of a test that is not about the wait.
+func noWait(context.Context, time.Duration) error { return nil }
 
 // mustRefuse holds one refused step: nothing found, nothing carried,
 // and a refusal that opens as wanted.
@@ -279,7 +282,7 @@ func TestSleepEndsWithItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(why)
 
-	err := Sleep(ctx, time.Hour)
+	err := Sleep(ctx, 5*time.Second)
 	if !errors.Is(err, why) || err.Error() != "interrupted while waiting: "+why.Error() {
 		t.Fatalf("Sleep = %v, want the context's own cause", err)
 	}
