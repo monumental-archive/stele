@@ -1,6 +1,7 @@
 package jsonx_test
 
 import (
+	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -298,8 +299,9 @@ func TestMarshalRefusesUnrenderable(t *testing.T) {
 	t.Parallel()
 
 	got, err := jsonx.Marshal(make(chan int))
-	if want := "jsonx: marshal: json: unsupported type: chan int"; err == nil || err.Error() != want {
-		t.Fatalf("Marshal(chan) = %q, %v; want the refusal %s", got, err, want)
+	_, unsupported := errors.AsType[*json.UnsupportedTypeError](err)
+	if !unsupported || !strings.HasPrefix(err.Error(), "jsonx: marshal: ") {
+		t.Fatalf("Marshal(chan) = %q, %v; want a refusal naming the operation and carrying its cause", got, err)
 	}
 
 	if got != nil {
