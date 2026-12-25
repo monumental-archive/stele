@@ -798,6 +798,7 @@ func TestEmitCommitterRefusals(t *testing.T) {
 		{"never closed", []string{"--committer", "n <e"}, "--committer \"n <e\" is not `Name <email>`"},
 		{"an address alone", []string{"--committer", "<e>"}, `--committer "<e>" names no author`},
 		{"a blank name", []string{"--committer", " <e>"}, `--committer " <e>" names no author`},
+		{"both blank", []string{"--committer", "<>"}, `--committer "<>" names no author`},
 		{"a blank address", []string{"--committer", "n < >"}, `--committer "n < >" names no author`},
 	} {
 		for _, mode := range []string{emitChain, emitChainAppend} {
@@ -813,6 +814,23 @@ func TestEmitCommitterRefusals(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// TestEmitCommitterHelp: both halves say what --committer takes, that it
+// is required, and that nothing stands in for it.
+func TestEmitCommitterHelp(t *testing.T) {
+	t.Parallel()
+
+	const want = "  -committer Name <email>\n" +
+		"    \tName <email> that authors and commits every note this run writes (required): it lands in a " +
+		"permanent ledger, so none is taken from a git config, the environment or the machine\n"
+
+	for _, mode := range []string{emitChain, emitChainAppend} {
+		if got := ranIn(t, newTestEnv(t), []string{verbEmit, mode, "-h"}); got.code != exitOK ||
+			!strings.Contains(got.stdout, want) {
+			t.Errorf("emit %s -h = %d: %s\nwant it to hold %q", mode, got.code, got.stdout, want)
 		}
 	}
 }
