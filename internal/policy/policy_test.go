@@ -104,6 +104,24 @@ func TestLoadValid(t *testing.T) {
 	}
 }
 
+// TestLoadEvaluator: a required property may name the built-in that
+// proves it, and the name reaches the policy as declared.
+func TestLoadEvaluator(t *testing.T) {
+	t.Parallel()
+
+	const since = `"since": "2026-08-09T16:29:06+01:00"`
+
+	p, err := policyfile.Load([]byte(mutate(t, since, since+`, "evaluator": "linear-history"`)))
+	if err != nil {
+		t.Fatalf("Load = %v, want a property naming its evaluator to load", err)
+	}
+
+	got := p.Source.ProtectedBranches[0].Levels[0].RequiredProperties[0].Evaluator
+	if got == nil || *got != "linear-history" {
+		t.Errorf("evaluator = %v, want linear-history", got)
+	}
+}
+
 // TestLoadWithoutDecision pins the optional section: a release
 // decision is an obligation an org declares, never a precondition of
 // using the verifier — a fresh adopter or a single repository omits
@@ -144,7 +162,7 @@ func TestLoadTemplatedIdentities(t *testing.T) {
 
 	const (
 		field     = "trust.provenance.signerWorkflow"
-		admits    = " — it admits only {owner} and {repo}"
+		admits    = " — it admits only {owner} {repo}"
 		malformed = field + " must be present and owner/repo/path-to-workflow"
 	)
 
@@ -190,7 +208,7 @@ func TestLoadTemplatedIdentities(t *testing.T) {
 		}
 
 		for _, ph := range []string{"{tag}", "{version}"} {
-			want := f.field + " carries placeholder " + ph + " — it admits only {owner} and {repo}"
+			want := f.field + " carries placeholder " + ph + " — it admits only {owner} {repo}"
 			if err := load("https://forge.example/{owner}/{repo}@" + ph); err == nil ||
 				!strings.Contains(err.Error(), want) {
 				t.Errorf("Load %s carrying %s = %v, want %q", f.field, ph, err, want)
@@ -289,7 +307,7 @@ func TestLoadRefusals(t *testing.T) {
 			"verifier workflow absent",
 			`"verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml",`,
 			``,
-			"trust.verdict.verifierWorkflow",
+			"trust.verdict.verifierWorkflow must be present and owner/repo/path-to-workflow",
 		},
 		{
 			"legacy verdict repo malformed",
@@ -303,6 +321,14 @@ func TestLoadRefusals(t *testing.T) {
 			`"tag": "v0.1.0", "signerWorkflow": "acme/signer/.github/workflows/sign.yml"`,
 			`"tag": "v0.1.0", "signerWorkflow": "nope"`,
 			"legacyVerdicts[0].signerWorkflow",
+		},
+		{
+			"the second legacy verdict's signer malformed",
+			`"legacyVerdicts": [`,
+			`"legacyVerdicts": [
+        {"repository": "acme/lab", "tag": "v0.0.9", "signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
+        {"repository": "acme/lab", "tag": "v0.0.8", "signerWorkflow": "nope"},`,
+			"trust.verdict.legacyVerdicts[1].signerWorkflow must be present and owner/repo/path-to-workflow",
 		},
 		{
 			"decision signer malformed",
@@ -346,7 +372,7 @@ func TestLoadRefusals(t *testing.T) {
 			"resourceUri unknown placeholder",
 			`"resourceUri": "pkg:github/{owner}/{repo}@v{version}"`,
 			`"resourceUri": "pkg:github/{blorp}/{repo}@v{version}"`,
-			"unknown placeholder {blorp}",
+			"build.resourceUri carries placeholder {blorp} — it admits only {owner} {repo} {tag} {version}",
 		},
 		{
 			"sourceRepository empty",
@@ -358,7 +384,7 @@ func TestLoadRefusals(t *testing.T) {
 			"build level malformed",
 			`"targetLevel": "SLSA_BUILD_LEVEL_3"`,
 			`"targetLevel": "SLSA_BUILD_L3"`,
-			"build.targetLevel",
+			"build.targetLevel must be present and SLSA_<TRACK>_LEVEL_<N>",
 		},
 		{"runner environments absent", `,
     "runnerEnvironments": ["github-hosted"]`, ``, "build.runnerEnvironments is absent"},
@@ -366,13 +392,20 @@ func TestLoadRefusals(t *testing.T) {
 			"runner environments empty",
 			`"runnerEnvironments": ["github-hosted"]`,
 			`"runnerEnvironments": []`,
-			"build.runnerEnvironments is empty",
+			"build.runnerEnvironments is empty — a policy admitting no runner environment admits no release",
+		},
+		{
+			"the first runner environment entry empty",
+			`"runnerEnvironments": ["github-hosted"]`,
+			`"runnerEnvironments": ["", "github-hosted"]`,
+			"build.runnerEnvironments[0] is empty",
 		},
 		{
 			"a runner environment entry empty",
 			`"runnerEnvironments": ["github-hosted"]`,
 			`"runnerEnvironments": ["github-hosted", ""]`,
-			"build.runnerEnvironments[1] is empty",
+			"build.runnerEnvironments[1] is empty — a certificate stating no runner environment" +
+				" is not one this list can name",
 		},
 		{
 			"the retired runner boolean is an unknown key",
@@ -384,7 +417,7 @@ func TestLoadRefusals(t *testing.T) {
 			"source identity unknown placeholder",
 			`source-attest.yml@refs/heads/main"`,
 			`source-attest.yml@{ref}"`,
-			"unknown placeholder {ref}",
+			"source.identity carries placeholder {ref} — it admits only {owner} {repo}",
 		},
 		{
 			"source predicate not https",
@@ -453,7 +486,7 @@ func TestLoadRefusals(t *testing.T) {
           {"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}
         ]}]`,
 			`"levels": []`,
-			"protectedBranches[0].levels is absent or empty",
+			"source.protectedBranches[0].levels is absent or empty — a level established by nothing is claimed by anything",
 		},
 		{
 			"a level claim naming no readable level",
@@ -482,7 +515,7 @@ func TestLoadRefusals(t *testing.T) {
 			"a required property with no name",
 			`{"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}`,
 			`{"name": "", "since": "2026-08-09T16:29:06+01:00"}`,
-			"name is absent or empty",
+			"source.protectedBranches[0].levels[0].requiredProperties[0].name is absent or empty",
 		},
 		{
 			"branch level malformed",
@@ -496,7 +529,8 @@ func TestLoadRefusals(t *testing.T) {
           {"name": "ACME_SOURCE_GATED", "since": "2026-08-09T16:29:06+01:00"}
         ]}]`,
 			`"levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": []}]`,
-			"requiredProperties is absent or empty",
+			"source.protectedBranches[0].levels[0].requiredProperties is absent or empty" +
+				" — a level required by nothing is claimed by anything",
 		},
 		{
 			"property outside prefix",
@@ -556,7 +590,7 @@ func TestLoadRefusals(t *testing.T) {
 			`"propertyPrefix": "ACME_SOURCE_"`,
 			`"legacyIdentity": {"identity": "https://github.com/{owner}/{repo}/old.yml@{ref}"},` +
 				` "propertyPrefix": "ACME_SOURCE_"`,
-			"source.legacyIdentity.identity carries unknown placeholder {ref}",
+			"source.legacyIdentity.identity carries placeholder {ref} — it admits only {owner} {repo}",
 		},
 		{
 			"legacy identity is the current identity",
@@ -813,7 +847,7 @@ func TestLoadClaimsTable(t *testing.T) {
 		{
 			"the table's own validation runs at load",
 			`{"properties": [{"name": "ACME_SOURCE_GATED", "scope": "branchRules"}]}`,
-			"declares no match",
+			"source.claims.properties[ACME_SOURCE_GATED] is rules-scoped but declares no match",
 		},
 		{
 			"a matcher outside the language",
@@ -851,6 +885,43 @@ func TestEnrichmentAbsent(t *testing.T) {
 
 	if p.Build.Enrichment != nil {
 		t.Errorf("build.enrichment = %+v, want nil when undeclared", p.Build.Enrichment)
+	}
+}
+
+// TestLoadSectionsAbsent: every section but trust.provenance is an
+// obligation an org may not have, and a policy without it loads.
+func TestLoadSectionsAbsent(t *testing.T) {
+	t.Parallel()
+
+	const provenance = `{"schema": %d, "issuer": "https://token.example.com",
+  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}}}`
+
+	p, err := policyfile.Load(fmt.Appendf(nil, provenance, jsonx.Epoch))
+	if err != nil {
+		t.Fatalf("Load = %v, want provenance alone to be a policy", err)
+	}
+
+	if p.Trust.Verdict != nil || p.Trust.Decision != nil || p.Build != nil || p.Source != nil {
+		t.Errorf("Load = %+v, want every undeclared section absent", p)
+	}
+}
+
+// TestEnrichmentNames: a claim must carry the required names and may
+// carry the permitted ones; any other name is outside the closed set.
+func TestEnrichmentNames(t *testing.T) {
+	t.Parallel()
+
+	e := policy.Enrichment{Required: []string{"toolbelt-lock"}, Permitted: []string{"Cargo.lock"}}
+
+	for name, want := range map[string]struct{ requires, permits bool }{
+		"toolbelt-lock": {requires: true, permits: true},
+		"Cargo.lock":    {permits: true},
+		"go.sum":        {},
+	} {
+		if e.Requires(name) != want.requires || e.Permits(name) != want.permits {
+			t.Errorf("%s: Requires = %t, Permits = %t; want %t, %t",
+				name, e.Requires(name), e.Permits(name), want.requires, want.permits)
+		}
 	}
 }
 

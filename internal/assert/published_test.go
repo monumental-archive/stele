@@ -130,7 +130,7 @@ func TestPublishedPolicyRefusals(t *testing.T) {
 		{
 			"an unknown placeholder",
 			reg(`{"extension": ".crate", "url": "https://x.example/{owner}/{file}"}`),
-			"published.registries[0].url carries placeholder {owner} — the vocabulary is",
+			"published.registries[0].url carries placeholder {owner} — it admits only {file} {name} {version} {basename}",
 		},
 		{
 			"a coordinate placeholder with no coordinate",
@@ -146,7 +146,7 @@ func TestPublishedPolicyRefusals(t *testing.T) {
 		{
 			"an unknown placeholder before a coordinate one",
 			reg(`{"extension": ".crate", "url": "https://x.example/{file}/{owner}/{name}"}`),
-			"published.registries[0].url carries placeholder {owner} — the vocabulary is",
+			"published.registries[0].url carries placeholder {owner} — it admits only {file} {name} {version} {basename}",
 		},
 		{
 			"a template that is no URL around its placeholders",
