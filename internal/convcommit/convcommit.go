@@ -22,7 +22,7 @@
 //     do with an unconventional commit is a policy judgement, and a
 //     zero-valued Commit would make it look like a decided one.
 //
-// Two readings are this package's own. §10 lets a footer's value contain
+// Three readings are this package's own. §10 lets a footer's value contain
 // "spaces and newlines" and does not say whether it crosses a blank
 // line. Here a footer's value is its paragraph, the reading git's own
 // trailers have: the value keeps its line breaks and ends at a blank
@@ -33,6 +33,12 @@
 // value starts on the next line, git's message cleanup strips the space
 // that ended the token's own, and a reader that asks for it takes a
 // declared break for prose.
+//
+// The spec does not say which characters a scope or a description may
+// hold. Here each is one line of text (OneLine). Git folds the line ends
+// of a subject itself and keeps every other control character; this
+// package folds those too, because its values are printed on lines that
+// programs read and into a changelog.
 package convcommit
 
 import (
@@ -40,6 +46,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // ErrNotConventional reports a message with no conventional header. It
@@ -128,7 +135,7 @@ func parseHeader(header string) (Commit, error) {
 		return Commit{}, ErrNotConventional
 	}
 
-	description = strings.TrimSpace(description)
+	description = OneLine(description)
 	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if description == "" {
 		return Commit{}, fmt.Errorf("%w: no description after the type", ErrNotConventional)
@@ -171,7 +178,7 @@ func splitTypeScope(prefix string) (typeScope, error) {
 			return typeScope{}, fmt.Errorf("%w: scope is not closed", ErrNotConventional)
 		}
 
-		ts = typeScope{typ: prefix[:open], scope: prefix[open+1 : len(prefix)-1]}
+		ts = typeScope{typ: prefix[:open], scope: OneLine(prefix[open+1 : len(prefix)-1])}
 		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if ts.scope == "" {
 			return typeScope{}, fmt.Errorf("%w: scope is empty", ErrNotConventional)
@@ -243,13 +250,23 @@ func parseFooters(lines []string) []Footer {
 	return footers
 }
 
+// OneLine folds a value to one line of text: every run of whitespace and
+// control characters is one space, and none stands at either end. A value
+// of nothing else is empty.
+func OneLine(value string) string {
+	return strings.Join(strings.FieldsFunc(value, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+}
+
 // Type reports the commit type, lowercased (§15).
 func (c *Commit) Type() string { return c.typ }
 
-// Scope reports the commit scope, lowercased, empty when absent.
+// Scope reports the commit scope, one line of text, lowercased, empty
+// when absent.
 func (c *Commit) Scope() string { return c.scope }
 
-// Description reports the header's description.
+// Description reports the header's description, one line of text.
 func (c *Commit) Description() string { return c.description }
 
 // Footers reports the trailers in the order written.

@@ -471,6 +471,19 @@ func TestRenderEntries(t *testing.T) {
 			want:    "\n### Fixed\n\n- a range - inside a set - is read.\n",
 		},
 		{
+			name: "an entry whose subject holds a carriage return is one line",
+			commits: []string{
+				"fix(cli\rx): one thing\r## [9.9.9] - forged\r\rBREAKING CHANGE: the flag is gone",
+			},
+			want: "\n### Fixed\n\n" +
+				"- **cli x:** one thing ## [9.9.9] - forged BREAKING CHANGE: the flag is gone\n",
+		},
+		{
+			name:    "a footer's escape sequence is a space",
+			commits: []string{"fix: a subject\n\nRelease-Note: a\x1b[31m red\x1b[0m word"},
+			want:    "\n### Fixed\n\n- a [31m red [0m word\n",
+		},
+		{
 			name: "a breaking commit prints its note under its type and its break under Breaking",
 			commits: []string{
 				"feat: one flag (#1)\n\nRelease-Note: there is one flag.\nBREAKING CHANGE: the old flag is gone.",
