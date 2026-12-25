@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -141,12 +142,12 @@ func (r *Repo) Parents(ctx context.Context, rev string) ([]string, error) {
 		return nil, fmt.Errorf("gitrepo: parents of %s: %w", rev, err)
 	}
 
-	fields := strings.Fields(string(out))
-	if len(fields) == 0 || fields[0] != rev {
+	self, parents, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	if self != rev {
 		return nil, fmt.Errorf("gitrepo: rev-list for %s returned %q", rev, out)
 	}
 
-	return fields[1:], nil
+	return strings.Fields(parents), nil
 }
 
 // CommitTime returns rev's committer time in strict ISO 8601 — the
@@ -200,8 +201,11 @@ func (r *Repo) CommitterIdent(ctx context.Context) error {
 // reaches a remote, and a run that does not call it does not network.
 func Clone(ctx context.Context, dir, remote, token, name, email, branch, notesRef string) (*Repo, error) {
 	switch {
+	//mutants:equivalent conditional_binary 7 == <= no string sorts before the empty one
 	case remote == "":
 		return nil, errors.New("gitrepo: a remote is required to clone")
+	//mutants:equivalent conditional_binary 7 == <= no string sorts before the empty one
+	//mutants:equivalent conditional_binary 21 == <= no string sorts before the empty one
 	case name == "" || email == "":
 		return nil, errors.New("gitrepo: a committer name and email are required — every note this writes" +
 			" carries its author into a permanent ledger")
@@ -232,9 +236,9 @@ func Clone(ctx context.Context, dir, remote, token, name, email, branch, notesRe
 		return nil, fmt.Errorf("gitrepo: init %s: %w", dir, err)
 	}
 
-	for _, cfg := range [][2]string{{"user.name", name}, {"user.email", email}} {
-		if _, err := r.git(ctx, "config", cfg[0], cfg[1]); err != nil {
-			return nil, fmt.Errorf("gitrepo: config %s: %w", cfg[0], err)
+	for _, cfg := range []struct{ key, value string }{{"user.name", name}, {"user.email", email}} {
+		if _, err := r.git(ctx, "config", cfg.key, cfg.value); err != nil {
+			return nil, fmt.Errorf("gitrepo: config %s: %w", cfg.key, err)
 		}
 	}
 
@@ -246,34 +250,34 @@ func Clone(ctx context.Context, dir, remote, token, name, email, branch, notesRe
 		return nil, fmt.Errorf("gitrepo: fetching %s from %s: %w", branch, remote, err)
 	}
 
-	// The ledger is fetched only if the remote has it: absence is the
-	// unfounded chain the genesis run exists to found, judged by the
-	// engine — never a fetch failure. The probe is ls-remote, asked
-	// deterministically (empty output IS the answer), not a parse of
-	// the strict fetch's error text.
-	hasLedger, err := r.remoteHasRef(ctx, remote, token, notesRef)
-	if err != nil {
+	if err := r.fetchFounded(ctx, remote, token, notesRef); err != nil {
 		return nil, err
-	}
-
-	if hasLedger {
-		if _, err := r.gitAuth(ctx, remote, token, "fetch", "-q", remote, "+"+notesRef+":"+notesRef); err != nil {
-			return nil, fmt.Errorf("gitrepo: fetching %s from %s: %w", notesRef, remote, err)
-		}
 	}
 
 	return r, nil
 }
 
-// remoteHasRef reports whether the remote currently has the exact
-// ref, via ls-remote — zero matching lines means absent.
-func (r *Repo) remoteHasRef(ctx context.Context, remote, token, ref string) (bool, error) {
-	out, err := r.gitAuth(ctx, remote, token, "ls-remote", "--refs", remote, ref)
+// fetchFounded fetches the ledger if the remote has it: absence is the
+// unfounded chain the genesis run exists to found, judged by the
+// engine — never a fetch failure. The probe is ls-remote, asked
+// deterministically (empty output IS the answer), not a parse of a
+// strict fetch's error text.
+func (r *Repo) fetchFounded(ctx context.Context, remote, token, notesRef string) error {
+	listed, err := r.gitAuth(ctx, remote, token, "ls-remote", "--refs", remote, notesRef)
 	if err != nil {
-		return false, fmt.Errorf("gitrepo: probing %s on %s: %w", ref, remote, err)
+		return fmt.Errorf("gitrepo: probing %s on %s: %w", notesRef, remote, err)
 	}
 
-	return strings.TrimSpace(string(out)) != "", nil
+	//mutants:equivalent conditional_binary 5 == <= a length is never negative
+	if len(listed) == 0 {
+		return nil
+	}
+
+	if _, err := r.gitAuth(ctx, remote, token, "fetch", "-q", remote, "+"+notesRef+":"+notesRef); err != nil {
+		return fmt.Errorf("gitrepo: fetching %s from %s: %w", notesRef, remote, err)
+	}
+
+	return nil
 }
 
 // gitAuth runs one network subcommand against remote. With a token, the
@@ -282,6 +286,7 @@ func (r *Repo) remoteHasRef(ctx context.Context, remote, token, ref string) (boo
 // prints carry none (stele#395). Anonymous (file-protocol remotes,
 // tests) the command runs exactly as any other.
 func (r *Repo) gitAuth(ctx context.Context, remote, token string, args ...string) ([]byte, error) {
+	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if token == "" {
 		return r.git(ctx, args...)
 	}
@@ -293,21 +298,21 @@ func (r *Repo) gitAuth(ctx context.Context, remote, token string, args ...string
 // environment: no user config, no system config — a verifier's read
 // of the object store must not vary with the operator's dotfiles.
 func (r *Repo) git(ctx context.Context, args ...string) ([]byte, error) {
-	return r.gitIn(ctx, nil, args...)
+	return r.run(ctx, nil, nil, args...)
 }
 
 // gitIn is git with bytes on stdin — how note content reaches
 // `notes add -F -` without ever transiting a string variable that
 // could normalise it.
 func (r *Repo) gitIn(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
-	return r.run(ctx, nil, stdin, args...)
+	return r.run(ctx, nil, bytes.NewReader(stdin), args...)
 }
 
 // run is the one spawn: git in the repository, under the hermetic
-// environment plus extra, with stdin when given. A failure names the
-// arguments — they are what makes it diagnosable, and no argument
-// carries a credential — then git's own words.
-func (r *Repo) run(ctx context.Context, extra []string, stdin []byte, args ...string) ([]byte, error) {
+// environment plus extra, reading stdin, or nothing when it is nil. A
+// failure names the arguments — they are what makes it diagnosable, and
+// no argument carries a credential — then git's own words.
+func (r *Repo) run(ctx context.Context, extra []string, stdin io.Reader, args ...string) ([]byte, error) {
 	full := append([]string{"-C", r.dir}, args...)
 
 	// The argument vector is built from validated inputs and this
@@ -320,10 +325,7 @@ func (r *Repo) run(ctx context.Context, extra []string, stdin []byte, args ...st
 
 	var stdout, stderr bytes.Buffer
 
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
-	}
-
+	cmd.Stdin = stdin
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 

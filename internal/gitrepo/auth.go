@@ -42,6 +42,7 @@ func AuthEnv(remote, token string) []string {
 		{"core.askPass", ""},
 	}
 
+	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if token != "" {
 		header := "AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))
 		cfg = append(cfg, [2]string{headerKey(remote), header})
@@ -64,6 +65,7 @@ func AuthEnv(remote, token string) []string {
 // headerKey is the config key the header is set under: scoped to an
 // HTTP remote's origin, unscoped for anything else.
 func headerKey(remote string) string {
+	//mutants:equivalent conditional_binary 95 != > no string sorts before the empty one
 	if u, err := url.Parse(remote); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" {
 		return "http." + u.Scheme + "://" + u.Host + "/.extraheader"
 	}

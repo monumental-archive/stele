@@ -152,11 +152,11 @@ func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
 	}
 
 	// Every entry the issue names ran with the token: the clone's
-	// branch fetch, its probe (remoteHasRef) and its ledger fetch; then
+	// branch fetch, its ledger probe and its ledger fetch; then
 	// FetchNotes — the second ledger fetch — the push proof and the
 	// push.
 	for entry, want := range map[string]int{
-		"Clone branch fetch": 1, "remoteHasRef": 1, "ledger fetch (Clone, FetchNotes)": 2,
+		"Clone branch fetch": 1, "ledger probe": 1, "ledger fetch (Clone, FetchNotes)": 2,
 		"DryRunPushNotes": 1, "PushNotes": 1,
 	} {
 		if seen[entry] != want {
@@ -209,7 +209,7 @@ func TestAnAnonymousCallSetsNoCredentialConfig(t *testing.T) {
 func emitEntry(args []string) string {
 	switch {
 	case slices.Contains(args, "ls-remote"):
-		return "remoteHasRef"
+		return "ledger probe"
 	case slices.Contains(args, "push") && slices.Contains(args, "--dry-run"):
 		return "DryRunPushNotes"
 	case slices.Contains(args, "push"):
@@ -261,21 +261,20 @@ func assertAuthPairOnly(t *testing.T, entry string, run standin.Call) {
 		}
 	}
 
-	if !helperEmptied(run.Env) {
+	if !emptied(run.Env, "credential.helper") {
 		t.Fatalf("%s: no emptied credential.helper in the environment config", entry)
 	}
 }
 
-// helperEmptied reports whether the environment config resets the
-// credential helper list to empty.
-func helperEmptied(env []string) bool {
+// emptied reports whether the environment config sets key to nothing.
+func emptied(env []string, key string) bool {
 	for _, kv := range env {
-		key, value, _ := strings.Cut(kv, "=")
-		if !strings.HasPrefix(key, "GIT_CONFIG_KEY_") || value != "credential.helper" {
+		name, value, _ := strings.Cut(kv, "=")
+		if !strings.HasPrefix(name, "GIT_CONFIG_KEY_") || value != key {
 			continue
 		}
 
-		n := strings.TrimPrefix(key, "GIT_CONFIG_KEY_")
+		n := strings.TrimPrefix(name, "GIT_CONFIG_KEY_")
 		if slices.Contains(env, "GIT_CONFIG_VALUE_"+n+"=") {
 			return true
 		}
@@ -351,6 +350,9 @@ func TestAuthEnv(t *testing.T) {
 		{name: "a named remote", remote: "origin", token: "t", key: "http.extraheader"},
 		{name: "a file remote", remote: "file:///srv/widget.git", token: "t", key: "http.extraheader"},
 		{name: "an scp-like remote", remote: "git@github.com:acme/widget.git", token: "t", key: "http.extraheader"},
+		{name: "an ssh remote", remote: "ssh://git@github.com/acme/widget.git", token: "t", key: "http.extraheader"},
+		{name: "a git remote", remote: "git://github.com/acme/widget.git", token: "t", key: "http.extraheader"},
+		{name: "an https remote naming no host", remote: "https:///widget.git", token: "t", key: "http.extraheader"},
 		{name: "no token", remote: "https://github.com/acme/widget.git"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -367,8 +369,10 @@ func TestAuthEnv(t *testing.T) {
 				}
 			}
 
-			if !helperEmptied(env) {
-				t.Fatalf("AuthEnv leaves the credential helper list alone: %q", env)
+			for _, key := range []string{"credential.helper", "core.askPass"} {
+				if !emptied(env, key) {
+					t.Fatalf("AuthEnv leaves %s alone: %q", key, env)
+				}
 			}
 
 			if keyed := headerKeyIn(env); keyed != tc.key {

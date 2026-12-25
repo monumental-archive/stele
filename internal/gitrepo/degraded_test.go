@@ -60,8 +60,9 @@ func TestSHA256RepositoryIsRefusedByName(t *testing.T) {
 		t.Fatalf("tip = %q, want a 64-hex SHA-256 object id", fx.tip)
 	}
 
-	if _, err := r.Tip(t.Context(), "refs/heads/main"); err == nil || !strings.Contains(err.Error(), "not a commit") {
-		t.Errorf("Tip = %v, want the non-revision refusal", err)
+	if tip, err := r.Tip(t.Context(), "refs/heads/main"); tip != "" || err == nil ||
+		!strings.Contains(err.Error(), "not a commit") {
+		t.Errorf("Tip = %q, %v, want the non-revision refusal", tip, err)
 	}
 
 	if _, err := r.Snapshot(t.Context(), "refs/heads/main", notesRef); err == nil ||
@@ -93,7 +94,7 @@ func TestParentsRequiresAFullRevision(t *testing.T) {
 		t.Fatalf("Open = %v", err)
 	}
 
-	for _, name := range []string{"HEAD", fx.tip[:8]} {
+	for _, name := range []string{"HEAD", "main", fx.tip[:8]} {
 		if _, err := r.Parents(t.Context(), name); err == nil || !strings.Contains(err.Error(), "rev-list for") {
 			t.Errorf("Parents(%q) = %v, want the echo refusal", name, err)
 		}
