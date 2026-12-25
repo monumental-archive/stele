@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gitfetch"
@@ -564,6 +565,7 @@ func TestCheckedTagsReadsATagThroughAUsableGit(t *testing.T) {
 	s := gitRemotes(t, map[string]*gittest.Repo{"acme/widget": r})(
 		gitfetch.Want{Tags: true, Shallow: true}, t.Logf,
 	)
+	s.Fetcher = &gitfetch.Fetcher{Sleep: func(context.Context, time.Duration) error { return nil }}
 
 	t.Cleanup(func() {
 		if err := s.Close(); err != nil {
