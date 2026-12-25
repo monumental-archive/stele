@@ -395,7 +395,7 @@ func parseDeriveArgs(e *env, mode string, args []string) (*deriveArgs, error) {
 		fs.StringVar(&da.notes.order, "group-order", "Breaking,Added,Changed,Fixed,Documentation",
 			"headings in the order they render; rendering never depends on map order")
 		fs.StringVar(&da.notes.breaking, "breaking-group", "Breaking",
-			"heading every break is listed under; empty lists a breaking commit under its type alone")
+			"heading breaking changes are lifted into; empty leaves them in their type's group")
 		fs.StringVar(&da.notes.compareURL, "compare-url", "",
 			"URL prefix a <previous>...<version> range appends to; empty renders plain text")
 		fs.StringVar(&da.notes.releaseURL, "release-url", "",
