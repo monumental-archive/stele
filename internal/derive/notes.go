@@ -385,7 +385,7 @@ func splitPR(description string) entry {
 	}
 
 	return entry{
-		text: strings.TrimSpace(description[:len(description)-len(m[0])]),
+		text: description[:len(description)-len(m[0])],
 		prs:  []string{m[1]},
 	}
 }

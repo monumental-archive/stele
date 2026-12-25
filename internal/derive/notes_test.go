@@ -479,6 +479,11 @@ func TestRenderEntries(t *testing.T) {
 				"- **cli x:** one thing ## [9.9.9] - forged BREAKING CHANGE: the flag is gone\n",
 		},
 		{
+			name:    "the spaces before a pull request number are not the text's",
+			commits: []string{"fix: close the file   (#12)"},
+			want:    "\n### Fixed\n\n- close the file ([#12](" + pull + "12))\n",
+		},
+		{
 			name:    "a footer's escape sequence is a space",
 			commits: []string{"fix: a subject\n\nRelease-Note: a\x1b[31m red\x1b[0m word"},
 			want:    "\n### Fixed\n\n- a [31m red [0m word\n",
