@@ -68,7 +68,7 @@ func TestParseTag(t *testing.T) {
 		want    string
 		refusal string
 	}{
-		{name: "plain tag", prefix: "v", in: "v1.2.3", want: "1.2.3"},
+		{name: "plain tag", prefix: derive.DefaultTagPrefix, in: "v1.2.3", want: "1.2.3"},
 		{name: "prerelease tag", prefix: "v", in: "v1.0.0-rc.1", want: "1.0.0-rc.1"},
 		{name: "build metadata tag", prefix: "v", in: "v1.0.0+exp.sha.5114f8", want: "1.0.0+exp.sha.5114f8"},
 		// A real monorepo namespace, from a repository carrying seven.

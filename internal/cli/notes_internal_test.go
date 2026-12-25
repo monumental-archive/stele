@@ -23,6 +23,11 @@ func releaseHistory() *stubHistory {
 	}
 }
 
+// firstSection is the section releaseHistory's release adds to a
+// changelog.
+const firstSection = "## 1.1.0 - 2026-08-16\n" +
+	"\n### Added\n\n- add a thing (#12)\n\n### Fixed\n\n- repair another (#13)\n"
+
 // outcome is one invocation's result, kept together because three bare
 // results in a fixed order is the shape a caller transposes.
 type outcome struct {
@@ -193,8 +198,7 @@ func TestNotesSplicesIntoAChangelog(t *testing.T) {
 
 	// Newest first: the new section precedes the one it supersedes, a
 	// blank line between them, and nothing else of the file moves.
-	want := preamble + "## 1.1.0 - 2026-08-16\n" +
-		"\n### Added\n\n- add a thing (#12)\n\n### Fixed\n\n- repair another (#13)\n\n" + older
+	want := preamble + firstSection + "\n" + older
 	if content := readFile(t, path); content != want {
 		t.Errorf("content =\n%s\nwant\n%s", content, want)
 	}
@@ -241,8 +245,8 @@ func TestNotesSpliceIntoAnEmptyChangelog(t *testing.T) {
 		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
 	}
 
-	if content := readFile(t, path); !strings.HasPrefix(content, "# Changelog\n\nNothing yet.\n\n## 1.1.0 - ") {
-		t.Errorf("content =\n%s\nwant the section below the preamble", content)
+	if content, want := readFile(t, path), "# Changelog\n\nNothing yet.\n\n"+firstSection; content != want {
+		t.Errorf("content =\n%s\nwant the section below the preamble, and nothing after it\n%s", content, want)
 	}
 }
 
@@ -301,8 +305,8 @@ func TestNotesSpliceIntoAnEmptyFile(t *testing.T) {
 		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
 	}
 
-	if content := readFile(t, path); !strings.HasPrefix(content, "## 1.1.0 - ") {
-		t.Errorf("content =\n%s\nwant the section on the first line", content)
+	if content := readFile(t, path); content != firstSection {
+		t.Errorf("content =\n%s\nwant the section on the first line, and nothing else\n%s", content, firstSection)
 	}
 }
 
@@ -318,7 +322,7 @@ func TestNotesSpliceMissingFile(t *testing.T) {
 }
 
 func TestParseGroups(t *testing.T) {
-	groups, err := parseGroups(" feat=Added ,, fix=Fixed , ")
+	groups, err := parseGroups(" feat = Added ,, fix=Fixed , ")
 	if err != nil {
 		t.Fatalf("parseGroups: %v", err)
 	}

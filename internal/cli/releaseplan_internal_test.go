@@ -717,7 +717,7 @@ func TestReleasePlanCarriesEachFailure(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			says: "derive notes: writing the changelog",
+			says: "derive notes: writing the changelog: --changelog: open ",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

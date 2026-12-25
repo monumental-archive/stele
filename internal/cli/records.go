@@ -55,7 +55,6 @@ func readRecords(ctx context.Context, history deriveHistory, from string, da *de
 		// holds no line.
 		now := recorded
 
-		//mutants:equivalent branch_condition 3 slices.Contains(changed,\spath) true an unchanged file reads the same
 		if slices.Contains(changed, path) {
 			if now, _, err = history.FileAt(ctx, da.ref, path); err != nil {
 				return nil, err
