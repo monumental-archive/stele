@@ -84,7 +84,7 @@ func TestAssertInventoryJSON(t *testing.T) {
 		t.Fatalf("Run = %d, want %d (stderr: %s)", code, command.ExitRefused, stderr.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 	if doc.Verdict == nil || *doc.Verdict != "FAIL" {
 		t.Fatalf("verdict = %v, want FAIL", doc.Verdict)
 	}

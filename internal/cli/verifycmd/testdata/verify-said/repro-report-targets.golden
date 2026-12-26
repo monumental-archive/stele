@@ -1,0 +1,6 @@
+exit 4
+--- stdout
+{"target":"verify repro","subject":"acme/lab@v0.26.0","verdict":"CANNOT_JUDGE","population":{"size":1,"expected":2,"source":"declared","detail":"declared zig-binary rebuild targets"},"facts":[{"name":"rebuiltArtifacts","value":"1"},{"name":"subjectTyping","value":"manifest"},{"name":"classScope","value":"zig-binary"},{"name":"targetScope","value":"x86_64-linux,riscv64"},{"name":"judgedArtifacts","value":"1"}],"findings":[{"subject":"riscv64","assertion":"repro/target-not-typed","detail":"no artifact in the judged scope was built for this target"}]}
+--- stderr
+verify: repro: lab-linux.tar.gz reproduced
+stele verify: the run could not see enough to judge

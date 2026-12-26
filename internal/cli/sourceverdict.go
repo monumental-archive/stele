@@ -23,76 +23,14 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"regexp"
 	"time"
 
 	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/command"
-	"github.com/monumental-archive/stele/internal/gitrepo"
-	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
-
-// sourceGit is what the source verdict reads from the local clone:
-// the histories the chain walks read and the tag objects.
-type sourceGit interface {
-	verify.HistorySource
-	sourceTags
-}
-
-// walkRepo is a repository as the walks take their histories from it:
-// one snapshot per history asked for.
-type walkRepo struct {
-	*gitrepo.Repo
-}
-
-// HistoryAt implements verify.HistorySource.
-func (r walkRepo) HistoryAt(ctx context.Context, b *policy.ProtectedBranch, start string) (*chain.History, error) {
-	return r.Snapshot(ctx, start, *b.NotesRef)
-}
-
-// openWalkRepo opens a local clone for those walks.
-func openWalkRepo(ctx context.Context, dir string) (walkRepo, error) {
-	r, err := gitrepo.Open(ctx, dir)
-	if err != nil {
-		return walkRepo{}, err
-	}
-
-	return walkRepo{Repo: r}, nil
-}
-
-// sourceTags is the tag half of that read.
-type sourceTags interface {
-	TagRefs(ctx context.Context) ([]gitrepo.TagRef, error)
-	ResolveTag(ctx context.Context, ref gitrepo.TagRef) (string, *gitrepo.TagObject, error)
-}
-
-// verifyTagSignature proves one tag signature under the trusted root:
-// the real gitsign verification.
-func verifyTagSignature(
-	ctx context.Context, rootJSON, payload, sig []byte, id trust.TagIdentity, floor trust.TagFloor,
-) (*trust.TagVerdict, error) {
-	a, err := verify.LoadTrustAdapter(rootJSON)
-	if err != nil {
-		return nil, err
-	}
-
-	return a.Verifier.VerifyTag(ctx, payload, sig, id, floor)
-}
-
-// tagIdentity is the one reading of the tags policy's signer: the
-// declared SAN pattern under the declared issuer. The tag audit's
-// verifier and the source verdict's tag check both build it here.
-func tagIdentity(sanPattern, issuer string) (trust.TagIdentity, error) {
-	re, err := regexp.Compile(sanPattern)
-	if err != nil {
-		return trust.TagIdentity{}, fmt.Errorf("identity pattern: %w", err)
-	}
-
-	return trust.TagIdentity{SANPattern: re, Issuer: issuer}, nil
-}
 
 // registerSourceVerdictFlags adds the published source verdict's
 // inputs to `emit vsa`.
@@ -296,10 +234,10 @@ func (ea *emitArgs) sourceVerdict(
 // under the tags policy: annotated, minted by the declared tagger,
 // signed, and verified at the floor the policy declares.
 // Returns the commit the tag points at and the signature's verdict.
-func (ea *emitArgs) releaseTag(ctx context.Context, e *emitEnv, g sourceTags) (string, *trust.TagVerdict, error) {
+func (ea *emitArgs) releaseTag(ctx context.Context, e *emitEnv, g sourcechain.Tags) (string, *trust.TagVerdict, error) {
 	tag := ea.coords.Tag
 
-	target, obj, err := findTag(ctx, g, tag)
+	target, obj, err := sourcechain.FindTag(ctx, g, tag)
 	if err != nil {
 		return "", nil, fmt.Errorf("emit: %w", err)
 	}
@@ -314,7 +252,7 @@ func (ea *emitArgs) releaseTag(ctx context.Context, e *emitEnv, g sourceTags) (s
 		return "", nil, fmt.Errorf("emit: source verdict: tag %s is unsigned", tag)
 	}
 
-	id, err := tagIdentity(*ea.tags.IdentityPattern, ea.issuer)
+	id, err := sourcechain.TagIdentity(*ea.tags.IdentityPattern, ea.issuer)
 	if err != nil {
 		return "", nil, fmt.Errorf("emit: source verdict: %w", err)
 	}
@@ -327,64 +265,6 @@ func (ea *emitArgs) releaseTag(ctx context.Context, e *emitEnv, g sourceTags) (s
 	}
 
 	return target, proof, nil
-}
-
-// findTag reads one tag out of the clone: the commit it points at and
-// its tag object (nil for a lightweight tag) — through gitrepo's one
-// resolution, the same the tag audit reads.
-func findTag(ctx context.Context, g sourceTags, tag string) (string, *gitrepo.TagObject, error) {
-	refs, err := g.TagRefs(ctx)
-	if err != nil {
-		return "", nil, fmt.Errorf("source verdict: %w", err)
-	}
-
-	for _, ref := range refs {
-		if ref.Name != tag {
-			continue
-		}
-
-		target, obj, rerr := g.ResolveTag(ctx, ref)
-		if rerr != nil {
-			return "", nil, fmt.Errorf("source verdict: %w", rerr)
-		}
-
-		return target, obj, nil
-	}
-
-	return "", nil, fmt.Errorf("source verdict: tag %s is not in the clone — fetch it", tag)
-}
-
-// sourceHistory is one repository's clone and the verified chains of
-// its protected branches, bound together so a source verdict is held
-// against the tag and the link of the same history.
-type sourceHistory struct {
-	tags   sourceTags
-	chains *verify.ProtectedChains
-}
-
-// newSourceHistory binds a clone to the chains read from it. It walks
-// nothing: a chain is walked on the first link asked of it.
-func newSourceHistory(
-	vp *policy.Policy, r verify.Repository, g sourceGit, bv verify.BundleVerifier, log verify.Logf,
-) *sourceHistory {
-	return &sourceHistory{tags: g, chains: verify.NewProtectedChains(vp, r, g, bv, log)}
-}
-
-// readSourceVerdict is the one read of a published source verdict —
-// `verify source-vsa`, `emit vsa` and the corpus walk's full depth all
-// run it: the tag resolved to its commit in the clone, and the envelope
-// held against that commit and the link it was minted from, as the
-// ledgers of the protected branches stand now.
-func readSourceVerdict(
-	ctx context.Context,
-	vp *policy.Policy, c verify.Coords, pins verify.Pins, h *sourceHistory, envelope []byte, bv verify.BundleVerifier,
-) (*verify.SourceVSAVerdict, error) {
-	commit, _, err := findTag(ctx, h.tags, c.Tag)
-	if err != nil {
-		return nil, fmt.Errorf("verify: %w", err)
-	}
-
-	return verify.SourceVSA(ctx, vp, c, pins, commit, h.chains, envelope, bv)
 }
 
 // checkPublishedSourceVerdict reads the source verdict the release
@@ -404,9 +284,9 @@ func (ea *emitArgs) checkPublishedSourceVerdict(
 
 	pins := verify.Pins{Signer: ea.signerPin, Machinery: ea.machineryPin}
 
-	history := newSourceHistory(ea.p, ea.coords.Repository(), g, ea.bv, out.Logf)
+	history := sourcechain.NewHistory(ea.p, ea.coords.Repository(), g, ea.bv, out.Logf)
 
-	sv, err := readSourceVerdict(ctx, ea.p, ea.coords, pins, history, ea.sourceEnvelope, ea.bv)
+	sv, err := sourcechain.ReadVerdict(ctx, ea.p, ea.coords, pins, history, ea.sourceEnvelope, ea.bv)
 	if err != nil {
 		return fmt.Errorf("emit: the published source verdict does not verify: %w", err)
 	}

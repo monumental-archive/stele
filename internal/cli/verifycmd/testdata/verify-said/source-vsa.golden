@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+verify: link at COMMIT verified
+verify: chain acme/widget: 1 link(s) verified, ledger walk 1/1
+verify: source verdict acme/widget@v1.2.3: commit COMMIT, levels [SLSA_SOURCE_LEVEL_3 ORG_SOURCE_GATED]
+--- stderr

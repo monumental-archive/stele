@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+{"target":"verify repro","subject":"acme/lab@v0.26.0","verdict":"PASS","population":{"size":2,"source":"evidence","detail":"released zig-binary build subjects under rebuild"},"facts":[{"name":"rebuiltArtifacts","value":"2"},{"name":"subjectTyping","value":"manifest"},{"name":"classScope","value":"zig-binary"}]}
+--- stderr
+verify: repro: lab-linux.tar.gz reproduced
+verify: repro: lab-mac.tar.gz reproduced

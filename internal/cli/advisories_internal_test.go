@@ -195,7 +195,7 @@ func TestAssertAdvisoriesJSON(t *testing.T) {
 		t.Fatalf("Run = %d, want %d: %s", code, command.ExitOK, stderr.String())
 	}
 
-	doc, err := jsonx.DecodeForeign[jsonReportDoc](stdout.Bytes())
+	doc, err := jsonx.DecodeForeign[clitest.Report](stdout.Bytes())
 	if err != nil {
 		t.Fatalf("stdout is not one report document: %v", err)
 	}

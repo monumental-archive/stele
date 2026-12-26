@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+{"target":"verify base","subject":"base images","verdict":"FAIL","population":{"size":1,"expected":1,"source":"declared","detail":"base references under a declared scope or upstream entry"},"findings":[{"subject":"postgres:14-bookworm@sha256:a54c8b1e143b22f16b0fd3e249e9297a6f08828a143ee7108b1b5ca51f352765","assertion":"upstream-provenance:docker.io/library/postgres","detail":"postgres:14-bookworm@sha256:a54c8b1e143b22f16b0fd3e249e9297a6f08828a143ee7108b1b5ca51f352765: linux/amd64's provenance names https://github.com/acme/postgres.git#9becbc9d:14/bookworm, not https://github.com/docker-library/postgres.git at 14/bookworm — refusing to attest a verification that failed"}]}
+--- stderr

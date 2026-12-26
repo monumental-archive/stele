@@ -163,11 +163,11 @@ func TestValidateMinimal(t *testing.T) {
 }
 
 // recorded is the summary among the attestations the store held for a
-// release image, 2026-11-17 (../cli/testdata/base-images/SOURCE.md).
+// release image, 2026-11-17 (../cli/verifycmd/testdata/base-images/SOURCE.md).
 func recorded(t *testing.T) string {
 	t.Helper()
 
-	raw, err := os.ReadFile("../cli/testdata/base-images/monumental-archive/attestations/" +
+	raw, err := os.ReadFile("../cli/verifycmd/testdata/base-images/monumental-archive/attestations/" +
 		"ca2d60b355aeaf2837e96cdb5b7595cf09398260c864e08bcf39c91f79f76384.json")
 	if err != nil {
 		t.Fatal(err)

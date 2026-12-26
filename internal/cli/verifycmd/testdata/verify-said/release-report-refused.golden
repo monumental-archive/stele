@@ -1,0 +1,5 @@
+exit 1
+--- stdout
+{"target":"verify release","subject":"acme/widget@v1.2.3","verdict":"FAIL","population":{"size":1,"source":"evidence","detail":"release subjects"},"facts":[{"name":"trustedRoot","value":"file ROOT"},{"name":"trustedRootSha256","value":"e0bc7dff230ef5e936af89093301678fd3ee3100fb3d4a45431a04bfde1f7f3b"}],"findings":[{"subject":"acme/widget@v1.2.3","assertion":"release","detail":"verify: app.tar.gz: no attestation retrievable: store torn"}]}
+--- stderr
+verify: app.tar.gz: no attestation retrievable: store torn

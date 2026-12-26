@@ -25,6 +25,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/cargodeny"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/govulncheck"
@@ -1122,7 +1123,7 @@ func loadTagTrust(rootJSON []byte, sanPattern, issuer string) (tagTrust, error) 
 		return tagTrust{}, err
 	}
 
-	id, err := tagIdentity(sanPattern, issuer)
+	id, err := sourcechain.TagIdentity(sanPattern, issuer)
 	if err != nil {
 		return tagTrust{}, err
 	}

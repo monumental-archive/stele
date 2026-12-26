@@ -1,0 +1,10 @@
+exit 1
+--- stdout
+verify: derived --signer-digest bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+verify: derived --machinery-digest aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+verify: acme/widget@v1.0.0: the owed class bundle attestations-image.intoto.jsonl is absent — the claim is cross-checked against the bundles present
+verify: derived subject 5555555555555555555555555555555555555555555555555555555555555555  app.tar.gz
+verify: derived SBOM asset 6666666666666666666666666666666666666666666666666666666666666666  app.spdx.json
+verify: derived planned inventory 6666666666666666666666666666666666666666666666666666666666666666  app.spdx.json
+--- stderr
+verify: app.tar.gz: bundle payload is not a statement: jsonx: decode: EOF
