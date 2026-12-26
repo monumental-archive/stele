@@ -1,0 +1,6 @@
+exit 4
+--- stdout
+{"target":"assert advisories","subject":"acme/widget","verdict":"CANNOT_JUDGE","population":{"size":0,"source":"evidence","detail":"no readable govulncheck scan"},"findings":[{"subject":"acme/widget","assertion":"advisories","detail":"govulncheck: the stream carries no config message — the scan did not run"}]}
+--- stderr
+govulncheck: the stream carries no config message — the scan did not run
+stele assert: the run could not see enough to judge

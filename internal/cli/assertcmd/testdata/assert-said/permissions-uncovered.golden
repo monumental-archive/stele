@@ -1,0 +1,6 @@
+exit 4
+--- stdout
+assert: acme: permissions: population: vault is outside this run's declared enumeration coverage, and this target has no way to report a subject it could not look at — enumerate with a credential that covers it, or declare the coverage this run actually has
+assert: CANNOT_JUDGE
+--- stderr
+stele assert: the run could not see enough to judge

@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+{"target":"assert published","subject":"acme/widget@v1.0.0","verdict":"PASS","population":{"size":3,"expected":3,"source":"declared","detail":"declared file and image subjects"},"judged":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  widget-1.0.0.crate","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  acme-widget-1.0.0.tgz","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  ghcr.io/acme/widget"]}
+--- stderr
+assert: published: verified widget-1.0.0.crate
+assert: published: verified acme-widget-1.0.0.tgz
+assert: published: verified tag binding for ghcr.io/acme/widget:1.0.0
+assert: published: 2 file subject(s) and 1 image subject(s) judged

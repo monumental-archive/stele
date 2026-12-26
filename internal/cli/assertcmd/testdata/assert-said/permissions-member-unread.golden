@@ -1,0 +1,6 @@
+exit 4
+--- stdout
+assert: acme: permissions: HTTP 500
+assert: CANNOT_JUDGE
+--- stderr
+stele assert: the run could not see enough to judge

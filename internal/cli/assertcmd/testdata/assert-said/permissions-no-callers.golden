@@ -1,0 +1,6 @@
+exit 4
+--- stdout
+assert: permissions: the declared tree holds 1 reusable workflow(s)
+assert: CANNOT_JUDGE
+--- stderr
+stele assert: the run could not see enough to judge

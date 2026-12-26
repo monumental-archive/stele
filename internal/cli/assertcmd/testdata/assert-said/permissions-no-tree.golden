@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+stele assert permissions: the policy declares the reusable tree .github/workflows of acme/shared and /no/such holds no such directory — pass --tree <path> to supply it from elsewhere

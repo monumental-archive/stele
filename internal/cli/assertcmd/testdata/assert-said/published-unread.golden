@@ -1,0 +1,6 @@
+exit 4
+--- stdout
+assert: widget-1.0.0.crate: published-read: widget-1.0.0.crate: not served after 10 minutes
+assert: CANNOT_JUDGE
+--- stderr
+stele assert: the run could not see enough to judge

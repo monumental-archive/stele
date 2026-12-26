@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+assert: image-facts: linux/amd64 labels checked
+assert: PASS
+--- stderr

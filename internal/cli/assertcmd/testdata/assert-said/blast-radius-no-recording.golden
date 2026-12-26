@@ -1,0 +1,7 @@
+exit 4
+--- stdout
+assert: acme: blast-radius: --snapshot: gh: snapshot: open /no/such: no such file or directory
+assert: CANNOT_JUDGE
+--- stderr
+--snapshot: gh: snapshot: open /no/such: no such file or directory
+stele assert: the run could not see enough to judge

@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+{"target":"assert evidence","subject":"acme","verdict":"PASS","population":{"size":2,"source":"listing","detail":"releases from each repository's start, rolling images and base pins"},"facts":[{"name":"trustedRoot","value":"file WORLD/root.json"},{"name":"trustedRootSha256","value":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"},{"name":"releasesChecked","value":"2"}]}
+--- stderr
+assert: evidence: widget@v1.0.0
+assert: evidence: widget@v1.0.0 re-verified at full depth
+assert: evidence: base pin docker.io/library/debian:trixie@sha256:1a4b384c68bfc25050134f1c855abcdf536e3e14c140329a8a40cdaa80e79eb2 checked

@@ -1,0 +1,6 @@
+exit 4
+--- stdout
+{"target":"assert evidence","subject":"acme","verdict":"CANNOT_JUDGE","population":{"size":0,"source":"listing","detail":"walk incomplete"},"findings":[{"subject":"acme","assertion":"evidence","detail":"assert: releases of acme/widget: gh: snapshot acme/widget/tags.json: openat acme/widget/tags.json: no such file or directory"}]}
+--- stderr
+assert: releases of acme/widget: gh: snapshot acme/widget/tags.json: openat acme/widget/tags.json: no such file or directory
+stele assert: the run could not see enough to judge

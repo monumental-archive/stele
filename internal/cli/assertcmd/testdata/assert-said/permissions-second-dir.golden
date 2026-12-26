@@ -1,0 +1,7 @@
+exit 1
+--- stdout
+assert: permissions: the declared tree holds 1 reusable workflow(s)
+assert: permissions: workflow-templates: 1 file(s), 1 call(s) checked
+assert: workflow-templates/gate.yml:ci: caller-grant: the callee .github/workflows/ci.yml asks for it and this caller does not grant it — the run dies as a startup failure, no jobs, no log (expected "contents: read", actual "contents: none")
+assert: FAIL
+--- stderr

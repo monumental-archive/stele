@@ -1,0 +1,6 @@
+exit 1
+--- stdout
+assert: evidence: widget@v1.0.0
+assert: widget@v1.0.0: checksums.txt: the checksum manifest is absent
+assert: FAIL
+--- stderr

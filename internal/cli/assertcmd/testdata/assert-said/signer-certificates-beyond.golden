@@ -1,0 +1,6 @@
+exit 4
+--- stdout
+{"target":"assert signer-certificates","subject":"LOG","verdict":"CANNOT_JUDGE","population":{"size":0,"source":"evidence","detail":"the log's tree head was not verified"},"findings":[{"subject":"LOG","assertion":"signer-certificates","detail":"assert: signer-certificates: --start-at 18446744073709551615 is beyond the log's tree size 10"}]}
+--- stderr
+assert: signer-certificates: --start-at 18446744073709551615 is beyond the log's tree size 10
+stele assert: the run could not see enough to judge
