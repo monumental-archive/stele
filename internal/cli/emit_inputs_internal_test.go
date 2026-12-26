@@ -35,11 +35,11 @@ type vsaInputsWorld struct {
 func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 	t.Helper()
 
-	w := newReleaseWorld(t)
-	e := scriptedEmit(t, w.bv, w.store)
+	w := clitest.NewReleaseWorld()
+	e := scriptedEmit(t, w.BV, w.Store)
 
-	px := files(t)
-	subjects := w.manifests(t).subjects
+	px := clitest.NewInputs(t)
+	subjects := w.Manifests(t).Subjects
 
 	dir := t.TempDir()
 	role := strings.Replace(clitest.Policy, `"acme/signer/.github/workflows/sign.yml"`,
@@ -65,7 +65,7 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 	withForge(e.Env, clitest.SnapshotAt(t, filepath.Join(dir, "snap")))
 
 	return &vsaInputsWorld{
-		env: e, root: px.root, subjects: subjects,
+		env: e, root: px.Root, subjects: subjects,
 		tree:      filepath.Join(dir, "canon"),
 		policy:    filepath.Join(dir, "canon", "slsa", "policy.json"),
 		workflows: filepath.Join(dir, "workflows"),
@@ -79,7 +79,7 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 func (v *vsaInputsWorld) args(extra ...string) []string {
 	return append([]string{
 		"emit", "vsa", "--policy", v.policy, "--trusted-root", v.root,
-		"--repo", "acme/widget", "--tag", relTag, "--subjects", v.subjects,
+		"--repo", "acme/widget", "--tag", clitest.ReleaseTag, "--subjects", v.subjects,
 		"--policy-ref", policyCommit, "--policy-repo", "acme/canon", "--policy-tree", v.tree,
 		"--signer-workflows", v.workflows,
 		"--sbom-assets", ".spdx.json",

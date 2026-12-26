@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+verify: the signing pins of acme/widget@v1.0.0: pin resolution needs a tag resolver: the pins are read through git

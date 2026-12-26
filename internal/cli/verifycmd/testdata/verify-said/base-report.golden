@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+{"target":"verify base","subject":"base images","verdict":"PASS","population":{"size":1,"expected":1,"source":"declared","detail":"base references under a declared scope or upstream entry"},"facts":[{"name":"upstream:postgres:14-bookworm@sha256:a54c8b1e143b22f16b0fd3e249e9297a6f08828a143ee7108b1b5ca51f352765","value":"https://github.com/docker-library/postgres.git#9becbc9d:14/bookworm https://github.com/docker-library/postgres.git#aaaabbbb:14/bookworm"}]}
+--- stderr
+verify base: postgres:14-bookworm@sha256:a54c8b1e143b22f16b0fd3e249e9297a6f08828a143ee7108b1b5ca51f352765: upstream provenance verified across 2 platform(s)

@@ -20,6 +20,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gitrepo"
@@ -31,7 +32,7 @@ import (
 // engineFullDepth builds the full-depth options from the policy's trust
 // identities.
 func engineFullDepth(
-	vp *policy.Policy, tags assert.TagResolver, bv verify.BundleVerifier, history sourceHistories,
+	vp *policy.Policy, tags assert.TagResolver, bv verify.BundleVerifier, history sourcechain.Histories,
 ) (*assert.FullDepth, error) {
 	ev := &engineVerifier{
 		vp:      vp,
@@ -117,7 +118,7 @@ func loadFullDepth(
 
 	// Left nil when the walk owes none: engineVerifier refuses a read
 	// it was handed no history for.
-	var served sourceHistories
+	var served sourcechain.Histories
 	if history != nil {
 		served = newSessionHistories(history, vp, bv)
 	}
@@ -280,33 +281,27 @@ type engineVerifier struct {
 	bv verify.BundleVerifier
 	// history serves what a source verdict is read against; nil when
 	// the walk owes none.
-	history sourceHistories
+	history sourcechain.Histories
 }
 
-// sourceHistories serves, per repository, the fetched clone and its
-// verified chains together.
-type sourceHistories interface {
-	History(ctx context.Context, r verify.Repository) (*sourceHistory, error)
-}
-
-// sessionHistories is sourceHistories over the walk's git session. The
-// session fetches each repository once; this binds its chains once,
+// sessionHistories is sourcechain.Histories over the walk's git session.
+// The session fetches each repository once; this binds its chains once,
 // on the first read, so every later release of the repository is
 // looked up in chains already verified (stele#570).
 type sessionHistories struct {
 	session *gitfetch.Session
 	vp      *policy.Policy
 	bv      verify.BundleVerifier
-	bound   map[verify.Repository]*sourceHistory
+	bound   map[verify.Repository]*sourcechain.History
 }
 
 func newSessionHistories(s *gitfetch.Session, vp *policy.Policy, bv verify.BundleVerifier) *sessionHistories {
-	return &sessionHistories{session: s, vp: vp, bv: bv, bound: map[verify.Repository]*sourceHistory{}}
+	return &sessionHistories{session: s, vp: vp, bv: bv, bound: map[verify.Repository]*sourcechain.History{}}
 }
 
-// History implements sourceHistories. A fetch that failed is the
+// History implements sourcechain.Histories. A fetch that failed is the
 // session's to remember.
-func (s *sessionHistories) History(ctx context.Context, r verify.Repository) (*sourceHistory, error) {
+func (s *sessionHistories) History(ctx context.Context, r verify.Repository) (*sourcechain.History, error) {
 	if h, ok := s.bound[r]; ok {
 		return h, nil
 	}
@@ -316,7 +311,7 @@ func (s *sessionHistories) History(ctx context.Context, r verify.Repository) (*s
 		return nil, err
 	}
 
-	h := newSourceHistory(s.vp, r, fetchedRepo{Repo: g, session: s.session, of: r}, s.bv, func(string, ...any) {})
+	h := sourcechain.NewHistory(s.vp, r, fetchedRepo{Repo: g, session: s.session, of: r}, s.bv, func(string, ...any) {})
 	s.bound[r] = h
 
 	return h, nil
@@ -349,7 +344,7 @@ func (e *engineVerifier) SourceVSA(ctx context.Context, c verify.Coords, envelop
 		return err
 	}
 
-	_, err = readSourceVerdict(ctx, e.vp, c, pins, h, envelope, e.bv)
+	_, err = sourcechain.ReadVerdict(ctx, e.vp, c, pins, h, envelope, e.bv)
 
 	return err
 }

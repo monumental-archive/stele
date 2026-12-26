@@ -60,14 +60,14 @@ func TestAssertCaptureThrough(t *testing.T) {
 	t.Run("evidence", func(t *testing.T) {
 		e := newAssertEnv(clitest.NewEnv(t))
 		snap := evidenceSnapshot(t)
-		withForge(e.Env, clitest.SnapshotAt(t, snap.dir))
+		withForge(e.Env, clitest.SnapshotAt(t, snap.Dir))
 
 		into := filepath.Join(t.TempDir(), "capture")
 
 		var stdout, stderr bytes.Buffer
 
 		code := e.run(t.Context(), []string{
-			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--capture", into,
+			"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--capture", into,
 		}, &stdout, &stderr)
 		if code != command.ExitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -79,7 +79,7 @@ func TestAssertCaptureThrough(t *testing.T) {
 	t.Run("blast-radius", func(t *testing.T) {
 		e := newAssertEnv(clitest.NewEnv(t))
 		blast := blastSnapshot(t)
-		withForge(e.Env, clitest.SnapshotAt(t, blast.dir))
+		withForge(e.Env, clitest.SnapshotAt(t, blast.Dir))
 		// The policy declares a canary, so the scan must report it:
 		// anything else is CANNOT_JUDGE, and the capture would not be
 		// what failed.
@@ -92,7 +92,7 @@ func TestAssertCaptureThrough(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := e.run(t.Context(), []string{
-			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex, "--capture", into,
+			"assert", "blast-radius", "--org", "acme", "--policy", blast.Policy, "--vex", blast.vex, "--capture", into,
 		}, &stdout, &stderr)
 		if code != command.ExitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -127,7 +127,7 @@ func TestAssertUsageMatrix(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	evidencePolicy := evidenceSnapshot(t).policy
+	evidencePolicy := evidenceSnapshot(t).Policy
 	blast := blastSnapshot(t)
 	tagsPol := tagsPolicy(t)
 
@@ -203,13 +203,13 @@ func TestAssertUsageMatrix(t *testing.T) {
 			"blast-radius: both populations",
 			[]string{
 				"assert", "blast-radius", "--org", "acme", "--repo", "acme/widget",
-				"--policy", blast.policy, "--vex", blast.vex,
+				"--policy", blast.Policy, "--vex", blast.vex,
 			},
 			"exclusive",
 		},
 		{
 			"blast-radius: a repo without an owner",
-			[]string{"assert", "blast-radius", "--repo", "widget", "--policy", blast.policy, "--vex", blast.vex},
+			[]string{"assert", "blast-radius", "--repo", "widget", "--policy", blast.Policy, "--vex", blast.vex},
 			"owner/name",
 		},
 		{
@@ -640,7 +640,7 @@ func TestLoadFullDepthRefusesABrokenRoot(t *testing.T) {
 	t.Parallel()
 
 	_, _, err := loadFullDepth(
-		newAssertEnv(clitest.NewEnv(t)), loadTestPolicy(t), []byte("not a trusted root"), noPins{}, false, nil,
+		newAssertEnv(clitest.NewEnv(t)), loadTestPolicy(t), []byte("not a trusted root"), clitest.NoPins{}, false, nil,
 	)
 	if err == nil {
 		t.Fatal("loadFullDepth accepted a root that is not one")

@@ -5,6 +5,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/ctlog"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
@@ -21,7 +22,7 @@ type assertEnv struct {
 	newTagVerifier func(rootJSON []byte, sanPattern, issuer string) (assert.TagVerifier, error)
 	// newDeepVerifier builds the evidence walk's full-depth options.
 	newDeepVerifier func(
-		vp *policy.Policy, tags assert.TagResolver, bv verify.BundleVerifier, history sourceHistories,
+		vp *policy.Policy, tags assert.TagResolver, bv verify.BundleVerifier, history sourcechain.Histories,
 	) (*assert.FullDepth, error)
 	// newPublishedFetcher builds the read of the stores that serve a
 	// release's files.

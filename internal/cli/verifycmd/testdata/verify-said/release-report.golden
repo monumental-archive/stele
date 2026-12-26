@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+{"target":"verify release","subject":"acme/widget@v1.2.3","verdict":"PASS","population":{"size":2,"source":"evidence","detail":"release subjects"},"facts":[{"name":"trustedRoot","value":"file ROOT"},{"name":"trustedRootSha256","value":"e0bc7dff230ef5e936af89093301678fd3ee3100fb3d4a45431a04bfde1f7f3b"},{"name":"sourceRevision","value":"cccccccccccccccccccccccccccccccccccccccc"}]}
+--- stderr
+verify: provenance 0cb8e39e5d07 verified (via app.tar.gz)
+verify: release decision verified: OPEN for v1.2.3
+verify: release acme/widget@v1.2.3: 2 attestation(s) opened over 2 subject(s), source revision cccccccccccccccccccccccccccccccccccccccc

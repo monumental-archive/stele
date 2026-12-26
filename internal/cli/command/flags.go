@@ -3,7 +3,6 @@
 package command
 
 import (
-	"flag"
 	"fmt"
 	"os"
 	"strings"
@@ -90,20 +89,6 @@ func (f *LineFlag) Set(v string) error {
 	*f = append(*f, v)
 
 	return nil
-}
-
-// Named reports whether a flag was given on the command line at all —
-// the one way to tell an empty value from an absent one.
-func Named(fs *flag.FlagSet, name string) bool {
-	given := false
-
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == name {
-			given = true
-		}
-	})
-
-	return given
 }
 
 // Decisions reads the VEX decisions of the directory --vex names.

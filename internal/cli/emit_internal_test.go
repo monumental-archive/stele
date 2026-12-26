@@ -91,7 +91,7 @@ func (e *emitEnv) emitsChain(t *testing.T, g emit.Git, gitErr error) {
 // chainFiles is the shared fixture files, and the claims payload the
 // chain mode reads beside them.
 type chainFiles struct {
-	paths
+	clitest.Inputs
 
 	claims string
 }
@@ -101,7 +101,7 @@ type chainFiles struct {
 func emitFiles(t *testing.T) chainFiles {
 	t.Helper()
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 	claims := filepath.Join(t.TempDir(), "claims.json")
 
 	const doc = `{
@@ -114,13 +114,13 @@ func emitFiles(t *testing.T) chainFiles {
 		t.Fatal(err)
 	}
 
-	return chainFiles{paths: px, claims: claims}
+	return chainFiles{Inputs: px, claims: claims}
 }
 
 func chainArgs(px chainFiles) []string {
 	return []string{
 		"emit", "chain",
-		"--policy", px.policy, "--trusted-root", px.root,
+		"--policy", px.Policy, "--trusted-root", px.Root,
 		"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam", "--committer", splitCommitter,
 		"--rev", emitRev, "--claims", px.claims,
 		"--actor", "octocat", "--actor-id", "583231",
@@ -192,15 +192,15 @@ func TestEmitChainGitOpenFailure(t *testing.T) {
 func TestEmitVSARefusalExitsOne(t *testing.T) {
 	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{Err: errors.New("store torn")})
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 
 	var stdout, stderr bytes.Buffer
 
 	code := e.run(t.Context(), []string{
 		"emit", "vsa",
-		"--policy", px.policy, "--trusted-root", px.root,
+		"--policy", px.Policy, "--trusted-root", px.Root,
 		"--repo", "acme/widget", "--tag", "v1.2.3",
-		"--subjects", px.subjects, "--sboms", px.subjects,
+		"--subjects", px.Subjects, "--sboms", px.Subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 	}, &stdout, &stderr)
@@ -213,7 +213,7 @@ func TestEmitVSARefusalExitsOne(t *testing.T) {
 func TestEmitUsageRefusals(t *testing.T) {
 	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 
 	tests := []struct {
 		name string
@@ -225,25 +225,25 @@ func TestEmitUsageRefusals(t *testing.T) {
 		{"bad flag", []string{"emit", "chain", "--conjure"}, ""},
 		{
 			"repo not owner/repo",
-			[]string{"emit", "chain", "--policy", px.policy, "--trusted-root", px.root, "--repo", "solo"},
+			[]string{"emit", "chain", "--policy", px.Policy, "--trusted-root", px.Root, "--repo", "solo"},
 			"owner/repo",
 		},
 		{
 			"policy missing",
-			[]string{"emit", "chain", "--repo", "acme/widget", "--trusted-root", px.root},
+			[]string{"emit", "chain", "--repo", "acme/widget", "--trusted-root", px.Root},
 			"--policy is required",
 		},
 		{
 			"two roots named at once",
 			[]string{
-				"emit", "chain", "--repo", "acme/widget", "--policy", px.policy,
-				"--trusted-root", px.root, "--tuf-root", "/a.json", "--tuf-mirror", "https://tuf.acme.example",
+				"emit", "chain", "--repo", "acme/widget", "--policy", px.Policy,
+				"--trusted-root", px.Root, "--tuf-root", "/a.json", "--tuf-mirror", "https://tuf.acme.example",
 			},
 			"one root, named once",
 		},
 		{
 			"git dir missing",
-			[]string{"emit", "chain", "--repo", "acme/widget", "--policy", px.policy, "--trusted-root", px.root},
+			[]string{"emit", "chain", "--repo", "acme/widget", "--policy", px.Policy, "--trusted-root", px.Root},
 			"--git-dir is required",
 		},
 		{
@@ -253,7 +253,7 @@ func TestEmitUsageRefusals(t *testing.T) {
 			"git-dir alongside clone",
 			[]string{
 				"emit", "chain", "--repo", "acme/widget",
-				"--policy", px.policy, "--trusted-root", px.root,
+				"--policy", px.Policy, "--trusted-root", px.Root,
 				"--git-dir", "x", "--clone", "https://example.test/acme/widget.git",
 			},
 			"--git-dir cannot accompany --clone",
@@ -262,7 +262,7 @@ func TestEmitUsageRefusals(t *testing.T) {
 			"claims missing",
 			[]string{
 				"emit", "chain", "--repo", "acme/widget",
-				"--policy", px.policy, "--trusted-root", px.root, "--git-dir", "x", "--committer", splitCommitter,
+				"--policy", px.Policy, "--trusted-root", px.Root, "--git-dir", "x", "--committer", splitCommitter,
 			},
 			"--claims is required",
 		},
@@ -270,7 +270,7 @@ func TestEmitUsageRefusals(t *testing.T) {
 			"claims unreadable",
 			[]string{
 				"emit", "chain", "--repo", "acme/widget",
-				"--policy", px.policy, "--trusted-root", px.root, "--git-dir", "x", "--committer", splitCommitter,
+				"--policy", px.Policy, "--trusted-root", px.Root, "--git-dir", "x", "--committer", splitCommitter,
 				"--claims", "/nonexistent",
 			},
 			"nonexistent",
@@ -279,21 +279,21 @@ func TestEmitUsageRefusals(t *testing.T) {
 			"claims malformed",
 			[]string{
 				"emit", "chain", "--repo", "acme/widget",
-				"--policy", px.policy, "--trusted-root", px.root, "--git-dir", "x", "--committer", splitCommitter,
-				"--claims", px.policy,
+				"--policy", px.Policy, "--trusted-root", px.Root, "--git-dir", "x", "--committer", splitCommitter,
+				"--claims", px.Policy,
 			},
 			"claims payload",
 		},
 		{
 			"subjects missing",
-			[]string{"emit", "vsa", "--repo", "acme/widget", "--policy", px.policy, "--trusted-root", px.root},
+			[]string{"emit", "vsa", "--repo", "acme/widget", "--policy", px.Policy, "--trusted-root", px.Root},
 			"--subjects is required",
 		},
 		{
 			"sboms missing",
 			[]string{
 				"emit", "vsa", "--repo", "acme/widget",
-				"--policy", px.policy, "--trusted-root", px.root, "--subjects", px.subjects,
+				"--policy", px.Policy, "--trusted-root", px.Root, "--subjects", px.Subjects,
 			},
 			"--sboms is required",
 		},
@@ -424,7 +424,7 @@ func TestEmitGitWrapper(t *testing.T) {
 func TestEmitVSAManifestRefusals(t *testing.T) {
 	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 	bad := filepath.Join(t.TempDir(), "bad.sha256")
 
 	if err := os.WriteFile(bad, []byte("not a manifest line\n"), command.OwnerRW); err != nil {
@@ -436,10 +436,10 @@ func TestEmitVSAManifestRefusals(t *testing.T) {
 		subjects, sboms string
 		want            string
 	}{
-		{"subjects unreadable", "/nonexistent", px.subjects, "nonexistent"},
-		{"subjects malformed", bad, px.subjects, "not a sha256sum record"},
-		{"sboms unreadable", px.subjects, "/nonexistent", "nonexistent"},
-		{"sboms malformed", px.subjects, bad, "not a sha256sum record"},
+		{"subjects unreadable", "/nonexistent", px.Subjects, "nonexistent"},
+		{"subjects malformed", bad, px.Subjects, "not a sha256sum record"},
+		{"sboms unreadable", px.Subjects, "/nonexistent", "nonexistent"},
+		{"sboms malformed", px.Subjects, bad, "not a sha256sum record"},
 	}
 
 	for _, tt := range tests {
@@ -448,7 +448,7 @@ func TestEmitVSAManifestRefusals(t *testing.T) {
 
 			code := e.run(t.Context(), []string{
 				"emit", "vsa",
-				"--policy", px.policy, "--trusted-root", px.root,
+				"--policy", px.Policy, "--trusted-root", px.Root,
 				"--repo", "acme/widget", "--tag", "v1.2.3",
 				"--subjects", tt.subjects, "--sboms", tt.sboms,
 				"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
@@ -703,7 +703,7 @@ func TestEmitChainClonesForReal(t *testing.T) {
 
 	code := e.run(t.Context(), []string{
 		"emit", "chain",
-		"--policy", px.policy, "--trusted-root", px.root,
+		"--policy", px.Policy, "--trusted-root", px.Root,
 		"--repo", "acme/widget",
 		"--clone", remoteDir,
 		"--committer", splitCommitter,

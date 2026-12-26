@@ -7,10 +7,8 @@ package cli
 import (
 	"bytes"
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,14 +24,6 @@ import (
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// noPins is the tag resolver of a test whose walk resolves no pin:
-// reaching it is a test defect, said as one.
-type noPins struct{}
-
-func (noPins) TagCommit(_ context.Context, _, _, _ string) (string, error) {
-	return "", errors.New("this test resolves no release pin")
-}
-
 // TestLoadFullDepthHappyPath proves the wiring assembles over the
 // policy's trust identities — the verifier is scripted, the policy is
 // real.
@@ -43,12 +33,12 @@ func TestLoadFullDepthHappyPath(t *testing.T) {
 	e := newAssertEnv(clitest.NewEnv(t))
 	withVerifier(e.Env, attestorBV{})
 
-	full, _, err := loadFullDepth(e, loadTestPolicy(t), []byte(`{"any": "bytes"}`), noPins{}, false, nil)
+	full, _, err := loadFullDepth(e, loadTestPolicy(t), []byte(`{"any": "bytes"}`), clitest.NoPins{}, false, nil)
 	if err != nil {
 		t.Fatalf("loadFullDepth = %v", err)
 	}
 
-	if _, ok := full.Tags.(noPins); !ok {
+	if _, ok := full.Tags.(clitest.NoPins); !ok {
 		t.Fatalf("Tags = %T, want the resolver the run handed in — pins are read through git", full.Tags)
 	}
 
@@ -105,50 +95,16 @@ func deepWorld(t *testing.T, e *assertEnv, rewrite func(files map[string]string)
 	return w
 }
 
-// stageDeep writes the deep world's files: the evidence snapshot plus
-// what the deep branch reads — the checksum manifest and the two pin
-// trees. rewrite, when set, shapes the fixture files before they are
-// written.
+// stageDeep records the deep world, and says how a walk over it is asked
+// for.
 func stageDeep(t *testing.T, rewrite func(files map[string]string)) deepFiles {
 	t.Helper()
 
-	snap := evidenceSnapshotWith(t, rewrite)
-	dir := filepath.Dir(snap.dir)
+	w := clitest.DeepSnapshot(t, rewrite)
 
-	// Snapshot FileAt stores the path as one escaped segment.
-	digest := strings.Repeat("5", 64)
-	wfSeg := url.PathEscape(".github/workflows/publish.yml")
-	files := map[string]string{
-		"acme/widget/releases/v1.0.0/assets/checksums.txt": digest + "  app.tar.gz\n",
-		"acme/widget/files/v1.0.0/" + wfSeg: "jobs:\n  publish:\n    uses: acme/canon/.github/workflows/publish.yml@" +
-			strings.Repeat("a", 40) + "\n",
-		"acme/canon/files/" + strings.Repeat("a", 40) + "/" + wfSeg: "jobs:\n  sign:\n" +
-			"    uses: acme/signer/.github/workflows/sign.yml@" + strings.Repeat("b", 40) + "\n",
-	}
-	for p, c := range files {
-		full := filepath.Join(snap.dir, p)
-		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
-			t.Fatal(err)
-		}
-
-		if err := os.WriteFile(full, []byte(c), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	// The walk's evidence section beside the trust identities the engine
-	// judges by: one document, as an auditing adopter commits it.
-	evidence := clitest.MustMarshal(t, clitest.PolicyObject(t, clitest.MustRead(t, snap.policy))["evidence"])
-	stageFile(t, snap.policy, clitest.WithSections(t, clitest.Policy, `"evidence": `+string(evidence)))
-
-	root := filepath.Join(dir, "root.json")
-	if err := os.WriteFile(root, []byte(`{}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	return deepFiles{snap: snap.dir, args: []string{
-		"assert", "evidence", "--org", "acme", "--policy", snap.policy,
-		"--trusted-root", root, "--depth", "full",
+	return deepFiles{snap: w.Dir, args: []string{
+		"assert", "evidence", "--org", "acme", "--policy", w.Policy,
+		"--trusted-root", w.Root, "--depth", "full",
 	}}
 }
 

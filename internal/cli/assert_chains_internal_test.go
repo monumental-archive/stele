@@ -134,7 +134,7 @@ func TestAssertChainsUnactivatedWithoutExceptionFails(t *testing.T) {
 		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, command.ExitRefused, stdout.String(), stderr.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 	if doc.Verdict == nil || *doc.Verdict != "FAIL" {
 		t.Fatalf("verdict = %v, want FAIL", doc.Verdict)
 	}
@@ -189,7 +189,7 @@ func TestAssertChainsFoundedButRefusedFails(t *testing.T) {
 		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, command.ExitRefused, stdout.String(), stderr.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 	if doc.Verdict == nil || *doc.Verdict != "FAIL" {
 		t.Fatalf("verdict = %v, want FAIL — an opt-out excuses absence, never a founded chain's defect", doc.Verdict)
 	}

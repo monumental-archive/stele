@@ -50,12 +50,12 @@ func directoryReads() []directoryRead {
 				t.Helper()
 
 				f := blastSnapshot(t)
-				withForge(e, clitest.SnapshotAt(t, f.dir))
+				withForge(e, clitest.SnapshotAt(t, f.Dir))
 				clitest.WithScanner(e, clitest.ScriptedScanner{Report: `{"results": [{"packages": [{
 				  "package": {"name": "serde_cbor", "version": "0.11.2", "ecosystem": "crates.io"},
 				  "vulnerabilities": [{"id": "RUSTSEC-2021-0127", "affected": []}]}]}]}`})
 
-				return []string{"assert", "blast-radius", "--org", "acme", "--policy", f.policy, "--vex", f.vex},
+				return []string{"assert", "blast-radius", "--org", "acme", "--policy", f.Policy, "--vex", f.vex},
 					firstFile(t, f.vex)
 			},
 		},
@@ -109,8 +109,8 @@ func directoryReads() []directoryRead {
 
 				snap := evidenceSnapshot(t)
 
-				return []string{"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir},
-					filepath.Join(snap.dir, "acme", "repos.json")
+				return []string{"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir},
+					filepath.Join(snap.Dir, "acme", "repos.json")
 			},
 		},
 		{
@@ -165,13 +165,13 @@ func TestDirectoryReadsStayInside(t *testing.T) {
 func TestChainAppendReadsNoLinkedFile(t *testing.T) {
 	t.Parallel()
 
-	px, links := files(t), t.TempDir()
+	px, links := clitest.NewInputs(t), t.TempDir()
 	link := "0001-" + strings.Repeat("a", 40) + ".json"
 	clitest.WriteTree(t, links, map[string]string{link: "{}"})
 	clitest.LinkOut(t, filepath.Join(links, link))
 
 	got := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{}).ran(t, []string{
-		"emit", "chain-append", "--policy", px.policy, "--trusted-root", px.root, "--repo", "acme/widget",
+		"emit", "chain-append", "--policy", px.Policy, "--trusted-root", px.Root, "--repo", "acme/widget",
 		"--git-dir", ".", "--committer", splitCommitter, "--links", links,
 	})
 	want := "--links: emit: " + link + " in the link directory is not a link file"
@@ -188,7 +188,7 @@ func TestCaptureStaysInside(t *testing.T) {
 
 	snap := evidenceSnapshot(t)
 	e := newAssertEnv(clitest.NewEnv(t))
-	withForge(e.Env, clitest.SnapshotAt(t, snap.dir))
+	withForge(e.Env, clitest.SnapshotAt(t, snap.Dir))
 
 	into, outside := t.TempDir(), t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(into, "acme")); err != nil {
@@ -197,7 +197,7 @@ func TestCaptureStaysInside(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	args := []string{"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--capture", into}
+	args := []string{"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--capture", into}
 
 	code := e.run(t.Context(), args, &stdout, &stderr)
 	if code != command.ExitBlind || !strings.Contains(stderr.String(), "gh: capture acme/repos.json: ") ||
@@ -253,14 +253,12 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "gone")
 	pin := strings.Repeat("a", 40)
 
-	px, pub := files(t), newPubFixture(t)
+	px, pub := clitest.NewInputs(t), newPubFixture(t)
 	plans := writePlansFixtures(t, "[]")
 
-	coords := []string{"--policy", px.policy, "--trusted-root", px.root, "--repo", "acme/widget", "--tag", "v1.2.3"}
+	coords := []string{"--policy", px.Policy, "--trusted-root", px.Root, "--repo", "acme/widget", "--tag", "v1.2.3"}
 	pins := []string{"--signer-digest", pin, "--machinery-digest", pin}
-	release := slices.Concat([]string{"verify", "release"}, coords, pins)
 	vsa := slices.Concat([]string{"emit", "vsa", "--policy-uri", "https://policy.example"}, coords, pins)
-	repro := []string{"verify", "repro", "--repo", "acme/widget", "--tag", "v1.2.3", "--policy", px.policy}
 	manifest := theRelease(t).args("go-binary")
 
 	for _, tt := range []struct {
@@ -292,7 +290,7 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 		{
 			"--snapshot",
 			[]string{
-				"assert", "evidence", "--org", "acme", "--policy", evidenceSnapshot(t).policy, "--snapshot", gone,
+				"assert", "evidence", "--org", "acme", "--policy", evidenceSnapshot(t).Policy, "--snapshot", gone,
 			},
 			"--snapshot: gh: snapshot: open ",
 		},
@@ -309,7 +307,7 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 		{
 			"--claims",
 			[]string{
-				"emit", "chain", "--policy", px.policy, "--trusted-root", px.root, "--repo", "acme/widget",
+				"emit", "chain", "--policy", px.Policy, "--trusted-root", px.Root, "--repo", "acme/widget",
 				"--git-dir", ".", "--committer", splitCommitter, "--claims", gone,
 			},
 			"reading the claims payload (--claims): open ",
@@ -317,7 +315,7 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 		{
 			"--links",
 			[]string{
-				"emit", "chain-append", "--policy", px.policy, "--trusted-root", px.root, "--repo", "acme/widget",
+				"emit", "chain-append", "--policy", px.Policy, "--trusted-root", px.Root, "--repo", "acme/widget",
 				"--git-dir", ".", "--committer", splitCommitter, "--links", gone,
 			},
 			"--links: emit: link directory: open ",
@@ -327,48 +325,23 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 			"reading the go-binary lines (--leg-lines): open ",
 		},
 		{
-			"--subjects of emit vsa", append(slices.Clone(vsa), "--subjects", gone, "--sboms", px.subjects),
+			"--subjects of emit vsa", append(slices.Clone(vsa), "--subjects", gone, "--sboms", px.Subjects),
 			"reading the subject manifest (--subjects): open ",
 		},
 		{
-			"--sboms of emit vsa", append(slices.Clone(vsa), "--subjects", px.subjects, "--sboms", gone),
+			"--sboms of emit vsa", append(slices.Clone(vsa), "--subjects", px.Subjects, "--sboms", gone),
 			"reading the SBOM manifest (--sboms): open ",
 		},
 		{
 			"--inventories of emit vsa",
-			append(slices.Clone(vsa), "--subjects", px.subjects, "--sboms", px.subjects, "--inventories", gone),
+			append(slices.Clone(vsa), "--subjects", px.Subjects, "--sboms", px.Subjects, "--inventories", gone),
 			"reading the inventory plan (--inventories): open ",
-		},
-		{
-			"--subjects of verify release", append(slices.Clone(release), "--subjects", gone, "--sboms", px.subjects),
-			"reading the subject manifest (--subjects): open ",
-		},
-		{
-			"--sboms of verify release", append(slices.Clone(release), "--subjects", px.subjects, "--sboms", gone),
-			"reading the SBOM manifest (--sboms): open ",
-		},
-		{
-			"--inventories of verify release",
-			append(slices.Clone(release), "--subjects", px.subjects, "--sboms", px.subjects, "--inventories", gone),
-			"reading the inventory plan (--inventories): open ",
-		},
-		{
-			"--released", append(slices.Clone(repro), "--released", gone, "--rebuilt", px.subjects),
-			"reading the released manifest (--released): open ",
-		},
-		{
-			"--rebuilt",
-			[]string{
-				"verify", "repro", "--repo", "acme/widget", "--tag", "v1.2.3", "--policy", pub.policy,
-				"--released", pub.path("asset.sha256"), "--rebuilt", gone,
-			},
-			"reading the rebuilt manifest (--rebuilt): open ",
 		},
 		{
 			"--checkpoint",
 			[]string{
 				"assert", "signer-certificates", "--policy", signerPolicyFile(t, "https://log.example"),
-				"--checkpoint", filepath.Dir(px.policy), "--org", "monumental-archive", "--trusted-root", px.root,
+				"--checkpoint", filepath.Dir(px.Policy), "--org", "monumental-archive", "--trusted-root", px.Root,
 			},
 			"--checkpoint: ctlog: checkpoint: read ",
 		},

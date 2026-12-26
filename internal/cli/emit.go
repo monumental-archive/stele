@@ -25,6 +25,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/claims"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/jsonx"
@@ -73,7 +74,7 @@ func cloneEmitGit(
 // and who writes the notes onto the repository, so the engine only ever
 // says add, fetch and push. Constructor: newEmitGit.
 type emitGit struct {
-	walkRepo
+	sourcechain.Clone
 
 	// ledger is where notes are written and read back: the branch's own,
 	// or the scratch copy StageNotes put in its place.
