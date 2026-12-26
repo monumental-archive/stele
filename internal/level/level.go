@@ -389,18 +389,26 @@ type question struct {
 // asked is the question as a report states it.
 func (q *question) asked() string { return "at least " + q.minimum }
 
-// answer adds to a report what the question comes to.
-func (q *question) answer(t Track, subject, reached string) ([]report.Fact, []report.Finding) {
+// answer is what a report says of a question.
+type answer struct {
+	facts    []report.Fact
+	findings []report.Finding
+	// blind is a question that could not be answered.
+	blind bool
+}
+
+// answer reads what the question comes to off the rung that decides it.
+func (q *question) answer(t Track, subject, reached string) answer {
 	facts := []report.Fact{{Name: "atLeast", Value: q.asked()}}
 	rung := q.decidedBy
 
 	switch rung.Determination {
 	case Held:
-		return facts, nil
+		return answer{facts: facts}
 	case Undetermined:
-		return append(facts, report.Fact{
+		return answer{blind: true, facts: append(facts, report.Fact{
 			Name: "atLeastUnseen", Value: fmt.Sprintf("level %d: %s", rung.Level, rung.Reason),
-		}), nil
+		})}
 	case Refuted, Unclaimed:
 	}
 
@@ -409,9 +417,9 @@ func (q *question) answer(t Track, subject, reached string) ([]report.Fact, []re
 		detail += "; the " + t.Key() + " track is a draft, which SLSA v1.2 does not approve"
 	}
 
-	return facts, []report.Finding{{
+	return answer{facts: facts, findings: []report.Finding{{
 		Subject: subject, Assertion: "at-least", Expected: q.asked(), Actual: reached, Detail: detail,
-	}}
+	}}}
 }
 
 func seal(t Track, lad *Ladder, in *Inputs, asked *question) *Assessment {
@@ -449,11 +457,11 @@ func seal(t Track, lad *Ladder, in *Inputs, asked *question) *Assessment {
 	seen, detail, findings := established, in.PopulationDetail, in.Findings
 
 	if asked != nil {
-		seen = asked.decidedBy.Determination != Undetermined
-		detail += " up to " + asked.minimum
+		said := asked.answer(t, in.Subject, computed)
 
-		said, found := asked.answer(t, in.Subject, computed)
-		facts, findings = append(facts, said...), slices.Concat(findings, found)
+		seen = !said.blind
+		detail += " up to " + asked.minimum
+		facts, findings = append(facts, said.facts...), slices.Concat(findings, said.findings)
 	}
 
 	determined := 0

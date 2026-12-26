@@ -414,6 +414,28 @@ func TestTheDefaultBranchBesideOthers(t *testing.T) {
 	}
 }
 
+// TestTagsNobodyAskedFor: git lists a tag called HEAD to one who asks for
+// HEAD, and refuses a shallow fetch of a tag pattern alone that matches
+// nothing. A want that names no tag meets neither.
+func TestTagsNobodyAskedFor(t *testing.T) {
+	t.Parallel()
+
+	tagged, tagless := gittest.New(t), gittest.New(t)
+	tagged.Git("update-ref", "refs/tags/HEAD", tagged.Commit("feat: one"))
+	tagless.Commit("feat: one")
+
+	f := fetch(t, &Fetcher{}, tagged.URL(), "", Want{DefaultBranch: true})
+	if refs, err := f.Repo.TagRefs(t.Context()); err != nil || len(refs) != 0 {
+		t.Errorf("a want for the default branch brought the tags %v, %v", refs, err)
+	}
+
+	// Nothing is there to fetch, which is an answer.
+	f = fetch(t, &Fetcher{}, tagless.URL(), "", Want{Branches: []string{"refs/heads/gone"}, Shallow: true})
+	if _, err := f.Repo.Tip(t.Context(), "refs/heads/gone"); err == nil {
+		t.Error("a branch the remote does not have was read")
+	}
+}
+
 // TestEveryBranchIsAskedForAtOnce: a want that names no ref asks the
 // remote nothing before it fetches.
 func TestEveryBranchIsAskedForAtOnce(t *testing.T) {

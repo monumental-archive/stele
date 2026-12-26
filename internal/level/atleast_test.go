@@ -115,6 +115,11 @@ func TestAtLeast(t *testing.T) {
 			},
 		},
 		{
+			name: "nothing asked below the minimum, and undetermined at it", track: level.TrackBuild, minimum: 3,
+			build: func(l *level.Ladder) { l.Hold(1, "r"); l.Unclaimed(2, "no obligation"); l.Blind(3, "unread") },
+			want:  report.VerdictCannotJudge, asked: three, unseen: "level 3: unread",
+		},
+		{
 			name: "refuted twice", track: level.TrackBuild, minimum: 3, want: report.VerdictFail,
 			build: func(l *level.Ladder) { l.Hold(1, "r"); l.Refute(2, "the first"); l.Refute(3, "the second") },
 			asked: three,
