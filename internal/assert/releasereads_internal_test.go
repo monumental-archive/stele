@@ -81,7 +81,7 @@ type tallyForge struct {
 	asked []string
 }
 
-func (f *tallyForge) ReleaseAssets(context.Context, string, string, string) ([]string, error) {
+func (f *tallyForge) ReleaseAssets(context.Context, string, string, string) ([]gh.ReleaseAsset, error) {
 	_, err := f.answer("listing")
 
 	return nil, err

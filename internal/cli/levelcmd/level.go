@@ -1858,11 +1858,16 @@ func (la *levelArgs) releaseSubjects(
 		return releaseRead{missing: "this repository has published no release this tool can order"}
 	}
 
-	assets, err := forge.ReleaseAssets(ctx, la.owner, la.name, tag)
+	listed, err := forge.ReleaseAssets(ctx, la.owner, la.name, tag)
 	if err != nil {
 		out.Logf("level: release %s: assets unreadable: %v", tag, err)
 
 		return releaseRead{missing: fmt.Sprintf("release %s was found and its assets could not be listed: %v", tag, err)}
+	}
+
+	assets := make([]string, 0, len(listed))
+	for _, a := range listed {
+		assets = append(assets, a.Name)
 	}
 
 	files := la.findManifest(ctx, forge, tag, assets, out)

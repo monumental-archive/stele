@@ -37,7 +37,7 @@ func TestReleaseReadsEachStoreOnce(t *testing.T) {
 	store := countingStore{w.store, map[string]int{}}
 
 	if _, err := verify.Release(
-		t.Context(), loadPolicy(t), coords, w.subjects, w.plan(), pins, verify.NewStoreView(store), fakeBV{}, discardLog,
+		t.Context(), loadPolicy(t), coords, w.published(), pins, verify.NewStoreView(store), fakeBV{}, discardLog,
 	); err != nil {
 		t.Fatalf("Release = %v", err)
 	}

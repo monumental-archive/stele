@@ -36,8 +36,8 @@ Must-be-present fields are pointers in the decode type and nil is
 refused — absent and zero never conflate.
 
 Templates are substituted verbatim, nothing else interpolated, and
-which placeholders a field takes follows from what it names. The two
-that describe a release, `build.resourceUri` and
+which placeholders a field takes follows from what it names. The three
+that describe a release, `build.refs`, `build.resourceUri` and
 `build.sourceRepository`, take `{owner}`, `{repo}`, `{tag}` and
 `{version}`. The three that describe a source chain
 (`source.identity`, `source.legacyIdentity.identity`,
@@ -93,6 +93,7 @@ message rather than against the doc.
         "externalParameterKeys": ["workflow", "inputs"]
       }
     },
+    "refs": ["refs/tags/{tag}"],
     "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
     "sourceRepository": "https://github.com/{owner}/{repo}",
     "targetLevel": "SLSA_BUILD_LEVEL_3",
@@ -178,9 +179,10 @@ the honest place to say so is where the document is read:
 Workflow identity fields (`signerWorkflow`, `verifierWorkflow`)
 accept `{owner}` and `{repo}` — and only those two — so "each
 repository signs for itself" is expressible: a self-attesting
-repository's certificate names its own workflow at the release tag,
-and the SAN derivation composes through the same self-vs-foreign
-rule every literal identity already follows. A placeholder outside
+repository's certificate names its own workflow, at the ref the build ran
+at for provenance ([`build.refs`](#buildrefs)) and at the release tag for
+a verdict or a decision, and the SAN derivation composes through the same
+self-vs-foreign rule every literal identity already follows. A placeholder outside
 that vocabulary refuses at load: a per-tag identity would be a
 wildcard, not a role.
 
@@ -307,12 +309,43 @@ already does. An empty key list would mean "reject all", never
 `externalParameters` is read as the specification says: a field stele
 does not recognize is ignored, and changes no verdict.
 
-The *values* expected for externalParameters (workflow repository,
-ref, path) are derived from the verification subject — the release
-repository and tag under verification — not written here: the bash
-derived them from its own run identity, which a stranger's verifier
-does not have; the honest equivalent is derivation from the claimed
-release coordinates, and any mismatch is a refusal.
+Of the *values* the `workflow` object carries, the ref is
+[`build.refs`](#buildrefs)', the repository is
+[`build.sourceRepository`](#buildsourcerepository)'s, and the path is
+the one the signing certificate's own build config names. Any mismatch is
+a refusal.
+
+### `build.refs`
+
+Where the releases are built: a non-empty list of templates over the
+release's names (`{owner}`, `{repo}`, `{tag}`, `{version}`), each a whole
+ref once filled. `["refs/tags/{tag}"]` says a push of the release tag
+builds it; a project whose dispatched run builds on the default branch
+and creates the tag says `["refs/heads/trunk"]`.
+
+Spec choice-point: SLSA v1.2's verifying-artifacts has the verifier
+compare `externalParameters` against expected values, and says "it is
+acceptable to allow a parameter to have a range of values";
+build-requirements has the producer build "in a consistent manner such
+that verifiers can form expectations". Which ref a release is built at is
+such an expectation, and it is what refuses a build from a branch nobody
+reviewed, so a policy that verifies states it: the key is required
+wherever `build` is declared.
+
+Each provenance statement is held to it. Its
+`externalParameters.workflow.ref` is one of the filled entries, matched
+whole; the signing certificate's build config names that same ref; and a
+signer workflow that lives in the repository under verification is held
+to its identity at that ref. The ref read from the statement chooses the
+identity before anything is verified, and is read again from the verified
+bytes. A signer in another repository is held to its pinned commit.
+
+The commit is not declared, because git says it: each statement's source
+revision must be the commit the release tag points at.
+
+Refused at load, by name: the key absent, an empty list, an entry that is
+no whole ref under `refs/heads/` or `refs/tags/`, a wildcard, a
+placeholder outside the vocabulary, and the same entry twice.
 
 ### `build.sourceRepository`
 
@@ -2910,11 +2943,11 @@ The target (`stele assert published --policy --repo [--subjects
 2. **externalParameters expectations from run identity.** The bash
    asserts the provenance's workflow repository/ref/path equal its
    *own run's* — sound only because verifier and release share a
-   run. A stranger's verifier cannot inherit that; deriving the
-   expectation from the release coordinates (repo under
-   verification, `refs/tags/{tag}`) is the spec-shaped equivalent
-   and must agree with the bash on every real release. Any
-   divergence is a finding, not a smoothing.
+   run. A stranger's verifier cannot inherit that. The expectation
+   was first derived from the release coordinates (repo under
+   verification, `refs/tags/{tag}`), which stated one organisation's
+   build as every organisation's; since stele#765 the policy declares
+   the ref ([`build.refs`](#buildrefs)).
 3. **Two source policies, briefly.** The first consumer's
    `source-policies/default.json` and this schema's
    `source.protectedBranches` said the same thing. This file was the

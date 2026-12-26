@@ -569,6 +569,10 @@ func (ea *emitArgs) loadVSA() error {
 		return err
 	}
 
+	if ea.gitDir == "" {
+		return errors.New("--git-dir is required: the release's provenance must name the commit its tag points at")
+	}
+
 	return ea.loadSourceVerdict()
 }
 
@@ -701,21 +705,32 @@ func runEmitChainAppend(ctx context.Context, e *emitEnv, ea *emitArgs, workDir s
 // runEmitVSA verifies the release in full and renders the verdict
 // predicate — written whole or not at all.
 func runEmitVSA(ctx context.Context, e *emitEnv, ea *emitArgs, out *command.Latch) error {
+	g, err := e.openSourceGit(ctx, ea.gitDir)
+	if err != nil {
+		return fmt.Errorf("emit: %w", err)
+	}
+
+	commit, _, err := sourcechain.FindTag(ctx, g, ea.coords.Tag)
+	if err != nil {
+		return fmt.Errorf("emit: %w", err)
+	}
+
 	pins := verify.Pins{Signer: ea.signerPin, Machinery: ea.machineryPin}
 
-	sboms := verify.SBOMs{Assets: ea.sbomList, Planned: ea.inventoryList}
-
-	verdict, err := verify.Release(
-		ctx, ea.p, ea.coords, ea.subjectList, sboms, pins, verify.NewStoreView(e.NewStore(false)), ea.bv, out.Logf,
-	)
+	verdict, err := verify.Release(ctx, ea.p, ea.coords, &verify.Published{
+		Commit: commit,
+		Contents: verify.Contents{
+			Subjects: ea.subjectList, Coverage: ea.declared.Evidence.Coverage(), Origin: verify.OriginGiven,
+		},
+		SBOMs: verify.SBOMs{Assets: ea.sbomList, Planned: ea.inventoryList},
+	}, pins, verify.NewStoreView(e.NewStore(false)), ea.bv, out.Logf)
 	if err != nil {
 		return err
 	}
 
-	// The fold's single answer, stated for the orchestration layer:
-	// enrichment fetches lockfiles at exactly this revision, and after
-	// a passing verdict there is exactly one (the fold refused any
-	// disagreement), so printing it here is the safe hand-off.
+	// Stated for the orchestration layer: enrichment fetches lockfiles at
+	// exactly this revision, and after a passing verdict every provenance
+	// names it, so printing it here is the safe hand-off.
 	out.Logf("emit: source revision %s", verdict.SourceRevision())
 
 	when := e.Clock().UTC().Truncate(time.Second).Format(time.RFC3339)
@@ -728,7 +743,7 @@ func runEmitVSA(ctx context.Context, e *emitEnv, ea *emitArgs, out *command.Latc
 	// The published source verdict, where one is owed, must bind the
 	// commit this release was built from — checked before the predicate
 	// is written, so a mismatch leaves nothing behind.
-	if err := ea.checkPublishedSourceVerdict(ctx, e, verdict.SourceRevision(), out); err != nil {
+	if err := ea.checkPublishedSourceVerdict(ctx, g, out); err != nil {
 		return err
 	}
 

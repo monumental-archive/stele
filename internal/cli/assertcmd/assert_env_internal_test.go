@@ -97,6 +97,19 @@ func (e *assertEnv) reverifies(deep assert.DeepVerifier) {
 	}
 }
 
+// passesDeep hands the full-depth walk an engine that passes every
+// release, and a tag resolver that fetches nothing.
+func (e *assertEnv) passesDeep() {
+	e.reverifies(passDeep{})
+
+	build := e.newDeepVerifier
+	e.newDeepVerifier = func(
+		vp *policy.Policy, _ assert.TagResolver, bv verify.BundleVerifier, served sourcechain.Histories,
+	) (*assert.FullDepth, error) {
+		return build(vp, passDeep{}, bv, served)
+	}
+}
+
 // TestNewAssertEnvReadsTheLiveLog: a certificate log is read over the
 // live client, and its reads are bounded by the wall clock.
 func TestNewAssertEnvReadsTheLiveLog(t *testing.T) {

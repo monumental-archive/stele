@@ -7,10 +7,12 @@ package gh_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,8 +37,25 @@ func (scriptedForge) ReleaseTags(_ context.Context, _, repo string) ([]string, e
 	return nil, nil
 }
 
-func (scriptedForge) ReleaseAssets(_ context.Context, _, _, _ string) ([]string, error) {
-	return []string{"checksums.txt"}, nil
+// scriptedAssets is the scripted release's listing: an asset with a
+// digest stated for it, and one with none.
+func scriptedAssets() []gh.ReleaseAsset {
+	return []gh.ReleaseAsset{
+		{Name: "checksums.txt", URL: "https://forge.example/d/checksums.txt", Size: 13, SHA256: testHex},
+		{Name: "app.bin", URL: "https://forge.example/d/app.bin", Size: 5},
+	}
+}
+
+func (scriptedForge) ReleaseAssets(_ context.Context, _, _, _ string) ([]gh.ReleaseAsset, error) {
+	return scriptedAssets(), nil
+}
+
+func (scriptedForge) AssetHead(_ context.Context, _, _, _, name string, n int64) ([]byte, error) {
+	return fmt.Appendf(nil, "%d of %s", n, name), nil
+}
+
+func (scriptedForge) AssetSHA256(_ context.Context, _, _, _ string, asset gh.ReleaseAsset) (string, error) {
+	return "sum of " + asset.Name, nil
 }
 
 func (scriptedForge) ReleaseDate(_ context.Context, _, _, _ string) (time.Time, error) {
@@ -280,8 +299,52 @@ func TestSnapshotReleaseAssetsReplay(t *testing.T) {
 	}
 
 	assets, err := openSnapshot(t, dir).ReleaseAssets(t.Context(), "acme", "widget", "v1.0.0")
-	if err != nil || len(assets) != 1 || assets[0] != "checksums.txt" {
+	if err != nil || !slices.Equal(assets, scriptedAssets()) {
 		t.Fatalf("ReleaseAssets = %v, %v", assets, err)
+	}
+}
+
+// TestCaptureThenReplayAssetReads: what was read of an asset short of
+// its bytes replays as it was answered, each length of its opening apart
+// from another, and one nobody asked for refuses.
+func TestCaptureThenReplayAssetReads(t *testing.T) {
+	t.Parallel()
+
+	const (
+		owner, repo, tag = "acme", "widget", "v1.0.0"
+		name             = "app.bin"
+	)
+
+	dir := t.TempDir()
+	rec := newCapture(t, scriptedForge{}, dir)
+	asset := gh.ReleaseAsset{Name: name}
+
+	for _, n := range []int64{4, 512} {
+		if got, err := rec.AssetHead(t.Context(), owner, repo, tag, name, n); err != nil ||
+			string(got) != fmt.Sprintf("%d of app.bin", n) {
+			t.Fatalf("recording AssetHead(%d) = %q, %v", n, got, err)
+		}
+	}
+
+	if got, err := rec.AssetSHA256(t.Context(), owner, repo, tag, asset); err != nil || got != "sum of app.bin" {
+		t.Fatalf("recording AssetSHA256 = %q, %v", got, err)
+	}
+
+	snap := openSnapshot(t, dir)
+
+	for _, n := range []int64{4, 512} {
+		if got, err := snap.AssetHead(t.Context(), owner, repo, tag, name, n); err != nil ||
+			string(got) != fmt.Sprintf("%d of app.bin", n) {
+			t.Errorf("AssetHead(%d) = %q, %v", n, got, err)
+		}
+	}
+
+	if got, err := snap.AssetSHA256(t.Context(), owner, repo, tag, asset); err != nil || got != "sum of app.bin" {
+		t.Errorf("AssetSHA256 = %q, %v", got, err)
+	}
+
+	if got, err := snap.AssetHead(t.Context(), owner, repo, tag, name, 8); err == nil {
+		t.Errorf("a length nobody asked for replayed as %q", got)
 	}
 }
 
@@ -312,6 +375,14 @@ func TestCaptureUnwritableDir(t *testing.T) {
 
 	if _, err := rec.Asset(t.Context(), "acme", "widget", "v1.0.0", "checksums.txt"); err == nil {
 		t.Fatal("Asset capture did not refuse")
+	}
+
+	if got, err := rec.AssetHead(t.Context(), "acme", "widget", "v1.0.0", "app.bin", 4); err == nil || got != nil {
+		t.Fatalf("AssetHead capture = %q, %v, want a refusal", got, err)
+	}
+
+	if got, err := rec.AssetSHA256(t.Context(), "acme", "widget", "v1.0.0", gh.ReleaseAsset{}); err == nil || got != "" {
+		t.Fatalf("AssetSHA256 capture = %q, %v, want a refusal", got, err)
 	}
 
 	if _, _, err := rec.FileAt(t.Context(), "acme", "widget", "present.yml", "v1.0.0"); err == nil {
@@ -379,6 +450,11 @@ func everySnapshotRead() []snapshotRead {
 
 			return err
 		}},
+		{"AssetSHA256", func(ctx context.Context, s gh.Snapshot) error {
+			_, err := s.AssetSHA256(ctx, "acme", "widget", "v1.0.0", gh.ReleaseAsset{Name: "app.bin"})
+
+			return err
+		}},
 		{"Attestations", func(ctx context.Context, s gh.Snapshot) error {
 			_, err := s.Attestations(ctx, "acme", "widget", "aa")
 			return err
@@ -408,6 +484,11 @@ func captureWholeSeam(t *testing.T) string {
 		func() error { _, err := rec.ListRepos(t.Context(), "acme"); return err },
 		func() error { _, err := rec.ReleaseTags(t.Context(), "acme", "widget"); return err },
 		func() error { _, err := rec.ReleaseAssets(t.Context(), "acme", "widget", "v1.0.0"); return err },
+		func() error {
+			_, err := rec.AssetSHA256(t.Context(), "acme", "widget", "v1.0.0", gh.ReleaseAsset{Name: "app.bin"})
+
+			return err
+		},
 		func() error { _, err := rec.Attestations(t.Context(), "acme", "widget", "aa"); return err },
 		func() error { _, err := rec.PackageVersionDigest(t.Context(), "acme", "widget", "latest"); return err },
 		func() error { _, err := rec.FailedRuns(t.Context(), "acme", "widget", "v1.0.0"); return err },
@@ -556,8 +637,16 @@ func (failingForge) ReleaseTags(_ context.Context, _, _ string) ([]string, error
 	return nil, errForgeDown
 }
 
-func (failingForge) ReleaseAssets(_ context.Context, _, _, _ string) ([]string, error) {
+func (failingForge) ReleaseAssets(_ context.Context, _, _, _ string) ([]gh.ReleaseAsset, error) {
 	return nil, errForgeDown
+}
+
+func (failingForge) AssetHead(_ context.Context, _, _, _, _ string, _ int64) ([]byte, error) {
+	return nil, errForgeDown
+}
+
+func (failingForge) AssetSHA256(_ context.Context, _, _, _ string, _ gh.ReleaseAsset) (string, error) {
+	return "", errForgeDown
 }
 
 func (failingForge) Asset(_ context.Context, _, _, _, _ string) ([]byte, error) {
@@ -608,6 +697,14 @@ func TestCaptureRecordsNoFailures(t *testing.T) {
 		{"ReleaseAssets", func() error { _, err := rec.ReleaseAssets(t.Context(), "acme", "widget", "v1.0.0"); return err }},
 		{"Asset", func() error {
 			_, err := rec.Asset(t.Context(), "acme", "widget", "v1.0.0", "checksums.txt")
+			return err
+		}},
+		{"AssetHead", func() error {
+			_, err := rec.AssetHead(t.Context(), "acme", "widget", "v1.0.0", "app.bin", 4)
+			return err
+		}},
+		{"AssetSHA256", func() error {
+			_, err := rec.AssetSHA256(t.Context(), "acme", "widget", "v1.0.0", gh.ReleaseAsset{})
 			return err
 		}},
 		{"FileAt", func() error { _, _, err := rec.FileAt(t.Context(), "acme", "widget", "ci.yml", "v1.0.0"); return err }},

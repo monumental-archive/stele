@@ -18,6 +18,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/gh/ghtest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/report"
@@ -114,6 +115,8 @@ func manifestAsset(classes ...string) string {
 
 // fakeForge scripts the whole forge for one org.
 type fakeForge struct {
+	gh.Forge
+
 	tagCommits map[string]string
 	repos      []string
 	reposErr   error
@@ -206,10 +209,10 @@ func (f *fakeForge) ReleaseDate(_ context.Context, _, _, _ string) (time.Time, e
 	return time.Time{}, errors.New("this fixture serves no release date")
 }
 
-func (f *fakeForge) ReleaseAssets(_ context.Context, _, repo, tag string) ([]string, error) {
+func (f *fakeForge) ReleaseAssets(_ context.Context, _, repo, tag string) ([]gh.ReleaseAsset, error) {
 	f.listReads = append(f.listReads, repo+"@"+tag)
 
-	return f.assets[repo+"@"+tag], f.tear("ReleaseAssets")
+	return ghtest.Listing(f.assets[repo+"@"+tag], nil), f.tear("ReleaseAssets")
 }
 
 func (f *fakeForge) Asset(_ context.Context, _, repo, tag, name string) ([]byte, error) {

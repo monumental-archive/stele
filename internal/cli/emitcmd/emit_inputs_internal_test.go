@@ -8,7 +8,9 @@ package emitcmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +18,8 @@ import (
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/gh/ghtest"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -39,6 +43,7 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 
 	w := clitest.NewReleaseWorld()
 	e := scriptedEmit(t, w.BV, w.Store)
+	e.tagsRelease()
 
 	px := clitest.NewInputs(t)
 	subjects := w.Manifests(t).Subjects
@@ -49,19 +54,24 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 
 	signed := clitest.SignerCall(relSignerWF + "@" + signerCommit)
 	otherPin := relSignerWF + "@" + strings.Repeat("c", 40)
+	released := map[string][]byte{"app.spdx.json": []byte("sbom bytes"), "notes.md": []byte("notes")}
+
+	// The one release the forge states no digest for, and does not serve.
+	torn := ghtest.Listing([]string{"app.spdx.json"}, released)
+	torn[0].SHA256 = ""
 
 	clitest.WriteTree(t, dir, map[string]string{
-		"canon/slsa/policy.json":                                clitest.Policy,
-		"canon/slsa/role-policy.json":                           role,
-		"outside.json":                                          clitest.Policy,
-		"workflows/publish.yml":                                 signed,
-		"two/publish.yml":                                       signed,
-		"two/vex-attest.yml":                                    clitest.SignerCall(otherPin),
-		"snap/acme/widget/releases/v1.2.3/assets.json":          `["notes.md", "app.spdx.json", "app.tar.gz"]`,
-		"snap/acme/widget/releases/v1.2.3/assets/app.spdx.json": "sbom bytes",
-		"snap/acme/widget/releases/v1.2.3/assets/notes.md":      "notes",
-		"snap/acme/bare/releases/v1.2.3/assets.json":            `["app.tar.gz"]`,
-		"snap/acme/torn/releases/v1.2.3/assets.json":            `["app.spdx.json"]`,
+		"canon/slsa/policy.json":      clitest.Policy,
+		"canon/slsa/role-policy.json": role,
+		"outside.json":                clitest.Policy,
+		"workflows/publish.yml":       signed,
+		"two/publish.yml":             signed,
+		"two/vex-attest.yml":          clitest.SignerCall(otherPin),
+		"snap/acme/widget/releases/v1.2.3/assets.json": string(clitest.MustMarshal(t,
+			ghtest.Listing([]string{"notes.md", "app.spdx.json", "app.tar.gz"}, released))),
+		"snap/acme/bare/releases/v1.2.3/assets.json": string(clitest.MustMarshal(t,
+			ghtest.Listing([]string{"app.tar.gz"}, nil))),
+		"snap/acme/torn/releases/v1.2.3/assets.json": string(clitest.MustMarshal(t, torn)),
 	})
 
 	e.reads(clitest.SnapshotAt(t, filepath.Join(dir, "snap")))
@@ -81,7 +91,7 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 func (v *vsaInputsWorld) args(extra ...string) []string {
 	return append([]string{
 		"emit", "vsa", "--policy", v.policy, "--trusted-root", v.root,
-		"--repo", "acme/widget", "--tag", clitest.ReleaseTag, "--subjects", v.subjects,
+		"--repo", "acme/widget", "--tag", clitest.ReleaseTag, "--git-dir", "the-seam-names-it", "--subjects", v.subjects,
 		"--policy-ref", policyCommit, "--policy-repo", "acme/canon", "--policy-tree", v.tree,
 		"--signer-workflows", v.workflows,
 		"--sbom-assets", ".spdx.json",
@@ -259,8 +269,8 @@ func TestEmitVSAInputRefusals(t *testing.T) {
 			"emit: listing the release's assets:",
 		},
 		{
-			"a listed SBOM that cannot be downloaded", v.without("--repo", "--repo", "acme/torn"), command.ExitRefused,
-			"emit: downloading app.spdx.json:",
+			"a listed SBOM whose digest cannot be taken", v.without("--repo", "--repo", "acme/torn"), command.ExitRefused,
+			"emit: the digest of app.spdx.json: gh: snapshot acme/torn/releases/v1.2.3/digests/app.spdx.json.json:",
 		},
 		{
 			"a release with no SBOM asset", v.without("--repo", "--repo", "acme/bare"), command.ExitRefused,
@@ -308,20 +318,70 @@ func TestEmitVSAEmptyPlanIsNoPlan(t *testing.T) {
 	}
 }
 
+// digestForge lists two inventories, and states a digest for one. It
+// serves the other's bytes to be hashed and refuses every download.
+type digestForge struct {
+	gh.Forge
+
+	t *testing.T
+}
+
+func (digestForge) ReleaseAssets(context.Context, string, string, string) ([]gh.ReleaseAsset, error) {
+	listing := ghtest.Listing([]string{"stated.spdx.json", "hashed.spdx.json"}, map[string][]byte{
+		"stated.spdx.json": []byte("stated"),
+	})
+	listing[1].Size, listing[1].SHA256 = 6, ""
+
+	return listing, nil
+}
+
+func (digestForge) AssetSHA256(_ context.Context, owner, repo, tag string, asset gh.ReleaseAsset) (string, error) {
+	return sumOf(fmt.Sprintf("%s/%s@%s/%s of %d", owner, repo, tag, asset.Name, asset.Size)), nil
+}
+
+func (f digestForge) Asset(_ context.Context, _, _, _, name string) ([]byte, error) {
+	f.t.Errorf("%s was downloaded", name)
+
+	return nil, errors.New("downloaded")
+}
+
+// TestEmitTakesAnInventorysDigestFromTheListing: no inventory is
+// downloaded to learn its digest. The one the forge states is it, and
+// one it states none for is hashed as it is served.
+func TestEmitTakesAnInventorysDigestFromTheListing(t *testing.T) {
+	t.Parallel()
+
+	e := newEmitTestEnv(t)
+	e.reads(digestForge{t: t})
+
+	in := vsaInputs{sbomSuffix: ".spdx.json"}
+	ea := &emitArgs{coords: verify.Coords{Owner: "acme", Repo: "widget"}, tag: "v1.2.3"}
+
+	if err := in.resolve(t.Context(), e, ea, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []verify.Subject{
+		{Name: "hashed.spdx.json", SHA256: sumOf("acme/widget@v1.2.3/hashed.spdx.json of 6")},
+		{Name: "stated.spdx.json", SHA256: sumOf("stated")},
+	}
+	if !slices.Equal(ea.sbomList, want) {
+		t.Errorf("SBOMs = %v, want %v", ea.sbomList, want)
+	}
+}
+
 // TestVSAInputsReadTheReleasesOwnSBOMs: every asset of the suffix is read
 // and no other, in name order whatever order the forge lists them in, and
 // each planned inventory is the one of exactly its name.
 func TestVSAInputsReadTheReleasesOwnSBOMs(t *testing.T) {
 	t.Parallel()
 
-	const assets = "snap/acme/widget/releases/v1.2.3/assets"
-
 	dir := t.TempDir()
 	clitest.WriteTree(t, dir, map[string]string{
-		assets + ".json":        `["c.spdx.json", "README.md", "a.spdx.json", "b.spdx.json"]`,
-		assets + "/a.spdx.json": "a",
-		assets + "/b.spdx.json": "b",
-		assets + "/c.spdx.json": "c",
+		"snap/acme/widget/releases/v1.2.3/assets.json": string(clitest.MustMarshal(t, ghtest.Listing(
+			[]string{"c.spdx.json", "README.md", "a.spdx.json", "b.spdx.json"},
+			map[string][]byte{"a.spdx.json": []byte("a"), "b.spdx.json": []byte("b"), "c.spdx.json": []byte("c")},
+		))),
 	})
 
 	e := newEmitTestEnv(t)

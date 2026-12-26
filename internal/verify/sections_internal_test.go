@@ -34,12 +34,13 @@ func TestEngineRefusesUndeclaredSections(t *testing.T) {
 	pins := Pins{Signer: strings.Repeat("a", 40), Machinery: strings.Repeat("b", 40)}
 	silent := func(string, ...any) {}
 
-	if _, err := Release(t.Context(), p, c, subjects, SBOMs{Assets: subjects}, pins, nil, nil, silent); err == nil ||
+	if _, err := Release(t.Context(), p, c, &Published{}, pins, nil, nil, silent); err == nil ||
 		!strings.Contains(err.Error(), "no build section") {
 		t.Errorf("Release without build = %v, want the section refusal", err)
 	}
 
-	if _, err := VSA(t.Context(), p, c, subjects, pins, nil, nil, silent, EnrichmentDemand{}); err == nil ||
+	if _, err := VSA(t.Context(), p, c, Contents{Subjects: subjects}, pins, nil, nil, silent,
+		EnrichmentDemand{}); err == nil ||
 		!strings.Contains(err.Error(), "no trust.verdict") {
 		t.Errorf("VSA without verdict = %v, want the section refusal", err)
 	}
