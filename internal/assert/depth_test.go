@@ -505,6 +505,29 @@ func TestDepthAttributionDefects(t *testing.T) {
 	}
 }
 
+// TestDepthNamesEveryUnattributedArtifact: one finding answers for the
+// release, and it tells its artifacts apart.
+func TestDepthNamesEveryUnattributedArtifact(t *testing.T) {
+	t.Parallel()
+
+	f := deepForge()
+	f.assetBytes["widget@v1.0.0"]["checksums.txt"] = "" +
+		subjectDigest + "  gadget-v1.0.0.tar.gz\n" + subjectDigest + "  widget-v1.0.0.tar.gz\n"
+	f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = pinningManifest(
+		manifestEntry("somewhere-else.tar.gz", "build-subject", "oci-image", "linux-amd64"),
+	)
+
+	const unattributed = ": the evidence manifest attributes it to no class" +
+		" — held to the whole declared set (base-images)"
+
+	want := "gadget-v1.0.0.tar.gz" + unattributed + "; widget-v1.0.0.tar.gz" + unattributed
+
+	found := findingsFor(runDeepDemand(t, f, &fakeDeep{}, enrichedDeepPolicy(t)).rep, "manifest:attribution")
+	if len(found) != 1 || found[0].Detail != want {
+		t.Fatalf("findings = %+v, want one saying %q", found, want)
+	}
+}
+
 func TestDepthSelfAttesting(t *testing.T) {
 	t.Parallel()
 

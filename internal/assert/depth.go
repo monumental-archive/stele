@@ -185,7 +185,6 @@ func (w *evidenceWalk) enrichmentDemand(
 ) verify.EnrichmentDemand {
 	ad := w.pol.EnrichmentDemand(contract, subjects)
 
-	//mutants:equivalent conditional_binary 52 > != a length is never negative
 	if c := w.check(subject, "manifest:attribution"); len(ad.Defects) > 0 {
 		c.Diverged(strings.Join(ad.Defects, "; "))
 	}
@@ -336,7 +335,6 @@ func (w *evidenceWalk) attestedSubjects(subject string, claimed []verify.Subject
 		return
 	}
 
-	//mutants:equivalent conditional_binary 56 > != a length is never negative
 	if stray := unclaimed(attested, subjectSet(claimed)); len(stray) > 0 {
 		c.Diverged(w.pol.strayMessage(stray))
 	}
@@ -842,7 +840,6 @@ func (e *EvidencePolicy) DeriveRelease(
 
 	split := e.splitChecksumPins(pinned)
 
-	//mutants:equivalent conditional_binary 58 > != a length is never negative
 	if details := e.checksumDisagreement(contract, pinned); len(details) > 0 {
 		return nil, errors.New(strings.Join(details, "; "))
 	}
@@ -853,7 +850,6 @@ func (e *EvidencePolicy) DeriveRelease(
 	}
 
 	subjects := slices.Concat(split.files, contract.RegistrySubjects)
-	//mutants:equivalent conditional_binary 57 > != a length is never negative
 	if stray := unclaimed(attested, subjectSet(subjects)); len(stray) > 0 {
 		return nil, errors.New(e.strayMessage(stray))
 	}

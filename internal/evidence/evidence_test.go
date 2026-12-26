@@ -146,9 +146,12 @@ func TestNewRefusals(t *testing.T) {
 func TestNewRefusesReleaseAssetVerdicts(t *testing.T) {
 	t.Parallel()
 
+	const want = "evidence: storeVsa is false — a release's verdicts are read from the attestation" +
+		" store, and one that publishes them as assets is not a shape this build reads"
+
 	m, err := evidence.New([]string{"go-binary"}, false, "1.0.0", oneOfEach())
-	if m != nil || err == nil || !strings.HasPrefix(err.Error(), "evidence: storeVsa is false") {
-		t.Fatalf("New = %+v, %v, want the layout refused by name", m, err)
+	if m != nil || err == nil || err.Error() != want {
+		t.Fatalf("New = %+v, %v, want the layout refused with %q", m, err, want)
 	}
 }
 
@@ -341,6 +344,14 @@ func TestParseRefusals(t *testing.T) {
 		},
 		{
 			"an absent layout", strings.Replace(manifestWith(subject), `"storeVsa": true, `, ``, 1),
+			"evidence: classes, storeVsa and machineryVersion are all required",
+		},
+		{
+			"neither a layout nor a machinery version", `{"schema": 5, "classes": ["a"], "entries": []}`,
+			"evidence: classes, storeVsa and machineryVersion are all required",
+		},
+		{
+			"neither a layout nor a class", `{"schema": 5, "machineryVersion": "1.0.0", "entries": []}`,
 			"evidence: classes, storeVsa and machineryVersion are all required",
 		},
 		{

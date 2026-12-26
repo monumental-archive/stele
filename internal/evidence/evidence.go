@@ -286,7 +286,6 @@ func (m *Manifest) Declares(class string) bool {
 // writer before rendering, the reader after decoding, so what leaves
 // one is what the other admits — by construction, not by review.
 func (m *Manifest) Validate() error {
-	//mutants:equivalent conditional_binary 55 == <= a length is never negative
 	if m.StoreVSA == nil || m.MachineryVersion == nil || len(m.Classes) == 0 {
 		return errors.New("evidence: classes, storeVsa and machineryVersion are all required")
 	}

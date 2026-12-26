@@ -325,10 +325,14 @@ func TestAssertTagsWithNoSubject(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, newTestEnv(t), []string{
-		"assert", "tags", "--repo", "acme/widget", "--policy", policy,
+		"assert", "tags", "--repo", "acme/widget", "--policy", policy, "--json",
 	}, &stdout, &stderr)
 	if code != exitBlind || !strings.Contains(stderr.String(), "outside the source track") {
 		t.Fatalf("Run = %d, stderr %q — want %d naming the track", code, stderr.String(), exitBlind)
+	}
+
+	if !strings.Contains(stdout.String(), "the population could not be enumerated") {
+		t.Errorf("the report does not say its population was never learned:\n%s", stdout.String())
 	}
 }
 

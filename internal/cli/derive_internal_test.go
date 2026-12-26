@@ -144,6 +144,53 @@ func TestDeriveHelp(t *testing.T) {
 	}
 }
 
+// TestVerbHelp holds what the other verbs say of themselves the same
+// way: a synopsis, or one mode's flags, each in its golden under
+// testdata/verb-help.
+func TestVerbHelp(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		golden string
+		says   func(t *testing.T) string
+	}{
+		{"assert", func(*testing.T) string { return assertCommand().synopsis() }},
+		{"verify", func(*testing.T) string { return verifyCommand().synopsis() }},
+		{"emit-manifest", func(t *testing.T) string {
+			t.Helper()
+
+			return modeHelp(t, verbEmit, emitManifest)
+		}},
+		{"verify-repro", func(t *testing.T) string {
+			t.Helper()
+
+			return modeHelp(t, verbVerify, modeRepro)
+		}},
+	} {
+		t.Run(tt.golden, func(t *testing.T) {
+			t.Parallel()
+
+			want := readFile(t, filepath.Join("testdata", "verb-help", tt.golden+".golden"))
+			if got := tt.says(t); got != want {
+				t.Errorf("help =\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
+// modeHelp is what one mode prints of its flags, with the flag package's
+// tabs as spaces: no text file of this tree holds one.
+func modeHelp(t *testing.T, verb, mode string) string {
+	t.Helper()
+
+	got := ranIn(t, newTestEnv(t), []string{verb, mode, "-h"})
+	if got.code != exitOK {
+		t.Fatalf("%s %s -h = %d, want %d (stderr: %s)", verb, mode, got.code, exitOK, got.stderr)
+	}
+
+	return strings.ReplaceAll(got.stdout, "\t", "    ")
+}
+
 // rangeHistory keeps the range it was asked for.
 type rangeHistory struct {
 	*stubHistory

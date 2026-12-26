@@ -236,7 +236,7 @@ func TestEmitManifestUsage(t *testing.T) {
 		}, `--store-vsa "store" is not true or false`},
 		{"no machinery tree", func(_ *testing.T, r releaseFixture) []string {
 			return dropFlag(r.args("go-binary"), "--machinery-tree")
-		}, "--machinery-tree is required"},
+		}, "--machinery-tree is required — the manifest states the machinery version that published the release"},
 		{"no asset directory", func(_ *testing.T, r releaseFixture) []string {
 			return dropFlag(r.args("go-binary"), "--assets-dir")
 		}, "--assets-dir is required"},

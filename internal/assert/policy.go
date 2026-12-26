@@ -409,7 +409,6 @@ func (tp *TagsPolicy) validate() error {
 
 	for i, repo := range tp.Unsigned {
 		switch {
-		//mutants:equivalent conditional_binary 8 == <= no string sorts before the empty one
 		case repo == "":
 			return fmt.Errorf("tags.unsigned[%d] is empty", i)
 		case seen[repo]:
@@ -1314,7 +1313,6 @@ func (e *EvidencePolicy) validate() error {
 		return err
 	}
 
-	//mutants:equivalent conditional_binary 37 == <= no string sorts before the empty one
 	if e.SourceVerdictBundle != nil && *e.SourceVerdictBundle == "" {
 		return errors.New("evidence.sourceVerdictBundle is empty")
 	}

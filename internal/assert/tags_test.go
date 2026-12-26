@@ -564,6 +564,11 @@ func TestTagsPopulationBounds(t *testing.T) {
 				tv.called, rep.Findings())
 		}
 
+		const covered = `"detail":"release tags from each repository's start"`
+		if doc := encoded(t, rep); !strings.Contains(doc, covered) {
+			t.Fatalf("the report lacks %s:\n%s", covered, doc)
+		}
+
 		facts := tagFacts(t, rep)
 		if facts["tagsListed:widget"] != "1" || facts["tagsExcluded:widget"] != "1" ||
 			facts["tagsJudged:widget"] != "0" || facts["tagsUnjudgeable:widget"] != "0" {

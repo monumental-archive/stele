@@ -575,6 +575,14 @@ func TestDeriveInventoriesUsage(t *testing.T) {
 			"flag provided but not defined: -machinery-version",
 		},
 		{
+			// The judgment's classes alone are no usage error: the run
+			// goes on to read its policy.
+			"evidence classes with no plan to judge",
+			append(base("--policy", "--evidence-classes", "rust-crate"), "--policy", notAPolicy),
+			exitRefused,
+			"derive inventories: " + notAPolicy + ":",
+		},
+		{
 			"a policy that does not load",
 			append(base("--policy"), "--policy", notAPolicy),
 			exitRefused,

@@ -179,6 +179,19 @@ func TestDeriveRelease(t *testing.T) {
 			want: "the evidence manifest pins " + subjectDigest,
 		},
 		{
+			name: "the two pinning documents disagree about two artifacts",
+			shape: func(f *fakeForge) {
+				f.assetBytes["widget@v1.0.0"]["checksums.txt"] = "" +
+					strings.Repeat("9", 64) + "  gadget-v1.0.0.tar.gz\n" +
+					strings.Repeat("9", 64) + "  widget-v1.0.0.tar.gz\n"
+				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = pinningManifest(
+					manifestEntry("gadget-v1.0.0.tar.gz", "build-subject", "oci-image", "linux-amd64"),
+					manifestEntry("widget-v1.0.0.tar.gz", "build-subject", "oci-image", "linux-amd64"),
+				)
+			},
+			want: "the evidence manifest pins " + strings.Repeat("a", 64) + "; widget-v1.0.0.tar.gz: checksums.txt pins ",
+		},
+		{
 			name: "a class bundle cannot be read",
 			shape: func(f *fakeForge) {
 				f.assetErr = map[string]error{

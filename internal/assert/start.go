@@ -26,15 +26,11 @@ type ReleaseStarts map[string]string
 
 // Judged reports whether one release, or release tag, is judged: it
 // sits at or after its repository's start in version order. A tag that
-// is no version cannot prove it is older, so it is judged.
+// is no version cannot prove it is older, so it is judged. So is every
+// tag of a repository with no start: an absent entry is no version.
 func (s ReleaseStarts) Judged(repo, tag string) bool {
-	declared, bounded := s[repo]
-	if !bounded {
-		return true
-	}
-
 	version, terr := semver.NewVersion(tag)
-	start, serr := semver.NewVersion(declared)
+	start, serr := semver.NewVersion(s[repo])
 
 	return terr != nil || serr != nil || !version.LessThan(start)
 }

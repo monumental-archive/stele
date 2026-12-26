@@ -1,6 +1,7 @@
 package assert_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
@@ -17,6 +18,7 @@ func TestJudgedFrom(t *testing.T) {
 		want            bool
 	}{
 		{"no entry for the repository", "gadget", "v0.0.1", true},
+		{"no entry, and a tag that is no version", "gadget", "nightly", true},
 		{"a tag before the start", "widget", "v1.9.3", false},
 		{"a prerelease of the start", "widget", "v1.10.0-rc.1", false},
 		{"the start tag itself", "widget", "v1.10.0", true},
@@ -39,5 +41,17 @@ func TestJudgedFrom(t *testing.T) {
 
 	if !assert.ReleaseStarts(nil).Judged("widget", "v0.0.1") {
 		t.Error("a policy declaring no start excluded a release")
+	}
+}
+
+// TestStartThatIsNoVersion: a start that could exclude nothing is
+// refused where the policy loads, naming the repository.
+func TestStartThatIsNoVersion(t *testing.T) {
+	t.Parallel()
+
+	const want = `releasesFrom[widget] "soon" is not a release version: `
+
+	if _, err := loadPolicy(startingAt("soon")); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Load = %v, want the refusal %q", err, want)
 	}
 }

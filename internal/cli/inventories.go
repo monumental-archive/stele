@@ -128,8 +128,6 @@ func (ia *releaseInventoriesArgs) check() error {
 		return errors.New("--created is required — every document is dated by the release, never the run")
 	case ia.outDir == "":
 		return errors.New("--out-dir is required")
-	//mutants:equivalent conditional_binary 7 > != a length is never negative
-	//mutants:equivalent conditional_binary 28 == <= no string sorts before the empty one
 	case len(ia.plans) > 0 && ia.evidenceClasses == "":
 		return errors.New("--evidence-classes is required to judge the plans")
 	}

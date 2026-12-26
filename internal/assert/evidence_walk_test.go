@@ -308,6 +308,12 @@ func TestEvidenceBeforeTheStart(t *testing.T) {
 				t.Errorf("the release's assets were listed %d times, want %d", got, tt.reads)
 			}
 
+			// The listing is in no promised order, so an excluded release
+			// never ends the walk over the ones after it.
+			if got := reads(f.listReads, "widget@v1.0.0"); got != 1 {
+				t.Errorf("the judged release's assets were listed %d times, want 1", got)
+			}
+
 			if strings.Contains(encoded(t, rep), old) != (tt.reads == 1) {
 				t.Errorf("the report names the release exactly when it is judged:\n%s", encoded(t, rep))
 			}
