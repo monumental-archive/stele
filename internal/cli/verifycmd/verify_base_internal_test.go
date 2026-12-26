@@ -5,7 +5,7 @@
 // Beside them, the rows for a build with nothing to judge, every usage
 // guard, and the upstream half over a scripted registry.
 
-package cli
+package verifycmd
 
 import (
 	"bytes"
@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sigstore/sigstore-go/pkg/testing/data"
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
@@ -69,12 +71,7 @@ func scopedPolicy(signer, runner string) string {
 func tempFile(t *testing.T, name, content string) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	return path
+	return clitest.Place(t, filepath.Join(t.TempDir(), name), content)
 }
 
 // publicGood writes sigstore-go's own public-good trusted root, the
@@ -82,7 +79,12 @@ func tempFile(t *testing.T, name, content string) string {
 func publicGood(t *testing.T) string {
 	t.Helper()
 
-	return tempFile(t, "root.json", string(upstreamRoot(t, "public-good.json")))
+	root, err := data.TrustedRoot(t, "public-good.json").MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return tempFile(t, "root.json", string(root))
 }
 
 // recordedForge is an environment over the recorded attestation store.
@@ -105,7 +107,7 @@ func servedBy(t *testing.T, forge gh.Forge) *verifyEnv {
 	t.Helper()
 
 	e := newVerifyEnv(clitest.NewEnv(t))
-	e.NewForge = func() gh.Forge { return forge }
+	e.reads(forge)
 
 	return e
 }
@@ -558,7 +560,7 @@ func TestVerifyBaseTrustGuards(t *testing.T) {
 func TestVerifyBaseBlind(t *testing.T) {
 	e := servedBy(t, forbiddingForge{})
 
-	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return attestorBV{}, nil }
+	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return clitest.ScriptedBV{}, nil }
 
 	root := tempFile(t, "root.json", `{"any": "bytes — the seam swallows them"}`)
 

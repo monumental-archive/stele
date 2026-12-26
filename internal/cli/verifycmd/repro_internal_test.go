@@ -18,10 +18,11 @@
 // nobody rebuilt, and a per-class verdict read as a whole-release one
 // claims coverage it never had.
 
-package cli
+package verifycmd
 
 import (
 	"bytes"
+	"flag"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,18 +55,11 @@ func reproManifests(t *testing.T, released, rebuilt string) builtManifests {
 	t.Helper()
 
 	dir := t.TempDir()
-	sub := filepath.Join(dir, "released.txt")
-	reb := filepath.Join(dir, "rebuilt.txt")
 
-	if err := os.WriteFile(sub, []byte(released), 0o600); err != nil {
-		t.Fatal(err)
+	return builtManifests{
+		released: clitest.Place(t, filepath.Join(dir, "released.txt"), released),
+		rebuilt:  clitest.Place(t, filepath.Join(dir, "rebuilt.txt"), rebuilt),
 	}
-
-	if err := os.WriteFile(reb, []byte(rebuilt), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	return builtManifests{released: sub, rebuilt: reb}
 }
 
 // reproPolicy writes the evidence vocabulary an untyped manifest is
@@ -73,12 +67,10 @@ func reproManifests(t *testing.T, released, rebuilt string) builtManifests {
 func reproPolicy(t *testing.T) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "policy.json")
-	if err := os.WriteFile(path, []byte(manifestPolicyJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	return path
+	return clitest.WritePolicy(t, clitest.WithSections(t, "{"+clitest.MinimalMembers+"}", `"evidence": {
+	  "sbomSuffix": ".spdx.json", "checksums": "checksums.txt", "umbrellaBundle": "attestations.intoto.jsonl",
+	  "manifestAsset": "evidence-manifest.json", "evidenceSuffixes": [".openvex.json"],
+	  "classes": {"go-binary": {"bundles": ["attestations-go-binaries.intoto.jsonl"]}}}`))
 }
 
 // typedManifest renders a released manifest that types its own
@@ -123,7 +115,7 @@ func TestVerifyReproPass(t *testing.T) {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 	if doc.Verdict == nil || *doc.Verdict != "PASS" {
 		t.Fatalf("verdict = %v, want PASS", doc.Verdict)
 	}
@@ -153,7 +145,7 @@ func TestVerifyReproTakesTheReleasedManifestWhole(t *testing.T) {
 			code, stdout.String(), stderr.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 	if doc.Verdict == nil || *doc.Verdict != "PASS" || len(doc.Findings) != 0 {
 		t.Fatalf("verdict = %v with %d finding(s), want PASS and none", doc.Verdict, len(doc.Findings))
 	}
@@ -185,7 +177,7 @@ func TestVerifyReproReadsTheManifestTyping(t *testing.T) {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 	if doc.Verdict == nil || *doc.Verdict != "PASS" {
 		t.Fatalf("verdict = %v, want PASS", doc.Verdict)
 	}
@@ -319,7 +311,7 @@ func TestVerifyReproUsageRefusals(t *testing.T) {
 
 // factValue reads one fact off a sealed report, so a row can assert
 // what the verdict SAYS it covered rather than infer it from a count.
-func factValue(t *testing.T, doc *jsonReportDoc, name string) string {
+func factValue(t *testing.T, doc *clitest.Report, name string) string {
 	t.Helper()
 
 	got, ok := optionalFact(doc, name)
@@ -333,7 +325,7 @@ func factValue(t *testing.T, doc *jsonReportDoc, name string) string {
 // optionalFact reads a fact that may legitimately be absent — the
 // absence IS an answer for classScopeUnmet, so a row must be able to
 // assert it rather than only its value.
-func optionalFact(doc *jsonReportDoc, name string) (string, bool) {
+func optionalFact(doc *clitest.Report, name string) (string, bool) {
 	for _, f := range doc.Facts {
 		if f.Name == name {
 			return f.Value, true
@@ -371,7 +363,7 @@ func TestVerifyReproScopesToTheClassUnderRebuild(t *testing.T) {
 			code, stdout.String(), stderr.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 	if doc.Verdict == nil || *doc.Verdict != "PASS" || len(doc.Findings) != 0 {
 		t.Fatalf("verdict = %v with %d finding(s), want PASS and none", doc.Verdict, len(doc.Findings))
 	}
@@ -410,7 +402,7 @@ func TestVerifyReproScopeStaysLoudInsideItsClass(t *testing.T) {
 		t.Fatalf("Run = %d, want %d\nstdout: %s", code, command.ExitRefused, stdout.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 	if len(doc.Findings) != 1 || !strings.Contains(doc.Findings[0].Assertion, "absent-from-rebuild") {
 		t.Fatalf("findings = %+v, want the darwin artifact named", doc.Findings)
 	}
@@ -475,7 +467,7 @@ func TestVerifyReproStatesWhatItCovered(t *testing.T) {
 				t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 			}
 
-			doc := decodeReport(t, &stdout)
+			doc := clitest.DecodeReport(t, stdout.String())
 			if got := factValue(t, doc, "classScope"); got != tt.wantScope {
 				t.Fatalf("classScope = %q, want %q", got, tt.wantScope)
 			}
@@ -548,7 +540,7 @@ func TestVerifyReproScopedToAClassThatShipsNoAssets(t *testing.T) {
 		t.Fatalf("Run = %d, want %d\nstdout: %s", code, command.ExitBlind, stdout.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 	if got := factValue(t, doc, "classScope"); got != "oci-image" {
 		t.Errorf("classScope = %q — an empty population is still a class answer", got)
 	}
@@ -590,7 +582,7 @@ func TestVerifyReproScopesToTheDeclaredTargets(t *testing.T) {
 			t.Fatalf("Run = %d, want %d\nstdout: %s", code, command.ExitRefused, stdout.String())
 		}
 
-		if doc := decodeReport(t, &stdout); len(doc.Findings) != 3 {
+		if doc := clitest.DecodeReport(t, stdout.String()); len(doc.Findings) != 3 {
 			t.Fatalf("findings = %+v, want the three artifacts nobody rebuilt", doc.Findings)
 		}
 	})
@@ -605,7 +597,7 @@ func TestVerifyReproScopesToTheDeclaredTargets(t *testing.T) {
 				code, stdout.String(), stderr.String())
 		}
 
-		doc := decodeReport(t, &stdout)
+		doc := clitest.DecodeReport(t, stdout.String())
 		if doc.Verdict == nil || *doc.Verdict != "PASS" || len(doc.Findings) != 0 {
 			t.Fatalf("verdict = %v with %d finding(s), want PASS and none", doc.Verdict, len(doc.Findings))
 		}
@@ -684,7 +676,7 @@ func TestVerifyReproDeclaredTargetStaysLoud(t *testing.T) {
 				t.Fatalf("Run = %d, want %d\nstdout: %s", code, command.ExitRefused, stdout.String())
 			}
 
-			doc := decodeReport(t, &stdout)
+			doc := clitest.DecodeReport(t, stdout.String())
 			if len(doc.Findings) != 1 || doc.Findings[0].Assertion != tt.wantAssertion {
 				t.Fatalf("findings = %+v, want one %s", doc.Findings, tt.wantAssertion)
 			}
@@ -740,7 +732,7 @@ func TestVerifyReproDeclaredTargetTheReleaseCannotPlace(t *testing.T) {
 					code, command.ExitBlind, stdout.String())
 			}
 
-			doc := decodeReport(t, &stdout)
+			doc := clitest.DecodeReport(t, stdout.String())
 			if doc.Verdict == nil || *doc.Verdict != "CANNOT_JUDGE" {
 				t.Fatalf("verdict = %v, want CANNOT_JUDGE", doc.Verdict)
 			}
@@ -780,7 +772,7 @@ func TestVerifyReproPartlyPlaceableDeclarationCannotJudge(t *testing.T) {
 		t.Fatalf("Run = %d, want %d\nstdout: %s", code, command.ExitBlind, stdout.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 
 	pop := doc.Population
 	if pop == nil || pop.Size == nil || *pop.Size != 1 || pop.Expected == nil || *pop.Expected != 2 {
@@ -820,7 +812,7 @@ func TestVerifyReproUndeclaredTargetProducesNothing(t *testing.T) {
 		t.Errorf("the undeclared target's artifact reached the verdict: %s", out)
 	}
 
-	if got := factValue(t, decodeReport(t, &stdout), "judgedArtifacts"); got != "1" {
+	if got := factValue(t, clitest.DecodeReport(t, stdout.String()), "judgedArtifacts"); got != "1" {
 		t.Errorf("judgedArtifacts = %q, want the undeclared target counted nowhere", got)
 	}
 }
@@ -871,7 +863,7 @@ func TestVerifyReproUnmetClassSaysWhatTheTargetsBecame(t *testing.T) {
 		t.Errorf("stderr = %q, want the population it became stated", stderr.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 	if got := factValue(t, doc, "classScopeUnmet"); got != "no-class-answer" {
 		t.Errorf("classScopeUnmet = %q, want the class request named unhonoured beside it", got)
 	}
@@ -917,5 +909,26 @@ func TestVerifyReproRefusesAnEmptyTargetDeclaration(t *testing.T) {
 				t.Errorf("stderr %q\nlacks %q", stderr.String(), tc.want)
 			}
 		})
+	}
+}
+
+// TestNamedTellsEmptyFromAbsent: a flag given an empty value was given,
+// and its neighbours were not.
+func TestNamedTellsEmptyFromAbsent(t *testing.T) {
+	t.Parallel()
+
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	fs.String("given", "", "")
+	fs.String("before", "", "")
+	fs.String("other", "", "")
+
+	if err := fs.Parse([]string{"--given", ""}); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, want := range map[string]bool{"given": true, "before": false, "other": false} {
+		if got := named(fs, name); got != want {
+			t.Errorf("Named(%q) = %v, want %v", name, got, want)
+		}
 	}
 }

@@ -15,11 +15,11 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/verifycmd"
 )
 
 // The multi-mode verbs.
 const (
-	verbVerify = "verify"
 	verbEmit   = "emit"
 	verbDerive = "derive"
 	verbAssert = "assert"
@@ -61,7 +61,7 @@ func tree(e *command.Env) *command.Node {
 		{Name: cmdVersion, About: "report the build's module version", Run: func(context.Context, []string) error {
 			return say(e.Stdout, "version", "stele "+command.Version()+"\n")
 		}},
-		verifyCommand(newVerifyEnv(e)),
+		verifycmd.Command(e),
 		deriveCommand(newDeriveEnv(e)),
 		assertCommand(newAssertEnv(e)),
 		levelCommand(newLevelEnv(e)),

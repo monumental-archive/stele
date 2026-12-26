@@ -1,4 +1,4 @@
-package cli
+package verifycmd
 
 import (
 	"errors"
@@ -21,24 +21,14 @@ func TestVerifySaysWhatItVerified(t *testing.T) {
 	t.Run("vsa", func(t *testing.T) {
 		t.Parallel()
 
-		px := files(t)
+		px := clitest.NewInputs(t)
 		e := scriptedVerify(t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{})
 
 		clitest.Said(t, e.ran(t, []string{
-			"verify", "vsa", "--policy", px.policy, "--trusted-root", px.root,
-			"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
+			"verify", "vsa", "--policy", px.Policy, "--trusted-root", px.Root,
+			"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.Subjects,
 			"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 		}), verifySaid("vsa"))
-	})
-
-	t.Run("source-vsa", func(t *testing.T) {
-		t.Parallel()
-
-		w := newSourceWorld(t)
-		w.build(t)
-
-		clitest.Said(t, w.verifySource(t, w.publishedVerdict(t, relTag), relTag).Ran, verifySaid("source-vsa"),
-			w.commit, "COMMIT", w.commit[:12], "COMMIT")
 	})
 }
 
@@ -97,8 +87,8 @@ func TestVerifyBaseSaysWhyItCouldNotJudge(t *testing.T) {
 	t.Parallel()
 
 	blind, unapproved := servedBy(t, forbiddingForge{}), servedBy(t, clitest.NoForge())
-	withVerifier(blind.Env, attestorBV{})
-	withVerifier(unapproved.Env, attestorBV{})
+	blind.proves(clitest.ScriptedBV{})
+	unapproved.proves(clitest.ScriptedBV{})
 
 	unread := newVerifyEnv(clitest.NewEnv(t))
 	unread.states(statementsFor(nil, errors.New("connection refused")))

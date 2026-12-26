@@ -2,7 +2,7 @@
 // scripted, so every guard and exit path is a table row. The real constructors are proven in their own packages
 // and in shadow mode.
 
-package cli
+package verifycmd
 
 import (
 	"bytes"
@@ -14,16 +14,13 @@ import (
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
-	"github.com/monumental-archive/stele/internal/jsonx"
 )
-
-const subjectSHA = "1111111111111111111111111111111111111111111111111111111111111111"
 
 // vsaStatement passes every check the vsa mode makes when served by
 // the scripted verifier below.
 const vsaStatement = `{
   "_type": "https://in-toto.io/Statement/v1",
-  "subject": [{"name": "app.tar.gz", "digest": {"sha256": "` + subjectSHA + `"}}],
+  "subject": [{"name": "app.tar.gz", "digest": {"sha256": "` + clitest.SubjectSHA + `"}}],
   "predicateType": "https://slsa.dev/verification_summary/v1",
   "predicate": {
     "verifier": {"id": "https://github.com/acme/canon/.github/workflows/verify-release.yml"},
@@ -34,47 +31,17 @@ const vsaStatement = `{
   }
 }`
 
-// paths is one run's file inputs.
-type paths struct {
-	policy, root, subjects string
-}
-
-// files writes the policy, trusted-root stand-in and manifest for a
-// run.
-func files(t *testing.T) paths {
-	t.Helper()
-
-	dir := t.TempDir()
-	px := paths{
-		policy:   filepath.Join(dir, "policy.json"),
-		root:     filepath.Join(dir, "root.json"),
-		subjects: filepath.Join(dir, "subjects.sha256"),
-	}
-
-	for path, content := range map[string]string{
-		px.policy:   clitest.Policy,
-		px.root:     `{"any": "bytes — the seam swallows them"}`,
-		px.subjects: subjectSHA + "  app.tar.gz\n",
-	} {
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	return px
-}
-
 func TestVerifyVSAPasses(t *testing.T) {
 	e := scriptedVerify(t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{})
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 
 	var stdout, stderr bytes.Buffer
 
 	code := e.run(t.Context(), []string{
 		"verify", "vsa",
-		"--policy", px.policy, "--trusted-root", px.root,
-		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
+		"--policy", px.Policy, "--trusted-root", px.Root,
+		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.Subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
 
@@ -92,14 +59,14 @@ func TestVerifyRefusalExitsOne(t *testing.T) {
 		t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{Err: errors.New("store torn")},
 	)
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 
 	var stdout, stderr bytes.Buffer
 
 	code := e.run(t.Context(), []string{
 		"verify", "release",
-		"--policy", px.policy, "--trusted-root", px.root,
-		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects, "--sboms", px.subjects,
+		"--policy", px.Policy, "--trusted-root", px.Root,
+		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.Subjects, "--sboms", px.Subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
 
@@ -115,13 +82,13 @@ func TestVerifyRefusalExitsOne(t *testing.T) {
 func TestVerifyChainHistoryFailure(t *testing.T) {
 	e := scriptedVerify(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 
 	var stdout, stderr bytes.Buffer
 
 	code := e.run(t.Context(), []string{
 		"verify", "chain",
-		"--policy", px.policy, "--trusted-root", px.root,
+		"--policy", px.Policy, "--trusted-root", px.Root,
 		"--repo", "acme/widget", "--git-dir", t.TempDir(),
 	}, &stdout, &stderr)
 
@@ -133,7 +100,7 @@ func TestVerifyChainHistoryFailure(t *testing.T) {
 func TestVerifyUsageRefusals(t *testing.T) {
 	e := scriptedVerify(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 
 	tests := []struct {
 		name string
@@ -145,47 +112,47 @@ func TestVerifyUsageRefusals(t *testing.T) {
 		{"bad flag", []string{"verify", "chain", "--conjure"}, ""},
 		{
 			"repo not owner/repo",
-			[]string{"verify", "chain", "--policy", px.policy, "--trusted-root", px.root, "--repo", "solo"},
+			[]string{"verify", "chain", "--policy", px.Policy, "--trusted-root", px.Root, "--repo", "solo"},
 			"owner/repo",
 		},
 		{
 			"policy missing",
-			[]string{"verify", "chain", "--repo", "acme/widget", "--trusted-root", px.root},
+			[]string{"verify", "chain", "--repo", "acme/widget", "--trusted-root", px.Root},
 			"--policy is required",
 		},
 		{
 			"policy unreadable",
-			[]string{"verify", "chain", "--repo", "acme/widget", "--policy", "/nonexistent", "--trusted-root", px.root},
+			[]string{"verify", "chain", "--repo", "acme/widget", "--policy", "/nonexistent", "--trusted-root", px.Root},
 			"nonexistent",
 		},
 		{
 			"policy invalid",
-			[]string{"verify", "chain", "--repo", "acme/widget", "--policy", px.root, "--trusted-root", px.root},
+			[]string{"verify", "chain", "--repo", "acme/widget", "--policy", px.Root, "--trusted-root", px.Root},
 			"policy",
 		},
 		{
 			"two roots named at once",
 			[]string{
-				"verify", "chain", "--repo", "acme/widget", "--policy", px.policy,
-				"--trusted-root", px.root, "--tuf-mirror", "https://tuf.acme.example",
+				"verify", "chain", "--repo", "acme/widget", "--policy", px.Policy,
+				"--trusted-root", px.Root, "--tuf-mirror", "https://tuf.acme.example",
 			},
 			"one root, named once",
 		},
 		{
 			"trusted root unreadable",
-			[]string{"verify", "chain", "--repo", "acme/widget", "--policy", px.policy, "--trusted-root", "/nonexistent"},
+			[]string{"verify", "chain", "--repo", "acme/widget", "--policy", px.Policy, "--trusted-root", "/nonexistent"},
 			"nonexistent",
 		},
 		{
 			"git dir missing",
-			[]string{"verify", "chain", "--repo", "acme/widget", "--policy", px.policy, "--trusted-root", px.root},
+			[]string{"verify", "chain", "--repo", "acme/widget", "--policy", px.Policy, "--trusted-root", px.Root},
 			"--git-dir is required",
 		},
 		{
 			"subjects missing",
 			[]string{
 				"verify", "vsa", "--repo", "acme/widget",
-				"--policy", px.policy, "--trusted-root", px.root,
+				"--policy", px.Policy, "--trusted-root", px.Root,
 			},
 			"--subjects is required",
 		},
@@ -209,7 +176,7 @@ func TestVerifyUsageRefusals(t *testing.T) {
 func TestVerifyManifestRefusals(t *testing.T) {
 	e := scriptedVerify(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 	bad := filepath.Join(t.TempDir(), "bad.sha256")
 
 	if err := os.WriteFile(bad, []byte("not a manifest line\n"), 0o600); err != nil {
@@ -220,7 +187,7 @@ func TestVerifyManifestRefusals(t *testing.T) {
 
 	code := e.run(t.Context(), []string{
 		"verify", "vsa",
-		"--policy", px.policy, "--trusted-root", px.root,
+		"--policy", px.Policy, "--trusted-root", px.Root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", bad,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
@@ -233,12 +200,12 @@ func TestVerifyManifestRefusals(t *testing.T) {
 func TestVerifyOutputFailures(t *testing.T) {
 	passing := scriptedVerify(t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{})
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 
 	args := []string{
 		"verify", "vsa",
-		"--policy", px.policy, "--trusted-root", px.root,
-		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
+		"--policy", px.Policy, "--trusted-root", px.Root,
+		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.Subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}
 
@@ -275,53 +242,20 @@ func TestVerifyOutputFailures(t *testing.T) {
 	})
 }
 
-// jsonReportDoc mirrors the --json wire shape the tests read back.
-type jsonReportDoc struct {
-	Target     *string `json:"target"`
-	Subject    *string `json:"subject"`
-	Verdict    *string `json:"verdict"`
-	Population *struct {
-		Size     *int    `json:"size"`
-		Expected *int    `json:"expected"`
-		Source   *string `json:"source"`
-		Detail   *string `json:"detail"`
-	} `json:"population"`
-	Facts []struct {
-		Name  string `json:"name"`
-		Value string `json:"value"`
-	} `json:"facts"`
-	Findings []struct {
-		Subject   string `json:"subject"`
-		Assertion string `json:"assertion"`
-		Detail    string `json:"detail"`
-	} `json:"findings"`
-}
-
-func decodeReport(t *testing.T, stdout *bytes.Buffer) *jsonReportDoc {
-	t.Helper()
-
-	doc, err := jsonx.DecodeForeign[jsonReportDoc](stdout.Bytes())
-	if err != nil {
-		t.Fatalf("stdout is not one JSON report: %v\nstdout: %s", err, stdout.String())
-	}
-
-	return doc
-}
-
 // TestVerifyVSAJSONPasses pins the --json contract on success: exit 0,
 // stdout carries exactly one PASS document with the population and the
 // levels fact, and the progress lines moved to stderr.
 func TestVerifyVSAJSONPasses(t *testing.T) {
 	e := scriptedVerify(t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{})
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 
 	var stdout, stderr bytes.Buffer
 
 	code := e.run(t.Context(), []string{
 		"verify", "vsa", "--json",
-		"--policy", px.policy, "--trusted-root", px.root,
-		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
+		"--policy", px.Policy, "--trusted-root", px.Root,
+		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.Subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
 
@@ -329,7 +263,7 @@ func TestVerifyVSAJSONPasses(t *testing.T) {
 		t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 
 	switch {
 	case doc.Verdict == nil || *doc.Verdict != "PASS":
@@ -357,14 +291,14 @@ func TestVerifyJSONRefusal(t *testing.T) {
 		t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{Err: errors.New("store torn")},
 	)
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 
 	var stdout, stderr bytes.Buffer
 
 	code := e.run(t.Context(), []string{
 		"verify", "vsa", "--json",
-		"--policy", px.policy, "--trusted-root", px.root,
-		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
+		"--policy", px.Policy, "--trusted-root", px.Root,
+		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.Subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
 
@@ -372,7 +306,7 @@ func TestVerifyJSONRefusal(t *testing.T) {
 		t.Fatalf("Run = %d, want %d; stderr: %s", code, command.ExitRefused, stderr.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 
 	switch {
 	case doc.Verdict == nil || *doc.Verdict != "FAIL":
@@ -389,14 +323,14 @@ func TestVerifyJSONRefusal(t *testing.T) {
 func TestVerifyJSONDeadStdout(t *testing.T) {
 	e := scriptedVerify(t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{})
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 
 	var stderr bytes.Buffer
 
 	code := e.run(t.Context(), []string{
 		"verify", "vsa", "--json",
-		"--policy", px.policy, "--trusted-root", px.root,
-		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
+		"--policy", px.Policy, "--trusted-root", px.Root,
+		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.Subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, clitest.FailWriter{}, &stderr)
 

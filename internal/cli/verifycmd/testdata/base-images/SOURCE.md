@@ -28,6 +28,6 @@ commits, neither of them the one the verifying tree pins: the case
 `trust.WorkflowIdentity` exists for (stele#402). Both are logged in
 the public-good Rekor, so sigstore-go's own public-good trusted root
 verifies them; no root is committed here. The tests in
-`internal/cli/verify_base_internal_test.go` read this capture. A row
+`internal/cli/verifycmd/verify_base_internal_test.go` read this capture. A row
 that needs a different answer edits a copy in memory, never these
 files.

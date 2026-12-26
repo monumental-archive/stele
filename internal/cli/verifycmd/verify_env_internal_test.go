@@ -1,16 +1,19 @@
-package cli
+package verifycmd
 
 import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/standin"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -48,7 +51,9 @@ func (e *verifyEnv) sweep(t *testing.T, args []string) {
 func scriptedVerify(t *testing.T, bv verify.BundleVerifier, store verify.Store) *verifyEnv {
 	t.Helper()
 
-	e := newVerifyEnv(scripted(t, bv, store))
+	e := newVerifyEnv(clitest.NewEnv(t))
+	e.proves(bv)
+	e.NewStore = func(bool) verify.Store { return store }
 	e.openHistory = func(context.Context, string, *policy.ProtectedBranch) (*chain.History, error) {
 		return nil, errors.New("no history in this test")
 	}
@@ -56,12 +61,24 @@ func scriptedVerify(t *testing.T, bv verify.BundleVerifier, store verify.Store) 
 	return e
 }
 
+// proves scripts the cryptographic verifier.
+func (e *verifyEnv) proves(bv verify.BundleVerifier) {
+	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return bv, nil }
+}
+
+// reads scripts the forge.
+func (e *verifyEnv) reads(f gh.Forge) { e.NewForge = func() gh.Forge { return f } }
+
 // walks hands the environment's chain walk a scripted repository.
 func (e *verifyEnv) walks(src verify.HistorySource) {
 	e.openHistory = func(ctx context.Context, _ string, b *policy.ProtectedBranch) (*chain.History, error) {
 		return src.HistoryAt(ctx, b, b.Ref())
 	}
 }
+
+// TestMain lets the binary serve as its own stand-in git
+// (internal/standin).
+func TestMain(m *testing.M) { os.Exit(standin.Main(m)) }
 
 func TestVerifyHelp(t *testing.T) {
 	t.Parallel()

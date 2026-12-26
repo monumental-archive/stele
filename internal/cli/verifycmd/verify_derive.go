@@ -8,7 +8,7 @@
 // is derived, and every derived value is printed, so a run states what
 // it verified against.
 
-package cli
+package verifycmd
 
 import (
 	"context"

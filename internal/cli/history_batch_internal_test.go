@@ -7,41 +7,11 @@
 package cli
 
 import (
-	"bytes"
-	"os"
-	"os/exec"
-	"strconv"
 	"testing"
 
-	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/standin"
 )
-
-// gitStarts runs fn with the git on PATH replaced by a stand-in that
-// passes each call on to the real one, and returns every call it was
-// given.
-func gitStarts(t *testing.T, fn func()) []standin.Call {
-	t.Helper()
-
-	git, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	dir := standin.Plant(t, "git", &standin.Spec{PassOn: git})
-	path := os.Getenv("PATH")
-
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+path)
-	fn()
-	t.Setenv("PATH", path)
-
-	starts := standin.Calls(t, dir)
-	if len(starts) == 0 {
-		t.Fatal("no git was started")
-	}
-
-	return starts
-}
 
 // linked is a remote whose main carries n commits, each with a link.
 func (w *splitWorld) linked(t *testing.T, n int) string {
@@ -61,38 +31,6 @@ func (w *splitWorld) linked(t *testing.T, n int) string {
 	return remote
 }
 
-// TestChainReadsHistoryInBatches: `verify chain` starts as many git
-// processes over a chain of six links as over a chain of three.
-func TestChainReadsHistoryInBatches(t *testing.T) {
-	starts := func(links int) []standin.Call {
-		w := newSplitWorld(t)
-		dir := clone(t, w.linked(t, links))
-
-		return gitStarts(t, func() {
-			var stdout, stderr bytes.Buffer
-
-			code := newVerifyEnv(w.env.Env).run(t.Context(), []string{
-				"verify", "chain", "--json",
-				"--policy", w.px.policy, "--trusted-root", w.px.root,
-				"--repo", "acme/widget", "--git-dir", dir,
-			}, &stdout, &stderr)
-			if code != command.ExitOK {
-				t.Fatalf("verify chain = %d: %s", code, stderr.String())
-			}
-
-			if got, want := factOf(decodeReport(t, &stdout), "links"), strconv.Itoa(links); got != want {
-				t.Fatalf("links = %s, want %s", got, want)
-			}
-		})
-	}
-
-	three, six := starts(3), starts(6)
-	if len(three) != len(six) {
-		t.Fatalf("verify chain started %d git process(es) over 3 links and %d over 6, want the same:\n%v",
-			len(three), len(six), six)
-	}
-}
-
 // TestChainEmissionReadsHistoryInBatches: `emit chain` for one pushed
 // revision starts as many git processes when six linked commits lie
 // between it and genesis as when three do.
@@ -104,7 +42,7 @@ func TestChainEmissionReadsHistoryInBatches(t *testing.T) {
 		w.publish(t, remote)
 
 		dir := clone(t, remote)
-		got := gitStarts(t, func() { w.mustChain(t, dirFlags(dir), pushed) })
+		got := clitest.GitStarts(t, func() { w.mustChain(t, dirFlags(dir), pushed) })
 		w.walk(t, remote)
 
 		return got

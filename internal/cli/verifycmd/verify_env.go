@@ -1,4 +1,4 @@
-package cli
+package verifycmd
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/oci"
 	"github.com/monumental-archive/stele/internal/policy"
@@ -19,7 +20,7 @@ type verifyEnv struct {
 	// clone.
 	openHistory func(ctx context.Context, dir string, b *policy.ProtectedBranch) (*chain.History, error)
 	// openSourceGit opens the clone a source verdict is held against.
-	openSourceGit func(ctx context.Context, dir string) (sourceGit, error)
+	openSourceGit func(ctx context.Context, dir string) (sourcechain.Git, error)
 	// newPinTags builds the tag resolver the signing pins resolve
 	// through; the func it returns removes what the resolver fetched.
 	newPinTags func(log func(string, ...any)) (assert.TagResolver, func() error)
@@ -34,8 +35,8 @@ func newVerifyEnv(base *command.Env) *verifyEnv {
 		Env: base,
 
 		openHistory: openCloneHistory,
-		openSourceGit: func(ctx context.Context, dir string) (sourceGit, error) {
-			return openWalkRepo(ctx, dir)
+		openSourceGit: func(ctx context.Context, dir string) (sourcechain.Git, error) {
+			return sourcechain.Open(ctx, dir)
 		},
 		newPinTags: func(log func(string, ...any)) (assert.TagResolver, func() error) {
 			s := base.NewGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)

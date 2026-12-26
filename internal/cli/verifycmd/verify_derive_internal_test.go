@@ -3,7 +3,7 @@
 // the deep walk's own derivation, printed, and never preferred over a
 // flag that was given.
 
-package cli
+package verifycmd
 
 import (
 	"bytes"
@@ -22,23 +22,22 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gittest"
+	"github.com/monumental-archive/stele/internal/policyfile"
+	"github.com/monumental-archive/stele/internal/population"
+	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// The deep world's two-hop pins: the caller's publish workflow at the
-// tag pins the canon at machineryA, whose publish workflow pins the
-// signer at signerB.
+// A commit that is none of the recorded release's pins, and the digest of
+// the SBOM a test adds to it.
 var (
-	machineryA = strings.Repeat("a", 40)
-	signerB    = strings.Repeat("b", 40)
-	tagC       = strings.Repeat("c", 40)
-	appSHA     = strings.Repeat("5", 64)
-	sbomSHA    = strings.Repeat("6", 64)
+	tagC    = strings.Repeat("c", 40)
+	sbomSHA = strings.Repeat("6", 64)
 )
 
 // derivedVSA is the verdict the deep world's release carries.
-var derivedVSA = strings.NewReplacer(subjectSHA, appSHA, "v1.2.3", "v1.0.0").Replace(vsaStatement)
+var derivedVSA = strings.NewReplacer(clitest.SubjectSHA, clitest.RecordedSHA, "v1.2.3", "v1.0.0").Replace(vsaStatement)
 
 // pinBV serves the verdict only to an identity pinned at want — the
 // one property of the trust boundary these tests turn on: which pin
@@ -80,7 +79,7 @@ func (w *derivedWorld) env(t *testing.T, bv verify.BundleVerifier) *verifyEnv {
 	t.Helper()
 
 	e := scriptedVerify(t, bv, clitest.ScriptedStore{})
-	withForge(e.Env, clitest.SnapshotAt(t, w.snap))
+	e.reads(clitest.SnapshotAt(t, w.snap))
 	e.newPinTags = func(func(string, ...any)) (assert.TagResolver, func() error) {
 		return w.tags, func() error { return w.closeErr }
 	}
@@ -91,17 +90,12 @@ func (w *derivedWorld) env(t *testing.T, bv verify.BundleVerifier) *verifyEnv {
 func stageDerived(t *testing.T, tags assert.TagResolver, closeErr error) *derivedWorld {
 	t.Helper()
 
-	return derivedOver(t, stageDeep(t, nil), tags, closeErr)
+	return derivedOver(clitest.DeepSnapshot(t, nil), tags, closeErr)
 }
 
-// derivedOver is the derived world over a deep world already staged.
-func derivedOver(t *testing.T, w deepFiles, tags assert.TagResolver, closeErr error) *derivedWorld {
-	t.Helper()
-
-	return &derivedWorld{
-		policy: argValue(t, w.args, "--policy"), root: argValue(t, w.args, "--trusted-root"), snap: w.snap,
-		tags: tags, closeErr: closeErr,
-	}
+// derivedOver is the derived world over a release already recorded.
+func derivedOver(w clitest.Deep, tags assert.TagResolver, closeErr error) *derivedWorld {
+	return &derivedWorld{policy: w.Policy, root: w.Root, snap: w.Dir, tags: tags, closeErr: closeErr}
 }
 
 // newPinBV is the verifier pinned at want, serving the deep world's
@@ -113,31 +107,6 @@ func newPinBV(want string) pinBV {
 // snapPath names a file of acme/widget in the replayed forge.
 func snapPath(snap string, parts ...string) string {
 	return filepath.Join(append([]string{snap, "acme", "widget"}, parts...)...)
-}
-
-func argValue(t *testing.T, args []string, flag string) string {
-	t.Helper()
-
-	i := slices.Index(args, flag)
-	if i < 0 || i+1 >= len(args) {
-		t.Fatalf("the fixture's arguments carry no %s", flag)
-	}
-
-	return args[i+1]
-}
-
-func stageFile(t *testing.T, path, content string) string {
-	t.Helper()
-
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	return path
 }
 
 func (w *derivedWorld) vsa(extra ...string) []string {
@@ -153,17 +122,19 @@ func (w *derivedWorld) vsa(extra ...string) []string {
 // has.
 func TestVerifyDerivesItsPins(t *testing.T) {
 	t.Run("no digest flags: both pins derived and verified against", func(t *testing.T) {
-		w := stageDerived(t, noPins{}, nil)
-		e := w.env(t, newPinBV(machineryA))
+		w := stageDerived(t, clitest.NoPins{}, nil)
+		e := w.env(t, newPinBV(clitest.RecordedMachinery))
 
-		subjects := stageFile(t, filepath.Join(t.TempDir(), "subjects"), appSHA+"  app.tar.gz\n")
+		subjects := clitest.Place(t, filepath.Join(t.TempDir(), "subjects"), clitest.RecordedSHA+"  app.tar.gz\n")
 
 		var stdout, stderr bytes.Buffer
 		if code := e.run(t.Context(), w.vsa("--subjects", subjects), &stdout, &stderr); code != command.ExitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
-		for _, want := range []string{"derived --machinery-digest " + machineryA, "derived --signer-digest " + signerB} {
+		for _, want := range []string{
+			"derived --machinery-digest " + clitest.RecordedMachinery, "derived --signer-digest " + clitest.RecordedSigner,
+		} {
 			if !strings.Contains(stdout.String(), want) {
 				t.Errorf("stdout does not state %q:\n%s", want, stdout.String())
 			}
@@ -171,24 +142,24 @@ func TestVerifyDerivesItsPins(t *testing.T) {
 	})
 
 	t.Run("no digest flags and no subjects: everything read from the release", func(t *testing.T) {
-		w := stageDerived(t, noPins{}, nil)
-		e := w.env(t, newPinBV(machineryA))
+		w := stageDerived(t, clitest.NoPins{}, nil)
+		e := w.env(t, newPinBV(clitest.RecordedMachinery))
 
 		var stdout, stderr bytes.Buffer
 		if code := e.run(t.Context(), w.vsa(), &stdout, &stderr); code != command.ExitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
-		if want := "derived subject " + appSHA + "  app.tar.gz"; !strings.Contains(stdout.String(), want) {
+		if want := "derived subject " + clitest.RecordedSHA + "  app.tar.gz"; !strings.Contains(stdout.String(), want) {
 			t.Errorf("stdout does not state %q:\n%s", want, stdout.String())
 		}
 	})
 
 	t.Run("a wrong explicit digest still refuses, and is not replaced", func(t *testing.T) {
-		w := stageDerived(t, noPins{}, nil)
-		e := w.env(t, newPinBV(machineryA))
+		w := stageDerived(t, clitest.NoPins{}, nil)
+		e := w.env(t, newPinBV(clitest.RecordedMachinery))
 
-		subjects := stageFile(t, filepath.Join(t.TempDir(), "subjects"), appSHA+"  app.tar.gz\n")
+		subjects := clitest.Place(t, filepath.Join(t.TempDir(), "subjects"), clitest.RecordedSHA+"  app.tar.gz\n")
 
 		var stdout, stderr bytes.Buffer
 
@@ -201,15 +172,16 @@ func TestVerifyDerivesItsPins(t *testing.T) {
 			t.Errorf("a given digest was derived over:\n%s", stdout.String())
 		}
 
-		if !strings.Contains(stderr.String(), "not pinned at "+machineryA) {
+		if !strings.Contains(stderr.String(), "not pinned at "+clitest.RecordedMachinery) {
 			t.Errorf("stderr = %q, want the identity refusal", stderr.String())
 		}
 	})
 }
 
-// recordingDeep records what the deep walk hands the engine.
+// recordingDeep records what the corpus walk hands the engine for one
+// release, and accepts it.
 type recordingDeep struct {
-	passDeep
+	assert.DeepVerifier
 
 	subjects []verify.Subject
 	sboms    verify.SBOMs
@@ -226,33 +198,58 @@ func (r *recordingDeep) Release(
 	return nil
 }
 
+func (*recordingDeep) VSA(
+	context.Context, verify.Coords, []verify.Subject, verify.Pins, *verify.StoreView, verify.EnrichmentDemand,
+) error {
+	return nil
+}
+
+// walked is what the corpus walk at full depth hands the engine for the
+// world's one release.
+func (w *derivedWorld) walked(t *testing.T) *recordingDeep {
+	t.Helper()
+
+	doc, err := policyfile.Load([]byte(clitest.MustRead(t, w.policy)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deep, trusted := &recordingDeep{}, doc.Verify().Trust
+
+	full, err := assert.NewFullDepth(deep, w.tags, *trusted.Verdict.VerifierWorkflow, *trusted.Provenance.SignerWorkflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	forge := clitest.SnapshotAt(t, w.snap)
+
+	pop, err := population.Resolve(t.Context(), population.Scope{Org: "acme"}, forge, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := assert.Evidence(t.Context(), doc.Assert(), pop, forge, nil, report.NewJournal(), nil, full, t.Logf)
+	if err != nil || !rep.Passed() || deep.calls != 1 {
+		t.Fatalf("the walk ended %+v, %v, over %d release(s), want a pass over the one", rep, err, deep.calls)
+	}
+
+	return deep
+}
+
 // TestVerifyAndTheDeepWalkDeriveTheSame reads one recorded release
-// through both callers: the corpus walk at full depth, and the verb's
+// through both callers: the corpus walk at full depth, and the command's
 // derivation. The pins, the subjects, the SBOM candidates and the plan
-// are equal — one derivation, two callers.
+// are equal: one derivation, two callers.
 func TestVerifyAndTheDeepWalkDeriveTheSame(t *testing.T) {
-	w := stageDerived(t, noPins{}, nil)
+	w := stageDerived(t, clitest.NoPins{}, nil)
 
 	// An SBOM beside the artifact, so the candidates are not trivially
 	// empty on both sides.
-	stageFile(t, snapPath(w.snap, "releases", "v1.0.0", "assets", "checksums.txt"),
-		appSHA+"  app.tar.gz\n"+strings.Repeat("6", 64)+"  app.spdx.json\n")
+	clitest.Place(t, snapPath(w.snap, "releases", "v1.0.0", "assets", "checksums.txt"),
+		clitest.RecordedSHA+"  app.tar.gz\n"+sbomSHA+"  app.spdx.json\n")
 
-	deep := &recordingDeep{}
-	e := w.env(t, attestorBV{})
-	walk := newAssertEnv(e.Env)
-	walk.reverifies(deep)
-
-	var stdout, stderr bytes.Buffer
-
-	code := walk.run(t.Context(), []string{
-		"assert", "evidence", "--org", "acme", "--policy", w.policy,
-		"--trusted-root", w.root, "--depth", "full",
-	}, &stdout, &stderr)
-	if code != command.ExitOK || deep.calls != 1 {
-		t.Fatalf("walk Run = %d, %d release(s) re-verified\nstdout: %s\nstderr: %s",
-			code, deep.calls, stdout.String(), stderr.String())
-	}
+	deep := w.walked(t)
+	e := w.env(t, clitest.ScriptedBV{})
 
 	va, err := parseVerifyArgs(t.Context(), e, modeRelease, []string{
 		"--policy", w.policy, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",
@@ -261,20 +258,20 @@ func TestVerifyAndTheDeepWalkDeriveTheSame(t *testing.T) {
 		t.Fatalf("parseVerifyArgs = %v", err)
 	}
 
-	if err := va.derive(t.Context(), e, command.NewLatch(&stdout)); err != nil {
+	if err := va.derive(t.Context(), e, command.NewLatch(t.Output())); err != nil {
 		t.Fatalf("derive = %v", err)
 	}
 
 	if got := (verify.Pins{Signer: va.signerPin, Machinery: va.machineryPin}); got != deep.pins {
-		t.Errorf("verb pins %+v, walk pins %+v", got, deep.pins)
+		t.Errorf("command pins %+v, walk pins %+v", got, deep.pins)
 	}
 
 	if !slices.Equal(va.subjectList, deep.subjects) {
-		t.Errorf("verb subjects %v, walk subjects %v", va.subjectList, deep.subjects)
+		t.Errorf("command subjects %v, walk subjects %v", va.subjectList, deep.subjects)
 	}
 
 	if !slices.Equal(va.sbomList, deep.sboms.Assets) || !slices.Equal(va.inventoryList, deep.sboms.Planned) {
-		t.Errorf("verb sboms %v / plan %v, walk %+v", va.sbomList, va.inventoryList, deep.sboms)
+		t.Errorf("command sboms %v / plan %v, walk %+v", va.sbomList, va.inventoryList, deep.sboms)
 	}
 
 	if len(va.sbomList) != 1 {
@@ -318,7 +315,7 @@ func TestVerifyDerivationUsageRefusals(t *testing.T) {
 		{
 			name: "release mode: no --sboms, and no evidence section to derive them from",
 			args: func(w *derivedWorld) []string {
-				subjects := stageFile(t, filepath.Join(t.TempDir(), "subjects"), appSHA+"  app.tar.gz\n")
+				subjects := clitest.Place(t, filepath.Join(t.TempDir(), "subjects"), clitest.RecordedSHA+"  app.tar.gz\n")
 
 				return []string{
 					"verify", "release", "--policy", clitest.WritePolicy(t, clitest.Policy), "--trusted-root", w.root,
@@ -334,10 +331,10 @@ func TestVerifyDerivationUsageRefusals(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := stageDerived(t, noPins{}, nil)
+			w := stageDerived(t, clitest.NoPins{}, nil)
 
 			var stdout, stderr bytes.Buffer
-			if code := w.env(t, attestorBV{}).run(t.Context(), tc.args(w), &stdout, &stderr); code != command.ExitUsage {
+			if code := w.env(t, clitest.ScriptedBV{}).run(t.Context(), tc.args(w), &stdout, &stderr); code != command.ExitUsage {
 				t.Fatalf("Run = %d, want %d (stderr %s)", code, command.ExitUsage, stderr.String())
 			}
 
@@ -360,10 +357,10 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 	}{
 		{
 			name: "a publish stub calling the machinery at a moving ref",
-			tags: noPins{},
+			tags: clitest.NoPins{},
 			shape: func(t *testing.T, w *derivedWorld) []string {
 				t.Helper()
-				stageFile(t, snapPath(w.snap, "files", "v1.0.0", url.PathEscape(".github/workflows/publish.yml")),
+				clitest.Place(t, snapPath(w.snap, "files", "v1.0.0", url.PathEscape(".github/workflows/publish.yml")),
 					"jobs:\n  publish:\n    uses: acme/canon/.github/workflows/publish.yml@v1\n")
 
 				return w.vsa()
@@ -375,7 +372,7 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 		},
 		{
 			name: "a release whose publish stub is absent at the tag",
-			tags: noPins{},
+			tags: clitest.NoPins{},
 			shape: func(t *testing.T, w *derivedWorld) []string {
 				t.Helper()
 
@@ -393,12 +390,12 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 		},
 		{
 			name: "pins derived with no release workflow declared",
-			tags: noPins{},
+			tags: clitest.NoPins{},
 			shape: func(t *testing.T, w *derivedWorld) []string {
 				t.Helper()
 
 				return w.vsa("--policy", clitest.WritePolicy(t, clitest.Policy),
-					"--subjects", stageFile(t, filepath.Join(t.TempDir(), "subjects"), appSHA+"  app.tar.gz\n"))
+					"--subjects", clitest.Place(t, filepath.Join(t.TempDir(), "subjects"), clitest.RecordedSHA+"  app.tar.gz\n"))
 			},
 			want: []string{
 				"the signing pins of acme/widget@v1.0.0: no evidence.publish is declared and the signer identity" +
@@ -445,7 +442,7 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 		},
 		{
 			name: "what the release shipped cannot be read",
-			tags: noPins{},
+			tags: clitest.NoPins{},
 			shape: func(t *testing.T, w *derivedWorld) []string {
 				t.Helper()
 
@@ -460,7 +457,7 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := stageDerived(t, tc.tags, nil)
-			e := w.env(t, newPinBV(machineryA))
+			e := w.env(t, newPinBV(clitest.RecordedMachinery))
 
 			var stdout, stderr bytes.Buffer
 			if code := e.run(t.Context(), tc.shape(t, w), &stdout, &stderr); code != command.ExitRefused {
@@ -503,8 +500,8 @@ func TestVerifyDerivesSelfAttestingPins(t *testing.T) {
 // TestVerifyDerivationCloseFailure: a tag session that will not close
 // is said, and the verdict it did not affect stands.
 func TestVerifyDerivationCloseFailure(t *testing.T) {
-	w := stageDerived(t, noPins{}, errors.New("fetched directory stuck"))
-	e := w.env(t, newPinBV(machineryA))
+	w := stageDerived(t, clitest.NoPins{}, errors.New("fetched directory stuck"))
+	e := w.env(t, newPinBV(clitest.RecordedMachinery))
 
 	var stdout, stderr bytes.Buffer
 	if code := e.run(t.Context(), w.vsa(), &stdout, &stderr); code != command.ExitOK {
@@ -519,15 +516,15 @@ func TestVerifyDerivationCloseFailure(t *testing.T) {
 // TestVerifyDerivationKeepsExplicitPlan: with the SBOMs derived, a
 // plan given on the command line is used as given.
 func TestVerifyDerivationKeepsExplicitPlan(t *testing.T) {
-	w := stageDerived(t, noPins{}, nil)
-	plan := stageFile(t, filepath.Join(t.TempDir(), "plan"), strings.Repeat("7", 64)+"  planned.spdx.json\n")
+	w := stageDerived(t, clitest.NoPins{}, nil)
+	plan := clitest.Place(t, filepath.Join(t.TempDir(), "plan"), strings.Repeat("7", 64)+"  planned.spdx.json\n")
 
-	e := w.env(t, attestorBV{})
+	e := w.env(t, clitest.ScriptedBV{})
 
 	va, err := parseVerifyArgs(t.Context(), e, modeRelease, []string{
 		"--policy", w.policy, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",
 		"--inventories", plan,
-		"--signer-digest", signerB, "--machinery-digest", machineryA,
+		"--signer-digest", clitest.RecordedSigner, "--machinery-digest", clitest.RecordedMachinery,
 	})
 	if err != nil {
 		t.Fatalf("parseVerifyArgs = %v", err)
@@ -588,15 +585,15 @@ func stageShipped(t *testing.T) *derivedWorld {
 
 	const release = "snap/acme/widget/releases/v1.0.0/"
 
-	deep := stageDeep(t, func(files map[string]string) {
+	deep := clitest.DeepSnapshot(t, func(files map[string]string) {
 		files[release+"assets.json"] = `["evidence-manifest.json", "app.spdx.json", "checksums.txt"]`
 		files["policy.json"] = strings.Replace(files["policy.json"], `"bundles": ["attestations-image.intoto.jsonl"]`,
 			`"bundles": ["attestations-image.intoto.jsonl"], "assetPrefixes": [{"prefix": "app.spdx", "planned": true}]`, 1)
 	})
-	stageFile(t, snapPath(deep.snap, "releases", "v1.0.0", "assets", "checksums.txt"),
-		appSHA+"  app.tar.gz\n"+sbomSHA+"  app.spdx.json\n")
+	clitest.Place(t, snapPath(deep.Dir, "releases", "v1.0.0", "assets", "checksums.txt"),
+		clitest.RecordedSHA+"  app.tar.gz\n"+sbomSHA+"  app.spdx.json\n")
 
-	return derivedOver(t, deep, noPins{}, nil)
+	return derivedOver(deep, clitest.NoPins{}, nil)
 }
 
 // TestVerifyDerivesWhatIsAbsent: each input left out is read from the
@@ -614,13 +611,13 @@ func TestVerifyDerivesWhatIsAbsent(t *testing.T) {
 	)
 
 	var (
-		app   = verify.Subject{Name: "app.tar.gz", SHA256: appSHA}
+		app   = verify.Subject{Name: "app.tar.gz", SHA256: clitest.RecordedSHA}
 		sbom  = verify.Subject{Name: "app.spdx.json", SHA256: sbomSHA}
 		given = verify.Subject{Name: "given", SHA256: strings.Repeat("7", 64)}
 
-		signerLine    = signer + signerB + "\n"
-		machineryLine = machinery + machineryA + "\n"
-		subjectLine   = subject + appSHA + "  app.tar.gz\n"
+		signerLine    = signer + clitest.RecordedSigner + "\n"
+		machineryLine = machinery + clitest.RecordedMachinery + "\n"
+		subjectLine   = subject + clitest.RecordedSHA + "  app.tar.gz\n"
 		sbomLine      = asset + sbomSHA + "  app.spdx.json\n"
 		planLine      = inventory + sbomSHA + "  app.spdx.json\n"
 	)
@@ -640,25 +637,25 @@ func TestVerifyDerivesWhatIsAbsent(t *testing.T) {
 		{
 			name: "release, nothing given", mode: modeRelease,
 			said:     signerLine + machineryLine + absent + subjectLine + sbomLine + planLine,
-			pins:     verify.Pins{Signer: signerB, Machinery: machineryA},
+			pins:     verify.Pins{Signer: clitest.RecordedSigner, Machinery: clitest.RecordedMachinery},
 			subjects: []verify.Subject{app}, sboms: []verify.Subject{sbom}, plan: []verify.Subject{sbom},
 		},
 		{
 			name: "vsa, nothing given", mode: modeVSA,
 			said:     signerLine + machineryLine + absent + subjectLine,
-			pins:     verify.Pins{Signer: signerB, Machinery: machineryA},
+			pins:     verify.Pins{Signer: clitest.RecordedSigner, Machinery: clitest.RecordedMachinery},
 			subjects: []verify.Subject{app},
 		},
 		{
 			name: "the signer digest given", mode: modeVSA, given: []string{"--signer-digest"},
 			said:     machineryLine + absent + subjectLine,
-			pins:     verify.Pins{Signer: tagC, Machinery: machineryA},
+			pins:     verify.Pins{Signer: tagC, Machinery: clitest.RecordedMachinery},
 			subjects: []verify.Subject{app},
 		},
 		{
 			name: "the machinery digest given", mode: modeVSA, given: []string{"--machinery-digest"},
 			said:     signerLine + absent + subjectLine,
-			pins:     verify.Pins{Signer: signerB, Machinery: tagC},
+			pins:     verify.Pins{Signer: clitest.RecordedSigner, Machinery: tagC},
 			subjects: []verify.Subject{app},
 		},
 		{
@@ -691,8 +688,8 @@ func TestVerifyDerivesWhatIsAbsent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := stageShipped(t)
-			e := w.env(t, attestorBV{})
-			manifest := stageFile(t, filepath.Join(t.TempDir(), "manifest"), given.SHA256+"  "+given.Name+"\n")
+			e := w.env(t, clitest.ScriptedBV{})
+			manifest := clitest.Place(t, filepath.Join(t.TempDir(), "manifest"), given.SHA256+"  "+given.Name+"\n")
 
 			args := []string{
 				"--policy", w.policy, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",
@@ -747,8 +744,8 @@ func TestSBOMsAreDerivedForAReleaseAlone(t *testing.T) {
 // verdict identity names no machinery repository, and the pins are
 // still the ones the release's own trees state.
 func TestVerifyDerivesPinsWithNoVerdictTrust(t *testing.T) {
-	w := stageDerived(t, noPins{}, nil)
-	e := w.env(t, attestorBV{})
+	w := stageDerived(t, clitest.NoPins{}, nil)
+	e := w.env(t, clitest.ScriptedBV{})
 
 	policy := clitest.PolicyObject(t, clitest.MustRead(t, w.policy))
 
@@ -772,7 +769,7 @@ func TestVerifyDerivesPinsWithNoVerdictTrust(t *testing.T) {
 		t.Fatalf("derive = %v", err)
 	}
 
-	if va.signerPin != signerB || va.machineryPin != machineryA {
+	if va.signerPin != clitest.RecordedSigner || va.machineryPin != clitest.RecordedMachinery {
 		t.Errorf("pins = %s, %s, want the trees' own", va.signerPin, va.machineryPin)
 	}
 }

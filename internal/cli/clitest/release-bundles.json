@@ -1,0 +1,53 @@
+{
+  "provenance": {
+    "san": "https://github.com/acme/signer/.github/workflows/sign.yml@SIGNER",
+    "buildConfigURI": "https://github.com/acme/widget/.github/workflows/publish.yml@refs/tags/TAG",
+    "statement": {
+      "_type": "https://in-toto.io/Statement/v1",
+      "subject": [
+        { "name": "app.tar.gz", "digest": { "sha256": "APP_SHA" } },
+        { "name": "app.spdx.json", "digest": { "sha256": "SBOM_SHA" } }
+      ],
+      "predicateType": "https://slsa.dev/provenance/v1",
+      "predicate": {
+        "buildDefinition": {
+          "buildType": "https://actions.github.io/buildtypes/workflow/v1",
+          "externalParameters": {
+            "workflow": {
+              "repository": "https://github.com/acme/widget",
+              "ref": "refs/tags/TAG",
+              "path": ".github/workflows/publish.yml"
+            },
+            "inputs": {}
+          },
+          "resolvedDependencies": [
+            { "uri": "pkg:decoy/first" },
+            {
+              "uri": "git+https://github.com/acme/widget@refs/tags/TAG",
+              "digest": { "gitCommit": "REVISION" }
+            }
+          ]
+        },
+        "runDetails": {
+          "builder": { "id": "https://github.com/acme/signer/.github/workflows/sign.yml@SIGNER" }
+        }
+      }
+    }
+  },
+  "decision": {
+    "san": "https://github.com/acme/canon/.github/workflows/publish.yml@MACHINERY",
+    "buildConfigURI": "",
+    "statement": {
+      "_type": "https://in-toto.io/Statement/v1",
+      "subject": [{ "name": "app.spdx.json", "digest": { "sha256": "SBOM_SHA" } }],
+      "predicateType": "https://acme.example/attestations/release-decision/v1",
+      "predicate": {
+        "tag": "TAG",
+        "classes": ["oci-image"],
+        "conclusion": "OPEN",
+        "decidedAt": "2026-08-01T00:00:00Z",
+        "proofs": {}
+      }
+    }
+  }
+}

@@ -12,61 +12,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 )
-
-// TestVerifyStreamGuards sweeps the verify verb's four modes in the
-// three shapes that write differently: a passing run, a refusal, and
-// the --json document.
-func TestVerifyStreamGuards(t *testing.T) {
-	px := files(t)
-
-	base := []string{
-		"--policy", px.policy, "--trusted-root", px.root,
-		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
-		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
-	}
-
-	t.Run("a passing vsa run", func(t *testing.T) {
-		e := scriptedVerify(t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{})
-		e.sweep(t, append([]string{"verify", "vsa"}, base...))
-	})
-
-	t.Run("a passing vsa run as json", func(t *testing.T) {
-		e := scriptedVerify(t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{})
-		e.sweep(t, append([]string{"verify", "vsa", "--json"}, base...))
-	})
-
-	t.Run("a refused release run", func(t *testing.T) {
-		e := scriptedVerify(
-			t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{Err: io.ErrClosedPipe},
-		)
-		e.sweep(t, append([]string{"verify", "release", "--sboms", px.subjects}, base...))
-	})
-
-	t.Run("a refused release run as json", func(t *testing.T) {
-		e := scriptedVerify(
-			t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{Err: io.ErrClosedPipe},
-		)
-		e.sweep(t, append([]string{"verify", "release", "--json", "--sboms", px.subjects}, base...))
-	})
-
-	t.Run("a usage refusal", func(t *testing.T) {
-		e := scriptedVerify(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
-		e.sweep(t, []string{"verify", "vsa", "--policy", px.policy, "--trusted-root", px.root})
-	})
-
-	t.Run("a chain walk that cannot open history", func(t *testing.T) {
-		e := scriptedVerify(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
-		e.sweep(t, []string{
-			"verify", "chain", "--policy", px.policy, "--trusted-root", px.root,
-			"--repo", "acme/widget", "--git-dir", t.TempDir(),
-		})
-	})
-}
 
 // TestAssertStreamGuards sweeps every assert target in both output
 // shapes and in the three verdicts, because the verdict decides how
@@ -109,7 +58,7 @@ func TestAssertStreamGuards(t *testing.T) {
 	t.Run("evidence over a snapshot", func(t *testing.T) {
 		e := newAssertEnv(clitest.NewEnv(t))
 		snap := evidenceSnapshot(t)
-		e.sweep(t, []string{"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir})
+		e.sweep(t, []string{"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir})
 	})
 
 	t.Run("evidence usage refusal", func(t *testing.T) {
@@ -119,7 +68,7 @@ func TestAssertStreamGuards(t *testing.T) {
 
 	t.Run("evidence walk torn", func(t *testing.T) {
 		e := newAssertEnv(clitest.NewEnv(t))
-		policy := evidenceSnapshot(t).policy
+		policy := evidenceSnapshot(t).Policy
 		e.sweep(t, []string{
 			"assert", "evidence", "--org", "acme", "--policy", policy, "--snapshot", t.TempDir(),
 		})
@@ -130,7 +79,7 @@ func TestAssertStreamGuards(t *testing.T) {
 		blast := blastSnapshot(t)
 		withScanner(e.Env, cliScanner{out: `{"results": []}`})
 		e.sweep(t, []string{
-			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex, "--snapshot", blast.dir,
+			"assert", "blast-radius", "--org", "acme", "--policy", blast.Policy, "--vex", blast.vex, "--snapshot", blast.Dir,
 		})
 	})
 
@@ -144,7 +93,7 @@ func TestAssertStreamGuards(t *testing.T) {
 		blast := blastSnapshot(t)
 		withScanner(e.Env, cliScanner{out: `{"results": []}`})
 		e.sweep(t, []string{
-			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex,
+			"assert", "blast-radius", "--org", "acme", "--policy", blast.Policy, "--vex", blast.vex,
 			"--snapshot", t.TempDir(),
 		})
 	})

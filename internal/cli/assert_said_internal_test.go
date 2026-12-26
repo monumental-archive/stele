@@ -8,6 +8,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/policy"
@@ -76,9 +77,9 @@ func TestAssertLeavesNoFetchBehind(t *testing.T) {
 		w.build(t)
 		e.fetches(t, map[string]*gittest.Repo{"acme/widget": w.repo})
 		e.newDeepVerifier = func(
-			_ *policy.Policy, tags assert.TagResolver, _ verify.BundleVerifier, history sourceHistories,
+			_ *policy.Policy, tags assert.TagResolver, _ verify.BundleVerifier, history sourcechain.Histories,
 		) (*assert.FullDepth, error) {
-			_, pin := tags.TagCommit(t.Context(), "acme", "widget", relTag)
+			_, pin := tags.TagCommit(t.Context(), "acme", "widget", clitest.ReleaseTag)
 			_, read := history.History(t.Context(), verify.Repository{Owner: "acme", Name: "widget"})
 
 			return nil, errors.Join(pin, read)

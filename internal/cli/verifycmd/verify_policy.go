@@ -13,7 +13,7 @@
 // loader said: the exit status IS the verdict, and the message IS the
 // engine's, which names what it refused.
 
-package cli
+package verifycmd
 
 import (
 	"context"

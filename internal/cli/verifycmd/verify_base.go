@@ -7,7 +7,7 @@
 // judgments to the whole population; this is the gate at the one
 // moment the bytes are about to be used.
 
-package cli
+package verifycmd
 
 import (
 	"context"

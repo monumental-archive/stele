@@ -7,7 +7,7 @@
 // stand now. Whether a release OWES one is the corpus
 // walk's question (`assert evidence`).
 
-package cli
+package verifycmd
 
 import (
 	"context"
@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -67,9 +68,9 @@ func runSourceVSA(ctx context.Context, e *verifyEnv, va *verifyArgs, out *comman
 
 	pins := verify.Pins{Machinery: va.machineryPin}
 
-	history := newSourceHistory(va.p, va.coords.Repository(), g, va.bv, out.Logf)
+	history := sourcechain.NewHistory(va.p, va.coords.Repository(), g, va.bv, out.Logf)
 
-	verdict, err := readSourceVerdict(ctx, va.p, va.coords, pins, history, envelope, va.bv)
+	verdict, err := sourcechain.ReadVerdict(ctx, va.p, va.coords, pins, history, envelope, va.bv)
 	if err != nil {
 		return nil, err
 	}

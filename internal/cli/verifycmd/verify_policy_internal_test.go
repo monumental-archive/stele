@@ -6,7 +6,7 @@
 // refusal would pass while the engine said something else, which is
 // the drift this command exists to catch.
 
-package cli
+package verifycmd
 
 import (
 	"bytes"

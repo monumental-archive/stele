@@ -12,7 +12,7 @@
 // or produced only by the rebuild. What is new here is only where the
 // two sets come from.
 
-package cli
+package verifycmd
 
 import (
 	"context"

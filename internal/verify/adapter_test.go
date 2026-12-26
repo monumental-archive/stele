@@ -271,7 +271,7 @@ func upstreamRoot(t *testing.T, name string) []byte {
 // certificate carries, under the workflow that signed it, and under
 // none, which reports the identity. The attestation is the org's own,
 // for the image named by the digest
-// (../cli/testdata/base-images/SOURCE.md).
+// (../cli/verifycmd/testdata/base-images/SOURCE.md).
 func TestTrustAdapterAttestation(t *testing.T) {
 	t.Parallel()
 
@@ -281,7 +281,7 @@ func TestTrustAdapterAttestation(t *testing.T) {
 		issuer   = "https://token.actions.githubusercontent.com"
 	)
 
-	raw, err := os.ReadFile("../cli/testdata/base-images/monumental-archive/attestations/" + digest + ".json")
+	raw, err := os.ReadFile("../cli/verifycmd/testdata/base-images/monumental-archive/attestations/" + digest + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}

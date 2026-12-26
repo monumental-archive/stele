@@ -58,27 +58,6 @@ func TestLineFlagKeepsEveryLineInOrder(t *testing.T) {
 	}
 }
 
-// TestNamedTellsEmptyFromAbsent: a flag given an empty value was given,
-// and its neighbours were not.
-func TestNamedTellsEmptyFromAbsent(t *testing.T) {
-	t.Parallel()
-
-	fs := flag.NewFlagSet("test", flag.ContinueOnError)
-	fs.String("given", "", "")
-	fs.String("before", "", "")
-	fs.String("other", "", "")
-
-	if err := fs.Parse([]string{"--given", ""}); err != nil {
-		t.Fatal(err)
-	}
-
-	for name, want := range map[string]bool{"given": true, "before": false, "other": false} {
-		if got := command.Named(fs, name); got != want {
-			t.Errorf("Named(%q) = %v, want %v", name, got, want)
-		}
-	}
-}
-
 // TestDigestManifest: the records of the file, or a refusal that says
 // which manifest it was and which flag named it.
 func TestDigestManifest(t *testing.T) {

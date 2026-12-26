@@ -1,11 +1,9 @@
-// The verify verb: argument surface for the four verification modes
-// (release, vsa, chain, level), each a thin assembly of the policy,
-// the trust boundary and the engine. Effectful constructors come from
-// the run's env, so every guard branch here is reachable from a table
-// test; the constructors themselves are proven in their own packages
-// and in shadow mode.
-
-package cli
+// Package verifycmd is `stele verify`: the argument surface of each mode,
+// a thin assembly of the policy, the trust boundary and the engine.
+// Effectful constructors come from the run's environment, so every guard
+// branch here is reachable from a table test; the constructors
+// themselves are proven in their own packages.
+package verifycmd
 
 import (
 	"bytes"
@@ -20,6 +18,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/population"
@@ -40,7 +39,7 @@ const (
 // openCloneHistory reads one protected branch's chain history, from its
 // tip, out of a local clone.
 func openCloneHistory(ctx context.Context, dir string, b *policy.ProtectedBranch) (*chain.History, error) {
-	r, err := openWalkRepo(ctx, dir)
+	r, err := sourcechain.Open(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -78,6 +77,10 @@ type verifyArgs struct {
 	sourceAsset string
 }
 
+// Command declares `stele verify` over the environment every command is
+// handed.
+func Command(e *command.Env) *command.Node { return verifyCommand(newVerifyEnv(e)) }
+
 // verifyCommand declares `stele verify <mode>`. Four modes judge
 // published evidence cryptographically and share one argument surface;
 // the other three share none of it.
@@ -89,7 +92,7 @@ func verifyCommand(e *verifyEnv) *command.Node {
 	}
 
 	return &command.Node{
-		Name: verbVerify, Noun: command.NounMode, About: `verify published evidence, and the documents
+		Name: "verify", Noun: command.NounMode, About: `verify published evidence, and the documents
 that judge it; modes:`,
 		Subs: []*command.Node{
 			shared(modeRelease, `every attestation of one release against the pinned
@@ -271,7 +274,7 @@ func parseReproArgs(e *verifyEnv, args []string) (*reproArgs, error) {
 		return nil, command.UsageOf(reproName, err)
 	}
 
-	if command.Named(fs, "classes") {
+	if named(fs, "classes") {
 		ra.pre = pa
 		pa.repo, pa.tag, pa.jsonOut, pa.policy = ra.repo, ra.tag, ra.jsonOut, ra.policy
 
@@ -282,7 +285,7 @@ func parseReproArgs(e *verifyEnv, args []string) (*reproArgs, error) {
 		return ra, nil
 	}
 
-	if err := ra.check(command.Named(fs, "targets")); err != nil {
+	if err := ra.check(named(fs, "targets")); err != nil {
 		return nil, command.UsageOf(reproName, err)
 	}
 
@@ -391,24 +394,38 @@ func runRepro(ctx context.Context, e *verifyEnv, ra *reproArgs) error {
 	return e.EmitReport(ctx, rep, ra.jsonOut)
 }
 
+// named reports whether a flag was given on the command line at all: the
+// one way to tell an empty value from an absent one.
+func named(fs *flag.FlagSet, name string) bool {
+	given := false
+
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			given = true
+		}
+	})
+
+	return given
+}
+
 // reproForm refuses a run that mixes the two forms' flags. A run is one
 // form: the post-release form's flags under --classes, or the
 // pre-release form's without it, would be read by nobody, which is a
 // silent answer to a question the caller thought it asked.
 func reproForm(fs *flag.FlagSet) error {
-	pre := command.Named(fs, "classes")
+	pre := named(fs, "classes")
 
 	postReleaseOnly := []string{"released", "rebuilt", "class", "targets"}
 	preReleaseOnly := []string{"first", "rebuild", "rehearsal"}
 
 	for _, name := range postReleaseOnly {
-		if pre && command.Named(fs, name) {
+		if pre && named(fs, name) {
 			return fmt.Errorf("--%s belongs to the post-release form; --classes is the pre-release form", name)
 		}
 	}
 
 	for _, name := range preReleaseOnly {
-		if !pre && command.Named(fs, name) {
+		if !pre && named(fs, name) {
 			return fmt.Errorf("--%s belongs to the pre-release form, which --classes names", name)
 		}
 	}

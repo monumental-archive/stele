@@ -23,69 +23,7 @@ import (
 	"github.com/monumental-archive/stele/internal/oci"
 	"github.com/monumental-archive/stele/internal/standin"
 	"github.com/monumental-archive/stele/internal/trust"
-	"github.com/monumental-archive/stele/internal/verify"
 )
-
-// TestAVerifyThatCannotWriteItsOutputSaysWhy: the exit code says the
-// output failed, and the one line says how.
-func TestAVerifyThatCannotWriteItsOutputSaysWhy(t *testing.T) {
-	t.Parallel()
-
-	px := files(t)
-	e := newVerifyEnv(clitest.NewEnv(t))
-	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
-		return clitest.ScriptedBV{Payload: []byte(vsaStatement)}, nil
-	}
-	e.NewStore = func(bool) verify.Store { return clitest.ScriptedStore{} }
-
-	var stderr bytes.Buffer
-
-	code := e.run(t.Context(), []string{
-		"verify", "vsa", "--policy", px.policy, "--trusted-root", px.root,
-		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
-		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
-	}, clitest.FailWriter{}, &stderr)
-	if code != command.ExitIO || stderr.String() != "sink closed\n" {
-		t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), command.ExitIO, "sink closed\n")
-	}
-}
-
-// interruptingStore is a store the run is interrupted while reading.
-type interruptingStore struct{ interrupt context.CancelFunc }
-
-func (s interruptingStore) Bundles(ctx context.Context, _, _ string) ([]verify.StoredBundle, error) {
-	s.interrupt()
-
-	return nil, fmt.Errorf("reading the store: %w", ctx.Err())
-}
-
-// TestAnInterruptedVerifySealsNoVerdict: the store it could not finish
-// reading is not evidence that failed.
-func TestAnInterruptedVerifySealsNoVerdict(t *testing.T) {
-	t.Parallel()
-
-	px := files(t)
-	ctx, cancel := context.WithCancel(t.Context())
-
-	var stdout, stderr bytes.Buffer
-
-	e := newVerifyEnv(clitest.NewEnv(t))
-	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return clitest.ScriptedBV{}, nil }
-	e.NewStore = func(bool) verify.Store { return interruptingStore{interrupt: cancel} }
-
-	code := e.run(ctx, []string{
-		"verify", "vsa", "--json", "--policy", px.policy, "--trusted-root", px.root,
-		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
-		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
-	}, &stdout, &stderr)
-	if code != command.ExitBlind || stdout.Len() != 0 {
-		t.Fatalf("run = %d, stdout %q, want %d and no report", code, stdout.String(), command.ExitBlind)
-	}
-
-	if !strings.HasSuffix(stderr.String(), "stele: interrupted before the run could finish\n") {
-		t.Fatalf("stderr = %q", stderr.String())
-	}
-}
 
 // TestADeriveThatCannotWriteItsOutputSaysWhy: over each way a derive
 // mode writes, lines and documents alike.
@@ -489,7 +427,7 @@ func interruptedSourceVerdict(t *testing.T, interrupt context.CancelFunc) interr
 	w.build(t)
 
 	signed := 0
-	w.env.signs(interruptingSigner{Signer: registeringSigner{bv: w.bv}, interrupt: interrupt, signed: &signed})
+	w.env.signs(interruptingSigner{Signer: registeringSigner{bv: w.BV}, interrupt: interrupt, signed: &signed})
 
 	args, run := w.sourceArgs(t, sourcePolicy(t, true))
 
@@ -632,7 +570,7 @@ func TestAnAssertThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 		name string
 		args []string
 	}{
-		{"evidence", []string{"--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir}},
+		{"evidence", []string{"--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir}},
 		{"plans", []string{"--policy", plans.policy, "--classes", "wasm-npm", plans.plan}},
 		{"permissions", []string{"--policy", checkout.policy, "--tree", checkout.root, "--callers", checkout.root}},
 		{"inventory", []string{plans.plan}},
@@ -709,7 +647,7 @@ func TestFailedOutputWriteSaysWhy(t *testing.T) {
 func TestAnUnreadableDecisionNamesTheTargetThatReadIt(t *testing.T) {
 	t.Parallel()
 
-	policy := blastSnapshot(t).policy
+	policy := blastSnapshot(t).Policy
 
 	vex := t.TempDir()
 	if err := os.Symlink("gone", filepath.Join(vex, "acme.openvex.json")); err != nil {
@@ -815,7 +753,7 @@ func TestAnInterruptedAssertSealsNoReport(t *testing.T) {
 		args []string
 	}{
 		{"the engine", []string{"image-facts"}},
-		{"the listing", []string{"blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex}},
+		{"the listing", []string{"blast-radius", "--org", "acme", "--policy", blast.Policy, "--vex", blast.vex}},
 		{"the callers", []string{"permissions", "--org", "acme", "--policy", checkout.policy, "--tree", checkout.root}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -839,37 +777,4 @@ func TestAnInterruptedAssertSealsNoReport(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestCommandsDoNotShareState: two runs at once, each handed its own
-// forge, each see only their own.
-func TestCommandsDoNotShareState(t *testing.T) {
-	t.Parallel()
-
-	root := publicGood(t)
-	args := append(refArgs(latestRef), "--trusted-root", root)
-
-	t.Run("a forge that holds the approval", func(t *testing.T) {
-		t.Parallel()
-
-		e := servedBy(t, clitest.SnapshotAt(t, "testdata/base-images"))
-
-		for range 20 {
-			if got := runBase(t, e, basePolicy(), args...); got.Code != command.ExitOK {
-				t.Fatalf("exit = %d, want %d: %s", got.Code, command.ExitOK, got.Stderr)
-			}
-		}
-	})
-
-	t.Run("a forge that cannot be read", func(t *testing.T) {
-		t.Parallel()
-
-		e := servedBy(t, forbiddingForge{})
-
-		for range 20 {
-			if got := runBase(t, e, basePolicy(), args...); got.Code != command.ExitBlind {
-				t.Fatalf("exit = %d, want %d: %s", got.Code, command.ExitBlind, got.Stdout)
-			}
-		}
-	})
 }

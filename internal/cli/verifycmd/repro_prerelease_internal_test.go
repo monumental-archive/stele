@@ -12,7 +12,7 @@
 //	"${class}: the rebuild does not reproduce the first build bit for bit" + raw diff
 //	                                                          → one finding per artifact
 
-package cli
+package verifycmd
 
 import (
 	"bytes"
@@ -128,7 +128,7 @@ func pgIndex(pg, digest string) string {
 }
 
 // run runs the form with --json and returns the verdict.
-func (b *builds) run(t *testing.T, code int, extra ...string) *jsonReportDoc {
+func (b *builds) run(t *testing.T, code int, extra ...string) *clitest.Report {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
@@ -138,7 +138,7 @@ func (b *builds) run(t *testing.T, code int, extra ...string) *jsonReportDoc {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", got, code, stderr.String())
 	}
 
-	return decodeReport(t, &stdout)
+	return clitest.DecodeReport(t, stdout.String())
 }
 
 // refused runs the form and returns stderr, asserting the code.
