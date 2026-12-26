@@ -156,8 +156,8 @@ func TestLoadPolicyRefusals(t *testing.T) {
 }
 
 // TestUndeclaredEvidenceRefusesAtUse: a policy declaring no evidence
-// section loads, and each engine that reads the section refuses by name
-// before it reads anything else.
+// section loads, and each engine that cannot run without the section
+// refuses by name before it reads anything else.
 func TestUndeclaredEvidenceRefusesAtUse(t *testing.T) {
 	t.Parallel()
 
@@ -167,11 +167,6 @@ func TestUndeclaredEvidenceRefusesAtUse(t *testing.T) {
 	}
 
 	for name, use := range map[string]func() error{
-		"the evidence walk": func() error {
-			_, uerr := assert.Evidence(t.Context(), pol, nil, nil, nil, nil, nil, nil, nil)
-
-			return uerr
-		},
 		"the blast-radius walk": func() error {
 			_, uerr := assert.BlastRadius(t.Context(), pol, nil, nil, nil, nil, nil, nil)
 

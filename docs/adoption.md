@@ -153,9 +153,9 @@ is recorded, not designed around). Field semantics:
 ### If you audit
 
 The audits hold a population to what the same document says it owes.
-`assert evidence` reads `evidence`, `assert chains` reads `chains` and
-walks what `source` protects, and every one of them enumerates through
-`population`:
+`assert evidence` reads `evidence` where you declare it, `assert chains`
+reads `chains` and walks what `source` protects, and every one of them
+enumerates through `population`:
 
 ```json policy-auditor
 {
@@ -211,6 +211,48 @@ walks what `source` protects, and every one of them enumerates through
 }
 ```
 
+### If you audit one repository
+
+"Does every release I published still verify" needs no manifest and no
+`evidence` section. The policy that verifies one release audits all of
+them, and `releasesFrom` names the first release you hold to it:
+
+```json policy-release-auditor
+{
+  "issuer": "https://token.actions.githubusercontent.com",
+  "trust": {
+    "provenance": {
+      "signerWorkflow": "{owner}/{repo}/.github/workflows/release.yml"
+    }
+  },
+  "build": {
+    "buildTypes": {
+      "https://actions.github.io/buildtypes/workflow/v1": {
+        "externalParameterKeys": ["workflow"]
+      }
+    },
+    "refs": ["refs/tags/{tag}"],
+    "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
+    "sourceRepository": "https://github.com/{owner}/{repo}",
+    "targetLevel": "SLSA_BUILD_LEVEL_2",
+    "runnerEnvironments": ["github-hosted"]
+  },
+  "releasesFrom": {"widget": "v1.0.0"}
+}
+```
+
+```console
+stele assert evidence --repo acme/widget --policy policy.json
+stele assert evidence --repo acme/widget --policy policy.json --depth full
+```
+
+The first asks that an attestation is published for every artifact the
+forge lists, and verifies nothing. The second verifies each release as
+`stele verify release` does. An artifact with no provenance is a finding
+(exit 1); a file or an attestation the run could not read is exit 4,
+never a pass. Where a release also holds files your build does not make,
+`build.artifacts` says which ones it does.
+
 ### Keeping the policy loadable across a pin bump
 
 Your policy is committed beside a pinned stele, and a breaking release
@@ -252,9 +294,10 @@ Stated honestly rather than discovered:
 
 - **`assert` needs a forge with releases** (GitHub or GHES via
   `--server-url`). It is the org-corpus verb: it walks a population
-  and holds it to a declared completeness contract. A single-repo
-  adopter can run it with `--repo`, and mostly doesn't want it on
-  day one.
+  and holds it to what the policy declares. A single-repo adopter runs
+  it with `--repo`, and [auditing one
+  repository](#if-you-audit-one-repository) takes no more policy than
+  verifying one release.
 
   **You do not have to be uniform.** By default the population is every
   repository the listing shows, archived repositories and forks aside —

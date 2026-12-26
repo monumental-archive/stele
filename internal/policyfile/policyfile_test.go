@@ -135,7 +135,7 @@ func TestLoadMinimal(t *testing.T) {
 
 	if a.Evidence != nil || a.Published != nil || a.Tags != nil || a.Chains != nil || a.Permissions != nil ||
 		a.SignerCertificates != nil || a.Population != nil || a.ReleasesFrom != nil || a.BlastRadius != nil ||
-		a.DebtFile != nil {
+		a.DebtFile != nil || a.Build != nil {
 		t.Errorf("Assert() = %+v, want no section", a)
 	}
 }
@@ -167,6 +167,7 @@ func TestLoadUnion(t *testing.T) {
 	a := d.Assert()
 
 	for name, same := range map[string]bool{
+		"build":              a.Build != nil && a.Build == d.Build,
 		"evidence":           a.Evidence != nil && a.Evidence == d.Evidence,
 		"published":          a.Published != nil && a.Published == d.Published,
 		"tags":               a.Tags != nil && a.Tags == d.Tags,

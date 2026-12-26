@@ -76,7 +76,9 @@ per-arch config's labels equal the resolved facts
 map (env contract: IMAGE, DIGEST, FACTS)`),
 			command.Leaf(e, targetEvidence, assertEvidence, `nothing ships unattested: every release's declared
 evidence contract is met and every covered subject
-carries a store-resident verdict (--org|--repo
+carries a store-resident verdict; under a policy with
+no evidence section, every artifact the forge lists
+has published provenance (--org|--repo
 --policy [--debt --snapshot|--capture]; the
 snapshot flags replay presence depth only)`),
 			command.Leaf(e, targetBlastRadius, assertBlastRadius, `every SBOM scanned, every advisory finding joined
@@ -368,10 +370,6 @@ func assertEvidence(ctx context.Context, e *assertEnv, args []string) error {
 	}
 
 	pol := doc.Assert()
-
-	if _, err = pol.EvidenceSection(); err != nil {
-		return command.UsageOf(name, err)
-	}
 
 	j, err := openJournal(debtPathFor(pol, in.debtPath), targetEvidence)
 	if err != nil {

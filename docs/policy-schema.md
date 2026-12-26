@@ -915,6 +915,29 @@ What a release publishes, as committed data: which evidence classes
 exist and what assets each requires. Optional; every mode that needs it
 refuses by name when it is undeclared.
 
+**`assert evidence` does not need it.** A policy with no `evidence`
+section says nothing of how a release states its contents, so the audit
+judges each release by what the forge lists, as `verify release` does:
+
+- the subjects are the artifacts the forge lists, or those
+  `build.artifacts` names. An entry that names no asset is a finding;
+- at presence depth one check, `provenance`, asks that an attestation is
+  published for every subject, and names each that has none. Nothing is
+  verified;
+- `--depth full` adds the check `deep`, the judgment `verify release`
+  makes, and `vsa:deep`, the one `verify vsa` makes, where the policy
+  declares `trust.verdict`;
+- a file or an attestation the run could not read is CANNOT_JUDGE, never
+  a shorter list.
+
+The population, the release tags and `releasesFrom` are read as for any
+policy. The rest of this section, and [the store-resident
+halves](#the-store-resident-halves), are obligations only the section
+declares, and are not run. The report's facts say which reading it was:
+`coverage` is `exact` under a declared section and `listed` without one,
+and `subjects` is `manifest`, `listing`, or `declared` where
+`build.artifacts` chose them.
+
 ```json policy-fragment
 "evidence": {
   "sbomSuffix": ".spdx.json",
@@ -2296,8 +2319,10 @@ parse is a FAIL finding (a defective build leg).
 
 ## Verification depth
 
-The walk defaults to presence depth: assets exist, bundles parse, every
-covered subject has a VSA-typed attestation in the store. `--depth full`
+Under a declared `evidence` section the walk defaults to presence depth:
+assets exist, bundles parse, every covered subject has a VSA-typed
+attestation in the store ([what it asks without
+one](#the-evidence-section)). `--depth full`
 (issue #4) is the corpus re-verification leg on this same walk, not a
 second one: every covered release is handed to the verify engine —
 provenance bundles, certificates, the decision, and the store-resident

@@ -81,7 +81,7 @@ func SelectArtifacts(c verify.Coords, listed []shipped.Artifact, build *policy.B
 		}
 
 		if len(named) == 0 {
-			return nil, fmt.Errorf("build.artifacts entry %s names no asset of %s@%s", pattern, c.Slug(), c.Tag)
+			return nil, &claimError{entry: pattern, release: c.Slug() + "@" + c.Tag}
 		}
 
 		for _, name := range named {
@@ -98,6 +98,15 @@ func SelectArtifacts(c verify.Coords, listed []shipped.Artifact, build *policy.B
 	}
 
 	return out, nil
+}
+
+// claimError is a policy claiming a file the release does not hold: a
+// fact about a release that was read, where every other refusal here is a
+// read that could not be made.
+type claimError struct{ entry, release string }
+
+func (e *claimError) Error() string {
+	return "build.artifacts entry " + e.entry + " names no asset of " + e.release
 }
 
 // matching names the listed artifacts one pattern matches.

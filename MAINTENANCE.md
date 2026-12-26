@@ -55,7 +55,7 @@ the same statement as this one and tested against it.
 | `stele assert` | evidence against a declaration |
 | `stele assert image-facts` | a published image's annotations and labels equal the resolved facts map |
 | `stele assert inventory` | each handed inventory document carries PURLs, every one versioned — the one admissibility rule `derive sbom` and `derive vex` also apply |
-| `stele assert evidence` | every release's declared evidence contract met, every covered subject carrying a store-resident verdict |
+| `stele assert evidence` | every release's declared evidence contract met, every covered subject carrying a store-resident verdict; under a policy with no `evidence` section, every artifact the forge lists with published provenance |
 | `stele assert blast-radius` | every advisory finding over every published SBOM, joined against the committed VEX decisions |
 | `stele assert tags` | every release tag: mint role, signature unless the repository is declared unsigned, a source-chain link on the target |
 | `stele assert chains` | a founded, verifying source chain over every protected branch of every repository in the population, or a declared exception |

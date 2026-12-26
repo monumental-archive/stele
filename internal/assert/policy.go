@@ -22,8 +22,10 @@ import (
 	ociname "github.com/google/go-containerregistry/pkg/name"
 
 	"github.com/monumental-archive/stele/internal/placeholder"
+	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/release"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // Policy is what the audits and the release derivations are held to:
@@ -38,6 +40,10 @@ type Policy struct {
 	// image's provenance is build provenance, so its signer is the one
 	// `verify` holds a release's images to, never restated here.
 	ProvenanceSigner *placeholder.Repository
+	// Build is the document's build section. The audit reads one thing of
+	// it: which of a release's files the build claims, where no evidence
+	// section says what a release holds.
+	Build *policy.Build
 	// DebtFile is the committed exceptions file (repo-relative in the
 	// policy repo's checkout) holding human-asserted debt. It sits at
 	// the ROOT because every target reads it (#147): excusability is a
@@ -61,8 +67,9 @@ type Policy struct {
 	// it judges by.
 	ReleasesFrom ReleaseStarts
 	// Evidence declares what a release publishes and how each asset is
-	// named. Absent, whoever needs it asks EvidenceSection, which
-	// refuses by name.
+	// named. Absent, the evidence walk judges a release by what the forge
+	// lists, and a reader that cannot run without the section asks
+	// EvidenceSection, which refuses by name.
 	Evidence    *EvidencePolicy
 	BlastRadius *BlastRadiusPolicy
 	Tags        *TagsPolicy
@@ -1297,6 +1304,19 @@ func (p *Policy) Validate() error {
 	}
 
 	return nil
+}
+
+// contentsOrigin is whose list of a release's files this policy has an
+// audit judge, one answer for every release.
+func (p *Policy) contentsOrigin() verify.Origin {
+	switch {
+	case p.Evidence != nil:
+		return verify.OriginManifest
+	case p.Build != nil && p.Build.Artifacts != nil:
+		return verify.OriginDeclared
+	default:
+		return verify.OriginListing
+	}
 }
 
 func (e *EvidencePolicy) validate() error {

@@ -85,7 +85,7 @@ func (d *Document) Verify() *policy.Policy {
 // signer trust names.
 func (d *Document) Assert() *assert.Policy {
 	return &assert.Policy{
-		Issuer: d.Issuer, ProvenanceSigner: d.Trust.Provenance.SignerWorkflow,
+		Issuer: d.Issuer, ProvenanceSigner: d.Trust.Provenance.SignerWorkflow, Build: d.Build,
 		DebtFile: d.DebtFile, Population: d.Population, ReleasesFrom: d.ReleasesFrom,
 		Evidence: d.Evidence, BlastRadius: d.BlastRadius,
 		Tags: d.Tags, Chains: d.Chains, Permissions: d.Permissions,

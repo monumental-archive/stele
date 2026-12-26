@@ -121,10 +121,6 @@ func TestAnAssertInputIsRefusedBeforeTheWalk(t *testing.T) {
 		want string
 	}{
 		{
-			name: "evidence, no evidence section", args: []string{"evidence", "--org", "acme", "--policy", bare},
-			want: "the policy declares no evidence section",
-		},
-		{
 			name: "plans, no evidence section",
 			args: []string{"plans", "--classes", "a", "--policy", bare},
 			want: "the policy declares no evidence section",

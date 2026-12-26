@@ -73,6 +73,22 @@ func TestAdoptionAuditorDeclaresWhatItWalks(t *testing.T) {
 	}
 }
 
+// TestAdoptionReleaseAuditorAddsOnlyAStart: auditing one repository takes
+// what verifying one release takes, and the release it starts from.
+func TestAdoptionReleaseAuditorAddsOnlyAStart(t *testing.T) {
+	t.Parallel()
+
+	d := adoptionPolicy(t, "policy-release-auditor")
+
+	if d.Build == nil || d.ReleasesFrom["widget"] != "v1.0.0" {
+		t.Errorf("the example omits what its audit reads: %+v", d)
+	}
+
+	if d.Source != nil || d.Trust.Verdict != nil || d.Trust.Decision != nil || audits(d) {
+		t.Errorf("the example declares a section its audit does not need: %+v", d)
+	}
+}
+
 // audits reports whether the document declares any section only an audit
 // or a release derivation reads.
 func audits(d *policyfile.Document) bool {
