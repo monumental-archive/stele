@@ -40,8 +40,8 @@ func TestAdoptionSingleRepositoryDeclaresOnlyItsBuild(t *testing.T) {
 
 	d := adoptionPolicy(t, "policy-single")
 
-	if d.Build == nil {
-		t.Errorf("the single repository's example declares no build: %+v", d)
+	if d.Build == nil || len(d.Build.Refs) == 0 {
+		t.Errorf("the single repository's example does not say where it builds: %+v", d)
 	}
 
 	if d.Source != nil || d.Trust.Verdict != nil || d.Trust.Decision != nil || audits(d) {

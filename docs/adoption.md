@@ -69,6 +69,8 @@ forge's own action; change `release.yml` to the name of yours:
         "externalParameterKeys": ["workflow"]
       }
     },
+    "refs": ["refs/tags/{tag}"],
+    "artifacts": ["{repo}-{tag}-*"],
     "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
     "sourceRepository": "https://github.com/{owner}/{repo}",
     "targetLevel": "SLSA_BUILD_LEVEL_2",
@@ -76,6 +78,11 @@ forge's own action; change `release.yml` to the name of yours:
   }
 }
 ```
+
+`refs` is where your releases are built: a push of the release tag, here.
+`artifacts` is the files your build claims, by name, and leaving it out
+claims every file the release publishes. [`build.refs`](policy-schema.md#buildrefs)
+gives the form for a project that builds on a branch.
 
 Commit it, and verify a release:
 
@@ -86,6 +93,20 @@ stele verify release --policy policy.json --repo you/yours --tag v1.0.0
 Exit 0 is a pass, 1 a release that failed, 2 a command or a policy that
 cannot be used, and 4 a run that could not see enough to judge. `--json`
 prints the verdict as one [report](report-schema.md).
+
+The last line of a pass gives the commit the release was built from, how
+many files were verified, and whose list of files that was. The report
+says the same in two facts:
+
+| The policy declares | The line ends | `coverage` | `subjects` |
+| --- | --- | --- | --- |
+| `build.artifacts` | `the artifacts build.artifacts names;` and how many others were not judged | `listed` | `declared` |
+| neither | `every artifact the forge lists` | `listed` | `listing` |
+| `evidence` | `the release's manifest exactly` | `exact` | `manifest` |
+
+`listed` holds each file to provenance by its digest, and does not judge
+what else a statement names. `exact` also refuses a statement that names a
+file the release does not claim.
 
 ## What you can add
 
@@ -185,7 +206,7 @@ of its verdict. Your workflow signs that predicate:
 
 ```sh
 stele emit vsa --policy policy.json --repo you/yours --tag v1.0.0 \
-  --subjects subjects.txt --sboms sboms.txt \
+  --git-dir . --subjects subjects.txt --sboms sboms.txt \
   --signer-digest "$GITHUB_SHA" --machinery-digest "$GITHUB_SHA" \
   --policy-uri "https://github.com/you/yours/blob/$GITHUB_SHA/policy.json" \
   --out vsa.json
@@ -210,8 +231,10 @@ stele emit manifest --policy policy.json --classes binary --store-vsa true \
   --leg-lines binary=legs.txt --out dist/evidence-manifest.json
 ```
 
-`verify release` then reads the release's subjects from it. The next
-policy declares an `evidence` section.
+`verify release` then reads the release's subjects from it. The manifest
+says what the release holds, so a policy that declares `evidence` leaves
+`build.artifacts` out: the two together do not load. The next policy
+declares an `evidence` section.
 
 ## An organisation
 
