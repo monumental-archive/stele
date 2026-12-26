@@ -100,7 +100,6 @@ func NewNotes(opts *NotesOptions) (Notes, error) {
 	ordered := make(map[string]bool, len(opts.Order))
 
 	for _, heading := range opts.Order {
-		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if heading == "" {
 			return Notes{}, errors.New("derive: an empty heading cannot be ordered")
 		}
@@ -116,13 +115,11 @@ func NewNotes(opts *NotesOptions) (Notes, error) {
 		// Declared silence, not a forgotten value: mapping a type to the
 		// empty heading says "this type writes no entry" — it needs no
 		// place in the ordering because it renders nothing.
-		//mutants:equivalent conditional_binary 6 != > no string sorts before the empty one
 		if heading != "" && !ordered[heading] {
 			return Notes{}, fmt.Errorf("derive: heading %q for type %q appears in no ordering", heading, typ)
 		}
 	}
 
-	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if opts.BreakingGroup != "" && !ordered[opts.BreakingGroup] {
 		return Notes{}, fmt.Errorf("derive: breaking heading %q appears in no ordering", opts.BreakingGroup)
 	}
@@ -224,7 +221,6 @@ func (n *Notes) group(commits []convcommit.Commit) map[string][]entry {
 		subject.scope = commit.Scope()
 
 		own := each(subject, releaseNotes(commit))
-		//mutants:equivalent conditional_binary 6 == <= no length is negative
 		if len(own) == 0 {
 			own = []entry{subject}
 		}
@@ -242,13 +238,11 @@ func (n *Notes) group(commits []convcommit.Commit) map[string][]entry {
 		// noise, and a breaking change is never noise. A convention that
 		// could silence a break would hide the one fact a reader most
 		// needs and cannot recover.
-		//mutants:equivalent conditional_binary 29 != > no string sorts before the empty one
 		if commit.IsBreaking() && n.opts.BreakingGroup != "" {
 			breaks := each(subject, commit.Breaks())
 
 			// No footer says what broke, so what changed is all there is
 			// to say of it.
-			//mutants:equivalent conditional_binary 7 == <= no length is negative
 			if len(breaks) == 0 {
 				headline, scoped = n.opts.BreakingGroup, false
 			}
@@ -282,7 +276,6 @@ func each(about entry, values []string) []entry {
 
 	for _, value := range values {
 		text := convcommit.OneLine(value)
-		//mutants:equivalent conditional_binary 6 != > no string sorts before the empty one
 		if text != "" {
 			entries = append(entries, entry{scope: about.scope, text: text, prs: about.prs})
 		}
@@ -364,12 +357,10 @@ func (n *Notes) heading(rel Release) string {
 
 	prefix, target := n.opts.ReleaseURL, tag
 
-	//mutants:equivalent conditional_binary 28 != > no string sorts before the empty one
 	if rel.Previous != nil && n.opts.CompareURL != "" {
 		prefix, target = n.opts.CompareURL, rel.TagPrefix+rel.Previous.String()+"..."+tag
 	}
 
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if prefix == "" {
 		return fmt.Sprintf("## %s - %s\n", rel.Version, rel.Date)
 	}
@@ -382,12 +373,10 @@ func (n *Notes) heading(rel Release) string {
 func (n *Notes) line(e entry) string {
 	text := e.text
 
-	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if e.scope != "" {
 		text = "**" + e.scope + ":** " + text
 	}
 
-	//mutants:equivalent conditional_binary 5 == <= no length is negative
 	if len(e.prs) == 0 {
 		return "- " + text + "\n"
 	}
@@ -403,7 +392,6 @@ func (n *Notes) line(e entry) string {
 // pull renders one pull request's number, linked when there is somewhere
 // to point it.
 func (n *Notes) pull(pr string) string {
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if n.opts.PullURL == "" {
 		return "#" + pr
 	}

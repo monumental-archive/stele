@@ -281,7 +281,6 @@ func (v *signerVerdict) record(j *report.Journal, log string) {
 
 // reconciled reports whether every condition checked held.
 func (v *signerVerdict) reconciled() bool {
-	//mutants:equivalent conditional_binary 9 == <= a length is never below zero
 	return len(v.failed) == 0
 }
 
@@ -504,7 +503,6 @@ func (r *reconciler) direct(ctx context.Context, v *signerVerdict, run *gh.Workf
 		return nil
 	}
 
-	//mutants:equivalent conditional_binary 5 > != a length is never below zero
 	if len(refs) > 0 {
 		v.fail(assertSignerDirect, where+" calls the signer itself")
 	}
@@ -564,7 +562,6 @@ func (r *reconciler) chain(ctx context.Context, v *signerVerdict, cands []candid
 	}
 
 	why := fmt.Sprintf("no callers workflow the run used calls %s@%s", s.workflow, digest)
-	//mutants:equivalent conditional_binary 5 > != a length is never below zero
 	if len(unread) > 0 {
 		why += " (" + strings.Join(unread, "; ") + ")"
 	}
@@ -630,7 +627,6 @@ func renderClaims(m *signerMatch) string {
 	out := make([]string, 0, len(claims))
 
 	for _, c := range claims {
-		//mutants:equivalent conditional_binary 6 != > no string sorts before the empty one
 		if c.value != "" {
 			out = append(out, c.name+"="+c.value)
 		}

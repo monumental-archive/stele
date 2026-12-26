@@ -362,7 +362,6 @@ func (p *Policy) validateRoots() error {
 
 		seenAttester[*r.AttesterID] = true
 
-		//mutants:equivalent conditional_binary 6 == <= a length is never negative
 		if len(r.MaxLevels) == 0 {
 			return fmt.Errorf(
 				"slsaRootsOfTrust[%d].maxLevels is absent or empty — an attester trusted to nothing is not a root of trust", i,
@@ -477,7 +476,6 @@ func (p *Policy) validateDecision() error {
 }
 
 func (p *Policy) validateBuild() error {
-	//mutants:equivalent conditional_binary 5 == <= a length is never negative
 	if len(p.Build.BuildTypes) == 0 {
 		return errors.New("build.buildTypes is absent or empty — a verifier accepting no buildType verifies nothing")
 	}
@@ -521,7 +519,6 @@ func runnerEnvironments(envs []string) error {
 	switch {
 	case envs == nil:
 		return errors.New("build.runnerEnvironments is absent — the runner stance is declared, never defaulted")
-	//mutants:equivalent conditional_binary 7 == <= a length is never negative
 	case len(envs) == 0:
 		return errors.New("build.runnerEnvironments is empty — a policy admitting no runner environment" +
 			" admits no release")
@@ -550,7 +547,6 @@ func (p *Policy) validateEnrichment() error {
 	// An obligation requiring nothing would let an enrichment
 	// claiming nothing pass, which is the decoration this section
 	// exists to end.
-	//mutants:equivalent conditional_binary 5 == <= a length is never negative
 	if len(e.Required) == 0 {
 		return errors.New(
 			"build.enrichment.required is absent or empty — an obligation requiring nothing is not an obligation",
@@ -562,7 +558,6 @@ func (p *Policy) validateEnrichment() error {
 	for _, list := range [][]string{e.Required, e.Permitted} {
 		for _, name := range list {
 			switch {
-			//mutants:equivalent conditional_binary 9 == <= no string sorts before the empty one
 			case name == "":
 				return errors.New("build.enrichment names an empty dependency name")
 			case seen[name]:
@@ -602,7 +597,6 @@ func (p *Policy) validateSource() error {
 		return err
 	}
 
-	//mutants:equivalent conditional_binary 5 == <= a length is never negative
 	if len(s.ProtectedBranches) == 0 {
 		return errors.New("source.protectedBranches is absent or empty — a source policy protecting nothing polices nothing")
 	}
@@ -736,7 +730,6 @@ func (p *Policy) validateBranch(i int, b ProtectedBranch) error {
 		return err
 	}
 
-	//mutants:equivalent conditional_binary 5 == <= a length is never negative
 	if len(b.Levels) == 0 {
 		return fmt.Errorf(
 			"source.protectedBranches[%d].levels is absent or empty"+
@@ -792,7 +785,6 @@ func validateLevelClaims(field string, levels []LevelClaim, prefix *string) erro
 
 		seen[*lc.Level] = true
 
-		//mutants:equivalent conditional_binary 6 == <= a length is never negative
 		if len(lc.RequiredProperties) == 0 {
 			return fmt.Errorf(
 				"%s.levels[%d].requiredProperties is absent or empty"+
@@ -826,7 +818,6 @@ func validateLevelClaims(field string, levels []LevelClaim, prefix *string) erro
 
 // blank reports whether a string field is absent or empty.
 func blank(v *string) bool {
-	//mutants:equivalent conditional_binary 21 == <= no string sorts before the empty one
 	return v == nil || *v == ""
 }
 

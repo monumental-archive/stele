@@ -17,14 +17,12 @@ import (
 // and empty where the declaration matches nothing or nothing has been
 // released: a caller that asked is told so.
 func readRecords(ctx context.Context, history deriveHistory, from string, da *deriveArgs) ([]derive.Record, error) {
-	//mutants:equivalent conditional_binary 5 == <= no length is negative
 	if len(da.records) == 0 {
 		return nil, nil
 	}
 
 	records := []derive.Record{}
 
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if from == "" {
 		return records, nil
 	}

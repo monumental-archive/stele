@@ -131,7 +131,6 @@ func parseTagObject(sha string, raw []byte) (*TagObject, error) {
 		}
 	}
 
-	//mutants:equivalent conditional_binary 39 == <= no string sorts before the empty one
 	if !revRE.MatchString(obj.Target) || obj.Tagger == "" {
 		return nil, fmt.Errorf("gitrepo: tag object %s: missing tagger or target", sha)
 	}

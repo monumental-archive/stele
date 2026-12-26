@@ -139,7 +139,6 @@ func Throttled(status int, header http.Header, body []byte) (Throttle, bool) {
 	// print a refusal with its second cause missing.
 	var markers []string
 
-	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if strings.TrimSpace(header.Get("Retry-After")) != "" {
 		markers = append(markers, MarkerRetryAfter)
 	}
@@ -154,7 +153,6 @@ func Throttled(status int, header http.Header, body []byte) (Throttle, bool) {
 		markers = append(markers, MarkerSecondaryBody)
 	}
 
-	//mutants:equivalent conditional_binary 5 == <= a length is never below zero
 	if len(markers) == 0 {
 		return Throttle{}, false
 	}
@@ -260,7 +258,6 @@ func ThrottleEvidence(header http.Header, markers ...string) Throttle {
 // line it is printed on or pose as a neighbouring field.
 func (t Throttle) String() string {
 	markers := absent
-	//mutants:equivalent conditional_binary 5 > != a length is never below zero
 	if len(t.Markers) > 0 {
 		markers = strings.Join(t.Markers, ", ")
 	}
@@ -280,7 +277,6 @@ func (t Throttle) String() string {
 
 // quoted prints one header value: absent by name, otherwise quoted.
 func quoted(v string) string {
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if v == "" {
 		return absent
 	}
@@ -338,7 +334,6 @@ type waitError struct {
 }
 
 func (t *waitError) Error() string {
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if t.evidence == "" {
 		return t.what + ": " + t.kind.Error()
 	}
@@ -792,7 +787,6 @@ type Attestation struct {
 // way, page by page.
 func (c *Client) Attestations(ctx context.Context, owner, repo, sha256Hex string) ([]jsonx.Raw, error) {
 	store := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if repo == "" {
 		var err error
 		if store, err = c.ownerStore(ctx, owner); err != nil {
@@ -1170,7 +1164,6 @@ func (c *Client) asset(ctx context.Context, owner, repo, tag, name string) ([]by
 		return nil, fmt.Errorf("gh: build request: %w", err)
 	}
 
-	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
@@ -1311,7 +1304,6 @@ func (c *Client) once(ctx context.Context, target, path, accept string) (page, b
 	req.Header.Set("Accept", accept)
 	req.Header.Set("X-Github-Api-Version", "2022-11-28")
 
-	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
@@ -1400,7 +1392,6 @@ func (c *Client) paged(ctx context.Context, path string, filters ...string) ([][
 	}
 
 	query := fmt.Sprintf("%s?per_page=%d", path, perPage)
-	//mutants:equivalent conditional_binary 5 > != a length is never below zero
 	if len(filters) > 0 {
 		query += "&" + strings.Join(filters, "&")
 	}
@@ -1472,7 +1463,6 @@ func (c *Client) walk(
 			return false, err
 		}
 
-		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if answer.next == "" {
 			return true, nil
 		}

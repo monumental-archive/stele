@@ -48,7 +48,6 @@ func parseFirstParents(out []byte) (map[string]string, error) {
 
 	for line := range strings.Lines(string(out)) {
 		revs := strings.Fields(line)
-		//mutants:equivalent conditional_binary 6 == <= a length is never negative
 		if len(revs) == 0 || slices.ContainsFunc(revs, func(rev string) bool { return !revRE.MatchString(rev) }) {
 			return nil, fmt.Errorf("gitrepo: rev-list line %q is not a commit and its parents", strings.TrimSpace(line))
 		}

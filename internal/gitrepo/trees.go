@@ -27,7 +27,6 @@ import (
 // A rename is a path gone and a path come: following one would say that a
 // path still stands where it does not.
 func (r *Repo) PathsBetween(ctx context.Context, from, to string, pathspecs ...string) ([]string, error) {
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if from == "" {
 		empty, err := r.emptyTree(ctx)
 		if err != nil {

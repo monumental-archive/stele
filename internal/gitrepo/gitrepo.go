@@ -201,11 +201,8 @@ func (r *Repo) CommitterIdent(ctx context.Context) error {
 // reaches a remote, and a run that does not call it does not network.
 func Clone(ctx context.Context, dir, remote, token, name, email, branch, notesRef string) (*Repo, error) {
 	switch {
-	//mutants:equivalent conditional_binary 7 == <= no string sorts before the empty one
 	case remote == "":
 		return nil, errors.New("gitrepo: a remote is required to clone")
-	//mutants:equivalent conditional_binary 7 == <= no string sorts before the empty one
-	//mutants:equivalent conditional_binary 21 == <= no string sorts before the empty one
 	case name == "" || email == "":
 		return nil, errors.New("gitrepo: a committer name and email are required — every note this writes" +
 			" carries its author into a permanent ledger")
@@ -268,7 +265,6 @@ func (r *Repo) fetchFounded(ctx context.Context, remote, token, notesRef string)
 		return fmt.Errorf("gitrepo: probing %s on %s: %w", notesRef, remote, err)
 	}
 
-	//mutants:equivalent conditional_binary 5 == <= a length is never negative
 	if len(listed) == 0 {
 		return nil
 	}
@@ -286,7 +282,6 @@ func (r *Repo) fetchFounded(ctx context.Context, remote, token, notesRef string)
 // prints carry none (stele#395). Anonymous (file-protocol remotes,
 // tests) the command runs exactly as any other.
 func (r *Repo) gitAuth(ctx context.Context, remote, token string, args ...string) ([]byte, error) {
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if token == "" {
 		return r.git(ctx, args...)
 	}

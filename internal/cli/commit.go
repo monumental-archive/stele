@@ -50,7 +50,6 @@ func parseCommitArgs(e *env, args []string) (*commitArgs, error) {
 		return nil, err
 	}
 
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if ca.messageFile == "" {
 		return nil, usageOf(flags.Name(), errors.New("--message-file is required"))
 	}
@@ -85,7 +84,7 @@ func runDeriveCommit(ca *commitArgs, out *latch) error {
 	}
 
 	decision, err := rules.Decide(derive.Unreleased(), []convcommit.Commit{commit}, nil)
-	//mutants:unreachable branch_condition 2 err\s!=\snil false Decide cannot fail on built rules and a release base
+	//mutants:unreachable empty_block 16 {...} {} Decide cannot fail on built rules and a release base
 	if err != nil {
 		return err
 	}
