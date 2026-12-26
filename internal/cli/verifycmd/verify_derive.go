@@ -125,6 +125,12 @@ func (va *verifyArgs) shipped(
 			return nil, fmt.Errorf("verify: %w", err)
 		}
 
+		// Asked about one release by name, the answer is never a pass over
+		// nothing. A walk over every release has no such question.
+		if va.subjectsDerived() && len(in.Contents.Subjects) == 0 {
+			return nil, fmt.Errorf("verify: %s lists no artifact, so there is nothing to verify", rel)
+		}
+
 		return in, nil
 	}
 

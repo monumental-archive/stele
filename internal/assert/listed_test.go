@@ -201,7 +201,10 @@ func TestListedReleaseCarriesItsAttestations(t *testing.T) {
 		"mixed":      []byte(signs + "\n" + over("text/plain", "4") + "\n" + attests("5")),
 		"bare.jsonl": []byte(envelope + "\n" + envelope + "\n"),
 		"bare.json":  []byte(envelope),
-	}, "a.tar.gz", "two.jsonl", "one.json", "sig.json", "mixed", "bare.jsonl", "bare.json")
+		// A source verdict, in this module's own envelope: no build
+		// provenance, and none this build cannot verify.
+		"verdict.json": []byte(`{"payloadType": "t", "statement": "s", "bundle": {}}`),
+	}, "a.tar.gz", "two.jsonl", "one.json", "sig.json", "mixed", "bare.jsonl", "bare.json", "verdict.json")
 	for i := range f.listing {
 		f.listing[i].URL = "https://dl.example/" + f.listing[i].Name
 	}

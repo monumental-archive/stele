@@ -217,6 +217,25 @@ func TestVerifyReleaseWithNoManifestRefusals(t *testing.T) {
 	}
 }
 
+// TestVerifyReleaseOverNoArtifact: a release that holds documents alone,
+// or nothing, is refused for that and never passed over nothing.
+func TestVerifyReleaseOverNoArtifact(t *testing.T) {
+	for name, files := range map[string]map[string][]byte{
+		"no asset": {}, "documents alone": {"sbom.json": []byte(`{"spdxVersion": "SPDX-2.3"}`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := clitest.NewReleaseWorld()
+			e := scriptedVerify(t, w.BV, w.Store)
+			listedRelease(t, e, files, "")
+
+			const want = "verify: acme/widget@v1.2.3 lists no artifact, so there is nothing to verify\n"
+			if got := e.ran(t, releaseArgs(t, undecided(t))); got.Code != command.ExitRefused || got.Stderr != want {
+				t.Errorf("%+v, want %q", got, want)
+			}
+		})
+	}
+}
+
 // TestVerifyReleaseReadsTheBundleItCarries: a store that holds nothing
 // leaves the release's own provenance to prove it, and a caller who gave
 // the subjects had no listing read, so nothing is found there.

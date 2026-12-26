@@ -1,0 +1,41 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "subject": [
+    {
+      "name": "amd64.spdx.json",
+      "digest": {
+        "sha256": "db42279add51a9f21b366f9192ce0786d268e635535a276c512555d0102f35a3"
+      }
+    },
+    {
+      "name": "arm64.spdx.json",
+      "digest": {
+        "sha256": "dd5c62b2854af877170babedc308f9a8db8947541bde8ee204895df262b64810"
+      }
+    },
+    {
+      "name": "ghcr.io/monumental-archive/release-lab@sha256:e13770ccd06f98b82bc6572fa5385e8d4d9d54e862d07ddabe6197a3cbfad336 (amd64)",
+      "digest": {
+        "sha256": "e13770ccd06f98b82bc6572fa5385e8d4d9d54e862d07ddabe6197a3cbfad336"
+      }
+    },
+    {
+      "name": "ghcr.io/monumental-archive/release-lab@sha256:15f7991fdaf25bdf3ed5595344199048690b36e2a98222f25292c7703e25b19a (arm64)",
+      "digest": {
+        "sha256": "15f7991fdaf25bdf3ed5595344199048690b36e2a98222f25292c7703e25b19a"
+      }
+    }
+  ],
+  "predicateType": "https://monumental-archive.github.io/attestations/release-decision/v1",
+  "predicate": {
+    "classes": "oci-image",
+    "conclusion": "OPEN",
+    "decidedAt": "2026-12-26T21:00:36Z",
+    "proofs": [
+      {
+        "name": "inventory and advisory triage",
+        "result": "success"
+      }
+    ]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "attestations": [
+    {
+      "repository_id": 212613049,
+      "bundle_url": "/bundle-1.snappy.bin",
+      "initiator": "github",
+      "bundle": null
+    },
+    {
+      "repository_id": 212613049,
+      "bundle_url": "/bundle-2.snappy.bin",
+      "initiator": "user",
+      "bundle": null
+    },
+    {
+      "repository_id": 212613049,
+      "bundle_url": "/bundle-3.snappy.bin",
+      "initiator": "user",
+      "bundle": null
+    },
+    {
+      "repository_id": 212613049,
+      "bundle_url": "/bundle-4.snappy.bin",
+      "initiator": "user",
+      "bundle": null
+    }
+  ]
+}

@@ -325,7 +325,9 @@ func TestScanStates(t *testing.T) {
 			scanned: completed + "3 finding(s)",
 			triaged: "REFUTED: 1 of 3 advisory finding(s) carry no published triage decision — the specification" +
 				" requires: An organization MUST triage all known vulnerabilities and either remediate the" +
-				" vulnerability, or not remediate in the given release.",
+				" vulnerability, or not remediate in the given release. For example, an organization may make the" +
+				" decision for unremediated vulnerabilities to be recorded in a VEX attestation due to not being" +
+				" exploitable in the manner the dependency was integrated into their artifact",
 		},
 		{
 			name: "a scan that failed", record: func(s *level.Scan) { s.Fail(stream) },

@@ -8,19 +8,14 @@
 package policyfile_test
 
 import (
-	"os"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/policyfile"
+	"github.com/monumental-archive/stele/internal/testfile"
 )
 
 func FuzzLoad(f *testing.F) {
-	b, err := os.ReadFile("testdata/policy-seed.json")
-	if err != nil {
-		f.Fatal(err)
-	}
-
-	f.Add(b)
+	f.Add(testfile.Read(f, "testdata/policy-seed.json"))
 	f.Add([]byte(`{}`))
 	f.Add([]byte(`{"surprise": true}`))
 	f.Add([]byte(`{"evidence": {}}`))
