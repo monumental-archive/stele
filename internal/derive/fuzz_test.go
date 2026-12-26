@@ -1,7 +1,9 @@
-// Fuzz target for the tag reader (#510): a repository adopting this tool
-// brings whatever its tags were before, and the namespace they are read
-// in is the caller's. The seeds are the tags the package's own tests
-// read, several of them from real repositories.
+// Fuzz targets for what the derivation reads of a repository (#510). It
+// brings whatever its tags were before it adopted this tool, and the
+// namespace they are read in is the caller's; its compatibility records
+// are files in no format this tool knows. The tags are the ones the
+// package's own tests read, several of them from real repositories, and
+// the record is a real one.
 
 package derive_test
 
@@ -9,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/derive"
+	"github.com/monumental-archive/stele/internal/testfile"
 )
 
 func FuzzParseTag(f *testing.F) {
@@ -34,5 +37,16 @@ func FuzzParseTag(f *testing.F) {
 		if _, err := derive.ParseTag(prefix, tag); err != nil {
 			return // a refusal is an answer; only a panic is a finding
 		}
+	})
+}
+
+func FuzzCompareRecord(f *testing.F) {
+	record := testfile.Read(f, "testdata/release-lab-schema.sql.txt")
+
+	f.Add(record, record)
+	f.Add(record, []byte(nil))
+
+	f.Fuzz(func(_ *testing.T, base, now []byte) {
+		derive.CompareRecord("schema.sql", base, now) // it refuses nothing; only a panic is a finding
 	})
 }

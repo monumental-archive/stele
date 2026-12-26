@@ -1,7 +1,8 @@
-// Fuzz targets for the two pin readers (#510): a base's reference is
-// typed into another repository's Dockerfile or policy, and its grammar
-// is half ours and half go-containerregistry's. The seeds are the
-// references the package's own tests read.
+// Fuzz targets for the readers of a base image (#510). Its reference is
+// typed into another repository's Dockerfile or policy, in a grammar half
+// ours and half go-containerregistry's; its provenance is what its
+// publisher's registry serves. The references are the ones the package's
+// own tests read, and the provenance is the recorded one.
 
 package baseimage_test
 
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/baseimage"
+	"github.com/monumental-archive/stele/internal/oci"
 )
 
 // addPins seeds a target with references of both kinds: what refuses one
@@ -48,6 +50,20 @@ func FuzzParseUpstreamPin(f *testing.F) {
 
 	f.Fuzz(func(_ *testing.T, ref string) {
 		if _, err := baseimage.ParseUpstreamPin(ref); err != nil {
+			return // a refusal is an answer; only a panic is a finding
+		}
+	})
+}
+
+func FuzzJudgeUpstream(f *testing.F) {
+	for _, p := range recorded(f) {
+		f.Add(p.Statements[0], pgRepository, "14/bookworm")
+	}
+
+	f.Fuzz(func(_ *testing.T, statement []byte, repository, directory string) {
+		platforms := []oci.PlatformStatements{{Platform: "linux/amd64", Statements: [][]byte{statement}}}
+
+		if _, err := baseimage.JudgeUpstream(pgRef, platforms, repository, directory); err != nil {
 			return // a refusal is an answer; only a panic is a finding
 		}
 	})

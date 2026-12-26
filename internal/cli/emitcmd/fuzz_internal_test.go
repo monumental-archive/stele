@@ -1,7 +1,8 @@
-// Fuzz target for the enrichment's tree reader (#510): the names it is
-// asked for and the files it finds are another repository's. The seeds
-// are two files of a release's recorded run, each at a place a policy
-// tree holds one.
+// Fuzz targets for what this command reads itself (#510): the
+// enrichment's trees, whose file names and files are another
+// repository's, and the committer a caller states. The files are two of a
+// release's recorded run, each at a place a policy tree holds one; the
+// committers are the ones the package's own tests state.
 
 package emitcmd
 
@@ -54,6 +55,28 @@ func FuzzEnrichTreesRead(f *testing.F) {
 			if _, _, err := trees.Read(t.Context(), tree, path); err != nil {
 				continue // a refusal is an answer; only a panic is a finding
 			}
+		}
+	})
+}
+
+func FuzzParseAuthor(f *testing.F) {
+	for _, spec := range []string{
+		splitCommitter,
+		"<> <attest@example.test>",
+		"",
+		"nobody",
+		"n e>",
+		"n <e",
+		"<e>",
+		" <e>",
+		"<>",
+	} {
+		f.Add(spec)
+	}
+
+	f.Fuzz(func(_ *testing.T, spec string) {
+		if _, err := parseAuthor(spec); err != nil {
+			return // a refusal is an answer; only a panic is a finding
 		}
 	})
 }

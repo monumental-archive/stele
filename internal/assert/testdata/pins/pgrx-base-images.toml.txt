@@ -1,0 +1,49 @@
+# Base images for the pgrx-extension class, digest-pinned. One mapping,
+# org-wide: every extension builds against the oldest supported glibc
+# (bookworm, 2.36 — the floor consumers inherit) and smokes on both
+# bookworm and trixie, so forward compatibility is demonstrated rather
+# than assumed.
+#
+# Renovate's custom manager in renovate.json keeps tag AND digest current
+# together — the pairing that makes pinning safe. A pinned-but-stale base
+# would be worse than a floating one.
+#
+# The keys ARE the canon's support matrix, and a consumer's pgNN features
+# are held to them by lint:gate-surface. A major enters by adding its key
+# at its upstream general release, once the official image is published
+# for both suites (bookworm for [build], trixie for [smoke]); a release
+# candidate is not supported upstream, so it does not enter. 19 entered
+# this way at 19.0 (#1848). A major leaves by deleting its key at its
+# upstream final release (postgresql.org/support/versioning). Both are
+# reviewed changes. An end-of-life server is stale whatever its digest;
+# 14 left this way at 14.25, its final release (#1845).
+
+[build]
+# renovate: pgrx-base-image
+"15" = "postgres:15-bookworm@sha256:d779f60c7ab018259d986f11f14f5ab741e76f94d2d8781019d1b946bb4bd4f7"
+# renovate: pgrx-base-image
+"16" = "postgres:16-bookworm@sha256:13549a9e842d6c688c77087e518976f54fa998fb961eeb642e9f86ff0af27caa"
+# renovate: pgrx-base-image
+"17" = "postgres:17-bookworm@sha256:b05ed042e6779f57c6a9b67eb475035c254a7ac8b6dfb1280491aa5bd83da3b8"
+# renovate: pgrx-base-image
+"18" = "postgres:18-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0"
+# renovate: pgrx-base-image
+"19" = "postgres:19-bookworm@sha256:4883da92f5782327992f60b6ce96c4f20040c73bad8486cf8c40f9ed4c0b578b"
+
+[smoke]
+# renovate: pgrx-base-image
+"15" = "postgres:15-trixie@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd"
+# renovate: pgrx-base-image
+"16" = "postgres:16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
+# renovate: pgrx-base-image
+"17" = "postgres:17-trixie@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9"
+# renovate: pgrx-base-image
+"18" = "postgres:18-trixie@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc"
+# renovate: pgrx-base-image
+"19" = "postgres:19-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"
+
+# The glibc floor the [build] images guarantee, asserted per-build with
+# readelf: an extension whose symbols exceed this fails the release
+# instead of failing at dlopen on someone's Debian 12.
+[floor]
+glibc = "2.36"
