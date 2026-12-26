@@ -187,7 +187,7 @@ func (w *releaseWalk) releaseVerifies(
 	}
 
 	if rerr := w.full.Verifier.Release(ctx, rel.at, &verify.Published{
-		Commit: commit, Contents: in.Contents, SBOMs: in.SBOMs,
+		Commit: commit, Contents: in.Contents, SBOMs: in.SBOMs, Carried: in.Carried,
 	}, pins, rel.store); rerr != nil {
 		if unseen(rerr) {
 			return verify.Pins{}, false, blind(deepRelease, subject, "release attestations", rerr)

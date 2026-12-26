@@ -951,10 +951,12 @@ section says nothing of how a release states its contents, so the audit
 judges each release by what the forge lists, as `verify release` does:
 
 - the subjects are the artifacts the forge lists, or those
-  `build.artifacts` names. An entry that names no asset is a finding;
+  [`build.artifacts`](#buildartifacts-optional) names. An entry that
+  names no asset is a finding;
 - at presence depth one check, `provenance`, asks that an attestation is
-  published for every subject, and names each that has none. Nothing is
-  verified;
+  published for every subject, in the attestation store or in a bundle
+  among the release's own files, and names each that has none. Nothing
+  is verified;
 - `--depth full` adds the check `deep`, the judgment `verify release`
   makes, and `vsa:deep`, the one `verify vsa` makes, where the policy
   declares `trust.verdict`;

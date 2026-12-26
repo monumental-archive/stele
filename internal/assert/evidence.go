@@ -270,6 +270,8 @@ func (w *listedWalk) release(ctx context.Context, rel *ReleaseView) error {
 
 	w.log("assert: evidence: %s", subject)
 
+	carried := byDigest(in.Carried.Bundles)
+
 	var bare []string
 
 	for _, s := range in.Contents.Subjects {
@@ -278,7 +280,7 @@ func (w *listedWalk) release(ctx context.Context, rel *ReleaseView) error {
 			return blind(assertProvenance, subject, "attestations in the store", err)
 		}
 
-		if len(stored) == 0 {
+		if published := slices.Concat(stored, carried[s.SHA256]); len(published) == 0 {
 			bare = append(bare, s.Name+" (sha256:"+s.SHA256+")")
 		}
 	}
@@ -292,6 +294,39 @@ func (w *listedWalk) release(ctx context.Context, rel *ReleaseView) error {
 	}
 
 	return w.fullDepth(ctx, rel, in)
+}
+
+// byDigest files the bundles a release carries under each digest their
+// statements name, which is how the store files its own. One that holds
+// no statement names nothing.
+func byDigest(bundles []verify.StoredBundle) map[string][]verify.StoredBundle {
+	out := map[string][]verify.StoredBundle{}
+
+	for _, b := range bundles {
+		stmt, ok := statementIn(b)
+		if !ok {
+			continue
+		}
+
+		for _, s := range stmt.Subject {
+			digest := s.Digest["sha256"]
+			out[digest] = append(out[digest], b)
+		}
+	}
+
+	return out
+}
+
+// statementIn is what one bundle says, read and not verified.
+func statementIn(b verify.StoredBundle) (*stmtSubjects, bool) {
+	line, err := jsonx.DecodeForeign[bundleLine](b.Bundle)
+	if err != nil || line.DSSEEnvelope == nil || line.DSSEEnvelope.Payload == nil {
+		return nil, false
+	}
+
+	stmt, err := decodeStatement(*line.DSSEEnvelope.Payload)
+
+	return stmt, err == nil
 }
 
 // sourceVerdictPresent judges the source-verdict obligation at
@@ -581,17 +616,7 @@ func (w *evidenceWalk) storeHasVSA(ctx context.Context, rel *ReleaseView, digest
 	}
 
 	for _, sb := range stored {
-		line, err := jsonx.DecodeForeign[bundleLine](sb.Bundle)
-		if err != nil || line.DSSEEnvelope == nil || line.DSSEEnvelope.Payload == nil {
-			continue
-		}
-
-		stmt, err := decodeStatement(*line.DSSEEnvelope.Payload)
-		if err != nil {
-			continue
-		}
-
-		if stmt.PredicateType != nil && *stmt.PredicateType == vsa.PredicateType {
+		if stmt, ok := statementIn(sb); ok && stmt.PredicateType != nil && *stmt.PredicateType == vsa.PredicateType {
 			return true, nil
 		}
 	}

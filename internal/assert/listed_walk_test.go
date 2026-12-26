@@ -5,6 +5,7 @@ package assert_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"slices"
 	"strings"
@@ -234,6 +235,73 @@ func TestListedWalkFindings(t *testing.T) {
 
 			if !slices.Equal(got, tt.want) || rep.Passed() != (tt.want == nil) {
 				t.Errorf("findings = %q (%s), want %q", got, rep.Verdict(), tt.want)
+			}
+		})
+	}
+}
+
+// TestListedWalkReadsWhatTheReleaseCarries: a bundle among the release's
+// files is provenance published for the artifacts its statement names, as
+// one in the store is, and for no other. Full depth hands it on.
+func TestListedWalkReadsWhatTheReleaseCarries(t *testing.T) {
+	t.Parallel()
+
+	// carrying is a release whose store holds nothing, and which carries
+	// this file beside its two artifacts.
+	carrying := func(content string) *publishingForge {
+		return &publishingForge{
+			listingForge: listing(map[string][]byte{"proof": []byte(content)}, "a.tar.gz", "b.tar.gz", "proof"),
+			tags:         []string{"v1.0.0"},
+		}
+	}
+	bare := func(names ...string) string {
+		for i, name := range names {
+			names[i] = name + " (sha256:" + named(name).SHA256 + ")"
+		}
+
+		return "no provenance is published for " + strings.Join(names, "; ")
+	}
+	over := func(names ...string) string {
+		subjects := make([]string, 0, len(names))
+		for _, name := range names {
+			subjects = append(subjects, `{"name": "renamed", "digest": {"sha256": "`+named(name).SHA256+`"}}`)
+		}
+
+		stmt := `{"subject": [` + strings.Join(subjects, ", ") + `], "predicateType": "https://slsa.dev/provenance/v1"}`
+
+		return `{"dsseEnvelope": {"payload": "` + base64.StdEncoding.EncodeToString([]byte(stmt)) + `"}}`
+	}
+
+	for _, tt := range []struct{ name, proof, want string }{
+		{name: "one bundle over both", proof: over("a.tar.gz", "b.tar.gz")},
+		{name: "one a line", proof: over("a.tar.gz") + "\n" + over("b.tar.gz") + "\n"},
+		{name: "a bundle over one alone", proof: over("a.tar.gz"), want: bare("b.tar.gz")},
+		{
+			name: "a bundle that holds no payload", proof: `{"dsseEnvelope": {}}`,
+			want: bare("a.tar.gz", "b.tar.gz"),
+		},
+		{
+			name: "a payload that is no statement", proof: `{"dsseEnvelope": {"payload": "!!"}}`,
+			want: bare("a.tar.gz", "b.tar.gz"),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := &listedRun{forge: carrying(tt.proof), deep: &fakeDeep{}}
+
+			rep, err := r.run(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			found := rep.Findings()
+			if tt.want == "" && len(found) != 0 || tt.want != "" && (len(found) != 1 || found[0].Detail != tt.want) {
+				t.Errorf("findings = %+v, want %q alone", found, tt.want)
+			}
+
+			if len(r.deep.released) != 1 || len(r.deep.released[0].Carried.Bundles) != strings.Count(tt.proof, "dsse") {
+				t.Errorf("the engine was handed %+v, want every bundle the release carries", r.deep.released)
 			}
 		})
 	}
