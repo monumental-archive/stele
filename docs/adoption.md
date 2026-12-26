@@ -90,9 +90,11 @@ Commit it, and verify a release:
 stele verify release --policy policy.json --repo you/yours --tag v1.0.0
 ```
 
-Exit 0 is a pass, 1 a release that failed, 2 a command or a policy that
-cannot be used, and 4 a run that could not see enough to judge. `--json`
-prints the verdict as one [report](report-schema.md).
+Exit 0 is a pass, and 2 is a command or a policy that cannot be used.
+Exit 1 is a release that failed or one that could not be read, and the
+last line says which. `--json` prints the verdict as one
+[report](report-schema.md): `FAIL` for the first, `CANNOT_JUDGE` for the
+second.
 
 The last line of a pass gives the commit the release was built from, how
 many files were verified, and whose list of files that was. The report
