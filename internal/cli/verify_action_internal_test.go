@@ -81,7 +81,9 @@ func TestTheVerifyActionsCommandRuns(t *testing.T) {
 				}
 
 				for _, step := range steps {
-					vars := []string{"RUNNER_TEMP=" + t.TempDir()}
+					vars := []string{
+						"RUNNER_TEMP=" + t.TempDir(), "GITHUB_STEP_SUMMARY=summary.md", "GITHUB_OUTPUT=output.txt",
+					}
 					for name, value := range step.Env {
 						vars = append(vars, name+"="+expressions.Replace(value))
 					}
