@@ -107,6 +107,36 @@ func TestAClassedErrorIsStillItself(t *testing.T) {
 	}
 }
 
+// TestWorst: the order several judgments of one run are ended in,
+// whichever came first.
+func TestWorst(t *testing.T) {
+	t.Parallel()
+
+	said := errors.New("the words")
+	ranked := []error{nil, command.AsBlind(said), command.AsRefused(said), command.AsUsage(said), command.AsOutput(said)}
+
+	for i, low := range ranked {
+		for _, high := range ranked[i:] {
+			for _, failures := range [][]error{{low, high}, {high, low}} {
+				//nolint:errorlint // which of the two values came back, not what it wraps
+				if got := command.Worst(failures...); got != high {
+					t.Errorf("Worst(%T, %T) = %T, want %T", failures[0], failures[1], got, high)
+				}
+			}
+		}
+	}
+
+	first := command.AsBlind(errors.New("the first"))
+	//nolint:errorlint // which of the two values came back, not what it wraps
+	if got := command.Worst(first, command.AsBlind(said)); got != first {
+		t.Errorf("of two alike Worst = %v, want the first", got)
+	}
+
+	if got := command.Worst(); got != nil {
+		t.Errorf("Worst of nothing = %v", got)
+	}
+}
+
 // TestAFailureThatCannotBeWritten: whatever failed, not being able to
 // say so is the answer.
 func TestAFailureThatCannotBeWritten(t *testing.T) {

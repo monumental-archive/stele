@@ -20,17 +20,48 @@ func TestFences(t *testing.T) {
 	clitest.WriteTree(t, dir, map[string]string{"guide.md": strings.Join([]string{
 		"# Guide", "```sh", "one", "", "  two", "```", "```sh tagged", "no", "```", "```json a.b", "{}", "```",
 		"- An item:", "", "  ```sh", "  three \\", "    four", "", "  ```", "10. ```sh", "    five", "    ```",
-		"> ```sh", "> six > out", "> ```", "````sh", "```", "seven", "````", "~~~sh", "eight", "~~~", "",
+		"> ```sh", "> six > out", "> ```", "````sh", "```", "seven", "````", "~~~sh", "eight", "~~~",
+		"```sh", "```js", "~~~ x", "~~~", "```", "",
 	}, "\n")})
 
 	for info, want := range map[string][]string{
 		"sh": {
 			"one\n\n  two\n", "three \\\n  four\n\n", "five\n", "six > out\n", "```\nseven\n", "eight\n",
+			"```js\n~~~ x\n~~~\n",
 		},
 		"sh tagged": {"no\n"}, "json a.b": {"{}\n"},
 	} {
 		if got := clitest.Fences(t, path, info); !slices.Equal(got, want) {
 			t.Errorf("the %s fences are %q, want %q", info, got, want)
+		}
+	}
+}
+
+// TestTagged: a tag alone and one with more after it, each with the rest,
+// and no longer word that begins with the tag.
+func TestTagged(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "guide.md")
+	clitest.WriteTree(t, dir, map[string]string{"guide.md": strings.Join([]string{
+		"```json part", "one", "```", "```json part  a b ", "two", "```", "```json part\tc", "three", "```",
+		"```json partial", "no", "```", "```json", "no", "```", "```json whole x", "four", "```", "",
+	}, "\n")})
+
+	want := []clitest.Block{{Body: "one\n"}, {Rest: "a b", Body: "two\n"}, {Rest: "c", Body: "three\n"}}
+	if got := clitest.Tagged(t, path, "json part"); !slices.Equal(got, want) {
+		t.Errorf("the tagged blocks are %q, want %q", got, want)
+	}
+
+	// A tag that never stands alone is no fence of that whole info string.
+	for _, read := range []func(tb testing.TB){
+		func(tb testing.TB) { tb.Helper(); clitest.Fences(tb, path, "json whole") },
+		func(tb testing.TB) { tb.Helper(); clitest.Tagged(tb, path, "json who") },
+	} {
+		if got := tbtest.Refused(t, "", read); len(got.Said) != 1 || got.Blamed != "" ||
+			!strings.HasPrefix(got.Said[0], path+" holds no ```json who") {
+			t.Errorf("refused %+v, want the fence named at the call", got)
 		}
 	}
 }

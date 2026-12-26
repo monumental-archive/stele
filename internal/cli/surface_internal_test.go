@@ -193,7 +193,8 @@ func TestRunWalk(t *testing.T) {
 		{
 			name: "level with no track", args: []string{"level"}, want: command.ExitUsage,
 			stderr: "stele level: a track is required: build, source or dependency\n" +
-				"stele level: or --org with --out-dir <dir> to publish every track as its own document\n",
+				"stele level: or --repo <owner>/<name> to judge every track, with --out-dir <dir> to publish each" +
+				" as its own document\n",
 		},
 		{
 			name: "level with an unknown track", args: []string{"level", "nope"}, want: command.ExitUsage,

@@ -46,12 +46,12 @@ func holdLevelSays(t *testing.T, rows map[string]levelSays) {
 	}
 }
 
-// fetches scripts the repository every remote serves. How long a fetch
+// fetches scripts the repository acme/widget's remote serves. How long a fetch
 // took is gitfetch's to say, and no two runs of it agree.
-func (e *levelEnv) fetches(t *testing.T, name string, r *gittest.Repo) {
+func (e *levelEnv) fetches(t *testing.T, r *gittest.Repo) {
 	t.Helper()
 
-	remotes := clitest.GitRemotes(t, map[string]*gittest.Repo{name: r})
+	remotes := clitest.GitRemotes(t, map[string]*gittest.Repo{"acme/widget": r})
 	e.NewGitSession = func(want gitfetch.Want, _ func(string, ...any)) *gitfetch.Session {
 		return remotes(want, func(string, ...any) {})
 	}
@@ -96,7 +96,7 @@ func TestLevelSourceSays(t *testing.T) {
 
 	over := func(r *gittest.Repo, f gh.Forge) *levelEnv {
 		e := levelWorld(t, f, nil)
-		e.fetches(t, "acme/widget", r)
+		e.fetches(t, r)
 
 		return e
 	}
@@ -156,7 +156,7 @@ func TestLevelLeavesNoFetchBehind(t *testing.T) {
 	r.Commit("feat: the first")
 
 	e := levelWorld(t, &levelForge{}, nil)
-	e.fetches(t, "acme/widget", r)
+	e.fetches(t, r)
 
 	dir := t.TempDir()
 

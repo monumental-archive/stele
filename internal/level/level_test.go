@@ -140,7 +140,7 @@ func TestScalar(t *testing.T) {
 			scalar: 1,
 		},
 		{
-			name:   "a level outside the track's ceiling is not recordable",
+			name:   "a level outside the track's range is not recordable",
 			build:  func(l *level.Ladder) { l.Hold(1, "r"); l.Hold(2, "r"); l.Hold(3, "r"); l.Hold(9, "r") },
 			scalar: 3,
 		},
@@ -173,83 +173,45 @@ func TestRungsFillGapsAsUndetermined(t *testing.T) {
 	}
 }
 
-// TestSealVerdicts proves the three ways a judgment ends, and that the
-// declared-level comparison reddens in BOTH directions.
+// TestSealVerdicts: a measurement passes whatever level it reached, and
+// cannot be judged where the population was not covered.
 func TestSealVerdicts(t *testing.T) {
 	t.Parallel()
 
 	for _, tt := range []struct {
-		name     string
-		build    func(*level.Ladder)
-		declared string
-		scope    int
-		done     int
-		want     report.Verdict
-		level    string
+		name  string
+		build func(*level.Ladder)
+		scope int
+		done  int
+		want  report.Verdict
+		level string
 	}{
 		{
-			name:     "computed matches the declaration",
-			build:    func(l *level.Ladder) { l.Hold(1, "r"); l.Hold(2, "r"); l.Hold(3, "r") },
-			declared: "SLSA_BUILD_LEVEL_3",
-			scope:    1, done: 1,
-			want:  report.VerdictPass,
-			level: "SLSA_BUILD_LEVEL_3",
+			name:  "every rung holds",
+			build: func(l *level.Ladder) { l.Hold(1, "r"); l.Hold(2, "r"); l.Hold(3, "r") },
+			scope: 1, done: 1, want: report.VerdictPass, level: "SLSA_BUILD_LEVEL_3",
 		},
 		{
-			name:     "the declaration outruns the evidence",
-			build:    func(l *level.Ladder) { l.Hold(1, "r"); l.Refute(2, "r") },
-			declared: "SLSA_BUILD_LEVEL_3",
-			scope:    1, done: 1,
-			want:  report.VerdictFail,
-			level: "SLSA_BUILD_LEVEL_1",
+			name:  "a rung is refuted",
+			build: func(l *level.Ladder) { l.Hold(1, "r"); l.Refute(2, "r") },
+			scope: 1, done: 1, want: report.VerdictPass, level: "SLSA_BUILD_LEVEL_1",
 		},
 		{
-			name:     "the evidence outruns the declaration — an unrecorded gain reddens too",
-			build:    func(l *level.Ladder) { l.Hold(1, "r"); l.Hold(2, "r"); l.Hold(3, "r") },
-			declared: "SLSA_BUILD_LEVEL_2",
-			scope:    1, done: 1,
-			want:  report.VerdictFail,
-			level: "SLSA_BUILD_LEVEL_3",
+			name:  "a short population",
+			build: func(l *level.Ladder) { l.Hold(1, "r"); l.Hold(2, "r"); l.Hold(3, "r") },
+			scope: 2, done: 1, want: report.VerdictCannotJudge, level: "SLSA_BUILD_LEVEL_3",
 		},
 		{
-			name:     "a short population cannot be judged",
-			build:    func(l *level.Ladder) { l.Hold(1, "r"); l.Hold(2, "r"); l.Hold(3, "r") },
-			declared: "SLSA_BUILD_LEVEL_3",
-			scope:    2, done: 1,
-			want:  report.VerdictCannotJudge,
-			level: "SLSA_BUILD_LEVEL_3",
-		},
-		{
-			name:     "an empty population cannot be judged",
-			build:    func(l *level.Ladder) { l.Blind(1, "r") },
-			declared: "SLSA_BUILD_LEVEL_3",
-			scope:    1, done: 0,
-			want:  report.VerdictCannotJudge,
-			level: "SLSA_BUILD_LEVEL_0",
-		},
-		{
-			name:     "a blind boundary suppresses the comparison rather than accusing",
-			build:    func(l *level.Ladder) { l.Hold(1, "r"); l.Blind(2, "r") },
-			declared: "SLSA_BUILD_LEVEL_3",
-			scope:    1, done: 0,
-			want:  report.VerdictCannotJudge,
-			level: "SLSA_BUILD_LEVEL_1",
-		},
-		{
-			name:     "no declaration means nothing to disagree with",
-			build:    func(l *level.Ladder) { l.Hold(1, "r"); l.Refute(2, "r") },
-			declared: "",
-			scope:    1, done: 1,
-			want:  report.VerdictPass,
-			level: "SLSA_BUILD_LEVEL_1",
+			name:  "blind before any rung held, whatever the leg counted",
+			build: func(l *level.Ladder) { l.Blind(1, "r") },
+			scope: 1, done: 1, want: report.VerdictCannotJudge, level: "SLSA_BUILD_LEVEL_0",
 		},
 	} {
 		lad := level.NewLadder(level.TrackBuild)
 		tt.build(lad)
 
 		a := level.Seal(level.TrackBuild, lad, &level.Inputs{
-			Subject: "acme/widget", Declared: tt.declared,
-			InScope: tt.scope, Determined: tt.done,
+			Subject: "acme/widget", InScope: tt.scope, Determined: tt.done,
 			PopulationDetail: "subjects", Now: epoch,
 		})
 
@@ -332,58 +294,6 @@ func TestRungPrecedenceIsWorstWins(t *testing.T) {
 				if r.Level == 2 && r.Determination != tt.want {
 					t.Errorf("rung 2 = %q, want %q", r.Determination, tt.want)
 				}
-			}
-		})
-	}
-}
-
-// TestDeclaredLevelThatDoesNotParseStillDiverges. A declaration is
-// somebody else's document, and it can say something this track cannot
-// read: another track's level, or a spelling with no number in it.
-//
-// The gap is real either way — the declared string is not what was
-// computed — so the finding is raised regardless; only the WORDING
-// depends on being able to compare the two, and an unreadable
-// declaration cannot be shown to sit above the evidence. Reporting no
-// divergence at all would be the dangerous reading: a policy could
-// then silence a real disagreement with a typo.
-func TestDeclaredLevelThatDoesNotParseStillDiverges(t *testing.T) {
-	t.Parallel()
-
-	for _, tt := range []struct {
-		name     string
-		declared string
-	}{
-		{"another track's level", "SLSA_BUILD_LEVEL_3"},
-		{"this track's prefix with no number", "SLSA_SOURCE_LEVEL_three"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			lad := level.NewLadder(level.TrackSource)
-			lad.Hold(1, "r")
-			lad.Refute(2, "r")
-
-			a := level.Seal(level.TrackSource, lad, &level.Inputs{
-				Subject: "acme/widget", Declared: tt.declared,
-				InScope: 1, Determined: 1,
-				PopulationDetail: "branches", Now: epoch,
-			})
-
-			if got := a.Report().Verdict(); got != report.VerdictFail {
-				t.Errorf("verdict = %q, want FAIL — an unreadable declaration must not silence the gap", got)
-			}
-
-			var buf bytes.Buffer
-			if err := a.Report().Encode(&buf); err != nil {
-				t.Fatalf("Encode = %v", err)
-			}
-
-			// Unreadable means uncomparable, so the report takes the
-			// direction it can defend: the evidence supports something
-			// the declaration does not claim.
-			if !strings.Contains(buf.String(), "the declaration does not claim") {
-				t.Errorf("divergence is worded as an overclaim it cannot prove:\n%s", buf.String())
 			}
 		})
 	}

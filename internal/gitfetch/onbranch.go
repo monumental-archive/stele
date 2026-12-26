@@ -32,7 +32,7 @@ func (s *Session) OnBranch(ctx context.Context, owner, repo, commit, branch stri
 		return false, errNotWholeHistory
 	}
 
-	if !strings.HasPrefix(branch, "refs/heads/") {
+	if !strings.HasPrefix(branch, headRefs) {
 		return false, fmt.Errorf("gitfetch: %q is not a fully qualified branch — OnBranch answers for refs/heads/ alone",
 			branch)
 	}
