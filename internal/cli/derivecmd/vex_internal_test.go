@@ -1037,10 +1037,6 @@ func TestDeriveVEXSaysWhyItRefuses(t *testing.T) {
 			want: "derive vex: scanning a: scanner exploded",
 		},
 		{
-			name: "a report that is not one", scanner: clitest.ScriptedScanner{Report: "{"},
-			want: "triage: scanner report: jsonx: decode: jsontext: unexpected EOF after offset 1",
-		},
-		{
 			name: "no template for the id", extra: noID,
 			want: "derive vex: blastRadius.vexId.release is not declared — pass --id or declare the template",
 		},
@@ -1160,5 +1156,20 @@ func TestDeriveVEXCountsEachSubjectOnce(t *testing.T) {
 				t.Errorf("%+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+// TestDeriveVEXRefusesAReportThatDoesNotRead: what the scanner answered is
+// no finding and no clean scan, so no document is written over it.
+func TestDeriveVEXRefusesAReportThatDoesNotRead(t *testing.T) {
+	t.Parallel()
+
+	dir := vexFixture(t, "")
+	e := newDeriveTestEnv(t)
+	clitest.WithScanner(e.Env, clitest.ScriptedScanner{Report: "{"})
+
+	args := append([]string{"derive"}, vexArgsFor(dir, "a="+inventory(t, dir, "a.spdx.json", labelled("A")))...)
+	if got := e.ran(t, args); got.Code != command.ExitRefused || got.Stdout != "" {
+		t.Errorf("%+v, want exit %d and no document", got, command.ExitRefused)
 	}
 }
