@@ -1,9 +1,10 @@
 // Release verification: every attestation against the pinned signer
 // identity, all four of verifying-artifacts' comparisons, the coverage
 // the policy's declaration asks for, the tag's commit as the one source
-// revision, and the release decision — the checks whose outputs are the only legal inputs to a
-// build-track verdict. Re-derived from SLSA v1.2 verifying-artifacts
-// with the canon's verify-release.yml as oracle, never transliterated.
+// revision, and the release decision — the checks whose outputs are the
+// only legal inputs to a build-track verdict. Re-derived from SLSA v1.2
+// verifying-artifacts with the canon's verify-release.yml as oracle,
+// never transliterated.
 
 package verify
 
@@ -462,7 +463,6 @@ func peek(sb StoredBundle, bv BundleVerifier) (*peeked, error) {
 	}
 
 	content, err := jsonx.Marshal(value)
-	//mutants:unreachable empty_block 16 {...} {} what jsonx.Value decoded is a value jsonx.Marshal writes
 	if err != nil {
 		return nil, fmt.Errorf("unreadable bundle at %s: %w", sb.URI, err)
 	}
