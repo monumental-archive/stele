@@ -1,11 +1,11 @@
 // Package levelcmd is the level verb: point it at a repository and it
 // answers.
 //
-// One required flag, and it names the subject: --repo owner/name. No
-// clone, no policy, no trusted root, no evidence-layout declaration.
-// Every one of those was a thing this tool can find out for itself,
-// and requiring them made a universal judge into something you
-// configure before it will speak.
+// One required flag, and it names the subject: --repo owner/name, on
+// one track or, with none named, on every one. No clone, no policy, no
+// trusted root, no evidence-layout declaration. Every one of those was
+// a thing this tool can find out for itself, and requiring them made a
+// universal judge into something you configure before it will speak.
 //
 // --org takes one optional declaration and it is worth stating what
 // it can and cannot do. A population declaration decides WHO IS
@@ -55,13 +55,24 @@ import (
 	"github.com/monumental-archive/stele/internal/workflow"
 )
 
-// Defaults that make the verb answer with no configuration. Each is
-// the ecosystem's own convention, not one organization's: git's notes
-// ref, git's usual primary branch.
-const (
-	defaultNotesRef = "refs/notes/commits"
-	defaultBranch   = "refs/heads/main"
+// defaultNotesRef makes the verb answer with no configuration: git's own
+// notes ref. The branch has no such default, because each repository
+// states its own (resolveRef).
+const defaultNotesRef = "refs/notes/commits"
+
+// refUsage is what --ref says of itself on both forms.
+const refUsage = "fully qualified branch ref to measure (default: the branch the remote's HEAD names)"
+
+// errPolicyOverRepo refuses a declared population over one named
+// repository: it is a statement about an organisation's listing, and
+// here it could only veto the question that was asked, so it is refused
+// rather than reinterpreted (the stele#79 shape).
+var errPolicyOverRepo = errors.New(
+	"--policy declares a population and --repo already is one — the declaration cannot apply",
 )
+
+// errNoBranch is a repository that does not say which branch is its own.
+var errNoBranch = errors.New("the remote's HEAD names no branch — name the one to measure with --ref")
 
 // maxManifestProbes bounds the search for a release's checksum
 // manifest. The manifest is found by CONTENT — an asset whose lines
@@ -75,14 +86,17 @@ var sha256HexRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // levelArgs is everything the three tracks read.
 type levelArgs struct {
-	track       level.Track
-	repo        string
-	org         string
+	track level.Track
+	repo  string
+	org   string
+	// ref is the branch the source track measures, "" until resolveRef
+	// has asked the repository for its own.
 	ref         string
 	notesRef    string
 	tag         string
 	shieldPath  string
 	policy      command.PolicyFlag
+	atLeast     *minimums
 	jsonOut     bool
 	root        command.RootFlags
 	owner, name string
@@ -100,9 +114,9 @@ type levelArgs struct {
 // command.
 func Command(base *command.Env) *command.Node { return levelCommand(newLevelEnv(base)) }
 
-// levelCommand declares `stele level <track>`. A leading flag is the
-// BOARD form: every track at once, published as files under --out-dir.
-// A track argument is the single cell.
+// levelCommand declares `stele level <track>`. A leading flag names no
+// track, which is every track: judged one after another, or with
+// --out-dir published as files, the board form.
 func levelCommand(e *levelEnv) *command.Node {
 	cell := func(track level.Track, about string) *command.Node {
 		return command.Leaf(e, track.Key(), func(ctx context.Context, e *levelEnv, args []string) error {
@@ -118,12 +132,16 @@ clone, no trusted root, and the only policy
 it reads decides who is ASKED, never what the
 answer is. An --org population is the forge's
 own listing, narrowed by whatever the org
-declared, folded to its weakest member. With
---out-dir and no track it publishes every
-cell instead of folding, as this run
-measured it:`,
-		Flags: command.Bind(e, levelBoard),
-		Also:  "or --org with --out-dir <dir> to publish every track as its own document",
+declared, folded to its weakest member. A run
+says why each level above the one reached did
+not hold, and --at-least holds it to a
+minimum. --repo with no track judges every
+track in turn; with --out-dir and no track it
+publishes every cell instead of folding, as
+this run measured it:`,
+		Flags: command.Bind(e, levelEvery),
+		Also: "or --repo <owner>/<name> to judge every track," +
+			" with --out-dir <dir> to publish each as its own document",
 		Subs: []*command.Node{
 			cell(level.TrackBuild, `provenance, its authenticity, and the platform's own
 certificate claims about the runner and the workflow
@@ -146,30 +164,88 @@ func levelTrack(ctx context.Context, e *levelEnv, track level.Track, args []stri
 		return err
 	}
 
+	return la.judge(ctx, e, levelName(track), track)
+}
+
+// judge measures each track in turn, prints what it found and ends as
+// the worst of them. name is the command, which its refusals say.
+func (la *levelArgs) judge(ctx context.Context, e *levelEnv, name string, tracks ...level.Track) error {
 	out := e.Progress(la.jsonOut)
 
-	if la.track == level.TrackSource {
-		la.git = e.NewGitSession(la.sourceWant(), out.Logf)
-		if err := la.git.Check(ctx); err != nil {
-			return command.UsageOf(levelName(track), err)
-		}
+	// Before the first measurement: a run refused as a wrong invocation
+	// has printed no level.
+	if slices.Contains(tracks, level.TrackSource) {
+		la.git = e.NewGitSession(sourceWant(la.ref, la.notesRef), out.Logf)
 		defer command.CloseSession(la.git, e.Stderr)
+
+		if err := la.settle(ctx, name); err != nil {
+			return err
+		}
 	}
 
-	assessment := la.assess(ctx, e, out)
+	failures := make([]error, 0, len(tracks))
 
-	// An interrupted run has no level to state.
+	for _, track := range tracks {
+		one := *la
+		one.track = track
+
+		err := one.judgeTrack(ctx, e, out)
+
+		// An interrupted run has no level to state, for this track or the
+		// rest.
+		if cut := command.Interrupted(ctx); cut != nil {
+			return cut
+		}
+
+		failures = append(failures, err)
+	}
+
+	return command.Worst(failures...)
+}
+
+// settle refuses, as name, a run that cannot read history on this
+// machine, and one over a single repository that does not say which branch
+// is its own. A remote that could not be asked is no refusal: its history
+// is unreadable, which the measurement says.
+func (la *levelArgs) settle(ctx context.Context, name string) error {
+	if err := la.git.Check(ctx); err != nil {
+		return command.UsageOf(name, err)
+	}
+
+	if la.org != "" {
+		return nil
+	}
+
+	if err := la.resolveRef(ctx); errors.Is(err, errNoBranch) {
+		return command.UsageOf(name, err)
+	}
+
+	return nil
+}
+
+// judgeTrack measures one track and prints it.
+func (la *levelArgs) judgeTrack(ctx context.Context, e *levelEnv, out *command.Latch) error {
+	assessment := la.atLeast.hold(la.assess(ctx, e, out))
+
 	if err := command.Interrupted(ctx); err != nil {
 		return err
 	}
 
-	subject := la.repo
+	subject := la.org
 	if subject == "" {
-		subject = la.org
+		subject = assessment.Subject()
 	}
 
 	out.Logf("level: %s %s: %s %s [%s]",
 		la.track.Key(), subject, assessment.Track().Name(), assessment.Level(), assessment.Ladder())
+
+	// A --json run's document carries these already.
+	if !la.jsonOut {
+		for _, s := range assessment.Shortfalls() {
+			out.Logf("level: %s: %s: level %d %s: %s — the specification requires: %s",
+				s.Subject, s.Requirement.ID, s.Requirement.Level, s.Determination, s.Reason, s.Requirement.Text)
+		}
+	}
 
 	if out.Err != nil {
 		return command.AsOutput(out.Err)
@@ -192,18 +268,19 @@ func levelName(track level.Track) string { return boardName + " " + track.Key() 
 // parseLevelArgs parses flags. Only --repo is required, and it names
 // what to look at rather than what to expect.
 func parseLevelArgs(e *levelEnv, track level.Track, args []string) (*levelArgs, error) {
-	la := &levelArgs{track: track}
+	la := &levelArgs{track: track, atLeast: newMinimums(track)}
 
 	fs := flag.NewFlagSet(levelName(track), flag.ContinueOnError)
 	fs.StringVar(&la.repo, "repo", "", "owner/repo to measure (this or --org)")
 	fs.StringVar(&la.org, "org", "", "organisation whose repositories to measure (this or --repo)")
 	fs.BoolVar(&la.jsonOut, "json", false, "emit the judgment as one JSON report document on stdout")
 	fs.StringVar(&la.shieldPath, "shield", "", "write a shields.io endpoint document for this judgment here")
-	fs.StringVar(&la.ref, "ref", defaultBranch, "fully qualified branch ref to measure")
+	fs.StringVar(&la.ref, "ref", "", refUsage)
 	fs.StringVar(&la.notesRef, "notes-ref", defaultNotesRef, "fully qualified notes ref carrying the source chain")
 	fs.StringVar(&la.tag, "tag", "", "release to measure (default: the repository's highest released version)")
 	la.policy.Register(fs,
 		", whose declared population scopes --org (membership only: no declaration reaches a verdict)")
+	la.atLeast.register(fs)
 	la.root.Register(fs)
 
 	if err := e.Parse(fs, args); err != nil {
@@ -216,13 +293,7 @@ func parseLevelArgs(e *levelEnv, track level.Track, args []string) (*levelArgs, 
 		// it the other is how a measurement stops meaning anything.
 		return nil, command.UsageOf(fs.Name(), errors.New("--repo and --org name two different populations — choose one"))
 	case la.repo != "" && la.policy.Path != "":
-		// A declared population is a statement about an organisation's
-		// listing. Over the one repository a caller named, it can only
-		// veto the question that was asked — so it is refused rather
-		// than reinterpreted (the stele#79 shape).
-		return nil, command.UsageOf(fs.Name(), errors.New(
-			"--policy declares a population and --repo already is one — the declaration cannot apply",
-		))
+		return nil, command.UsageOf(fs.Name(), errPolicyOverRepo)
 	case la.org != "":
 		la.owner = la.org
 
@@ -376,7 +447,7 @@ func (la *levelArgs) assess(ctx context.Context, e *levelEnv, out *command.Latch
 // gather fetches one repository's evidence for the selected track.
 func (la *levelArgs) gather(ctx context.Context, e *levelEnv, forge gh.Forge, out *command.Latch) *level.Evidence {
 	ev := &level.Evidence{
-		Owner: la.owner, Repo: la.name, Ref: la.ref, Now: e.Clock(),
+		Owner: la.owner, Repo: la.name, Now: e.Clock(),
 	}
 
 	switch la.track {
@@ -401,6 +472,14 @@ func (la *levelArgs) gather(ctx context.Context, e *levelEnv, forge gh.Forge, ou
 func (la *levelArgs) gatherSource(
 	ctx context.Context, e *levelEnv, ev *level.Evidence, forge gh.Forge, out *command.Latch,
 ) {
+	if err := la.resolveRef(ctx); err != nil {
+		out.Logf("level: %s/%s: history unreadable: %v", la.owner, la.name, err)
+
+		return
+	}
+
+	ev.Ref = la.ref
+
 	hist, herr := la.history(ctx)
 	if herr != nil {
 		out.Logf("level: %s: history unreadable: %v", la.ref, herr)
@@ -425,6 +504,28 @@ func (la *levelArgs) gatherSource(
 	}
 
 	la.gatherApprovals(ctx, ev, forge, out)
+}
+
+// resolveRef settles which branch is measured: the one --ref named, else
+// the repository's own, which git states in the fetch the measurement
+// reads its history from. Asked again it answers the same.
+func (la *levelArgs) resolveRef(ctx context.Context) error {
+	if la.ref != "" {
+		return nil
+	}
+
+	branch, named, err := la.git.DefaultBranch(ctx, la.owner, la.name)
+
+	switch {
+	case err != nil:
+		return err
+	case !named:
+		return errNoBranch
+	}
+
+	la.ref = branch
+
+	return nil
 }
 
 // history fetches the repository the measured branch is in, once the
@@ -477,9 +578,18 @@ func (la *levelArgs) measureChain(
 }
 
 // sourceWant is what the source track fetches: the measured branch
-// commits-only and the ledger whole.
-func (la *levelArgs) sourceWant() gitfetch.Want {
-	return gitfetch.Want{Branches: []string{la.ref}, NotesRefs: []string{la.notesRef}}
+// commits-only, the repository's own where none is named, and the ledger
+// whole.
+func sourceWant(ref, notesRef string) gitfetch.Want {
+	want := gitfetch.Want{NotesRefs: []string{notesRef}}
+
+	if ref == "" {
+		want.DefaultBranch = true
+	} else {
+		want.Branches = []string{ref}
+	}
+
+	return want
 }
 
 // maxApprovalReads bounds the review-history walk. Two API reads per

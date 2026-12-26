@@ -151,6 +151,9 @@ func TestLevelUsage(t *testing.T) {
 	const (
 		slug = "--repo must be owner/repo"
 		two  = "--repo and --org name two different populations — choose one"
+
+		published = "--at-least asks a question of a run, and a published cell is a measurement:" +
+			" it carries none, so neither --out-dir nor --published goes with it"
 	)
 
 	for _, tt := range []struct {
@@ -161,7 +164,8 @@ func TestLevelUsage(t *testing.T) {
 		{
 			name: "no track",
 			want: "stele level: a track is required: build, source or dependency\n" +
-				"stele level: or --org with --out-dir <dir> to publish every track as its own document",
+				"stele level: or --repo <owner>/<name> to judge every track, with --out-dir <dir> to publish each" +
+				" as its own document",
 		},
 		{
 			name: "unknown track", args: []string{"provenance"},
@@ -210,6 +214,61 @@ func TestLevelUsage(t *testing.T) {
 			name: "a board compared with itself",
 			args: []string{"--org", "acme", "--out-dir", "board", "--published", "./board/"},
 			want: "stele level: --published and --out-dir are one directory — a board compared with itself never drifts",
+		},
+		{
+			name: "every track of nobody's", args: []string{"--json"},
+			want: "stele level: --repo is required, or --org with --out-dir",
+		},
+		{
+			name: "a published board and nowhere to measure over it",
+			args: []string{"--repo", "acme/widget", "--published", "board"},
+			want: "stele level: --published is a board to measure against, so --out-dir is required",
+		},
+		{
+			name: "a declared population over one repository's every track",
+			args: []string{"--repo", "acme/widget", "--policy", "any.json"},
+			want: "stele level: --policy declares a population and --repo already is one" +
+				" — the declaration cannot apply",
+		},
+		{
+			name: "a board printed", args: []string{"--repo", "acme/widget", "--out-dir", "board", "--json"},
+			want: "stele level: --json prints the reports and --out-dir writes them — choose one",
+		},
+		{
+			name: "a minimum above the track's top", args: []string{"build", "--repo", "acme/widget", "--at-least", "5"},
+			want: `stele level build: invalid value "5" for flag -at-least: the build track has levels 1 to 3`,
+		},
+		{
+			name: "a minimum above one track's top",
+			args: []string{"--repo", "acme/widget", "--at-least", "4"},
+			want: `stele level: invalid value "4" for flag -at-least: the build track has levels 1 to 3`,
+		},
+		{
+			name: "a minimum of zero", args: []string{"--repo", "acme/widget", "--at-least", "source=0"},
+			want: `stele level: invalid value "source=0" for flag -at-least: the source track has levels 1 to 4`,
+		},
+		{
+			name: "a minimum that is no number", args: []string{"--repo", "acme/widget", "--at-least", "source="},
+			want: `stele level: invalid value "source=" for flag -at-least: the source track has levels 1 to 4`,
+		},
+		{
+			name: "a minimum of a track not judged",
+			args: []string{"build", "--repo", "acme/widget", "--at-least", "source=3"},
+			want: `stele level build: invalid value "source=3" for flag -at-least: this run does not judge "source", only build`,
+		},
+		{
+			name: "a minimum of no track", args: []string{"--repo", "acme/widget", "--at-least", "platform=1"},
+			want: `stele level: invalid value "platform=1" for flag -at-least: this run does not judge "platform",` +
+				" only build, source, dependency",
+		},
+		{
+			name: "a minimum of a board",
+			args: []string{"--repo", "acme/widget", "--at-least", "1", "--out-dir", "board"}, want: "stele level: " + published,
+		},
+		{
+			name: "a minimum of a published board",
+			args: []string{"--repo", "acme/widget", "--at-least", "1", "--published", "board"},
+			want: "stele level: " + published,
 		},
 		{
 			name: "an unknown flag of the board's", args: []string{"--org", "acme", "--out-dir", "board", "--tag", "v1.0.0"},

@@ -134,10 +134,15 @@ released manifest, --class and --targets scope the judged population
 to what the rebuild covered. Its pre-release form takes --repo --tag
 --classes --policy --first --rebuild [--rehearsal --json].
 verify policy takes --policy, the document to load, and nothing else.
-level takes --repo|--org [--ref --notes-ref --tag --json
---shield <path>], where --shield writes a shields.io endpoint document
+level takes --repo|--org [--ref --notes-ref --tag --json --at-least
+<n>|<track>=<n>... --shield <path>], where --ref is absent for the
+branch the repository's own HEAD names, --at-least fails the run below
+that level (exit 1, or 4 when it could not see) and never changes the
+level reported, and --shield writes a shields.io endpoint document
 from the same seal as the report; --org adds [--policy] for the
-declared population, and --org --out-dir <dir> with no track publishes
+declared population. With no track, --repo judges every track in turn
+and exits as the worst of them, taking no --tag or --shield, and
+--repo|--org --out-dir <dir> publishes
 <repo>/<track>.report.json and .shield.json per cell; [--published
 <dir>] seeds the empty --out-dir from the board as published, measures
 over it, and names every cell on which the two disagree (exit 1, or 4

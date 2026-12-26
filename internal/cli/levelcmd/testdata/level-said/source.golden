@@ -4,6 +4,7 @@ level: main: forge rules: restrictive=true force-push-blocked=true required-appr
 verify: measured link at FOUNDED
 level: measured 1 link(s), signed by [https://github.com/acme/widget/.github/workflows/source-attest.yml@refs/heads/main]
 level: review history read for 1 of 2 revision(s)
-level: source acme/widget: SOURCE SLSA_SOURCE_LEVEL_3 [1:HELD 2:HELD 3:HELD 4:UNDETERMINED]
+level: source acme/widget@refs/heads/main: SOURCE SLSA_SOURCE_LEVEL_3 [1:HELD 2:HELD 3:HELD 4:UNDETERMINED]
+level: acme/widget: SLSA_SOURCE_SCS_TWO_PARTY_REVIEW: level 4 UNDETERMINED: no change record was found for revision TIP — the specification requires: Changes in protected branches MUST be agreed to by two or more trusted persons prior to submission: the final revision submitted MUST be reviewed, approvals are context-specific, and the reviewer MUST be presented with a clear representation of the result of accepting the change.
 level: PASS
 --- stderr

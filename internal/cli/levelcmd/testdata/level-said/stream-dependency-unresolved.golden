@@ -3,6 +3,11 @@ exit 4
 level: registry.example.test/atelier/loom:rolling could not be resolved: registry unreachable
 level: measured 1 of atelier's repositories
 level: dependency atelier: DEPENDENCY SLSA_DEPENDENCY_LEVEL_0 [1:UNDETERMINED 2:UNDETERMINED 3:UNDETERMINED 4:UNDETERMINED]
+level: atelier/loom: dependency/inventory: level 1 UNDETERMINED: 1 of the 1 surface(s) this repository publishes on yielded no publish this run could see, so whatever they publish has not been asked for an inventory — continuous-digest registry.example.test/atelier/loom:rolling: the registry could not be asked what registry.example.test/atelier/loom:rolling names: registry unreachable — the specification requires: An organization producing artifacts MUST implement tooling that inventories dependencies for every version they release.
+level: atelier/loom: dependency/scanned: level 2 UNDETERMINED: the inventories were not scanned against a vulnerability database in this run — the specification requires: An organization MUST proactively identify third-party dependencies in their build that have known vulnerabilities.
+level: atelier/loom: dependency/triaged: level 2 UNDETERMINED: no scan ran, so there is no set of findings to have triaged — the specification requires: An organization MUST triage all known vulnerabilities and either remediate the vulnerability, or not remediate in the given release.
+level: atelier/loom: dependency/producer-controlled: level 3 UNDETERMINED: the publish's resolved dependency sources were not read, so where the build fetched them from is unknown — the specification requires: The build process MUST consume all third-party build dependencies only from artifact producer-controlled locations, instead of directly from upstream.
+level: atelier/loom: dependency/secure-ingestion: level 4 UNDETERMINED: no dependency's publication time was resolved, so the interval between a version appearing upstream and this producer taking it is unknown — the specification requires: An organization MUST consume dependencies that have been determined to have acceptable risk, enforcing a secure ingestion policy over third-party build dependencies.
 level: CANNOT_JUDGE
 --- stderr
 stele level: the run could not see enough to judge

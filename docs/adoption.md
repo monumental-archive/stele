@@ -13,10 +13,23 @@ command in it (`internal/policyfile/doc_test.go`,
 stele level --repo you/yours
 ```
 
-It takes no policy and gates nothing: it reports the SLSA levels the
-repository's published evidence supports. It needs `git` 2.44 or newer
-and fetches the history it reads itself, with no checkout.
+It takes no policy. It judges the build, source and draft dependency
+tracks, on the branch the repository calls its own, and prints under each
+level every requirement above it that did not hold, why, and what the
+specification asks: that is the list of what to do next. It needs `git`
+2.44 or newer and fetches the history it reads itself, with no checkout.
 [level.md](level.md) says how each level is judged.
+
+It gates nothing until you ask it to. To fail a run that measures less
+than you mean to keep, name the least you accept, for every track or for
+one:
+
+```sh
+stele level --repo you/yours --at-least build=2 --at-least source=1
+```
+
+A minimum lasts for that one run, and the level reported is the same with
+it and without.
 
 ### Verify its releases
 

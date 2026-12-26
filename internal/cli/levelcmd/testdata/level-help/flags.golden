@@ -1,8 +1,12 @@
 Usage of stele level:
+  -at-least level
+        fail unless the measurement reaches this level: 3 for every track judged, or build=3 for one; repeatable, and never changes the level reported
+  -json
+        emit each track's judgment as one JSON report document on stdout, one a line (without --out-dir)
   -notes-ref string
         fully qualified notes ref carrying the source chain (default "refs/notes/commits")
   -org string
-        organisation whose repositories to measure (this or --repo)
+        organisation whose board to publish, with --out-dir (this or --repo)
   -out-dir string
         publish every cell here as <repo>/<track>.report.json and <repo>/<track>.shield.json
   -policy string
@@ -10,9 +14,9 @@ Usage of stele level:
   -published string
         the board as published: --out-dir (which must be empty) is seeded from it, measured over, and compared with it, every differing cell a finding
   -ref string
-        fully qualified branch ref to measure (default "refs/heads/main")
+        fully qualified branch ref to measure (default: the branch the remote's HEAD names)
   -repo string
-        owner/repo whose own cells to publish, enumerating nothing (this or --org)
+        owner/repo to judge on every track, or with --out-dir whose own cells to publish, enumerating nothing (this or --org)
   -trusted-root string
         path to a Sigstore trusted-root document — the offline path; absent resolves one through TUF
   -tuf-mirror string

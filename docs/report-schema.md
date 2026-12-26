@@ -225,7 +225,7 @@ feeds none.
 
 One report per track (`docs/level.md`). The population is the
 subjects or branches **with a determinable ladder**, so a track that
-lost sight at its boundary is short-covered and seals `CANNOT_JUDGE`
+lost sight before any level held is short-covered and seals `CANNOT_JUDGE`
 through the coverage law rather than through a second rule.
 
 An `--org` run that could not enumerate its population at all — a
@@ -235,18 +235,24 @@ than only on the log. "Nobody could look" and "nobody is here" are
 opposite facts, and a board that merged them would be reading a
 number nobody measured.
 
-| track | population | facts |
-| --- | --- | --- |
-| `build` | latest release's subjects | `level`, `ceiling`, `declared`, `weakest`, `ladder`, `specStatus`, `sealedAt`, `sourceRevision` |
-| `source` | the one protected branch | `level`, `ceiling`, `declared`, `weakest`, `ladder`, `specStatus`, `sealedAt` |
-| `dependency` | the release's shipped artifacts | `level`, `declared`, `ladder`, `specStatus`, `sealedAt` |
+Every track's report carries `level`, `specStatus`, `ladder`,
+`sealedAt`, one fact named for each requirement, and
+`requirementCoverage`; the source track's subject names the branch
+measured, `owner/repo@refs/heads/<branch>`. A report over `--org` names
+its members in place of the requirements, and its `weakest`.
 
 - `level` — the computed scalar, in the spec's `SlsaResult`
   vocabulary.
-- `ceiling` — the maximum `slsaRootsOfTrust` permits for the
-  attester, absent when no map entry applied.
-- `declared` — the policy's target, absent when the policy claims
-  nothing on that track.
+- `atLeast` — the minimum the run was held to, present only where
+  `--at-least` gave one. A level below it, on evidence, is a finding:
+  assertion `at-least`, `expected` what was asked and `actual` the level
+  reached.
+- `atLeastUnseen` — the rung that kept that minimum from being answered
+  and why, present only where nothing at or below it is refuted and the
+  report seals `CANNOT_JUDGE`.
+- `weakest` — the member that set a population's level.
+- `boundary` — present where sight ends above the level reached: the
+  level is then a floor.
 - `ladder` — each level and its determination, e.g.
   `1:HELD 2:HELD 3:UNDETERMINED 4:UNCLAIMED`. A level with no account
   of how it was reached is a number, not a judgment.
@@ -280,7 +286,8 @@ A refusal seals as `FAIL` over the declared population with the
 engine's message as the finding; a refusal before any population
 existed (an empty subject manifest) seals as `CANNOT_JUDGE` by law 1.
 With `--json` the progress lines move to stderr so stdout carries
-exactly one document; the exit code contract is unchanged.
+exactly one document, or for `stele level` with no track named one for
+each track, a line each; the exit code contract is unchanged.
 
 ## What `assert plans` puts in it
 
