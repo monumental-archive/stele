@@ -169,6 +169,32 @@ func TestEnrichmentClaims(t *testing.T) {
 	}
 }
 
+// TestEnrichmentClaimsOnlyTheDeclaredKey: a build that consumed one key
+// of the two the mapping pins claims that key's rows and no other's.
+func TestEnrichmentClaimsOnlyTheDeclaredKey(t *testing.T) {
+	t.Parallel()
+
+	pred, err := emit.Enrichment(
+		t.Context(), orgEnrichment(), enrInputs(orgSources("14")), orgTrees(), func(string, ...any) {},
+	)
+	if err != nil {
+		t.Fatalf("Enrichment = %v", err)
+	}
+
+	want := []string{
+		"toolbelt-lock https://policy.example/mise/mise.lock " + sum("lock"),
+		"pgrx-base-images https://policy.example/docker/pgrx-base-images.toml " + sum(baseTOML),
+		"pgrx-base oci://docker.io/library/postgres:14-bookworm@sha256:aa ",
+		"pgrx-base oci://docker.io/library/postgres:14-trixie@sha256:cc ",
+		"Cargo.lock https://source.example/Cargo.lock " + sum("cargo"),
+		"mise.toml https://source.example/mise.toml " + sum("mise"),
+	}
+
+	if got := render(pred.ResolvedDependencies); !slices.Equal(got, want) {
+		t.Fatalf("dependencies =\n  %q\nwant\n  %q", got, want)
+	}
+}
+
 // TestEnrichmentNoKeysClaimsNoRows is #316 finding 3 held: a build that
 // declares no base consumed claims neither the rows nor their file.
 func TestEnrichmentNoKeysClaimsNoRows(t *testing.T) {
