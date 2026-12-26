@@ -1240,12 +1240,19 @@ func assertTags(ctx context.Context, e *env, args []string) error {
 		return run.refuseToStart(ctx, err)
 	}
 
-	// nil where every repository is declared unsigned: no signature is
-	// owed, so no trusted root is needed and the walk is handed no
-	// verifier.
+	// The repositories the walk judges, asked through its own door: one
+	// it never reads cannot decide whether the run needs a root.
+	repos, err := assert.TagsSubjects.Enumerate(pop)
+	if err != nil {
+		return run.refuseToStart(ctx, err)
+	}
+
+	// nil where every judged repository is declared unsigned: no
+	// signature is owed, so no trusted root is needed and the walk is
+	// handed no verifier.
 	var tv assert.TagVerifier
 
-	if slices.ContainsFunc(pop.Roster(), pol.Tags.Signs) {
+	if slices.ContainsFunc(repos, pol.Tags.Signs) {
 		var rootJSON []byte
 		if rootJSON, err = in.root.resolve(ctx, e.resolveTrustedRoot); err != nil {
 			return usageOf(name, err)

@@ -1704,8 +1704,9 @@ Optional; required to run `stele assert blast-radius`:
   gate.
 - `canary` — the pinned release that must yield its known advisory,
   or the scanner cannot see and the walk refuses to judge. It is
-  scanned like any other release, so it sits at or after its
-  repository's start ([`releasesFrom`](#releasesfrom)).
+  scanned like any other release, so one before its repository's start
+  ([`releasesFrom`](#releasesfrom)) could never be found and is refused
+  when the policy loads.
 - `vexAuthor` — who asserts the statements of a VEX document the org
   derives (`stele derive vex`, stele#397): OpenVEX's `author`, an
   identity only the org can name. Optional, and read by nothing but

@@ -435,7 +435,7 @@ func (e *tagEntity) Version() (string, error) { return "gitsign-tag", nil }
 // OMITS the attribute; it skips its check and returns success, so a
 // forger deletes the check by deleting the field. Presence is
 // therefore stele's to require, and it costs nothing honest: every
-// tag inside the org's declared epochs carries one (43 of 43).
+// tag measured carries one (43 of 43).
 func requireSigningTime(p7 *pkcs7.PKCS7) error {
 	var signed time.Time
 
@@ -460,8 +460,8 @@ func requireSigningTime(p7 *pkcs7.PKCS7) error {
 // The asymmetry is the mint's real shape: git stamps the tagger line
 // from the tagging process's clock and only then invokes the signer,
 // so an honest tagger time PRECEDES the countersigned issuance by
-// the mint's latency (measured across both declared epochs: zero or
-// one second, never more) and can never legitimately follow the
+// the mint's latency (measured over the same 43 tags: zero or one
+// second, never more) and can never legitimately follow the
 // certificate's expiry.
 func taggerConsistent(payload []byte, leaf *x509.Certificate, observed ObservedInstant) error {
 	tagged, err := taggerTime(payload)

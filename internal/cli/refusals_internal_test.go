@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/trust"
@@ -259,34 +260,75 @@ func TestAssertUsageMatrix(t *testing.T) {
 	}
 }
 
-// TestAssertTagsUnsignedOnly: where every repository of the population is
+// TestAssertTagsUnsignedOnly: where every repository the walk judges is
 // declared unsigned no signature is owed, so no trusted root is needed
 // and the walk gets no verifier — the declaration decides, never a
-// default.
+// default. A repository off the source track is not judged, so it asks
+// for no root whatever it signs.
 func TestAssertTagsUnsignedOnly(t *testing.T) {
 	t.Parallel()
 
-	e := newTestEnv(t)
-	tagsWorld(t, e)
+	for _, tt := range []struct {
+		name  string
+		pop   string
+		scope []string
+	}{
+		{"every repository is unsigned", "", []string{"--repo", "acme/widget"}},
+		{
+			"the only signing repository is off the source track",
+			`"population": {"repositories": [{"repo": "widget"}, ` +
+				`{"repo": "site", "tracks": ["build"], "reason": "tags nothing itself"}]}`,
+			[]string{"--org", "acme"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	e.resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) {
-		t.Error("a trusted root was resolved for a walk with nothing to verify")
+			e := popEnv(t, &popForge{repos: []gh.Repo{{Name: "widget"}, {Name: "site"}}})
+			tagsWorld(t, e)
 
-		return nil, errUnusedSeam
+			e.resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) {
+				t.Error("a trusted root was resolved for a walk with nothing to verify")
+
+				return nil, errUnusedSeam
+			}
+			e.newTagVerifier = func([]byte, string, string) (assert.TagVerifier, error) {
+				t.Error("a verifier was built for a walk with nothing to verify")
+
+				return nil, errUnusedSeam
+			}
+
+			policy := tagsPolicy(t, "widget")
+			if tt.pop != "" {
+				policy = writePolicy(t, withSections(t, mustRead(t, policy), tt.pop))
+			}
+
+			var stdout, stderr bytes.Buffer
+
+			code := runIn(t, e, append([]string{"assert", "tags", "--policy", policy}, tt.scope...), &stdout, &stderr)
+			if code != exitOK {
+				t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitOK, stdout.String(), stderr.String())
+			}
+		})
 	}
-	e.newTagVerifier = func([]byte, string, string) (assert.TagVerifier, error) {
-		t.Error("a verifier was built for a walk with nothing to verify")
+}
 
-		return nil, errUnusedSeam
-	}
+// TestAssertTagsWithNoSubject: a repository declared off the source
+// track gives the walk nothing to judge, and the run says so before it
+// asks for a trusted root.
+func TestAssertTagsWithNoSubject(t *testing.T) {
+	t.Parallel()
+
+	policy := writePolicy(t, withSections(t, mustRead(t, tagsPolicy(t)), `"population": {"repositories": [`+
+		`{"repo": "widget", "tracks": ["build"], "reason": "tags nothing itself"}]}`))
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
-		"assert", "tags", "--repo", "acme/widget", "--policy", tagsPolicy(t, "widget"),
+	code := runIn(t, newTestEnv(t), []string{
+		"assert", "tags", "--repo", "acme/widget", "--policy", policy,
 	}, &stdout, &stderr)
-	if code != exitOK {
-		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitOK, stdout.String(), stderr.String())
+	if code != exitBlind || !strings.Contains(stderr.String(), "outside the source track") {
+		t.Fatalf("Run = %d, stderr %q — want %d naming the track", code, stderr.String(), exitBlind)
 	}
 }
 

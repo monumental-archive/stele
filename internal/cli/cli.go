@@ -189,9 +189,10 @@ chain-append takes --policy --repo --git-dir|--clone --committer
 verifies, appends and pushes those links holding no signing identity;
 emit vsa adds --tag --subjects --sboms --signer-digest
 [--out --git-dir --source-verdict];
-emit source-vsa takes --tag --git-dir --out; both vsa modes take --policy-ref --policy-repo
---policy-tree in place of --machinery-digest --policy-uri, the ref
-resolved to its commit through one implementation; emit manifest takes --classes --store-vsa
+emit source-vsa takes --tag --git-dir --out; both vsa modes take
+--policy-ref --policy-repo --policy-tree in place of
+--machinery-digest --policy-uri, the ref resolved to its commit
+through one implementation; emit manifest takes --classes --store-vsa
 --machinery-tree --assets-dir --bundles-dir --policy
 [--leg-lines --registry-lines --rehearsal --out]
 and none of the above; emit decision takes --policy --classes --proof

@@ -60,7 +60,6 @@ import (
 type TagVerifier interface {
 	// Verify proves the signature over the payload to at least the
 	// given floor and returns the proof it reached.
-	//
 	Verify(ctx context.Context, payload, signature []byte, floor string) (TagProof, error)
 }
 
