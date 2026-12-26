@@ -17,8 +17,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -464,6 +466,96 @@ func TestContinuousSingleManifest(t *testing.T) {
 
 	if len(ev.Inventoried) != 1 || ev.Inventoried[0] != streamRegistry+"@"+indexDigest {
 		t.Fatalf("inventoried = %v, want the one artifact the tag names", ev.Inventoried)
+	}
+}
+
+// countingStore counts the reads of the attestation store.
+type countingStore struct {
+	storeForgeStream
+
+	reads int
+}
+
+func (f *countingStore) Attestations(ctx context.Context, owner, repo, hex string) ([]jsonx.Raw, error) {
+	f.reads++
+
+	return f.storeForgeStream.Attestations(ctx, owner, repo, hex)
+}
+
+// TestContinuousSingleManifestIsReadOnce (stele#750): the one digest of a
+// single-manifest publish is its index and its artifact, and is asked
+// about, and counted, once.
+func TestContinuousSingleManifestIsReadOnce(t *testing.T) {
+	const noInventory = "no attestation over the published digest 111111111111 or its 1 artifact digest(s) carries a" +
+		" dependency inventory (an SPDX or CycloneDX document)"
+
+	for _, tt := range []struct {
+		name    string
+		bundles []jsonx.Raw
+		want    string
+	}{
+		{
+			name: "a digest that carries nothing",
+			want: "1 of the 1 artifact digest(s) the publish names carry no attestation at all",
+		},
+		{
+			name: "a digest that carries one attestation", bundles: []jsonx.Raw{jsonx.Raw("forged")},
+			want: fmt.Sprintf("1 attestation(s) were held over these digests and none verifies under the declared"+
+				" signer %q", streamSigner),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			forge := &countingStore{bundles: map[string][]jsonx.Raw{bare(indexDigest): tt.bundles}}
+			e := streamEnv(t, forge, clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: `{}`}, nil)
+			la := &levelArgs{owner: "atelier", name: "loom"}
+			out := command.NewLatch(&bytes.Buffer{})
+
+			var surface level.PublishSurface
+
+			la.dependencyOnContinuous(t.Context(), e, &level.Evidence{}, &surface, streamSurface(), forge, out)
+
+			if want := []string{noInventory, tt.want}; !slices.Equal(surface.Missing, want) {
+				t.Errorf("the account is %q, want %q", surface.Missing, want)
+			}
+
+			if forge.reads != 1 {
+				t.Errorf("the dependency track read the store %d time(s), want one", forge.reads)
+			}
+
+			forge.reads = 0
+
+			la.buildOnContinuous(
+				t.Context(), e, &level.Evidence{}, &level.PublishSurface{}, streamSurface(), forge, out,
+			)
+
+			if forge.reads != 1 {
+				t.Errorf("the build track read the store %d time(s), want one", forge.reads)
+			}
+		})
+	}
+}
+
+// TestPublishNamesEachDigestOnce: the index first, then each artifact in
+// the order the index names them, whatever is named twice.
+func TestPublishNamesEachDigestOnce(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name      string
+		artifacts []string
+		want      []string
+	}{
+		{"an index and its artifacts", []string{armDigest, amdDigest}, []string{indexDigest, armDigest, amdDigest}},
+		{"a single manifest", []string{indexDigest}, []string{indexDigest}},
+		{
+			"one manifest for two platforms",
+			[]string{armDigest, armDigest, amdDigest},
+			[]string{indexDigest, armDigest, amdDigest},
+		},
+	} {
+		if got := (publish{index: indexDigest, artifacts: tt.artifacts}).digests(); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: digests = %q, want %q", tt.name, got, tt.want)
+		}
 	}
 }
 
