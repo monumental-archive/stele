@@ -57,8 +57,8 @@ func reproManifests(t *testing.T, released, rebuilt string) builtManifests {
 	dir := t.TempDir()
 
 	return builtManifests{
-		released: clitest.Place(t, filepath.Join(dir, "released.txt"), released),
-		rebuilt:  clitest.Place(t, filepath.Join(dir, "rebuilt.txt"), rebuilt),
+		released: place(t, filepath.Join(dir, "released.txt"), released),
+		rebuilt:  place(t, filepath.Join(dir, "rebuilt.txt"), rebuilt),
 	}
 }
 

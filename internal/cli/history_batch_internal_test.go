@@ -1,5 +1,5 @@
-// The walks read a history in batches (stele#575): how many git
-// processes one takes does not depend on how long the chain is. Real
+// An emission reads its history in batches (stele#575): how many git
+// processes it takes does not depend on how long the chain is. Real
 // git end to end, counted by a stand-in on PATH that records each
 // start and passes it on to the real one, so the count is of processes
 // and not of calls to a scripted one.

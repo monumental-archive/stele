@@ -71,7 +71,18 @@ func scopedPolicy(signer, runner string) string {
 func tempFile(t *testing.T, name, content string) string {
 	t.Helper()
 
-	return clitest.Place(t, filepath.Join(t.TempDir(), name), content)
+	return place(t, filepath.Join(t.TempDir(), name), content)
+}
+
+// place writes content to path, over what is there, and returns path.
+func place(t *testing.T, path, content string) string {
+	t.Helper()
+
+	if err := os.WriteFile(path, []byte(content), command.OwnerRW); err != nil {
+		t.Fatal(err)
+	}
+
+	return path
 }
 
 // publicGood writes sigstore-go's own public-good trusted root, the

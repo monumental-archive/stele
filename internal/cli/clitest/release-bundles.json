@@ -29,7 +29,9 @@
           ]
         },
         "runDetails": {
-          "builder": { "id": "https://github.com/acme/signer/.github/workflows/sign.yml@SIGNER" }
+          "builder": {
+            "id": "https://github.com/acme/signer/.github/workflows/sign.yml@SIGNER"
+          }
         }
       }
     }
@@ -39,7 +41,9 @@
     "buildConfigURI": "",
     "statement": {
       "_type": "https://in-toto.io/Statement/v1",
-      "subject": [{ "name": "app.spdx.json", "digest": { "sha256": "SBOM_SHA" } }],
+      "subject": [
+        { "name": "app.spdx.json", "digest": { "sha256": "SBOM_SHA" } }
+      ],
       "predicateType": "https://acme.example/attestations/release-decision/v1",
       "predicate": {
         "tag": "TAG",

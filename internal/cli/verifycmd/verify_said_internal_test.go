@@ -30,6 +30,15 @@ func TestVerifySaysWhatItVerified(t *testing.T) {
 			"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 		}), verifySaid("vsa"))
 	})
+
+	t.Run("source-vsa", func(t *testing.T) {
+		t.Parallel()
+
+		w := publish(t, "v1.2.3")
+
+		clitest.Said(t, w.verify(t, verdictPolicy(t), "v1.2.3"), verifySaid("source-vsa"),
+			w.commit, "COMMIT", w.commit[:12], "COMMIT")
+	})
 }
 
 // TestVerifyReproSaysWhatItCompared: the class a manifest cannot answer

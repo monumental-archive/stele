@@ -218,7 +218,7 @@ func TestAFetchDirectoryThatStaysIsSaid(t *testing.T) {
 	tagsWorld(t, e)
 
 	policy := tagsPolicy(t)
-	root := clitest.Place(t, filepath.Join(t.TempDir(), "root.json"), `{}`)
+	root := clitest.NewInputs(t).Root
 
 	// widget is fetched and judged; zone is not there to fetch.
 	withForge(e.Env, &levelForge{repos: []string{"widget", "zone"}})

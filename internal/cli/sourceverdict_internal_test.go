@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/secure-systems-lab/go-securesystemslib/dsse"
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
 	"github.com/monumental-archive/stele/internal/assert"
@@ -27,8 +26,8 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/cli/sourcechain"
+	"github.com/monumental-archive/stele/internal/dsse"
 	"github.com/monumental-archive/stele/internal/emit"
-	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
@@ -773,45 +772,6 @@ func loadTestPolicy(t *testing.T) *policy.Policy {
 	return d.Verify()
 }
 
-// assetForge serves release assets from a map and nothing else — the
-// only read `verify source-vsa` makes of the forge.
-type assetForge struct {
-	gh.Forge
-
-	assets map[string][]byte // repo@tag/name
-}
-
-func (f assetForge) Asset(_ context.Context, _, repo, tag, name string) ([]byte, error) {
-	b, ok := f.assets[repo+"@"+tag+"/"+name]
-	if !ok {
-		return nil, errors.New("no such asset")
-	}
-
-	return b, nil
-}
-
-// publishedVerdict emits the world's source verdict and serves it as
-// the release asset the policy names, for every tag given.
-func (w *sourceWorld) publishedVerdict(t *testing.T, tags ...string) string {
-	t.Helper()
-
-	policyPath := sourcePolicy(t, true)
-
-	env, err := os.ReadFile(w.publishSource(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	f := assetForge{assets: map[string][]byte{}}
-	for _, tag := range tags {
-		f.assets["widget@"+tag+"/source-verdict.json"] = env
-	}
-
-	withForge(w.env.Env, f)
-
-	return policyPath
-}
-
 // sourcePins are the pins the world's verdict identity signs under.
 func sourcePins() verify.Pins {
 	return verify.Pins{Signer: strings.Repeat("a", 40), Machinery: strings.Repeat("b", 40)}
@@ -859,12 +819,7 @@ func TestEngineVerifierSourceVSA(t *testing.T) {
 	w := newSourceWorld(t)
 	w.build(t)
 
-	w.publishedVerdict(t, clitest.ReleaseTag)
-
-	env, err := w.env.NewForge().Asset(t.Context(), "acme", "widget", clitest.ReleaseTag, "source-verdict.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	env := []byte(clitest.MustRead(t, w.publishSource(t)))
 
 	tests := []struct {
 		name string

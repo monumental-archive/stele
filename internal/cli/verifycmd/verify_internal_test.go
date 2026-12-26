@@ -338,3 +338,15 @@ func TestVerifyJSONDeadStdout(t *testing.T) {
 		t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 	}
 }
+
+// factOf is the value of one named fact of a report, "" when it has
+// none.
+func factOf(doc *clitest.Report, name string) string {
+	for _, f := range doc.Facts {
+		if f.Name == name {
+			return f.Value
+		}
+	}
+
+	return ""
+}

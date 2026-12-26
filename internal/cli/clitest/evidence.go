@@ -69,9 +69,7 @@ func EvidenceSnapshot(tb testing.TB, rewrite func(files map[string]string)) Snap
 	}
 
 	dir := tb.TempDir()
-	for path, content := range files {
-		Place(tb, filepath.Join(dir, path), content)
-	}
+	WriteTree(tb, dir, files)
 
 	return Snapshot{Dir: filepath.Join(dir, "snap"), Policy: filepath.Join(dir, "policy.json")}
 }
@@ -90,32 +88,36 @@ type Deep struct {
 func DeepSnapshot(tb testing.TB, rewrite func(files map[string]string)) Deep {
 	tb.Helper()
 
-	snap := EvidenceSnapshot(tb, rewrite)
+	snap := EvidenceSnapshot(tb, func(files map[string]string) {
+		tb.Helper()
 
-	declared := MustMarshal(tb, PolicyObject(tb, MustRead(tb, snap.Policy))["evidence"])
-	doc := WithSections(tb, Policy, `"evidence": `+string(declared))
-	Place(tb, snap.Policy, doc)
+		if rewrite != nil {
+			rewrite(files)
+		}
 
-	p, err := policyfile.Load([]byte(doc))
-	if err != nil {
-		tb.Fatalf("the snapshot's policy does not load: %v", err)
-	}
+		declared := MustMarshal(tb, PolicyObject(tb, files["policy.json"])["evidence"])
+		doc := WithSections(tb, Policy, `"evidence": `+string(declared))
 
-	stub := *p.Evidence.Publish.StubPath
-	calls := func(workflow, pin string) string { return "jobs:\n  call:\n    uses: " + workflow + "@" + pin + "\n" }
+		p, err := policyfile.Load([]byte(doc))
+		if err != nil {
+			tb.Fatalf("the snapshot's policy does not load: %v", err)
+		}
 
-	// A snapshot holds a file's path as one escaped segment.
-	for path, content := range map[string]string{
-		"acme/widget/releases/v1.0.0/assets/checksums.txt": RecordedSHA + "  app.tar.gz\n",
-		"acme/widget/files/v1.0.0/" + url.PathEscape(stub): calls(*p.Evidence.Publish.StubUses+stub, RecordedMachinery),
-		"acme/canon/files/" + RecordedMachinery + "/" + url.PathEscape(stub): calls(
-			p.Verify().Trust.Provenance.SignerWorkflow.For("acme", "widget"), RecordedSigner,
-		),
-	} {
-		Place(tb, filepath.Join(snap.Dir, path), content)
-	}
+		stub := *p.Evidence.Publish.StubPath
+		signer := p.Verify().Trust.Provenance.SignerWorkflow.For("acme", "widget")
+		calls := func(workflow, pin string) string { return "jobs:\n  call:\n    uses: " + workflow + "@" + pin + "\n" }
 
-	return Deep{Snapshot: snap, Root: Place(tb, filepath.Join(filepath.Dir(snap.Dir), "root.json"), `{}`)}
+		// A snapshot holds a file's path as one escaped segment.
+		pinned := "snap/acme/widget/files/v1.0.0/" + url.PathEscape(stub)
+		machinery := "snap/acme/canon/files/" + RecordedMachinery + "/" + url.PathEscape(stub)
+
+		files["policy.json"], files["root.json"] = doc, `{}`
+		files["snap/acme/widget/releases/v1.0.0/assets/checksums.txt"] = RecordedSHA + "  app.tar.gz\n"
+		files[pinned] = calls(*p.Evidence.Publish.StubUses+stub, RecordedMachinery)
+		files[machinery] = calls(signer, RecordedSigner)
+	})
+
+	return Deep{Snapshot: snap, Root: filepath.Join(filepath.Dir(snap.Dir), "root.json")}
 }
 
 // NoPins is the tag resolver of a run that is to resolve no pin through a

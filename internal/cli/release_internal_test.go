@@ -33,7 +33,7 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 			"--policy", px.Policy, "--trusted-root", px.Root,
 			"--repo", "acme/widget", "--tag", clitest.ReleaseTag,
 			"--subjects", manifests.Subjects, "--sboms", manifests.SBOMs,
-			"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
+			"--signer-digest", clitest.SignerPin, "--machinery-digest", clitest.MachineryPin,
 			"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 		}, extra...)
 	}
@@ -111,9 +111,13 @@ func TestEmitVSAWithAPlan(t *testing.T) {
 	subjects := w.Manifests(t).Subjects
 
 	viewSHA := chain.SHA256Hex([]byte("the release view"))
-	sboms := clitest.Place(t, filepath.Join(t.TempDir(), "sboms.sha256"),
-		w.SBOMSHA+"  app.spdx.json\n"+viewSHA+"  widget-1.2.3.spdx.json\n")
-	plan := clitest.Place(t, filepath.Join(t.TempDir(), "plan.sha256"), w.SBOMSHA+"  app.spdx.json\n")
+	dir := t.TempDir()
+	sboms, plan := filepath.Join(dir, "sboms.sha256"), filepath.Join(dir, "plan.sha256")
+
+	clitest.WriteTree(t, dir, map[string]string{
+		"sboms.sha256": w.SBOMSHA + "  app.spdx.json\n" + viewSHA + "  widget-1.2.3.spdx.json\n",
+		"plan.sha256":  w.SBOMSHA + "  app.spdx.json\n",
+	})
 
 	var stdout, stderr bytes.Buffer
 
@@ -122,7 +126,7 @@ func TestEmitVSAWithAPlan(t *testing.T) {
 		"--policy", px.Policy, "--trusted-root", px.Root,
 		"--repo", "acme/widget", "--tag", clitest.ReleaseTag,
 		"--subjects", subjects, "--sboms", sboms, "--inventories", plan,
-		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
+		"--signer-digest", clitest.SignerPin, "--machinery-digest", clitest.MachineryPin,
 		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 	}, &stdout, &stderr)
 	if code != command.ExitOK {

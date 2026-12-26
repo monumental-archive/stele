@@ -117,9 +117,11 @@ func TestVerbsRefuseAnUndeclaredSection(t *testing.T) {
 
 	dir := t.TempDir()
 	smallest := clitest.WritePolicy(t, "{"+clitest.MinimalMembers+"}")
-	root := clitest.Place(t, filepath.Join(dir, "root.json"), `{}`)
-	lines := clitest.Place(t, filepath.Join(dir, "lines"), clitest.SubjectSHA+"  app.tar.gz\n")
-	links := filepath.Dir(clitest.Place(t, filepath.Join(dir, "links", "x"), ""))
+	links := filepath.Join(dir, "links")
+	clitest.WriteTree(t, links, map[string]string{"x": ""})
+
+	px := clitest.NewInputs(t)
+	root, lines := px.Root, px.Subjects
 	pin := strings.Repeat("a", 40)
 	repo := []string{"--repo", "acme/widget"}
 	trusted := append([]string{"--trusted-root", root}, repo...)

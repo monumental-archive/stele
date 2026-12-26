@@ -125,7 +125,7 @@ func TestVerifyDerivesItsPins(t *testing.T) {
 		w := stageDerived(t, clitest.NoPins{}, nil)
 		e := w.env(t, newPinBV(clitest.RecordedMachinery))
 
-		subjects := clitest.Place(t, filepath.Join(t.TempDir(), "subjects"), clitest.RecordedSHA+"  app.tar.gz\n")
+		subjects := tempFile(t, "subjects", clitest.RecordedSHA+"  app.tar.gz\n")
 
 		var stdout, stderr bytes.Buffer
 		if code := e.run(t.Context(), w.vsa("--subjects", subjects), &stdout, &stderr); code != command.ExitOK {
@@ -159,7 +159,7 @@ func TestVerifyDerivesItsPins(t *testing.T) {
 		w := stageDerived(t, clitest.NoPins{}, nil)
 		e := w.env(t, newPinBV(clitest.RecordedMachinery))
 
-		subjects := clitest.Place(t, filepath.Join(t.TempDir(), "subjects"), clitest.RecordedSHA+"  app.tar.gz\n")
+		subjects := tempFile(t, "subjects", clitest.RecordedSHA+"  app.tar.gz\n")
 
 		var stdout, stderr bytes.Buffer
 
@@ -245,7 +245,7 @@ func TestVerifyAndTheDeepWalkDeriveTheSame(t *testing.T) {
 
 	// An SBOM beside the artifact, so the candidates are not trivially
 	// empty on both sides.
-	clitest.Place(t, snapPath(w.snap, "releases", "v1.0.0", "assets", "checksums.txt"),
+	place(t, snapPath(w.snap, "releases", "v1.0.0", "assets", "checksums.txt"),
 		clitest.RecordedSHA+"  app.tar.gz\n"+sbomSHA+"  app.spdx.json\n")
 
 	deep := w.walked(t)
@@ -315,7 +315,7 @@ func TestVerifyDerivationUsageRefusals(t *testing.T) {
 		{
 			name: "release mode: no --sboms, and no evidence section to derive them from",
 			args: func(w *derivedWorld) []string {
-				subjects := clitest.Place(t, filepath.Join(t.TempDir(), "subjects"), clitest.RecordedSHA+"  app.tar.gz\n")
+				subjects := tempFile(t, "subjects", clitest.RecordedSHA+"  app.tar.gz\n")
 
 				return []string{
 					"verify", "release", "--policy", clitest.WritePolicy(t, clitest.Policy), "--trusted-root", w.root,
@@ -360,7 +360,7 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 			tags: clitest.NoPins{},
 			shape: func(t *testing.T, w *derivedWorld) []string {
 				t.Helper()
-				clitest.Place(t, snapPath(w.snap, "files", "v1.0.0", url.PathEscape(".github/workflows/publish.yml")),
+				place(t, snapPath(w.snap, "files", "v1.0.0", url.PathEscape(".github/workflows/publish.yml")),
 					"jobs:\n  publish:\n    uses: acme/canon/.github/workflows/publish.yml@v1\n")
 
 				return w.vsa()
@@ -395,7 +395,7 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 				t.Helper()
 
 				return w.vsa("--policy", clitest.WritePolicy(t, clitest.Policy),
-					"--subjects", clitest.Place(t, filepath.Join(t.TempDir(), "subjects"), clitest.RecordedSHA+"  app.tar.gz\n"))
+					"--subjects", tempFile(t, "subjects", clitest.RecordedSHA+"  app.tar.gz\n"))
 			},
 			want: []string{
 				"the signing pins of acme/widget@v1.0.0: no evidence.publish is declared and the signer identity" +
@@ -517,7 +517,7 @@ func TestVerifyDerivationCloseFailure(t *testing.T) {
 // plan given on the command line is used as given.
 func TestVerifyDerivationKeepsExplicitPlan(t *testing.T) {
 	w := stageDerived(t, clitest.NoPins{}, nil)
-	plan := clitest.Place(t, filepath.Join(t.TempDir(), "plan"), strings.Repeat("7", 64)+"  planned.spdx.json\n")
+	plan := tempFile(t, "plan", strings.Repeat("7", 64)+"  planned.spdx.json\n")
 
 	e := w.env(t, clitest.ScriptedBV{})
 
@@ -590,7 +590,7 @@ func stageShipped(t *testing.T) *derivedWorld {
 		files["policy.json"] = strings.Replace(files["policy.json"], `"bundles": ["attestations-image.intoto.jsonl"]`,
 			`"bundles": ["attestations-image.intoto.jsonl"], "assetPrefixes": [{"prefix": "app.spdx", "planned": true}]`, 1)
 	})
-	clitest.Place(t, snapPath(deep.Dir, "releases", "v1.0.0", "assets", "checksums.txt"),
+	place(t, snapPath(deep.Dir, "releases", "v1.0.0", "assets", "checksums.txt"),
 		clitest.RecordedSHA+"  app.tar.gz\n"+sbomSHA+"  app.spdx.json\n")
 
 	return derivedOver(deep, clitest.NoPins{}, nil)
@@ -689,7 +689,7 @@ func TestVerifyDerivesWhatIsAbsent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := stageShipped(t)
 			e := w.env(t, clitest.ScriptedBV{})
-			manifest := clitest.Place(t, filepath.Join(t.TempDir(), "manifest"), given.SHA256+"  "+given.Name+"\n")
+			manifest := tempFile(t, "manifest", given.SHA256+"  "+given.Name+"\n")
 
 			args := []string{
 				"--policy", w.policy, "--trusted-root", w.root, "--repo", "acme/widget", "--tag", "v1.0.0",

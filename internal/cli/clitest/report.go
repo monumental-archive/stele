@@ -39,14 +39,3 @@ func DecodeReport(tb testing.TB, stdout string) *Report {
 
 	return doc
 }
-
-// Fact is the value of one named fact, "" when the report has none.
-func (r *Report) Fact(name string) string {
-	for _, f := range r.Facts {
-		if f.Name == name {
-			return f.Value
-		}
-	}
-
-	return ""
-}

@@ -3,17 +3,22 @@ package sourcechain_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sigstore/sigstore-go/pkg/testing/data"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/policy"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // notesRef is the ledger of the histories below.
@@ -165,5 +170,65 @@ func TestVerifyTagSignatureIsTheTrustedRoots(t *testing.T) {
 		if verdict != nil || err == nil || !strings.HasPrefix(err.Error(), tt.want) {
 			t.Errorf("%s: VerifyTagSignature = %v, %v, want a refusal starting %q", name, verdict, err, tt.want)
 		}
+	}
+}
+
+// TestReadVerdict: a published verdict is held against the tag's commit
+// and the link the ledger holds on it, and every read of one history
+// costs one walk of its chain.
+func TestReadVerdict(t *testing.T) {
+	t.Parallel()
+
+	r := clitest.NewSourceRepo(t)
+	commit := r.Commit("one")
+	r.Link(clitest.Policy, commit)
+
+	tags := []string{"v1.0.0", "v1.0.1"}
+	envelopes := map[string][]byte{}
+
+	for _, tag := range tags {
+		r.Annotated(tag, commit, "minter", true)
+		envelopes[tag] = r.SourceVerdict(tag)
+	}
+
+	doc, err := policyfile.Load([]byte(clitest.Policy))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p, pins := doc.Verify(), verify.Pins{Machinery: clitest.MachineryPin}
+	at := verify.Coords{Owner: "acme", Repo: "widget"}
+
+	var said []string
+
+	h := sourcechain.NewHistory(p, at.Repository(), open(t, r.Repo), r.BV, func(format string, args ...any) {
+		said = append(said, fmt.Sprintf(format, args...))
+	})
+	if len(said) != 0 {
+		t.Errorf("binding the history said %q, want nothing walked yet", said)
+	}
+
+	for _, tag := range tags {
+		at.Tag = tag
+
+		got, err := sourcechain.ReadVerdict(t.Context(), p, at, pins, h, envelopes[tag], r.BV)
+		if err != nil || got.Commit() != commit {
+			t.Errorf("ReadVerdict of %s = %+v, %v, want %s", tag, got, err, commit)
+		}
+	}
+
+	if want := []string{
+		"verify: link at " + commit[:12] + " verified",
+		"verify: chain acme/widget: 1 link(s) verified, ledger walk 1/1",
+	}; !slices.Equal(said, want) {
+		t.Errorf("two reads said %q, want one walk: %q", said, want)
+	}
+
+	at.Tag = "v2.0.0"
+
+	const absent = "verify: source verdict: tag v2.0.0 is not in the clone — fetch it"
+	if got, err := sourcechain.ReadVerdict(t.Context(), p, at, pins, h, envelopes["v1.0.0"], r.BV); got != nil ||
+		err == nil || err.Error() != absent {
+		t.Errorf("ReadVerdict = %+v, %v, want %q", got, err, absent)
 	}
 }

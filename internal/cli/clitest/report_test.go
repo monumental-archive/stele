@@ -8,21 +8,15 @@ import (
 	"github.com/monumental-archive/stele/internal/tbtest"
 )
 
-// TestDecodeReport: a report is read, a fact of it is found by name, and
-// output that is not one report is refused.
+// TestDecodeReport: a report is read, and output that is not one report is
+// refused.
 func TestDecodeReport(t *testing.T) {
 	t.Parallel()
 
-	doc := clitest.DecodeReport(t, `{"verdict": "PASS", "facts": [{"name": "a", "value": "1"},`+
-		` {"name": "b", "value": "2"}], "unread": true}`)
-	if doc.Verdict == nil || *doc.Verdict != "PASS" || doc.Subject != nil {
+	doc := clitest.DecodeReport(t, `{"verdict": "PASS", "facts": [{"name": "a", "value": "1"}], "unread": true}`)
+	if doc.Verdict == nil || *doc.Verdict != "PASS" || doc.Subject != nil || len(doc.Facts) != 1 ||
+		doc.Facts[0].Value != "1" {
 		t.Errorf("DecodeReport = %+v", doc)
-	}
-
-	for name, want := range map[string]string{"a": "1", "b": "2", "c": ""} {
-		if got := doc.Fact(name); got != want {
-			t.Errorf("Fact(%q) = %q, want %q", name, got, want)
-		}
 	}
 
 	got := tbtest.Refused(t, "", func(tb testing.TB) { tb.Helper(); clitest.DecodeReport(tb, "PASS") })

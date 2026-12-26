@@ -1,9 +1,6 @@
 // The production wiring itself: the constructors every other test
-// replaces, plus the adapters between this layer and the trust
-// boundary. Nothing here is a stand-in — the trusted roots and
-// bundles are upstream's own signed material, and the git repository
-// is a real one — because a constructor proven only through its fake
-// proves the fake.
+// replaces. The git repository is a real one, because a constructor
+// proven only through its fake proves the fake.
 
 package cli
 

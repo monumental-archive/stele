@@ -200,8 +200,9 @@ func (w *ReleaseWorld) Manifests(tb testing.TB) Manifests {
 	dir := tb.TempDir()
 	sbom := w.SBOMSHA + "  app.spdx.json\n"
 
-	return Manifests{
-		Subjects: Place(tb, filepath.Join(dir, "subjects.sha256"), w.AppSHA+"  app.tar.gz\n"+sbom),
-		SBOMs:    Place(tb, filepath.Join(dir, "sboms.sha256"), sbom),
-	}
+	WriteTree(tb, dir, map[string]string{
+		"subjects.sha256": w.AppSHA + "  app.tar.gz\n" + sbom, "sboms.sha256": sbom,
+	})
+
+	return Manifests{Subjects: filepath.Join(dir, "subjects.sha256"), SBOMs: filepath.Join(dir, "sboms.sha256")}
 }

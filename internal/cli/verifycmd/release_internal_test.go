@@ -10,7 +10,6 @@ package verifycmd
 import (
 	"bytes"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/chain"
@@ -35,7 +34,7 @@ func TestVerifyReleasePasses(t *testing.T) {
 		"--policy", px.Policy, "--trusted-root", px.Root,
 		"--repo", "acme/widget", "--tag", clitest.ReleaseTag,
 		"--subjects", manifests.Subjects, "--sboms", manifests.SBOMs,
-		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
+		"--signer-digest", clitest.SignerPin, "--machinery-digest", clitest.MachineryPin,
 	}, &stdout, &stderr)
 	if code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -46,7 +45,7 @@ func TestVerifyReleasePasses(t *testing.T) {
 		t.Fatalf("verdict = %v, want PASS", doc.Verdict)
 	}
 
-	if got := doc.Fact("sourceRevision"); got != clitest.ReleaseRev {
+	if got := factOf(doc, "sourceRevision"); got != clitest.ReleaseRev {
 		t.Fatalf("sourceRevision = %q, want %q", got, clitest.ReleaseRev)
 	}
 
@@ -68,9 +67,9 @@ func TestVerifyReleaseWithAPlan(t *testing.T) {
 	subjects := w.Manifests(t).Subjects
 
 	viewSHA := chain.SHA256Hex([]byte("the release view"))
-	sboms := clitest.Place(t, filepath.Join(t.TempDir(), "sboms.sha256"),
+	sboms := tempFile(t, "sboms.sha256",
 		w.SBOMSHA+"  app.spdx.json\n"+viewSHA+"  widget-1.2.3.spdx.json\n")
-	plan := clitest.Place(t, filepath.Join(t.TempDir(), "plan.sha256"), w.SBOMSHA+"  app.spdx.json\n")
+	plan := tempFile(t, "plan.sha256", w.SBOMSHA+"  app.spdx.json\n")
 
 	var stdout, stderr bytes.Buffer
 
@@ -79,7 +78,7 @@ func TestVerifyReleaseWithAPlan(t *testing.T) {
 		"--policy", px.Policy, "--trusted-root", px.Root,
 		"--repo", "acme/widget", "--tag", clitest.ReleaseTag,
 		"--subjects", subjects, "--sboms", sboms, "--inventories", plan,
-		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
+		"--signer-digest", clitest.SignerPin, "--machinery-digest", clitest.MachineryPin,
 	}, &stdout, &stderr)
 	if code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
@@ -114,7 +113,7 @@ func TestVerifyReleasePlanRefusals(t *testing.T) {
 			"a plan that names nothing",
 			func(t *testing.T) string {
 				t.Helper()
-				return clitest.Place(t, filepath.Join(t.TempDir(), "empty.sha256"), "\n")
+				return tempFile(t, "empty.sha256", "\n")
 			},
 			command.ExitUsage,
 		},
@@ -122,7 +121,7 @@ func TestVerifyReleasePlanRefusals(t *testing.T) {
 			"a plan line that is not a sha256sum record",
 			func(t *testing.T) string {
 				t.Helper()
-				return clitest.Place(t, filepath.Join(t.TempDir(), "bad.sha256"), "not a record\n")
+				return tempFile(t, "bad.sha256", "not a record\n")
 			},
 			command.ExitUsage,
 		},
@@ -131,7 +130,7 @@ func TestVerifyReleasePlanRefusals(t *testing.T) {
 			func(t *testing.T) string {
 				t.Helper()
 
-				return clitest.Place(t, filepath.Join(t.TempDir(), "absent-doc.sha256"),
+				return tempFile(t, "absent-doc.sha256",
 					chain.SHA256Hex([]byte("never shipped"))+"  sbom-npm-widget-1.2.3.spdx.json\n")
 			},
 			command.ExitRefused,
@@ -149,7 +148,7 @@ func TestVerifyReleasePlanRefusals(t *testing.T) {
 				"--policy", px.Policy, "--trusted-root", px.Root,
 				"--repo", "acme/widget", "--tag", clitest.ReleaseTag,
 				"--subjects", manifests.Subjects, "--sboms", manifests.SBOMs, "--inventories", tt.plan(t),
-				"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
+				"--signer-digest", clitest.SignerPin, "--machinery-digest", clitest.MachineryPin,
 			}, &stdout, &stderr)
 			if code != tt.want {
 				t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, tt.want, stdout.String(), stderr.String())
