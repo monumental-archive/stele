@@ -663,6 +663,20 @@ func TestTagsBounds(t *testing.T) {
 		}
 	})
 
+	t.Run("a tag outside the pattern is no release tag, so it is not even listed", func(t *testing.T) {
+		t.Parallel()
+
+		f := conformantTags()
+		f.refs["widget"] = append(f.refs["widget"],
+			gitrepo.TagRef{Name: "pkg-v1.0.0", ObjectSHA: tagObjSHA2, Annotated: true})
+
+		facts := tagFacts(t, runTags(t, f, &fakeTagVerifier{}))
+		if facts["tagsListed:widget"] != "1" || facts["tagsExcluded:widget"] != "0" ||
+			facts["tagsJudged:widget"] != "1" || facts["tagsUnjudgeable:widget"] != "0" {
+			t.Fatalf("facts = %+v, want the release tag alone listed and judged", facts)
+		}
+	})
+
 	t.Run("a torn listing dies loudly", func(t *testing.T) {
 		t.Parallel()
 

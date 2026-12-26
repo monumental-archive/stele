@@ -39,6 +39,7 @@ func TestJudgedFrom(t *testing.T) {
 		{"a tag no pattern bounds", nil, nil, "widget", "pkg-v1.0.0", true},
 		{"a tag outside the pattern, with a start", versions, starts, "widget", "pkg-v2.0.0", false},
 		{"a tag outside the pattern, without a start", versions, nil, "widget", "pkg-v2.0.0", false},
+		{"a tag outside the pattern and before the start", versions, starts, "widget", "1.9.3", false},
 		{"a tag the pattern selects, before the start", versions, starts, "widget", "v1.9.3", false},
 		{"a tag the pattern selects, at the start", versions, starts, "widget", "v1.10.0", true},
 		{"a tag the pattern selects that is no version", nightly, starts, "widget", "nightly", true},
