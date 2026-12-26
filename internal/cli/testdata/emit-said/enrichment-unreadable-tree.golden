@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+stele emit enrichment: the policy tree (--policy-tree): open TREE: permission denied

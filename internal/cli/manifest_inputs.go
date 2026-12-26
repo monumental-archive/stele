@@ -142,7 +142,7 @@ func splitOneClass(flagName, class, text string) ([]legSubjectSet, error) {
 				" and a path character in one names a place", flagName, class, n, target)
 		}
 
-		subjects, err := published.ParseSubjects(record + "\n")
+		subjects, err := published.ParseSubjects(record)
 		if err != nil {
 			return nil, fmt.Errorf("%s %s line %d: %w", flagName, class, n, err)
 		}

@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+emit: writing the predicate: --predicate-out: open COVERED/no/p: no such file or directory

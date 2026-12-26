@@ -1,0 +1,8 @@
+exit 1
+--- stdout
+verify: provenance 0cb8e39e5d07 verified (via app.tar.gz)
+verify: release decision verified: OPEN for v1.2.3
+verify: release acme/widget@v1.2.3: 2 attestation(s) opened over 2 subject(s), source revision COMMIT
+emit: source revision COMMIT
+--- stderr
+emit: writing the predicate: --out: open OUT: no such file or directory

@@ -156,8 +156,10 @@ func emitEnrichmentCmd(ctx context.Context, e *emitEnv, args []string) error {
 	if err != nil {
 		return command.UsageOf(flags.Name(), fmt.Errorf("the policy tree (--policy-tree): %w", err))
 	}
+	//mutants:equivalent statement_removal 2 defer\scommand.CloseSession(policyTree,\se.Stderr) <removed> exit closes it
 	defer command.CloseSession(policyTree, e.Stderr)
 
+	//mutants:equivalent string_literal 117 "" "mutated" it spells addresses, and no request is sent through it
 	trees := enrichTrees{args: ea, policyTree: policyTree, owner: owner, repo: repo, forge: e.NewForge(), urls: gh.New("")}
 
 	return e.Document(ea.out, func(doc io.Writer, log *command.Latch) error {

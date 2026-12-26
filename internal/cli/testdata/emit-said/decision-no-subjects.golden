@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+emit: writing the subjects: --subjects-out: open COVERED/no/s: no such file or directory

@@ -101,11 +101,13 @@ func TestLevelSourceSays(t *testing.T) {
 		"source": {
 			e: world(governed).proves(signedMeasurer{}), args: source("--shield", shield), swaps: swaps,
 		},
-		"source-unproven":    {e: world(refusing), args: source(), swaps: swaps},
-		"source-ungoverned":  {e: world(&levelForge{}), args: source(), swaps: swaps},
-		"source-no-trust":    {e: untrusted, args: source()},
-		"source-bare-ref":    {e: world(&levelForge{}), args: source("--ref", "main")},
-		"source-no-branch":   {e: world(&levelForge{}), args: source("--ref", "refs/heads/trunk")},
+		"source-unproven":   {e: world(refusing), args: source(), swaps: swaps},
+		"source-ungoverned": {e: world(&levelForge{}), args: source(), swaps: swaps},
+		"source-no-trust":   {e: untrusted, args: source()},
+		"source-bare-ref":   {e: world(&levelForge{}), args: source("--ref", "main")},
+		"source-no-branch": {
+			e: world(&levelForge{}), args: source("--ref", "refs/heads/trunk"), swaps: []string{"\x1f", "|"},
+		},
 		"source-no-subject":  {e: world(&levelForge{}), args: []string{"source"}},
 		"source-two-subject": {e: world(&levelForge{}), args: source("--org", "acme")},
 	})

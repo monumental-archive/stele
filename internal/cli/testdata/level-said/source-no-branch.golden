@@ -1,6 +1,6 @@
 exit 4
 --- stdout
-level: refs/heads/trunk: history unreadable: gitrepo: reading revisions of refs/heads/trunk: git log -z --first-parent --format=%H%P%cI%B refs/heads/trunk: exit status 128: fatal: ambiguous argument 'refs/heads/trunk': unknown revision or path not in the working tree.
+level: refs/heads/trunk: history unreadable: gitrepo: reading revisions of refs/heads/trunk: git log -z --first-parent --format=%H|%P|%cI|%B refs/heads/trunk: exit status 128: fatal: ambiguous argument 'refs/heads/trunk': unknown revision or path not in the working tree.
 Use '--' to separate paths from revisions, like this:
 'git <command> [<revision>...] -- [<file>...]'
 level: this forge cannot serve branch rules, so recorded controls have no corroboration

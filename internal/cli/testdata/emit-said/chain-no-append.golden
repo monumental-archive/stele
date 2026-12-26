@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+emit: genesis: founding the chain at REVISION
+emit: emitted SLSA_SOURCE_LEVEL_3 for REVISION
+emit: 1 signed link(s) written to LINKS — nothing appended or pushed
+--- stderr

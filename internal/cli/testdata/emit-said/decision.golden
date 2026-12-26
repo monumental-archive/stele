@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+predicate-type=https://acme.example/attestations/release-decision/v1
+--- stderr
