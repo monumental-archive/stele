@@ -7,6 +7,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/standin"
@@ -131,9 +133,25 @@ func holdScript(tb testing.TB, script string, files map[string]string, vars ...s
 func TestAdoptionGuideCommandsRun(t *testing.T) {
 	const guide = "../../docs/adoption.md"
 
+	// One document declares what every section of the guide adds.
+	policy := clitest.PolicyObject(t, clitest.Fence(t, guide, "json policy-auditor"))
+	maps.Copy(policy, clitest.PolicyObject(t, clitest.Fence(t, guide, "json policy-verifier")))
+
+	const artifact = "an artifact"
+
+	line := chain.SHA256Hex([]byte(artifact)) + "  app.tar.gz\n"
+
 	holdScript(t, strings.Join(clitest.Fences(t, guide, "sh"), "\n"), map[string]string{
-		"path/to/policy.json": clitest.Fences(t, guide, "json policy-floor")[0],
-	})
+		"policy.json": string(clitest.MustMarshal(t, policy)),
+		"claims.json": `{"rulesReadAt": "2026-01-01T00:00:00Z", "rulesetsUpdatedAt": [], "controls": []}`,
+
+		"subjects.txt": line, "sboms.txt": "",
+
+		"CITATION.cff":    "cff-version: 1.2.0\nversion: 1.0.0\ndate-released: 2026-01-01\n",
+		"dist/app.tar.gz": artifact,
+		"legs.txt":        "linux-amd64 " + line,
+		"bundles/attestations-binaries.intoto.jsonl/bundle.json": "{}",
+	}, "GITHUB_SHA="+strings.Repeat("a", 40), "GITHUB_ACTOR=you", "GITHUB_ACTOR_ID=1")
 }
 
 // TestHoldScriptReadsAsTheShellDoes: what a command is given is what the
