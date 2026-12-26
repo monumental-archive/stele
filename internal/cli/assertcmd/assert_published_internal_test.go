@@ -245,6 +245,12 @@ func TestAssertPublishedVerdicts(t *testing.T) {
 				pubA + "  ghcr.io/acme/widget\n",
 		},
 		{
+			name:   "images alone are something to prove",
+			stores: &pubStores{}, args: []string{"--images", f.images},
+			code: command.ExitOK, stdout: []string{"assert: PASS"},
+			written: pubA + "  ghcr.io/acme/widget\n",
+		},
+		{
 			name: "a release asset is fetched from the forge's public address",
 			stores: &pubStores{served: map[string]string{
 				"https://github.com/acme/widget/releases/download/v1.0.0/widget-linux.tar.gz": pubA,

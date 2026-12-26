@@ -383,6 +383,7 @@ func TestBasePinsFlag(t *testing.T) {
 	}{
 		{"no delimiter at all", []string{"org-pins"}, basePins{}, `--base-pins "org-pins" is not <scope>=<path>`},
 		{"an empty scope", []string{" =/a.toml"}, basePins{}, `--base-pins " =/a.toml" is not <scope>=<path>`},
+		{"neither", []string{"="}, basePins{}, `--base-pins "=" is not <scope>=<path>`},
 		{"an empty path", []string{"org-pins= "}, basePins{}, `--base-pins "org-pins= " is not <scope>=<path>`},
 		{
 			"one scope named twice",

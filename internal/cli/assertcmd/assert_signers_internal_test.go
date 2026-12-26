@@ -830,6 +830,13 @@ func TestLiveSignerForge(t *testing.T) {
 		}
 	}
 
+	// A refused read is said in the forge's own words, not as a 404.
+	_, _, refused := c.DefaultBranch(t.Context(), "acme", "refused")
+	if _, oerr := sf.OnDefaultBranch(t.Context(), "acme", "refused", onSHA); oerr == nil || refused == nil ||
+		oerr.Error() != refused.Error() {
+		t.Errorf("a repository the forge refuses: err = %v, want %v", oerr, refused)
+	}
+
 	signerForge := newAssertEnv(clitest.NewEnv(t)).newSignerForge
 
 	if _, s, ferr := signerForge(&listedForge{}, git); s != "" || ferr == nil ||
