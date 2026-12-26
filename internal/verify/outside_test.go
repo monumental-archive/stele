@@ -918,7 +918,9 @@ func otherClaim(t *testing.T) verify.StoredBundle {
 	stmt := recorded(t, "cli-v2.108.0-provenance.json")
 	stmt["predicateType"] = "https://in-toto.io/attestation/release/v0.2"
 
-	return verify.StoredBundle{URI: "https://store.example/release", Bundle: (&fakeBundle{Stmt: mustJSON(t, stmt)}).bytes(t)}
+	claim := &fakeBundle{Stmt: mustJSON(t, stmt)}
+
+	return verify.StoredBundle{URI: "https://store.example/release", Bundle: claim.bytes(t)}
 }
 
 // carrying is a release that carries that one bundle.
