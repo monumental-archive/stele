@@ -1394,7 +1394,9 @@ func (c *Client) downloadOnce(
 	}
 
 	client := *c.HTTP
-	client.Timeout += time.Duration(a.size/slowestStream) * time.Second
+	if client.Timeout > 0 { // none set is no limit, and has nothing to extend
+		client.Timeout += time.Duration(a.size/slowestStream) * time.Second
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
