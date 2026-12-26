@@ -13,8 +13,8 @@ import (
 // StoreView answers what a Store answers, asking it once: the first
 // answer for a repository and digest, bundles or refusal, is every later
 // one, but for an absence nobody waited out (BundlesNow), which is asked
-// about again. One view serves one release and is dropped with it, so what it remembers never outlives
-// the question.
+// about again. One view serves one release and is dropped with it, so what
+// it remembers never outlives the question.
 //
 // The engine's entry points take this type and not a Store, so no
 // caller can hand them a store that forgets. A view takes no lock, and

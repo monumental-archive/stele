@@ -498,6 +498,7 @@ func (pp *provenancePass) published(ctx context.Context, s Subject, store *Store
 // carries attestations this build cannot read as such, so that nobody is
 // told to look for evidence that is there.
 func (pp *provenancePass) unverifiable() string {
+	//mutants:equivalent conditional_binary 5 > != a count is never negative
 	if pp.envelopes > 0 {
 		return fmt.Sprintf(
 			", and the release carries %d attestation(s) in a form this build does not verify", pp.envelopes,

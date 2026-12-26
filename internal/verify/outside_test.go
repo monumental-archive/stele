@@ -572,7 +572,7 @@ func TestReleaseCoverage(t *testing.T) {
 }
 
 // TestReleaseUnderNoKnownStanceIsStrict: only the lax stance, by its own
-// name, loosens anything.
+// name, loosens anything, and under any other an exact release passes.
 func TestReleaseUnderNoKnownStanceIsStrict(t *testing.T) {
 	t.Parallel()
 
@@ -582,6 +582,11 @@ func TestReleaseUnderNoKnownStanceIsStrict(t *testing.T) {
 		_, err := w.verified(t, verify.Contents{Subjects: w.attested(t)[1:], Coverage: stance})
 		if want := "verify: provenance covers a subject this release does not claim"; err == nil || err.Error() != want {
 			t.Errorf("Release under %q = %v, want %q", stance, err, want)
+		}
+
+		// The release that states its files as the statement does verifies.
+		if _, err := w.verified(t, verify.Contents{Subjects: w.attested(t), Coverage: stance}); err != nil {
+			t.Errorf("Release under %q, every file stated = %v", stance, err)
 		}
 
 		// Its files under other names than the statement's, too.
@@ -706,6 +711,24 @@ func TestReleaseReadsProvenanceTheReleaseCarries(t *testing.T) {
 			carried: carrying, cites: []string{asset},
 		},
 		{
+			name:  "provenance carried after another claim",
+			store: func(verify.StoredBundle) ([]verify.StoredBundle, error) { return nil, verify.ErrNothingStored },
+			carried: func(t *testing.T, own verify.StoredBundle) verify.Carried {
+				t.Helper()
+
+				return verify.Carried{Bundles: []verify.StoredBundle{otherClaim(t), own}}
+			},
+			cites: []string{asset},
+		},
+		{
+			name: "provenance stored after another claim",
+			store: func(own verify.StoredBundle) ([]verify.StoredBundle, error) {
+				return []verify.StoredBundle{otherClaim(t), {URI: stored, Bundle: own.Bundle}}, nil
+			},
+			carried: func(*testing.T, verify.StoredBundle) verify.Carried { return verify.Carried{} },
+			cites:   []string{stored},
+		},
+		{
 			name: "the same bundle in both places",
 			store: func(own verify.StoredBundle) ([]verify.StoredBundle, error) {
 				return []verify.StoredBundle{{URI: stored, Bundle: respelled(own.Bundle)}}, nil
@@ -744,6 +767,12 @@ func TestReleaseReadsProvenanceTheReleaseCarries(t *testing.T) {
 			want:    subject + "no attestation retrievable: the store holds no attestations for this digest" + bare,
 		},
 		{
+			name:    "proof in one bare envelope",
+			store:   func(verify.StoredBundle) ([]verify.StoredBundle, error) { return nil, nil },
+			carried: func(*testing.T, verify.StoredBundle) verify.Carried { return verify.Carried{Envelopes: 1} },
+			want:    subject + "no verified provenance covers this subject" + strings.Replace(bare, "2", "1", 1),
+		},
+		{
 			name:    "bare envelopes, and a store that answers with nothing",
 			store:   func(verify.StoredBundle) ([]verify.StoredBundle, error) { return nil, nil },
 			carried: func(*testing.T, verify.StoredBundle) verify.Carried { return verify.Carried{Envelopes: 2} },
@@ -752,15 +781,10 @@ func TestReleaseReadsProvenanceTheReleaseCarries(t *testing.T) {
 		{
 			name:  "proof nowhere",
 			store: func(verify.StoredBundle) ([]verify.StoredBundle, error) { return nil, verify.ErrNothingStored },
-			carried: func(t *testing.T, own verify.StoredBundle) verify.Carried {
+			carried: func(t *testing.T, _ verify.StoredBundle) verify.Carried {
 				t.Helper()
 
-				// Another claim about the same files is no provenance.
-				stmt := recorded(t, "cli-v2.108.0-provenance.json")
-				stmt["predicateType"] = "https://in-toto.io/attestation/release/v0.2"
-				other := (&fakeBundle{Stmt: mustJSON(t, stmt)}).bytes(t)
-
-				return verify.Carried{Bundles: []verify.StoredBundle{{URI: own.URI, Bundle: other}}}
+				return verify.Carried{Bundles: []verify.StoredBundle{otherClaim(t)}}
 			},
 			want: subject + "no attestation retrievable: the store holds no attestations for this digest",
 		},
@@ -791,7 +815,7 @@ func TestReleaseReadsProvenanceTheReleaseCarries(t *testing.T) {
 				w.pins, verify.NewStoreView(everywhere{bundles: held, err: err}), fakeBV{}, discardLog)
 			if tt.want != "" {
 				if err == nil || !strings.HasPrefix(err.Error(), tt.want) ||
-					strings.Contains(err.Error(), "in a form") != strings.HasSuffix(tt.want, bare) {
+					strings.Contains(err.Error(), "in a form") != strings.Contains(tt.want, "in a form") {
 					t.Errorf("Release = %v, want %q", err, tt.want)
 				}
 
@@ -884,6 +908,17 @@ func TestACarriedBundleIsNotWaitedFor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// otherClaim is a bundle about the recorded cli/cli files that is no
+// provenance of them: what the forge says of a release it holds.
+func otherClaim(t *testing.T) verify.StoredBundle {
+	t.Helper()
+
+	stmt := recorded(t, "cli-v2.108.0-provenance.json")
+	stmt["predicateType"] = "https://in-toto.io/attestation/release/v0.2"
+
+	return verify.StoredBundle{URI: "https://store.example/release", Bundle: (&fakeBundle{Stmt: mustJSON(t, stmt)}).bytes(t)}
 }
 
 // carrying is a release that carries that one bundle.
