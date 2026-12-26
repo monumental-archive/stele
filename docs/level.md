@@ -279,6 +279,7 @@ could is downloaded whole. It is a document when it says so itself:
 | an evidence manifest | top-level `schema`, `classes` and `entries` |
 | a Sigstore bundle | top-level `verificationMaterial` with `dsseEnvelope` or `messageSignature`, in the file or in its first line |
 | an attestation envelope | top-level `payloadType`, `payload` and `signatures`, likewise |
+| a signed statement | top-level `payloadType`, `statement` and `bundle`: the envelope a source verdict is published in |
 | a triage decision | an `@context` in the OpenVEX namespace |
 
 Its name, its suffix and the content type its uploader gave it decide
@@ -294,10 +295,10 @@ A registry subject is measured like a file: its digest's attestations
 are fetched and the build provenance among them is measured, and on the
 dependency leg it is an artifact the inventory question is asked about.
 
-An asset that could not be read is not taken for either. Unless its
-provenance shows it to be an artifact, or a published inventory covers
-the release whatever it was, the surface is unreached and its account
-names the asset and the error.
+An asset that could not be read may be an artifact, an inventory or a
+triage decision, and nothing else that was read answers for all three. So
+a release with one is not judged on the rest: on both legs the surface is
+unreached, and its account names the asset and the error.
 
 The release's claim is read, never reconstructed. A release with no
 evidence manifest contributes no registry subject and the walk says so

@@ -626,8 +626,8 @@ func (la *levelArgs) buildOnRelease(
 	out *command.Latch,
 ) {
 	rel := la.releaseSubjects(ctx, forge, out)
-	if rel.missing != "" {
-		surface.Missing = append(surface.Missing, rel.missing)
+	if len(rel.missing) > 0 {
+		surface.Missing = append(surface.Missing, rel.missing...)
 
 		return
 	}
@@ -654,14 +654,6 @@ func (la *levelArgs) buildOnRelease(
 	measured := make([]level.Subject, 0, len(rel.subjects))
 
 	for _, sub := range rel.subjects {
-		if sub.digest == "" {
-			// Only an unread asset has none: the store cannot be asked
-			// about bytes nobody has named.
-			surface.Missing = append(surface.Missing, unreadAsset(rel.tag, sub))
-
-			continue
-		}
-
 		s := level.Subject{Name: sub.name}
 
 		bundles, err := forge.Attestations(ctx, la.owner, la.name, sub.digest)
@@ -682,16 +674,6 @@ func (la *levelArgs) buildOnRelease(
 		// release carries is the certificate's to say, and the
 		// detectors read it from there.
 		la.measureProvenance(measurer, &s, bundles, sub.digest, nil)
-
-		if !s.Verified && sub.unread != nil {
-			// Provenance would have shown it to be an artifact. With
-			// none, it is an unproven artifact or evidence about the
-			// release: this run cannot say which, and only the first
-			// would refute.
-			surface.Missing = append(surface.Missing, unreadAsset(rel.tag, sub))
-
-			continue
-		}
 
 		if sub.registry {
 			registry++
@@ -758,13 +740,6 @@ func (la *levelArgs) measureProvenance(
 
 		return
 	}
-}
-
-// unreadAsset is the account a release surface owes for an asset that
-// could not be asked what it is.
-func unreadAsset(tag string, sub releaseSubject) string {
-	return fmt.Sprintf("release %s: asset %s could not be read, so whether it is an artifact or evidence"+
-		" about the release is unknown: %v", tag, sub.name, sub.unread)
 }
 
 // declaredBuild is what a build's provenance declares about it: the
@@ -1046,8 +1021,8 @@ func (la *levelArgs) dependencyOnRelease(
 	out *command.Latch,
 ) {
 	rel := la.releaseSubjects(ctx, forge, out)
-	if rel.missing != "" {
-		surface.Missing = append(surface.Missing, rel.missing)
+	if len(rel.missing) > 0 {
+		surface.Missing = append(surface.Missing, rel.missing...)
 
 		return
 	}
@@ -1059,39 +1034,22 @@ func (la *levelArgs) dependencyOnRelease(
 		invs[d.Asset.Name] = d.Content
 	}
 
-	// The draft asks that a producer inventory the dependencies of
-	// every version they RELEASE. A union document covering the whole
-	// release covers each of its artifacts; requiring one document per
-	// artifact was this tool inventing a publishing convention, and it
-	// refused a release that ships exactly one complete inventory.
-	covered := inventoryCovers(invs)
 	names := make([]string, 0, len(rel.subjects))
 
 	for _, sub := range rel.subjects {
-		// With no covering inventory, an asset this run could not read
-		// might be it, and might be no artifact at all. A covering one
-		// answers for whatever the asset was.
-		if sub.unread != nil && !covered {
-			surface.Missing = append(surface.Missing, unreadAsset(rel.tag, sub))
-
-			continue
-		}
-
 		names = append(names, sub.name)
-	}
-
-	if len(surface.Missing) > 0 {
-		// A partial population is not judged (stele#252).
-		out.Logf("level: release %s: %d asset(s) could not be read, so no artifact is judged", rel.tag, len(surface.Missing))
-
-		return
 	}
 
 	if len(inventories) == 0 {
 		out.Logf("level: release %s: none of its assets is an inventory", rel.tag)
 	}
 
-	if covered {
+	// The draft asks that a producer inventory the dependencies of
+	// every version they RELEASE. A union document covering the whole
+	// release covers each of its artifacts; requiring one document per
+	// artifact was this tool inventing a publishing convention, and it
+	// refused a release that ships exactly one complete inventory.
+	if inventoryCovers(invs) {
 		ev.Inventoried = append(ev.Inventoried, names...)
 	} else {
 		ev.Uninventoried = append(ev.Uninventoried, names...)
@@ -1509,18 +1467,14 @@ type releaseSubject struct {
 	// provenance attests joined to its digest — one image name may
 	// carry several digests, and each is its own artifact.
 	name string
-	// digest is bare sha256 hex, the shape the store's door takes. An
-	// unread asset the forge states none for has none.
+	// digest is bare sha256 hex, the shape the store's door takes.
 	digest   string
 	registry bool
-	// unread is why the asset could not be asked what it is: it may be
-	// evidence about the release and no artifact. Nil for an artifact.
-	unread error
 }
 
 // releaseRead is what looking for a release to measure came to: its tag
-// and what it published, or the absence to report when there is no
-// release to measure.
+// and what it published, or the absences to report when there is no
+// release to measure, or not all of one.
 type releaseRead struct {
 	tag      string
 	contents *shipped.Release
@@ -1529,7 +1483,7 @@ type releaseRead struct {
 	// not be read, and empty where every one was: what the release
 	// published outside its assets is then unknown.
 	registryUnread string
-	missing        string
+	missing        []string
 }
 
 // releaseSubjects finds the release to measure and the artifacts it
@@ -1545,6 +1499,10 @@ type releaseRead struct {
 // each, and "no release" is one of four different facts here — never
 // published, unreadable, assets unreadable, or published with no
 // artifact.
+//
+// A release with an asset that could not be read is not judged on the
+// rest (stele#252): the asset may be an artifact, an inventory or a
+// triage decision, and no other document answers for all three.
 func (la *levelArgs) releaseSubjects(
 	ctx context.Context, forge gh.Forge, out *command.Latch,
 ) releaseRead {
@@ -1555,7 +1513,7 @@ func (la *levelArgs) releaseSubjects(
 		if err != nil {
 			out.Logf("level: releases unreadable: %v", err)
 
-			return releaseRead{missing: fmt.Sprintf("this repository's releases could not be listed: %v", err)}
+			return releaseRead{missing: []string{fmt.Sprintf("this repository's releases could not be listed: %v", err)}}
 		}
 
 		tag = newestRelease(tags)
@@ -1564,26 +1522,28 @@ func (la *levelArgs) releaseSubjects(
 	if tag == "" {
 		out.Logf("level: this repository has published no release this tool can order")
 
-		return releaseRead{missing: "this repository has published no release this tool can order"}
+		return releaseRead{missing: []string{"this repository has published no release this tool can order"}}
 	}
 
 	contents, err := shipped.Read(ctx, forge, la.owner, la.name, tag)
 	if err != nil {
 		out.Logf("level: release %s: assets unreadable: %v", tag, err)
 
-		return releaseRead{missing: fmt.Sprintf("release %s was found and its assets could not be listed: %v", tag, err)}
+		return releaseRead{missing: []string{
+			fmt.Sprintf("release %s was found and its assets could not be listed: %v", tag, err),
+		}}
+	}
+
+	if len(contents.Unread) > 0 {
+		out.Logf("level: release %s: %d asset(s) could not be read, so no artifact is judged", tag, len(contents.Unread))
+
+		return releaseRead{missing: unreadAssets(tag, contents.Unread)}
 	}
 
 	read := releaseRead{tag: tag, contents: contents}
 
 	for _, a := range contents.Artifacts {
 		read.subjects = append(read.subjects, releaseSubject{name: a.Name, digest: a.SHA256})
-	}
-
-	for _, u := range contents.Unread {
-		read.subjects = append(read.subjects, releaseSubject{
-			name: u.Asset.Name, digest: u.Asset.SHA256, unread: u.Err,
-		})
 	}
 
 	slices.SortFunc(read.subjects, func(a, b releaseSubject) int { return strings.Compare(a.name, b.name) })
@@ -1595,14 +1555,28 @@ func (la *levelArgs) releaseSubjects(
 	}
 
 	if read.registryUnread != "" {
-		return releaseRead{missing: read.registryUnread}
+		return releaseRead{missing: []string{read.registryUnread}}
 	}
 
 	missing := fmt.Sprintf("release %s publishes no artifact: every one of its %d asset(s) is evidence about it,"+
 		" and it names none outside them", tag, len(contents.Documents))
 	out.Logf("level: %s", missing)
 
-	return releaseRead{missing: missing}
+	return releaseRead{missing: []string{missing}}
+}
+
+// unreadAssets is the account a release surface owes for each asset that
+// could not be asked what it is, in name order.
+func unreadAssets(tag string, unread []shipped.Unread) []string {
+	out := make([]string, 0, len(unread))
+	for _, u := range unread {
+		out = append(out, fmt.Sprintf("release %s: asset %s could not be read, so whether it is an artifact or"+
+			" evidence about the release is unknown: %v", tag, u.Asset.Name, u.Err))
+	}
+
+	slices.Sort(out)
+
+	return out
 }
 
 // nameRegistrySubjects adds what the release published somewhere other

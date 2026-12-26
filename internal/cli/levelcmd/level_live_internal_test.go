@@ -270,7 +270,7 @@ func TestReleaseSubjectsUnreadable(t *testing.T) {
 		f := &levelForge{err: errors.New("the forge is down")}
 
 		got := la.releaseSubjects(t.Context(), f, command.NewLatch(&strings.Builder{}))
-		if got.missing != tt.want || got.tag != "" || got.subjects != nil {
+		if !slices.Equal(got.missing, []string{tt.want}) || got.tag != "" || got.subjects != nil {
 			t.Errorf("%s: releaseSubjects = %+v, want only the absence %q", tt.name, got, tt.want)
 		}
 	}

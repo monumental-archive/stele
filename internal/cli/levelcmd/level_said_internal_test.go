@@ -267,15 +267,12 @@ func TestLevelReleaseSays(t *testing.T) {
 	}
 
 	// One artifact's provenance lies behind two bundles that are not it:
-	// one that does not verify, and one that proves something else. The
-	// other's asset cannot be read, and proven provenance is not asked for
-	// the asset.
+	// one that does not verify, and one that proves something else.
 	signed := release()
 	signed.bundles = map[string][]jsonx.Raw{
 		linuxDigest:  {jsonx.Raw("forged"), jsonx.Raw("a verdict"), jsonx.Raw("signed provenance")},
 		darwinDigest: {jsonx.Raw("signed provenance")},
 	}
-	signed.assetErrs = map[string]error{"widget_darwin": errors.New("HTTP 403")}
 
 	torn := release()
 	torn.assetErrs = map[string]error{"widget_darwin": errors.New("HTTP 403"), "widget.spdx.json": errors.New("HTTP 403")}

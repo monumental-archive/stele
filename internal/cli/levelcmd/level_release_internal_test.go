@@ -11,6 +11,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -147,4 +149,55 @@ func TestLevelCountsOnlyUnreadAssets(t *testing.T) {
 	if want := "— release: " + account + `"`; !strings.Contains(got.report, want) {
 		t.Errorf("the surface's account does not carry %q:\n%s", want, got.report)
 	}
+}
+
+// TestLevelDoesNotRefuteTriageOnAFailedRead: a finding is undecided only
+// where every decision the release published was read. The asset that
+// could not be is the decision.
+func TestLevelDoesNotRefuteTriageOnAFailedRead(t *testing.T) {
+	t.Parallel()
+
+	const decisions = "widget.openvex.json"
+
+	f := &unreadForge{assetErrs: map[string]error{decisions: errors.New("HTTP 502")}}
+	f.levelForge = releaseWithInventory()
+	f.assets = append(f.assets, decisions)
+
+	got := measuresRelease(t, levelWorld(t, f, nil), "dependency")
+	got.holds(t, `"dependency/triaged","value":"UNDETERMINED: `,
+		"level: release v1.0.0: 1 asset(s) could not be read, so no artifact is judged")
+
+	if want := "release v1.0.0: asset " + decisions + " could not be read"; !strings.Contains(got.report, want) {
+		t.Errorf("the surface's account does not carry %q:\n%s", want, got.report)
+	}
+}
+
+// TestLevelBuildReadsAnOrganisationsRelease: a release published with
+// everything this tool's own evidence layout puts beside its artifacts
+// has the artifacts it was built with and no others.
+func TestLevelBuildReadsAnOrganisationsRelease(t *testing.T) {
+	t.Parallel()
+
+	verdict, err := os.ReadFile(filepath.Join("..", "..", "shipped", "testdata", "signed-statement-seed.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f := &levelForge{tags: []string{"v0.2.4"}, files: iiifRelease(t)}
+	f.assets = append(iiifAssets(f.files), "source-verdict.json")
+	f.files["source-verdict.json"] = verdict
+
+	// The recorded release ships an image alone; these are archives beside it.
+	for _, target := range []string{"darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64"} {
+		name := target + ".tar.gz"
+		f.assets = append(f.assets, name)
+		f.files[name] = []byte("\x1f\x8b\x08 " + target)
+	}
+
+	measuresRelease(t, levelWorld(t, f, nil), "build").holds(t,
+		`"build/provenance-exists","value":"REFUTED: 5 of 5 published artifact(s) carry no provenance identifying them: `+
+			`[darwin-amd64.tar.gz darwin-arm64.tar.gz linux-amd64.tar.gz linux-arm64.tar.gz `+iiifImage+`]`,
+		"level: source-verdict.json is an evidence document, not a build subject",
+		"level: release v0.2.4: 5 artifact(s) measured (4 file, 1 registry)",
+	)
 }

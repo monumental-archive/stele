@@ -98,7 +98,6 @@ func TestBuildReleaseStoreUnreadable(t *testing.T) {
 		image     bool
 		attErrs   map[string]error
 		assetErrs map[string]error
-		stated    map[string]string
 		bundles   map[string][]jsonx.Raw
 		want      []string
 		subjects  int
@@ -142,21 +141,11 @@ func TestBuildReleaseStoreUnreadable(t *testing.T) {
 			blind: true,
 		},
 		{
-			// Provenance shows an asset to be an artifact whatever became
-			// of the read that asks.
+			// Nothing else that was read answers for it: provenance for
+			// the digest the forge states does not say what it is.
 			name:      "an unreadable file the store proves",
 			assetErrs: map[string]error{"widget_darwin": throttled},
 			bundles:   map[string][]jsonx.Raw{linuxDigest: {prov}, darwinDigest: {prov}},
-			subjects:  2,
-			want:      []string{`"build/provenance-exists","value":"HELD: all 2 published artifact(s) carry provenance`},
-		},
-		{
-			// With no digest stated for it the store cannot be asked, and
-			// the file beside it is still not judged alone.
-			name:      "an unreadable file with no digest stated",
-			assetErrs: map[string]error{"widget_darwin": throttled},
-			stated:    map[string]string{"widget_linux": linuxDigest, "widget_darwin": ""},
-			bundles:   map[string][]jsonx.Raw{linuxDigest: {prov}, "": {prov}},
 			want: []string{"release: release v1.0.0: asset widget_darwin could not be read, so whether it is an" +
 				" artifact or evidence about the release is unknown: HTTP 403: API rate limit exceeded"},
 			blind: true,
@@ -173,10 +162,6 @@ func TestBuildReleaseStoreUnreadable(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := unreadRelease(t, tt.image)
 			f.attErrs, f.assetErrs, f.bundles = tt.attErrs, tt.assetErrs, tt.bundles
-
-			if tt.stated != nil {
-				f.stated = tt.stated
-			}
 
 			e := streamEnv(t, f, clitest.ScriptedOCI{}, map[string]*trust.Verified{
 				"release provenance": {SAN: dbSAN, Payload: []byte(provenanceFor(t, "sha256:"+linuxDigest))},
@@ -206,10 +191,9 @@ func subjectNames(ev *level.Evidence) []string {
 
 // TestDependencyReleaseAssetUnreadable: on the Dependency leg the
 // release gather reads no store, but it asks each asset what it is.
-// When no covering inventory was found, an asset it could not read
-// might have been the inventory, or might be evidence rather than an
-// uninventoried artifact; either way a read error is not "not
-// inventoried", and the surface is unreached.
+// One it could not read might be the inventory, a triage decision or an
+// uninventoried artifact; a read error is none of them, and the surface
+// is unreached.
 func TestDependencyReleaseAssetUnreadable(t *testing.T) {
 	refused := errors.New("HTTP 403: API rate limit exceeded")
 	inventory := []byte(`{"spdxVersion":"SPDX-2.3","packages":[{"externalRefs":[` +
@@ -220,7 +204,6 @@ func TestDependencyReleaseAssetUnreadable(t *testing.T) {
 		extra     map[string][]byte
 		assetErrs map[string]error
 		want      []string
-		unwanted  string
 	}{
 		{
 			name:      "an unreadable asset might have been the inventory",
@@ -242,14 +225,16 @@ func TestDependencyReleaseAssetUnreadable(t *testing.T) {
 			},
 		},
 		{
-			// A covering inventory answers for every artifact whatever
-			// the unread asset was, so the read error changes nothing.
-			name:      "a covering inventory makes an unread asset immaterial",
+			// A covering inventory answers whether there is one, and not
+			// whether the unread asset was a triage decision.
+			name:      "an unreadable asset beside a covering inventory",
 			extra:     map[string][]byte{"widget.spdx.json": inventory},
 			assetErrs: map[string]error{"widget_darwin": refused},
-			want: []string{`"dependency/inventory","value":"HELD: a published inventory covers all 2` +
-				` published artifact(s)"`},
-			unwanted: "could not be read",
+			want: []string{
+				`"dependency/inventory","value":"UNDETERMINED: 1 of the 1 surface(s)`,
+				"release v1.0.0: asset widget_darwin could not be read, so whether it is an artifact or" +
+					" evidence about the release is unknown: HTTP 403: API rate limit exceeded",
+			},
 		},
 		{
 			// Unchanged: every asset read and none is an inventory.
@@ -282,10 +267,6 @@ func TestDependencyReleaseAssetUnreadable(t *testing.T) {
 				if !strings.Contains(doc.String(), want) {
 					t.Errorf("the report does not carry %q:\n%s", want, doc.String())
 				}
-			}
-
-			if tt.unwanted != "" && strings.Contains(doc.String(), tt.unwanted) {
-				t.Errorf("the report carries %q:\n%s", tt.unwanted, doc.String())
 			}
 		})
 	}

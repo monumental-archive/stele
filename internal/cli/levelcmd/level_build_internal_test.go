@@ -368,6 +368,7 @@ func TestBuildReleaseSurfaceReportsItsAbsence(t *testing.T) {
 				f := &storeForgeStream{}
 				f.tags = []string{"v1.0.0"}
 				f.assets = []string{"widget"}
+				f.files = map[string][]byte{"widget": []byte("\x7fELF")}
 
 				return f
 			}(),

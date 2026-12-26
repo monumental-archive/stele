@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/sha256sum"
@@ -42,6 +43,9 @@ const (
 	// Envelope is an attestation's DSSE envelope with no bundle around
 	// it, or a JSON-lines file of them.
 	Envelope Kind = "attestation envelope"
+	// SignedStatement is a statement and the bundle that signs it, in
+	// this module's own envelope: a source verdict is published as one.
+	SignedStatement Kind = "signed statement"
 	// TriageDecision is an OpenVEX document.
 	TriageDecision Kind = "triage decision"
 )
@@ -200,6 +204,14 @@ func isDigestManifest(content []byte) bool {
 	return err == nil && len(records) > 0
 }
 
+// isSignedStatement reports whether the text is the envelope the chain
+// ledger and a source verdict carry a signed statement in.
+func isSignedStatement(content []byte) bool {
+	env, err := jsonx.DecodeForeign[chain.Envelope](content)
+
+	return err == nil && env.PayloadType != nil && env.Statement != nil && env.Bundle != nil
+}
+
 // members is a JSON object by its top-level members, each left as it is
 // written.
 type members map[string]jsonx.Raw
@@ -220,6 +232,10 @@ func (m members) has(names ...string) bool {
 func kindOf(content []byte) (Kind, bool) {
 	if isDigestManifest(content) {
 		return DigestManifest, true
+	}
+
+	if isSignedStatement(content) {
+		return SignedStatement, true
 	}
 
 	if whole, err := jsonx.DecodeForeign[members](content); err == nil {

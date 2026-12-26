@@ -99,6 +99,11 @@ func TestReadSaysWhatEachAssetIs(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	verdict, err := os.ReadFile("testdata/signed-statement-seed.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	const (
 		mark       = "\ufeff"
 		dependency = `{"spdxVersion":"SPDX-2.3","packages":[]}`
@@ -169,6 +174,10 @@ func TestReadSaysWhatEachAssetIs(t *testing.T) {
 		{name: "a manifest of no classes", content: `{"schema":5,"entries":[]}`, read: true},
 		{name: "a manifest of no entries", content: `{"schema":5,"classes":[]}`, read: true},
 		{name: "a manifest of no schema", content: `{"classes":[],"entries":[]}`, read: true},
+		{name: "this module's own envelope", content: string(verdict), kind: shipped.SignedStatement},
+		{name: "an envelope with no bundle in it", content: `{"payloadType":"a","statement":""}`, read: true},
+		{name: "a bundle and no statement", content: `{"payloadType":"a","bundle":{}}`, read: true},
+		{name: "a statement of no type", content: `{"statement":"","bundle":{}}`, read: true},
 		{name: "a bundle that signs nothing", content: `{"verificationMaterial":{}}`, read: true},
 		{name: "an attestation with nothing to verify it by", content: `{"dsseEnvelope":{}}`, read: true},
 		{name: "a signature with nothing to verify it by", content: `{"messageSignature":{}}`, read: true},
@@ -320,7 +329,13 @@ func FuzzRead(f *testing.F) {
 		f.Fatal(err)
 	}
 
+	verdict, err := os.ReadFile("testdata/signed-statement-seed.jsonl")
+	if err != nil {
+		f.Fatal(err)
+	}
+
 	f.Add(recorded, true)
+	f.Add(verdict, true)
 	f.Add([]byte("\ufeff\n"+`{"spdxVersion":"SPDX-2.3"}`), true)
 	f.Add([]byte(digest+"  a\r\n"), true)
 	f.Add([]byte("\x7fELF"), false)
