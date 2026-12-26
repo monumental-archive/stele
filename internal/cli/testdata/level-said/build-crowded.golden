@@ -1,0 +1,9 @@
+exit 4
+--- stdout
+level: release v1.0.0: stopped looking for a digest manifest after 12 asset(s)
+level: release v1.0.0: stopped looking for an evidence manifest after 12 of 13 asset(s); registry subjects, if the release names any, are not counted
+level: release v1.0.0: no asset lists artifact digests, so its artifacts cannot be located
+level: build acme/widget: BUILD SLSA_BUILD_LEVEL_0 [1:UNDETERMINED 2:UNDETERMINED 3:UNDETERMINED]
+level: CANNOT_JUDGE
+--- stderr
+stele level: the run could not see enough to judge

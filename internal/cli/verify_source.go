@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -47,13 +48,13 @@ func (va *verifyArgs) loadSourceVSA() error {
 }
 
 // runSourceVSA fetches the verdict asset and runs the one read.
-func runSourceVSA(ctx context.Context, e *env, va *verifyArgs, out *latch) (*verifyOutcome, error) {
+func runSourceVSA(ctx context.Context, e *verifyEnv, va *verifyArgs, out *command.Latch) (*verifyOutcome, error) {
 	if va.p.Source == nil {
 		return nil, errors.New("verify: the policy declares no source section — " +
 			"a source verdict names its resource")
 	}
 
-	envelope, err := e.newForge().Asset(ctx, va.coords.Owner, va.coords.Repo, va.tag, va.sourceAsset)
+	envelope, err := e.NewForge().Asset(ctx, va.coords.Owner, va.coords.Repo, va.tag, va.sourceAsset)
 	if err != nil {
 		return nil, fmt.Errorf("verify: source verdict asset %s of %s@%s: %w",
 			va.sourceAsset, va.coords.Slug(), va.tag, err)
@@ -66,14 +67,14 @@ func runSourceVSA(ctx context.Context, e *env, va *verifyArgs, out *latch) (*ver
 
 	pins := verify.Pins{Machinery: va.machineryPin}
 
-	history := newSourceHistory(va.p, va.coords.Repository(), g, va.bv, out.logf)
+	history := newSourceHistory(va.p, va.coords.Repository(), g, va.bv, out.Logf)
 
 	verdict, err := readSourceVerdict(ctx, va.p, va.coords, pins, history, envelope, va.bv)
 	if err != nil {
 		return nil, err
 	}
 
-	out.logf("verify: source verdict %s@%s: commit %s, levels %v",
+	out.Logf("verify: source verdict %s@%s: commit %s, levels %v",
 		va.coords.Slug(), va.tag, verdict.Commit(), verdict.Levels())
 
 	return &verifyOutcome{

@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+derive vex-subjects: POLICY declares no blastRadius section — the base-layer classification this join reads has no source

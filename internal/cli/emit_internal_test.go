@@ -17,6 +17,8 @@ import (
 
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/chain/chaintest"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/policy"
@@ -74,14 +76,12 @@ func (fakeEmitSigner) Check(context.Context) error { return nil }
 
 // emitsChain scripts what a chain emission is handed: its repository,
 // or why that cannot be opened, its signer and its clock.
-func (e *env) emitsChain(t *testing.T, g emit.Git, gitErr error) {
+func (e *emitEnv) emitsChain(t *testing.T, g emit.Git, gitErr error) {
 	t.Helper()
 
-	// CI itself runs under a workflow ref; the guard under test must
-	// see the caller's scripted world, not the harness's own identity.
-	// The scripted world's reserved identity, since an absent ref is
-	// now a refusal in its own right (stele#69 item 4).
-	t.Setenv("GITHUB_WORKFLOW_REF", "acme/widget/.github/workflows/source-attest.yml@refs/heads/main")
+	// The scripted world's reserved identity, since an absent ref is a
+	// refusal in its own right (stele#69 item 4).
+	withVars(e.Env, map[string]string{"GITHUB_WORKFLOW_REF": splitWorkflowRef})
 
 	e.emitsInto(g, gitErr)
 	e.signs(fakeEmitSigner{})
@@ -110,7 +110,7 @@ func emitFiles(t *testing.T) chainFiles {
 	  "controls": [{"property": "ORG_SOURCE_GATED", "evidence": [{"rule": "live"}]}]
 	}`
 
-	if err := os.WriteFile(claims, []byte(doc), ownerRW); err != nil {
+	if err := os.WriteFile(claims, []byte(doc), command.OwnerRW); err != nil {
 		t.Fatal(err)
 	}
 
@@ -131,7 +131,7 @@ func chainArgs(px chainFiles) []string {
 }
 
 func TestEmitChainPasses(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
 	g := &fakeEmitGit{notes: map[string][]byte{}}
 	e.emitsChain(t, g, nil)
@@ -140,8 +140,8 @@ func TestEmitChainPasses(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, chainArgs(px), &stdout, &stderr)
-	if code != exitOK {
+	code := e.run(t.Context(), chainArgs(px), &stdout, &stderr)
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 	}
 
@@ -155,7 +155,7 @@ func TestEmitChainPasses(t *testing.T) {
 }
 
 func TestEmitChainRefusalExitsOne(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
 	g := &fakeEmitGit{notes: map[string][]byte{}}
 	e.emitsChain(t, g, nil)
@@ -169,34 +169,34 @@ func TestEmitChainRefusalExitsOne(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, args, &stdout, &stderr)
-	if code != exitRefused || !strings.Contains(stderr.String(), "no genesis link") {
+	code := e.run(t.Context(), args, &stdout, &stderr)
+	if code != command.ExitRefused || !strings.Contains(stderr.String(), "no genesis link") {
 		t.Fatalf("Run = %d, stderr %q — want the engine refusal", code, stderr.String())
 	}
 }
 
 func TestEmitChainGitOpenFailure(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 	e.emitsChain(t, nil, errors.New("not a repository"))
 
 	px := emitFiles(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, chainArgs(px), &stdout, &stderr)
-	if code != exitRefused || !strings.Contains(stderr.String(), "not a repository") {
+	code := e.run(t.Context(), chainArgs(px), &stdout, &stderr)
+	if code != command.ExitRefused || !strings.Contains(stderr.String(), "not a repository") {
 		t.Fatalf("Run = %d, stderr %q — want the open failure", code, stderr.String())
 	}
 }
 
 func TestEmitVSARefusalExitsOne(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{err: errors.New("store torn")})
+	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{Err: errors.New("store torn")})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"emit", "vsa",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3",
@@ -205,13 +205,13 @@ func TestEmitVSARefusalExitsOne(t *testing.T) {
 		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 	}, &stdout, &stderr)
 
-	if code != exitRefused || !strings.Contains(stderr.String(), "store torn") {
+	if code != command.ExitRefused || !strings.Contains(stderr.String(), "store torn") {
 		t.Fatalf("Run = %d, stderr %q — want the store refusal", code, stderr.String())
 	}
 }
 
 func TestEmitUsageRefusals(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
 	px := files(t)
 
@@ -303,8 +303,8 @@ func TestEmitUsageRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, tt.args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d (stderr: %s)", code, exitUsage, stderr.String())
+			if code := e.run(t.Context(), tt.args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d (stderr: %s)", code, command.ExitUsage, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tt.want) {
@@ -315,7 +315,7 @@ func TestEmitUsageRefusals(t *testing.T) {
 }
 
 func TestEmitOutputFailures(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
 	g := &fakeEmitGit{notes: map[string][]byte{}}
 	e.emitsChain(t, g, nil)
@@ -325,18 +325,20 @@ func TestEmitOutputFailures(t *testing.T) {
 	t.Run("dead stdout during a passing run", func(t *testing.T) {
 		var stderr bytes.Buffer
 
-		if code := runIn(t, e, chainArgs(px), failWriterI{}, &stderr); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := e.run(t.Context(), chainArgs(px), clitest.FailWriter{}, &stderr); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 
 	t.Run("dead stderr on a usage error", func(t *testing.T) {
-		if code := runIn(t, e, []string{"emit"}, failWriterI{}, failWriterI{}); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := e.run(t.Context(), []string{"emit"}, clitest.FailWriter{}, clitest.FailWriter{}); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 
-		if code := runIn(t, e, []string{"emit", "conjure"}, failWriterI{}, failWriterI{}); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := e.run(
+			t.Context(), []string{"emit", "conjure"}, clitest.FailWriter{}, clitest.FailWriter{},
+		); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 }
@@ -420,12 +422,12 @@ func TestEmitGitWrapper(t *testing.T) {
 }
 
 func TestEmitVSAManifestRefusals(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
 	px := files(t)
 	bad := filepath.Join(t.TempDir(), "bad.sha256")
 
-	if err := os.WriteFile(bad, []byte("not a manifest line\n"), ownerRW); err != nil {
+	if err := os.WriteFile(bad, []byte("not a manifest line\n"), command.OwnerRW); err != nil {
 		t.Fatal(err)
 	}
 
@@ -444,7 +446,7 @@ func TestEmitVSAManifestRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, []string{
+			code := e.run(t.Context(), []string{
 				"emit", "vsa",
 				"--policy", px.policy, "--trusted-root", px.root,
 				"--repo", "acme/widget", "--tag", "v1.2.3",
@@ -452,7 +454,7 @@ func TestEmitVSAManifestRefusals(t *testing.T) {
 				"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 			}, &stdout, &stderr)
 
-			if code != exitUsage || !strings.Contains(stderr.String(), tt.want) {
+			if code != command.ExitUsage || !strings.Contains(stderr.String(), tt.want) {
 				t.Fatalf("Run = %d, stderr %q — want %q", code, stderr.String(), tt.want)
 			}
 		})
@@ -530,7 +532,7 @@ func TestEmitClonePreparesTheRefsThePolicyNames(t *testing.T) {
 		called                        bool
 	}
 
-	e := newTestEnv(t)
+	e := newEmitTestEnv(t)
 	e.cloneEmitGit = func(
 		_ context.Context, dir, notesRef, remote, _, branch string, author gitrepo.Author,
 	) (emit.Git, error) {
@@ -582,7 +584,7 @@ func TestEmitClonePreparesTheRefsThePolicyNames(t *testing.T) {
 // than a habit.
 func TestEmitWithoutCloneDoesNotNetwork(t *testing.T) {
 	cloned := false
-	e := newTestEnv(t)
+	e := newEmitTestEnv(t)
 	e.cloneEmitGit = func(
 		context.Context, string, string, string, string, string, gitrepo.Author,
 	) (emit.Git, error) {
@@ -635,7 +637,7 @@ func TestEmitCloneRefusals(t *testing.T) {
 			ea := tt.args
 			ea.p = policyNamingNotesRef("refs/notes/commits")
 
-			_, err := emitRepo(t.Context(), newTestEnv(t), &ea, "", t.TempDir())
+			_, err := emitRepo(t.Context(), newEmitTestEnv(t), &ea, "", t.TempDir())
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("emitRepo = %v, want it to mention %q", err, tt.want)
 			}
@@ -678,10 +680,8 @@ func gitAt(t *testing.T, dir string) func(...string) string {
 // the note write and the push back to the remote. Only the signer,
 // the bundle verifier and the clock are scripted.
 func TestEmitChainClonesForReal(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
-	t.Setenv("GITHUB_WORKFLOW_REF", "acme/widget/.github/workflows/source-attest.yml@refs/heads/main")
-	t.Setenv("GITHUB_TOKEN", "")
-	t.Setenv("GH_TOKEN", "")
+	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
+	withVars(e.Env, map[string]string{"GITHUB_WORKFLOW_REF": splitWorkflowRef})
 
 	e.signs(fakeEmitSigner{})
 	e.stamps(time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC))
@@ -701,7 +701,7 @@ func TestEmitChainClonesForReal(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"emit", "chain",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget",
@@ -714,7 +714,7 @@ func TestEmitChainClonesForReal(t *testing.T) {
 		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 		"--genesis",
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 	}
 

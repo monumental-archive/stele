@@ -1,0 +1,23 @@
+Usage of stele derive vex:
+  -id string
+        the derived document's identifier; absent, derived from the policy's blastRadius.vexId for --repo with --version or --run
+  -inventories string
+        directory of the inventories to cover, found by the policy's evidence.sbomSuffix; each document's own name is its product (this or --subjects)
+  -out string
+        file to write the document to; empty prints to stdout
+  -policy string
+        path to the committed policy document: blastRadius names the base-layer ecosystems and the author (required)
+  -release-view string
+        the release view's inventory: excluded from --inventories, its product is the policy's build.resourceUri for --repo and --version
+  -released string
+        RFC 3339 instant of the release this document describes, never a clock reading (required)
+  -repo string
+        owner/name the document describes (to derive the id or the release view)
+  -run string
+        the run that made a stream publish (this or --version)
+  -subjects string
+        comma-separated <product-id>=<inventory-path> pairs; one per artifact this release ships (this or --inventories)
+  -version string
+        the release's version, without the tag's v (this or --run)
+  -vex string
+        directory of recorded *.openvex.json decisions (required)

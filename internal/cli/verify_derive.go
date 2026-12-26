@@ -15,6 +15,7 @@ import (
 	"fmt"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/placeholder"
 )
@@ -48,10 +49,10 @@ func (va *verifyArgs) sbomsDerived() bool {
 
 // derive fills every absent input of a release or vsa run from the
 // release itself, printing each value it derived.
-func (va *verifyArgs) derive(ctx context.Context, e *env, out *latch) error {
+func (va *verifyArgs) derive(ctx context.Context, e *verifyEnv, out *command.Latch) error {
 	// One view of the release for both derivations, so what the pins
 	// read the contract does not read again (stele#579).
-	rel := assert.NewReleaseView(e.newForge(), va.coords.Owner, va.coords.Repo, va.tag)
+	rel := assert.NewReleaseView(e.NewForge(), va.coords.Owner, va.coords.Repo, va.tag)
 
 	if va.signerPin == "" || va.machineryPin == "" {
 		if err := va.derivePins(ctx, e, rel, out); err != nil {
@@ -63,7 +64,7 @@ func (va *verifyArgs) derive(ctx context.Context, e *env, out *latch) error {
 		return nil
 	}
 
-	logf := func(format string, args ...any) { out.logf("verify: "+format, args...) }
+	logf := func(format string, args ...any) { out.Logf("verify: "+format, args...) }
 
 	in, err := va.evidence.DeriveRelease(ctx, rel, logf)
 	if err != nil {
@@ -73,14 +74,14 @@ func (va *verifyArgs) derive(ctx context.Context, e *env, out *latch) error {
 	if va.subjectsDerived() {
 		va.subjectList = in.Subjects
 		for _, s := range va.subjectList {
-			out.logf("verify: derived subject %s  %s", s.SHA256, s.Name)
+			out.Logf("verify: derived subject %s  %s", s.SHA256, s.Name)
 		}
 	}
 
 	if va.sbomsDerived() {
 		va.sbomList = in.SBOMs.Assets
 		for _, s := range va.sbomList {
-			out.logf("verify: derived SBOM asset %s  %s", s.SHA256, s.Name)
+			out.Logf("verify: derived SBOM asset %s  %s", s.SHA256, s.Name)
 		}
 
 		// An explicit plan is used as given; only an absent one is the
@@ -88,7 +89,7 @@ func (va *verifyArgs) derive(ctx context.Context, e *env, out *latch) error {
 		if va.inventories == "" {
 			va.inventoryList = in.SBOMs.Planned
 			for _, s := range va.inventoryList {
-				out.logf("verify: derived planned inventory %s  %s", s.SHA256, s.Name)
+				out.Logf("verify: derived planned inventory %s  %s", s.SHA256, s.Name)
 			}
 		}
 	}
@@ -97,17 +98,17 @@ func (va *verifyArgs) derive(ctx context.Context, e *env, out *latch) error {
 }
 
 // derivePins resolves the absent pins through the walk's resolution.
-func (va *verifyArgs) derivePins(ctx context.Context, e *env, rel *assert.ReleaseView, out *latch) error {
+func (va *verifyArgs) derivePins(ctx context.Context, e *verifyEnv, rel *assert.ReleaseView, out *command.Latch) error {
 	var verifierWorkflow placeholder.Repository
 	if va.p.Trust.Verdict != nil {
 		verifierWorkflow = *va.p.Trust.Verdict.VerifierWorkflow
 	}
 
-	tags, closeTags := e.newPinTags(out.logf)
+	tags, closeTags := e.newPinTags(out.Logf)
 
 	defer func() {
 		if cerr := closeTags(); cerr != nil {
-			out.logf("verify: %v", cerr)
+			out.Logf("verify: %v", cerr)
 		}
 	}()
 
@@ -131,12 +132,12 @@ func (va *verifyArgs) derivePins(ctx context.Context, e *env, rel *assert.Releas
 
 	if va.signerPin == "" {
 		va.signerPin = pins.Signer
-		out.logf("verify: derived --signer-digest %s", va.signerPin)
+		out.Logf("verify: derived --signer-digest %s", va.signerPin)
 	}
 
 	if va.machineryPin == "" {
 		va.machineryPin = pins.Machinery
-		out.logf("verify: derived --machinery-digest %s", va.machineryPin)
+		out.Logf("verify: derived --machinery-digest %s", va.machineryPin)
 	}
 
 	return nil

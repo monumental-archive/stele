@@ -141,7 +141,7 @@ func (p *policyPin) load(ea *emitArgs) error {
 		return errors.New("--policy-ref needs --policy-repo owner/repo: the repository the ref is resolved in")
 	}
 
-	rel, err := policyPathInTree(p.tree, ea.policy.path)
+	rel, err := policyPathInTree(p.tree, ea.policy.Path)
 	if err != nil {
 		return err
 	}
@@ -188,7 +188,7 @@ const sbomsRequired = "--sboms is required unless --sbom-assets names the releas
 // SBOM assets, and the plan filtered from them. A refusal here is the
 // run's (exit 1): the inputs were well-formed and the forge's answer
 // would not do.
-func (v *vsaInputs) resolve(ctx context.Context, e *env, ea *emitArgs, log func(format string, args ...any)) error {
+func (v *vsaInputs) resolve(ctx context.Context, e *emitEnv, ea *emitArgs, log func(format string, args ...any)) error {
 	if err := ea.pin.resolve(ctx, e, ea, log); err != nil {
 		return err
 	}
@@ -220,7 +220,7 @@ func (v *vsaInputs) resolve(ctx context.Context, e *env, ea *emitArgs, log func(
 // resolve turns the ref, when one was given, into the commit the
 // verdict names, and names the policy document at that commit. No ref,
 // nothing to resolve: the explicit pin stands.
-func (p *policyPin) resolve(ctx context.Context, e *env, ea *emitArgs, log func(format string, args ...any)) error {
+func (p *policyPin) resolve(ctx context.Context, e *emitEnv, ea *emitArgs, log func(format string, args ...any)) error {
 	if p.ref == "" {
 		return nil
 	}
@@ -258,9 +258,9 @@ func (p *policyPin) resolve(ctx context.Context, e *env, ea *emitArgs, log func(
 // decision is the verification's by-attestation selection, never a
 // guess made here.
 func (v *vsaInputs) resolveSBOMs(
-	ctx context.Context, e *env, ea *emitArgs, log func(format string, args ...any),
+	ctx context.Context, e *emitEnv, ea *emitArgs, log func(format string, args ...any),
 ) error {
-	forge := e.newForge()
+	forge := e.NewForge()
 
 	names, err := forge.ReleaseAssets(ctx, ea.coords.Owner, ea.coords.Repo, ea.tag)
 	if err != nil {

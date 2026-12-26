@@ -8,13 +8,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -23,10 +23,10 @@ import (
 const noGitSaid = "gitfetch: git is not installed — stele reads git objects with git 2.44.0 or newer"
 
 // withoutGit hands the environment's commands a machine with no git.
-func (e *env) withoutGit(t *testing.T) {
+func (e *assertEnv) withoutGit(t *testing.T) {
 	t.Helper()
 
-	e.newGitSession = func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
+	e.NewGitSession = func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
 		return &gitfetch.Session{
 			Fetcher: &gitfetch.Fetcher{Git: filepath.Join(t.TempDir(), "no-git")}, Want: want, Log: log,
 		}
@@ -36,8 +36,6 @@ func (e *env) withoutGit(t *testing.T) {
 // TestADebtFileIsRefusedInTheTargetsName: every target opens its debt
 // file through one loader, and the refusal names the target.
 func TestADebtFileIsRefusedInTheTargetsName(t *testing.T) {
-	setImageFactsEnv(t, `{"rev": "abc"}`)
-
 	// A path that is there and is no file: neither debt nor its absence.
 	debt := t.TempDir()
 
@@ -46,9 +44,9 @@ func TestADebtFileIsRefusedInTheTargetsName(t *testing.T) {
 	plans := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
 	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 	pub := newPubFixture(t)
-	world := newTestEnv(t)
+	world := newAssertEnv(clitest.NewEnv(t))
 	tags := tagsWorld(t, world)
-	chains := chainsWorld(t, newTestEnv(t))
+	chains := chainsWorld(t, newAssertEnv(clitest.NewEnv(t)))
 
 	for _, tt := range []struct {
 		target string
@@ -66,9 +64,10 @@ func TestADebtFileIsRefusedInTheTargetsName(t *testing.T) {
 		{targetChains, []string{"--repo", "acme/lab", "--policy", chains.policy, "--trusted-root", chains.root}},
 	} {
 		t.Run(tt.target, func(t *testing.T) {
-			e := newTestEnv(t)
-			e.proves(attestorBV{})
+			e := newAssertEnv(clitest.NewEnv(t))
+			withVerifier(e.Env, attestorBV{})
 			e.provesTags(scriptedTagVerifier{})
+			e.handsFacts(`{"rev": "abc"}`)
 
 			args := append([]string{"assert", tt.target, "--debt", debt}, tt.args...)
 			if tt.target == targetPlans {
@@ -83,14 +82,14 @@ func TestADebtFileIsRefusedInTheTargetsName(t *testing.T) {
 
 // refusedAsUsage runs one command line and holds it to a usage refusal
 // of exactly that text.
-func refusedAsUsage(t *testing.T, e *env, args []string, want string) {
+func refusedAsUsage(t *testing.T, e *assertEnv, args []string, want string) {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
 
-	if code := runIn(t, e, args, &stdout, &stderr); code != exitUsage || stderr.String() != want {
+	if code := e.run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage || stderr.String() != want {
 		t.Fatalf("exit = %d, stdout %q, stderr %q, want %d and %q",
-			code, stdout.String(), stderr.String(), exitUsage, want)
+			code, stdout.String(), stderr.String(), command.ExitUsage, want)
 	}
 }
 
@@ -99,17 +98,17 @@ func refusedAsUsage(t *testing.T, e *env, args []string, want string) {
 func TestAnAssertInputIsRefusedBeforeTheWalk(t *testing.T) {
 	t.Parallel()
 
-	bare := writePolicy(t, `{`+minimalMembers+`}`)
-	chains := chainsWorld(t, newTestEnv(t))
+	bare := clitest.WritePolicy(t, `{`+clitest.MinimalMembers+`}`)
+	chains := chainsWorld(t, newAssertEnv(clitest.NewEnv(t)))
 	deep := stageDeep(t, nil)
 	tags := tagsPolicy(t)
 
-	noVerifier := func(t *testing.T, e *env) {
+	noVerifier := func(t *testing.T, e *assertEnv) {
 		t.Helper()
 
-		e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return nil, errors.New("no verifier") }
+		e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return nil, errors.New("no verifier") }
 	}
-	noGit := func(t *testing.T, e *env) {
+	noGit := func(t *testing.T, e *assertEnv) {
 		t.Helper()
 
 		e.withoutGit(t)
@@ -117,7 +116,7 @@ func TestAnAssertInputIsRefusedBeforeTheWalk(t *testing.T) {
 
 	for _, tt := range []struct {
 		name string
-		set  func(t *testing.T, e *env)
+		set  func(t *testing.T, e *assertEnv)
 		args []string
 		want string
 	}{
@@ -130,6 +129,12 @@ func TestAnAssertInputIsRefusedBeforeTheWalk(t *testing.T) {
 			args: []string{"plans", "--classes", "a", "--policy", bare},
 			want: "the policy declares no evidence section",
 		},
+		{name: "evidence, no policy", args: []string{"evidence", "--org", "acme"}, want: "--policy is required"},
+		{
+			name: "blast-radius, no policy", args: []string{"blast-radius", "--org", "acme", "--vex", t.TempDir()},
+			want: "--policy is required",
+		},
+		{name: "tags, no policy", args: []string{"tags", "--org", "acme"}, want: "--policy is required"},
 		{name: "evidence at full depth, no git", set: noGit, args: deep.args[1:], want: noGitSaid},
 		{name: "evidence at full depth, no verifier", set: noVerifier, args: deep.args[1:], want: "no verifier"},
 		{
@@ -156,8 +161,8 @@ func TestAnAssertInputIsRefusedBeforeTheWalk(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			e := newTestEnv(t)
-			e.proves(attestorBV{})
+			e := newAssertEnv(clitest.NewEnv(t))
+			withVerifier(e.Env, attestorBV{})
 			e.provesTags(scriptedTagVerifier{})
 
 			if tt.set != nil {
@@ -166,39 +171,6 @@ func TestAnAssertInputIsRefusedBeforeTheWalk(t *testing.T) {
 
 			refusedAsUsage(t, e, append([]string{"assert"}, tt.args...), "stele assert "+tt.args[0]+": "+tt.want+"\n")
 		})
-	}
-}
-
-// TestADocumentThatWillNotRender: the encoder's own failure is
-// reported, naming the flag like one that could not be placed.
-func TestADocumentThatWillNotRender(t *testing.T) {
-	t.Parallel()
-
-	torn := errors.New("torn")
-
-	err := writeDoc("--out", filepath.Join(t.TempDir(), "doc.json"), ownerRW, func(io.Writer) error { return torn })
-
-	if !errors.Is(err, torn) || err.Error() != "--out: torn" {
-		t.Fatalf("writeDoc = %v, want the encoder's failure under the flag", err)
-	}
-}
-
-// TestADocumentTheDiskRefuses: a file that is closed under the writer
-// cannot be closed again, and what was written is not vouched for.
-func TestADocumentTheDiskRefuses(t *testing.T) {
-	t.Parallel()
-
-	err := writeDoc("--out", filepath.Join(t.TempDir(), "doc.json"), ownerRW, func(w io.Writer) error {
-		f, ok := w.(*os.File)
-		if !ok {
-			return errors.New("not a file")
-		}
-
-		return f.Close()
-	})
-
-	if !errors.Is(err, os.ErrClosed) || !strings.HasPrefix(err.Error(), "--out: ") {
-		t.Fatalf("writeDoc = %v, want the close failure under the flag", err)
 	}
 }
 
@@ -242,25 +214,25 @@ func (v *holdingTagVerifier) Verify(ctx context.Context, payload, sig []byte, fl
 // The first run, whose directory goes, is what the second is held to.
 func TestAFetchDirectoryThatStaysIsSaid(t *testing.T) {
 	tmp := t.TempDir()
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	tagsWorld(t, e)
 
 	policy := tagsPolicy(t)
 	root := stageFile(t, filepath.Join(t.TempDir(), "root.json"), `{}`)
 
 	// widget is fetched and judged; zone is not there to fetch.
-	e.reads(&levelForge{repos: []string{"widget", "zone"}})
+	withForge(e.Env, &levelForge{repos: []string{"widget", "zone"}})
 	e.provesTags(scriptedTagVerifier{})
 	t.Setenv("TMPDIR", tmp)
 
 	blind := func() string {
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "tags", "--org", "acme", "--policy", policy, "--trusted-root", root,
 		}, &stdout, &stderr)
-		if code != exitBlind {
-			t.Fatalf("exit = %d, want %d\nstdout: %s\nstderr: %s", code, exitBlind, stdout.String(), stderr.String())
+		if code != command.ExitBlind {
+			t.Fatalf("exit = %d, want %d\nstdout: %s\nstderr: %s", code, command.ExitBlind, stdout.String(), stderr.String())
 		}
 
 		return stderr.String()

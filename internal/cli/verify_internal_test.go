@@ -6,61 +6,16 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
-
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/jsonx"
-	"github.com/monumental-archive/stele/internal/trust"
-	"github.com/monumental-archive/stele/internal/verify"
 )
-
-const testPolicy = `{
-  "issuer": "https://token.actions.githubusercontent.com",
-  "trust": {
-    "provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
-    "verdict": {"verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml"},
-    "decision": {
-      "signerWorkflow": "acme/canon/.github/workflows/publish.yml",
-      "predicateType": "https://acme.example/attestations/release-decision/v1",
-      "requiredConclusion": "OPEN"
-    }
-  },
-  "build": {
-    "buildTypes": {
-      "https://actions.github.io/buildtypes/workflow/v1": {"externalParameterKeys": ["workflow", "inputs"]}
-    },
-    "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
-    "sourceRepository": "https://github.com/{owner}/{repo}",
-    "targetLevel": "SLSA_BUILD_LEVEL_3",
-    "runnerEnvironments": ["github-hosted"]
-  },
-  "source": {
-    "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
-    "provenancePredicateType": "https://acme.example/attestations/source-provenance/v1",
-    "propertyPrefix": "ORG_SOURCE_",
-    "resourceUri": "git+https://github.com/{owner}/{repo}",
-    "protectedBranches": [
-      {
-        "name": "main",
-        "notesRef": "refs/notes/commits",
-        "targetLevel": "SLSA_SOURCE_LEVEL_3",
-        "levels": [{
-          "level": "SLSA_SOURCE_LEVEL_3",
-          "requiredProperties": [{"name": "ORG_SOURCE_GATED", "since": "2020-01-01T00:00:00Z"}]
-        }]
-      }
-    ],
-    "healedContinuity": true,
-    "underclaimLevel": "SLSA_SOURCE_LEVEL_2"
-  }
-}`
 
 const subjectSHA = "1111111111111111111111111111111111111111111111111111111111111111"
 
@@ -78,42 +33,6 @@ const vsaStatement = `{
     "verifiedLevels": ["SLSA_BUILD_LEVEL_3"]
   }
 }`
-
-// scriptedBV serves one fixed payload for every bundle — the cli
-// layer under test only routes; judging payloads is the engine's
-// table-tested job.
-type scriptedBV struct {
-	payload []byte
-}
-
-func (s scriptedBV) Attestation([]byte, trust.Identity, string) (*trust.Verified, error) {
-	return &trust.Verified{
-		Payload:    s.payload,
-		Extensions: certificate.Extensions{BuildSignerDigest: strings.Repeat("b", 40)},
-	}, nil
-}
-
-// LoggedAt reads the verification's own observations; this fake
-// scripts none, so a dated rule finds no logged instant.
-func (scriptedBV) LoggedAt(v *trust.Verified) (time.Time, error) { return v.LoggedAt() }
-
-func (s scriptedBV) Blob([]byte, trust.Identity, string) (*trust.Verified, error) {
-	return &trust.Verified{}, nil
-}
-
-func (s scriptedBV) Peek([]byte) ([]byte, error) { return s.payload, nil }
-
-type scriptedStore struct {
-	err error
-}
-
-func (s scriptedStore) Bundles(context.Context, string, string) ([]verify.StoredBundle, error) {
-	if s.err != nil {
-		return nil, s.err
-	}
-
-	return []verify.StoredBundle{{URI: "https://store.example/a", Bundle: []byte(`{}`)}}, nil
-}
 
 // paths is one run's file inputs.
 type paths struct {
@@ -133,7 +52,7 @@ func files(t *testing.T) paths {
 	}
 
 	for path, content := range map[string]string{
-		px.policy:   testPolicy,
+		px.policy:   clitest.Policy,
 		px.root:     `{"any": "bytes — the seam swallows them"}`,
 		px.subjects: subjectSHA + "  app.tar.gz\n",
 	} {
@@ -146,20 +65,20 @@ func files(t *testing.T) paths {
 }
 
 func TestVerifyVSAPasses(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+	e := scriptedVerify(t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"verify", "vsa",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
 
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 	}
 
@@ -169,21 +88,23 @@ func TestVerifyVSAPasses(t *testing.T) {
 }
 
 func TestVerifyRefusalExitsOne(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{err: errors.New("store torn")})
+	e := scriptedVerify(
+		t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{Err: errors.New("store torn")},
+	)
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"verify", "release",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects, "--sboms", px.subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
 
-	if code != exitRefused {
-		t.Fatalf("Run = %d, want %d", code, exitRefused)
+	if code != command.ExitRefused {
+		t.Fatalf("Run = %d, want %d", code, command.ExitRefused)
 	}
 
 	if !strings.Contains(stderr.String(), "store torn") {
@@ -192,25 +113,25 @@ func TestVerifyRefusalExitsOne(t *testing.T) {
 }
 
 func TestVerifyChainHistoryFailure(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scriptedVerify(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"verify", "chain",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--git-dir", t.TempDir(),
 	}, &stdout, &stderr)
 
-	if code != exitRefused || !strings.Contains(stderr.String(), "no history in this test") {
+	if code != command.ExitRefused || !strings.Contains(stderr.String(), "no history in this test") {
 		t.Fatalf("Run = %d, stderr %q — want the history refusal", code, stderr.String())
 	}
 }
 
 func TestVerifyUsageRefusals(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scriptedVerify(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
 	px := files(t)
 
@@ -274,8 +195,8 @@ func TestVerifyUsageRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, tt.args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d (stderr: %s)", code, exitUsage, stderr.String())
+			if code := e.run(t.Context(), tt.args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d (stderr: %s)", code, command.ExitUsage, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tt.want) {
@@ -286,7 +207,7 @@ func TestVerifyUsageRefusals(t *testing.T) {
 }
 
 func TestVerifyManifestRefusals(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scriptedVerify(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
 	px := files(t)
 	bad := filepath.Join(t.TempDir(), "bad.sha256")
@@ -297,20 +218,20 @@ func TestVerifyManifestRefusals(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"verify", "vsa",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", bad,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
 
-	if code != exitUsage || !strings.Contains(stderr.String(), "not a sha256sum record") {
+	if code != command.ExitUsage || !strings.Contains(stderr.String(), "not a sha256sum record") {
 		t.Fatalf("Run = %d, stderr %q — want the manifest refusal", code, stderr.String())
 	}
 }
 
 func TestVerifyOutputFailures(t *testing.T) {
-	passing := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+	passing := scriptedVerify(t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{})
 
 	px := files(t)
 
@@ -324,37 +245,35 @@ func TestVerifyOutputFailures(t *testing.T) {
 	t.Run("dead stdout during a passing run", func(t *testing.T) {
 		var stderr bytes.Buffer
 
-		if code := runIn(t, passing, args, failWriterI{}, &stderr); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := passing.run(t.Context(), args, clitest.FailWriter{}, &stderr); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 
 	t.Run("dead stderr during a refusal", func(t *testing.T) {
-		e := scriptedEnv(t, scriptedBV{}, scriptedStore{err: errors.New("store torn")})
+		e := scriptedVerify(t, clitest.ScriptedBV{}, clitest.ScriptedStore{Err: errors.New("store torn")})
 
 		var stdout bytes.Buffer
 
-		if code := runIn(t, e, args, &stdout, failWriterI{}); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := e.run(t.Context(), args, &stdout, clitest.FailWriter{}); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 
 	t.Run("dead stderr on a usage error", func(t *testing.T) {
-		if code := runIn(t, passing, []string{"verify"}, failWriterI{}, failWriterI{}); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := passing.run(
+			t.Context(), []string{"verify"}, clitest.FailWriter{}, clitest.FailWriter{},
+		); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 
-		if code := runIn(t, passing, []string{"verify", "conjure"}, failWriterI{}, failWriterI{}); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := passing.run(
+			t.Context(), []string{"verify", "conjure"}, clitest.FailWriter{}, clitest.FailWriter{},
+		); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 }
-
-// failWriterI fails every write — the internal-test twin of the
-// external suite's failing writer.
-type failWriterI struct{}
-
-func (failWriterI) Write([]byte) (int, error) { return 0, errors.New("sink closed") }
 
 // jsonReportDoc mirrors the --json wire shape the tests read back.
 type jsonReportDoc struct {
@@ -393,20 +312,20 @@ func decodeReport(t *testing.T, stdout *bytes.Buffer) *jsonReportDoc {
 // stdout carries exactly one PASS document with the population and the
 // levels fact, and the progress lines moved to stderr.
 func TestVerifyVSAJSONPasses(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+	e := scriptedVerify(t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"verify", "vsa", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
 
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 	}
 
@@ -419,7 +338,7 @@ func TestVerifyVSAJSONPasses(t *testing.T) {
 		t.Fatalf("subject = %v", doc.Subject)
 	case doc.Population == nil || doc.Population.Size == nil || *doc.Population.Size != 1:
 		t.Fatalf("population = %+v", doc.Population)
-	case len(doc.Facts) != 3 || doc.Facts[0].Name != factTrustedRoot || doc.Facts[1].Name != factTrustedRootSHA:
+	case len(doc.Facts) != 3 || doc.Facts[0].Name != "trustedRoot" || doc.Facts[1].Name != "trustedRootSha256":
 		t.Fatalf("facts = %+v, want the trust material recorded beside the verdict", doc.Facts)
 	case doc.Facts[2].Name != "verifiedLevels" || doc.Facts[2].Value != "SLSA_BUILD_LEVEL_3":
 		t.Fatalf("facts = %+v", doc.Facts)
@@ -434,21 +353,23 @@ func TestVerifyVSAJSONPasses(t *testing.T) {
 // code stays 1, and stdout still carries one document — a FAIL whose
 // finding is the engine's message, over the declared population.
 func TestVerifyJSONRefusal(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{err: errors.New("store torn")})
+	e := scriptedVerify(
+		t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{Err: errors.New("store torn")},
+	)
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"verify", "vsa", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
 
-	if code != exitRefused {
-		t.Fatalf("Run = %d, want %d; stderr: %s", code, exitRefused, stderr.String())
+	if code != command.ExitRefused {
+		t.Fatalf("Run = %d, want %d; stderr: %s", code, command.ExitRefused, stderr.String())
 	}
 
 	doc := decodeReport(t, &stdout)
@@ -466,20 +387,20 @@ func TestVerifyJSONRefusal(t *testing.T) {
 // TestVerifyJSONDeadStdout pins the stream contract under --json: a
 // report that cannot be written is exit 3, never a silent success.
 func TestVerifyJSONDeadStdout(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+	e := scriptedVerify(t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{})
 
 	px := files(t)
 
 	var stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"verify", "vsa", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
-	}, failWriterI{}, &stderr)
+	}, clitest.FailWriter{}, &stderr)
 
-	if code != exitIO {
-		t.Fatalf("Run = %d, want %d", code, exitIO)
+	if code != command.ExitIO {
+		t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 	}
 }

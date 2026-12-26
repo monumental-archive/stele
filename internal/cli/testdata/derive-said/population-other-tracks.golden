@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+derive population: acme/signer states the tracks [build], but the roster declares [source] — the roster is what the engine reads, so one of them is wrong

@@ -1,0 +1,27 @@
+Usage of stele emit source-vsa:
+  -git-dir string
+        local clone with the protected branches, their notes refs and the tag fetched (required)
+  -machinery-digest string
+        commit digest the policy tree is pinned at — the VSA's policy.digest (required)
+  -out string
+        write the signed source verdict envelope here (required)
+  -policy string
+        path to the committed policy document (required)
+  -policy-ref string
+        the ref the policy tree is pinned at, resolved to its commit — the machinery digest, and the commit the policy URI names (instead of --machinery-digest and --policy-uri; needs --policy-repo, --policy-tree)
+  -policy-repo string
+        owner/repo the policy tree is (with --policy-ref)
+  -policy-tree string
+        the checkout the policy is read from (with --policy-ref)
+  -policy-uri string
+        URI where a stranger reads the policy at that pin (required)
+  -repo string
+        owner/repo being attested (required)
+  -tag string
+        release tag (required)
+  -trusted-root string
+        path to a Sigstore trusted-root document — the offline path; absent resolves one through TUF
+  -tuf-mirror string
+        base URL of the TUF instance, declared with --tuf-root (absent: the Sigstore public-good instance)
+  -tuf-root string
+        path to the pinned initial TUF root, declared with --tuf-mirror (absent: the anchor pinned in this binary)

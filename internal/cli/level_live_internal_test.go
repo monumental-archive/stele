@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/level"
 )
@@ -65,14 +66,14 @@ func TestLiveRulesDegradedReads(t *testing.T) {
 	la := &levelArgs{track: trackSource, owner: "acme", name: "widget", ref: "refs/heads/main"}
 
 	t.Run("a forge that cannot serve rules", func(t *testing.T) {
-		out := &latch{w: &strings.Builder{}}
+		out := command.NewLatch(&strings.Builder{})
 		if got := la.liveRules(t.Context(), &levelForge{}, out); got != nil {
 			t.Errorf("liveRules = %+v, want nil from a forge with no rules surface", got)
 		}
 	})
 
 	t.Run("an unreadable rules answer", func(t *testing.T) {
-		out := &latch{w: &strings.Builder{}}
+		out := command.NewLatch(&strings.Builder{})
 		f := &rulesForge{rulesErr: errors.New("HTTP 403")}
 
 		if got := la.liveRules(t.Context(), f, out); got != nil {
@@ -81,7 +82,7 @@ func TestLiveRulesDegradedReads(t *testing.T) {
 	})
 
 	t.Run("a readable answer becomes the domain's facts", func(t *testing.T) {
-		out := &latch{w: &strings.Builder{}}
+		out := command.NewLatch(&strings.Builder{})
 		f := &rulesForge{rules: []byte(`[{"type": "non_fast_forward"},
 			{"type": "pull_request", "parameters": {"required_approving_review_count": 1}}]`)}
 
@@ -108,7 +109,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 	}
 
 	t.Run("a forge that cannot serve review history", func(t *testing.T) {
-		out := &latch{w: &strings.Builder{}}
+		out := command.NewLatch(&strings.Builder{})
 		ev := &level.Evidence{Revisions: revs(1)}
 
 		la.gatherApprovals(t.Context(), ev, &levelForge{}, out)
@@ -119,7 +120,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 	})
 
 	t.Run("no revisions means nothing to read", func(t *testing.T) {
-		out := &latch{w: &strings.Builder{}}
+		out := command.NewLatch(&strings.Builder{})
 		ev := &level.Evidence{}
 
 		la.gatherApprovals(t.Context(), ev, &approvalsForge{}, out)
@@ -132,7 +133,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 	t.Run("the read bound is logged, never silent", func(t *testing.T) {
 		var buf strings.Builder
 
-		out := &latch{w: &buf}
+		out := command.NewLatch(&buf)
 		ev := &level.Evidence{Revisions: revs(maxApprovalReads + 1)}
 
 		la.gatherApprovals(t.Context(), ev, &approvalsForge{}, out)
@@ -147,7 +148,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 	})
 
 	t.Run("a failing read leaves that revision absent", func(t *testing.T) {
-		out := &latch{w: &strings.Builder{}}
+		out := command.NewLatch(&strings.Builder{})
 		ev := &level.Evidence{Revisions: revs(2)}
 
 		la.gatherApprovals(t.Context(), ev, &approvalsForge{partyErr: errors.New("HTTP 500")}, out)
@@ -158,7 +159,7 @@ func TestGatherApprovalsBranches(t *testing.T) {
 	})
 
 	t.Run("counts land keyed by revision, absences stay absent", func(t *testing.T) {
-		out := &latch{w: &strings.Builder{}}
+		out := command.NewLatch(&strings.Builder{})
 		ev := &level.Evidence{Revisions: revs(2)}
 		f := &approvalsForge{
 			parties: map[string]int{fmt.Sprintf("%040d", 0): 2},
@@ -264,7 +265,7 @@ func TestReleaseSubjectsUnreadable(t *testing.T) {
 		la := &levelArgs{owner: "acme", name: "widget", tag: tt.tag}
 		f := &levelForge{err: errors.New("the forge is down")}
 
-		got := la.releaseSubjects(t.Context(), f, &latch{w: &strings.Builder{}})
+		got := la.releaseSubjects(t.Context(), f, command.NewLatch(&strings.Builder{}))
 		if got.missing != tt.want || got.tag != "" || got.subjects != nil {
 			t.Errorf("%s: releaseSubjects = %+v, want only the absence %q", tt.name, got, tt.want)
 		}
@@ -278,7 +279,7 @@ func TestInventoriesFoundByContent(t *testing.T) {
 	la := &levelArgs{track: trackDependency, owner: "acme", name: "widget"}
 
 	t.Run("a producer's own filename is not required", func(t *testing.T) {
-		out := &latch{w: &strings.Builder{}}
+		out := command.NewLatch(&strings.Builder{})
 		f := &levelForge{
 			assets: []string{"deps.json"},
 			files:  map[string][]byte{"deps.json": []byte(`{"spdxVersion":"SPDX-2.3","packages":[]}`)},
@@ -293,7 +294,7 @@ func TestInventoriesFoundByContent(t *testing.T) {
 	t.Run("the probe bound is logged", func(t *testing.T) {
 		var buf strings.Builder
 
-		out := &latch{w: &buf}
+		out := command.NewLatch(&buf)
 
 		assets := make([]string, 0, maxManifestProbes+2)
 		files := map[string][]byte{}

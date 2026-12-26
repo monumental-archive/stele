@@ -11,6 +11,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 // crateTree writes files under a fresh directory and returns it.
@@ -43,7 +45,7 @@ func workspace(t *testing.T) string {
 func runExpect(t *testing.T, dir string, extra ...string) bumpRun {
 	t.Helper()
 
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withHistory(e, nil, errors.New("history was read"))
 
 	var outBuf, errBuf bytes.Buffer
@@ -64,12 +66,12 @@ func TestBumpCheckAgainstAStatedVersion(t *testing.T) {
 
 	refused := runExpect(t, dir, "--check", "--expect", "0.7.2", "--manifest-dir", "crates/pinned")
 	named := `manifest: mirrors do not carry "0.7.2": crates/pinned/Cargo.toml package.version = "0.7.1"`
-	if refused.code != exitRefused || !strings.Contains(refused.stderr, named) {
+	if refused.code != command.ExitRefused || !strings.Contains(refused.stderr, named) {
 		t.Fatalf("a disagreeing member: code %d\nstderr: %s", refused.code, refused.stderr)
 	}
 
 	passed := runExpect(t, dir, "--check", "--expect", "0.7.1", "--manifest-dir", "crates/pinned")
-	if passed.code != exitOK || !strings.Contains(passed.stdout, "check=ok") {
+	if passed.code != command.ExitOK || !strings.Contains(passed.stdout, "check=ok") {
 		t.Fatalf("an agreeing member: code %d\nstdout: %s\nstderr: %s", passed.code, passed.stdout, passed.stderr)
 	}
 }
@@ -87,84 +89,84 @@ func TestBumpCheckExpectRows(t *testing.T) {
 			name: "a member inheriting from the workspace, agreeing",
 			dir:  workspace,
 			args: []string{"--expect", "2.0.0", "--manifest-dir", "crates/inherits"},
-			code: exitOK,
+			code: command.ExitOK,
 			says: "every judged mirror carries 2.0.0",
 		},
 		{
 			name: "a member inheriting from the workspace, disagreeing",
 			dir:  workspace,
 			args: []string{"--expect", "2.0.1", "--manifest-dir", "crates/inherits"},
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: `Cargo.toml workspace.package.version, inherited by crates/inherits/Cargo.toml = "2.0.0"`,
 		},
 		{
 			name: "a manifest directory with no manifest",
 			dir:  workspace,
 			args: []string{"--expect", "2.0.0", "--manifest-dir", "crates/empty"},
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: "no Cargo.toml at crates/empty — the package to judge is not there",
 		},
 		{
 			name: "a member stating no version at all",
 			dir:  workspace,
 			args: []string{"--expect", "2.0.0", "--manifest-dir", "crates/nothing"},
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: "crates/nothing/Cargo.toml states neither package.version nor version.workspace = true",
 		},
 		{
 			name: "a manifest directory outside the tree",
 			dir:  workspace,
 			args: []string{"--expect", "2.0.0", "--manifest-dir", "../elsewhere"},
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: "../elsewhere is outside the tree",
 		},
 		{
 			name: "--expect that is not a version",
 			dir:  workspace,
 			args: []string{"--expect", "v2.0.0"},
-			code: exitUsage,
+			code: command.ExitUsage,
 			says: `--expect "v2.0.0" is not a version (MAJOR.MINOR.PATCH, no prefix)`,
 		},
 		{
 			name: "--expect without --check",
 			dir:  workspace,
 			args: []string{"--expect", "2.0.0"},
-			code: exitUsage,
+			code: command.ExitUsage,
 			says: "--expect and --manifest-dir judge, so they need --check; a rewrite takes its version from history",
 		},
 		{
 			name: "--manifest-dir without --check",
 			dir:  workspace,
 			args: []string{"--manifest-dir", "crates/pinned"},
-			code: exitUsage,
+			code: command.ExitUsage,
 			says: "--expect and --manifest-dir judge, so they need --check; a rewrite takes its version from history",
 		},
 		{
 			name: "a judged member is named",
 			dir:  workspace,
 			args: []string{"--expect", "0.7.1", "--manifest-dir", "crates/pinned"},
-			code: exitOK,
+			code: command.ExitOK,
 			says: "kind=cargo-workspace\njudging crates/pinned/Cargo.toml package.version = \"0.7.1\"\n",
 		},
 		{
 			name: "the root's mirrors against --expect, agreeing",
 			dir:  func(t *testing.T) string { t.Helper(); return bumpTree(t, "1.4.0") },
 			args: []string{"--expect", "1.4.0"},
-			code: exitOK,
+			code: command.ExitOK,
 			says: "every judged mirror carries 1.4.0",
 		},
 		{
 			name: "the root's mirrors against --expect, disagreeing",
 			dir:  func(t *testing.T) string { t.Helper(); return bumpTree(t, "1.4.0") },
 			args: []string{"--expect", "1.5.0"},
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: `mirrors do not carry "1.5.0": Cargo.toml package.version = "1.4.0"`,
 		},
 		{
 			name: "--expect over a tree stating no version",
 			dir:  func(t *testing.T) string { t.Helper(); return t.TempDir() },
 			args: []string{"--expect", "1.0.0"},
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: "--expect 1.0.0, but nothing in this tree states a version to hold it against",
 		},
 		{
@@ -181,7 +183,7 @@ func TestBumpCheckExpectRows(t *testing.T) {
 				})
 			},
 			args: []string{"--expect", "0.7.1", "--manifest-dir", "crates/pinned"},
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: "manifest: mirrors disagree",
 		},
 	} {
@@ -214,14 +216,14 @@ func TestBumpCheckManifestDirWithHistory(t *testing.T) {
 	})
 
 	r := runBump(t, dir, bumpHistory(), "--check", "--manifest-dir", "crates/pinned")
-	if r.code != exitOK || !strings.Contains(r.stdout, "check=ok") {
+	if r.code != command.ExitOK || !strings.Contains(r.stdout, "check=ok") {
 		t.Fatalf("code %d\nstdout: %s\nstderr: %s", r.code, r.stdout, r.stderr)
 	}
 
 	r = runBump(t, crateTree(t, map[string]string{
 		"crates/pinned/Cargo.toml": "[package]\nname = \"pinned\"\nversion = \"0.3.0\"\n",
 	}), bumpHistory(), "--check", "--manifest-dir", "crates/pinned")
-	if r.code != exitRefused || !strings.Contains(r.stderr, `crates/pinned/Cargo.toml package.version = "0.3.0"`) {
+	if r.code != command.ExitRefused || !strings.Contains(r.stderr, `crates/pinned/Cargo.toml package.version = "0.3.0"`) {
 		t.Fatalf("code %d\nstderr: %s", r.code, r.stderr)
 	}
 }
@@ -266,7 +268,7 @@ func TestBumpSaysWhatItDid(t *testing.T) {
 		},
 		{
 			name: "--check over a manifest that does not parse", hist: bumpHistory(), args: []string{"--check"},
-			files: map[string]string{"Cargo.toml": "[package\n"}, code: exitRefused,
+			files: map[string]string{"Cargo.toml": "[package\n"}, code: command.ExitRefused,
 			says: "manifest: parsing Cargo.toml",
 		},
 		{

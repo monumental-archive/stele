@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+derive: vex-subjects: widget@v1.0.0 ships 1 decided package version(s) via app.spdx.json
+derive: vex-subjects: DIR/decision.openvex.json: affected releases: widget@v1.0.0
+derive: vex-subjects: signing DIR/decision.openvex.json over 2 subject(s)
+derive: vex-subjects: 1 decision(s) to sign, 0 already held, 0 refused
+--- stderr

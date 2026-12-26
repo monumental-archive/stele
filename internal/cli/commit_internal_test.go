@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"path/filepath"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 // Every row asserts stdout whole: a caller reads these lines by name,
@@ -90,8 +92,8 @@ func TestDeriveCommit(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
 			args := append([]string{"derive", "commit", "--message-file", file}, tt.args...)
-			if code := Run(args, &stdout, &stderr); code != exitOK {
-				t.Fatalf("exit %d, want %d\nstderr: %s", code, exitOK, stderr.String())
+			if code := Run(args, &stdout, &stderr); code != command.ExitOK {
+				t.Fatalf("exit %d, want %d\nstderr: %s", code, command.ExitOK, stderr.String())
 			}
 
 			if stdout.String() != tt.want {
@@ -117,20 +119,20 @@ func TestDeriveCommitRefuses(t *testing.T) {
 	}{
 		{
 			name:   "no --message-file",
-			code:   exitUsage,
+			code:   command.ExitUsage,
 			stderr: "stele derive commit: --message-file is required\n",
 		},
 		{
 			name: "a file that does not exist",
 			args: []string{"--message-file", gone},
-			code: exitRefused,
+			code: command.ExitRefused,
 			stderr: "derive commit: reading the message (--message-file): open " + gone +
 				": no such file or directory\n",
 		},
 		{
 			name:   "a commit type that votes twice",
 			args:   []string{"--message-file", file, "--minor-types", "feat", "--silent-types", "feat"},
-			code:   exitRefused,
+			code:   command.ExitRefused,
 			stderr: "derive: commit type \"feat\" is listed twice\n",
 		},
 	} {

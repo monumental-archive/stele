@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+stele verify repro: released: reading the released manifest (--released): open /no/such: no such file or directory

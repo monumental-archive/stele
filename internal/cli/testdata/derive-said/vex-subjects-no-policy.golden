@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+stele derive vex-subjects: --policy is required

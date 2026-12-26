@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 )
 
@@ -43,7 +44,7 @@ func (s *factsStub) CommitTime(_ context.Context, rev string) (string, error) {
 
 // withFactsHistory hands e a scripted released checkout and records
 // which directory was opened.
-func withFactsHistory(e *env, h *factsStub, openErr error) *string {
+func withFactsHistory(e *deriveEnv, h *factsStub, openErr error) *string {
 	opened := new(string)
 
 	e.openFactsGit = func(_ context.Context, dir string) (factsHistory, error) {
@@ -70,7 +71,7 @@ func goodFactsStub() *factsStub {
 // withMeta points e's metadata client at a local server. Without it a
 // test that supplies no --description reaches the real forge, which
 // is both slow and a test whose result depends on a token.
-func withMeta(t *testing.T, e *env, licence, description string) {
+func withMeta(t *testing.T, e *deriveEnv, licence, description string) {
 	t.Helper()
 
 	mux := http.NewServeMux()
@@ -145,8 +146,8 @@ func TestDeriveFactsUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := runDeriveIn(t, newTestEnv(t), tc.args, &stdout, &stderr); got != exitUsage {
-				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, exitUsage, stderr.String())
+			if got := runDeriveIn(t, newDeriveTestEnv(t), tc.args, &stdout, &stderr); got != command.ExitUsage {
+				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, command.ExitUsage, stderr.String())
 			}
 		})
 	}
@@ -156,7 +157,7 @@ func TestDeriveFactsUsage(t *testing.T) {
 // happens on this path, so the server withMeta scripts holds nothing.
 func TestDeriveFactsFromTheManifest(t *testing.T) {
 	history := goodFactsStub()
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	opened := withFactsHistory(e, history, nil)
 	withMeta(t, e, "", "")
 
@@ -172,7 +173,7 @@ repository = "https://github.com/acme/widget"
 		"--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", tree, "--description", "a widget",
 	}
-	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -210,7 +211,7 @@ repository = "https://github.com/acme/widget"
 
 // A continuous release renders no version key at all.
 func TestDeriveFactsContinuous(t *testing.T) {
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withFactsHistory(e, goodFactsStub(), nil)
 	withMeta(t, e, "", "")
 
@@ -222,7 +223,7 @@ func TestDeriveFactsContinuous(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", tree,
 	}
-	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -235,7 +236,7 @@ func TestDeriveFactsContinuous(t *testing.T) {
 // order, so a member resolving `license.workspace = true` gets the
 // same answer stele does.
 func TestDeriveFactsLicencePrecedence(t *testing.T) {
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withFactsHistory(e, goodFactsStub(), nil)
 	withMeta(t, e, "", "")
 
@@ -252,7 +253,7 @@ license = "Apache-2.0"
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", tree,
 	}
-	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -311,7 +312,7 @@ func TestDeriveFactsRefusals(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newDeriveTestEnv(t)
 			withFactsHistory(e, tt.history, tt.openErr)
 			withMeta(t, e, "", "")
 
@@ -326,8 +327,8 @@ func TestDeriveFactsRefusals(t *testing.T) {
 				"facts", "--archetype", "continuous", "--repo", "acme/widget",
 				"--server-url", forge, "--git-dir", dir,
 			}
-			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, command.ExitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tt.want) {
@@ -342,7 +343,7 @@ func TestDeriveFactsRefusals(t *testing.T) {
 // caller, but the bash conflated them with cwd and stamped a canon
 // commit's timestamp onto every extension image once.
 func TestDeriveFactsSeparatesDateFromDeclaration(t *testing.T) {
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	opened := withFactsHistory(e, goodFactsStub(), nil)
 	withMeta(t, e, "", "")
 
@@ -356,7 +357,7 @@ func TestDeriveFactsSeparatesDateFromDeclaration(t *testing.T) {
 		"--server-url", forge,
 		"--git-dir", dated, "--tree", declaring,
 	}
-	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -375,7 +376,7 @@ func TestDeriveFactsSeparatesDateFromDeclaration(t *testing.T) {
 // file that flattens a disjunction to a single id, so a mismatch
 // between them would mean nothing.
 func TestDeriveFactsFallsBackToTheForge(t *testing.T) {
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withFactsHistory(e, goodFactsStub(), nil)
 	withMeta(t, e, "Apache-2.0", "from the forge")
 
@@ -386,7 +387,7 @@ func TestDeriveFactsFallsBackToTheForge(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", t.TempDir(),
 	}
-	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -457,7 +458,7 @@ func TestDeriveFactsLicenceFromReuse(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newDeriveTestEnv(t)
 			withFactsHistory(e, goodFactsStub(), nil)
 			withMeta(t, e, "Apache-2.0", "from the forge")
 
@@ -467,7 +468,7 @@ func TestDeriveFactsLicenceFromReuse(t *testing.T) {
 				"facts", "--archetype", "continuous", "--repo", "acme/widget",
 				"--server-url", forge, "--git-dir", tc.tree(t),
 			}
-			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitOK {
 				t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 			}
 
@@ -482,7 +483,7 @@ func TestDeriveFactsLicenceFromReuse(t *testing.T) {
 // An unreadable REUSE.toml refuses the run rather than falling through
 // to the forge the file exists to overrule.
 func TestDeriveFactsRefusesAnUnreadableReuse(t *testing.T) {
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withFactsHistory(e, goodFactsStub(), nil)
 	withMeta(t, e, "Apache-2.0", "")
 
@@ -497,7 +498,7 @@ func TestDeriveFactsRefusesAnUnreadableReuse(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", dir,
 	}
-	if got := runDeriveIn(t, e, args, &stdout, &stderr); got == exitOK {
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got == command.ExitOK {
 		t.Fatalf("deriveCmd accepted an unreadable REUSE.toml:\n%s", stdout.String())
 	}
 
@@ -509,7 +510,7 @@ func TestDeriveFactsRefusesAnUnreadableReuse(t *testing.T) {
 // A tree declaring nothing, with a forge that detects nothing, has no
 // derivable licence — refused rather than published empty.
 func TestDeriveFactsNoDerivableLicence(t *testing.T) {
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withFactsHistory(e, goodFactsStub(), nil)
 	withMeta(t, e, "", "")
 
@@ -519,8 +520,8 @@ func TestDeriveFactsNoDerivableLicence(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", t.TempDir(),
 	}
-	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("derive = %d, want %d", got, exitRefused)
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitRefused {
+		t.Fatalf("derive = %d, want %d", got, command.ExitRefused)
 	}
 
 	if !strings.Contains(stderr.String(), "no derivable licence") {
@@ -532,7 +533,7 @@ func TestDeriveFactsNoDerivableLicence(t *testing.T) {
 // omitted and the forge is never asked. The client fails the test if
 // touched, so "never" is proven rather than assumed.
 func TestDeriveFactsNoDescriptionNeverAsksTheForge(t *testing.T) {
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withFactsHistory(e, goodFactsStub(), nil)
 
 	e.newMetaClient = func(string) *gh.Client {
@@ -549,7 +550,7 @@ func TestDeriveFactsNoDescriptionNeverAsksTheForge(t *testing.T) {
 		"facts", "--archetype", "continuous", "--repo", "acme/widget",
 		"--server-url", forge, "--git-dir", tree, "--no-description",
 	}
-	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 

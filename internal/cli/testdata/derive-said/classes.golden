@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+classes=firmware
+signed-class=
+--- stderr
+derive: classes: the evidence declares firmware

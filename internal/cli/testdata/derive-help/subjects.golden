@@ -1,0 +1,15 @@
+Usage of stele derive subjects:
+  -class string
+        the evidence class whose build this is (required)
+  -dir string
+        directory holding the built assets, or the digest documents for a registry class (required)
+  -expected string
+        path to the planned legs, the build matrix's JSON list of strings; /dev/stdin reads a pipe (required)
+  -leg-subjects-out string
+        file to write the leg-grouped subject lines to
+  -policy string
+        path to the committed policy document, declaring the class's subject shape (required)
+  -registry-subjects-out string
+        file to write a registry class's subject lines to as well
+  -subjects-out string
+        file to write the subject lines to as well

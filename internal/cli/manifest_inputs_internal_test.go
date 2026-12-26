@@ -29,6 +29,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 const labRelease = "testdata/release-lab-0.28.4"
@@ -36,14 +38,14 @@ const labRelease = "testdata/release-lab-0.28.4"
 func TestEmitManifestReproducesARecordedRelease(t *testing.T) {
 	t.Parallel()
 
-	declared, err := (&policyFlag{path: filepath.Join(labRelease, "policy.json")}).load()
+	declared, err := (&command.PolicyFlag{Path: filepath.Join(labRelease, "policy.json")}).Load()
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	pol := declared.Evidence
 
-	listed, err := digestManifest("the assets", filepath.Join(labRelease, "assets.sha256"))
+	listed, err := command.DigestManifest("the assets", filepath.Join(labRelease, "assets.sha256"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +88,7 @@ func TestEmitManifestReproducesARecordedRelease(t *testing.T) {
 	}
 
 	var doc bytes.Buffer
-	if err = runEmitManifest(t.Context(), ma, &doc, &latch{w: io.Discard}); err != nil {
+	if err = runEmitManifest(t.Context(), ma, &doc, command.NewLatch(io.Discard)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,7 +138,7 @@ func TestEmitManifestSplitsClassLines(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			out := emitWants(t, theRelease(t).args("go-binary", tc.flags(t)...), exitOK).stdout
+			out := emitWants(t, theRelease(t).args("go-binary", tc.flags(t)...), command.ExitOK).Stdout
 			if !strings.Contains(out, want) {
 				t.Errorf("manifest lacks %s:\n%s", want, out)
 			}
@@ -244,7 +246,7 @@ func TestEmitManifestClassLineRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			stderr := emitWants(t, theRelease(t).args("go-binary,oci-image", tc.flags(t)...), exitUsage).stderr
+			stderr := emitWants(t, theRelease(t).args("go-binary,oci-image", tc.flags(t)...), command.ExitUsage).Stderr
 			if !strings.Contains(stderr, tc.want) {
 				t.Errorf("stderr %q\nlacks %q", stderr, tc.want)
 			}
@@ -409,7 +411,7 @@ func TestEmitManifestAssetsDirectoryRefusals(t *testing.T) {
 				args = r.args("go-binary", "--leg-lines", goBinaryLines(t))
 			}
 
-			stderr := emitWants(t, args, exitUsage).stderr
+			stderr := emitWants(t, args, command.ExitUsage).Stderr
 			if !strings.Contains(stderr, tc.want) {
 				t.Errorf("stderr %q\nlacks %q", stderr, tc.want)
 			}
@@ -449,7 +451,7 @@ func TestEmitManifestMachineryTreeRefusals(t *testing.T) {
 				writeFile(t, path, tc.citation)
 			}
 
-			stderr := emitWants(t, r.args("go-binary", "--leg-lines", goBinaryLines(t)), exitUsage).stderr
+			stderr := emitWants(t, r.args("go-binary", "--leg-lines", goBinaryLines(t)), command.ExitUsage).Stderr
 			if want := "--machinery-tree " + r.tree + tc.want; !strings.Contains(stderr, want) {
 				t.Errorf("stderr %q\nlacks %q", stderr, want)
 			}
@@ -523,7 +525,7 @@ func TestEmitManifestPlacesBundles(t *testing.T) {
 			args := append(r.args("go-binary", "--leg-lines", goBinaryLines(t),
 				"--out", filepath.Join(t.TempDir(), "m.json")), tc.extra...)
 
-			stdout := emitWants(t, args, exitOK).stdout
+			stdout := emitWants(t, args, command.ExitOK).Stdout
 
 			for _, name := range tc.placed {
 				if _, err := os.Stat(filepath.Join(r.assets, name)); err != nil {
@@ -698,7 +700,7 @@ func TestEmitManifestBundleRefusals(t *testing.T) {
 			r := newRelease(t, map[string]string{widget: widgetBody}, nil)
 			tc.bundles(t, r)
 
-			stderr := emitWants(t, r.args("go-binary", "--leg-lines", goBinaryLines(t)), exitUsage).stderr
+			stderr := emitWants(t, r.args("go-binary", "--leg-lines", goBinaryLines(t)), command.ExitUsage).Stderr
 			if !strings.Contains(stderr, tc.want) {
 				t.Errorf("stderr %q\nlacks %q", stderr, tc.want)
 			}

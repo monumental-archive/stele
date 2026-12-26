@@ -1,0 +1,3 @@
+Usage of stele verify policy:
+  -policy string
+        path to the committed policy document to load (required)

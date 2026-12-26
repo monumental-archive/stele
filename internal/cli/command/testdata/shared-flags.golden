@@ -1,0 +1,11 @@
+Usage of stele:
+  -inventories string
+        sha256sum manifest of the release's PLANNED inventory documents — the inventory plan as digests, each owing its own release decision; absent declares a release with no plan, judged under the whole-release decision invariant
+  -policy string
+        path to the committed policy document (required)
+  -trusted-root string
+        path to a Sigstore trusted-root document — the offline path; absent resolves one through TUF
+  -tuf-mirror string
+        base URL of the TUF instance, declared with --tuf-root (absent: the Sigstore public-good instance)
+  -tuf-root string
+        path to the pinned initial TUF root, declared with --tuf-mirror (absent: the anchor pinned in this binary)

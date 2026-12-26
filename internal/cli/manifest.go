@@ -62,10 +62,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -108,7 +108,7 @@ func (l *legSubjectSet) key() string { return l.class + ":" + l.target }
 
 // manifestFlags is the raw flag surface, before anything is read.
 type manifestFlags struct {
-	policy                  policyFlag
+	policy                  command.PolicyFlag
 	classes, storeVSA       string
 	assetsDir, bundlesDir   string
 	machineryTree           string
@@ -119,7 +119,7 @@ type manifestFlags struct {
 // parseManifestArgs reads the flag surface, then prepares the inputs:
 // the policy, the bundles placed, the directory hashed, the lines
 // split and every asset typed.
-func parseManifestArgs(e *env, args []string) (*manifestArgs, error) {
+func parseManifestArgs(e *emitEnv, args []string) (*manifestArgs, error) {
 	ma := &manifestArgs{}
 	mf := &manifestFlags{}
 
@@ -139,7 +139,7 @@ func parseManifestArgs(e *env, args []string) (*manifestArgs, error) {
 			" is the name it is placed under, or one flat file is the policy's umbrella bundle")
 	flags.BoolVar(&mf.rehearsal, "rehearsal", false,
 		"the run is a rehearsal: a release with no bundle is reported, not refused")
-	mf.policy.register(flags, ", whose evidence vocabulary types each asset (required) — which names mark a "+
+	mf.policy.Register(flags, ", whose evidence vocabulary types each asset (required) — which names mark a "+
 		"document ABOUT the release is a declared org fact, never this tool's knowledge")
 	flags.Var(&mf.legLines, "leg-lines",
 		"one class's build subject lines as its legs emitted them, `<target> <sha256>  <name>`, as"+
@@ -151,12 +151,12 @@ func parseManifestArgs(e *env, args []string) (*manifestArgs, error) {
 			" none may also be an asset")
 	flags.StringVar(&ma.out, "out", "", "file to write the manifest to; empty prints to stdout")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
 	if err := mf.load(ma, flags.Args()); err != nil {
-		return nil, usageOf(flags.Name(), err)
+		return nil, command.UsageOf(flags.Name(), err)
 	}
 
 	return ma, nil
@@ -179,7 +179,7 @@ func (mf *manifestFlags) load(ma *manifestArgs, extra []string) error {
 	}
 
 	ma.storeVSA = layout
-	ma.classes = splitTypes(mf.classes)
+	ma.classes = command.SplitTypes(mf.classes)
 
 	return nil
 }
@@ -202,7 +202,7 @@ func (mf *manifestFlags) check(extra []string) error {
 	case mf.bundlesDir == "":
 		return errors.New("--bundles-dir is required — a release's provenance is placed beside what it" +
 			" describes, or its absence is declared a rehearsal")
-	case mf.policy.path == "":
+	case mf.policy.Path == "":
 		return errors.New("--policy is required: the asset types come from the org's declared" +
 			" evidence vocabulary, and this tool holds no names of its own")
 	default:
@@ -220,7 +220,7 @@ func prepareManifest(ma *manifestArgs, mf *manifestFlags) error {
 		return err
 	}
 
-	doc, err := mf.policy.load()
+	doc, err := mf.policy.Load()
 	if err != nil {
 		return err
 	}
@@ -416,22 +416,8 @@ func joinClassLines(into *legSubjects, flagName string, files classLines) error 
 	return nil
 }
 
-// digestManifest reads one sha256sum manifest from disk through the
-// ONE reader for the format, shared with every other leg that takes
-// one: two parsers of one format drift into a writer whose output the
-// reader refuses. What says which manifest it is, and the flag that
-// named it.
-func digestManifest(what, path string) ([]verify.Subject, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
-	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", what, err)
-	}
-
-	return parseManifest(string(raw))
-}
-
 // runEmitManifest builds, proves, and writes the manifest.
-func runEmitManifest(ctx context.Context, ma *manifestArgs, doc io.Writer, out *latch) error {
+func runEmitManifest(ctx context.Context, ma *manifestArgs, doc io.Writer, out *command.Latch) error {
 	manifest, err := evidence.New(ma.classes, ma.storeVSA, ma.machineryVersion, ma.entries)
 	if err != nil {
 		return fmt.Errorf("emit manifest: %w", err)
@@ -449,21 +435,21 @@ func runEmitManifest(ctx context.Context, ma *manifestArgs, doc io.Writer, out *
 		return fmt.Errorf("emit manifest: the rendered bytes do not read back: %w", err)
 	}
 
-	if err := interrupted(ctx); err != nil {
+	if err := command.Interrupted(ctx); err != nil {
 		return err
 	}
 
-	if err := writeJSONDoc(ma.out, manifest, doc, out); err != nil {
+	if err := command.WriteJSONDoc(ma.out, manifest, doc, out); err != nil {
 		return err
 	}
 
 	for _, note := range ma.notes {
-		out.logf("%s", note)
+		out.Logf("%s", note)
 	}
 
 	registry := manifest.RegistrySubjects()
 
-	out.logf("manifest: %d class(es), %d entr(ies) of which %d build subject(s) and %d registry subject(s),"+
+	out.Logf("manifest: %d class(es), %d entr(ies) of which %d build subject(s) and %d registry subject(s),"+
 		" storeVsa=%t, machinery %s", len(ma.classes), len(ma.entries), len(manifest.Subjects()), len(registry),
 		ma.storeVSA, ma.machineryVersion)
 
@@ -474,12 +460,12 @@ func runEmitManifest(ctx context.Context, ma *manifestArgs, doc io.Writer, out *
 // because it shares none of the chain/vsa flag surface: it
 // signs nothing and walks nothing, and the one section it reads of the
 // policy is the evidence vocabulary that types the assets.
-func emitManifestCmd(ctx context.Context, e *env, args []string) error {
+func emitManifestCmd(ctx context.Context, e *emitEnv, args []string) error {
 	ma, err := parseManifestArgs(e, args)
 	if err != nil {
 		return err
 	}
 
-	return e.document(ma.out,
-		func(doc io.Writer, log *latch) error { return runEmitManifest(ctx, ma, doc, log) })
+	return e.Document(ma.out,
+		func(doc io.Writer, log *command.Latch) error { return runEmitManifest(ctx, ma, doc, log) })
 }

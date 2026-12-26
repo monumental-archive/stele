@@ -1,0 +1,19 @@
+Usage of stele verify chain:
+  -git-dir string
+        local clone with the branch and its notes ref fetched (required)
+  -json
+        emit the verdict as one JSON report document on stdout (progress moves to stderr)
+  -no-retry
+        fail fast on store reads instead of waiting out publication propagation (auditing history)
+  -policy string
+        path to the committed policy document (required)
+  -ref string
+        fully qualified ref of the protected branch to walk (default "refs/heads/main")
+  -repo string
+        owner/repo under verification (required)
+  -trusted-root string
+        path to a Sigstore trusted-root document — the offline path; absent resolves one through TUF
+  -tuf-mirror string
+        base URL of the TUF instance, declared with --tuf-root (absent: the Sigstore public-good instance)
+  -tuf-root string
+        path to the pinned initial TUF root, declared with --tuf-mirror (absent: the anchor pinned in this binary)

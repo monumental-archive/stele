@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+stele derive population: reading the policy (--policy): open gone.json: no such file or directory

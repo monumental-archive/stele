@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+assert: permissions: the declared tree holds 1 reusable workflow(s)
+assert: permissions: .github/workflows: 2 file(s), 1 call(s) checked
+assert: PASS
+--- stderr

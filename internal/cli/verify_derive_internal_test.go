@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/trust"
@@ -42,7 +44,7 @@ var derivedVSA = strings.NewReplacer(subjectSHA, appSHA, "v1.2.3", "v1.0.0").Rep
 // one property of the trust boundary these tests turn on: which pin
 // the run verified against.
 type pinBV struct {
-	scriptedBV
+	clitest.ScriptedBV
 
 	want string
 }
@@ -52,7 +54,7 @@ func (b pinBV) Attestation(raw []byte, id trust.Identity, sha string) (*trust.Ve
 		return nil, errors.New("identity " + id.SAN + " is not pinned at " + b.want)
 	}
 
-	v, err := b.scriptedBV.Attestation(raw, id, sha)
+	v, err := b.ScriptedBV.Attestation(raw, id, sha)
 	if err != nil {
 		return nil, err
 	}
@@ -74,11 +76,11 @@ type derivedWorld struct {
 }
 
 // env is an environment over the world, judging with bv.
-func (w *derivedWorld) env(t *testing.T, bv verify.BundleVerifier) *env {
+func (w *derivedWorld) env(t *testing.T, bv verify.BundleVerifier) *verifyEnv {
 	t.Helper()
 
-	e := scriptedEnv(t, bv, scriptedStore{})
-	e.reads(snapshotAt(t, w.snap))
+	e := scriptedVerify(t, bv, clitest.ScriptedStore{})
+	withForge(e.Env, clitest.SnapshotAt(t, w.snap))
 	e.newPinTags = func(func(string, ...any)) (assert.TagResolver, func() error) {
 		return w.tags, func() error { return w.closeErr }
 	}
@@ -105,7 +107,7 @@ func derivedOver(t *testing.T, w deepFiles, tags assert.TagResolver, closeErr er
 // newPinBV is the verifier pinned at want, serving the deep world's
 // verdict.
 func newPinBV(want string) pinBV {
-	return pinBV{payload: []byte(derivedVSA), want: want}
+	return pinBV{Payload: []byte(derivedVSA), want: want}
 }
 
 // snapPath names a file of acme/widget in the replayed forge.
@@ -157,7 +159,7 @@ func TestVerifyDerivesItsPins(t *testing.T) {
 		subjects := stageFile(t, filepath.Join(t.TempDir(), "subjects"), appSHA+"  app.tar.gz\n")
 
 		var stdout, stderr bytes.Buffer
-		if code := runIn(t, e, w.vsa("--subjects", subjects), &stdout, &stderr); code != exitOK {
+		if code := e.run(t.Context(), w.vsa("--subjects", subjects), &stdout, &stderr); code != command.ExitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
@@ -173,7 +175,7 @@ func TestVerifyDerivesItsPins(t *testing.T) {
 		e := w.env(t, newPinBV(machineryA))
 
 		var stdout, stderr bytes.Buffer
-		if code := runIn(t, e, w.vsa(), &stdout, &stderr); code != exitOK {
+		if code := e.run(t.Context(), w.vsa(), &stdout, &stderr); code != command.ExitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
@@ -190,9 +192,9 @@ func TestVerifyDerivesItsPins(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, w.vsa("--subjects", subjects, "--machinery-digest", tagC), &stdout, &stderr)
-		if code != exitRefused {
-			t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitRefused, stderr.String())
+		code := e.run(t.Context(), w.vsa("--subjects", subjects, "--machinery-digest", tagC), &stdout, &stderr)
+		if code != command.ExitRefused {
+			t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitRefused, stderr.String())
 		}
 
 		if strings.Contains(stdout.String(), "derived --machinery-digest") {
@@ -238,15 +240,16 @@ func TestVerifyAndTheDeepWalkDeriveTheSame(t *testing.T) {
 
 	deep := &recordingDeep{}
 	e := w.env(t, attestorBV{})
-	e.reverifies(deep)
+	walk := newAssertEnv(e.Env)
+	walk.reverifies(deep)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := walk.run(t.Context(), []string{
 		"assert", "evidence", "--org", "acme", "--policy", w.policy,
 		"--trusted-root", w.root, "--depth", "full",
 	}, &stdout, &stderr)
-	if code != exitOK || deep.calls != 1 {
+	if code != command.ExitOK || deep.calls != 1 {
 		t.Fatalf("walk Run = %d, %d release(s) re-verified\nstdout: %s\nstderr: %s",
 			code, deep.calls, stdout.String(), stderr.String())
 	}
@@ -258,7 +261,7 @@ func TestVerifyAndTheDeepWalkDeriveTheSame(t *testing.T) {
 		t.Fatalf("parseVerifyArgs = %v", err)
 	}
 
-	if err := va.derive(t.Context(), e, &latch{w: &stdout}); err != nil {
+	if err := va.derive(t.Context(), e, command.NewLatch(&stdout)); err != nil {
 		t.Fatalf("derive = %v", err)
 	}
 
@@ -294,7 +297,7 @@ func (f fixedTags) TagCommit(context.Context, string, string, string) (string, e
 func (w *derivedWorld) selfAttesting(t *testing.T) string {
 	t.Helper()
 
-	return writePolicy(t, strings.Replace(mustRead(t, w.policy),
+	return clitest.WritePolicy(t, strings.Replace(clitest.MustRead(t, w.policy),
 		`"acme/signer/.github/workflows/sign.yml"`, `"{owner}/{repo}/.github/workflows/release.yml"`, 1))
 }
 
@@ -309,7 +312,7 @@ func TestVerifyDerivationUsageRefusals(t *testing.T) {
 	}{
 		{
 			name: "no --subjects, and no evidence section to derive them from",
-			args: func(w *derivedWorld) []string { return w.vsa("--policy", writePolicy(t, testPolicy)) },
+			args: func(w *derivedWorld) []string { return w.vsa("--policy", clitest.WritePolicy(t, clitest.Policy)) },
 			want: "--subjects is required: the policy declares no evidence section",
 		},
 		{
@@ -318,7 +321,7 @@ func TestVerifyDerivationUsageRefusals(t *testing.T) {
 				subjects := stageFile(t, filepath.Join(t.TempDir(), "subjects"), appSHA+"  app.tar.gz\n")
 
 				return []string{
-					"verify", "release", "--policy", writePolicy(t, testPolicy), "--trusted-root", w.root,
+					"verify", "release", "--policy", clitest.WritePolicy(t, clitest.Policy), "--trusted-root", w.root,
 					"--repo", "acme/widget", "--tag", "v1.0.0", "--subjects", subjects,
 				}
 			},
@@ -334,8 +337,8 @@ func TestVerifyDerivationUsageRefusals(t *testing.T) {
 			w := stageDerived(t, noPins{}, nil)
 
 			var stdout, stderr bytes.Buffer
-			if code := runIn(t, w.env(t, attestorBV{}), tc.args(w), &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d (stderr %s)", code, exitUsage, stderr.String())
+			if code := w.env(t, attestorBV{}).run(t.Context(), tc.args(w), &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d (stderr %s)", code, command.ExitUsage, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -394,7 +397,7 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 			shape: func(t *testing.T, w *derivedWorld) []string {
 				t.Helper()
 
-				return w.vsa("--policy", writePolicy(t, testPolicy),
+				return w.vsa("--policy", clitest.WritePolicy(t, clitest.Policy),
 					"--subjects", stageFile(t, filepath.Join(t.TempDir(), "subjects"), appSHA+"  app.tar.gz\n"))
 			},
 			want: []string{
@@ -460,8 +463,8 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 			e := w.env(t, newPinBV(machineryA))
 
 			var stdout, stderr bytes.Buffer
-			if code := runIn(t, e, tc.shape(t, w), &stdout, &stderr); code != exitRefused {
-				t.Fatalf("Run = %d, want %d (stderr %s)", code, exitRefused, stderr.String())
+			if code := e.run(t.Context(), tc.shape(t, w), &stdout, &stderr); code != command.ExitRefused {
+				t.Fatalf("Run = %d, want %d (stderr %s)", code, command.ExitRefused, stderr.String())
 			}
 
 			for _, want := range tc.want {
@@ -482,11 +485,11 @@ func TestVerifyDerivesSelfAttestingPins(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"verify", "vsa", "--policy", w.selfAttesting(t), "--trusted-root", w.root, "--repo", "acme/widget",
 		"--tag", "v1.0.0",
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
@@ -504,7 +507,7 @@ func TestVerifyDerivationCloseFailure(t *testing.T) {
 	e := w.env(t, newPinBV(machineryA))
 
 	var stdout, stderr bytes.Buffer
-	if code := runIn(t, e, w.vsa(), &stdout, &stderr); code != exitOK {
+	if code := e.run(t.Context(), w.vsa(), &stdout, &stderr); code != command.ExitOK {
 		t.Fatalf("Run = %d, stderr %s", code, stderr.String())
 	}
 
@@ -531,7 +534,7 @@ func TestVerifyDerivationKeepsExplicitPlan(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := va.derive(t.Context(), e, &latch{w: &out}); err != nil {
+	if err := va.derive(t.Context(), e, command.NewLatch(&out)); err != nil {
 		t.Fatalf("derive = %v", err)
 	}
 
@@ -562,7 +565,7 @@ func TestCheckedTagsReadsATagThroughAUsableGit(t *testing.T) {
 	commit := r.Commit("one")
 	r.Lightweight("v1.0.0", commit)
 
-	s := gitRemotes(t, map[string]*gittest.Repo{"acme/widget": r})(
+	s := clitest.GitRemotes(t, map[string]*gittest.Repo{"acme/widget": r})(
 		gitfetch.Want{Tags: true, Shallow: true}, t.Logf,
 	)
 	s.Fetcher = &gitfetch.Fetcher{Sleep: func(context.Context, time.Duration) error { return nil }}
@@ -710,7 +713,7 @@ func TestVerifyDerivesWhatIsAbsent(t *testing.T) {
 			}
 
 			var out bytes.Buffer
-			if err := va.derive(t.Context(), e, &latch{w: &out}); err != nil {
+			if err := va.derive(t.Context(), e, command.NewLatch(&out)); err != nil {
 				t.Fatalf("derive = %v", err)
 			}
 
@@ -747,7 +750,7 @@ func TestVerifyDerivesPinsWithNoVerdictTrust(t *testing.T) {
 	w := stageDerived(t, noPins{}, nil)
 	e := w.env(t, attestorBV{})
 
-	policy := policyObject(t, mustRead(t, w.policy))
+	policy := clitest.PolicyObject(t, clitest.MustRead(t, w.policy))
 
 	identities, ok := policy["trust"].(map[string]any)
 	if !ok || identities["verdict"] == nil {
@@ -757,7 +760,7 @@ func TestVerifyDerivesPinsWithNoVerdictTrust(t *testing.T) {
 	delete(identities, "verdict")
 
 	va, err := parseVerifyArgs(t.Context(), e, modeRelease, []string{
-		"--policy", writePolicy(t, string(mustMarshal(t, policy))), "--trusted-root", w.root,
+		"--policy", clitest.WritePolicy(t, string(clitest.MustMarshal(t, policy))), "--trusted-root", w.root,
 		"--repo", "acme/widget", "--tag", "v1.0.0",
 	})
 	if err != nil {
@@ -765,7 +768,7 @@ func TestVerifyDerivesPinsWithNoVerdictTrust(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := va.derive(t.Context(), e, &latch{w: &out}); err != nil {
+	if err := va.derive(t.Context(), e, command.NewLatch(&out)); err != nil {
 		t.Fatalf("derive = %v", err)
 	}
 

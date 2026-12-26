@@ -21,6 +21,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/manifest"
+	"github.com/monumental-archive/stele/internal/published"
 	"github.com/monumental-archive/stele/internal/release"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -141,7 +142,7 @@ func splitOneClass(flagName, class, text string) ([]legSubjectSet, error) {
 				" and a path character in one names a place", flagName, class, n, target)
 		}
 
-		subjects, err := parseManifest(record + "\n")
+		subjects, err := published.ParseSubjects(record)
 		if err != nil {
 			return nil, fmt.Errorf("%s %s line %d: %w", flagName, class, n, err)
 		}

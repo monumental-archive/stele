@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/imagefacts"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/manifest"
@@ -59,7 +60,7 @@ type factsArgs struct {
 }
 
 // parseFactsArgs reads the flag surface.
-func parseFactsArgs(e *env, args []string) (*factsArgs, error) {
+func parseFactsArgs(e *deriveEnv, args []string) (*factsArgs, error) {
 	fa := &factsArgs{}
 
 	flags := flag.NewFlagSet("stele derive facts", flag.ContinueOnError)
@@ -84,12 +85,12 @@ func parseFactsArgs(e *env, args []string) (*factsArgs, error) {
 		"omit the description annotation without asking the forge — the honest spelling for a release "+
 			"with none, and the only one an air-gapped run can make")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
 	if err := fa.check(); err != nil {
-		return nil, usageOf(flags.Name(), err)
+		return nil, command.UsageOf(flags.Name(), err)
 	}
 
 	if fa.tree == "" {
@@ -125,7 +126,7 @@ func (fa *factsArgs) check() error {
 }
 
 // runDeriveFacts resolves the fact set and reports it.
-func runDeriveFacts(ctx context.Context, e *env, fa *factsArgs, out *latch) error {
+func runDeriveFacts(ctx context.Context, e *deriveEnv, fa *factsArgs, out *command.Latch) error {
 	owner, repo, _ := strings.Cut(fa.repo, "/")
 
 	// One open, both reads: the revision and its instant are two facts
@@ -208,7 +209,7 @@ func releaseInstant(ctx context.Context, history factsHistory, revision string) 
 
 // readDeclarations reads what the tree itself says: the licence and,
 // where declared, the repository URL the facts are held against.
-func readDeclarations(fa *factsArgs, prov *imagefacts.Provenance, out *latch) error {
+func readDeclarations(fa *factsArgs, prov *imagefacts.Provenance, out *command.Latch) error {
 	if err := declaredLicence(fa, prov, out); err != nil {
 		return err
 	}
@@ -234,7 +235,7 @@ func readDeclarations(fa *factsArgs, prov *imagefacts.Provenance, out *latch) er
 // the repository. A tree carrying both is not cross-checked, for the
 // reason the forge tier is not: a workspace may license its package
 // and its repository differently on purpose.
-func declaredLicence(fa *factsArgs, prov *imagefacts.Provenance, out *latch) error {
+func declaredLicence(fa *factsArgs, prov *imagefacts.Provenance, out *command.Latch) error {
 	licence, ok, err := manifest.CargoPackageField(fa.tree, "license")
 	if err != nil {
 		return err
@@ -243,7 +244,7 @@ func declaredLicence(fa *factsArgs, prov *imagefacts.Provenance, out *latch) err
 	if ok {
 		prov.Licence = licence
 
-		out.logf("licence declared by the manifest: %s", licence)
+		out.Logf("licence declared by the manifest: %s", licence)
 
 		return nil
 	}
@@ -256,7 +257,7 @@ func declaredLicence(fa *factsArgs, prov *imagefacts.Provenance, out *latch) err
 	if ok {
 		prov.Licence = licence
 
-		out.logf("licence declared by REUSE.toml: %s", licence)
+		out.Logf("licence declared by REUSE.toml: %s", licence)
 	}
 
 	return nil
@@ -273,7 +274,7 @@ func declaredLicence(fa *factsArgs, prov *imagefacts.Provenance, out *latch) err
 // one fact, so a mismatch would mean nothing — unlike the repository
 // URL, which is checked precisely because it IS one.
 func licenceFromForge(
-	ctx context.Context, e *env, owner, repo string, prov *imagefacts.Provenance, out *latch,
+	ctx context.Context, e *deriveEnv, owner, repo string, prov *imagefacts.Provenance, out *command.Latch,
 ) error {
 	id, ok, err := e.newMetaClient(prov.ServerURL).Licence(ctx, owner, repo, prov.Revision)
 	if err != nil {
@@ -287,14 +288,14 @@ func licenceFromForge(
 
 	prov.Licence = id
 
-	out.logf("licence detected by the forge: %s", id)
+	out.Logf("licence detected by the forge: %s", id)
 
 	return nil
 }
 
 // reportFacts renders the two values a caller consumes, in the
 // key=value shape `derive version` established.
-func reportFacts(facts *imagefacts.Facts, out *latch) error {
+func reportFacts(facts *imagefacts.Facts, out *command.Latch) error {
 	encoded, err := jsonx.Marshal(facts.Map())
 	if err != nil {
 		return fmt.Errorf("derive facts: %w", err)
@@ -304,8 +305,8 @@ func reportFacts(facts *imagefacts.Facts, out *latch) error {
 		return errors.New("derive facts: the fact set rendered nothing")
 	}
 
-	out.logf("facts=%s", encoded)
-	out.logf("epoch=%d", facts.Epoch())
+	out.Logf("facts=%s", encoded)
+	out.Logf("epoch=%d", facts.Epoch())
 
 	return nil
 }

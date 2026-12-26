@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 func classesPolicy(t *testing.T) string {
@@ -64,7 +67,7 @@ func TestDeriveClasses(t *testing.T) {
 
 			args := append([]string{"derive", "classes", "--policy", policy, "--classes", "helm-chart, firmware"},
 				tt.extra...)
-			if code := Run(args, &stdout, &stderr); code != exitOK {
+			if code := Run(args, &stdout, &stderr); code != command.ExitOK {
 				t.Fatalf("Run = %d\nstderr: %s", code, stderr.String())
 			}
 
@@ -91,37 +94,37 @@ func TestDeriveClassesRefusals(t *testing.T) {
 		{
 			name: "no policy",
 			args: []string{"derive", "classes", "--classes", "firmware"},
-			code: exitUsage,
+			code: command.ExitUsage,
 			says: "--policy is required",
 		},
 		{
 			name: "an unknown flag",
 			args: []string{"derive", "classes", "--conjure"},
-			code: exitUsage,
+			code: command.ExitUsage,
 			says: "flag provided but not defined",
 		},
 		{
 			name: "a policy that is not there",
 			args: []string{"derive", "classes", "--policy", filepath.Join(t.TempDir(), "absent.json"), "--classes", "x"},
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: "derive classes: reading the policy (--policy): open ",
 		},
 		{
 			name: "an empty request",
 			args: []string{"derive", "classes", "--policy", policy},
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: "no classes requested — a release that builds nothing is not a release",
 		},
 		{
 			name: "an empty element",
 			args: []string{"derive", "classes", "--policy", policy, "--classes", "firmware,,helm-chart"},
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: "requested class 2 of 3 is empty",
 		},
 		{
 			name: "a --given that is not name=value",
 			args: []string{"derive", "classes", "--policy", policy, "--classes", "firmware", "--given", "signing-key"},
-			code: exitUsage,
+			code: command.ExitUsage,
 			says: `--given "signing-key" is not name=value`,
 		},
 		{
@@ -130,7 +133,7 @@ func TestDeriveClassesRefusals(t *testing.T) {
 				"derive", "classes", "--policy", policy, "--classes", "firmware",
 				"--given", "signing-key=", "--given", "signing-key=k",
 			},
-			code: exitUsage,
+			code: command.ExitUsage,
 			says: "--given signing-key is named twice",
 		},
 		{
@@ -138,19 +141,19 @@ func TestDeriveClassesRefusals(t *testing.T) {
 			args: []string{
 				"derive", "classes", "--policy", policy, "--classes", "helm-chart", "--given", "signing-key=k",
 			},
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: "signing-key is declared but firmware is not among the classes — it would build nothing",
 		},
 		{
 			name: "a class only ever derived",
 			args: []string{"derive", "classes", "--policy", policy, "--classes", "firmware-signed"},
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: `class "firmware-signed" is not requestable`,
 		},
 		{
 			name: "an unknown class",
 			args: []string{"derive", "classes", "--policy", policy, "--classes", "firmware,go-binary"},
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: `unknown class requested: "go-binary" is not declared in evidence.classes`,
 		},
 	} {
@@ -178,11 +181,11 @@ func TestDeriveClassesOutputFailures(t *testing.T) {
 	var stderr bytes.Buffer
 
 	if code := Run([]string{"derive", "classes", "--policy", policy, "--classes", "firmware"},
-		failWriterI{}, &stderr); code != exitIO {
-		t.Fatalf("dead stdout: Run = %d, want %d", code, exitIO)
+		clitest.FailWriter{}, &stderr); code != command.ExitIO {
+		t.Fatalf("dead stdout: Run = %d, want %d", code, command.ExitIO)
 	}
 
-	if code := Run([]string{"derive", "classes"}, failWriterI{}, failWriterI{}); code != exitIO {
-		t.Fatalf("dead stderr: Run = %d, want %d", code, exitIO)
+	if code := Run([]string{"derive", "classes"}, clitest.FailWriter{}, clitest.FailWriter{}); code != command.ExitIO {
+		t.Fatalf("dead stderr: Run = %d, want %d", code, command.ExitIO)
 	}
 }

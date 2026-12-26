@@ -13,6 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 const permissionsCLIPolicy = `{
@@ -111,9 +114,13 @@ func permissionsCheckout(t *testing.T, caller string) checkoutFiles {
 		}
 	}
 
-	// A non-workflow file beside the workflows: the platform ignores it
-	// and so must the walk, or every org's template metadata becomes a
-	// refusal.
+	// A directory and a non-workflow file beside the workflows: the
+	// platform ignores both and so must the walk, or every org's template
+	// metadata becomes a refusal.
+	if err := os.Mkdir(filepath.Join(wf, "icons"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := os.WriteFile(filepath.Join(wf, "notes.md"), []byte("not a workflow\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -128,18 +135,18 @@ func TestAssertPermissionsExitCodes(t *testing.T) {
 		want   int
 		out    string
 	}{
-		{"a sufficient grant passes", permissionsCLIGrantingCaller, exitOK, "assert: PASS"},
-		{"a caller short of the callee's ask fails", permissionsCLIShortCaller, exitRefused, "contents: read"},
+		{"a sufficient grant passes", permissionsCLIGrantingCaller, command.ExitOK, "assert: PASS"},
+		{"a caller short of the callee's ask fails", permissionsCLIShortCaller, command.ExitRefused, "contents: read"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			checkout := permissionsCheckout(t, tt.caller)
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, []string{
+			code := e.run(t.Context(), []string{
 				"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root, "--callers", checkout.root,
 			}, &stdout, &stderr)
 			if code != tt.want {
@@ -158,32 +165,32 @@ func TestAssertPermissionsExitCodes(t *testing.T) {
 // --callers path and a genuinely workflow-free tree look identical
 // from here, and the first must never exit like a pass.
 func TestAssertPermissionsEmptyCheckoutCannotJudge(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root, "--callers", t.TempDir(),
 	}, &stdout, &stderr)
-	if code != exitBlind {
-		t.Fatalf("Run = %d, want %d (CANNOT_JUDGE)\nstdout: %s", code, exitBlind, stdout.String())
+	if code != command.ExitBlind {
+		t.Fatalf("Run = %d, want %d (CANNOT_JUDGE)\nstdout: %s", code, command.ExitBlind, stdout.String())
 	}
 }
 
 // TestAssertPermissionsJSON: the document a gate consumes, with the
 // facts that separate "nothing to find" from "nothing was looked at".
 func TestAssertPermissionsJSON(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root, "--callers", checkout.root, "--json",
 	}, &stdout, &stderr)
-	if code != exitOK {
-		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitOK, stderr.String())
+	if code != command.ExitOK {
+		t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitOK, stderr.String())
 	}
 
 	for _, want := range []string{
@@ -244,12 +251,12 @@ func TestAssertPermissionsUsageRefusals(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, append([]string{"assert", "permissions"}, tt.args...), &stdout, &stderr)
-			if code != exitUsage {
-				t.Fatalf("Run = %d, want %d (usage)\nstderr: %s", code, exitUsage, stderr.String())
+			code := e.run(t.Context(), append([]string{"assert", "permissions"}, tt.args...), &stdout, &stderr)
+			if code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d (usage)\nstderr: %s", code, command.ExitUsage, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tt.want) {
@@ -263,7 +270,7 @@ func TestAssertPermissionsUsageRefusals(t *testing.T) {
 // permissions section is refused rather than judged — a run asked for
 // nothing must not report finding nothing.
 func TestAssertPermissionsWithoutSection(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	root := t.TempDir()
 
 	policyPath := filepath.Join(root, "policy.json")
@@ -279,9 +286,9 @@ func TestAssertPermissionsWithoutSection(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{"assert", "permissions", "--policy", policyPath, "--tree", root}, &stdout, &stderr)
-	if code != exitUsage {
-		t.Fatalf("Run = %d, want %d (usage)\nstderr: %s", code, exitUsage, stderr.String())
+	code := e.run(t.Context(), []string{"assert", "permissions", "--policy", policyPath, "--tree", root}, &stdout, &stderr)
+	if code != command.ExitUsage {
+		t.Fatalf("Run = %d, want %d (usage)\nstderr: %s", code, command.ExitUsage, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "declares no permissions section") {
@@ -327,19 +334,19 @@ func TestAssertPermissionsPopulationWalk(t *testing.T) {
 		caller string
 		want   int
 	}{
-		{"a population member granting enough", permissionsCLIGrantingCaller, exitOK},
-		{"a population member that will startup-fail on its next bump", permissionsCLIShortCaller, exitRefused},
+		{"a population member granting enough", permissionsCLIGrantingCaller, command.ExitOK},
+		{"a population member that will startup-fail on its next bump", permissionsCLIShortCaller, command.ExitRefused},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 			snap := permissionsSnapshot(t, tt.caller)
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, []string{
+			code := e.run(t.Context(), []string{
 				"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root,
 				"--org", "acme", "--snapshot", snap,
 			}, &stdout, &stderr)
@@ -370,7 +377,7 @@ func TestAssertPermissionsReadsPastEveryExclusion(t *testing.T) {
 		{"no evidence at all, like a product site", `[]`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 			if err := os.WriteFile(checkout.policy,
 				fmt.Appendf(nil, permissionsCLIExcludedPolicy, tt.tracks), 0o600); err != nil {
@@ -381,13 +388,13 @@ func TestAssertPermissionsReadsPastEveryExclusion(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, []string{
+			code := e.run(t.Context(), []string{
 				"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root,
 				"--org", "acme", "--snapshot", snap,
 			}, &stdout, &stderr)
-			if code != exitRefused {
+			if code != command.ExitRefused {
 				t.Fatalf("Run = %d, want %d — the excluded member's caller went unjudged\nstdout: %s\nstderr: %s",
-					code, exitRefused, stdout.String(), stderr.String())
+					code, command.ExitRefused, stdout.String(), stderr.String())
 			}
 
 			if !strings.Contains(stdout.String(), "acme/widget") {
@@ -401,18 +408,18 @@ func TestAssertPermissionsReadsPastEveryExclusion(t *testing.T) {
 // cannot read is blindness, and blindness exits 4 — never 0, and
 // never 1.
 func TestAssertPermissionsUnreadablePopulation(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root,
 		"--org", "acme", "--snapshot", t.TempDir(),
 	}, &stdout, &stderr)
-	if code != exitBlind {
+	if code != command.ExitBlind {
 		t.Fatalf("Run = %d, want %d (CANNOT_JUDGE)\nstdout: %s\nstderr: %s",
-			code, exitBlind, stdout.String(), stderr.String())
+			code, command.ExitBlind, stdout.String(), stderr.String())
 	}
 }
 
@@ -434,16 +441,16 @@ func emptyTreeCheckout(t *testing.T) string {
 // TestAssertPermissionsEmptyDeclaredTree: the guard above, as a
 // verdict. Blindness exits 4 and says which tree was empty.
 func TestAssertPermissionsEmptyDeclaredTree(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "permissions", "--policy", checkout.policy, "--tree", emptyTreeCheckout(t), "--callers", checkout.root,
 	}, &stdout, &stderr)
-	if code != exitBlind {
-		t.Fatalf("Run = %d, want %d (CANNOT_JUDGE)\nstderr: %s", code, exitBlind, stderr.String())
+	if code != command.ExitBlind {
+		t.Fatalf("Run = %d, want %d (CANNOT_JUDGE)\nstderr: %s", code, command.ExitBlind, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "would read as absent") {
@@ -455,7 +462,7 @@ func TestAssertPermissionsEmptyDeclaredTree(t *testing.T) {
 // so no tree is read and the join covers the checkout's own calls.
 // The universality claim, exercised through the command surface.
 func TestAssertPermissionsLocalOnlyAdopter(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	root := t.TempDir()
 
 	policyPath := filepath.Join(root, "policy.json")
@@ -487,9 +494,11 @@ func TestAssertPermissionsLocalOnlyAdopter(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{"assert", "permissions", "--policy", policyPath}, &stdout, &stderr)
-	if code != exitRefused {
-		t.Fatalf("Run = %d, want %d — the local caller grants nothing\nstdout: %s", code, exitRefused, stdout.String())
+	code := e.run(t.Context(), []string{"assert", "permissions", "--policy", policyPath}, &stdout, &stderr)
+	if code != command.ExitRefused {
+		t.Fatalf(
+			"Run = %d, want %d — the local caller grants nothing\nstdout: %s", code, command.ExitRefused, stdout.String(),
+		)
 	}
 
 	if !strings.Contains(stdout.String(), "contents: read") {
@@ -515,7 +524,7 @@ func TestAssertPermissionsUnreadableInputs(t *testing.T) {
 
 				return []string{"--policy", checkout.policy, "--tree", checkout.root, "--conjure"}
 			},
-			want: exitUsage,
+			want: command.ExitUsage,
 		},
 		{
 			name: "a policy that is not a policy",
@@ -530,7 +539,7 @@ func TestAssertPermissionsUnreadableInputs(t *testing.T) {
 
 				return []string{"--policy", path, "--tree", root}
 			},
-			want: exitUsage,
+			want: command.ExitUsage,
 		},
 		{
 			name: "a declared tree that is a file",
@@ -549,7 +558,7 @@ func TestAssertPermissionsUnreadableInputs(t *testing.T) {
 
 				return []string{"--policy", checkout.policy, "--tree", fake, "--callers", checkout.root}
 			},
-			want: exitUsage,
+			want: command.ExitUsage,
 		},
 		{
 			name: "a caller directory that is a file",
@@ -568,7 +577,7 @@ func TestAssertPermissionsUnreadableInputs(t *testing.T) {
 
 				return []string{"--policy", checkout.policy, "--tree", checkout.root, "--callers", callers}
 			},
-			want: exitBlind,
+			want: command.ExitBlind,
 		},
 		{
 			name: "a workflow entry that is a directory",
@@ -582,16 +591,16 @@ func TestAssertPermissionsUnreadableInputs(t *testing.T) {
 
 				return []string{"--policy", checkout.policy, "--tree", checkout.root, "--callers", checkout.root}
 			},
-			want: exitOK,
+			want: command.ExitOK,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, append([]string{"assert", "permissions"}, tt.build(t)...), &stdout, &stderr)
+			code := e.run(t.Context(), append([]string{"assert", "permissions"}, tt.build(t)...), &stdout, &stderr)
 			if code != tt.want {
 				t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, tt.want, stdout.String(), stderr.String())
 			}
@@ -603,22 +612,22 @@ func TestAssertPermissionsUnreadableInputs(t *testing.T) {
 // the walk it replays later. The forge is scripted, so the
 // branch is exercised without a network.
 func TestAssertPermissionsCaptureThrough(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 	snap := permissionsSnapshot(t, permissionsCLIGrantingCaller)
 
-	e.reads(snapshotAt(t, snap))
+	withForge(e.Env, clitest.SnapshotAt(t, snap))
 
 	capture := filepath.Join(t.TempDir(), "capture")
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root,
 		"--repo", "acme/widget", "--capture", capture,
 	}, &stdout, &stderr)
-	if code != exitOK {
-		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitOK, stderr.String())
+	if code != command.ExitOK {
+		t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitOK, stderr.String())
 	}
 
 	// The capture must carry the workflow under the name its repository
@@ -634,18 +643,18 @@ func TestAssertPermissionsCaptureThrough(t *testing.T) {
 // The forge is scripted, so the branch is exercised without a
 // network.
 func TestAssertPermissionsLiveForge(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
-	e.reads(snapshotAt(t, permissionsSnapshot(t, permissionsCLIGrantingCaller)))
+	withForge(e.Env, clitest.SnapshotAt(t, permissionsSnapshot(t, permissionsCLIGrantingCaller)))
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root, "--org", "acme",
 	}, &stdout, &stderr)
-	if code != exitOK {
-		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitOK, stderr.String())
+	if code != command.ExitOK {
+		t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitOK, stderr.String())
 	}
 }
 
@@ -654,7 +663,7 @@ func TestAssertPermissionsLiveForge(t *testing.T) {
 // the whole walk, not a shorter one — a member skipped in silence is
 // a member reported clean.
 func TestAssertPermissionsUnreadableMember(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
 	snap := t.TempDir()
@@ -673,12 +682,12 @@ func TestAssertPermissionsUnreadableMember(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root,
 		"--org", "acme", "--snapshot", snap,
 	}, &stdout, &stderr)
-	if code != exitBlind {
-		t.Fatalf("Run = %d, want %d (CANNOT_JUDGE)\nstdout: %s", code, exitBlind, stdout.String())
+	if code != command.ExitBlind {
+		t.Fatalf("Run = %d, want %d (CANNOT_JUDGE)\nstdout: %s", code, command.ExitBlind, stdout.String())
 	}
 }
 
@@ -686,7 +695,7 @@ func TestAssertPermissionsUnreadableMember(t *testing.T) {
 // walk must read and cannot. The run refuses rather than judging the
 // files it managed to open.
 func TestAssertPermissionsUnreadableWorkflowFile(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
 	// A dangling symlink reads as a file to the directory listing and
@@ -699,10 +708,10 @@ func TestAssertPermissionsUnreadableWorkflowFile(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "permissions", "--policy", checkout.policy, "--tree", checkout.root, "--callers", checkout.root,
 	}, &stdout, &stderr)
-	if code != exitUsage {
-		t.Fatalf("Run = %d, want %d (usage)\nstderr: %s", code, exitUsage, stderr.String())
+	if code != command.ExitUsage {
+		t.Fatalf("Run = %d, want %d (usage)\nstderr: %s", code, command.ExitUsage, stderr.String())
 	}
 }

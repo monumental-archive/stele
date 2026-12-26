@@ -20,6 +20,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/level"
@@ -84,12 +86,12 @@ type buildRun struct {
 
 // buildReport gathers the build track over the given surfaces and
 // renders the judged report.
-func buildReport(t *testing.T, e *env, la *levelArgs, forge gh.Forge) buildRun {
+func buildReport(t *testing.T, e *levelEnv, la *levelArgs, forge gh.Forge) buildRun {
 	t.Helper()
 
 	var log bytes.Buffer
 
-	ev := la.gather(t.Context(), e, forge, &latch{w: &log})
+	ev := la.gather(t.Context(), e, forge, command.NewLatch(&log))
 
 	var doc bytes.Buffer
 	if err := level.Assess(level.TrackBuild, ev).Report().Encode(&doc); err != nil {
@@ -181,7 +183,7 @@ func TestBuildOverAStream(t *testing.T) {
 
 	for _, tt := range []struct {
 		name     string
-		reader   scriptedOCI
+		reader   clitest.ScriptedOCI
 		bundles  map[string][]jsonx.Raw
 		attErr   error
 		identity string
@@ -192,7 +194,7 @@ func TestBuildOverAStream(t *testing.T) {
 	}{
 		{
 			name:     "the index carries the provenance and the children none",
-			reader:   scriptedOCI{resolved: dbIndex, index: index},
+			reader:   clitest.ScriptedOCI{Resolved: dbIndex, IndexJSON: index},
 			bundles:  with(map[string][]jsonx.Raw{bare(dbIndex): {indexProv}}),
 			subjects: []string{dbImage + "@" + dbIndex},
 			want: []string{`"build/provenance-exists","value":"HELD: all 1 published artifact(s)` +
@@ -200,7 +202,7 @@ func TestBuildOverAStream(t *testing.T) {
 		},
 		{
 			name:     "each child carries provenance and the index none",
-			reader:   scriptedOCI{resolved: dbIndex, index: index},
+			reader:   clitest.ScriptedOCI{Resolved: dbIndex, IndexJSON: index},
 			bundles:  with(map[string][]jsonx.Raw{bare(dbAMD): {amdProv}, bare(dbARM): {armProv}}),
 			subjects: []string{dbImage + "@" + dbAMD, dbImage + "@" + dbARM},
 			want: []string{`"build/provenance-exists","value":"HELD: all 2 published artifact(s)` +
@@ -208,7 +210,7 @@ func TestBuildOverAStream(t *testing.T) {
 		},
 		{
 			name:     "no provenance anywhere refutes per child",
-			reader:   scriptedOCI{resolved: dbIndex, index: index},
+			reader:   clitest.ScriptedOCI{Resolved: dbIndex, IndexJSON: index},
 			bundles:  children,
 			subjects: []string{dbImage + "@" + dbAMD, dbImage + "@" + dbARM},
 			want: []string{
@@ -219,14 +221,14 @@ func TestBuildOverAStream(t *testing.T) {
 		},
 		{
 			name:     "provenance only under an identity the surface does not declare",
-			reader:   scriptedOCI{resolved: dbIndex, index: index},
+			reader:   clitest.ScriptedOCI{Resolved: dbIndex, IndexJSON: index},
 			bundles:  with(map[string][]jsonx.Raw{bare(dbIndex): {strangerProv}}),
 			subjects: []string{dbImage + "@" + dbAMD, dbImage + "@" + dbARM},
 			want:     []string{`"build/provenance-exists","value":"REFUTED: 2 of 2 published artifact(s)`, distributedRefuted},
 		},
 		{
 			name:     "a tag naming one manifest is its own artifact",
-			reader:   scriptedOCI{resolved: dbIndex, index: single},
+			reader:   clitest.ScriptedOCI{Resolved: dbIndex, IndexJSON: single},
 			bundles:  map[string][]jsonx.Raw{},
 			subjects: []string{dbImage + "@" + dbIndex},
 			want: []string{`"build/provenance-exists","value":"REFUTED: 1 of 1 published artifact(s)` +
@@ -234,28 +236,28 @@ func TestBuildOverAStream(t *testing.T) {
 		},
 		{
 			name:   "the tag holds nothing",
-			reader: scriptedOCI{resolved: ""},
+			reader: clitest.ScriptedOCI{Resolved: ""},
 			want: []string{"has not been asked for provenance — continuous-digest " + dbImage + ":" + dbTag +
 				": the registry holds nothing under the rolling tag " + dbImage + ":" + dbTag},
 			blind: true,
 		},
 		{
 			name:   "the registry could not be asked",
-			reader: scriptedOCI{resolveErr: errors.New("registry refused")},
+			reader: clitest.ScriptedOCI{ResolveErr: errors.New("registry refused")},
 			want: []string{"the registry could not be asked what " + dbImage + ":" + dbTag +
 				" names: registry refused"},
 			blind: true,
 		},
 		{
 			name:   "the index could not be read",
-			reader: scriptedOCI{resolved: dbIndex, indexErr: errors.New("manifest refused")},
+			reader: clitest.ScriptedOCI{Resolved: dbIndex, IndexErr: errors.New("manifest refused")},
 			want: []string{dbTag + " names " + dbIndex +
 				" and that manifest could not be read: manifest refused"},
 			blind: true,
 		},
 		{
 			name:   "the store could not be read for a digest",
-			reader: scriptedOCI{resolved: dbIndex, index: index},
+			reader: clitest.ScriptedOCI{Resolved: dbIndex, IndexJSON: index},
 			attErr: errors.New("store refused"),
 			want: []string{"the attestation store could not be read for " + dbImage + "@" + dbIndex +
 				": store refused"},
@@ -263,14 +265,14 @@ func TestBuildOverAStream(t *testing.T) {
 		},
 		{
 			name:     "a signer pattern that does not compile",
-			reader:   scriptedOCI{resolved: dbIndex, index: index},
+			reader:   clitest.ScriptedOCI{Resolved: dbIndex, IndexJSON: index},
 			identity: "(",
 			want:     []string{"the declared signer pattern does not compile"},
 			blind:    true,
 		},
 		{
 			name:    "no trust material",
-			reader:  scriptedOCI{resolved: dbIndex, index: index},
+			reader:  clitest.ScriptedOCI{Resolved: dbIndex, IndexJSON: index},
 			bundles: with(map[string][]jsonx.Raw{bare(dbIndex): {indexProv}}),
 			noTrust: true,
 			want:    []string{noTrustMaterial},
@@ -317,7 +319,7 @@ func TestBuildNeverAnswersOneSurfaceWithAnother(t *testing.T) {
 		"widget":        []byte("\x7fELF binary bytes"),
 	}
 
-	e := streamEnv(t, forge, scriptedOCI{resolveErr: errors.New("registry refused")}, map[string]*trust.Verified{
+	e := streamEnv(t, forge, clitest.ScriptedOCI{ResolveErr: errors.New("registry refused")}, map[string]*trust.Verified{
 		"release provenance": {SAN: dbSAN, Payload: []byte(provenanceFor(t, "sha256:"+artifact))},
 	})
 
@@ -377,7 +379,7 @@ func TestBuildReleaseSurfaceReportsItsAbsence(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			e := streamEnv(t, tt.forge, scriptedOCI{}, nil)
+			e := streamEnv(t, tt.forge, clitest.ScriptedOCI{}, nil)
 
 			if tt.noTrust {
 				e.withoutTrust()

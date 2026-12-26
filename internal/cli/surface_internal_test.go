@@ -19,6 +19,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 // The exit codes this binary can answer with, named where they are
@@ -33,7 +36,7 @@ var exitCodes = []string{"0", "1", "2", "3", "4"}
 func TestExitCodesAreTheOnesDefined(t *testing.T) {
 	t.Parallel()
 
-	defined := []int{exitOK, exitRefused, exitUsage, exitIO, exitBlind}
+	defined := []int{command.ExitOK, command.ExitRefused, command.ExitUsage, command.ExitIO, command.ExitBlind}
 	if len(defined) != len(exitCodes) {
 		t.Fatalf("%d codes defined, %d under test", len(defined), len(exitCodes))
 	}
@@ -45,16 +48,16 @@ func TestExitCodesAreTheOnesDefined(t *testing.T) {
 	}
 }
 
-// synopsis renders `stele help`.
-func synopsis(t *testing.T) string {
+// help is what `stele help` prints.
+func help(t *testing.T) string {
 	t.Helper()
 
-	var help bytes.Buffer
-	if err := usage(&help); err != nil {
-		t.Fatalf("rendering the synopsis: %v", err)
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{cmdHelp}, &stdout, &stderr); code != command.ExitOK {
+		t.Fatalf("rendering the synopsis: %s", stderr.String())
 	}
 
-	return help.String()
+	return stdout.String()
 }
 
 // runVerb enters through Run, the package's one door, with the verb
@@ -63,19 +66,25 @@ func runVerb(verb string, args []string, stdout, stderr io.Writer) int {
 	return Run(append([]string{verb}, args...), stdout, stderr)
 }
 
-// verbs is every name after `stele`.
-func verbs() []string { return tree().names() }
+// verbs is every command after `stele`.
+func verbs(t *testing.T) []*command.Node {
+	t.Helper()
+
+	return tree(clitest.NewEnv(t)).Subs
+}
 
 // commands is every invocable command: the bare ones, the verbs, and
 // each verb with each name under it.
-func commands() []string {
+func commands(t *testing.T) []string {
+	t.Helper()
+
 	var out []string
 
-	for _, verb := range tree().subs {
-		out = append(out, "stele "+verb.name)
+	for _, verb := range verbs(t) {
+		out = append(out, "stele "+verb.Name)
 
-		for _, name := range verb.names() {
-			out = append(out, "stele "+verb.name+" "+name)
+		for _, sub := range verb.Subs {
+			out = append(out, "stele "+verb.Name+" "+sub.Name)
 		}
 	}
 
@@ -87,8 +96,8 @@ func refusedNames(t *testing.T, verb string) []string {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
-	if code := Run([]string{verb}, &stdout, &stderr); code != exitUsage {
-		t.Fatalf("`stele %s` = %d, want %d", verb, code, exitUsage)
+	if code := Run([]string{verb}, &stdout, &stderr); code != command.ExitUsage {
+		t.Fatalf("`stele %s` = %d, want %d", verb, code, command.ExitUsage)
 	}
 
 	line, _, _ := strings.Cut(stderr.String(), "\n")
@@ -106,7 +115,7 @@ func refusedNames(t *testing.T, verb string) []string {
 func printedNames(t *testing.T, verb string) []string {
 	t.Helper()
 
-	_, rest, ok := strings.Cut(synopsis(t), "\n  stele "+verb+" <")
+	_, rest, ok := strings.Cut(help(t), "\n  stele "+verb+" <")
 	if !ok {
 		t.Fatalf("the synopsis prints no block for %q", verb)
 	}
@@ -131,14 +140,14 @@ func printedNames(t *testing.T, verb string) []string {
 func TestRefusalAndSynopsisShareOneOrder(t *testing.T) {
 	t.Parallel()
 
-	for _, verb := range tree().subs {
-		if verb.run != nil {
+	for _, verb := range verbs(t) {
+		if verb.Run != nil {
 			continue
 		}
 
-		refused, printed := refusedNames(t, verb.name), printedNames(t, verb.name)
+		refused, printed := refusedNames(t, verb.Name), printedNames(t, verb.Name)
 		if !slices.Equal(refused, printed) {
-			t.Errorf("`stele %s` refuses with\n  %v\nand the synopsis prints\n  %v", verb.name, refused, printed)
+			t.Errorf("`stele %s` refuses with\n  %v\nand the synopsis prints\n  %v", verb.Name, refused, printed)
 		}
 	}
 }
@@ -155,77 +164,78 @@ func TestRunWalk(t *testing.T) {
 		want   int
 		stderr string
 	}{
-		{name: "no arguments", want: exitUsage, stderr: synopsis(t)},
+		{name: "no arguments", want: command.ExitUsage, stderr: help(t)},
 		{
-			name: "an unknown command", args: []string{"nope"}, want: exitUsage,
+			name: "an unknown command", args: []string{"nope"}, want: command.ExitUsage,
 			stderr: "stele: unknown command \"nope\" (run `stele help`)\n",
 		},
 		{
-			name: "verify with no mode", args: []string{"verify"}, want: exitUsage,
+			name: "verify with no mode", args: []string{"verify"}, want: command.ExitUsage,
 			stderr: "stele verify: a mode is required: release, vsa, source-vsa, chain, repro, base or policy\n",
 		},
 		{
-			name: "verify with an unknown mode", args: []string{"verify", "nope"}, want: exitUsage,
+			name: "verify with an unknown mode", args: []string{"verify", "nope"}, want: command.ExitUsage,
 			stderr: "stele verify: unknown mode \"nope\" (release, vsa, source-vsa, chain, repro, base, policy)\n",
 		},
 		{
-			name: "derive with no mode", args: []string{"derive"}, want: exitUsage,
+			name: "derive with no mode", args: []string{"derive"}, want: command.ExitUsage,
 			stderr: "stele derive: a mode is required: version, notes, bump, release-plan, commit, sbom, facts, vex," +
 				" claims, vex-subjects, signer-digest, subjects, inventories, inventory-plan, population or classes\n",
 		},
 		{
-			name: "derive with an unknown mode", args: []string{"derive", "nope"}, want: exitUsage,
+			name: "derive with an unknown mode", args: []string{"derive", "nope"}, want: command.ExitUsage,
 			stderr: "stele derive: unknown mode \"nope\" (version, notes, bump, release-plan, commit, sbom, facts, vex," +
 				" claims, vex-subjects, signer-digest, subjects, inventories, inventory-plan, population, classes)\n",
 		},
 		{
-			name: "assert with no target", args: []string{"assert"}, want: exitUsage,
+			name: "assert with no target", args: []string{"assert"}, want: command.ExitUsage,
 			stderr: "stele assert: a target is required: image-facts, evidence, blast-radius, tags, chains, plans," +
 				" permissions, advisories, inventory, signer-certificates or published\n",
 		},
 		{
-			name: "assert with an unknown target", args: []string{"assert", "nope"}, want: exitUsage,
+			name: "assert with an unknown target", args: []string{"assert", "nope"}, want: command.ExitUsage,
 			stderr: "stele assert: unknown target \"nope\" (image-facts, evidence, blast-radius, tags, chains, plans," +
 				" permissions, advisories, inventory, signer-certificates, published)\n",
 		},
 		{
-			name: "level with no track", args: []string{"level"}, want: exitUsage,
+			name: "level with no track", args: []string{"level"}, want: command.ExitUsage,
 			stderr: "stele level: a track is required: build, source or dependency\n" +
 				"stele level: or --org with --out-dir <dir> to publish every track as its own document\n",
 		},
 		{
-			name: "level with an unknown track", args: []string{"level", "nope"}, want: exitUsage,
+			name: "level with an unknown track", args: []string{"level", "nope"}, want: command.ExitUsage,
 			stderr: "stele level: unknown track \"nope\" (build, source, dependency)\n",
 		},
 		{
-			name: "emit with no mode", args: []string{"emit"}, want: exitUsage,
+			name: "emit with no mode", args: []string{"emit"}, want: command.ExitUsage,
 			stderr: "stele emit: a mode is required: chain, chain-append, vsa, source-vsa, manifest, enrichment" +
 				" or decision\n",
 		},
 		{
-			name: "emit with an unknown mode", args: []string{"emit", "nope"}, want: exitUsage,
+			name: "emit with an unknown mode", args: []string{"emit", "nope"}, want: command.ExitUsage,
 			stderr: "stele emit: unknown mode \"nope\" (chain, chain-append, vsa, source-vsa, manifest, enrichment," +
 				" decision)\n",
 		},
 		{
 			name: "a flag where a sub would be, on a verb with that form",
-			args: []string{"level", "--bogus"}, want: exitUsage,
+			args: []string{"level", "--bogus"}, want: command.ExitUsage,
 			stderr: "stele level: flag provided but not defined: -bogus\n",
 		},
 		{
 			name: "the board form with no track and nowhere to put the answer",
-			args: []string{"level", "--org", "acme"}, want: exitUsage,
+			args: []string{"level", "--org", "acme"}, want: command.ExitUsage,
 			stderr: "stele level: a track is required: build, source or dependency\n" +
 				"stele level: or --out-dir <dir> to publish every track as its own document\n",
 		},
 		{
-			name: "a flag where a sub would be, on a verb without it", args: []string{"verify", "--bogus"}, want: exitUsage,
+			name: "a flag where a sub would be, on a verb without it", args: []string{"verify", "--bogus"},
+			want:   command.ExitUsage,
 			stderr: "stele verify: unknown mode \"--bogus\" (release, vsa, source-vsa, chain, repro, base, policy)\n",
 		},
-		{name: "a leaf under the root", args: []string{"version"}, want: exitOK},
+		{name: "a leaf under the root", args: []string{"version"}, want: command.ExitOK},
 		{
 			name: "a leaf under a verb, given what is left", args: []string{"level", "source", "--repo", "widget"},
-			want: exitUsage, stderr: "stele level source: --repo must be owner/repo\n",
+			want: command.ExitUsage, stderr: "stele level source: --repo must be owner/repo\n",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -244,52 +254,13 @@ func TestRunWalk(t *testing.T) {
 	}
 }
 
-// TestSynopsisBlock pins the layout: a verb's text at column 25, its
-// subs' at one column two past the longest name, every further line
-// under the text it continues, and a blank line only after a block.
-func TestSynopsisBlock(t *testing.T) {
-	t.Parallel()
-
-	for _, tt := range []struct {
-		name string
-		node *command
-		want string
-	}{
-		{
-			name: "a bare command",
-			node: &command{name: "help", about: "show this\nand that"},
-			want: "" +
-				"  stele help             show this\n" +
-				"                         and that\n",
-		},
-		{
-			name: "a verb",
-			node: &command{name: "weigh", noun: "thing", about: "weigh one\nthing:", subs: []*command{
-				{name: "ox", about: "the heavy\none"},
-				{name: "feather", about: "the light one"},
-			}},
-			want: "" +
-				"  stele weigh <thing>    weigh one\n" +
-				"                         thing:\n" +
-				"    ox       the heavy\n" +
-				"             one\n" +
-				"    feather  the light one\n" +
-				"\n",
-		},
-	} {
-		if got := tt.node.synopsis(); got != tt.want {
-			t.Errorf("%s:\n%s\nwant:\n%s", tt.name, got, tt.want)
-		}
-	}
-}
-
 // TestSynopsisNamesEveryExitCode: a caller told 0 and 2 will read a 4
 // as a crash. The codes are part of the answer, so they are part of
 // the synopsis.
 func TestSynopsisNamesEveryExitCode(t *testing.T) {
 	t.Parallel()
 
-	block := regexp.MustCompile(`(?s)exit codes: .*?\n\n`).FindString(synopsis(t))
+	block := regexp.MustCompile(`(?s)exit codes: .*?\n\n`).FindString(help(t))
 	if block == "" {
 		t.Fatal("the synopsis names no exit codes — a caller cannot tell a refusal from a usage error")
 	}
@@ -310,7 +281,7 @@ func TestMaintenanceStatesTheSurface(t *testing.T) {
 
 	doc := maintenance(t)
 
-	for _, command := range commands() {
+	for _, command := range commands(t) {
 		if !rowNames(doc, "`"+command+"`") {
 			t.Errorf("the binary dispatches %q and MAINTENANCE.md carries no row for it", command)
 		}
@@ -332,7 +303,7 @@ func TestMaintenanceNamesNothingRetired(t *testing.T) {
 	t.Parallel()
 
 	doc := maintenance(t)
-	invocable := commands()
+	invocable := commands(t)
 	named := regexp.MustCompile("`(stele [a-z]+(?: [a-z][a-z-]*)?)`")
 
 	for line := range strings.SplitSeq(doc, "\n") {
@@ -363,15 +334,15 @@ func TestReadmeNamesEveryVerb(t *testing.T) {
 		t.Fatalf("reading the front door: %v", err)
 	}
 
-	for _, verb := range verbs() {
-		if verb == "help" || verb == cmdVersion {
+	for _, verb := range verbs(t) {
+		if verb.Name == cmdHelp || verb.Name == cmdVersion {
 			// Not commands the front door describes: one prints the
 			// synopsis, the other the build's own version.
 			continue
 		}
 
-		if !rowNames(string(readme), "`"+verb+"`") {
-			t.Errorf("the binary dispatches %q and README.md carries no row for it", verb)
+		if !rowNames(string(readme), "`"+verb.Name+"`") {
+			t.Errorf("the binary dispatches %q and README.md carries no row for it", verb.Name)
 		}
 	}
 }

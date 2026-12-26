@@ -1,0 +1,11 @@
+exit 4
+--- stdout
+level: attestations of 111111111111 unreadable: store unreachable
+level: attestations of 222222222222 unreadable: store unreachable
+level: attestations of 333333333333 unreadable: store unreachable
+level: registry.example.test/atelier/loom:rolling: 111111111111: 2 artifact digest(s), 0 inventory attestation(s), 0 decision document(s)
+level: measured 1 of atelier's repositories
+level: dependency atelier: DEPENDENCY SLSA_DEPENDENCY_LEVEL_0 [1:UNDETERMINED 2:UNDETERMINED 3:UNDETERMINED 4:UNDETERMINED]
+level: CANNOT_JUDGE
+--- stderr
+stele level: the run could not see enough to judge

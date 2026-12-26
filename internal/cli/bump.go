@@ -14,6 +14,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/derive"
 	"github.com/monumental-archive/stele/internal/manifest"
 )
@@ -49,7 +50,7 @@ func (b *bumpArgs) refusal() error {
 // runDeriveBump derives the release and either rewrites the tree's
 // version mirrors to it, or — in check mode — holds them against the
 // version already released.
-func runDeriveBump(ctx context.Context, e *env, da *deriveArgs, out *latch) error {
+func runDeriveBump(ctx context.Context, e *deriveEnv, da *deriveArgs, out *command.Latch) error {
 	bump := &da.bump
 
 	// A stated version needs no history: it is the whole question, so
@@ -82,12 +83,12 @@ func runDeriveBump(ctx context.Context, e *env, da *deriveArgs, out *latch) erro
 		return err
 	}
 
-	out.logf("kind=%s", set.Kind)
+	out.Logf("kind=%s", set.Kind)
 
 	next, releases := d.decision.Next()
 	if !releases {
-		out.logf("release=false")
-		out.logf("nothing to release: no version-bumping commits since %s", d.decision.Base())
+		out.Logf("release=false")
+		out.Logf("nothing to release: no version-bumping commits since %s", d.decision.Base())
 
 		return nil
 	}
@@ -116,13 +117,13 @@ func runDeriveBump(ctx context.Context, e *env, da *deriveArgs, out *latch) erro
 			return err
 		}
 	} else {
-		out.logf("no version mirrors in this tree; tags are the only version source")
+		out.Logf("no version mirrors in this tree; tags are the only version source")
 	}
 
-	out.logf("release=true")
-	out.logf("version=%s", next)
-	out.logf("tag=%s", derive.Tag(da.prefix, next))
-	out.logf("files=%s", strings.Join(files, " "))
+	out.Logf("release=true")
+	out.Logf("version=%s", next)
+	out.Logf("tag=%s", derive.Tag(da.prefix, next))
+	out.Logf("files=%s", strings.Join(files, " "))
 
 	return nil
 }
@@ -130,13 +131,13 @@ func runDeriveBump(ctx context.Context, e *env, da *deriveArgs, out *latch) erro
 // judgedMirrors is the set a check holds against a version: the tree's
 // mirrors, or — with a manifest directory — that package's version
 // alone, the root's mirrors held only to agree with each other.
-func judgedMirrors(root, manifestDir string, out *latch) (*manifest.Set, error) {
+func judgedMirrors(root, manifestDir string, out *command.Latch) (*manifest.Set, error) {
 	set, err := manifest.Detect(root)
 	if err != nil {
 		return nil, err
 	}
 
-	out.logf("kind=%s", set.Kind)
+	out.Logf("kind=%s", set.Kind)
 
 	if manifestDir == "" {
 		return set, nil
@@ -151,7 +152,7 @@ func judgedMirrors(root, manifestDir string, out *latch) (*manifest.Set, error) 
 		return nil, err
 	}
 
-	out.logf("judging %s", member)
+	out.Logf("judging %s", member)
 
 	return &manifest.Set{Kind: set.Kind, Sites: []manifest.Site{member}}, nil
 }
@@ -159,7 +160,7 @@ func judgedMirrors(root, manifestDir string, out *latch) (*manifest.Set, error) 
 // runBumpExpect holds the judged mirrors against a stated version. An
 // expectation with nothing in the tree to hold it against is refused:
 // passing it would be the silent green this check exists to end.
-func runBumpExpect(expect string, set *manifest.Set, out *latch) error {
+func runBumpExpect(expect string, set *manifest.Set, out *command.Latch) error {
 	if len(set.Sites) == 0 {
 		return fmt.Errorf("derive bump: --expect %s, but nothing in this tree states a version to hold it against",
 			expect)
@@ -169,8 +170,8 @@ func runBumpExpect(expect string, set *manifest.Set, out *latch) error {
 		return err
 	}
 
-	out.logf("check=ok")
-	out.logf("every judged mirror carries %s", expect)
+	out.Logf("check=ok")
+	out.Logf("every judged mirror carries %s", expect)
 
 	return nil
 }
@@ -179,7 +180,7 @@ func runBumpExpect(expect string, set *manifest.Set, out *latch) error {
 // request that edits it instead of surfacing at the next release. Each
 // standing is said as its own outcome, never folded into a pass: a
 // reader of the log must not conclude a check ran that did not.
-func runBumpCheck(d *derived, set *manifest.Set, out *latch) error {
+func runBumpCheck(d *derived, set *manifest.Set, out *command.Latch) error {
 	base := d.base.Version
 	next, _ := d.decision.Next()
 
@@ -188,17 +189,17 @@ func runBumpCheck(d *derived, set *manifest.Set, out *latch) error {
 		return err
 	}
 
-	out.logf("check=%s", standing)
+	out.Logf("check=%s", standing)
 
 	switch standing {
 	case manifest.StandingNoMirrors:
-		out.logf("no version mirrors in this tree; nothing to drift")
+		out.Logf("no version mirrors in this tree; nothing to drift")
 	case manifest.StandingAgreement:
-		out.logf("no release in this namespace yet; mirrors agree with each other, which is all there is to check")
+		out.Logf("no release in this namespace yet; mirrors agree with each other, which is all there is to check")
 	case manifest.StandingPending:
-		out.logf("mirrors carry %s, the release this range calls for; its tag follows", next)
+		out.Logf("mirrors carry %s, the release this range calls for; its tag follows", next)
 	case manifest.StandingReleased:
-		out.logf("every mirror carries %s", base)
+		out.Logf("every mirror carries %s", base)
 	}
 
 	return nil

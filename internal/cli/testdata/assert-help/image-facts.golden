@@ -1,0 +1,5 @@
+Usage of stele assert image-facts:
+  -debt string
+        path to the committed debt file (this target reads no policy)
+  -json
+        emit the verdict as one JSON report document on stdout (progress moves to stderr)

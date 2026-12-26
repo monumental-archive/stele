@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/triage"
 	"github.com/monumental-archive/stele/internal/vexjoin"
@@ -30,7 +31,7 @@ const deriveVEXSubjects = "vex-subjects"
 // the policy that already declares them, never restated as
 // flags: a second spelling of an org fact is a second source of it.
 type vexSubjectsArgs struct {
-	policy       policyFlag
+	policy       command.PolicyFlag
 	decisions    pathList
 	org          string
 	repo         string
@@ -52,11 +53,11 @@ func (p *pathList) Set(v string) error {
 }
 
 // parseVEXSubjectsArgs parses and validates the flags.
-func parseVEXSubjectsArgs(e *env, args []string) (*vexSubjectsArgs, error) {
+func parseVEXSubjectsArgs(e *deriveEnv, args []string) (*vexSubjectsArgs, error) {
 	va := &vexSubjectsArgs{}
 
 	flags := flag.NewFlagSet("stele derive vex-subjects", flag.ContinueOnError)
-	va.policy.register(flags, " (required)")
+	va.policy.Register(flags, " (required)")
 	flags.Var(&va.decisions, "decision",
 		"path to a *.openvex.json decision whose affected releases are derived; repeatable, at least one — "+
 			"each is planned on its own, and one refused never hides the rest")
@@ -72,12 +73,12 @@ func parseVEXSubjectsArgs(e *env, args []string) (*vexSubjectsArgs, error) {
 		"owner/name whose attestation store holds the signed decisions — the repository the signer "+
 			"persists them in (with --unsigned-only)")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
 	if err := va.check(); err != nil {
-		return nil, usageOf(flags.Name(), err)
+		return nil, command.UsageOf(flags.Name(), err)
 	}
 
 	return va, nil
@@ -87,7 +88,7 @@ func parseVEXSubjectsArgs(e *env, args []string) (*vexSubjectsArgs, error) {
 // that contradict each other.
 func (va *vexSubjectsArgs) check() error {
 	switch {
-	case va.policy.path == "":
+	case va.policy.Path == "":
 		return errors.New("--policy is required")
 	case len(va.decisions) == 0:
 		return errors.New("--decision is required")
@@ -119,17 +120,19 @@ func (va *vexSubjectsArgs) check() error {
 // whatever it holds, and returns what it found: blind when any decision
 // went unjudged because the store could not be read, refused when any
 // decision was refused.
-func runDeriveVEXSubjects(ctx context.Context, e *env, va *vexSubjectsArgs, doc io.Writer, out *latch) error {
+func runDeriveVEXSubjects(
+	ctx context.Context, e *deriveEnv, va *vexSubjectsArgs, doc io.Writer, out *command.Latch,
+) error {
 	plan, err := planVEXSubjects(ctx, e, va, out)
 	if errors.Is(err, vexsubjects.ErrStoreUnreadable) {
-		return asBlind(err)
+		return command.AsBlind(err)
 	}
 
 	if err != nil {
 		return err
 	}
 
-	if err := writeJSONDoc(va.out, plan, doc, out); err != nil {
+	if err := command.WriteJSONDoc(va.out, plan, doc, out); err != nil {
 		return err
 	}
 
@@ -137,24 +140,26 @@ func runDeriveVEXSubjects(ctx context.Context, e *env, va *vexSubjectsArgs, doc 
 	// written beside it.
 	switch {
 	case plan.Blind():
-		return asBlind(errReported)
+		return command.AsBlind(command.ErrReported)
 	case len(plan.Refused) > 0:
-		return asRefused(errReported)
+		return command.AsRefused(command.ErrReported)
 	}
 
 	return nil
 }
 
 // planVEXSubjects plans every decision.
-func planVEXSubjects(ctx context.Context, e *env, va *vexSubjectsArgs, out *latch) (*vexsubjects.Plan, error) {
-	pol, err := va.policy.load()
+func planVEXSubjects(
+	ctx context.Context, e *deriveEnv, va *vexSubjectsArgs, out *command.Latch,
+) (*vexsubjects.Plan, error) {
+	pol, err := va.policy.Load()
 	if err != nil {
 		return nil, fmt.Errorf("derive vex-subjects: %w", err)
 	}
 
 	if pol.BlastRadius == nil {
 		return nil, fmt.Errorf("derive vex-subjects: %s declares no blastRadius section — the base-layer"+
-			" classification this join reads has no source", va.policy.path)
+			" classification this join reads has no source", va.policy.Path)
 	}
 
 	ev, err := pol.Assert().EvidenceSection()
@@ -162,18 +167,19 @@ func planVEXSubjects(ctx context.Context, e *env, va *vexSubjectsArgs, out *latc
 		return nil, fmt.Errorf("derive vex-subjects: %w", err)
 	}
 
-	forge := e.newForge()
+	forge := e.NewForge()
 	if va.snapshotDir != "" {
-		s, serr := openSnapshot(va.snapshotDir)
+		s, serr := command.OpenSnapshot(va.snapshotDir)
 		if serr != nil {
 			return nil, fmt.Errorf("derive vex-subjects: %w", serr)
 		}
-		defer closeSession(s, e.stderr)
+		//mutants:equivalent statement_removal 3 defer\scommand.CloseSession(s,\se.Stderr) <removed> exit closes it too
+		defer command.CloseSession(s, e.Stderr)
 
 		forge = s
 	}
 
-	pop, err := resolvePopulation(ctx, population.Scope{Org: va.org, Repo: va.repo}, forge, pol.Population)
+	pop, err := population.Resolve(ctx, population.Scope{Org: va.org, Repo: va.repo}, forge, pol.Population)
 	if err != nil {
 		return nil, fmt.Errorf("derive vex-subjects: %w", err)
 	}
@@ -192,10 +198,10 @@ func planVEXSubjects(ctx context.Context, e *env, va *vexSubjectsArgs, out *latc
 		SBOMSuffix: *ev.SBOMSuffix,
 		Checksums:  *ev.Checksums,
 		Triage:     &triage.Policy{BaseEcosystems: pol.BlastRadius.OSEcosystems},
-		Judged:     pol.Assert().ReleaseTags().Published("derive: vex-subjects", out.logf),
+		Judged:     pol.Assert().ReleaseTags().Published("derive: vex-subjects", out.Logf),
 		Forge:      forge,
-		Scanner:    e.newScanner(),
-		Log:        out.logf,
+		Scanner:    e.NewScanner(),
+		Log:        out.Logf,
 	}
 
 	pl := &vexsubjects.Planner{
@@ -203,7 +209,7 @@ func planVEXSubjects(ctx context.Context, e *env, va *vexSubjectsArgs, out *latc
 			return d.Affected(ctx, repos, decisions, origin)
 		},
 		UnsignedOnly: va.unsignedOnly,
-		Log:          out.logf,
+		Log:          out.Logf,
 	}
 
 	if va.unsignedOnly {
@@ -224,11 +230,11 @@ func planVEXSubjects(ctx context.Context, e *env, va *vexSubjectsArgs, out *latc
 
 	// The planner files a read that failed as that decision's refusal,
 	// so an interrupted run's plan is no answer about any of them.
-	if cut := interrupted(ctx); cut != nil {
+	if cut := command.Interrupted(ctx); cut != nil {
 		return nil, cut
 	}
 
-	out.logf("derive: vex-subjects: %d decision(s) to sign, %d already held, %d refused",
+	out.Logf("derive: vex-subjects: %d decision(s) to sign, %d already held, %d refused",
 		len(plan.Cells), len(plan.Held), len(plan.Refused))
 
 	return plan, nil

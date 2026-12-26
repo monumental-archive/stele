@@ -1,0 +1,7 @@
+exit 1
+--- stdout
+claims: main: 1 effective rule(s) from 1 ruleset(s)
+claims: ACME_SOURCE_GATED live
+claims: ACME_SOURCE_DCO live
+--- stderr
+derive: --out: open DIR/gone/claims.json: no such file or directory

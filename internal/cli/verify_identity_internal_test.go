@@ -3,8 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +10,8 @@ import (
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/claims"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
@@ -90,7 +90,7 @@ func identityPolicy(t *testing.T, current, legacy string) string {
 	t.Helper()
 
 	old := `"identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",`
-	if !strings.Contains(testPolicy, old) {
+	if !strings.Contains(clitest.Policy, old) {
 		t.Fatal("the test policy no longer carries the source identity this fixture rewrites")
 	}
 
@@ -99,19 +99,7 @@ func identityPolicy(t *testing.T, current, legacy string) string {
 		repl += ` "legacyIdentity": {"identity": "` + legacy + `"},`
 	}
 
-	return strings.Replace(testPolicy, old, repl, 1)
-}
-
-// writePolicy puts a rendered policy where the verify verb reads it.
-func writePolicy(t *testing.T, doc string) string {
-	t.Helper()
-
-	path := filepath.Join(t.TempDir(), "policy.json")
-	if err := os.WriteFile(path, []byte(doc), ownerRW); err != nil {
-		t.Fatal(err)
-	}
-
-	return path
+	return strings.Replace(clitest.Policy, old, repl, 1)
 }
 
 // emitSigned appends one link on rev, signed by san under the given
@@ -159,7 +147,7 @@ func TestVerifyChainReportsTheIdentityChange(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := scriptedEnv(t, sanBV{}, scriptedStore{})
+			e := scriptedVerify(t, sanBV{}, clitest.ScriptedStore{})
 
 			g := &twoRevGit{fakeEmitGit{notes: map[string][]byte{}}}
 
@@ -176,12 +164,12 @@ func TestVerifyChainReportsTheIdentityChange(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, []string{
+			code := e.run(t.Context(), []string{
 				"verify", "chain", "--json",
-				"--policy", writePolicy(t, moved), "--trusted-root", px.root,
+				"--policy", clitest.WritePolicy(t, moved), "--trusted-root", px.root,
 				"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",
 			}, &stdout, &stderr)
-			if code != exitOK {
+			if code != command.ExitOK {
 				t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 			}
 

@@ -1,0 +1,9 @@
+Usage of stele derive signer-digest:
+  -policy string
+        path to the committed policy document; its trust.provenance.signerWorkflow names the workflow whose pin is derived (required)
+  -repo string
+        owner/repo the policy's {owner} and {repo} expand to; required when the signer workflow is templated
+  -workflow string
+        one workflow file — the calling workflow's own text (one of --workflows, --workflow)
+  -workflows string
+        a workflows directory: every .yml and .yaml file in it is read (one of --workflows, --workflow)

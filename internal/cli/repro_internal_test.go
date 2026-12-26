@@ -26,6 +26,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 // muslX86 is the canary target the weekly rebuild covers — the one
@@ -112,11 +115,11 @@ func TestVerifyReproPass(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
 		"--released", built.released, "--rebuilt", built.rebuilt, "--policy", reproPolicy(t), "--json",
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
@@ -141,11 +144,11 @@ func TestVerifyReproTakesTheReleasedManifestWhole(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.44.1",
 		"--released", built.released, "--rebuilt", built.rebuilt, "--policy", reproPolicy(t), "--json",
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d — the evidence documents were judged as artifacts\nstdout: %s\nstderr: %s",
 			code, stdout.String(), stderr.String())
 	}
@@ -174,11 +177,11 @@ func TestVerifyReproReadsTheManifestTyping(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
 		"--released", built.released, "--rebuilt", built.rebuilt, "--json",
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
@@ -198,12 +201,12 @@ func TestVerifyReproRefusesAManifestItCannotRead(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
 		"--released", built.released, "--rebuilt", built.rebuilt, "--policy", reproPolicy(t),
 	}, &stdout, &stderr)
-	if code != exitUsage {
-		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
+	if code != command.ExitUsage {
+		t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitUsage, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "evidence: jsonx: schema 109 is not the implemented schema 5") {
@@ -217,12 +220,12 @@ func TestVerifyReproDivergenceFails(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
 		"--released", built.released, "--rebuilt", built.rebuilt, "--policy", reproPolicy(t),
 	}, &stdout, &stderr)
-	if code != exitRefused {
-		t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitRefused, stdout.String())
+	if code != command.ExitRefused {
+		t.Fatalf("Run = %d, want %d\nstdout: %s", code, command.ExitRefused, stdout.String())
 	}
 
 	if !strings.Contains(stdout.String(), "repro/diverged") {
@@ -246,13 +249,13 @@ func TestVerifyReproEmptySubjectPopulationCannotJudge(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, newTestEnv(t), []string{
+			code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 				"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
 				"--released", built.released, "--rebuilt", built.rebuilt, "--policy", reproPolicy(t),
 			}, &stdout, &stderr)
-			if code != exitBlind {
+			if code != command.ExitBlind {
 				t.Fatalf("Run = %d, want %d — comparing nothing proves nothing\nstdout: %s",
-					code, exitBlind, stdout.String())
+					code, command.ExitBlind, stdout.String())
 			}
 		})
 	}
@@ -307,8 +310,8 @@ func TestVerifyReproUsageRefusals(t *testing.T) {
 		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d; stderr: %s", code, exitUsage, stderr.String())
+			if code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d; stderr: %s", code, command.ExitUsage, stderr.String())
 			}
 		})
 	}
@@ -359,11 +362,11 @@ func TestVerifyReproScopesToTheClassUnderRebuild(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.25.3",
 		"--released", built.released, "--rebuilt", built.rebuilt, "--class", "pgrx-extension", "--json",
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d — a class nobody rebuilt was judged\nstdout: %s\nstderr: %s",
 			code, stdout.String(), stderr.String())
 	}
@@ -399,12 +402,12 @@ func TestVerifyReproScopeStaysLoudInsideItsClass(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.25.3",
 		"--released", built.released, "--rebuilt", built.rebuilt, "--class", "rust-binary", "--json",
 	}, &stdout, &stderr)
-	if code != exitRefused {
-		t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitRefused, stdout.String())
+	if code != command.ExitRefused {
+		t.Fatalf("Run = %d, want %d\nstdout: %s", code, command.ExitRefused, stdout.String())
 	}
 
 	doc := decodeReport(t, &stdout)
@@ -468,7 +471,7 @@ func TestVerifyReproStatesWhatItCovered(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitOK {
+			if code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), args, &stdout, &stderr); code != command.ExitOK {
 				t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 			}
 
@@ -513,12 +516,12 @@ func TestVerifyReproRefusesAClassTheReleaseNeverShipped(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
 		"--released", built.released, "--rebuilt", built.rebuilt, "--class", "go-binaries",
 	}, &stdout, &stderr)
-	if code != exitUsage {
-		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
+	if code != command.ExitUsage {
+		t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitUsage, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "declared no class") {
@@ -537,12 +540,12 @@ func TestVerifyReproScopedToAClassThatShipsNoAssets(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"verify", "repro", "--repo", "acme/widget", "--tag", "v1.0.0",
 		"--released", built.released, "--rebuilt", built.rebuilt, "--class", "oci-image", "--json",
 	}, &stdout, &stderr)
-	if code != exitBlind {
-		t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitBlind, stdout.String())
+	if code != command.ExitBlind {
+		t.Fatalf("Run = %d, want %d\nstdout: %s", code, command.ExitBlind, stdout.String())
 	}
 
 	doc := decodeReport(t, &stdout)
@@ -583,8 +586,8 @@ func TestVerifyReproScopesToTheDeclaredTargets(t *testing.T) {
 	t.Run("declaring no target judges the whole class, as it did", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		if code := runIn(t, newTestEnv(t), base, &stdout, &stderr); code != exitRefused {
-			t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitRefused, stdout.String())
+		if code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), base, &stdout, &stderr); code != command.ExitRefused {
+			t.Fatalf("Run = %d, want %d\nstdout: %s", code, command.ExitRefused, stdout.String())
 		}
 
 		if doc := decodeReport(t, &stdout); len(doc.Findings) != 3 {
@@ -595,7 +598,9 @@ func TestVerifyReproScopesToTheDeclaredTargets(t *testing.T) {
 	t.Run("declaring the target under test judges that target", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		if code := runIn(t, newTestEnv(t), append(base, "--targets", muslX86), &stdout, &stderr); code != exitOK {
+		if code := newVerifyEnv(clitest.NewEnv(t)).run(
+			t.Context(), append(base, "--targets", muslX86), &stdout, &stderr,
+		); code != command.ExitOK {
 			t.Fatalf("Run = %d — artifacts nobody rebuilt were judged\nstdout: %s\nstderr: %s",
 				code, stdout.String(), stderr.String())
 		}
@@ -671,12 +676,12 @@ func TestVerifyReproDeclaredTargetStaysLoud(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, newTestEnv(t), []string{
+			code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 				"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
 				"--released", built.released, "--rebuilt", built.rebuilt, "--class", "rust-binary", "--targets", muslX86, "--json",
 			}, &stdout, &stderr)
-			if code != exitRefused {
-				t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitRefused, stdout.String())
+			if code != command.ExitRefused {
+				t.Fatalf("Run = %d, want %d\nstdout: %s", code, command.ExitRefused, stdout.String())
 			}
 
 			doc := decodeReport(t, &stdout)
@@ -725,14 +730,14 @@ func TestVerifyReproDeclaredTargetTheReleaseCannotPlace(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, newTestEnv(t), []string{
+			code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 				"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
 				"--released", built.released, "--rebuilt", built.rebuilt, "--policy", reproPolicy(t),
 				"--targets", tt.targets, "--json",
 			}, &stdout, &stderr)
-			if code != exitBlind {
+			if code != command.ExitBlind {
 				t.Fatalf("Run = %d, want %d — an unplaceable target is not a judgment\nstdout: %s",
-					code, exitBlind, stdout.String())
+					code, command.ExitBlind, stdout.String())
 			}
 
 			doc := decodeReport(t, &stdout)
@@ -767,12 +772,12 @@ func TestVerifyReproPartlyPlaceableDeclarationCannotJudge(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0", "--released", built.released, "--rebuilt", built.rebuilt,
 		"--targets", muslX86 + ",riscv64gc-unknown-linux-gnu", "--json",
 	}, &stdout, &stderr)
-	if code != exitBlind {
-		t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitBlind, stdout.String())
+	if code != command.ExitBlind {
+		t.Fatalf("Run = %d, want %d\nstdout: %s", code, command.ExitBlind, stdout.String())
 	}
 
 	doc := decodeReport(t, &stdout)
@@ -802,11 +807,11 @@ func TestVerifyReproUndeclaredTargetProducesNothing(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
 		"--released", built.released, "--rebuilt", built.rebuilt, "--targets", muslX86, "--json",
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
@@ -834,12 +839,12 @@ func TestVerifyReproRefusesADeclarationWithAHole(t *testing.T) {
 		t.Run(targets, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, newTestEnv(t), []string{
+			code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 				"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0",
 				"--released", built.released, "--rebuilt", built.rebuilt, "--targets", targets,
 			}, &stdout, &stderr)
-			if code != exitUsage {
-				t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
+			if code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitUsage, stderr.String())
 			}
 		})
 	}
@@ -854,12 +859,12 @@ func TestVerifyReproUnmetClassSaysWhatTheTargetsBecame(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0", "--released", built.released, "--rebuilt", built.rebuilt,
 		"--policy", reproPolicy(t), "--class", "go-binary", "--targets", muslX86, "--json",
 	}, &stdout, &stderr)
-	if code != exitBlind {
-		t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitBlind, stdout.String())
+	if code != command.ExitBlind {
+		t.Fatalf("Run = %d, want %d\nstdout: %s", code, command.ExitBlind, stdout.String())
 	}
 
 	if !strings.Contains(stderr.String(), "can place no declared target either") {
@@ -904,8 +909,8 @@ func TestVerifyReproRefusesAnEmptyTargetDeclaration(t *testing.T) {
 			}
 
 			var stdout, stderr bytes.Buffer
-			if code := runIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
+			if code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitUsage, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {

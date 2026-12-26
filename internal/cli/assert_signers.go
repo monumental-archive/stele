@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/ctlog"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
@@ -58,21 +59,21 @@ func (s *startAtFlag) Set(v string) error {
 // signerArgs is everything the target reads, parsed in one place.
 type signerArgs struct {
 	jsonOut  bool
-	policy   policyFlag
+	policy   command.PolicyFlag
 	cpPath   string
 	scope    population.Scope
 	debtPath string
 	budget   time.Duration
 	startAt  startAtFlag
-	root     rootFlags
+	root     command.RootFlags
 }
 
 // parseSignerArgs parses the target's flags.
-func parseSignerArgs(e *env, args []string) (*signerArgs, error) {
+func parseSignerArgs(e *assertEnv, args []string) (*signerArgs, error) {
 	a := &signerArgs{}
 
 	flags := flag.NewFlagSet(assertName(targetSignerCertificates), flag.ContinueOnError)
-	a.policy.register(flags, " (required)")
+	a.policy.Register(flags, " (required)")
 	flags.StringVar(&a.cpPath, "checkpoint", "",
 		"the checkpoint file this run resumes from and rewrites after every done chunk (required)")
 	flags.Var(&a.startAt, "start-at",
@@ -83,23 +84,23 @@ func parseSignerArgs(e *env, args []string) (*signerArgs, error) {
 	flags.StringVar(&a.scope.Repo, "repo", "",
 		"owner/name — the single-repository population (this or --org)")
 	debtFlag(flags, &a.debtPath)
-	a.root.register(flags)
+	a.root.Register(flags)
 	flags.BoolVar(&a.jsonOut, "json", false,
 		"emit the verdict as one JSON report document on stdout (progress moves to stderr)")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
 	if err := a.check(flags.NArg()); err != nil {
-		return nil, usageOf(flags.Name(), err)
+		return nil, command.UsageOf(flags.Name(), err)
 	}
 
 	return a, nil
 }
 
 // assertSignerCertificates runs the signer-certificate watch.
-func assertSignerCertificates(ctx context.Context, e *env, args []string) error {
+func assertSignerCertificates(ctx context.Context, e *assertEnv, args []string) error {
 	a, err := parseSignerArgs(e, args)
 	if err != nil {
 		return err
@@ -107,12 +108,12 @@ func assertSignerCertificates(ctx context.Context, e *env, args []string) error 
 
 	pol, cp, err := a.load()
 	if err != nil {
-		return usageOf(assertName(targetSignerCertificates), err)
+		return command.UsageOf(assertName(targetSignerCertificates), err)
 	}
 
 	verifier, err := a.verifier(ctx, e, pol)
 	if err != nil {
-		return usageOf(assertName(targetSignerCertificates), err)
+		return command.UsageOf(assertName(targetSignerCertificates), err)
 	}
 
 	return a.run(ctx, e, pol, cp, verifier)
@@ -121,7 +122,7 @@ func assertSignerCertificates(ctx context.Context, e *env, args []string) error 
 // check names the first thing wrong with the invocation itself.
 func (a *signerArgs) check(extra int) error {
 	switch {
-	case a.policy.path == "":
+	case a.policy.Path == "":
 		return errors.New("--policy is required")
 	case a.cpPath == "":
 		return errors.New("--checkpoint is required: where the judged prefix is kept is the caller's to say")
@@ -144,7 +145,7 @@ func (a *signerArgs) check(extra int) error {
 // load reads the policy and the checkpoint, and refuses every way the
 // two disagree with what this run was asked to do.
 func (a *signerArgs) load() (*assert.Policy, *ctlog.Checkpoint, error) {
-	doc, err := a.policy.load()
+	doc, err := a.policy.Load()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -178,8 +179,8 @@ func (a *signerArgs) load() (*assert.Policy, *ctlog.Checkpoint, error) {
 
 // verifier resolves the trusted root and takes its keys for the
 // policy's log.
-func (a *signerArgs) verifier(ctx context.Context, e *env, pol *assert.Policy) (*ctlog.Verifier, error) {
-	rootJSON, err := a.root.resolve(ctx, e.resolveTrustedRoot)
+func (a *signerArgs) verifier(ctx context.Context, e *assertEnv, pol *assert.Policy) (*ctlog.Verifier, error) {
+	rootJSON, err := a.root.Resolve(ctx, e.ResolveTrustedRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +195,7 @@ func (a *signerArgs) verifier(ctx context.Context, e *env, pol *assert.Policy) (
 
 // run resolves the population and the forge, and runs the watch.
 func (a *signerArgs) run(
-	ctx context.Context, e *env, pol *assert.Policy, cp *ctlog.Checkpoint, verifier *ctlog.Verifier,
+	ctx context.Context, e *assertEnv, pol *assert.Policy, cp *ctlog.Checkpoint, verifier *ctlog.Verifier,
 ) error {
 	run := newAssertRun(e, targetSignerCertificates, a.scope.Subject(), a.jsonOut)
 
@@ -202,15 +203,15 @@ func (a *signerArgs) run(
 	// from the fetched history (stele#384): every branch, commits-only,
 	// one fetch per repository a match names — none for a range that
 	// holds no match.
-	git := e.newGitSession(gitfetch.Want{Heads: true}, run.out.logf)
+	git := e.NewGitSession(gitfetch.Want{Heads: true}, run.out.Logf)
 	if err := git.Check(ctx); err != nil {
-		return usageOf(assertName(targetSignerCertificates), err)
+		return command.UsageOf(assertName(targetSignerCertificates), err)
 	}
-	defer closeSession(git, e.stderr)
+	defer command.CloseSession(git, e.Stderr)
 
-	forge := e.newForge()
+	forge := e.NewForge()
 
-	pop, err := resolvePopulation(ctx, a.scope, forge, pol.Population)
+	pop, err := population.Resolve(ctx, a.scope, forge, pol.Population)
 	if err != nil {
 		return run.refuseToStart(ctx, err)
 	}
@@ -244,7 +245,7 @@ func (a *signerArgs) run(
 		Checkpoint: cp,
 		StartAt:    a.startAt.size,
 		Save:       func(next *ctlog.Checkpoint) error { return ctlog.WriteCheckpoint(path, next) },
-		Progress:   run.out.logf,
+		Progress:   run.out.Logf,
 	}
 
 	rep, err := assert.SignerCertificates(ctx, w, j)

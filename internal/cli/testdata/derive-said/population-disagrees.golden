@@ -1,0 +1,5 @@
+exit 1
+--- stdout
+{"owner":"acme","declared":true,"members":[],"reconciliation":{"undeclared":null,"unlisted":["signer"],"unexercised":[]}}
+--- stderr
+derive population: population: acme does not reconcile with its declaration: the declared population names signer, which the listing does not show (an unseen repository is unchecked, not clean)

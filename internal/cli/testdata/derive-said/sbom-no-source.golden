@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+stele derive sbom: at least one binary path is required

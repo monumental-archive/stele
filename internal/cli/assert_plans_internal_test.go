@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 const plansTestPolicy = `{
@@ -65,18 +68,18 @@ func TestAssertPlansExitCodes(t *testing.T) {
 		want int
 		out  string
 	}{
-		{"a satisfied obligation passes", goodPlan, exitOK, "assert: PASS"},
-		{"the .github#544 misnaming fails", badPlan, exitRefused, "sbom-npm-"},
+		{"a satisfied obligation passes", goodPlan, command.ExitOK, "assert: PASS"},
+		{"the .github#544 misnaming fails", badPlan, command.ExitRefused, "sbom-npm-"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			plans := writePlansFixtures(t, tt.plan)
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, []string{
+			code := e.run(t.Context(), []string{
 				"assert", "plans", "--policy", plans.policy,
 				"--classes", "wasm-npm", plans.plan,
 			}, &stdout, &stderr)
@@ -134,12 +137,12 @@ func TestAssertPlansUsageRefusals(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, append([]string{"assert", "plans"}, tt.args...), &stdout, &stderr)
-			if code != exitUsage {
-				t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
+			code := e.run(t.Context(), append([]string{"assert", "plans"}, tt.args...), &stdout, &stderr)
+			if code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitUsage, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tt.want) {
@@ -152,18 +155,18 @@ func TestAssertPlansUsageRefusals(t *testing.T) {
 // TestAssertPlansJSON pins the --json contract: one document on
 // stdout, progress on stderr, the verdict mapped to the exit code.
 func TestAssertPlansJSON(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	plans := writePlansFixtures(t,
 		`[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "plans", "--json", "--policy", plans.policy,
 		"--classes", "wasm-npm", plans.plan,
 	}, &stdout, &stderr)
-	if code != exitOK {
-		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitOK, stderr.String())
+	if code != command.ExitOK {
+		t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitOK, stderr.String())
 	}
 
 	if !strings.Contains(stdout.String(), `"PASS"`) {
@@ -177,19 +180,19 @@ func TestAssertPlansJSON(t *testing.T) {
 // canon's `jq -s 'add | unique'` — a second derivation of the same
 // bytes — has nothing left to disagree with.
 func TestAssertPlansOutSet(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	plans := writePlansFixtures(t,
 		`[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm", "params": {"b": 2, "a": 1}}]`)
 	setPath := filepath.Join(t.TempDir(), "plan-set.json")
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "plans", "--json", "--policy", plans.policy, "--out", setPath,
 		"--classes", "wasm-npm", plans.plan,
 	}, &stdout, &stderr)
-	if code != exitOK {
-		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitOK, stderr.String())
+	if code != command.ExitOK {
+		t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitOK, stderr.String())
 	}
 
 	written, err := os.ReadFile(setPath)
@@ -214,18 +217,18 @@ func TestAssertPlansOutSet(t *testing.T) {
 // file regardless of the exit code must find nothing rather than a
 // plan the guard refused.
 func TestAssertPlansOutRefusedVerdict(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	plans := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-cargo-lab-wasm"}]`)
 	setPath := filepath.Join(t.TempDir(), "plan-set.json")
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "plans", "--policy", plans.policy, "--out", setPath,
 		"--classes", "wasm-npm", plans.plan,
 	}, &stdout, &stderr)
-	if code != exitRefused {
-		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitRefused, stderr.String())
+	if code != command.ExitRefused {
+		t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitRefused, stderr.String())
 	}
 
 	if _, err := os.Stat(setPath); !os.IsNotExist(err) {
@@ -238,7 +241,7 @@ func TestAssertPlansOutRefusedVerdict(t *testing.T) {
 }
 
 // TestAssertPlansOutWriteFailure sweeps the placement guard: every
-// way the file cannot be placed exits exitIO. A guard job that
+// way the file cannot be placed exits command.ExitIO. A guard job that
 // reported PASS after failing to write the set the next job reads
 // would hand that job a stale file or none at all — the failing-writer
 // law applied to a document instead of a stream.
@@ -258,15 +261,15 @@ func TestAssertPlansOutWriteFailure(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, []string{
+			code := e.run(t.Context(), []string{
 				"assert", "plans", "--policy", plans.policy, "--out", tt.path,
 				"--classes", "wasm-npm", plans.plan,
 			}, &stdout, &stderr)
-			if code != exitIO {
-				t.Fatalf("Run = %d, want %d — an unwritable set is an output failure", code, exitIO)
+			if code != command.ExitIO {
+				t.Fatalf("Run = %d, want %d — an unwritable set is an output failure", code, command.ExitIO)
 			}
 
 			if strings.Contains(stdout.String(), "assert: PASS") {

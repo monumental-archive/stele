@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 )
@@ -86,10 +88,10 @@ func TestThrottledWalkCannotJudge(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			policy := tagsPolicy(t)
 			e.provesTags(scriptedTagVerifier{})
-			e.reads(throttlingForge(t, tc.respond))
+			withForge(e.Env, throttlingForge(t, tc.respond))
 			e.fetches(t, nil)
 
 			root := filepath.Join(t.TempDir(), "root.json")
@@ -101,12 +103,12 @@ func TestThrottledWalkCannotJudge(t *testing.T) {
 
 			// The organisation's listing is the forge read the tag audit
 			// still makes: its tags are git objects (stele#384).
-			code := runIn(t, e, []string{
+			code := e.run(t.Context(), []string{
 				"assert", "tags", "--org", "acme", "--policy", policy, "--trusted-root", root,
 			}, &stdout, &stderr)
-			if code != exitBlind {
+			if code != command.ExitBlind {
 				t.Fatalf("Run = %d, want %d (CANNOT_JUDGE)\nstdout: %s\nstderr: %s",
-					code, exitBlind, stdout.String(), stderr.String())
+					code, command.ExitBlind, stdout.String(), stderr.String())
 			}
 
 			said := stdout.String() + stderr.String()
@@ -135,7 +137,7 @@ func TestThrottledWalkCannotJudge(t *testing.T) {
 // host's throttle takes (stele#383) — never a judgment about the tags
 // it could not see.
 func TestAThrottledFetchCannotJudge(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	policy := tagsPolicy(t)
 	e.provesTags(scriptedTagVerifier{})
 
@@ -144,7 +146,7 @@ func TestAThrottledFetchCannotJudge(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	e.newGitSession = func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
+	e.NewGitSession = func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
 		return &gitfetch.Session{
 			Fetcher: &gitfetch.Fetcher{Sleep: func(context.Context, time.Duration) error { return nil }},
 			Remote:  func(owner, repo string) string { return srv.URL + "/" + owner + "/" + repo + ".git" },
@@ -160,12 +162,12 @@ func TestAThrottledFetchCannotJudge(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "tags", "--repo", "acme/widget", "--policy", policy, "--trusted-root", root,
 	}, &stdout, &stderr)
-	if code != exitBlind {
+	if code != command.ExitBlind {
 		t.Fatalf("Run = %d, want %d (CANNOT_JUDGE)\nstdout: %s\nstderr: %s",
-			code, exitBlind, stdout.String(), stderr.String())
+			code, command.ExitBlind, stdout.String(), stderr.String())
 	}
 
 	said := stdout.String() + stderr.String()

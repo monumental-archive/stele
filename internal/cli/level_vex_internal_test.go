@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/vex"
 	"github.com/monumental-archive/stele/internal/vexjoin"
@@ -73,7 +74,7 @@ func TestPublishedDecisionsRoundTripTheWriter(t *testing.T) {
 	var log bytes.Buffer
 
 	decisions := publishedDecisions(t.Context(), &levelArgs{owner: "acme", name: "widget"}, forge, "v1.0.0",
-		[]string{"widget.vex.openvex.json"}, &latch{w: &log})
+		[]string{"widget.vex.openvex.json"}, command.NewLatch(&log))
 
 	if log.Len() != 0 {
 		t.Errorf("the writer's own document logged:\n%s", log.String())
@@ -118,7 +119,7 @@ func TestPublishedDecisionsLogsWhatCannotJoin(t *testing.T) {
 
 	decisions := publishedDecisions(t.Context(), &levelArgs{owner: "acme", name: "widget"}, forge, "v1.0.0",
 		[]string{"a-broken.openvex.json", "notes.txt", "b-mixed.openvex.json", "missing.openvex.json"},
-		&latch{w: &log})
+		command.NewLatch(&log))
 
 	want := "level: triage document a-broken.openvex.json unreadable: vexjoin: a-broken.openvex.json:" +
 		" statement 0 names no vulnerability\n" +
@@ -155,7 +156,7 @@ func TestKeepReadsAPublishedDecisionPerDigest(t *testing.T) {
 	var log bytes.Buffer
 
 	for _, digest := range []string{"sha256:" + strings.Repeat("a", 64), "sha256:" + strings.Repeat("b", 64)} {
-		held.keep(bundle, digest, identity, measurer, &latch{w: &log})
+		held.keep(bundle, digest, identity, measurer, command.NewLatch(&log))
 	}
 
 	if held.decided != 2 {

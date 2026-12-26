@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/release"
 )
@@ -44,7 +46,7 @@ func planTree(t *testing.T, version string) string {
 // planRun is one run of the mode, with the plan document it wrote to
 // stdout, or nil when it wrote none.
 type planRun struct {
-	ran
+	clitest.Ran
 
 	plan *release.Plan
 }
@@ -53,15 +55,15 @@ type planRun struct {
 func runPlan(t *testing.T, dir string, h deriveHistory, extra ...string) planRun {
 	t.Helper()
 
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withHistory(e, h, nil)
 
-	got := planRun{ran: ranIn(t, e, append([]string{verbDerive, "release-plan", "--git-dir", dir}, extra...))}
+	got := planRun{Ran: e.ran(t, append([]string{verbDerive, "release-plan", "--git-dir", dir}, extra...))}
 
-	if strings.HasPrefix(strings.TrimSpace(got.stdout), "{") {
-		plan, err := jsonx.DecodeBytes[release.Plan]([]byte(got.stdout))
+	if strings.HasPrefix(strings.TrimSpace(got.Stdout), "{") {
+		plan, err := jsonx.DecodeBytes[release.Plan]([]byte(got.Stdout))
 		if err != nil {
-			t.Fatalf("the emitted plan does not decode: %v\n%s", err, got.stdout)
+			t.Fatalf("the emitted plan does not decode: %v\n%s", err, got.Stdout)
 		}
 
 		got.plan = plan
@@ -74,8 +76,8 @@ func TestReleasePlanEmitsTheDecisions(t *testing.T) {
 	dir := planTree(t, "0.9.0")
 
 	got := runPlan(t, dir, bumpHistory(), "--changelog", "CHANGELOG.md")
-	if got.code != exitOK {
-		t.Fatalf("release-plan = %d, stderr: %s", got.code, got.stderr)
+	if got.Code != command.ExitOK {
+		t.Fatalf("release-plan = %d, stderr: %s", got.Code, got.Stderr)
 	}
 
 	switch {
@@ -102,8 +104,8 @@ func TestReleasePlanEmitsTheDecisions(t *testing.T) {
 func TestReleasePlanWritesNothingWithoutPrepare(t *testing.T) {
 	dir := planTree(t, "0.9.0")
 
-	if got := runPlan(t, dir, bumpHistory(), "--changelog", "CHANGELOG.md"); got.code != exitOK {
-		t.Fatalf("release-plan = %d, stderr: %s", got.code, got.stderr)
+	if got := runPlan(t, dir, bumpHistory(), "--changelog", "CHANGELOG.md"); got.Code != command.ExitOK {
+		t.Fatalf("release-plan = %d, stderr: %s", got.Code, got.Stderr)
 	}
 
 	for name, want := range map[string]string{
@@ -127,8 +129,8 @@ func TestReleasePlanPreparesTheTreeItNames(t *testing.T) {
 	dir := planTree(t, "0.9.0")
 
 	got := runPlan(t, dir, bumpHistory(), "--changelog", "CHANGELOG.md", "--prepare")
-	if got.code != exitOK {
-		t.Fatalf("release-plan = %d, stderr: %s", got.code, got.stderr)
+	if got.Code != command.ExitOK {
+		t.Fatalf("release-plan = %d, stderr: %s", got.Code, got.Stderr)
 	}
 
 	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
@@ -155,8 +157,8 @@ func TestReleasePlanCarriesADeclaredVersion(t *testing.T) {
 	dir := planTree(t, "0.9.0")
 
 	got := runPlan(t, dir, bumpHistory(), "--release-as", "1.0.0")
-	if got.code != exitOK {
-		t.Fatalf("release-plan = %d, stderr: %s", got.code, got.stderr)
+	if got.Code != command.ExitOK {
+		t.Fatalf("release-plan = %d, stderr: %s", got.Code, got.Stderr)
 	}
 
 	switch {
@@ -177,8 +179,8 @@ func TestPlanFirstReleaseFromUntypedMirrors(t *testing.T) {
 	unreleased.tags = nil
 
 	got := runPlan(t, planTree(t, "0.0.0"), unreleased)
-	if got.code != exitOK {
-		t.Fatalf("release-plan = %d, want %d\nstderr: %s", got.code, exitOK, got.stderr)
+	if got.Code != command.ExitOK {
+		t.Fatalf("release-plan = %d, want %d\nstderr: %s", got.Code, command.ExitOK, got.Stderr)
 	}
 
 	if got.plan == nil || !got.plan.Release || got.plan.Version != "0.1.0" {
@@ -214,8 +216,8 @@ func TestReleasePlanRefusals(t *testing.T) {
 			dir := planTree(t, tc.mirror)
 
 			got := runPlan(t, dir, tc.history(), "--changelog", "CHANGELOG.md", "--prepare")
-			if got.code != exitRefused {
-				t.Fatalf("release-plan = %d, want %d\nstderr: %s", got.code, exitRefused, got.stderr)
+			if got.Code != command.ExitRefused {
+				t.Fatalf("release-plan = %d, want %d\nstderr: %s", got.Code, command.ExitRefused, got.Stderr)
 			}
 
 			if got.plan == nil {
@@ -227,12 +229,12 @@ func TestReleasePlanRefusals(t *testing.T) {
 			}
 
 			want := "refused=" + tc.cause + ": " + got.plan.Refusals[0].Detail
-			if !strings.Contains(got.stderr, want) {
-				t.Errorf("progress stream does not say the refusal whole (%q):\n%s", want, got.stderr)
+			if !strings.Contains(got.Stderr, want) {
+				t.Errorf("progress stream does not say the refusal whole (%q):\n%s", want, got.Stderr)
 			}
 
-			if !strings.Contains(got.stderr, "refused for 1 cause(s), the first "+tc.cause) {
-				t.Errorf("the error does not count the refusals and name the first:\n%s", got.stderr)
+			if !strings.Contains(got.Stderr, "refused for 1 cause(s), the first "+tc.cause) {
+				t.Errorf("the error does not count the refusals and name the first:\n%s", got.Stderr)
 			}
 
 			if got.plan.Commit != nil {
@@ -261,8 +263,8 @@ func TestReleasePlanSaysEveryRefusal(t *testing.T) {
 	h.allTags = []string{"v0.9.0", "v0.10.0"}
 
 	got := runPlan(t, dir, h, "--changelog", "CHANGELOG.md")
-	if got.code != exitRefused {
-		t.Fatalf("release-plan = %d, want %d\nstderr: %s", got.code, exitRefused, got.stderr)
+	if got.Code != command.ExitRefused {
+		t.Fatalf("release-plan = %d, want %d\nstderr: %s", got.Code, command.ExitRefused, got.Stderr)
 	}
 
 	if got.plan == nil || len(got.plan.Refusals) != 2 {
@@ -274,21 +276,21 @@ func TestReleasePlanSaysEveryRefusal(t *testing.T) {
 	for _, r := range got.plan.Refusals {
 		line := "refused=" + r.Cause + ": " + r.Detail
 
-		i := strings.Index(got.stderr, line)
+		i := strings.Index(got.Stderr, line)
 		if i < 0 {
-			t.Fatalf("progress stream does not carry %q:\n%s", line, got.stderr)
+			t.Fatalf("progress stream does not carry %q:\n%s", line, got.Stderr)
 		}
 
 		if i < at {
-			t.Errorf("refusals not said in the plan's order:\n%s", got.stderr)
+			t.Errorf("refusals not said in the plan's order:\n%s", got.Stderr)
 		}
 
 		at = i
 	}
 
 	want := "refused for 2 cause(s), the first " + got.plan.Refusals[0].Cause
-	if !strings.Contains(got.stderr, want) {
-		t.Errorf("the error does not say %q:\n%s", want, got.stderr)
+	if !strings.Contains(got.Stderr, want) {
+		t.Errorf("the error does not say %q:\n%s", want, got.Stderr)
 	}
 }
 
@@ -300,8 +302,8 @@ func TestReleasePlanQuietRange(t *testing.T) {
 	h.messages = map[string]string{"c1": "chore: tidy"}
 
 	got := runPlan(t, dir, h, "--changelog", "CHANGELOG.md", "--prepare")
-	if got.code != exitOK {
-		t.Fatalf("release-plan = %d, stderr: %s", got.code, got.stderr)
+	if got.Code != command.ExitOK {
+		t.Fatalf("release-plan = %d, stderr: %s", got.Code, got.Stderr)
 	}
 
 	switch {
@@ -327,8 +329,8 @@ func TestReleasePlanOut(t *testing.T) {
 	dir := planTree(t, "0.9.0")
 	out := filepath.Join(dir, "plan.json")
 
-	if got := runPlan(t, dir, bumpHistory(), "--out", out); got.code != exitOK {
-		t.Fatalf("release-plan = %d, stderr: %s", got.code, got.stderr)
+	if got := runPlan(t, dir, bumpHistory(), "--out", out); got.Code != command.ExitOK {
+		t.Fatalf("release-plan = %d, stderr: %s", got.Code, got.Stderr)
 	}
 
 	body, err := os.ReadFile(out)
@@ -340,9 +342,9 @@ func TestReleasePlanOut(t *testing.T) {
 		t.Fatalf("the written plan does not decode: %v", derr)
 	}
 
-	code := runPlan(t, dir, bumpHistory(), "--out", filepath.Join(dir, "no-such-dir", "plan.json")).code
-	if code != exitRefused {
-		t.Errorf("an unwritable plan = %d, want %d", code, exitRefused)
+	code := runPlan(t, dir, bumpHistory(), "--out", filepath.Join(dir, "no-such-dir", "plan.json")).Code
+	if code != command.ExitRefused {
+		t.Errorf("an unwritable plan = %d, want %d", code, command.ExitRefused)
 	}
 }
 
@@ -352,12 +354,12 @@ func TestReleasePlanSubjectMustNameTheVersion(t *testing.T) {
 	dir := planTree(t, "0.9.0")
 
 	got := runPlan(t, dir, bumpHistory(), "--subject", "chore: release")
-	if got.code != exitRefused {
-		t.Fatalf("release-plan = %d, want %d", got.code, exitRefused)
+	if got.Code != command.ExitRefused {
+		t.Fatalf("release-plan = %d, want %d", got.Code, command.ExitRefused)
 	}
 
-	if !strings.Contains(got.stderr, "{version}") {
-		t.Errorf("stderr = %q, want it to name the missing token", got.stderr)
+	if !strings.Contains(got.Stderr, "{version}") {
+		t.Errorf("stderr = %q, want it to name the missing token", got.Stderr)
 	}
 }
 
@@ -396,12 +398,12 @@ func (tc changelogRefusal) refuse(t *testing.T, prepare bool) string {
 	got := runPlan(t, dir, bumpHistory(), args...)
 
 	switch {
-	case got.code != exitRefused:
-		t.Fatalf("--prepare=%t = %d, want %d\nstderr: %s", prepare, got.code, exitRefused, got.stderr)
+	case got.Code != command.ExitRefused:
+		t.Fatalf("--prepare=%t = %d, want %d\nstderr: %s", prepare, got.Code, command.ExitRefused, got.Stderr)
 	case got.plan != nil:
 		t.Errorf("--prepare=%t emitted a plan over a splice it refuses: %+v", prepare, got.plan)
-	case !strings.Contains(got.stderr, tc.detail(path)):
-		t.Errorf("--prepare=%t stderr = %q, want it to carry %q", prepare, got.stderr, tc.detail(path))
+	case !strings.Contains(got.Stderr, tc.detail(path)):
+		t.Errorf("--prepare=%t stderr = %q, want it to carry %q", prepare, got.Stderr, tc.detail(path))
 	// A refused splice leaves the mirrors alone: they are the evidence
 	// of what was last released, and rewriting them on the way to a
 	// refusal destroys it.
@@ -409,7 +411,7 @@ func (tc changelogRefusal) refuse(t *testing.T, prepare bool) string {
 		t.Errorf("--prepare=%t prepared the tree it refused", prepare)
 	}
 
-	return strings.ReplaceAll(got.stderr, dir, "<tree>")
+	return strings.ReplaceAll(got.Stderr, dir, "<tree>")
 }
 
 // The changelog refusals must be reachable WITHOUT --prepare
@@ -453,7 +455,7 @@ func TestReleasePlanDerivesTheSameDocumentOnBothLegs(t *testing.T) {
 
 	for _, prepare := range []bool{false, true} {
 		dir := planTree(t, "0.9.0")
-		e := newTestEnv(t)
+		e := newDeriveTestEnv(t)
 		withHistory(e, bumpHistory(), nil)
 
 		args := []string{"release-plan", "--git-dir", dir, "--changelog", "CHANGELOG.md"}
@@ -463,7 +465,7 @@ func TestReleasePlanDerivesTheSameDocumentOnBothLegs(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		if code := runDeriveIn(t, e, args, &stdout, &stderr); code != exitOK {
+		if code := runDeriveIn(t, e, args, &stdout, &stderr); code != command.ExitOK {
 			t.Fatalf("release-plan --prepare=%t = %d, stderr: %s", prepare, code, stderr.String())
 		}
 
@@ -502,39 +504,39 @@ func TestReleasePlanFinishesAnInterruptedPrepare(t *testing.T) {
 	}{
 		{
 			name:  "the last release and the next",
-			cargo: "0.9.0", citation: "0.10.0", hist: bumpHistory(), code: exitOK,
+			cargo: "0.9.0", citation: "0.10.0", hist: bumpHistory(), code: command.ExitOK,
 			prepared:  mirrors("0.10.0", "0.10.0", "2026-08-18"),
 			additions: "CITATION.cff Cargo.toml",
 		},
 		{
 			// A release step must be safe to repeat.
 			name:  "every mirror already at the next",
-			cargo: "0.10.0", citation: "0.10.0", hist: bumpHistory(), code: exitOK,
+			cargo: "0.10.0", citation: "0.10.0", hist: bumpHistory(), code: command.ExitOK,
 			prepared:  mirrors("0.10.0", "0.10.0", "2026-08-18"),
 			additions: "CITATION.cff Cargo.toml",
 		},
 		{
 			name:  "a third version",
-			cargo: "0.10.0", citation: "0.4.7", hist: bumpHistory(), code: exitRefused,
+			cargo: "0.10.0", citation: "0.4.7", hist: bumpHistory(), code: command.ExitRefused,
 			drift: `the mirrors carry CITATION.cff version = "0.4.7" but the last release is 0.9.0; ` +
 				"a mirror that moved on its own is evidence",
 		},
 		{
 			name:  "before a first release, a version that is not the one being cut",
-			cargo: "0.0.1", citation: "0.1.0", hist: unreleased, code: exitOK,
+			cargo: "0.0.1", citation: "0.1.0", hist: unreleased, code: command.ExitOK,
 			prepared:  mirrors("0.1.0", "0.1.0", "2026-08-18"),
 			additions: "CITATION.cff Cargo.toml",
 		},
 		{
 			name:  "before a first release, two versions, neither the one being cut",
-			cargo: "0.0.1", citation: "0.0.2", hist: unreleased, code: exitRefused,
+			cargo: "0.0.1", citation: "0.0.2", hist: unreleased, code: command.ExitRefused,
 			drift: `the mirrors carry Cargo.toml package.version = "0.0.1", CITATION.cff version = "0.0.2" ` +
 				"before any release in this namespace, and they do not agree with each other",
 		},
 		{
 			// Nothing is being cut, so no rewrite can be pending.
 			name:  "a range that releases nothing",
-			cargo: "0.9.0", citation: "0.10.0", hist: quiet, code: exitRefused,
+			cargo: "0.9.0", citation: "0.10.0", hist: quiet, code: command.ExitRefused,
 			stderr: `manifest: mirrors disagree — Cargo.toml package.version = "0.9.0", ` +
 				`but CITATION.cff version = "0.10.0"; ` +
 				"a disagreeing mirror is evidence of a broken earlier release, not something to repair here",
@@ -547,8 +549,8 @@ func TestReleasePlanFinishesAnInterruptedPrepare(t *testing.T) {
 				dir := write2(t, before)
 
 				got := runPlan(t, dir, tt.hist, args...)
-				if got.code != tt.code || !strings.Contains(got.stderr, tt.stderr) {
-					t.Errorf("release-plan %v = %d, want %d\nstderr: %s", args, got.code, tt.code, got.stderr)
+				if got.Code != tt.code || !strings.Contains(got.Stderr, tt.stderr) {
+					t.Errorf("release-plan %v = %d, want %d\nstderr: %s", args, got.Code, tt.code, got.Stderr)
 				}
 
 				wantFiles(t, dir, after)
@@ -626,11 +628,11 @@ func TestReleasePlanSaysWhatItDid(t *testing.T) {
 			dir := crateTree(t, tt.files)
 
 			got := runPlan(t, dir, tt.hist, tt.args...)
-			if got.code != exitOK {
-				t.Fatalf("release-plan = %d, stderr: %s", got.code, got.stderr)
+			if got.Code != command.ExitOK {
+				t.Fatalf("release-plan = %d, stderr: %s", got.Code, got.Stderr)
 			}
 
-			said := strings.ReplaceAll(got.stderr, dir, "<tree>")
+			said := strings.ReplaceAll(got.Stderr, dir, "<tree>")
 			if from := strings.Index(said, "release="); from < 0 || said[from:] != tt.says {
 				t.Errorf("stderr = %q, want it to end %q", said, tt.says)
 			}
@@ -645,8 +647,8 @@ func TestReleasePlanNamesASkippedTag(t *testing.T) {
 	h.allTags = []string{"v0.9.0", "v0.9-pre-import"}
 
 	got := runPlan(t, planTree(t, "0.9.0"), h)
-	if want := `skipped "v0.9-pre-import": in the "v" namespace but not a version`; !strings.Contains(got.stderr, want) {
-		t.Errorf("stderr = %q, want %q", got.stderr, want)
+	if want := `skipped "v0.9-pre-import": in the "v" namespace but not a version`; !strings.Contains(got.Stderr, want) {
+		t.Errorf("stderr = %q, want %q", got.Stderr, want)
 	}
 }
 
@@ -727,8 +729,8 @@ func TestReleasePlanCarriesEachFailure(t *testing.T) {
 			}
 
 			got := runPlan(t, dir, tt.hist, tt.args...)
-			if got.code != exitRefused || !strings.Contains(got.stderr, tt.says) {
-				t.Errorf("release-plan = %d, want %d saying %q\nstderr: %s", got.code, exitRefused, tt.says, got.stderr)
+			if got.Code != command.ExitRefused || !strings.Contains(got.Stderr, tt.says) {
+				t.Errorf("release-plan = %d, want %d saying %q\nstderr: %s", got.Code, command.ExitRefused, tt.says, got.Stderr)
 			}
 
 			if got.plan != nil {
@@ -744,8 +746,8 @@ func TestReleasePlanDatesTheCitation(t *testing.T) {
 	dir := write2(t, mirrors("0.9.0", "0.9.0", "2026-01-01"))
 
 	got := runPlan(t, dir, bumpHistory(), "--prepare", "--date", "2026-12-01")
-	if got.code != exitOK {
-		t.Fatalf("release-plan = %d, stderr: %s", got.code, got.stderr)
+	if got.Code != command.ExitOK {
+		t.Fatalf("release-plan = %d, stderr: %s", got.Code, got.Stderr)
 	}
 
 	wantFiles(t, dir, mirrors("0.10.0", "0.10.0", "2026-12-01"))

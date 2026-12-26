@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -17,106 +16,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gh"
-	"github.com/monumental-archive/stele/internal/report"
+	"github.com/monumental-archive/stele/internal/oci"
 	"github.com/monumental-archive/stele/internal/standin"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
-
-// sealedFail is a report whose verdict is FAIL.
-func sealedFail() *report.Report {
-	j := report.NewJournal()
-	j.Check("acme/widget", "shipped").Diverged("it did not")
-
-	return report.Seal("verify release", "acme/widget", report.PopulationFromEvidence(1, "releases"), j,
-		report.NoCanary(), report.NoJudgedSet())
-}
-
-func TestExitCodeOfEachErrorClass(t *testing.T) {
-	t.Parallel()
-
-	said := errors.New("the words")
-	fails := func(err error) func(context.Context, *env) error {
-		return func(context.Context, *env) error { return err }
-	}
-
-	for _, tt := range []struct {
-		name        string
-		interrupted bool
-		fail        func(ctx context.Context, e *env) error
-		want        int
-		stderr      string
-		reports     bool
-	}{
-		{name: "nil", fail: fails(nil), want: exitOK},
-		{name: "usage", fail: fails(asUsage(said)), want: exitUsage, stderr: "the words\n"},
-		{
-			name: "usage, naming its command", fail: fails(usageOf("stele weigh", said)), want: exitUsage,
-			stderr: "stele weigh: the words\n",
-		},
-		{name: "refused", fail: fails(asRefused(said)), want: exitRefused, stderr: "the words\n"},
-		{name: "blind", fail: fails(asBlind(said)), want: exitBlind, stderr: "the words\n"},
-		{name: "output", fail: fails(asOutput(said)), want: exitIO, stderr: "the words\n"},
-		{name: "no class", fail: fails(said), want: exitRefused, stderr: "the words\n"},
-		{
-			name: "a class under more words", fail: fails(fmt.Errorf("in all: %w", asBlind(said))), want: exitBlind,
-			stderr: "in all: the words\n",
-		},
-		{name: "the flags were asked for", fail: fails(flag.ErrHelp), want: exitOK},
-		{
-			name: "a report that failed says so itself", want: exitRefused, reports: true,
-			fail: func(ctx context.Context, e *env) error { return e.emitReport(ctx, sealedFail(), true) },
-		},
-		{
-			name: "a cancelled context", interrupted: true, want: exitBlind,
-			fail:   func(ctx context.Context, e *env) error { return e.emitReport(ctx, sealedFail(), true) },
-			stderr: "stele: interrupted before the run could finish\n",
-		},
-		{
-			name: "a cancelled context, whatever the error's class", interrupted: true, want: exitBlind,
-			fail: fails(asRefused(said)), stderr: "stele: interrupted before the run could finish\n",
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-
-			if tt.interrupted {
-				cancel()
-			}
-
-			var stdout, stderr bytes.Buffer
-
-			e := newEnv(&stdout, &stderr)
-
-			if got := conclude(ctx, &stderr, tt.fail(ctx, e)); got != tt.want {
-				t.Errorf("exit = %d, want %d", got, tt.want)
-			}
-
-			if stderr.String() != tt.stderr {
-				t.Errorf("stderr = %q, want %q", stderr.String(), tt.stderr)
-			}
-
-			if (stdout.Len() > 0) != tt.reports {
-				t.Errorf("stdout = %q, want a report: %v", stdout.String(), tt.reports)
-			}
-		})
-	}
-}
-
-// TestAFailureThatCannotBeWritten: whatever failed, not being able to
-// say so is the answer.
-func TestAFailureThatCannotBeWritten(t *testing.T) {
-	t.Parallel()
-
-	if got := conclude(t.Context(), failWriterI{}, asUsage(errors.New("the words"))); got != exitIO {
-		t.Errorf("exit = %d, want %d", got, exitIO)
-	}
-}
 
 // TestAVerifyThatCannotWriteItsOutputSaysWhy: the exit code says the
 // output failed, and the one line says how.
@@ -124,21 +32,21 @@ func TestAVerifyThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 	t.Parallel()
 
 	px := files(t)
-	e := newTestEnv(t)
-	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
-		return scriptedBV{payload: []byte(vsaStatement)}, nil
+	e := newVerifyEnv(clitest.NewEnv(t))
+	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
+		return clitest.ScriptedBV{Payload: []byte(vsaStatement)}, nil
 	}
-	e.newStore = func(bool) verify.Store { return scriptedStore{} }
+	e.NewStore = func(bool) verify.Store { return clitest.ScriptedStore{} }
 
 	var stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"verify", "vsa", "--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
-	}, failWriterI{}, &stderr)
-	if code != exitIO || stderr.String() != "sink closed\n" {
-		t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), exitIO, "sink closed\n")
+	}, clitest.FailWriter{}, &stderr)
+	if code != command.ExitIO || stderr.String() != "sink closed\n" {
+		t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), command.ExitIO, "sink closed\n")
 	}
 }
 
@@ -161,18 +69,17 @@ func TestAnInterruptedVerifySealsNoVerdict(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	e := newTestEnv(t)
-	e.stdout, e.stderr = &stdout, &stderr
-	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return scriptedBV{}, nil }
-	e.newStore = func(bool) verify.Store { return interruptingStore{interrupt: cancel} }
+	e := newVerifyEnv(clitest.NewEnv(t))
+	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return clitest.ScriptedBV{}, nil }
+	e.NewStore = func(bool) verify.Store { return interruptingStore{interrupt: cancel} }
 
-	code := run(ctx, e, []string{
+	code := e.run(ctx, []string{
 		"verify", "vsa", "--json", "--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
-	})
-	if code != exitBlind || stdout.Len() != 0 {
-		t.Fatalf("run = %d, stdout %q, want %d and no report", code, stdout.String(), exitBlind)
+	}, &stdout, &stderr)
+	if code != command.ExitBlind || stdout.Len() != 0 {
+		t.Fatalf("run = %d, stdout %q, want %d and no report", code, stdout.String(), command.ExitBlind)
 	}
 
 	if !strings.HasSuffix(stderr.String(), "stele: interrupted before the run could finish\n") {
@@ -185,30 +92,30 @@ func TestAnInterruptedVerifySealsNoVerdict(t *testing.T) {
 func TestADeriveThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 	t.Parallel()
 
-	history := newTestEnv(t)
+	history := newDeriveTestEnv(t)
 	withHistory(history, releaseHistory(), nil)
 
 	missing := filepath.Join(t.TempDir(), "absent", "population.json")
 
 	for _, tt := range []struct {
 		name   string
-		e      *env
+		e      *deriveEnv
 		args   []string
 		stdout io.Writer
 		stderr string
 	}{
 		{
 			name: "lines", e: history, args: []string{"derive", "version", "--git-dir", "."},
-			stdout: failWriterI{}, stderr: "sink closed\n",
+			stdout: clitest.FailWriter{}, stderr: "sink closed\n",
 		},
 		{
-			name: "a document", e: newTestEnv(t), stdout: failWriterI{},
+			name: "a document", e: newDeriveTestEnv(t), stdout: clitest.FailWriter{},
 			args: []string{"derive", "classes", "--policy", classesPolicy(t), "--classes", "firmware"},
 			stderr: "derive: classes: the evidence declares firmware\n" +
 				"sink closed\n",
 		},
 		{
-			name: "the population", e: popEnv(t, popOrg()), stdout: failWriterI{},
+			name: "the population", e: popEnv(t, popOrg()), stdout: clitest.FailWriter{},
 			args:   []string{"derive", "population", "--policy", popPolicy(t, popRoster), "--org", "acme"},
 			stderr: "jsonx: encode: sink closed\n",
 		},
@@ -225,8 +132,10 @@ func TestADeriveThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 
 			var stderr bytes.Buffer
 
-			if code := runIn(t, tt.e, tt.args, tt.stdout, &stderr); code != exitIO || stderr.String() != tt.stderr {
-				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), exitIO, tt.stderr)
+			if code := tt.e.run(
+				t.Context(), tt.args, tt.stdout, &stderr,
+			); code != command.ExitIO || stderr.String() != tt.stderr {
+				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), command.ExitIO, tt.stderr)
 			}
 		})
 	}
@@ -243,19 +152,6 @@ func (h *interruptingHistory) Tags(ctx context.Context, _ string) ([]string, err
 	h.interrupt()
 
 	return nil, fmt.Errorf("reading the tags: %w", ctx.Err())
-}
-
-// interruptingForge is a forge the run is interrupted while listing.
-type interruptingForge struct {
-	storeForge
-
-	interrupt context.CancelFunc
-}
-
-func (f *interruptingForge) ListRepos(ctx context.Context, _ string) ([]gh.Repo, error) {
-	f.interrupt()
-
-	return nil, fmt.Errorf("listing: %w", ctx.Err())
 }
 
 // interruptingScanner is a scanner the run is interrupted while waiting
@@ -279,19 +175,19 @@ func TestAnInterruptedDeriveWritesNoDocument(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		args []string
-		arm  func(e *env, interrupt context.CancelFunc)
+		arm  func(e *deriveEnv, interrupt context.CancelFunc)
 	}{
 		{
 			name: "a history", args: []string{"derive", "release-plan", "--git-dir", "."},
-			arm: func(e *env, interrupt context.CancelFunc) {
+			arm: func(e *deriveEnv, interrupt context.CancelFunc) {
 				withHistory(e, &interruptingHistory{interrupt: interrupt}, nil)
 			},
 		},
 		{
 			name: "a listing",
 			args: []string{"derive", "population", "--policy", popPolicy(t, popRoster), "--org", "acme"},
-			arm: func(e *env, interrupt context.CancelFunc) {
-				e.newForge = func() gh.Forge { return &interruptingForge{interrupt: interrupt} }
+			arm: func(e *deriveEnv, interrupt context.CancelFunc) {
+				e.NewForge = func() gh.Forge { return &clitest.InterruptingForge{Interrupt: interrupt} }
 			},
 		},
 		{
@@ -300,7 +196,9 @@ func TestAnInterruptedDeriveWritesNoDocument(t *testing.T) {
 				"derive", "vex-subjects", "--org", "acme", "--policy", snap.policy,
 				"--decision", snap.decision, "--snapshot", snap.dir,
 			},
-			arm: func(e *env, interrupt context.CancelFunc) { withScanner(e, interruptingScanner{interrupt: interrupt}) },
+			arm: func(e *deriveEnv, interrupt context.CancelFunc) {
+				withScanner(e.Env, interruptingScanner{interrupt: interrupt})
+			},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -311,12 +209,11 @@ func TestAnInterruptedDeriveWritesNoDocument(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			e := newTestEnv(t)
-			e.stdout, e.stderr = &stdout, &stderr
+			e := newDeriveTestEnv(t)
 			tt.arm(e, cancel)
 
-			if code := run(ctx, e, tt.args); code != exitBlind || stdout.Len() != 0 {
-				t.Fatalf("run = %d, stdout %q, want %d and no document", code, stdout.String(), exitBlind)
+			if code := e.run(ctx, tt.args, &stdout, &stderr); code != command.ExitBlind || stdout.Len() != 0 {
+				t.Fatalf("run = %d, stdout %q, want %d and no document", code, stdout.String(), command.ExitBlind)
 			}
 
 			if !strings.HasSuffix(stderr.String(), "stele: interrupted before the run could finish\n") {
@@ -331,21 +228,21 @@ func TestAnInterruptedDeriveWritesNoDocument(t *testing.T) {
 func TestAnEmitThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 	px := emitFiles(t)
 
-	chained := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	chained := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 	chained.emitsChain(t, &fakeEmitGit{notes: map[string][]byte{}}, nil)
 
 	enriched := newEnrWorld(t)
 
 	for _, tt := range []struct {
 		name   string
-		e      *env
+		e      *emitEnv
 		args   []string
 		stderr string
 	}{
 		{"a chain", chained, chainArgs(px), "sink closed\n"},
 		{"a decision", decisionEnv(t), newDecisionRun(t).args(), "sink closed\n"},
 		{
-			"a manifest", newTestEnv(t),
+			"a manifest", newEmitTestEnv(t),
 			append([]string{verbEmit}, theRelease(t).args("go-binary", "--leg-lines", goBinaryLines(t))...),
 			"jsonx: encode: sink closed\n",
 		},
@@ -360,9 +257,9 @@ func TestAnEmitThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stderr bytes.Buffer
 
-			code := runIn(t, tt.e, tt.args, failWriterI{}, &stderr)
-			if code != exitIO || stderr.String() != tt.stderr {
-				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), exitIO, tt.stderr)
+			code := tt.e.run(t.Context(), tt.args, clitest.FailWriter{}, &stderr)
+			if code != command.ExitIO || stderr.String() != tt.stderr {
+				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), command.ExitIO, tt.stderr)
 			}
 		})
 	}
@@ -420,7 +317,7 @@ func (g *interruptedReadout) Note(ctx context.Context, rev string) ([]byte, erro
 
 // interruptedEmit is one emission the run is interrupted in.
 type interruptedEmit struct {
-	e    *env
+	e    *emitEnv
 	args []string
 	// held says what the run must have left alone.
 	held func(t *testing.T)
@@ -441,9 +338,9 @@ func unwritten(paths ...string) func(t *testing.T) {
 
 // stopsAtTheClock interrupts the run when it asks the time, which is
 // when what it is about to write has been judged.
-func (e *env) stopsAtTheClock(interrupt context.CancelFunc) {
-	now := e.clock
-	e.clock = func() time.Time {
+func (e *emitEnv) stopsAtTheClock(interrupt context.CancelFunc) {
+	now := e.Clock
+	e.Clock = func() time.Time {
 		interrupt()
 
 		return now()
@@ -475,12 +372,9 @@ func TestAnInterruptedEmitPublishesNothing(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			in := *emission.e
-			in.stdout, in.stderr = &stdout, &stderr
-
-			code := run(ctx, &in, emission.args)
-			if code != exitBlind || stderr.String() != "stele: interrupted before the run could finish\n" {
-				t.Fatalf("run = %d, stderr %q, want %d and the one line", code, stderr.String(), exitBlind)
+			code := emission.e.run(ctx, emission.args, &stdout, &stderr)
+			if code != command.ExitBlind || stderr.String() != "stele: interrupted before the run could finish\n" {
+				t.Fatalf("run = %d, stderr %q, want %d and the one line", code, stderr.String(), command.ExitBlind)
 			}
 
 			if strings.Contains(stdout.String(), "{") {
@@ -515,7 +409,7 @@ func interruptedChain(t *testing.T, interrupt context.CancelFunc) interruptedEmi
 	dir := standin.Plant(t, "cosign", &standin.Spec{WriteAfter: "--bundle", Write: `{"stub":"bundle"}`})
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	w.env.proves(scriptedBV{})
+	withVerifier(w.env.Env, clitest.ScriptedBV{})
 	w.env.signs(interruptingSigner{
 		Signer: signingCosign{cosignSigner{dir: t.TempDir()}}, interrupt: interrupt, signed: &signed,
 	})
@@ -543,7 +437,7 @@ func interruptedLinks(t *testing.T, interrupt context.CancelFunc) interruptedEmi
 	g := &interruptedReadout{
 		fakeEmitGit: &fakeEmitGit{notes: map[string][]byte{}}, interrupt: interrupt,
 	}
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 	e.emitsChain(t, g, nil)
 
 	px := emitFiles(t)
@@ -574,7 +468,7 @@ func interruptedAppend(t *testing.T, interrupt context.CancelFunc) interruptedEm
 	founded := ledger(t, remote)
 	links := w.sign(t, dirFlags(local), pushed)
 
-	w.env.proves(interruptingBV{interrupt: interrupt})
+	withVerifier(w.env.Env, interruptingBV{interrupt: interrupt})
 
 	return interruptedEmit{
 		e: w.env, args: w.appendArgs(dirFlags(local), links),
@@ -609,7 +503,7 @@ func interruptedReleaseVerdict(t *testing.T, interrupt context.CancelFunc) inter
 	w.build(t)
 	w.env.stopsAtTheClock(interrupt)
 
-	args, run := w.vsaArgs(t, writePolicy(t, testPolicy), "")
+	args, run := w.vsaArgs(t, clitest.WritePolicy(t, clitest.Policy), "")
 
 	return interruptedEmit{e: w.env, args: args, held: unwritten(run.predicate)}
 }
@@ -618,10 +512,10 @@ func interruptedEnrichment(t *testing.T, interrupt context.CancelFunc) interrupt
 	t.Helper()
 
 	w := newEnrWorld(t)
-	w.env.newForge = func() gh.Forge {
+	w.env.NewForge = func() gh.Forge {
 		interrupt()
 
-		return snapshotAt(t, w.snap)
+		return clitest.SnapshotAt(t, w.snap)
 	}
 
 	out := filepath.Join(t.TempDir(), "enrichment.json")
@@ -648,23 +542,23 @@ func interruptedManifest(t *testing.T, interrupt context.CancelFunc) interrupted
 	out := filepath.Join(t.TempDir(), "manifest.json")
 	args := theRelease(t).args("go-binary", "--leg-lines", goBinaryLines(t), "--out", out)
 
-	return interruptedEmit{e: newTestEnv(t), args: append([]string{verbEmit}, args...), held: unwritten(out)}
+	return interruptedEmit{e: newEmitTestEnv(t), args: append([]string{verbEmit}, args...), held: unwritten(out)}
 }
 
 // flagCommands is every command that parses flags: the verb and the name
 // under it, or the verb alone where it takes flags itself.
-func flagCommands() [][]string {
+func flagCommands(t *testing.T) [][]string {
+	t.Helper()
+
 	var out [][]string
 
-	for _, verb := range []*command{
-		verifyCommand(), deriveCommand(), assertCommand(), levelCommand(), emitCommand(),
-	} {
-		for _, name := range verb.names() {
-			out = append(out, []string{verb.name, name})
+	for _, verb := range tree(clitest.NewEnv(t)).Subs {
+		for _, sub := range verb.Subs {
+			out = append(out, []string{verb.Name, sub.Name})
 		}
 
-		if verb.flags != nil {
-			out = append(out, []string{verb.name})
+		if verb.Flags != nil {
+			out = append(out, []string{verb.Name})
 		}
 	}
 
@@ -675,26 +569,26 @@ func flagCommands() [][]string {
 func TestAskingForTheFlags(t *testing.T) {
 	t.Parallel()
 
-	for _, command := range flagCommands() {
-		name := strings.Join(command, " ")
-		args := append(slices.Clone(command), "-h")
+	for _, words := range flagCommands(t) {
+		name := strings.Join(words, " ")
+		args := append(slices.Clone(words), "-h")
 
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, newTestEnv(t), args, &stdout, &stderr)
-			if code != exitOK || stderr.Len() != 0 {
-				t.Fatalf("exit = %d, stderr %q, want %d and nothing", code, stderr.String(), exitOK)
+			code := runTree(t, clitest.NewEnv(t), args, &stdout, &stderr)
+			if code != command.ExitOK || stderr.Len() != 0 {
+				t.Fatalf("exit = %d, stderr %q, want %d and nothing", code, stderr.String(), command.ExitOK)
 			}
 
 			if !strings.HasPrefix(stdout.String(), "Usage of stele "+name+":\n  -") {
 				t.Fatalf("stdout = %q, want the command's flags", stdout.String())
 			}
 
-			if code := runIn(t, newTestEnv(t), args, failWriterI{}, io.Discard); code != exitIO {
-				t.Fatalf("exit = %d with nowhere to print, want %d", code, exitIO)
+			if code := runTree(t, clitest.NewEnv(t), args, clitest.FailWriter{}, io.Discard); code != command.ExitIO {
+				t.Fatalf("exit = %d with nowhere to print, want %d", code, command.ExitIO)
 			}
 		})
 	}
@@ -704,21 +598,21 @@ func TestAskingForTheFlags(t *testing.T) {
 func TestAWrongFlagIsOneLine(t *testing.T) {
 	t.Parallel()
 
-	for _, command := range flagCommands() {
-		name := strings.Join(command, " ")
-		args := append(slices.Clone(command), "--conjure")
+	for _, words := range flagCommands(t) {
+		name := strings.Join(words, " ")
+		args := append(slices.Clone(words), "--conjure")
 
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, newTestEnv(t), args, &stdout, &stderr)
+			code := runTree(t, clitest.NewEnv(t), args, &stdout, &stderr)
 			want := "stele " + name + ": flag provided but not defined: -conjure\n"
 
-			if code != exitUsage || stderr.String() != want || stdout.Len() != 0 {
+			if code != command.ExitUsage || stderr.String() != want || stdout.Len() != 0 {
 				t.Fatalf("exit = %d, stdout %q, stderr %q, want %d and %q",
-					code, stdout.String(), stderr.String(), exitUsage, want)
+					code, stdout.String(), stderr.String(), command.ExitUsage, want)
 			}
 		})
 	}
@@ -749,9 +643,11 @@ func TestAnAssertThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 
 			var stderr bytes.Buffer
 
-			code := runIn(t, newTestEnv(t), append([]string{"assert", tt.name}, tt.args...), failWriterI{}, &stderr)
-			if code != exitIO || stderr.String() != "sink closed\n" {
-				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), exitIO, "sink closed\n")
+			code := newAssertEnv(clitest.NewEnv(t)).run(
+				t.Context(), append([]string{"assert", tt.name}, tt.args...), clitest.FailWriter{}, &stderr,
+			)
+			if code != command.ExitIO || stderr.String() != "sink closed\n" {
+				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), command.ExitIO, "sink closed\n")
 			}
 		})
 	}
@@ -782,8 +678,8 @@ func TestFailedOutputWriteSaysWhy(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			e := levelEnv(t, &levelForge{}, nil)
-			liveStores().serve(e)
+			measured, judged := levelWorld(t, &levelForge{}, nil), newAssertEnv(clitest.NewEnv(t))
+			liveStores().serve(judged)
 
 			args := append(slices.Clone(tt.args), tt.flag, path)
 			if tt.args[1] == targetPlans {
@@ -792,11 +688,16 @@ func TestFailedOutputWriteSaysWhy(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, args, &stdout, &stderr)
+			run := judged.run
+			if args[0] == verbLevel {
+				run = measured.run
+			}
+
+			code := run(t.Context(), args, &stdout, &stderr)
 			want := tt.flag + ": open " + path + ": no such file or directory\n"
 
-			if code != exitIO || stderr.String() != want {
-				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), exitIO, want)
+			if code != command.ExitIO || stderr.String() != want {
+				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), command.ExitIO, want)
 			}
 		})
 	}
@@ -828,13 +729,13 @@ func TestAnUnreadableDecisionNamesTheTargetThatReadIt(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
 			args := append([]string{"assert", tt.target, "--vex", vex}, tt.args...)
-			code := runIn(t, newTestEnv(t), args, &stdout, &stderr)
+			code := newAssertEnv(clitest.NewEnv(t)).run(t.Context(), args, &stdout, &stderr)
 			want := "stele assert " + tt.target + ": vex decisions (--vex): " +
 				"openat acme.openvex.json: no such file or directory\n"
 
-			if code != exitUsage || stderr.String() != want || stdout.Len() != 0 {
+			if code != command.ExitUsage || stderr.String() != want || stdout.Len() != 0 {
 				t.Fatalf("exit = %d, stdout %q, stderr %q, want %d and %q",
-					code, stdout.String(), stderr.String(), exitUsage, want)
+					code, stdout.String(), stderr.String(), command.ExitUsage, want)
 			}
 		})
 	}
@@ -844,8 +745,6 @@ func TestAnUnreadableDecisionNamesTheTargetThatReadIt(t *testing.T) {
 // that it could not, on stderr and in one piece, whether its report is
 // read by a person or a program. The report carries the cause too.
 func TestARefusedAssertSaysWhyOnce(t *testing.T) {
-	setImageFactsEnv(t, `{"rev": "abc"}`)
-
 	for _, tt := range []struct {
 		name string
 		args []string
@@ -854,20 +753,21 @@ func TestARefusedAssertSaysWhyOnce(t *testing.T) {
 		{"as a document", []string{"assert", "image-facts", "--json"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
-			e.pulls(scriptedOCI{indexErr: errors.New("registry torn")})
+			e := newAssertEnv(clitest.NewEnv(t))
+			e.pulls(clitest.ScriptedOCI{IndexErr: errors.New("registry torn")})
+			e.handsFacts(`{"rev": "abc"}`)
 
 			var (
 				stdout bytes.Buffer
 				stderr writes
 			)
 
-			code := runIn(t, e, tt.args, &stdout, &stderr)
+			code := e.run(t.Context(), tt.args, &stdout, &stderr)
 			want := writes{"assert: registry torn\nstele assert: the run could not see enough to judge\n"}
 
-			if code != exitBlind || !slices.Equal(stderr, want) || !strings.Contains(stdout.String(), "registry torn") {
+			if code != command.ExitBlind || !slices.Equal(stderr, want) || !strings.Contains(stdout.String(), "registry torn") {
 				t.Fatalf("exit = %d, stdout %q, stderr %q, want %d and %q",
-					code, stdout.String(), stderr, exitBlind, want)
+					code, stdout.String(), stderr, command.ExitBlind, want)
 			}
 		})
 	}
@@ -885,7 +785,8 @@ func (w *writes) Write(p []byte) (int, error) {
 // interruptingSource is a registry and a forge the run is interrupted
 // while reading.
 type interruptingSource struct {
-	storeForge
+	gh.Forge
+	oci.Reader
 
 	interrupt context.CancelFunc
 }
@@ -906,8 +807,6 @@ func (s *interruptingSource) ListRepos(ctx context.Context, _ string) ([]gh.Repo
 // engine's reads, the population's listing or the gathering of what is
 // judged, the run says that it was interrupted and nothing else.
 func TestAnInterruptedAssertSealsNoReport(t *testing.T) {
-	setImageFactsEnv(t, `{"rev": "abc"}`)
-
 	blast := blastSnapshot(t)
 	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
@@ -926,15 +825,17 @@ func TestAnInterruptedAssertSealsNoReport(t *testing.T) {
 
 			source := &interruptingSource{interrupt: cancel}
 
-			e := newTestEnv(t)
-			e.stdout, e.stderr = &stdout, &stderr
+			e := newAssertEnv(clitest.NewEnv(t))
 			e.pulls(source)
-			e.reads(source)
+			e.handsFacts(`{"rev": "abc"}`)
+			withForge(e.Env, source)
 
-			code := run(ctx, e, append([]string{"assert"}, tt.args...))
-			if code != exitBlind || stdout.Len() != 0 || stderr.String() != "stele: interrupted before the run could finish\n" {
+			code := e.run(ctx, append([]string{"assert"}, tt.args...), &stdout, &stderr)
+			said := stderr.String()
+
+			if code != command.ExitBlind || stdout.Len() != 0 || said != "stele: interrupted before the run could finish\n" {
 				t.Fatalf("run = %d, stdout %q, stderr %q, want %d, no report and the one line",
-					code, stdout.String(), stderr.String(), exitBlind)
+					code, stdout.String(), stderr.String(), command.ExitBlind)
 			}
 		})
 	}
@@ -951,11 +852,11 @@ func TestCommandsDoNotShareState(t *testing.T) {
 	t.Run("a forge that holds the approval", func(t *testing.T) {
 		t.Parallel()
 
-		e := servedBy(t, snapshotAt(t, "testdata/base-images"))
+		e := servedBy(t, clitest.SnapshotAt(t, "testdata/base-images"))
 
 		for range 20 {
-			if got := runBase(t, e, basePolicy(), args...); got.code != exitOK {
-				t.Fatalf("exit = %d, want %d: %s", got.code, exitOK, got.stderr)
+			if got := runBase(t, e, basePolicy(), args...); got.Code != command.ExitOK {
+				t.Fatalf("exit = %d, want %d: %s", got.Code, command.ExitOK, got.Stderr)
 			}
 		}
 	})
@@ -963,11 +864,11 @@ func TestCommandsDoNotShareState(t *testing.T) {
 	t.Run("a forge that cannot be read", func(t *testing.T) {
 		t.Parallel()
 
-		e := servedBy(t, &storeForge{err: gh.ErrForbidden})
+		e := servedBy(t, forbiddingForge{})
 
 		for range 20 {
-			if got := runBase(t, e, basePolicy(), args...); got.code != exitBlind {
-				t.Fatalf("exit = %d, want %d: %s", got.code, exitBlind, got.stdout)
+			if got := runBase(t, e, basePolicy(), args...); got.Code != command.ExitBlind {
+				t.Fatalf("exit = %d, want %d: %s", got.Code, command.ExitBlind, got.Stdout)
 			}
 		}
 	})

@@ -1,0 +1,34 @@
+  stele emit <mode>      produce and place signed evidence; modes:
+    chain         source chain links for the pushed revision and any
+                  holes earlier lapses left, signed via cosign, appended
+                  to the notes ledger with a compare-and-swap push; with
+                  --no-append it signs and writes the links out, and
+                  never touches the ledger
+    chain-append  append links chain --no-append wrote, holding no
+                  signing identity: each verified as verify would, its
+                  predecessor proven the ledger's tip, then pushed; a
+                  rejected push refuses (re-run the signing job)
+    vsa           run release verification in full and render the
+                  build-track VSA predicate the workflow signs; when the
+                  policy owes a source verdict, the published one must bind the commit the release was built from
+    source-vsa    the release tag's source verdict: the tag proven, the
+                  link at its target, signed and self-proved — reading no
+                  release, so it runs before one exists
+    manifest      the release evidence manifest — the declared contract a
+                  stranger reads at the tag; every value a stated fact and
+                  every published asset pinned and typed, read back
+                  through the assert reader before it leaves
+    enrichment    the build-enrichment predicate the workflow signs:
+                  the names the policy's build.enrichment requires and
+                  permits, each computed from the source the caller
+                  declares — a file of the policy tree or of the released
+                  source, or rows of a TOML table file for the keys the
+                  build consumed (--policy --policy-tree --policy-repo
+                  --machinery-digest --repo --tag --source-revision
+                  [--file --rows --rows-tables --rows-prefix --rows-file
+                  --rows-keys --out])
+    decision      the release decision a commit point signs: every
+                  required proof judged by name, the covered documents
+                  hashed into subject lines, read back through the
+                  verifier's decision reader before it is written
+

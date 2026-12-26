@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
@@ -101,11 +103,11 @@ func TestAssertAdvisoriesUsage(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, tt.args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d", code, exitUsage)
+			if code := e.run(t.Context(), tt.args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
 			}
 
 			if !strings.Contains(stderr.String(), tt.want) {
@@ -125,24 +127,27 @@ func TestAssertAdvisoriesVerdicts(t *testing.T) {
 		status string
 		want   int
 	}{
-		{"a called finding with no decision fails", scanConfig + calledFinding, "", exitRefused},
-		{"a denying decision excuses it", scanConfig + calledFinding, "not_affected", exitOK},
-		{"the other dialect's denial excuses it too", scanConfig + calledFinding, "false_positive", exitOK},
-		{"an admission does not excuse", scanConfig + calledFinding, "affected", exitRefused},
-		{"an unfinished judgment does not excuse", scanConfig + calledFinding, "under_investigation", exitRefused},
-		{"a remediation claim the scan disproves does not excuse", scanConfig + calledFinding, "fixed", exitRefused},
-		{"a scan finding nothing passes", scanConfig, "", exitOK},
-		{"a stream that is not a scan cannot be judged", `{"results":[]}`, "", exitBlind},
-		{"an empty stream cannot be judged", "", "", exitBlind},
-		{"a truncated stream cannot be judged", scanConfig + `{"finding":{"osv":"GO-1","trace":[{"mod`, "", exitBlind},
+		{"a called finding with no decision fails", scanConfig + calledFinding, "", command.ExitRefused},
+		{"a denying decision excuses it", scanConfig + calledFinding, "not_affected", command.ExitOK},
+		{"the other dialect's denial excuses it too", scanConfig + calledFinding, "false_positive", command.ExitOK},
+		{"an admission does not excuse", scanConfig + calledFinding, "affected", command.ExitRefused},
+		{"an unfinished judgment does not excuse", scanConfig + calledFinding, "under_investigation", command.ExitRefused},
+		{"a remediation claim the scan disproves does not excuse", scanConfig + calledFinding, "fixed", command.ExitRefused},
+		{"a scan finding nothing passes", scanConfig, "", command.ExitOK},
+		{"a stream that is not a scan cannot be judged", `{"results":[]}`, "", command.ExitBlind},
+		{"an empty stream cannot be judged", "", "", command.ExitBlind},
+		{
+			"a truncated stream cannot be judged", scanConfig + `{"finding":{"osv":"GO-1","trace":[{"mod`, "",
+			command.ExitBlind,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			advisory := advisoryFixture(t, tt.stream, tt.status)
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, []string{
+			code := e.run(t.Context(), []string{
 				"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex, "--subject", "example.com/mod",
 			}, &stdout, &stderr)
 
@@ -157,15 +162,15 @@ func TestAssertAdvisoriesVerdicts(t *testing.T) {
 // excuse: a red line whose reader cannot tell somebody already looked
 // is how one advisory gets triaged twice.
 func TestAssertAdvisoriesNamesANonExcusingDecision(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	advisory := advisoryFixture(t, scanConfig+calledFinding, "affected")
 
 	var stdout, stderr bytes.Buffer
 
-	if code := runIn(t, e, []string{
+	if code := e.run(t.Context(), []string{
 		"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex, "--subject", "example.com/mod",
-	}, &stdout, &stderr); code != exitRefused {
-		t.Fatalf("Run = %d, want %d", code, exitRefused)
+	}, &stdout, &stderr); code != command.ExitRefused {
+		t.Fatalf("Run = %d, want %d", code, command.ExitRefused)
 	}
 
 	for _, want := range []string{"affected", "does not excuse", "d.openvex.json"} {
@@ -178,16 +183,16 @@ func TestAssertAdvisoriesNamesANonExcusingDecision(t *testing.T) {
 // --json puts the document on stdout and moves progress to stderr, so
 // a caller can pipe one without the other.
 func TestAssertAdvisoriesJSON(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	advisory := advisoryFixture(t, scanConfig+calledFinding, "not_affected")
 
 	var stdout, stderr bytes.Buffer
 
-	if code := runIn(t, e, []string{
+	if code := e.run(t.Context(), []string{
 		"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex,
 		"--subject", "example.com/mod", "--json",
-	}, &stdout, &stderr); code != exitOK {
-		t.Fatalf("Run = %d, want %d: %s", code, exitOK, stderr.String())
+	}, &stdout, &stderr); code != command.ExitOK {
+		t.Fatalf("Run = %d, want %d: %s", code, command.ExitOK, stderr.String())
 	}
 
 	doc, err := jsonx.DecodeForeign[jsonReportDoc](stdout.Bytes())
@@ -215,7 +220,7 @@ func TestAssertAdvisoriesJSON(t *testing.T) {
 // A malformed decision refuses the run rather than deciding nothing
 // silently — the vexjoin law, reached through this surface.
 func TestAssertAdvisoriesRefusesAMalformedDecision(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	advisory := advisoryFixture(t, scanConfig, "")
 
 	if err := os.WriteFile(filepath.Join(advisory.vex, "broken.openvex.json"), []byte("{"), 0o600); err != nil {
@@ -224,9 +229,9 @@ func TestAssertAdvisoriesRefusesAMalformedDecision(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if code := runIn(t, e, []string{
+	if code := e.run(t.Context(), []string{
 		"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex, "--subject", ".",
-	}, &stdout, &stderr); code == exitOK {
+	}, &stdout, &stderr); code == command.ExitOK {
 		t.Fatalf("Run = %d, want a refusal: %s", code, stderr.String())
 	}
 }
@@ -239,38 +244,42 @@ func TestAssertAdvisoriesOutputFailures(t *testing.T) {
 	args := []string{"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex, "--subject", "."}
 
 	t.Run("dead stdout during a passing run", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		var stderr bytes.Buffer
 
-		if code := runIn(t, e, args, failWriterI{}, &stderr); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := e.run(t.Context(), args, clitest.FailWriter{}, &stderr); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 
 	t.Run("dead stdout during a --json run", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		var stderr bytes.Buffer
 
-		if code := runIn(t, e, append(append([]string{}, args...), "--json"), failWriterI{}, &stderr); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := e.run(
+			t.Context(), append(append([]string{}, args...), "--json"), clitest.FailWriter{}, &stderr,
+		); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 
 	t.Run("dead stderr on a usage error", func(t *testing.T) {
-		e := newTestEnv(t)
-		if code := runIn(t, e, []string{"assert", "advisories"}, failWriterI{}, failWriterI{}); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		e := newAssertEnv(clitest.NewEnv(t))
+		if code := e.run(
+			t.Context(), []string{"assert", "advisories"}, clitest.FailWriter{}, clitest.FailWriter{},
+		); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 
 	t.Run("dead stderr while refusing an unreadable scan", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		unreadable := []string{
 			"assert", "advisories", "--scan", filepath.Join(t.TempDir(), "absent.json"),
 			"--vex", advisory.vex, "--subject", ".",
 		}
-		if code := runIn(t, e, unreadable, failWriterI{}, failWriterI{}); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := e.run(t.Context(), unreadable, clitest.FailWriter{}, clitest.FailWriter{}); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 }

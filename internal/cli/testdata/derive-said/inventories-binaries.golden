@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+[""]
+--- stderr
+edtf-0.3.0.spdx.json: 3 packages from 1 binary leg(s) of go-binary,firmware
+decision population: ""

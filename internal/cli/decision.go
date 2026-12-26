@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/policy"
 )
@@ -23,7 +24,7 @@ const emitDecision = "decision"
 
 // decisionArgs is everything `emit decision` reads.
 type decisionArgs struct {
-	policy       policyFlag
+	policy       command.PolicyFlag
 	in           emit.DecisionInputs
 	predicateOut string
 	subjectsOut  string
@@ -48,39 +49,28 @@ func (f *proofFlag) Set(v string) error {
 	return nil
 }
 
-// lineFlag collects a repeatable string flag, in order.
-type lineFlag []string
-
-func (f *lineFlag) String() string { return strings.Join(*f, "\n") }
-
-func (f *lineFlag) Set(v string) error {
-	*f = append(*f, v)
-
-	return nil
-}
-
 // emitDecisionCmd runs `stele emit decision`.
-func emitDecisionCmd(ctx context.Context, e *env, args []string) error {
+func emitDecisionCmd(ctx context.Context, e *emitEnv, args []string) error {
 	da, err := parseDecisionArgs(e, args)
 	if err != nil {
 		return err
 	}
 
-	return e.lines(func(out *latch) error { return runEmitDecision(ctx, e, da, out) })
+	return e.Lines(func(out *command.Latch) error { return runEmitDecision(ctx, e, da, out) })
 }
 
 // parseDecisionArgs parses the flags and loads the policy — every
 // usage refusal lands here, before anything is hashed or written.
-func parseDecisionArgs(e *env, args []string) (*decisionArgs, error) {
+func parseDecisionArgs(e *emitEnv, args []string) (*decisionArgs, error) {
 	da := &decisionArgs{}
 
 	var (
 		proofs proofFlag
-		also   lineFlag
+		also   command.LineFlag
 	)
 
 	fs := flag.NewFlagSet("stele emit decision", flag.ContinueOnError)
-	da.policy.register(fs, " (required); its trust.decision names the predicate type and the conclusion")
+	da.policy.Register(fs, " (required); its trust.decision names the predicate type and the conclusion")
 	fs.StringVar(&da.in.Tag, "tag", "", "the release tag the decision opens (this, or --stream)")
 	fs.BoolVar(&da.in.Stream, "stream", false, "the decision is for a stream: a publish with no tag")
 	fs.StringVar(&da.in.Classes, "classes", "", "the evidence classes being published, as recorded (required)")
@@ -96,14 +86,14 @@ func parseDecisionArgs(e *env, args []string) (*decisionArgs, error) {
 	fs.StringVar(&da.predicateOut, "predicate-out", "", "file the decision predicate is written to (required)")
 	fs.StringVar(&da.subjectsOut, "subjects-out", "", "file the sha256 subject lines are written to (required)")
 
-	if err := e.parse(fs, args); err != nil {
+	if err := e.Parse(fs, args); err != nil {
 		return nil, err
 	}
 
 	da.in.Proofs, da.in.Also = proofs, also
 
 	if err := da.load(); err != nil {
-		return nil, usageOf(fs.Name(), err)
+		return nil, command.UsageOf(fs.Name(), err)
 	}
 
 	return da, nil
@@ -112,7 +102,7 @@ func parseDecisionArgs(e *env, args []string) (*decisionArgs, error) {
 // load requires the flags and reads the policy.
 func (da *decisionArgs) load() error {
 	switch {
-	case da.policy.path == "":
+	case da.policy.Path == "":
 		return errors.New("--policy is required")
 	case da.in.Covered == "":
 		return errors.New("--covered is required")
@@ -120,7 +110,7 @@ func (da *decisionArgs) load() error {
 		return errors.New("--predicate-out and --subjects-out are both required — the signer reads the two together")
 	}
 
-	doc, err := da.policy.load()
+	doc, err := da.policy.Load()
 	if err != nil {
 		return err
 	}
@@ -134,28 +124,32 @@ func (da *decisionArgs) load() error {
 // neither. Its one stdout line is `predicate-type=<uri>`, shaped for a
 // workflow step's outputs, so the signer is handed the type the policy
 // names rather than a second copy of it.
-func runEmitDecision(ctx context.Context, e *env, da *decisionArgs, out *latch) error {
-	d, err := emit.Decide(da.p, &da.in, e.clock)
+func runEmitDecision(ctx context.Context, e *emitEnv, da *decisionArgs, out *command.Latch) error {
+	d, err := emit.Decide(da.p, &da.in, e.Clock)
 	if err != nil {
 		return err
 	}
 
 	// An interrupted run opens nothing.
-	if err := interrupted(ctx); err != nil {
+	if err := command.Interrupted(ctx); err != nil {
 		return err
 	}
 
-	if err := writeDoc("--subjects-out", da.subjectsOut, ownerRW, verbatim(d.Subjects)); err != nil {
+	if err := command.WriteDoc(
+		"--subjects-out", da.subjectsOut, command.OwnerRW, command.Verbatim(d.Subjects),
+	); err != nil {
 		return fmt.Errorf("emit: writing the subjects: %w", err)
 	}
 
-	if err := writeDoc("--predicate-out", da.predicateOut, ownerRW, verbatim(d.Predicate)); err != nil {
+	if err := command.WriteDoc(
+		"--predicate-out", da.predicateOut, command.OwnerRW, command.Verbatim(d.Predicate),
+	); err != nil {
 		_ = os.Remove(da.subjectsOut) //nolint:errcheck // best-effort: the run refuses either way
 
 		return fmt.Errorf("emit: writing the predicate: %w", err)
 	}
 
-	out.logf("predicate-type=%s", d.PredicateType)
+	out.Logf("predicate-type=%s", d.PredicateType)
 
 	return nil
 }

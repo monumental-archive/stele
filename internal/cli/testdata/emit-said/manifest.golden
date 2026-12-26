@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+1 attestation bundle(s) placed
+manifest: 2 class(es), 4 entr(ies) of which 1 build subject(s) and 0 registry subject(s), storeVsa=true, machinery 1.40.0
+--- stderr

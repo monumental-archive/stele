@@ -5,72 +5,16 @@ package cli
 
 import (
 	"bytes"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/policyfile"
 )
-
-// minimalMembers is what every policy document declares before the
-// section a test is about.
-const minimalMembers = `"issuer": "https://token.example.com",
-  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}}`
-
-// policyObject reads one policy document as its top-level members.
-func policyObject(t *testing.T, doc string) map[string]any {
-	t.Helper()
-
-	v, err := jsonx.Value([]byte(doc))
-	if err != nil {
-		t.Fatalf("the policy fixture is not JSON: %v\n%s", err, doc)
-	}
-
-	m, ok := v.(map[string]any)
-	if !ok {
-		t.Fatalf("the policy fixture is not an object: %s", doc)
-	}
-
-	return m
-}
-
-// withSections is the base document declaring the given sections too: a
-// member list, written as a document writes it.
-func withSections(t *testing.T, base, members string) string {
-	t.Helper()
-
-	m := policyObject(t, base)
-	added := policyObject(t, "{"+members+"}")
-
-	for section := range added {
-		if _, taken := m[section]; taken {
-			t.Fatalf("the base policy already declares %s — a section is stated once", section)
-		}
-	}
-
-	maps.Copy(m, added)
-
-	return string(mustMarshal(t, m))
-}
-
-// withoutSection is the document declaring everything but one section,
-// written where a run reads it.
-func withoutSection(t *testing.T, path, section string) string {
-	t.Helper()
-
-	m := policyObject(t, mustRead(t, path))
-	if _, declared := m[section]; !declared {
-		t.Fatalf("the policy fixture declares no %s to remove", section)
-	}
-
-	delete(m, section)
-
-	return writePolicy(t, string(mustMarshal(t, m)))
-}
 
 // auditPolicy loads a document through the one loader and hands back
 // the sections the audits read.
@@ -140,7 +84,7 @@ func TestEveryPolicyModeTakesTheOneFlag(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		args := append(slices.Clone(mode), flag, "/no/such/policy.json")
-		if code := runIn(t, newTestEnv(t), args, &stdout, &stderr); code == exitOK {
+		if code := runTree(t, clitest.NewEnv(t), args, &stdout, &stderr); code == command.ExitOK {
 			t.Errorf("%s %s = exit 0 over a policy that does not exist", strings.Join(mode, " "), flag)
 		}
 
@@ -169,10 +113,10 @@ func TestEveryPolicyModeTakesTheOneFlag(t *testing.T) {
 // name, the section it needs and the policy does not declare. One row
 // per verb and section; none may panic, pass, or judge without it.
 func TestVerbsRefuseAnUndeclaredSection(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scripted(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
 	dir := t.TempDir()
-	smallest := writePolicy(t, "{"+minimalMembers+"}")
+	smallest := clitest.WritePolicy(t, "{"+clitest.MinimalMembers+"}")
 	root := stageFile(t, filepath.Join(dir, "root.json"), `{}`)
 	lines := stageFile(t, filepath.Join(dir, "lines"), subjectSHA+"  app.tar.gz\n")
 	links := filepath.Dir(stageFile(t, filepath.Join(dir, "links", "x"), ""))
@@ -312,55 +256,11 @@ func TestVerbsRefuseAnUndeclaredSection(t *testing.T) {
 
 			args := append(append(slices.Clone(tt.mode), "--policy", smallest), tt.args...)
 
-			code := runIn(t, e, args, &stdout, &stderr)
-			if code == exitOK || !strings.Contains(stderr.String(), tt.want) {
+			code := runTree(t, e, args, &stdout, &stderr)
+			if code == command.ExitOK || !strings.Contains(stderr.String(), tt.want) {
 				t.Fatalf("Run = %d, stdout %q, stderr %q — want a refusal saying %q",
 					code, stdout.String(), stderr.String(), tt.want)
 			}
 		})
-	}
-}
-
-// TestPolicyFlagLoad: the one read. A file that will not read names the
-// flag that named it, and one that will not load names the path beside
-// the loader's own words.
-func TestPolicyFlagLoad(t *testing.T) {
-	t.Parallel()
-
-	missing := filepath.Join(t.TempDir(), "policy.json")
-	malformed := writePolicy(t, `{"trust": null}`)
-	smallest := "{" + minimalMembers + "}"
-	good := writePolicy(t, smallest)
-
-	for _, tt := range []struct{ name, path, want string }{
-		{"a missing file", missing, "reading the policy (--policy): open " + missing + ": no such file or directory"},
-		{"a document that does not load", malformed, malformed + ": policy: issuer must be present and https"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			d, err := (&policyFlag{path: tt.path}).load()
-			if d != nil || err == nil || err.Error() != tt.want {
-				t.Fatalf("load = %v, %v; want %q", d, err, tt.want)
-			}
-		})
-	}
-
-	d, err := (&policyFlag{path: good}).load()
-	if err != nil {
-		t.Fatalf("load = %v", err)
-	}
-
-	if *d.Issuer != "https://token.example.com" {
-		t.Errorf("issuer = %q", *d.Issuer)
-	}
-
-	raw, err := (&policyFlag{path: good}).read()
-	if err != nil {
-		t.Fatalf("read = %v", err)
-	}
-
-	if string(raw) != smallest {
-		t.Errorf("read = %q, want the document as written: %q", raw, smallest)
 	}
 }

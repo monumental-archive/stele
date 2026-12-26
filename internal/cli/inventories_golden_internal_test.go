@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cargo"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
@@ -109,7 +110,7 @@ func goldenSet(t *testing.T, dir string) {
 	in := readJSON[goldenInputs](t, filepath.Join(dir, "inputs.json"))
 	index := readJSON[[]capturedSelection](t, filepath.Join(dir, "cargo", "index.json"))
 
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withResolver(e, capturedResolver{t: t, dir: dir, index: *index})
 
 	// A capture keeps the plans byte for byte as plan.json.golden; the
@@ -130,7 +131,7 @@ func goldenSet(t *testing.T, dir string) {
 
 	var stdout, stderr bytes.Buffer
 
-	if code := runDeriveIn(t, e, append(args, plans...), &stdout, &stderr); code != exitOK {
+	if code := runDeriveIn(t, e, append(args, plans...), &stdout, &stderr); code != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", code, stderr.String())
 	}
 

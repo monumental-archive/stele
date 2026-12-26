@@ -1,17 +1,20 @@
 // Package cli owns argument dispatch for the stele command. Run is the
-// whole surface: it never calls os.Exit and never touches process
-// globals, so every path — the guard branches above all — is reachable
-// from a table test.
+// whole surface: it never calls os.Exit, and it hands the commands the
+// process's variables rather than letting one read them, so every path —
+// the guard branches above all — is reachable from a table test.
+//
+// A command's code is its own; what two of them share of the command
+// line is in internal/cli/command.
 package cli
 
 import (
-	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"runtime/debug"
+	"os"
 	"strings"
+
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 // The multi-mode verbs.
@@ -30,20 +33,6 @@ const (
 	cmdVersion = "version"
 )
 
-// develVersion is the toolchain's stamp for a build no tag names.
-const develVersion = "(devel)"
-
-// The exit codes this package owns. The judging verbs add their own
-// two — exitRefused (1) in verify.go, exitBlind (4) in assert.go —
-// beside the verdicts that produce them; all five are printed by
-// `stele help` and enumerated in MAINTENANCE.md, which
-// surface_internal_test.go holds to the binary.
-const (
-	exitOK    = 0
-	exitUsage = 2
-	exitIO    = 3
-)
-
 // Run dispatches args and reports the process exit code. Output-stream
 // failures are their own exit code rather than a swallowed error: a
 // tool whose job is asserting facts must not report success after
@@ -55,53 +44,31 @@ func Run(args []string, stdout, stderr io.Writer) int {
 // RunContext is Run for a caller that may interrupt it: when ctx ends,
 // what the run started ends with it, and the run could not judge.
 func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return run(ctx, newEnv(stdout, stderr), args)
+	e := command.NewEnv(stdout, stderr, os.Getenv)
+
+	return command.Run(ctx, e, tree(e), args)
 }
 
-// run is RunContext in an environment the caller built.
-func run(ctx context.Context, e *env, args []string) int {
-	c, err := find(args)
-	if err != nil {
-		return conclude(ctx, e.stderr, err)
+// tree declares the whole surface, in the order the synopsis prints it,
+// each command over an environment built on e.
+func tree(e *command.Env) *command.Node {
+	root := &command.Node{Name: "stele", Noun: "command", Hint: "run `stele help`"}
+	root.Bare = func() string { return strings.TrimSuffix(synopsis(root), "\n") }
+	root.Subs = []*command.Node{
+		{Name: cmdHelp, About: "show this synopsis", Run: func(context.Context, []string) error {
+			return say(e.Stdout, "usage", synopsis(root))
+		}},
+		{Name: cmdVersion, About: "report the build's module version", Run: func(context.Context, []string) error {
+			return say(e.Stdout, "version", "stele "+command.Version()+"\n")
+		}},
+		verifyCommand(newVerifyEnv(e)),
+		deriveCommand(newDeriveEnv(e)),
+		assertCommand(newAssertEnv(e)),
+		levelCommand(newLevelEnv(e)),
+		emitCommand(newEmitEnv(e)),
 	}
 
-	return conclude(ctx, e.stderr, c.run(ctx, e, c.args))
-}
-
-// call is the code a command line names and the arguments left for it.
-type call struct {
-	run  func(ctx context.Context, e *env, args []string) error
-	args []string
-}
-
-// find walks the tree to the command args name.
-func find(args []string) (*call, error) {
-	if len(args) == 0 {
-		return nil, asUsage(errors.New(strings.TrimSuffix(synopsisText(), "\n")))
-	}
-
-	node := tree()
-	path := node.name
-
-	for node.run == nil {
-		if len(args) == 0 {
-			return nil, asUsage(errors.New(node.missing(path)))
-		}
-
-		if node.flags != nil && strings.HasPrefix(args[0], "-") {
-			return &call{run: node.flags, args: args}, nil
-		}
-
-		sub := node.sub(args[0])
-		if sub == nil {
-			return nil, asUsage(errors.New(node.unknown(path, args[0])))
-		}
-
-		node, args = sub, args[1:]
-		path += " " + sub.name
-	}
-
-	return &call{run: node.run, args: args}, nil
+	return root
 }
 
 // The synopsis's constant text: what surrounds the command blocks the
@@ -200,14 +167,14 @@ GITHUB_TOKEN/GH_TOKEN authenticates store reads and the notes push.
 `
 )
 
-// synopsisText renders the command synopsis.
-func synopsisText() string {
+// synopsis renders the command synopsis of the tree under root.
+func synopsis(root *command.Node) string {
 	var text strings.Builder
 
 	text.WriteString(synopsisHead)
 
-	for _, sub := range tree().subs {
-		text.WriteString(sub.synopsis())
+	for _, sub := range root.Subs {
+		text.WriteString(sub.Synopsis())
 	}
 
 	text.WriteString(synopsisTail)
@@ -215,51 +182,11 @@ func synopsisText() string {
 	return text.String()
 }
 
-// usage writes the command synopsis.
-func usage(w io.Writer) error {
-	if _, err := io.WriteString(w, synopsisText()); err != nil {
-		return fmt.Errorf("write usage: %w", err)
-	}
-
-	return nil
-}
-
-// runHelp is `stele help`.
-func runHelp(_ context.Context, e *env, _ []string) error {
-	if err := usage(e.stdout); err != nil {
-		return asOutput(err)
-	}
-
-	return nil
-}
-
-// runVersion is `stele version`.
-func runVersion(_ context.Context, e *env, _ []string) error {
-	info, _ := debug.ReadBuildInfo()
-
-	if err := version(e.stdout, buildVersion(info)); err != nil {
-		return asOutput(err)
-	}
-
-	return nil
-}
-
-// buildVersion is the module version the Go toolchain stamped into the
-// binary — read from the shipped bytes, never from a constant that could
-// drift from them. A binary with no stamp, or with no build information
-// at all (nil), is one no tag names.
-func buildVersion(info *debug.BuildInfo) string {
-	if info == nil {
-		return develVersion
-	}
-
-	return cmp.Or(info.Main.Version, develVersion)
-}
-
-// version writes the version line.
-func version(w io.Writer, ver string) error {
-	if _, err := fmt.Fprintf(w, "stele %s\n", ver); err != nil {
-		return fmt.Errorf("write version: %w", err)
+// say writes the whole answer of a bare command, which a failure to
+// write calls what.
+func say(w io.Writer, what, text string) error {
+	if _, err := io.WriteString(w, text); err != nil {
+		return command.AsOutput(fmt.Errorf("write %s: %w", what, err))
 	}
 
 	return nil

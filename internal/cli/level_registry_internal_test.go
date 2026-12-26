@@ -29,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/trust"
 )
@@ -141,13 +142,15 @@ func TestImageOnlyReleaseIsMeasured(t *testing.T) {
 			tags: []string{"v0.2.3", "v0.2.4"}, assets: iiifAssets(files), files: files,
 			released: time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC),
 			bundles:  map[string][]jsonx.Raw{iiifImageDigest: {bundle}},
-		}, scriptedOCI{}, map[string]*trust.Verified{
+		}, clitest.ScriptedOCI{}, map[string]*trust.Verified{
 			string(bundle): {SAN: streamSAN, Payload: []byte(imageProvenance)},
 		})
 
 		var stdout, stderr bytes.Buffer
 
-		runIn(t, e, []string{"level", tt.track, "--repo", "monumental-archive/iiif-server", "--json"}, &stdout, &stderr)
+		e.run(
+			t.Context(), []string{"level", tt.track, "--repo", "monumental-archive/iiif-server", "--json"}, &stdout, &stderr,
+		)
 
 		if !strings.Contains(stderr.String(), tt.log) {
 			t.Errorf("%s: the walk did not log %q:\n%s", tt.track, tt.log, stderr.String())
@@ -166,11 +169,11 @@ func TestImageOnlyReleaseIsMeasured(t *testing.T) {
 func TestRealManifestNamesTheImage(t *testing.T) {
 	files := iiifRelease(t)
 
-	e := levelEnv(t, &levelForge{tags: []string{"v0.2.4"}, assets: iiifAssets(files), files: files}, nil)
+	e := levelWorld(t, &levelForge{tags: []string{"v0.2.4"}, assets: iiifAssets(files), files: files}, nil)
 
 	var stdout, stderr bytes.Buffer
 
-	runIn(t, e, []string{"level", "build", "--repo", "monumental-archive/iiif-server", "--json"}, &stdout, &stderr)
+	e.run(t.Context(), []string{"level", "build", "--repo", "monumental-archive/iiif-server", "--json"}, &stdout, &stderr)
 
 	want := "1 of 1 published artifact(s) carry no provenance identifying them: [" + iiifImage + "]"
 	if !strings.Contains(stdout.String(), want) {
@@ -304,11 +307,11 @@ func TestRegistrySubjectGuards(t *testing.T) {
 				" artifact digests, so its artifacts cannot be located",
 		},
 	} {
-		e := levelEnv(t, &levelForge{tags: []string{"v1.0.0"}, assets: tt.assets, files: tt.files}, nil)
+		e := levelWorld(t, &levelForge{tags: []string{"v1.0.0"}, assets: tt.assets, files: tt.files}, nil)
 
 		var stdout, stderr bytes.Buffer
 
-		runIn(t, e, []string{"level", "build", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
+		e.run(t.Context(), []string{"level", "build", "--repo", "acme/widget", "--json"}, &stdout, &stderr)
 
 		for _, want := range tt.logs {
 			if !strings.Contains(stderr.String(), want) {

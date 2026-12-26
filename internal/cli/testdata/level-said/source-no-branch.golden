@@ -1,0 +1,10 @@
+exit 4
+--- stdout
+level: refs/heads/trunk: history unreadable: REVISIONS REFUSED
+level: this forge cannot serve branch rules, so recorded controls have no corroboration
+level: the source chain could not be measured: SNAPSHOT REFUSED
+level: this forge cannot serve review history
+level: source acme/widget: SOURCE SLSA_SOURCE_LEVEL_0 [1:UNDETERMINED 2:UNDETERMINED 3:UNDETERMINED 4:UNDETERMINED]
+level: CANNOT_JUDGE
+--- stderr
+stele level: the run could not see enough to judge

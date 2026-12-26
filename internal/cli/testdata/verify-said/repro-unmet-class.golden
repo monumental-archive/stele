@@ -1,0 +1,6 @@
+exit 1
+--- stdout
+repro: the released manifest carries no class answer, so go-binary cannot be scoped: judging every build subject the release published
+verify: lab-x86_64-linux.tar.gz: repro/diverged: the rebuild did not reproduce the release (expected "1111111111111111111111111111111111111111111111111111111111111111", actual "2222222222222222222222222222222222222222222222222222222222222222")
+verify: FAIL
+--- stderr

@@ -1,0 +1,43 @@
+Usage of stele emit vsa:
+  -git-dir string
+        local clone with the protected branches, their notes refs and the tag fetched (required when a source verdict is owed)
+  -inventories string
+        sha256sum manifest of the release's PLANNED inventory documents — the inventory plan as digests, each owing its own release decision; absent declares a release with no plan, judged under the whole-release decision invariant
+  -inventory-plan string
+        the planned inventory names as a JSON array, filtered from the SBOM manifest; [] or [""] declares no plan (instead of --inventories)
+  -machinery-digest string
+        commit digest the policy tree is pinned at — the VSA's policy.digest (required)
+  -out string
+        write the predicate here instead of stdout
+  -policy string
+        path to the committed policy document (required)
+  -policy-ref string
+        the ref the policy tree is pinned at, resolved to its commit — the machinery digest, and the commit the policy URI names (instead of --machinery-digest and --policy-uri; needs --policy-repo, --policy-tree)
+  -policy-repo string
+        owner/repo the policy tree is (with --policy-ref)
+  -policy-tree string
+        the checkout the policy is read from (with --policy-ref)
+  -policy-uri string
+        URI where a stranger reads the policy at that pin (required)
+  -repo string
+        owner/repo being attested (required)
+  -sbom-assets string
+        read the release's own assets ending in this suffix as the SBOM manifest (instead of --sboms)
+  -sboms string
+        sha256sum manifest of the release's SBOM assets (required)
+  -signer-digest string
+        commit digest the signer identity is pinned at (required)
+  -signer-workflows string
+        a workflows directory the signer digest is derived from, as derive signer-digest does (instead of --signer-digest)
+  -source-verdict emit source-vsa
+        the source verdict envelope the release published, from emit source-vsa, read and held against the release's own commit (required when the policy owes one for the tag)
+  -subjects string
+        sha256sum manifest of release subjects (required)
+  -tag string
+        release tag (required)
+  -trusted-root string
+        path to a Sigstore trusted-root document — the offline path; absent resolves one through TUF
+  -tuf-mirror string
+        base URL of the TUF instance, declared with --tuf-root (absent: the Sigstore public-good instance)
+  -tuf-root string
+        path to the pinned initial TUF root, declared with --tuf-mirror (absent: the anchor pinned in this binary)

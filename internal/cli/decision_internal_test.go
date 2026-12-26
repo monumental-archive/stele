@@ -12,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 // decisionRun is one `emit decision` invocation's paths.
@@ -30,7 +33,7 @@ func newDecisionRun(t *testing.T) decisionRun {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(filepath.Join(cov, "widget.spdx.json"), []byte("{}"), ownerRW); err != nil {
+	if err := os.WriteFile(filepath.Join(cov, "widget.spdx.json"), []byte("{}"), command.OwnerRW); err != nil {
 		t.Fatal(err)
 	}
 
@@ -52,10 +55,10 @@ func (r decisionRun) args(extra ...string) []string {
 
 // decisionEnv is the environment a decision is made in: its clock is
 // stopped, and it needs nothing else.
-func decisionEnv(t *testing.T) *env {
+func decisionEnv(t *testing.T) *emitEnv {
 	t.Helper()
 
-	e := newTestEnv(t)
+	e := newEmitTestEnv(t)
 	e.stamps(time.Date(2026, 11, 17, 19, 49, 4, 0, time.UTC))
 
 	return e
@@ -71,7 +74,7 @@ func TestEmitDecisionWritesBoth(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if code := runIn(t, e, r.args(), &stdout, &stderr); code != exitOK {
+	if code := e.run(t.Context(), r.args(), &stdout, &stderr); code != command.ExitOK {
 		t.Fatalf("Run = %d: %s", code, stderr.String())
 	}
 
@@ -119,13 +122,13 @@ func TestEmitDecisionRefusals(t *testing.T) {
 		{
 			name: "a proof that did not succeed",
 			args: func(r decisionRun) []string { return r.args("--proof", "fuzz gate=skipped") },
-			code: exitRefused,
+			code: command.ExitRefused,
 			want: "fuzz gate is 'skipped' — absence of a proof is never a proof",
 		},
 		{
 			name: "the named inventory absent",
 			args: func(r decisionRun) []string { return r.args("--inventory", "other.spdx.json") },
-			code: exitRefused,
+			code: command.ExitRefused,
 			want: "the plan names other.spdx.json but the covered set does not carry it",
 		},
 		{
@@ -135,7 +138,7 @@ func TestEmitDecisionRefusals(t *testing.T) {
 
 				return r.args()
 			},
-			code: exitRefused,
+			code: command.ExitRefused,
 			want: "writing the subjects",
 		},
 		{
@@ -145,13 +148,13 @@ func TestEmitDecisionRefusals(t *testing.T) {
 
 				return r.args()
 			},
-			code: exitRefused,
+			code: command.ExitRefused,
 			want: "writing the predicate",
 		},
 		{
 			name: "a proof flag that is not name=result",
 			args: func(r decisionRun) []string { return r.args("--proof", "repro gate") },
-			code: exitUsage,
+			code: command.ExitUsage,
 			want: `--proof "repro gate" is not name=result`,
 		},
 		{
@@ -159,13 +162,13 @@ func TestEmitDecisionRefusals(t *testing.T) {
 			args: func(r decisionRun) []string {
 				return []string{"emit", "decision", "--covered", r.covered}
 			},
-			code: exitUsage,
+			code: command.ExitUsage,
 			want: "--policy is required",
 		},
 		{
 			name: "no covered set",
 			args: func(r decisionRun) []string { return []string{"emit", "decision", "--policy", r.policy} },
-			code: exitUsage,
+			code: command.ExitUsage,
 			want: "--covered is required",
 		},
 		{
@@ -173,7 +176,7 @@ func TestEmitDecisionRefusals(t *testing.T) {
 			args: func(r decisionRun) []string {
 				return []string{"emit", "decision", "--policy", r.policy, "--covered", r.covered, "--predicate-out", "x"}
 			},
-			code: exitUsage,
+			code: command.ExitUsage,
 			want: "--predicate-out and --subjects-out are both required",
 		},
 		{
@@ -183,7 +186,7 @@ func TestEmitDecisionRefusals(t *testing.T) {
 
 				return r.args()
 			},
-			code: exitUsage,
+			code: command.ExitUsage,
 			want: "absent.json",
 		},
 	} {
@@ -192,7 +195,7 @@ func TestEmitDecisionRefusals(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, tt.args(r), &stdout, &stderr); code != tt.code {
+			if code := e.run(t.Context(), tt.args(r), &stdout, &stderr); code != tt.code {
 				t.Fatalf("Run = %d, want %d (stderr: %s)", code, tt.code, stderr.String())
 			}
 
@@ -218,11 +221,13 @@ func TestEmitDecisionOutputFailures(t *testing.T) {
 
 	var stderr bytes.Buffer
 
-	if code := runIn(t, e, r.args(), failWriterI{}, &stderr); code != exitIO {
-		t.Fatalf("dead stdout: Run = %d, want %d", code, exitIO)
+	if code := e.run(t.Context(), r.args(), clitest.FailWriter{}, &stderr); code != command.ExitIO {
+		t.Fatalf("dead stdout: Run = %d, want %d", code, command.ExitIO)
 	}
 
-	if code := runIn(t, e, []string{"emit", "decision"}, failWriterI{}, failWriterI{}); code != exitIO {
-		t.Fatalf("dead stderr: Run = %d, want %d", code, exitIO)
+	if code := e.run(
+		t.Context(), []string{"emit", "decision"}, clitest.FailWriter{}, clitest.FailWriter{},
+	); code != command.ExitIO {
+		t.Fatalf("dead stderr: Run = %d, want %d", code, command.ExitIO)
 	}
 }

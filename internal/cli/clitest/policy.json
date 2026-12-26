@@ -1,0 +1,50 @@
+{
+  "issuer": "https://token.actions.githubusercontent.com",
+  "trust": {
+    "provenance": {
+      "signerWorkflow": "acme/signer/.github/workflows/sign.yml"
+    },
+    "verdict": {
+      "verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml"
+    },
+    "decision": {
+      "signerWorkflow": "acme/canon/.github/workflows/publish.yml",
+      "predicateType": "https://acme.example/attestations/release-decision/v1",
+      "requiredConclusion": "OPEN"
+    }
+  },
+  "build": {
+    "buildTypes": {
+      "https://actions.github.io/buildtypes/workflow/v1": {
+        "externalParameterKeys": ["workflow", "inputs"]
+      }
+    },
+    "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
+    "sourceRepository": "https://github.com/{owner}/{repo}",
+    "targetLevel": "SLSA_BUILD_LEVEL_3",
+    "runnerEnvironments": ["github-hosted"]
+  },
+  "source": {
+    "identity": "https://github.com/{owner}/{repo}/.github/workflows/source-attest.yml@refs/heads/main",
+    "provenancePredicateType": "https://acme.example/attestations/source-provenance/v1",
+    "propertyPrefix": "ORG_SOURCE_",
+    "resourceUri": "git+https://github.com/{owner}/{repo}",
+    "protectedBranches": [
+      {
+        "name": "main",
+        "notesRef": "refs/notes/commits",
+        "targetLevel": "SLSA_SOURCE_LEVEL_3",
+        "levels": [
+          {
+            "level": "SLSA_SOURCE_LEVEL_3",
+            "requiredProperties": [
+              { "name": "ORG_SOURCE_GATED", "since": "2020-01-01T00:00:00Z" }
+            ]
+          }
+        ]
+      }
+    ],
+    "healedContinuity": true,
+    "underclaimLevel": "SLSA_SOURCE_LEVEL_2"
+  }
+}

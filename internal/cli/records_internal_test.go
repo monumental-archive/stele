@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gittest"
 )
 
@@ -76,7 +77,7 @@ func deriveIn(t *testing.T, src *gittest.Repo, mode string, args ...string) outc
 
 	var stdout, stderr bytes.Buffer
 
-	code := runDeriveIn(t, newTestEnv(t), append([]string{mode, "--git-dir", src.Dir}, args...), &stdout, &stderr)
+	code := runDeriveIn(t, newDeriveTestEnv(t), append([]string{mode, "--git-dir", src.Dir}, args...), &stdout, &stderr)
 
 	return outcome{stdout: stdout.String(), stderr: stderr.String(), code: code}
 }
@@ -204,7 +205,7 @@ func TestDeriveVersionReadsRecords(t *testing.T) {
 			got := deriveIn(t, src, deriveVersion, tc.args...)
 
 			_, reported, _ := strings.Cut(got.stdout, " in range\n")
-			if got.code != exitOK || reported != tc.want {
+			if got.code != command.ExitOK || reported != tc.want {
 				t.Errorf("derive version = %d\n%s\nwant\n%s\nstderr: %s", got.code, reported, tc.want, got.stderr)
 			}
 		})
@@ -217,7 +218,7 @@ func TestDeriveVersionReadsRecords(t *testing.T) {
 		land(t, src, "feat: a thing", map[string]string{"api/a.txt": "one\n"})
 
 		got := deriveIn(t, src, deriveVersion, declared...)
-		if want := "records=[]\nbump=minor\n"; got.code != exitOK || !strings.Contains(got.stdout, want) {
+		if want := "records=[]\nbump=minor\n"; got.code != command.ExitOK || !strings.Contains(got.stdout, want) {
 			t.Errorf("derive version = %d\n%s\nwant it to hold\n%s", got.code, got.stdout, want)
 		}
 	})
@@ -260,7 +261,7 @@ func TestDeriveModesAgreeOnARecordsVote(t *testing.T) {
 			t.Parallel()
 
 			got := deriveIn(t, src, tc.mode, append([]string{"--compat-record", "api"}, tc.args...)...)
-			if got.code != exitOK {
+			if got.code != command.ExitOK {
 				t.Fatalf("derive %s = %d\nstdout: %s\nstderr: %s", tc.mode, got.code, got.stdout, got.stderr)
 			}
 
@@ -285,7 +286,7 @@ func TestRecordsNeedABreakingHeading(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			e := newTestEnv(t)
+			e := newDeriveTestEnv(t)
 			e.openDeriveGit = func(context.Context, string) (deriveHistory, error) {
 				t.Error("the history was opened")
 
@@ -298,8 +299,8 @@ func TestRecordsNeedABreakingHeading(t *testing.T) {
 
 			want := "stele derive " + mode + ": --compat-record needs a --breaking-group: " +
 				"a break it measures prints under that heading\n"
-			if code != exitUsage || stderr.String() != want || stdout.Len() != 0 {
-				t.Errorf("derive %s = %d, %q; want %d and %q", mode, code, stderr.String(), exitUsage, want)
+			if code != command.ExitUsage || stderr.String() != want || stdout.Len() != 0 {
+				t.Errorf("derive %s = %d, %q; want %d and %q", mode, code, stderr.String(), command.ExitUsage, want)
 			}
 		})
 	}
@@ -307,7 +308,7 @@ func TestRecordsNeedABreakingHeading(t *testing.T) {
 	t.Run("without a record no heading is needed", func(t *testing.T) {
 		t.Parallel()
 
-		if got := runNotes(t, releaseHistory(), "--breaking-group", ""); got.code != exitOK {
+		if got := runNotes(t, releaseHistory(), "--breaking-group", ""); got.code != command.ExitOK {
 			t.Errorf("derive notes = %d (stderr: %s)", got.code, got.stderr)
 		}
 	})
@@ -349,12 +350,12 @@ func TestDeriveRefusesAnUnreadableRecord(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			e := newTestEnv(t)
+			e := newDeriveTestEnv(t)
 			withHistory(e, &brokenRecords{stubHistory: releaseHistory(), fails: fails}, nil)
 
 			code := runDeriveIn(t, e, []string{"version", "--git-dir", ".", "--compat-record", "api"}, &stdout, &stderr)
-			if want := "git cannot read " + fails + "\n"; code != exitRefused || stderr.String() != want {
-				t.Errorf("derive version = %d, %q; want %d and %q", code, stderr.String(), exitRefused, want)
+			if want := "git cannot read " + fails + "\n"; code != command.ExitRefused || stderr.String() != want {
+				t.Errorf("derive version = %d, %q; want %d and %q", code, stderr.String(), command.ExitRefused, want)
 			}
 
 			if lines := strings.Split(stdout.String(), "\n"); slices.ContainsFunc(lines, func(l string) bool {

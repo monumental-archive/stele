@@ -1,0 +1,7 @@
+exit 4
+--- stdout
+level: this repository has published no release this tool can order
+level: build acme/widget: BUILD SLSA_BUILD_LEVEL_0 [1:UNDETERMINED 2:UNDETERMINED 3:UNDETERMINED]
+level: CANNOT_JUDGE
+--- stderr
+stele level: the run could not see enough to judge

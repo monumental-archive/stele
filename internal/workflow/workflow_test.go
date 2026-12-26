@@ -420,3 +420,18 @@ func TestMergeNil(t *testing.T) {
 		t.Fatalf("Level(contents) = %s, want read", got)
 	}
 }
+
+// TestIsFileName: the two extensions the platform reads, and nothing
+// else a repository keeps beside its workflows.
+func TestIsFileName(t *testing.T) {
+	t.Parallel()
+
+	for name, want := range map[string]bool{
+		"ci.yml": true, "ci.yaml": true, "ci.properties.json": false, "yml": false, "ci.yml.bak": false,
+		"ci.zip": false,
+	} {
+		if got := workflow.IsFileName(name); got != want {
+			t.Errorf("IsFileName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

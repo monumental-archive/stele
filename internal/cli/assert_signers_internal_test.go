@@ -13,7 +13,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -32,6 +31,8 @@ import (
 	"github.com/transparency-dev/merkle/testonly"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/ctlog"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
@@ -338,19 +339,19 @@ func signerPolicyFile(t *testing.T, logURL string) string {
 
 // readsLog hands the environment's commands the test's own log and a
 // still clock.
-func (e *env) readsLog(l *signerLog) {
+func (e *assertEnv) readsLog(l *signerLog) {
 	e.newLogHTTP = func() ctlog.Doer { return l.srv.Client() }
 	e.newLogClock = func() ctlog.Clock { return &signerClock{now: signerLogTime.Add(time.Minute)} }
 }
 
 // signerEnv is an environment with the log's transport and a still
 // clock, the population's listing and the reconciliation's forge.
-func signerEnv(t *testing.T, l *signerLog, sf assert.SignerForge, sfErr error) *env {
+func signerEnv(t *testing.T, l *signerLog, sf assert.SignerForge, sfErr error) *assertEnv {
 	t.Helper()
 
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	e.readsLog(l)
-	e.reads(&levelForge{repos: []string{".github", "signer"}})
+	withForge(e.Env, &levelForge{repos: []string{".github", "signer"}})
 	e.newSignerForge = func(gh.Forge, *gitfetch.Session) (assert.SignerForge, string, error) {
 		return sf, "https://github.com", sfErr
 	}
@@ -371,7 +372,7 @@ func TestAssertSignerCertificatesExits(t *testing.T) {
 		{
 			name:   "a range with no certificate for the signer passes",
 			leaves: func(*testing.T) [][]byte { return signerFillers(40) },
-			code:   exitOK,
+			code:   command.ExitOK,
 			says:   []string{"assert: PASS"},
 		},
 		{
@@ -384,7 +385,7 @@ func TestAssertSignerCertificatesExits(t *testing.T) {
 
 				return leaves
 			},
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: []string{
 				"assert: CT index 9: run: run 43671235061 does not exist in monumental-archive/.github " +
 					"(never existed, or deleted)",
@@ -395,7 +396,7 @@ func TestAssertSignerCertificatesExits(t *testing.T) {
 			name:      "a log that throttles every read cannot be judged",
 			leaves:    func(*testing.T) [][]byte { return signerFillers(40) },
 			throttled: true,
-			code:      exitBlind,
+			code:      command.ExitBlind,
 			says:      []string{"stopped at 0: ctlog: the run's budget ended", "assert: CANNOT_JUDGE"},
 		},
 	}
@@ -410,7 +411,7 @@ func TestAssertSignerCertificatesExits(t *testing.T) {
 
 			var out, errs bytes.Buffer
 
-			code := runIn(t, e, []string{
+			code := e.run(t.Context(), []string{
 				"assert", "signer-certificates", "--policy", signerPolicyFile(t, l.srv.URL),
 				"--checkpoint", cp, "--start-at", "0", "--budget", "1m",
 				"--org", "monumental-archive", "--trusted-root", l.trustedRoot(t),
@@ -450,7 +451,7 @@ func TestAssertSignerCertificatesResumes(t *testing.T) {
 
 	var out, errs bytes.Buffer
 
-	if code := runIn(t, e, append(args, "--start-at", "10"), &out, &errs); code != exitOK {
+	if code := e.run(t.Context(), append(args, "--start-at", "10"), &out, &errs); code != command.ExitOK {
 		t.Fatalf("founding run: exit %d\n%s", code, errs.String())
 	}
 
@@ -459,7 +460,7 @@ func TestAssertSignerCertificatesResumes(t *testing.T) {
 	out.Reset()
 	errs.Reset()
 
-	if code := runIn(t, e, args, &out, &errs); code != exitOK {
+	if code := e.run(t.Context(), args, &out, &errs); code != command.ExitOK {
 		t.Fatalf("resuming run: exit %d\n%s", code, errs.String())
 	}
 
@@ -510,7 +511,7 @@ func TestAssertSignerCertificatesRefusals(t *testing.T) {
 	}
 
 	noSection := filepath.Join(dir, "no-section.json")
-	if err := os.WriteFile(noSection, []byte(`{`+minimalMembers+`, "evidence": {"sbomSuffix": ".spdx.json",
+	if err := os.WriteFile(noSection, []byte(`{`+clitest.MinimalMembers+`, "evidence": {"sbomSuffix": ".spdx.json",
 	  "checksums": "c.txt", "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json",
 	  "classes": {"a": {"bundles": ["b"]}}}}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -599,9 +600,9 @@ func TestAssertSignerCertificatesRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, errs bytes.Buffer
 
-			code := runIn(t, e, append([]string{"assert", "signer-certificates"}, tc.args...), &out, &errs)
-			if code != exitUsage || !strings.Contains(errs.String(), tc.want) {
-				t.Fatalf("exit %d, stderr:\n%s\nwant exit %d saying %q", code, errs.String(), exitUsage, tc.want)
+			code := e.run(t.Context(), append([]string{"assert", "signer-certificates"}, tc.args...), &out, &errs)
+			if code != command.ExitUsage || !strings.Contains(errs.String(), tc.want) {
+				t.Fatalf("exit %d, stderr:\n%s\nwant exit %d saying %q", code, errs.String(), command.ExitUsage, tc.want)
 			}
 
 			if _, err := os.Stat(fresh); !errors.Is(err, os.ErrNotExist) {
@@ -618,17 +619,17 @@ func TestAssertSignerCertificatesCannotStart(t *testing.T) {
 	t.Run("a population the listing contradicts", func(t *testing.T) {
 		l := newSignerLog(t, signerFillers(10))
 		e := signerEnv(t, l, &signerForgeStub{}, nil)
-		e.reads(&levelForge{repos: []string{".github"}})
+		withForge(e.Env, &levelForge{repos: []string{".github"}})
 
 		var out, errs bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "signer-certificates", "--policy", signerPolicyFile(t, l.srv.URL),
 			"--checkpoint", filepath.Join(t.TempDir(), "cp.json"), "--start-at", "0",
 			"--org", "monumental-archive", "--trusted-root", l.trustedRoot(t),
 		}, &out, &errs)
 
-		if code != exitBlind || !strings.Contains(errs.String(),
+		if code != command.ExitBlind || !strings.Contains(errs.String(),
 			"the declared population names signer, which the listing does not show") {
 			t.Fatalf("exit %d, stderr:\n%s", code, errs.String())
 		}
@@ -640,13 +641,13 @@ func TestAssertSignerCertificatesCannotStart(t *testing.T) {
 
 		var out, errs bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "signer-certificates", "--policy", signerPolicyFile(t, l.srv.URL),
 			"--checkpoint", filepath.Join(t.TempDir(), "cp.json"), "--start-at", "0",
 			"--org", "monumental-archive", "--trusted-root", l.trustedRoot(t),
 		}, &out, &errs)
 
-		if code != exitBlind || !strings.Contains(errs.String(), "no forge for this server") {
+		if code != command.ExitBlind || !strings.Contains(errs.String(), "no forge for this server") {
 			t.Fatalf("exit %d, stderr:\n%s", code, errs.String())
 		}
 	})
@@ -663,7 +664,7 @@ func TestAssertSignerCertificatesCannotStart(t *testing.T) {
 		}
 
 		var out, errs bytes.Buffer
-		if code := runIn(t, e, append(args, "--start-at", "0"), &out, &errs); code != exitOK {
+		if code := e.run(t.Context(), append(args, "--start-at", "0"), &out, &errs); code != command.ExitOK {
 			t.Fatalf("founding run: exit %d\n%s", code, errs.String())
 		}
 
@@ -677,8 +678,8 @@ func TestAssertSignerCertificatesCannotStart(t *testing.T) {
 		out.Reset()
 		errs.Reset()
 
-		code := runIn(t, e, args, &out, &errs)
-		if code != exitBlind || !strings.Contains(errs.String(),
+		code := e.run(t.Context(), args, &out, &errs)
+		if code != command.ExitBlind || !strings.Contains(errs.String(),
 			"the log's tree head is not consistent with the checkpoint's: the log's tree of size 10 is smaller") {
 			t.Fatalf("exit %d, stderr:\n%s", code, errs.String())
 		}
@@ -710,13 +711,13 @@ func TestAssertSignerCertificatesStreams(t *testing.T) {
 	}
 
 	var out, errs bytes.Buffer
-	if code := runIn(t, e, append(args(), "--debt", debt), &out, &errs); code != exitUsage ||
+	if code := e.run(t.Context(), append(args(), "--debt", debt), &out, &errs); code != command.ExitUsage ||
 		!strings.Contains(errs.String(), "is not subject(assertion)") {
 		t.Fatalf("exit %d, stderr:\n%s", code, errs.String())
 	}
 
-	if code := runIn(t, e, args(), failWriterI{}, failWriterI{}); code != exitIO {
-		t.Fatalf("exit %d, want %d", code, exitIO)
+	if code := e.run(t.Context(), args(), clitest.FailWriter{}, clitest.FailWriter{}); code != command.ExitIO {
+		t.Fatalf("exit %d, want %d", code, command.ExitIO)
 	}
 }
 
@@ -781,7 +782,7 @@ func TestLiveSignerForge(t *testing.T) {
 		t.Errorf("a repository the forge answers 404 for: err = %v", oerr)
 	}
 
-	signerForge := newEnv(io.Discard, io.Discard).newSignerForge
+	signerForge := newAssertEnv(clitest.NewEnv(t)).newSignerForge
 
 	if _, _, ferr := signerForge(&levelForge{}, git); ferr == nil ||
 		ferr.Error() != "this forge cannot read workflow runs" {
@@ -805,12 +806,12 @@ func TestAssertSignerCertificatesNeedsGit(t *testing.T) {
 
 	var out, errs bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "signer-certificates", "--policy", signerPolicyFile(t, l.srv.URL),
 		"--checkpoint", cp, "--start-at", "0", "--org", "monumental-archive", "--trusted-root", l.trustedRoot(t),
 	}, &out, &errs)
 
-	if code != exitUsage || !strings.Contains(errs.String(), "gitfetch: git is not installed") {
+	if code != command.ExitUsage || !strings.Contains(errs.String(), "gitfetch: git is not installed") {
 		t.Fatalf("exit %d, stderr:\n%s", code, errs.String())
 	}
 
@@ -929,33 +930,35 @@ func TestAssertSignerCertificatesDeletedBranch(t *testing.T) {
 	}{
 		{
 			name: "the signer commit on a deleted branch", deleteSigner: true,
-			code: exitRefused, finding: "assert: CT index 5: signer-branch: signer commit %[1]s is not on acme/signer's " +
+			code: command.ExitRefused,
+			finding: "assert: CT index 5: signer-branch: signer commit %[1]s is not on acme/signer's " +
 				"default branch", next: 12,
 		},
 		{
 			name: "the caller workflow's commit on a deleted branch", deleteCaller: true,
-			code: exitRefused, finding: "assert: CT index 5: caller-branch: acme/.github/.github/workflows/publish.yml at " +
+			code: command.ExitRefused,
+			finding: "assert: CT index 5: caller-branch: acme/.github/.github/workflows/publish.yml at " +
 				"%[2]s is not on acme/.github's default branch", next: 12,
 		},
 		{
-			name: "both on their default branches", code: exitOK, next: 12,
+			name: "both on their default branches", code: command.ExitOK, next: 12,
 		},
 		{
 			name: "a signer repository git cannot fetch", unreachable: true,
-			code: exitBlind, next: 0,
+			code: command.ExitBlind, next: 0,
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			signing := signingWorld(t, e, tc.deleteSigner, tc.deleteCaller, tc.unreachable)
 
 			cp := filepath.Join(t.TempDir(), "checkpoint.json")
 
 			var out, errs bytes.Buffer
 
-			code := runIn(t, e, []string{
+			code := e.run(t.Context(), []string{
 				"assert", "signer-certificates", "--policy", signing.policy, "--checkpoint", cp, "--start-at", "0",
 				"--org", "acme", "--trusted-root", signing.root,
 			}, &out, &errs)
@@ -999,7 +1002,7 @@ type signingFiles struct {
 // workflow's commit C each on main or on a branch deleted after the
 // push, the forge's REST answers for the run and its files, and a log
 // holding the certificate at index 5 of 12.
-func signingWorld(t *testing.T, e *env, deleteSigner, deleteCaller, unreachable bool) signingFiles {
+func signingWorld(t *testing.T, e *assertEnv, deleteSigner, deleteCaller, unreachable bool) signingFiles {
 	t.Helper()
 
 	commitOn := func(r *gittest.Repo, deleted bool, msg string) string {
@@ -1047,7 +1050,7 @@ func signingWorld(t *testing.T, e *env, deleteSigner, deleteCaller, unreachable 
 	l := newSignerLog(t, leaves)
 
 	e.readsLog(l)
-	e.reads(signingForge(t, run, publish, release))
+	withForge(e.Env, signingForge(t, run, publish, release))
 
 	policy := filepath.Join(t.TempDir(), "policy.json")
 	if err := os.WriteFile(policy, []byte(fmt.Sprintf(`{

@@ -1,0 +1,6 @@
+exit 4
+--- stdout
+verify base: assert: base-image-approval:org-bases of ghcr.io/monumental-archive/release-lab:latest@sha256:af094a76642c8a52b04952baa2796d3d8f65eb9cf5ac97def1bd1a7edaa5ab5d: the credential cannot read ghcr.io/monumental-archive/release-lab:latest@sha256:af094a76642c8a52b04952baa2796d3d8f65eb9cf5ac97def1bd1a7edaa5ab5d's provenance attestations: store read: gh: the credential cannot read this
+verify: CANNOT_JUDGE
+--- stderr
+stele verify: the run could not see enough to judge

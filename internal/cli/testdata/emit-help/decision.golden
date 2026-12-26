@@ -1,0 +1,21 @@
+Usage of stele emit decision:
+  -also <sha256>  <name>
+        a further subject line, <sha256>  <name>, covered beside the documents; repeatable
+  -classes string
+        the evidence classes being published, as recorded (required)
+  -covered string
+        directory of the documents the decision covers (required); every regular file is a subject
+  -inventory string
+        the one planned inventory this decision is for: it covers that document and names nothing else
+  -policy string
+        path to the committed policy document (required); its trust.decision names the predicate type and the conclusion
+  -predicate-out string
+        file the decision predicate is written to (required)
+  -proof value
+        one required proof as name=result, repeatable, in the order the record lists them; any result but success refuses (at least one)
+  -stream
+        the decision is for a stream: a publish with no tag
+  -subjects-out string
+        file the sha256 subject lines are written to (required)
+  -tag string
+        the release tag the decision opens (this, or --stream)

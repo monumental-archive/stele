@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+stele verify repro: rebuilt: reading the rebuilt manifest (--rebuilt): open /no/such: no such file or directory

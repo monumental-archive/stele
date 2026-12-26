@@ -1,0 +1,15 @@
+Usage of stele derive inventory-plan:
+  -class string
+        the evidence class whose build leg this is (required)
+  -crate-dir string
+        the crate this cell built (a variants leg)
+  -dir string
+        directory holding the packaged crates (a crates leg)
+  -out string
+        file to write the plan to; empty prints to stdout
+  -policy string
+        path to the committed policy document: the class's inventory declaration and planned prefix (required)
+  -variant string
+        the variant this cell built (a variants leg)
+  -version string
+        the version every packaged crate is named for (a crates leg)

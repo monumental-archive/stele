@@ -24,8 +24,8 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/claims"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
-	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
 // deriveClaims is the mode name.
@@ -33,7 +33,7 @@ const deriveClaims = "claims"
 
 // claimsArgs is everything `derive claims` reads.
 type claimsArgs struct {
-	policy      policyFlag
+	policy      command.PolicyFlag
 	repo        string
 	branch      string
 	canonRoot   string
@@ -73,11 +73,11 @@ func (t treeDir) File(path string) ([]byte, bool, error) {
 func (t treeDir) Ref() string { return t.ref }
 
 // parseClaimsArgs reads the flag surface.
-func parseClaimsArgs(e *env, args []string) (*claimsArgs, error) {
+func parseClaimsArgs(e *deriveEnv, args []string) (*claimsArgs, error) {
 	ca := &claimsArgs{}
 
 	flags := flag.NewFlagSet("stele derive claims", flag.ContinueOnError)
-	ca.policy.register(flags, ", whose source.claims declares the control table (required)")
+	ca.policy.Register(flags, ", whose source.claims declares the control table (required)")
 	flags.StringVar(&ca.repo, "repo", "", "owner/name whose enforcement state is read (required)")
 	flags.StringVar(&ca.branch, "branch", "", "branch the claims are derived for (required)")
 	flags.StringVar(&ca.canonRoot, "canon-root", "",
@@ -88,12 +88,12 @@ func parseClaimsArgs(e *env, args []string) (*claimsArgs, error) {
 	flags.StringVar(&ca.snapshotDir, "snapshot", "", "replay a captured snapshot directory instead of the live API")
 	flags.StringVar(&ca.captureDir, "capture", "", "record every live answer into this directory while reading")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
 	if err := ca.check(); err != nil {
-		return nil, usageOf(flags.Name(), err)
+		return nil, command.UsageOf(flags.Name(), err)
 	}
 
 	return ca, nil
@@ -103,7 +103,7 @@ func parseClaimsArgs(e *env, args []string) (*claimsArgs, error) {
 // that contradict each other.
 func (ca *claimsArgs) check() error {
 	switch {
-	case ca.policy.path == "":
+	case ca.policy.Path == "":
 		return errors.New("--policy is required")
 	case ca.repo == "":
 		return errors.New("--repo is required")
@@ -120,7 +120,7 @@ func (ca *claimsArgs) check() error {
 
 // runDeriveClaims loads the table, reads enforcement, and writes the
 // payload.
-func runDeriveClaims(ctx context.Context, e *env, ca *claimsArgs, doc io.Writer, out *latch) error {
+func runDeriveClaims(ctx context.Context, e *deriveEnv, ca *claimsArgs, doc io.Writer, out *command.Latch) error {
 	table, err := claimsTable(&ca.policy)
 	if err != nil {
 		return err
@@ -140,16 +140,18 @@ func runDeriveClaims(ctx context.Context, e *env, ca *claimsArgs, doc io.Writer,
 
 	switch {
 	case ca.snapshotDir != "":
-		s, serr := openSnapshot(ca.snapshotDir)
+		s, serr := command.OpenSnapshot(ca.snapshotDir)
 		if serr != nil {
 			return fmt.Errorf("derive claims: %w", serr)
 		}
-		defer closeSession(s, e.stderr)
+		//mutants:equivalent statement_removal 3 defer\scommand.CloseSession(s,\se.Stderr) <removed> exit closes it too
+		defer command.CloseSession(s, e.Stderr)
 
 		rules = s
 	case ca.captureDir != "":
 		c := gh.NewCapture(e.newClient(), ca.captureDir)
-		defer closeSession(c, e.stderr)
+		//mutants:equivalent statement_removal 3 defer\scommand.CloseSession(c,\se.Stderr) <removed> exit closes it too
+		defer command.CloseSession(c, e.Stderr)
 
 		rules = c
 	default:
@@ -164,7 +166,8 @@ func runDeriveClaims(ctx context.Context, e *env, ca *claimsArgs, doc io.Writer,
 		if rerr != nil {
 			return fmt.Errorf("derive claims: opening the reviewed tree (--canon-root): %w", rerr)
 		}
-		defer closeSession(root, e.stderr)
+		//mutants:equivalent statement_removal 3 defer\scommand.CloseSession(root,\se.Stderr) <removed> exit closes it too
+		defer command.CloseSession(root, e.Stderr)
 
 		tree = treeDir{root: root, ref: ca.canonRef}
 	}
@@ -175,7 +178,7 @@ func runDeriveClaims(ctx context.Context, e *env, ca *claimsArgs, doc io.Writer,
 		Rules: rules,
 		Tree:  tree,
 		Now:   func() time.Time { return time.Now().UTC() },
-		Log:   out.logf,
+		Log:   out.Logf,
 	}
 
 	payload, err := deriver.Derive(ctx, table, owner, repo, ca.branch)
@@ -190,11 +193,11 @@ func runDeriveClaims(ctx context.Context, e *env, ca *claimsArgs, doc io.Writer,
 		return err
 	}
 
-	if err := writeJSONDoc(ca.out, payload, doc, out); err != nil {
+	if err := command.WriteJSONDoc(ca.out, payload, doc, out); err != nil {
 		return err
 	}
 
-	out.logf("claims: %d control(s) over %s@%s", len(*payload.Controls), ca.repo, ca.branch)
+	out.Logf("claims: %d control(s) over %s@%s", len(*payload.Controls), ca.repo, ca.branch)
 
 	return nil
 }
@@ -203,8 +206,8 @@ func runDeriveClaims(ctx context.Context, e *env, ca *claimsArgs, doc io.Writer,
 // table, refusing at USE when the section is undeclared — the
 // universality law: absent means the obligation does not exist, and
 // the verb that needs it says so by name.
-func claimsTable(policyAt *policyFlag) (*claims.Table, error) {
-	doc, err := policyAt.load()
+func claimsTable(policyAt *command.PolicyFlag) (*claims.Table, error) {
+	doc, err := policyAt.Load()
 	if err != nil {
 		return nil, fmt.Errorf("derive claims: %w", err)
 	}
@@ -215,24 +218,4 @@ func claimsTable(policyAt *policyFlag) (*claims.Table, error) {
 	}
 
 	return doc.Source.Claims, nil
-}
-
-// writeJSONDoc places one document: the file --out names, or the document
-// stream when unnamed. The latch is passed for its error latch alone,
-// so a failed document write is the same exitIO every other stream
-// failure is.
-func writeJSONDoc(path string, doc any, stream io.Writer, out *latch) error {
-	if path == "" {
-		if out.err == nil {
-			out.err = jsonx.Encode(stream, doc)
-		}
-
-		return nil
-	}
-
-	if err := writeDoc("--out", path, sharedRW, func(w io.Writer) error { return jsonx.Encode(w, doc) }); err != nil {
-		return fmt.Errorf("derive: %w", err)
-	}
-
-	return nil
 }

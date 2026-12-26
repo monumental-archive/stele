@@ -12,11 +12,11 @@ import (
 	"io"
 	"os"
 	"regexp"
-	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/monumental-archive/stele/internal/cargo"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/npm"
 	"github.com/monumental-archive/stele/internal/sbom"
 )
@@ -51,7 +51,7 @@ type sbomArgs struct {
 // parseSBOMArgs reads the flag surface. The binaries are positional:
 // they are file paths, and a comma-separated flag would make a legal
 // path unspellable.
-func parseSBOMArgs(e *env, args []string) (*sbomArgs, error) {
+func parseSBOMArgs(e *deriveEnv, args []string) (*sbomArgs, error) {
 	sa := &sbomArgs{}
 
 	fs := flag.NewFlagSet("stele derive sbom", flag.ContinueOnError)
@@ -89,14 +89,14 @@ func parseSBOMArgs(e *env, args []string) (*sbomArgs, error) {
 			"the view is folded from them, never derived a second time")
 	fs.StringVar(&sa.unionName, "union-name", "", "the release the aggregated view describes (with --union)")
 
-	if err := e.parse(fs, args); err != nil {
+	if err := e.Parse(fs, args); err != nil {
 		return nil, err
 	}
 
 	sa.binaries = fs.Args()
 
 	if len(sa.binaries) == 0 && sa.cargoRoot == "" && sa.npmDir == "" && sa.unionOf == "" {
-		return nil, usageOf(fs.Name(), errors.New("at least one binary path is required"))
+		return nil, command.UsageOf(fs.Name(), errors.New("at least one binary path is required"))
 	}
 
 	return sa, nil
@@ -105,7 +105,7 @@ func parseSBOMArgs(e *env, args []string) (*sbomArgs, error) {
 // runDeriveSBOM dispatches the four sources: an artifact's Cargo or
 // npm closure, an aggregation of per-artifact documents, or the
 // shipped binaries' embedded module lists.
-func runDeriveSBOM(ctx context.Context, e *env, sa *sbomArgs, doc io.Writer, out *latch) error {
+func runDeriveSBOM(ctx context.Context, e *deriveEnv, sa *sbomArgs, doc io.Writer, out *command.Latch) error {
 	sources := 0
 	for _, set := range []bool{sa.cargoRoot != "", sa.npmDir != "", sa.unionOf != ""} {
 		if set {
@@ -143,13 +143,13 @@ func runDeriveSBOM(ctx context.Context, e *env, sa *sbomArgs, doc io.Writer, out
 // writeInventory admits an inventory this tool derived before a byte
 // of it is written (stele#396): the one rule holds on the way out as
 // on the way in, so nothing this tool writes needs checking after.
-func writeInventory(path string, document *sbom.Document, stream io.Writer, out *latch) error {
+func writeInventory(path string, document *sbom.Document, stream io.Writer, out *command.Latch) error {
 	// The engine's refusals already speak as `sbom:`, as Derive's do.
 	if err := sbom.Admit(document); err != nil {
 		return err
 	}
 
-	return writeJSONDoc(path, document, stream, out)
+	return command.WriteJSONDoc(path, document, stream, out)
 }
 
 // releasedCommitRE is a full git object identifier: SHA-1 or SHA-256.
@@ -157,7 +157,7 @@ var releasedCommitRE = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // runDeriveBinarySBOM reads every leg, unions the platform legs, and
 // writes the document where asked.
-func runDeriveBinarySBOM(e *env, sa *sbomArgs, doc io.Writer, out *latch) error {
+func runDeriveBinarySBOM(e *deriveEnv, sa *sbomArgs, doc io.Writer, out *command.Latch) error {
 	document, legs, err := binaryDocument(e, sa)
 	if err != nil {
 		return err
@@ -169,7 +169,7 @@ func runDeriveBinarySBOM(e *env, sa *sbomArgs, doc io.Writer, out *latch) error 
 		return err
 	}
 
-	out.logf("%s@%s: %d packages, %d platform(s)", root.Name, root.VersionInfo, len(document.Packages), legs)
+	out.Logf("%s@%s: %d packages, %d platform(s)", root.Name, root.VersionInfo, len(document.Packages), legs)
 
 	return nil
 }
@@ -180,7 +180,7 @@ func runDeriveBinarySBOM(e *env, sa *sbomArgs, doc io.Writer, out *latch) error 
 // the one derivation `derive sbom` and `derive inventories` both run
 // over shipped binaries. It returns the document and how many legs
 // it read.
-func binaryDocument(e *env, sa *sbomArgs) (*sbom.Document, int, error) {
+func binaryDocument(e *deriveEnv, sa *sbomArgs) (*sbom.Document, int, error) {
 	bins := make([]sbom.Binary, 0, len(sa.binaries))
 
 	for _, path := range sa.binaries {
@@ -202,7 +202,7 @@ func binaryDocument(e *env, sa *sbomArgs) (*sbom.Document, int, error) {
 		}
 	}
 
-	document, err := sbom.Derive(bins, "stele-"+selfVersion())
+	document, err := sbom.Derive(bins, creator())
 	if err != nil {
 		return nil, 0, err
 	}
@@ -227,20 +227,14 @@ func binaryDocument(e *env, sa *sbomArgs) (*sbom.Document, int, error) {
 	return document, len(bins), nil
 }
 
-// selfVersion names this binary in the document's creator field, read
-// from its own build info the same way `stele version` reports it.
-func selfVersion() string {
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
-		return info.Main.Version
-	}
-
-	return develVersion
-}
+// creator names this binary in a document's creator field, by the
+// version `stele version` reports.
+func creator() string { return "stele-" + command.Version() }
 
 // runDeriveCargoSBOM derives one artifact's inventory from its own
 // resolved closure — the .github#492 rule that the unit of description
 // is the artifact, because the artifact is the unit of consumption.
-func runDeriveCargoSBOM(ctx context.Context, e *env, sa *sbomArgs, doc io.Writer, out *latch) error {
+func runDeriveCargoSBOM(ctx context.Context, e *deriveEnv, sa *sbomArgs, doc io.Writer, out *command.Latch) error {
 	switch {
 	case sa.tree == "":
 		return errors.New("derive sbom: --tree is required with --cargo-package")
@@ -258,7 +252,7 @@ func runDeriveCargoSBOM(ctx context.Context, e *env, sa *sbomArgs, doc io.Writer
 		return err
 	}
 
-	out.logf("%s: %d packages", document.Name, len(document.Packages))
+	out.Logf("%s: %d packages", document.Name, len(document.Packages))
 
 	return nil
 }
@@ -266,8 +260,8 @@ func runDeriveCargoSBOM(ctx context.Context, e *env, sa *sbomArgs, doc io.Writer
 // cargoDocument derives one Cargo artifact's inventory from its own
 // resolved closure: the one derivation `derive sbom --cargo-package`
 // and `derive inventories` both run per artifact.
-func cargoDocument(ctx context.Context, e *env, sa *sbomArgs) (*sbom.Document, error) {
-	selection, err := cargo.Select(sa.target, splitTypes(sa.features), sa.noDefaultFeatures, sa.allFeatures)
+func cargoDocument(ctx context.Context, e *deriveEnv, sa *sbomArgs) (*sbom.Document, error) {
+	selection, err := cargo.Select(sa.target, command.SplitTypes(sa.features), sa.noDefaultFeatures, sa.allFeatures)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +281,7 @@ func cargoDocument(ctx context.Context, e *env, sa *sbomArgs) (*sbom.Document, e
 		deps = append(deps, sbom.CargoPackage(pkg.Name, pkg.Version))
 	}
 
-	return sbom.FromPackages(sa.created, "stele-"+selfVersion(),
+	return sbom.FromPackages(sa.created, creator(),
 		displayAs(sbom.CargoPackage(closure.Root.Name, closure.Root.Version), sa.artifact), deps)
 }
 
@@ -296,7 +290,7 @@ func cargoDocument(ctx context.Context, e *env, sa *sbomArgs) (*sbom.Document, e
 // (.github#492 item 2), under the same rule as the Cargo leg: the
 // unit of description is the artifact, because the artifact is the
 // unit of consumption.
-func runDeriveNpmSBOM(ctx context.Context, e *env, sa *sbomArgs, doc io.Writer, out *latch) error {
+func runDeriveNpmSBOM(ctx context.Context, e *deriveEnv, sa *sbomArgs, doc io.Writer, out *command.Latch) error {
 	if sa.created == "" {
 		return errors.New("derive sbom: --created is required — an artifact's inventory is dated by the" +
 			" artifact, never by the run that described it")
@@ -317,7 +311,7 @@ func runDeriveNpmSBOM(ctx context.Context, e *env, sa *sbomArgs, doc io.Writer, 
 		deps = append(deps, sbom.NpmPackage(pkg.Name, pkg.Version))
 	}
 
-	document, err := sbom.FromPackages(sa.created, "stele-"+selfVersion(),
+	document, err := sbom.FromPackages(sa.created, creator(),
 		displayAs(sbom.NpmPackage(closure.Root.Name, closure.Root.Version), sa.artifact), deps)
 	if err != nil {
 		return err
@@ -327,7 +321,7 @@ func runDeriveNpmSBOM(ctx context.Context, e *env, sa *sbomArgs, doc io.Writer, 
 		return err
 	}
 
-	out.logf("%s: %d packages", document.Name, len(document.Packages))
+	out.Logf("%s: %d packages", document.Name, len(document.Packages))
 
 	return nil
 }
@@ -353,7 +347,7 @@ func displayAs(root sbom.Package, artifact string) sbom.Package {
 // runDeriveUnion folds per-artifact documents into the release view.
 // Its input is documents and nothing else, so the view cannot be
 // derived a second time from a tree.
-func runDeriveUnion(sa *sbomArgs, doc io.Writer, out *latch) error {
+func runDeriveUnion(sa *sbomArgs, doc io.Writer, out *command.Latch) error {
 	switch {
 	case sa.unionName == "":
 		return errors.New("derive sbom: --union-name is required — the view must name the release it describes")
@@ -384,7 +378,7 @@ func runDeriveUnion(sa *sbomArgs, doc io.Writer, out *latch) error {
 		docs = append(docs, parsed)
 	}
 
-	view, err := sbom.Union(sa.unionName, sa.created, "stele-"+selfVersion(), docs)
+	view, err := sbom.Union(sa.unionName, sa.created, creator(), docs)
 	if err != nil {
 		return err
 	}
@@ -393,7 +387,7 @@ func runDeriveUnion(sa *sbomArgs, doc io.Writer, out *latch) error {
 		return err
 	}
 
-	out.logf("%s: %d packages aggregated from %d artifact(s)", view.Name, len(view.Packages)-1, len(docs))
+	out.Logf("%s: %d packages aggregated from %d artifact(s)", view.Name, len(view.Packages)-1, len(docs))
 
 	return nil
 }

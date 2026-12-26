@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/chain/chaintest"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gittest"
 )
 
@@ -29,7 +31,7 @@ type chainsFiles struct {
 // org listing — one repository — from a forge snapshot, and builds
 // that repository for the run to fetch: one commit on main and no
 // ledger, so it is unactivated.
-func chainsWorld(t *testing.T, e *env) chainsFiles {
+func chainsWorld(t *testing.T, e *assertEnv) chainsFiles {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -37,7 +39,7 @@ func chainsWorld(t *testing.T, e *env) chainsFiles {
 	files := map[string]string{
 		// The org listing: the population is still the forge's to list.
 		"snap/acme/repos.json": `[{"name": "lab"}]`,
-		"policy.json": `{` + minimalMembers + `, ` +
+		"policy.json": `{` + clitest.MinimalMembers + `, ` +
 			`"evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt", ` +
 			`"umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json", ` +
 			`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}, ` +
@@ -66,7 +68,7 @@ func chainsWorld(t *testing.T, e *env) chainsFiles {
 		}
 	}
 
-	e.reads(snapshotAt(t, filepath.Join(dir, "snap")))
+	withForge(e.Env, clitest.SnapshotAt(t, filepath.Join(dir, "snap")))
 
 	lab := gittest.New(t)
 	lab.Commit("feat: the lab")
@@ -80,20 +82,20 @@ func chainsWorld(t *testing.T, e *env) chainsFiles {
 // unprovenChains installs a bundle verifier that never verifies — these
 // tests exercise routing; the trust boundary is proven in internal/trust
 // and internal/verify.
-func unprovenChains(e *env) { e.proves(attestorBV{payload: okStatement}) }
+func unprovenChains(e *assertEnv) { withVerifier(e.Env, attestorBV{payload: okStatement}) }
 
 func TestAssertChainsDeclaredExceptionPasses(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	chains := chainsWorld(t, e)
 	unprovenChains(e)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "chains", "--org", "acme", "--policy", chains.policy,
 		"--trusted-root", chains.root,
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
@@ -103,7 +105,7 @@ func TestAssertChainsDeclaredExceptionPasses(t *testing.T) {
 }
 
 func TestAssertChainsUnactivatedWithoutExceptionFails(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	chains := chainsWorld(t, e)
 	unprovenChains(e)
 
@@ -124,12 +126,12 @@ func TestAssertChainsUnactivatedWithoutExceptionFails(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "chains", "--org", "acme", "--policy", bare,
 		"--trusted-root", chains.root, "--json",
 	}, &stdout, &stderr)
-	if code != exitRefused {
-		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitRefused, stdout.String(), stderr.String())
+	if code != command.ExitRefused {
+		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, command.ExitRefused, stdout.String(), stderr.String())
 	}
 
 	doc := decodeReport(t, &stdout)
@@ -142,7 +144,7 @@ func TestAssertChainsUnactivatedWithoutExceptionFails(t *testing.T) {
 // founded and the branch the policy protects is not in the repository,
 // so there is no history to walk, and the run says which ref it wanted.
 func TestAssertChainsWithoutTheProtectedBranchRefuses(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	chains := chainsWorld(t, e)
 	unprovenChains(e)
 
@@ -151,12 +153,12 @@ func TestAssertChainsWithoutTheProtectedBranchRefuses(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "chains", "--org", "acme", "--policy", chains.policy,
 		"--trusted-root", chains.root,
 	}, &stdout, &stderr)
-	if code != exitRefused {
-		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitRefused, stdout.String(), stderr.String())
+	if code != command.ExitRefused {
+		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, command.ExitRefused, stdout.String(), stderr.String())
 	}
 
 	if want := "gitrepo: resolve refs/heads/main: "; !strings.Contains(stdout.String(), want) {
@@ -171,7 +173,7 @@ func TestAssertChainsWithoutTheProtectedBranchRefuses(t *testing.T) {
 // The declared opt-out matches the subject and must not excuse the
 // defect.
 func TestAssertChainsFoundedButRefusedFails(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	chains := chainsWorld(t, e)
 	unprovenChains(e)
 
@@ -179,12 +181,12 @@ func TestAssertChainsFoundedButRefusedFails(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "chains", "--org", "acme", "--policy", chains.policy,
 		"--trusted-root", chains.root, "--json",
 	}, &stdout, &stderr)
-	if code != exitRefused {
-		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitRefused, stdout.String(), stderr.String())
+	if code != command.ExitRefused {
+		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, command.ExitRefused, stdout.String(), stderr.String())
 	}
 
 	doc := decodeReport(t, &stdout)
@@ -194,7 +196,7 @@ func TestAssertChainsFoundedButRefusedFails(t *testing.T) {
 }
 
 func TestAssertChainsUsageRefusals(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	chains := chainsWorld(t, e)
 
 	rows := [][]string{
@@ -211,15 +213,15 @@ func TestAssertChainsUsageRefusals(t *testing.T) {
 		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d; stderr: %s", code, exitUsage, stderr.String())
+			if code := e.run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d; stderr: %s", code, command.ExitUsage, stderr.String())
 			}
 		})
 	}
 }
 
 func TestAssertChainsSectionGates(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	chains := chainsWorld(t, e)
 	unprovenChains(e)
 
@@ -230,28 +232,28 @@ func TestAssertChainsSectionGates(t *testing.T) {
 		t.Run("no "+section+" section", func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, []string{
-				"assert", "chains", "--org", "acme", "--policy", withoutSection(t, chains.policy, section),
+			code := e.run(t.Context(), []string{
+				"assert", "chains", "--org", "acme", "--policy", clitest.WithoutSection(t, chains.policy, section),
 				"--trusted-root", chains.root,
 			}, &stdout, &stderr)
-			if code != exitUsage || !strings.Contains(stderr.String(), want) {
+			if code != command.ExitUsage || !strings.Contains(stderr.String(), want) {
 				t.Fatalf("Run = %d, stderr = %q, want %q", code, stderr.String(), want)
 			}
 		})
 	}
 
 	t.Run("a torn listing seals CANNOT_JUDGE", func(t *testing.T) {
-		e.reads(snapshotAt(t, t.TempDir()))
+		withForge(e.Env, clitest.SnapshotAt(t, t.TempDir()))
 
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "chains", "--org", "acme", "--policy", chains.policy,
 			"--trusted-root", chains.root,
 		}, &stdout, &stderr)
-		if code != exitBlind {
+		if code != command.ExitBlind {
 			t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s",
-				code, exitBlind, stdout.String(), stderr.String())
+				code, command.ExitBlind, stdout.String(), stderr.String())
 		}
 	})
 }

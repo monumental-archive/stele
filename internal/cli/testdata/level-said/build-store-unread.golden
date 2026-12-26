@@ -1,0 +1,10 @@
+exit 4
+--- stdout
+level: release v1.0.0 names no registry subjects (no evidence manifest this build reads)
+level: widget.spdx.json is an evidence document, not a build subject
+level: attestations of 777777777777 unreadable: HTTP 403
+level: release v1.0.0: 1 read(s) did not finish, so no artifact is judged
+level: build acme/widget: BUILD SLSA_BUILD_LEVEL_0 [1:UNDETERMINED 2:UNDETERMINED 3:UNDETERMINED]
+level: CANNOT_JUDGE
+--- stderr
+stele level: the run could not see enough to judge

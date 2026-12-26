@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/release"
 )
@@ -27,7 +28,7 @@ const deriveSubjects = "subjects"
 
 // subjectsArgs is the mode's whole argument surface.
 type subjectsArgs struct {
-	policy         policyFlag
+	policy         command.PolicyFlag
 	class          string
 	expected       string
 	dir            string
@@ -39,11 +40,11 @@ type subjectsArgs struct {
 }
 
 // parseSubjectsArgs parses and validates the flags.
-func parseSubjectsArgs(e *env, args []string) (*subjectsArgs, error) {
+func parseSubjectsArgs(e *deriveEnv, args []string) (*subjectsArgs, error) {
 	sa := &subjectsArgs{}
 
 	flags := flag.NewFlagSet("stele derive subjects", flag.ContinueOnError)
-	sa.policy.register(flags, ", declaring the class's subject shape (required)")
+	sa.policy.Register(flags, ", declaring the class's subject shape (required)")
 	flags.StringVar(&sa.class, "class", "", "the evidence class whose build this is (required)")
 	flags.StringVar(&sa.expected, "expected", "",
 		"path to the planned legs, the build matrix's JSON list of strings; /dev/stdin reads a pipe (required)")
@@ -54,16 +55,16 @@ func parseSubjectsArgs(e *env, args []string) (*subjectsArgs, error) {
 	flags.StringVar(&sa.registryOut, "registry-subjects-out", "",
 		"file to write a registry class's subject lines to as well")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
 	if err := sa.check(flags.Args()); err != nil {
-		return nil, usageOf(flags.Name(), err)
+		return nil, command.UsageOf(flags.Name(), err)
 	}
 
 	if err := sa.readShape(); err != nil {
-		return nil, usageOf(flags.Name(), err)
+		return nil, command.UsageOf(flags.Name(), err)
 	}
 
 	return sa, nil
@@ -75,7 +76,7 @@ func (sa *subjectsArgs) check(rest []string) error {
 	switch {
 	case len(rest) > 0:
 		return fmt.Errorf("unexpected argument %q", rest[0])
-	case sa.policy.path == "":
+	case sa.policy.Path == "":
 		return errors.New("--policy is required")
 	case sa.class == "":
 		return errors.New("--class is required")
@@ -91,7 +92,7 @@ func (sa *subjectsArgs) check(rest []string) error {
 // readShape reads the class's declared shape from the policy, and
 // refuses an output flag that belongs to the other shape.
 func (sa *subjectsArgs) readShape() error {
-	shape, err := subjectShape(&sa.policy, sa.class)
+	shape, err := command.SubjectShape(&sa.policy, sa.class)
 	if err != nil {
 		return err
 	}
@@ -110,36 +111,6 @@ func (sa *subjectsArgs) readShape() error {
 	return nil
 }
 
-// subjectShape loads the policy and compiles the class's
-// declared subject shape. A class the policy does not declare, and a
-// class declared with no shape, each refuse by name: the subjects of
-// a build are never assumed.
-func subjectShape(policyAt *policyFlag, class string) (*release.Compiled, error) {
-	pol, err := policyAt.load()
-	if err != nil {
-		return nil, err
-	}
-
-	ev, err := pol.Assert().EvidenceSection()
-	if err != nil {
-		return nil, err
-	}
-
-	c, ok := ev.Classes[class]
-	if !ok {
-		return nil, fmt.Errorf("class %q is not declared in %s's evidence.classes", class, policyAt.path)
-	}
-
-	if c.Subjects == nil {
-		return nil, fmt.Errorf(
-			"evidence.classes.%s in %s declares no subjects — what its build leaves behind is declared, never assumed",
-			class, policyAt.path,
-		)
-	}
-
-	return c.Subjects.Compile(class)
-}
-
 // subjectsOutput is one set of lines and the file a flag named for it.
 type subjectsOutput struct {
 	flag, path string
@@ -149,7 +120,7 @@ type subjectsOutput struct {
 // runDeriveSubjects computes the lines, then places them. Nothing is
 // written until the whole set has been judged, so a refused set
 // leaves no file a later step could mistake for a manifest.
-func runDeriveSubjects(sa *subjectsArgs, out *latch) error {
+func runDeriveSubjects(sa *subjectsArgs, out *command.Latch) error {
 	planned, err := readPlannedLegs(sa.expected)
 	if err != nil {
 		return err
@@ -186,16 +157,14 @@ func runDeriveSubjects(sa *subjectsArgs, out *latch) error {
 			continue
 		}
 
-		if err := writeDoc(o.flag, o.path, ownerRW, verbatim(o.lines)); err != nil {
+		if err := command.WriteDoc(o.flag, o.path, command.OwnerRW, command.Verbatim(o.lines)); err != nil {
 			return fmt.Errorf("derive subjects: writing the lines: %w", err)
 		}
 	}
 
 	// The lines the shell printed, so a run's log shows what was
 	// computed.
-	if out.err == nil {
-		_, out.err = out.w.Write(primary)
-	}
+	out.Print(primary)
 
 	return nil
 }

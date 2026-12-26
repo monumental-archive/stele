@@ -9,12 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/standin"
+	"github.com/monumental-archive/stele/internal/tbtest"
 )
 
 func TestMain(m *testing.M) {
@@ -260,49 +260,6 @@ func TestANamedArgumentIsAnsweredAndTheRestPassedOn(t *testing.T) {
 	}
 }
 
-// refusal is a testing.TB that keeps what a function refused with and,
-// as testing does, the first file on the way there that did not call
-// itself a helper. The temporary directory it gives is dir, so that a
-// test can say what a function finds there.
-type refusal struct {
-	testing.TB
-
-	dir     string
-	helpers map[string]bool
-	said    string
-	file    string
-}
-
-func (r *refusal) TempDir() string { return r.dir }
-
-func (r *refusal) Helper() { r.helpers[callers()[0].Function] = true }
-
-func (r *refusal) Fatalf(format string, args ...any) {
-	r.said = fmt.Sprintf(format, args...)
-
-	blamed := slices.IndexFunc(callers(), func(f runtime.Frame) bool { return !r.helpers[f.Function] })
-	r.file = filepath.Base(callers()[blamed].File)
-
-	runtime.Goexit()
-}
-
-// callers is the stack above the method that calls it.
-func callers() []runtime.Frame {
-	pcs := make([]uintptr, 32)
-	frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs)])
-
-	var out []runtime.Frame
-
-	for {
-		frame, more := frames.Next()
-		out = append(out, frame)
-
-		if !more {
-			return out
-		}
-	}
-}
-
 // TestNothingPlantedIsExecutable: the symlink is the one thing planted
 // that can be run, which is what a stand-in is for.
 func TestNothingPlantedIsExecutable(t *testing.T) {
@@ -400,23 +357,13 @@ func TestRefusals(t *testing.T) {
 			dir := standin.Plant(t, "tool", &standin.Spec{})
 			tt.setup(t, dir)
 
-			r := &refusal{TB: t, dir: dir, helpers: map[string]bool{}}
-			done := make(chan struct{})
-
-			go func() {
-				defer close(done)
-
-				tt.ask(r, dir)
-			}()
-
-			<-done
-
-			if !strings.Contains(r.said, tt.says) {
-				t.Fatalf("refusal = %q, want it to say %q", r.said, tt.says)
+			got := tbtest.Refused(t, dir, func(tb testing.TB) { tb.Helper(); tt.ask(tb, dir) })
+			if len(got.Said) != 1 || !strings.Contains(got.Said[0], tt.says) {
+				t.Fatalf("refusal = %q, want it to say %q", got.Said, tt.says)
 			}
 
-			if r.file != "standin_test.go" {
-				t.Fatalf("the failure is reported in %s, want it in the test that asked", r.file)
+			if got.Blamed != "" {
+				t.Fatalf("the failure is reported in %s, want it in the test that asked", got.Blamed)
 			}
 		})
 	}

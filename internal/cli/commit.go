@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/convcommit"
 	"github.com/monumental-archive/stele/internal/derive"
 )
@@ -28,17 +29,17 @@ type commitArgs struct {
 
 // deriveCommitCmd runs `stele derive commit`: it reads one message, not
 // a history, and reports key=value lines.
-func deriveCommitCmd(_ context.Context, e *env, args []string) error {
+func deriveCommitCmd(_ context.Context, e *deriveEnv, args []string) error {
 	ca, err := parseCommitArgs(e, args)
 	if err != nil {
 		return err
 	}
 
-	return e.lines(func(out *latch) error { return runDeriveCommit(ca, out) })
+	return e.Lines(func(out *command.Latch) error { return runDeriveCommit(ca, out) })
 }
 
 // parseCommitArgs reads the flag surface.
-func parseCommitArgs(e *env, args []string) (*commitArgs, error) {
+func parseCommitArgs(e *deriveEnv, args []string) (*commitArgs, error) {
 	ca := &commitArgs{}
 
 	flags := flag.NewFlagSet("stele derive "+deriveCommit, flag.ContinueOnError)
@@ -46,12 +47,12 @@ func parseCommitArgs(e *env, args []string) (*commitArgs, error) {
 		"file holding the commit message, read whole and as it is: cleaning it as git would is the caller's (required)")
 	ca.votes.register(flags)
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
 	if ca.messageFile == "" {
-		return nil, usageOf(flags.Name(), errors.New("--message-file is required"))
+		return nil, command.UsageOf(flags.Name(), errors.New("--message-file is required"))
 	}
 
 	return ca, nil
@@ -60,7 +61,7 @@ func parseCommitArgs(e *env, args []string) (*commitArgs, error) {
 // runDeriveCommit prints the reading. A message that is not a
 // conventional commit is an answer and not a failure: it says nothing
 // about versioning, and the caller asked what it says.
-func runDeriveCommit(ca *commitArgs, out *latch) error {
+func runDeriveCommit(ca *commitArgs, out *command.Latch) error {
 	// The 0.x rule belongs to the version a range is measured from. One
 	// message has none, and the vote reported is the one before it.
 	rules, err := ca.votes.rules(false)
@@ -77,8 +78,8 @@ func runDeriveCommit(ca *commitArgs, out *latch) error {
 	// and says what is wrong with it.
 	commit, err := convcommit.Parse(string(message))
 	if err != nil {
-		out.logf("conventional=false")
-		out.logf("reason=%s", err)
+		out.Logf("conventional=false")
+		out.Logf("reason=%s", err)
 
 		return nil
 	}
@@ -89,11 +90,11 @@ func runDeriveCommit(ca *commitArgs, out *latch) error {
 		return err
 	}
 
-	out.logf("conventional=true")
-	out.logf("type=%s", commit.Type())
-	out.logf("scope=%s", commit.Scope())
-	out.logf("breaking=%t", commit.IsBreaking())
-	out.logf("bump=%s", decision.Requested())
+	out.Logf("conventional=true")
+	out.Logf("type=%s", commit.Type())
+	out.Logf("scope=%s", commit.Scope())
+	out.Logf("breaking=%t", commit.IsBreaking())
+	out.Logf("bump=%s", decision.Requested())
 
 	return nil
 }

@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"io"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 // stubHistory is the history a derive mode is handed. Every read can be made
@@ -77,15 +79,15 @@ func (s *stubHistory) Message(_ context.Context, rev string) (string, error) {
 }
 
 // withHistory hands e a scripted history to derive from.
-func withHistory(e *env, h deriveHistory, err error) {
+func withHistory(e *deriveEnv, h deriveHistory, err error) {
 	e.openDeriveGit = func(context.Context, string) (deriveHistory, error) { return h, err }
 }
 
 // runDeriveIn runs `stele derive` in e.
-func runDeriveIn(t *testing.T, e *env, args []string, stdout, stderr io.Writer) int {
+func runDeriveIn(t *testing.T, e *deriveEnv, args []string, stdout, stderr io.Writer) int {
 	t.Helper()
 
-	return runIn(t, e, append([]string{verbDerive}, args...), stdout, stderr)
+	return e.run(t.Context(), append([]string{verbDerive}, args...), stdout, stderr)
 }
 
 func TestDeriveCmdUsage(t *testing.T) {
@@ -105,90 +107,12 @@ func TestDeriveCmdUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			got := runDeriveIn(t, newTestEnv(t), tc.args, &stdout, &stderr)
-			if got != exitUsage || !strings.HasPrefix(stderr.String(), tc.want) {
-				t.Errorf("derive(%v) = %d, %q; want %d and %q", tc.args, got, stderr.String(), exitUsage, tc.want)
+			got := runDeriveIn(t, newDeriveTestEnv(t), tc.args, &stdout, &stderr)
+			if got != command.ExitUsage || !strings.HasPrefix(stderr.String(), tc.want) {
+				t.Errorf("derive(%v) = %d, %q; want %d and %q", tc.args, got, stderr.String(), command.ExitUsage, tc.want)
 			}
 		})
 	}
-}
-
-// TestDeriveHelp holds what the verb says of itself: the synopsis of its
-// modes, and the flags of each mode this file declares, whose defaults
-// are conventions a caller that passes none relies on. A text changed on
-// purpose is changed in its golden under testdata/derive-help too.
-func TestDeriveHelp(t *testing.T) {
-	t.Parallel()
-
-	golden := func(name string) string {
-		return readFile(t, filepath.Join("testdata", "derive-help", name+".golden"))
-	}
-
-	if got, want := deriveCommand().synopsis(), golden("synopsis"); got != want {
-		t.Errorf("synopsis =\n%s\nwant\n%s", got, want)
-	}
-
-	for _, mode := range []string{deriveVersion, deriveNotes, deriveBump, deriveReleasePlan, deriveCommit} {
-		var stdout, stderr bytes.Buffer
-
-		if code := runDeriveIn(t, newTestEnv(t), []string{mode, "-h"}, &stdout, &stderr); code != exitOK {
-			t.Fatalf("derive %s -h = %d, want %d (stderr: %s)", mode, code, exitOK, stderr.String())
-		}
-
-		// The flag package indents with a tab, which no text file of this
-		// tree holds.
-		got := strings.ReplaceAll(stdout.String(), "\t", "    ")
-		if want := golden(mode); got != want {
-			t.Errorf("derive %s -h =\n%s\nwant\n%s", mode, got, want)
-		}
-	}
-}
-
-// TestVerbHelp holds what the other verbs say of themselves the same
-// way: a synopsis, or one mode's flags, each in its golden under
-// testdata/verb-help.
-func TestVerbHelp(t *testing.T) {
-	t.Parallel()
-
-	for _, tt := range []struct {
-		golden string
-		says   func(t *testing.T) string
-	}{
-		{"assert", func(*testing.T) string { return assertCommand().synopsis() }},
-		{"verify", func(*testing.T) string { return verifyCommand().synopsis() }},
-		{"emit-manifest", func(t *testing.T) string {
-			t.Helper()
-
-			return modeHelp(t, verbEmit, emitManifest)
-		}},
-		{"verify-repro", func(t *testing.T) string {
-			t.Helper()
-
-			return modeHelp(t, verbVerify, modeRepro)
-		}},
-	} {
-		t.Run(tt.golden, func(t *testing.T) {
-			t.Parallel()
-
-			want := readFile(t, filepath.Join("testdata", "verb-help", tt.golden+".golden"))
-			if got := tt.says(t); got != want {
-				t.Errorf("help =\n%s\nwant\n%s", got, want)
-			}
-		})
-	}
-}
-
-// modeHelp is what one mode prints of its flags, with the flag package's
-// tabs as spaces: no text file of this tree holds one.
-func modeHelp(t *testing.T, verb, mode string) string {
-	t.Helper()
-
-	got := ranIn(t, newTestEnv(t), []string{verb, mode, "-h"})
-	if got.code != exitOK {
-		t.Fatalf("%s %s -h = %d, want %d (stderr: %s)", verb, mode, got.code, exitOK, got.stderr)
-	}
-
-	return strings.ReplaceAll(got.stdout, "\t", "    ")
 }
 
 // rangeHistory keeps the range it was asked for.
@@ -223,14 +147,14 @@ func TestDeriveAsksForTheRangeSinceTheBase(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e, hist := newTestEnv(t), &rangeHistory{stubHistory: &stubHistory{tags: tc.tags}}
+			e, hist := newDeriveTestEnv(t), &rangeHistory{stubHistory: &stubHistory{tags: tc.tags}}
 			withHistory(e, hist, nil)
 
 			var stdout, stderr bytes.Buffer
 
 			args := append([]string{"version", "--git-dir", "."}, tc.args...)
-			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
-				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitOK, stderr.String())
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitOK {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, command.ExitOK, stderr.String())
 			}
 
 			if !slices.Equal(hist.asked, tc.want) {
@@ -300,14 +224,14 @@ func TestDeriveRefusals(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newDeriveTestEnv(t)
 			withHistory(e, tc.hist, tc.open)
 
 			var stdout, stderr bytes.Buffer
 
 			args := append([]string{"version", "--git-dir", "."}, tc.args...)
-			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, command.ExitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.match) {
@@ -398,14 +322,14 @@ func TestDeriveVersionReports(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newDeriveTestEnv(t)
 			withHistory(e, tc.hist, nil)
 
 			var stdout, stderr bytes.Buffer
 
 			args := append([]string{"version", "--git-dir", "."}, tc.args...)
-			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
-				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitOK, stderr.String())
+			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitOK {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, command.ExitOK, stderr.String())
 			}
 
 			for _, want := range tc.want {
@@ -425,7 +349,7 @@ func TestDeriveVersionReports(t *testing.T) {
 
 // A tool that fails to say what it derived must not report success.
 func TestDeriveWriterFailure(t *testing.T) {
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withHistory(e, &stubHistory{
 		commits:  []string{"a"},
 		messages: map[string]string{"a": "feat: the first thing"},
@@ -433,27 +357,10 @@ func TestDeriveWriterFailure(t *testing.T) {
 
 	var stderr bytes.Buffer
 
-	if got := runDeriveIn(t, e, []string{"version", "--git-dir", "."}, failWriterI{}, &stderr); got != exitIO {
-		t.Errorf("derive = %d, want %d", got, exitIO)
-	}
-}
-
-func TestSplitTypes(t *testing.T) {
-	for _, tc := range []struct {
-		in   string
-		want int
-	}{
-		{in: "", want: 0},
-		{in: "feat", want: 1},
-		{in: "feat,fix", want: 2},
-		{in: " feat , fix ", want: 2},
-		{in: "feat,,fix,", want: 2},
-	} {
-		t.Run(tc.in, func(t *testing.T) {
-			if got := splitTypes(tc.in); len(got) != tc.want {
-				t.Errorf("splitTypes(%q) = %v, want %d entries", tc.in, got, tc.want)
-			}
-		})
+	if got := runDeriveIn(
+		t, e, []string{"version", "--git-dir", "."}, clitest.FailWriter{}, &stderr,
+	); got != command.ExitIO {
+		t.Errorf("derive = %d, want %d", got, command.ExitIO)
 	}
 }
 
@@ -555,7 +462,7 @@ func TestDeriveVersionReleaseAs(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newDeriveTestEnv(t)
 			withHistory(e, tc.hist, nil)
 
 			var stdout, stderr bytes.Buffer
@@ -563,8 +470,8 @@ func TestDeriveVersionReleaseAs(t *testing.T) {
 			code := runDeriveIn(t, e, append([]string{"version", "--git-dir", "."}, tc.args...), &stdout, &stderr)
 
 			if tc.refus != "" {
-				if code != exitRefused {
-					t.Fatalf("derive = %d, want %d (stdout: %s)", code, exitRefused, stdout.String())
+				if code != command.ExitRefused {
+					t.Fatalf("derive = %d, want %d (stdout: %s)", code, command.ExitRefused, stdout.String())
 				}
 
 				if !strings.Contains(stderr.String(), tc.refus) {
@@ -574,8 +481,8 @@ func TestDeriveVersionReleaseAs(t *testing.T) {
 				return
 			}
 
-			if code != exitOK {
-				t.Fatalf("derive = %d, want %d (stderr: %s)", code, exitOK, stderr.String())
+			if code != command.ExitOK {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", code, command.ExitOK, stderr.String())
 			}
 
 			for _, want := range tc.want {

@@ -1,0 +1,11 @@
+exit 0
+--- stdout
+["sbom-cargo-edtf-crate-0.4.2.spdx.json","sbom-pgrx-pg_edtf-pg16-0.4.2.spdx.json"]
+--- stderr
+assert: plans: class rust-crate: 1 planned obligation(s) judged
+assert: plans: class pgrx-extension: 1 planned obligation(s) judged
+assert: plans: 2 planned document(s) judged
+sbom-cargo-edtf-crate-0.4.2.spdx.json: 2 packages
+sbom-pgrx-pg_edtf-pg16-0.4.2.spdx.json: 2 packages
+edtf-0.4.2.spdx.json: 1 packages aggregated from 2 artifact(s)
+decision population: "sbom-cargo-edtf-crate-0.4.2.spdx.json","sbom-pgrx-pg_edtf-pg16-0.4.2.spdx.json"
