@@ -20,12 +20,14 @@ func TestFences(t *testing.T) {
 	clitest.WriteTree(t, dir, map[string]string{"guide.md": strings.Join([]string{
 		"# Guide", "```sh", "one", "", "  two", "```", "```sh tagged", "no", "```", "```json a.b", "{}", "```",
 		"- An item:", "", "  ```sh", "  three \\", "    four", "", "  ```", "10. ```sh", "    five", "    ```",
-		"> ```sh", "> six > out", "> ```", "````sh", "```", "seven", "````", "~~~sh", "eight", "~~~", "",
+		"> ```sh", "> six > out", "> ```", "````sh", "```", "seven", "````", "~~~sh", "eight", "~~~",
+		"```sh", "```js", "~~~ x", "~~~", "```", "",
 	}, "\n")})
 
 	for info, want := range map[string][]string{
 		"sh": {
 			"one\n\n  two\n", "three \\\n  four\n\n", "five\n", "six > out\n", "```\nseven\n", "eight\n",
+			"```js\n~~~ x\n~~~\n",
 		},
 		"sh tagged": {"no\n"}, "json a.b": {"{}\n"},
 	} {

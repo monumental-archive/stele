@@ -126,6 +126,12 @@ func TestWorst(t *testing.T) {
 		}
 	}
 
+	first := command.AsBlind(errors.New("the first"))
+	//nolint:errorlint // which of the two values came back, not what it wraps
+	if got := command.Worst(first, command.AsBlind(said)); got != first {
+		t.Errorf("of two alike Worst = %v, want the first", got)
+	}
+
 	if got := command.Worst(); got != nil {
 		t.Errorf("Worst of nothing = %v", got)
 	}

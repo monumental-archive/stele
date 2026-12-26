@@ -11,7 +11,8 @@ import (
 // the info string.
 var fenceLine = regexp.MustCompile("^((?:[ \t>]|(?:[-*+]|\\d+[.)])[ \t])*)(`{3,}|~{3,})(.*)$")
 
-// fence is one such line, read.
+// fence is one such line, read, the words of its info string one space
+// apart. The zero value is a line that is none.
 type fence struct{ held, marks, info string }
 
 // readFence reads a line as a fence, found false when it is none.
@@ -21,7 +22,7 @@ func readFence(line string) (fence, bool) {
 		return fence{}, false
 	}
 
-	return fence{held: found[1], marks: found[2], info: strings.TrimSpace(found[3])}, true
+	return fence{held: found[1], marks: found[2], info: strings.Join(strings.Fields(found[3]), " ")}, true
 }
 
 // Block is one fenced block: what its info string says after the tag it
@@ -72,9 +73,9 @@ func Tagged(tb testing.TB, path, tag string) []Block {
 		switch {
 		case !inside:
 			open, inside = at, found
-		case found && strings.HasPrefix(at.marks, open.marks) && at.info == "":
-			if rest, tagged := open.after(tag); tagged {
-				blocks = append(blocks, Block{Rest: rest, Body: text.String()})
+		case strings.HasPrefix(at.marks, open.marks) && at.info == "":
+			if rest, tagged := strings.CutPrefix(open.info+" ", tag+" "); tagged {
+				blocks = append(blocks, Block{Rest: strings.TrimSuffix(rest, " "), Body: text.String()})
 			}
 
 			inside = false
@@ -93,15 +94,6 @@ func Tagged(tb testing.TB, path, tag string) []Block {
 	}
 
 	return blocks
-}
-
-// after is what the info string says after tag, and false where it does
-// not begin with it as words of its own.
-func (f fence) after(tag string) (string, bool) {
-	rest, found := strings.CutPrefix(f.info, tag)
-	said := strings.TrimLeft(rest, " \t")
-
-	return said, found && (rest == "" || said != rest)
 }
 
 // within is a line of a block without what holds the block, which is

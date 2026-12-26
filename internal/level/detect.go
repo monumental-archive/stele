@@ -17,8 +17,9 @@
 package level
 
 import (
+	"cmp"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 	"time"
 
@@ -243,6 +244,9 @@ type Evidence struct {
 	Now time.Time
 }
 
+// repository is what this evidence is about, as every report names it.
+func (ev *Evidence) repository() string { return ev.Owner + "/" + ev.Repo }
+
 // HistoryFetch is one history fetch, as the report counts it.
 type HistoryFetch struct {
 	// FilterIgnored reports that the remote ignored the commits-only
@@ -359,7 +363,7 @@ func Assess(t Track, ev *Evidence) *Assessment {
 		shortfalls []Shortfall
 	)
 
-	repo := ev.Owner + "/" + ev.Repo
+	repo := ev.repository()
 
 	for lvl := 1; lvl <= t.ceiling; lvl++ {
 		reqs := RequirementsAt(t, lvl)
@@ -391,6 +395,7 @@ func Assess(t Track, ev *Evidence) *Assessment {
 
 			reasons = append(reasons, report.Fact{Name: o.req.ID, Value: value})
 
+			//mutants:equivalent conditional_binary 7 != > every other determination sorts after HELD
 			if o.out.Determination != Held {
 				shortfalls = append(shortfalls, Shortfall{
 					Subject: repo, Requirement: o.req, Determination: o.out.Determination, Reason: o.out.Reason,
@@ -453,7 +458,7 @@ func judgeLevel(reqs []Requirement, ev *Evidence) (Determination, []levelOutcome
 		}
 	}
 
-	sort.Slice(out, func(i, j int) bool { return out[i].req.ID < out[j].req.ID })
+	slices.SortFunc(out, func(a, b levelOutcome) int { return cmp.Compare(a.req.ID, b.req.ID) })
 
 	return fold, out
 }
@@ -572,9 +577,9 @@ func AssessPopulation(t Track, members []*Evidence, unlooked []string, now time.
 		facts      []report.Fact
 		determined int
 		shortfalls []Shortfall
-		weakest    string
-		lowest     = -1
 	)
+
+	supports := make([]int, 0, len(members))
 
 	// Seeded HELD and folded downward: a rung survives only if no
 	// member weakens it. Seeding empty would let an unrecorded rung
@@ -586,9 +591,9 @@ func AssessPopulation(t Track, members []*Evidence, unlooked []string, now time.
 
 	for _, ev := range members {
 		one := Assess(t, ev)
-		repo := ev.Owner + "/" + ev.Repo
 
-		facts = append(facts, report.Fact{Name: "member:" + repo, Value: one.Level()})
+		facts = append(facts, report.Fact{Name: "member:" + ev.repository(), Value: one.Level()})
+		supports = append(supports, one.Supports())
 		shortfalls = append(shortfalls, one.in.shortfalls...)
 		findings = append(findings, one.Report().Findings()...)
 
@@ -601,24 +606,25 @@ func AssessPopulation(t Track, members []*Evidence, unlooked []string, now time.
 				perLevel[r.Level] = r.Determination
 			}
 		}
-
-		if n := one.Supports(); lowest < 0 || n < lowest {
-			lowest, weakest = n, repo
-		}
 	}
 
 	for lvl := 1; lvl <= t.ceiling; lvl++ {
 		record(lad, lvl, perLevel[lvl], len(members))
 	}
 
+	weakest := members[slices.Index(supports, slices.Min(supports))]
+	facts = slices.Concat(
+		[]report.Fact{{Name: "weakest", Value: weakest.repository()}},
+		facts, unexercisedFacts(unlooked), fetchFacts(members...),
+	)
+
 	return Seal(t, lad, &Inputs{
 		Subject:          fmt.Sprintf("%d repositories", len(members)),
-		Weakest:          weakest,
 		InScope:          len(members) + len(unlooked),
 		Determined:       determined,
 		PopulationDetail: populationDetail,
 		Findings:         findings,
-		ExtraFacts:       append(append(facts, unexercisedFacts(unlooked)...), fetchFacts(members...)...),
+		ExtraFacts:       facts,
 		Now:              now,
 		shortfalls:       shortfalls,
 	})

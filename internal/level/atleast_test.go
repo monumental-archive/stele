@@ -106,6 +106,24 @@ func TestAtLeast(t *testing.T) {
 			want:  report.VerdictCannotJudge, asked: "at least SLSA_BUILD_LEVEL_2", unseen: "level 2: unread",
 		},
 		{
+			name: "nothing asked at the minimum, and nothing unseen", track: level.TrackBuild, minimum: 2,
+			build: func(l *level.Ladder) { l.Hold(1, "r"); l.Unclaimed(2, "no obligation"); l.Hold(3, "r") },
+			want:  report.VerdictFail, asked: "at least SLSA_BUILD_LEVEL_2",
+			finding: &report.Finding{
+				Subject: "acme/widget", Assertion: "at-least", Expected: "at least SLSA_BUILD_LEVEL_2",
+				Actual: "SLSA_BUILD_LEVEL_1", Detail: "level 2 does not hold: no obligation",
+			},
+		},
+		{
+			name: "refuted twice", track: level.TrackBuild, minimum: 3, want: report.VerdictFail,
+			build: func(l *level.Ladder) { l.Hold(1, "r"); l.Refute(2, "the first"); l.Refute(3, "the second") },
+			asked: three,
+			finding: &report.Finding{
+				Subject: "acme/widget", Assertion: "at-least", Expected: three, Actual: "SLSA_BUILD_LEVEL_1",
+				Detail: "level 2 does not hold: the first",
+			},
+		},
+		{
 			name: "the draft track", track: level.TrackDependency, minimum: 1, want: report.VerdictFail,
 			build: func(l *level.Ladder) { l.Refute(1, "no inventory") },
 			asked: "at least SLSA_DEPENDENCY_LEVEL_1",
@@ -184,5 +202,79 @@ func TestShortfalls(t *testing.T) {
 	fold := level.AssessPopulation(level.TrackBuild, []*level.Evidence{whole, tenant}, nil, epoch)
 	if got := fold.Shortfalls(); !slices.Equal(got, one) {
 		t.Errorf("a population's shortfalls = %+v, want its member's %+v", got, one)
+	}
+}
+
+// TestSubjectNamesTheBranchMeasured: the one track that measures a branch
+// says which, and no other names one.
+func TestSubjectNamesTheBranchMeasured(t *testing.T) {
+	t.Parallel()
+
+	ev := buildEvidence()
+	if got := level.Assess(level.TrackBuild, ev).Subject(); got != "acme/widget" {
+		t.Errorf("subject = %q, want the repository", got)
+	}
+
+	ev.Ref = "refs/heads/trunk"
+	if got := level.Assess(level.TrackSource, ev).Subject(); got != "acme/widget@refs/heads/trunk" {
+		t.Errorf("subject = %q, want the repository and its branch", got)
+	}
+}
+
+// TestRungReasonsCountTheirRequirements: what each rung says of its
+// requirements, and in which order a report lists them.
+func TestRungReasonsCountTheirRequirements(t *testing.T) {
+	t.Parallel()
+
+	ev := buildEvidence()
+	ev.Subjects[0].Verified = false
+	ev.Subjects[0].Cert.BuildSignerDigest = ""
+
+	a := level.Assess(level.TrackBuild, ev)
+
+	var reasons, listed []string
+	for _, r := range a.Rungs() {
+		reasons = append(reasons, r.Reason)
+	}
+
+	for _, f := range read(t, a).Facts {
+		if strings.HasPrefix(f.Name, "build/") {
+			listed = append(listed, f.Name)
+		}
+	}
+
+	if want := []string{
+		"0/2 requirement(s) established; contradicted: [build/provenance-distributed build/provenance-exists]",
+		"1/2 requirement(s) established; contradicted: [build/provenance-authentic]",
+		"2/3 requirement(s) established; unevaluated: [build/unforgeable]",
+	}; !slices.Equal(reasons, want) {
+		t.Errorf("the rungs say %q, want %q", reasons, want)
+	}
+
+	if want := []string{
+		"build/provenance-distributed", "build/provenance-exists", "build/hosted", "build/provenance-authentic",
+		"build/external-parameters-complete", "build/isolated", "build/unforgeable",
+	}; !slices.Equal(listed, want) {
+		t.Errorf("the report lists %q, want %q", listed, want)
+	}
+}
+
+// TestAPopulationNamesItsWeakest: the first of the lowest, wherever it
+// stands, and no other fact is before it but the shared ones.
+func TestAPopulationNamesItsWeakest(t *testing.T) {
+	t.Parallel()
+
+	member := func(name string, verified bool) *level.Evidence {
+		ev := buildEvidence()
+		ev.Repo, ev.Subjects[0].Verified = name, verified
+
+		return ev
+	}
+
+	fold := read(t, level.AssessPopulation(level.TrackBuild, []*level.Evidence{
+		member("whole", true), member("low", false), member("lower", false), member("other", true),
+	}, nil, epoch))
+	if got := fold.fact("weakest"); got != "acme/low" {
+		t.Errorf("weakest = %q, want acme/low", got)
 	}
 }

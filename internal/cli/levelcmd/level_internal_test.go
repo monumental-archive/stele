@@ -252,6 +252,12 @@ func TestLevelUsage(t *testing.T) {
 			want: `stele level: invalid value "source=" for flag -at-least: the source track has levels 1 to 4`,
 		},
 		{
+			name: "a minimum no number holds",
+			args: []string{"build", "--repo", "acme/widget", "--at-least", "99999999999999999999"},
+			want: `stele level build: invalid value "99999999999999999999" for flag -at-least:` +
+				" the build track has levels 1 to 3",
+		},
+		{
 			name: "a minimum of a track not judged",
 			args: []string{"build", "--repo", "acme/widget", "--at-least", "source=3"},
 			want: `stele level build: invalid value "source=3" for flag -at-least: this run does not judge "source", only build`,
@@ -264,6 +270,11 @@ func TestLevelUsage(t *testing.T) {
 		{
 			name: "a minimum of a board",
 			args: []string{"--repo", "acme/widget", "--at-least", "1", "--out-dir", "board"}, want: "stele level: " + published,
+		},
+		{
+			name: "a minimum of a board and of a published one",
+			args: []string{"--repo", "acme/widget", "--at-least", "1", "--out-dir", "board", "--published", "other"},
+			want: "stele level: " + published,
 		},
 		{
 			name: "a minimum of a published board",
