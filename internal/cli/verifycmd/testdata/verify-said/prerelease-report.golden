@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+{"target":"verify repro","subject":"acme/widget@v1.0.0","verdict":"PASS","population":{"size":1,"source":"evidence","detail":"first-build subjects under rebuild"},"facts":[{"name":"form","value":"pre-release"},{"name":"classesCompared","value":"go-binary"},{"name":"judgedArtifacts","value":"1"}]}
+--- stderr
+verify: repro: w.tar.gz reproduced

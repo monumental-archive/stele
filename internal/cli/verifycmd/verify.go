@@ -140,7 +140,7 @@ func verifyMode(ctx context.Context, e *verifyEnv, mode string, args []string) e
 
 	out := e.Progress(va.jsonOut)
 
-	outcome, err := runVerify(ctx, e, va, out)
+	proved, err := runVerify(ctx, e, va, out)
 	if out.Err != nil {
 		return command.AsOutput(out.Err)
 	}
@@ -151,7 +151,7 @@ func verifyMode(ctx context.Context, e *verifyEnv, mode string, args []string) e
 	}
 
 	if va.jsonOut {
-		if encErr := sealVerifyReport(va, outcome, err).Encode(e.Stdout); encErr != nil {
+		if encErr := sealVerifyReport(va, proved, err).Encode(e.Stdout); encErr != nil {
 			return command.AsOutput(encErr)
 		}
 	}
@@ -298,6 +298,7 @@ func (ra *reproArgs) check(targetsGiven bool) error {
 	// "every target" (.github#637, stele#223): omitting the flag is the
 	// claim that the rebuild covered the whole scope, and a matrix that
 	// rendered nothing into it would make that claim by accident.
+	//mutants:equivalent logical_binary 5 && == a flag that was not given is empty
 	if targetsGiven && strings.TrimSpace(ra.targets) == "" {
 		who := ra.class
 		if who == "" {
@@ -366,14 +367,10 @@ func runRepro(ctx context.Context, e *verifyEnv, ra *reproArgs) error {
 		return command.AsOutput(out.Err)
 	}
 
-	// The comparison is one recorded check per released artifact:
-	// verify carries no exceptions (below), so the journal's coverage
-	// answers nothing here — but a finding still reaches a report
-	// through the one door, whichever verb sealed it.
+	// verify carries no exceptions (below), so an artifact that
+	// reproduced has nothing to record: the journal is the door every
+	// finding reaches a report through, whichever command seals it.
 	j := report.NewJournal()
-	for i := range subjects {
-		j.Check(subjects[i].Name, "repro")
-	}
 
 	for _, d := range divergences {
 		j.Check(d.Name, "repro/"+d.Kind).
@@ -679,6 +676,7 @@ func reproSubjects(path string, policyAt *command.PolicyFlag, scope reproScope) 
 	var subjects []population.Artifact
 
 	for _, s := range listed {
+		//mutants:equivalent conditional_binary 6 == <= every other type sorts after it
 		if ev.Classify(s.Name) == evidence.TypeBuildSubject {
 			subjects = append(subjects, population.Artifact{Name: s.Name, SHA256: s.SHA256})
 		}
@@ -706,6 +704,7 @@ func reproFromManifest(raw []byte, scope reproScope) (*reproPopulation, error) {
 	// honest CANNOT_JUDGE for a class that built nothing, and a
 	// misspelling that seals the same way is a verdict nobody asked
 	// for.
+	//mutants:equivalent logical_binary 5 && == no manifest that parses declares a class with no name
 	if scope.class != "" && !doc.Declares(scope.class) {
 		return nil, fmt.Errorf("this release declared no class %q — it shipped %s",
 			scope.class, strings.Join(doc.Classes, ", "))
@@ -781,32 +780,16 @@ func newReproPopulation(
 	return p, nil
 }
 
-// verifyOutcome carries what a completed mode proved, for the report:
-// the population it covered and the facts worth reporting beside the
-// verdict. Built only by the mode runners from verdict accessors —
-// never from unverified inputs.
-type verifyOutcome struct {
-	pop   report.Population
-	facts []report.Fact
-}
-
-// sealVerifyReport turns a mode's outcome (or refusal) into the one
-// sealed report --json emits. A refusal is a FAIL over the declared
-// population with the engine's message as the finding; a refusal
+// sealVerifyReport turns what a mode proved (or its refusal) into the one
+// sealed report --json emits. A refusal is a FAIL over the population the
+// run had under test, with the engine's message as the finding; a refusal
 // before any population existed (an empty subject manifest) seals as
 // CANNOT_JUDGE by the population rule, which is the honest reading.
-func sealVerifyReport(va *verifyArgs, outcome *verifyOutcome, err error) *report.Report {
+func sealVerifyReport(va *verifyArgs, proved []report.Fact, err error) *report.Report {
 	subject := va.coords.Slug()
 	if va.tag != "" {
 		subject += "@" + va.tag
 	}
-
-	target := "verify " + va.mode
-
-	// What the run trusted travels with every verdict, clean or
-	// refused: a verification document that does not name its trust
-	// material has not said what it proved.
-	trusted := va.root.Facts()
 
 	// `verify` carries NO exceptions, by law rather than by omission
 	// (#147): it proves one artifact for a stranger, and an org file
@@ -814,30 +797,28 @@ func sealVerifyReport(va *verifyArgs, outcome *verifyOutcome, err error) *report
 	// artifact. Written-down defects belong to the corpus walk, which
 	// judges immutable history — assert's question, not this one's.
 	j := report.NewJournal()
-
-	if err == nil {
-		return report.Seal(target, subject, outcome.pop, j, report.NoCanary(), report.NoJudgedSet(),
-			append(trusted, outcome.facts...)...)
+	if err != nil {
+		j.Check(subject, va.mode).Diverged(err.Error())
 	}
 
-	j.Check(subject, va.mode).Diverged(err.Error())
-
-	return report.Seal(target, subject, declaredPop(va), j,
-		report.NoCanary(), report.NoJudgedSet(), trusted...)
+	// What the run trusted travels with every verdict, clean or
+	// refused: a verification document that does not name its trust
+	// material has not said what it proved.
+	return report.Seal("verify "+va.mode, subject, va.population(), j, report.NoCanary(), report.NoJudgedSet(),
+		append(va.root.Facts(), proved...)...)
 }
 
-// declaredPop reports what a refused run HAD under test: the subject
-// manifest for the release modes, the one branch ref for the walks.
-func declaredPop(va *verifyArgs) report.Population {
-	if va.mode == modeRelease || va.mode == modeVSA {
+// population is what a run has under test: the subject manifest for the
+// release modes, the one tag or the one branch for the others.
+func (va *verifyArgs) population() report.Population {
+	switch va.mode {
+	case modeRelease, modeVSA:
 		return report.PopulationFromEvidence(len(va.subjectList), "release subjects")
-	}
-
-	if va.mode == modeSourceVSA {
+	case modeSourceVSA:
 		return report.PopulationFromEvidence(1, "release tag")
+	default: // chain — the mode switch upstream admits no other value
+		return report.PopulationFromEvidence(1, "branch ref under walk")
 	}
-
-	return report.PopulationFromEvidence(1, "branch ref under walk")
 }
 
 // parseVerifyArgs parses flags, loads and validates every file input
@@ -890,8 +871,8 @@ func parseVerifyArgs(ctx context.Context, e *verifyEnv, mode string, args []stri
 
 // load reads and validates the file-backed inputs.
 func (va *verifyArgs) load(ctx context.Context, e *verifyEnv) error {
-	owner, repo, ok := strings.Cut(va.repo, "/")
-	if !ok || owner == "" || repo == "" {
+	owner, repo, _ := strings.Cut(va.repo, "/")
+	if owner == "" || repo == "" {
 		return errors.New("--repo must be owner/repo")
 	}
 
@@ -996,57 +977,15 @@ func (va *verifyArgs) loadSBOMs() error {
 }
 
 // runVerify runs the selected mode against real dependencies and
-// reports what it proved.
-func runVerify(ctx context.Context, e *verifyEnv, va *verifyArgs, out *command.Latch) (*verifyOutcome, error) {
-	if va.mode == modeRelease || va.mode == modeVSA {
-		if err := va.derive(ctx, e, out); err != nil {
-			return nil, err
-		}
-	}
-
-	pins := verify.Pins{Signer: va.signerPin, Machinery: va.machineryPin}
-
+// reports what it proved: the facts worth stating beside the verdict,
+// built by each mode from verdict accessors, never from unverified
+// inputs.
+func runVerify(ctx context.Context, e *verifyEnv, va *verifyArgs, out *command.Latch) ([]report.Fact, error) {
 	switch va.mode {
 	case modeRelease:
-		sboms := verify.SBOMs{Assets: va.sbomList, Planned: va.inventoryList}
-
-		verdict, err := verify.Release(
-			ctx, va.p, va.coords, va.subjectList, sboms, pins,
-			verify.NewStoreView(e.NewStore(va.noRetry)), va.bv, out.Logf,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		return &verifyOutcome{
-			pop:   report.PopulationFromEvidence(len(va.subjectList), "release subjects"),
-			facts: []report.Fact{{Name: factSourceRevision, Value: verdict.SourceRevision()}},
-		}, nil
+		return runRelease(ctx, e, va, out)
 	case modeVSA:
-		// The empty demand: a stranger has no evidence classes, and
-		// gets the whole universal obligation.
-		verdict, err := verify.VSA(
-			ctx, va.p, va.coords, va.subjectList, pins, verify.NewStoreView(e.NewStore(va.noRetry)), va.bv, out.Logf,
-			verify.EnrichmentDemand{},
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		facts := []report.Fact{{Name: "verifiedLevels", Value: strings.Join(verdict.Levels(), " ")}}
-
-		// The commit the release was built from, as the verified
-		// enrichment claims it — present only where the policy
-		// declares that obligation, because a verdict alone does not
-		// carry it.
-		if rev := verdict.SourceRevision(); rev != "" {
-			facts = append(facts, report.Fact{Name: factSourceRevision, Value: rev})
-		}
-
-		return &verifyOutcome{
-			pop:   report.PopulationFromEvidence(len(va.subjectList), "release subjects"),
-			facts: facts,
-		}, nil
+		return runVSA(ctx, e, va, out)
 	case modeSourceVSA:
 		return runSourceVSA(ctx, e, va, out)
 	default: // chain — the mode switch upstream admits no other value
@@ -1054,10 +993,60 @@ func runVerify(ctx context.Context, e *verifyEnv, va *verifyArgs, out *command.L
 	}
 }
 
+// runRelease verifies every attestation of one release.
+func runRelease(ctx context.Context, e *verifyEnv, va *verifyArgs, out *command.Latch) ([]report.Fact, error) {
+	if err := va.derive(ctx, e, out); err != nil {
+		return nil, err
+	}
+
+	verdict, err := verify.Release(
+		ctx, va.p, va.coords, va.subjectList, verify.SBOMs{Assets: va.sbomList, Planned: va.inventoryList}, va.pins(),
+		verify.NewStoreView(e.NewStore(va.noRetry)), va.bv, out.Logf,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return []report.Fact{{Name: factSourceRevision, Value: verdict.SourceRevision()}}, nil
+}
+
+// runVSA reads the published verdict as a consumer does.
+func runVSA(ctx context.Context, e *verifyEnv, va *verifyArgs, out *command.Latch) ([]report.Fact, error) {
+	if err := va.derive(ctx, e, out); err != nil {
+		return nil, err
+	}
+
+	// The empty demand: a stranger has no evidence classes, and gets
+	// the whole universal obligation.
+	verdict, err := verify.VSA(
+		ctx, va.p, va.coords, va.subjectList, va.pins(), verify.NewStoreView(e.NewStore(va.noRetry)), va.bv, out.Logf,
+		verify.EnrichmentDemand{},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	facts := []report.Fact{{Name: "verifiedLevels", Value: strings.Join(verdict.Levels(), " ")}}
+
+	// The commit the release was built from, as the verified enrichment
+	// claims it — present only where the policy declares that
+	// obligation, because a verdict alone does not carry it.
+	if rev := verdict.SourceRevision(); rev != "" {
+		facts = append(facts, report.Fact{Name: factSourceRevision, Value: rev})
+	}
+
+	return facts, nil
+}
+
+// pins are the commits the run holds each signing identity to.
+func (va *verifyArgs) pins() verify.Pins {
+	return verify.Pins{Signer: va.signerPin, Machinery: va.machineryPin}
+}
+
 // runWalk runs the chain walk. The honest computed level moved to
 // `stele level source` — one level computation, in the package that
 // owns the ladder.
-func runWalk(ctx context.Context, e *verifyEnv, va *verifyArgs, out *command.Latch) (*verifyOutcome, error) {
+func runWalk(ctx context.Context, e *verifyEnv, va *verifyArgs, out *command.Latch) ([]report.Fact, error) {
 	branch, err := va.p.Source.Branch(va.ref)
 	if err != nil {
 		return nil, fmt.Errorf("verify: %w", err)
@@ -1082,8 +1071,5 @@ func runWalk(ctx context.Context, e *verifyEnv, va *verifyArgs, out *command.Lat
 		facts = append(facts, report.Fact{Name: "identityChangedAt", Value: rev})
 	}
 
-	return &verifyOutcome{
-		pop:   report.PopulationFromEvidence(1, "branch ref under walk"),
-		facts: facts,
-	}, nil
+	return facts, nil
 }

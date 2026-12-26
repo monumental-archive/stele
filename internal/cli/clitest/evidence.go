@@ -104,8 +104,10 @@ func DeepSnapshot(tb testing.TB, rewrite func(files map[string]string)) Deep {
 		}
 
 		stub := *p.Evidence.Publish.StubPath
+		//mutants:equivalent string_literal 60 "acme" "" the policy names one signer for every repository
+		//mutants:equivalent string_literal 68 "widget" "" the policy names one signer for every repository
 		signer := p.Verify().Trust.Provenance.SignerWorkflow.For("acme", "widget")
-		calls := func(workflow, pin string) string { return "jobs:\n  call:\n    uses: " + workflow + "@" + pin + "\n" }
+		calls := func(workflow, pin string) string { return "jobs:\n  call:\n    uses: " + workflow + "@" + pin }
 
 		// A snapshot holds a file's path as one escaped segment.
 		pinned := "snap/acme/widget/files/v1.0.0/" + url.PathEscape(stub)

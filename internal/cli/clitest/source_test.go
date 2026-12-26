@@ -67,6 +67,10 @@ func TestSourceRepoIsLinked(t *testing.T) {
 		t.Errorf("the ledger notes %v, want %v", noted, want)
 	}
 
+	if author := r.Git("log", "-1", "--format=%an <%ae>", "refs/notes/commits"); author != "t <t@example.com>" {
+		t.Errorf("the ledger was written by %s", author)
+	}
+
 	got, err := verify.Chain(p, verify.Repository{Owner: "acme", Name: "widget"}, main, h, r.BV, t.Logf)
 	if err != nil || got.Links() != len(want) {
 		t.Errorf("verify.Chain = %+v, %v, want %d links", got, err, len(want))
@@ -87,36 +91,72 @@ func TestSourceRepoPublishesAVerdict(t *testing.T) {
 	chains := verify.NewProtectedChains(p, at.Repository(), opened(t, r), r.BV, t.Logf)
 
 	got, err := verify.SourceVSA(t.Context(), p, at, verify.Pins{Machinery: clitest.MachineryPin}, commit, chains,
-		r.SourceVerdict("v1.0.0"), r.BV)
+		r.SourceVerdict(clitest.Policy, "v1.0.0"), r.BV)
 	if want := []string{"SLSA_SOURCE_LEVEL_3", "ORG_SOURCE_GATED"}; err != nil || got.Commit() != commit ||
 		!slices.Equal(got.Levels(), want) {
 		t.Errorf("verify.SourceVSA = %+v, %v, want the link's levels at %s", got, err, commit)
 	}
 }
 
-// TestSourceRepoRefusals: what cannot be linked, or has no link to state
+// TestSourceRepoRefusals: what cannot be linked, or has nothing to state
 // a verdict from, fails the test that asked, by name.
 func TestSourceRepoRefusals(t *testing.T) {
 	t.Parallel()
 
 	absent := strings.Repeat("e", 40)
+	noVerdict := clitest.PolicyObject(t, clitest.Policy)
+
+	trusted, ok := noVerdict["trust"].(map[string]any)
+	if !ok {
+		t.Fatal("the policy declares no trust")
+	}
+
+	delete(trusted, "verdict")
+
+	linking := func(doc string) func(r *clitest.SourceRepo) {
+		return func(r *clitest.SourceRepo) { r.Link(doc, absent) }
+	}
+	stating := func(doc, tag string, linked bool) func(r *clitest.SourceRepo) {
+		return func(r *clitest.SourceRepo) {
+			commit := r.Commit("one")
+			r.Lightweight(tag, commit)
+
+			if linked {
+				r.Link(clitest.Policy, commit)
+			}
+
+			r.SourceVerdict(doc, tag)
+		}
+	}
 
 	for name, tt := range map[string]struct {
 		ask  func(r *clitest.SourceRepo)
 		want string
 	}{
-		"a policy that is none": {func(r *clitest.SourceRepo) { r.Link("{}", absent) }, "linking " + absent + ": policy: "},
-		"a commit that is not there": {
-			func(r *clitest.SourceRepo) { r.Link(clitest.Policy, absent) }, "linking " + absent + ": ",
+		"a policy that is none":      {linking("{}"), "linking " + absent + ": policy: "},
+		"a commit that is not there": {linking(clitest.Policy), "linking " + absent + ": gitrepo: ancestry "},
+		"a branch the policy does not protect": {
+			linking(strings.Replace(clitest.Policy, `"name": "main"`, `"name": "trunk"`, 1)),
+			"linking " + absent + `: policy: "refs/heads/main" is not a protected branch`,
 		},
 		"a repository that is gone": {func(r *clitest.SourceRepo) {
 			r.Dir = filepath.Join(r.Dir, "gone")
 			r.Link(clitest.Policy, absent)
 		}, "linking " + absent + ": gitrepo: "},
-		"a tag on a commit with no link": {func(r *clitest.SourceRepo) {
-			r.Lightweight("v1.0.0", r.Commit("one"))
-			r.SourceVerdict("v1.0.0")
-		}, "the source verdict of v1.0.0: "},
+		"a verdict under a policy that is none": {
+			stating("{}", "v1.0.0", true), "the source verdict of v1.0.0: policy: ",
+		},
+		"a verdict on a commit with no link": {
+			stating(clitest.Policy, "v1.0.0", false),
+			"the source verdict of v1.0.0: commit ",
+		},
+		"a verdict for a tag that is no release's": {
+			stating(clitest.Policy, "other", true), "the source verdict of other: verify: tag ",
+		},
+		"a verdict the policy names no signer of": {
+			stating(string(clitest.MustMarshal(t, noVerdict)), "v1.0.0", true),
+			"the source verdict of v1.0.0: verify: the policy declares no trust.verdict",
+		},
 	} {
 		dir := t.TempDir()
 
@@ -130,5 +170,10 @@ func TestSourceRepoRefusals(t *testing.T) {
 		if len(got.Said) != 1 || !strings.HasPrefix(got.Said[0], tt.want) || strings.Contains(got.Blamed, "clitest.") {
 			t.Errorf("%s: refused %+v, want %q", name, got, tt.want)
 		}
+	}
+
+	nowhere := tbtest.Refused(t, "", func(tb testing.TB) { tb.Helper(); clitest.NewSourceRepo(tb) })
+	if len(nowhere.Said) != 1 || nowhere.Blamed != "" {
+		t.Errorf("with nowhere to build: refused %+v, want one refusal at the call", nowhere)
 	}
 }

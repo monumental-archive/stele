@@ -12,8 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
+
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // vsaStatement passes every check the vsa mode makes when served by
@@ -170,6 +173,18 @@ func TestVerifyUsageRefusals(t *testing.T) {
 				t.Errorf("stderr = %q, want it to name %q", stderr.String(), tt.want)
 			}
 		})
+	}
+}
+
+// TestVerifyNamesARepository: an owner and a name, or no run.
+func TestVerifyNamesARepository(t *testing.T) {
+	t.Parallel()
+
+	for _, repo := range []string{"", "/", "solo", "/widget", "acme/"} {
+		got := newVerifyEnv(clitest.NewEnv(t)).ran(t, []string{"verify", "chain", "--repo", repo})
+		if got.Code != command.ExitUsage || got.Stderr != "stele verify chain: --repo must be owner/repo\n" {
+			t.Errorf("--repo %q ended %+v", repo, got)
+		}
 	}
 }
 
@@ -349,4 +364,68 @@ func factOf(doc *clitest.Report, name string) string {
 	}
 
 	return ""
+}
+
+// TestVerifyVSAReportsWhatTheVerdictAndItsEnrichmentName: every level the
+// verdict claims, and, where the policy declares the obligation, the
+// commit the enrichment claim names.
+func TestVerifyVSAReportsWhatTheVerdictAndItsEnrichmentName(t *testing.T) {
+	t.Parallel()
+
+	const (
+		claimType = "https://acme.example/attestations/build-enrichment/v1"
+		lock      = "https://github.com/acme/canon/blob/abc/mise.lock"
+	)
+
+	verdict := strings.Replace(vsaStatement, `["SLSA_BUILD_LEVEL_3"]`, `["SLSA_BUILD_LEVEL_3", "ORG_BUILT"]`, 1)
+	claim := `{
+	  "_type": "https://in-toto.io/Statement/v1",
+	  "subject": [{"name": "app.tar.gz", "digest": {"sha256": "` + clitest.SubjectSHA + `"}}],
+	  "predicateType": "` + claimType + `",
+	  "predicate": {
+	    "resourceUri": "pkg:github/acme/widget@v1.2.3",
+	    "sourceRevision": {"uri": "https://github.com/acme/widget", "digest": {"gitCommit": "` + clitest.ReleaseRev + `"}},
+	    "policy": {"uri": "https://github.com/acme/canon/blob/abc/policy.json",
+	      "digest": {"sha256": "` + clitest.SubjectSHA + `"}},
+	    "resolvedDependencies": [{"name": "toolbelt-lock", "uri": "` + lock + `",
+	      "digest": {"sha256": "` + clitest.SubjectSHA + `"}}]
+	  }
+	}`
+
+	bv := clitest.TruthfulBV{
+		Issuer: "https://token.actions.githubusercontent.com", ByRaw: map[string]*clitest.Prepared{},
+	}
+
+	var held []verify.StoredBundle
+
+	for name, statement := range map[string]string{"verdict": verdict, "claim": claim} {
+		raw := []byte(`{"prepared":"` + name + `"}`)
+		held = append(held, verify.StoredBundle{URI: "https://store.example/" + name, Bundle: raw})
+		bv.ByRaw[string(raw)] = &clitest.Prepared{
+			Raw:       raw,
+			SAN:       "https://github.com/acme/canon/.github/workflows/verify-release.yml@" + clitest.MachineryPin,
+			Digests:   map[string]bool{clitest.SubjectSHA: true},
+			Statement: []byte(statement), Extensions: certificate.Extensions{BuildSignerDigest: clitest.MachineryPin},
+		}
+	}
+
+	px := clitest.NewInputs(t)
+	policyPath := clitest.WritePolicy(t, strings.Replace(clitest.Policy, `"runnerEnvironments": ["github-hosted"]`,
+		`"runnerEnvironments": ["github-hosted"], "enrichment": {"predicateType": "`+claimType+`",
+		"required": ["toolbelt-lock"], "permitted": ["Cargo.lock"]}`, 1))
+
+	got := scriptedVerify(t, bv, clitest.MapStore{clitest.SubjectSHA: held}).ran(t, []string{
+		"verify", "vsa", "--json", "--policy", policyPath, "--trusted-root", px.Root,
+		"--repo", "acme/widget", "--tag", "v1.2.3", "--subjects", px.Subjects,
+		"--signer-digest", clitest.SignerPin, "--machinery-digest", clitest.MachineryPin,
+	})
+	if got.Code != command.ExitOK {
+		t.Fatalf("the run ended %+v", got)
+	}
+
+	doc := clitest.DecodeReport(t, got.Stdout)
+	if levels, rev := factOf(doc, "verifiedLevels"), factOf(doc, factSourceRevision); levels !=
+		"ORG_BUILT SLSA_BUILD_LEVEL_3" || rev != clitest.ReleaseRev {
+		t.Errorf("the report states levels %q at %q, want both levels at %s", levels, rev, clitest.ReleaseRev)
+	}
 }

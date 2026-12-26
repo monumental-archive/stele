@@ -127,7 +127,7 @@ func (w *sourceWorld) signedLink(t *testing.T, rev string, levels []string) []by
 func newSourceWorld(t *testing.T) *sourceWorld {
 	t.Helper()
 
-	w := &sourceWorld{ReleaseWorld: clitest.NewReleaseWorld(t), repo: gittest.New(t)}
+	w := &sourceWorld{ReleaseWorld: clitest.NewReleaseWorld(), repo: gittest.New(t)}
 	w.commit = w.repo.Commit("feat: the release")
 	w.tagged = w.commit
 

@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"os"
 	"path/filepath"
 	"strings"
@@ -394,7 +395,7 @@ func TestVerifyBaseJSON(t *testing.T) {
 	e := recordedForge(t)
 
 	got := runBase(t, e, basePolicy(),
-		append(refArgs(debianRef, labPgRef, labPgRef), "--trusted-root", publicGood(t), "--json")...)
+		append(refArgs(debianRef, debianRef, labPgRef, labPgRef), "--trusted-root", publicGood(t), "--json")...)
 	if got.Code != command.ExitOK {
 		t.Fatalf("code = %d\nstdout: %s\nstderr: %s", got.Code, got.Stdout, got.Stderr)
 	}
@@ -477,6 +478,8 @@ func TestVerifyBaseUsage(t *testing.T) {
 		{"an unexpected argument", "", []string{"x"}, `unexpected argument "x" — every reference is passed as --ref`},
 		{"an empty reference", "", []string{"--ref", " "}, "an empty --ref is refused rather than dropped"},
 		{"a binding with no value", "", []string{"--bind", "major"}, `--bind "major" is not <group>=<value>`},
+		{"a binding that is nothing", "", []string{"--bind", "="}, `--bind "=" is not <group>=<value>`},
+		{"a binding with an empty value", "", []string{"--bind", "major="}, `--bind "major=" is not <group>=<value>`},
 		{"a binding with no group", "", []string{"--bind", "=14"}, `--bind "=14" is not <group>=<value>`},
 		{
 			"one group bound twice", "",
@@ -489,6 +492,11 @@ func TestVerifyBaseUsage(t *testing.T) {
 			" nothing to judge a base against"},
 		{
 			"facts asked of no upstream reference", "", append(refArgs(latestRef), "--facts-out", "f.json"),
+			"--bind and --facts-out describe one upstream image, and 0 of the references are under an upstream entry",
+		},
+		{
+			"a binding and facts asked of no upstream reference", "",
+			append(refArgs(latestRef), "--bind", "major=14", "--facts-out", "f.json"),
 			"--bind and --facts-out describe one upstream image, and 0 of the references are under an upstream entry",
 		},
 		{
@@ -715,5 +723,21 @@ func TestVerifyBaseWriteFailures(t *testing.T) {
 	} {
 		e.sweep(t, append([]string{"verify", "base", "--policy", policy, "--trusted-root", root},
 			args...))
+	}
+}
+
+// TestRepeatedFlagsPrint: a repeatable flag prints what it was given, the
+// references in the order the build names them and the others by name.
+func TestRepeatedFlagsPrint(t *testing.T) {
+	t.Parallel()
+
+	for want, given := range map[string]flag.Value{
+		"b,a":   &baseRefs{"b", "a"},
+		"c,d":   &baseBinds{"d": "1", "c": "2"},
+		"go,oc": &buildInputs{"oc": "1", "go": "2"},
+	} {
+		if got := given.String(); got != want {
+			t.Errorf("printed %q, want %q", got, want)
+		}
 	}
 }

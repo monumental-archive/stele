@@ -310,7 +310,8 @@ func TestVerifyDerivationUsageRefusals(t *testing.T) {
 		{
 			name: "no --subjects, and no evidence section to derive them from",
 			args: func(w *derivedWorld) []string { return w.vsa("--policy", clitest.WritePolicy(t, clitest.Policy)) },
-			want: "--subjects is required: the policy declares no evidence section",
+			want: "--subjects is required: the policy declares no evidence section, which is what says where a release" +
+				" states its subjects\n",
 		},
 		{
 			name: "release mode: no --sboms, and no evidence section to derive them from",
@@ -322,7 +323,8 @@ func TestVerifyDerivationUsageRefusals(t *testing.T) {
 					"--repo", "acme/widget", "--tag", "v1.0.0", "--subjects", subjects,
 				}
 			},
-			want: "--sboms is required: the policy declares no evidence section",
+			want: "--sboms is required: the policy declares no evidence section, which is what says where a release" +
+				" states its SBOM assets\n",
 		},
 		{
 			name: "an unreadable policy",
@@ -736,6 +738,10 @@ func TestSBOMsAreDerivedForAReleaseAlone(t *testing.T) {
 	for _, mode := range []string{modeRelease, modeVSA, modeSourceVSA, modeChain, modeRepro} {
 		if got := (&verifyArgs{mode: mode}).sbomsDerived(); got != (mode == modeRelease) {
 			t.Errorf("%s: SBOMs derived = %v", mode, got)
+		}
+
+		if (&verifyArgs{mode: mode, sboms: "given"}).sbomsDerived() {
+			t.Errorf("%s: SBOMs derived over the ones given", mode)
 		}
 	}
 }

@@ -18,6 +18,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -35,21 +37,16 @@ type buildInputs map[string]string
 
 // String implements flag.Value.
 func (b *buildInputs) String() string {
-	names := make([]string, 0, len(*b))
-	for class := range *b {
-		names = append(names, class)
-	}
-
-	return strings.Join(names, ",")
+	return strings.Join(slices.Sorted(maps.Keys(*b)), ",")
 }
 
 // Set implements flag.Value. One class has one output per build:
 // naming it twice is two answers for what that build produced.
 func (b *buildInputs) Set(v string) error {
-	class, path, ok := strings.Cut(v, "=")
+	class, path, _ := strings.Cut(v, "=")
 
 	class, path = strings.TrimSpace(class), strings.TrimSpace(path)
-	if !ok || class == "" || path == "" {
+	if class == "" || path == "" {
 		return fmt.Errorf("%q is not <class>=<path>", v)
 	}
 
@@ -131,10 +128,6 @@ func runPreReleaseRepro(ctx context.Context, e *verifyEnv, pa *preReleaseArgs) e
 
 	for _, r := range run.reads {
 		divergences := verify.Repro(verify.ReproSets{Judged: r.first, Rebuilt: r.rebuilt, Published: r.first}, out.Logf)
-
-		for i := range r.first {
-			j.Check(r.first[i].Name, "repro")
-		}
 
 		judged += len(r.first)
 

@@ -1,0 +1,5 @@
+exit 1
+--- stdout
+{"target":"verify chain","subject":"acme/widget","verdict":"FAIL","population":{"size":1,"source":"evidence","detail":"branch ref under walk"},"facts":[{"name":"trustedRoot","value":"file ROOT"},{"name":"trustedRootSha256","value":"e0bc7dff230ef5e936af89093301678fd3ee3100fb3d4a45431a04bfde1f7f3b"}],"findings":[{"subject":"acme/widget","assertion":"chain","detail":"verify: no chain founded on this branch — an unactivated repository is silent by construction"}]}
+--- stderr
+verify: no chain founded on this branch — an unactivated repository is silent by construction

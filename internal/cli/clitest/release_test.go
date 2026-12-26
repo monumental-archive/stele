@@ -17,7 +17,7 @@ import (
 func TestReleaseWorldVerifies(t *testing.T) {
 	t.Parallel()
 
-	w := clitest.NewReleaseWorld(t)
+	w := clitest.NewReleaseWorld()
 	manifests := w.Manifests(t)
 
 	subjects, err := command.DigestManifest("the subjects", manifests.Subjects)
@@ -50,12 +50,38 @@ func TestReleaseWorldVerifies(t *testing.T) {
 	}
 }
 
+// TestReleaseWorldIsServed: the store answers for each digest with the
+// bundles over it, and names where each is kept.
+func TestReleaseWorldIsServed(t *testing.T) {
+	t.Parallel()
+
+	const (
+		prov = `https://store.example/prov {"prepared": "provenance"}`
+		dec  = `https://store.example/dec {"prepared": "decision"}`
+	)
+
+	w := clitest.NewReleaseWorld()
+
+	for digest, want := range map[string][]string{w.AppSHA: {prov}, w.SBOMSHA: {prov, dec}, "unknown": nil} {
+		held, err := w.Store.Bundles(t.Context(), "acme/widget", digest)
+
+		var got []string
+		for _, b := range held {
+			got = append(got, b.URI+" "+string(b.Bundle))
+		}
+
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("Bundles(%s) = %q, %v, want %q", digest, got, err, want)
+		}
+	}
+}
+
 // TestReleaseWorldNeedsSomewhereToWrite: a world whose manifests cannot
 // be written fails the test that asked for them.
 func TestReleaseWorldNeedsSomewhereToWrite(t *testing.T) {
 	t.Parallel()
 
-	w := clitest.NewReleaseWorld(t)
+	w := clitest.NewReleaseWorld()
 
 	got := tbtest.Refused(t, "", func(tb testing.TB) { tb.Helper(); w.Manifests(tb) })
 	if len(got.Said) != 1 || got.Blamed != "" {

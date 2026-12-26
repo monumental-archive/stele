@@ -62,8 +62,8 @@ func (b *baseBinds) String() string { return strings.Join(slices.Sorted(maps.Key
 
 // Set implements flag.Value.
 func (b *baseBinds) Set(v string) error {
-	group, value, ok := strings.Cut(v, "=")
-	if !ok || group == "" || value == "" {
+	group, value, _ := strings.Cut(v, "=")
+	if group == "" || value == "" {
 		return fmt.Errorf("--bind %q is not <group>=<value>", v)
 	}
 
@@ -166,6 +166,7 @@ func checkUpstreamFlags(claims []baseClaim, binds baseBinds, factsOut string) er
 // one of stages only), or none of the distinct references named any
 // declaration claims.
 func nothingToJudge(refs int) string {
+	//mutants:equivalent conditional_binary 5 == <= a count is never negative
 	if refs == 0 {
 		return "no base to judge — the build names no base reference (scratch, or stages only)"
 	}
@@ -268,6 +269,7 @@ func parseBaseArgs(e *verifyEnv, args []string) (*baseArgs, error) {
 	}
 
 	switch {
+	//mutants:equivalent conditional_binary 7 > != a count is never negative
 	case fs.NArg() > 0:
 		return nil, command.UsageOf(
 			gateName, fmt.Errorf("unexpected argument %q — every reference is passed as --ref", fs.Arg(0)),

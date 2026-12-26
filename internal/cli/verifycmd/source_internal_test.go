@@ -46,7 +46,7 @@ func publish(t *testing.T, releases ...string) *publication {
 	r.Link(clitest.Policy, commit)
 	r.Annotated("v1.2.3", commit, tagger, true)
 
-	envelope, assets := string(r.SourceVerdict("v1.2.3")), map[string]string{}
+	envelope, assets := string(r.SourceVerdict(clitest.Policy, "v1.2.3")), map[string]string{}
 	for _, tag := range releases {
 		assets["acme/widget/releases/"+tag+"/assets/source-verdict.json"] = envelope
 	}
@@ -57,16 +57,24 @@ func publish(t *testing.T, releases ...string) *publication {
 	return &publication{repo: r, commit: commit, forge: clitest.SnapshotAt(t, dir)}
 }
 
-// verify runs `stele verify source-vsa` for one tag. The extra flags come
-// last, so they win.
-func (p *publication) verify(t *testing.T, policy, tag string, extra ...string) clitest.Ran {
+// env is an environment that trusts what the publisher signed and reads
+// the forge it published on.
+func (p *publication) env(t *testing.T) *verifyEnv {
 	t.Helper()
 
 	e := newVerifyEnv(clitest.NewEnv(t))
 	e.proves(p.repo.BV)
 	e.reads(p.forge)
 
-	return e.ran(t, append([]string{
+	return e
+}
+
+// verify runs `stele verify source-vsa` for one tag. The extra flags come
+// last, so they win.
+func (p *publication) verify(t *testing.T, policy, tag string, extra ...string) clitest.Ran {
+	t.Helper()
+
+	return p.env(t).ran(t, append([]string{
 		"verify", "source-vsa", "--policy", policy, "--trusted-root", clitest.NewInputs(t).Root,
 		"--repo", "acme/widget", "--tag", tag, "--git-dir", p.repo.Dir, "--machinery-digest", clitest.MachineryPin,
 	}, extra...))
@@ -158,13 +166,13 @@ func TestVerifySourceVSARefusals(t *testing.T) {
 			"a policy naming no asset", "v1.2.3",
 			[]string{"--policy", bare},
 			command.ExitUsage,
-			"the policy declares no evidence.sourceVerdictBundle",
+			"the policy declares no evidence.sourceVerdictBundle — there is no asset a source verdict is published as\n",
 		},
 		{
 			"a policy with no evidence section", "v1.2.3",
 			[]string{"--policy", clitest.WritePolicy(t, clitest.Policy)},
 			command.ExitUsage,
-			"the policy declares no evidence.sourceVerdictBundle",
+			"the policy declares no evidence.sourceVerdictBundle — there is no asset a source verdict is published as\n",
 		},
 	}
 
@@ -185,7 +193,8 @@ func TestVerifySourceVSAWithoutASourceSection(t *testing.T) {
 	policyPath := verdictPolicy(t)
 
 	run := w.verify(t, clitest.WithoutSection(t, policyPath, "source"), "v1.2.3")
-	if run.Code != command.ExitRefused || !strings.Contains(run.Stderr, "the policy declares no source section") {
+	if want := "the policy declares no source section — a source verdict names its resource\n"; run.Code !=
+		command.ExitRefused || !strings.Contains(run.Stderr, want) {
 		t.Fatalf("Run = %d, stderr %q", run.Code, run.Stderr)
 	}
 }

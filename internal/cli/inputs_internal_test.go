@@ -229,7 +229,7 @@ func TestNotesRenderRefusals(t *testing.T) {
 // stranger reads the policy it was judged against, so a run that
 // cannot say refuses rather than emitting a verdict nobody can check.
 func TestEmitVSARefusesAnUnnameablePolicy(t *testing.T) {
-	w := clitest.NewReleaseWorld(t)
+	w := clitest.NewReleaseWorld()
 	e := scriptedEmit(t, w.BV, w.Store)
 
 	px := clitest.NewInputs(t)

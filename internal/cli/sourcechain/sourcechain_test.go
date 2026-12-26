@@ -188,7 +188,7 @@ func TestReadVerdict(t *testing.T) {
 
 	for _, tag := range tags {
 		r.Annotated(tag, commit, "minter", true)
-		envelopes[tag] = r.SourceVerdict(tag)
+		envelopes[tag] = r.SourceVerdict(clitest.Policy, tag)
 	}
 
 	doc, err := policyfile.Load([]byte(clitest.Policy))

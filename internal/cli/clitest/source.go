@@ -68,7 +68,7 @@ func (r *SourceRepo) Link(doc, rev string) {
 		WorkflowRef: strings.TrimPrefix(san, "https://github.com/"),
 		ActorLogin:  "octocat", ActorID: "583231", MachineryRef: MachineryPin, PolicyURI: statedURI,
 		Claims: &claims.Payload{
-			RulesReadAt: &readAt, RulesetsUpdatedAt: &[]int64{1},
+			RulesReadAt: &readAt, RulesetsUpdatedAt: &[]int64{},
 			Controls: &[]chain.Control{{Property: &property, Evidence: jsonx.Raw(`[{"rule": "live"}]`)}},
 		},
 	}, r.git(what, p.Source), signer{bv: r.BV, san: san}, r.BV, time.Now, r.tb.Logf)
@@ -78,16 +78,17 @@ func (r *SourceRepo) Link(doc, rev string) {
 }
 
 // SourceVerdict is the envelope `stele emit source-vsa` publishes for a
-// tag on a linked commit, under Policy.
-func (r *SourceRepo) SourceVerdict(tag string) []byte {
+// tag on a linked commit, under a policy document that names one verifier
+// for every repository.
+func (r *SourceRepo) SourceVerdict(doc, tag string) []byte {
 	r.tb.Helper()
 
 	what := "the source verdict of " + tag
-	d, err := policyfile.Load([]byte(Policy))
+	d, err := policyfile.Load([]byte(doc))
 	r.requires(what, err)
 
 	p, at := d.Verify(), verify.Coords{Owner: "acme", Repo: "widget", Tag: tag}
-	commit := r.Git("rev-parse", "refs/tags/"+tag+"^{commit}")
+	commit := r.Git("rev-parse", tag+"^{commit}")
 	chains := verify.NewProtectedChains(p, at.Repository(), r.git(what, p.Source), r.BV, r.tb.Logf)
 
 	link, err := chains.Link(r.tb.Context(), commit)
@@ -99,11 +100,14 @@ func (r *SourceRepo) SourceVerdict(tag string) []byte {
 	statement, err := verdict.Statement(p, at, statedURI, MachineryPin, statedAt)
 	r.requires(what, err)
 
+	//mutants:equivalent string_literal 70 "acme" "" the policy names one verifier for every repository
+	//mutants:equivalent string_literal 78 "widget" "" the policy names one verifier for every repository
 	san := "https://github.com/" + p.Trust.Verdict.VerifierWorkflow.For("acme", "widget") + "@" + MachineryPin
 
 	envelope, err := verify.SourceVerdictEnvelope(
 		statement, signer{bv: r.BV, san: san}.bundle(verify.SourceVerdictPAE(statement)),
 	)
+	//mutants:equivalent expression_removal 2 r.requires(what,\serr) <removed> a rendered statement always encodes
 	r.requires(what, err)
 
 	return envelope
@@ -121,6 +125,7 @@ func (r *SourceRepo) git(what string, source *policy.Source) *ledgerGit {
 	r.requires(what, err)
 
 	ledger, err := clone.Ledger(*main.NotesRef)
+	//mutants:equivalent expression_removal 2 r.requires(what,\serr) <removed> a policy that loads qualifies its notes refs
 	r.requires(what, err)
 
 	return &ledgerGit{Clone: clone, ledger: ledger}

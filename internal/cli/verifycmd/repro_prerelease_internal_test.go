@@ -83,17 +83,17 @@ func newBuilds(t *testing.T, classes string) *builds {
 	}}
 }
 
-// manifests gives one class's sha256sum manifest from each build.
-func (b *builds) manifests(t *testing.T, class, first, rebuilt string) *builds {
+// manifests gives go-binary's sha256sum manifest from each build.
+func (b *builds) manifests(t *testing.T, first, rebuilt string) *builds {
 	t.Helper()
 
 	for side, body := range map[string]string{"first": first, "rebuild": rebuilt} {
-		path := filepath.Join(b.dir, side+"-"+class+".sha256")
+		path := filepath.Join(b.dir, side+"-go-binary.sha256")
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 
-		b.args = append(b.args, "--"+side, class+"="+path)
+		b.args = append(b.args, "--"+side, "go-binary="+path)
 	}
 
 	return b
@@ -161,7 +161,7 @@ func TestPreReleaseReproIdenticalBuilds(t *testing.T) {
 	t.Parallel()
 
 	doc := newBuilds(t, "go-binary,oci-image,pgrx-extension-image").
-		manifests(t, "go-binary", preDigestA+"  w-linux.tar.gz\n", preDigestA+"  w-linux.tar.gz\n").
+		manifests(t, preDigestA+"  w-linux.tar.gz\n", preDigestA+"  w-linux.tar.gz\n").
 		digests(t, "oci-image",
 			map[string]string{"amd64": "sha256:" + preDigestA, "arm64": "sha256:" + preDigestB},
 			map[string]string{"amd64": "sha256:" + preDigestA, "arm64": "sha256:" + preDigestB}).
@@ -202,8 +202,7 @@ func TestPreReleaseReproFindings(t *testing.T) {
 			func(t *testing.T) *builds {
 				t.Helper()
 
-				return newBuilds(t, "go-binary").manifests(t, "go-binary",
-					preDigestA+"  w-darwin.tar.gz\n"+preDigestA+"  w-linux.tar.gz\n",
+				return newBuilds(t, "go-binary").manifests(t, preDigestA+"  w-darwin.tar.gz\n"+preDigestA+"  w-linux.tar.gz\n",
 					preDigestA+"  w-darwin.tar.gz\n"+preDigestB+"  w-linux.tar.gz\n")
 			},
 			"w-linux.tar.gz", "repro/diverged",
@@ -213,8 +212,7 @@ func TestPreReleaseReproFindings(t *testing.T) {
 			func(t *testing.T) *builds {
 				t.Helper()
 
-				return newBuilds(t, "go-binary").manifests(t, "go-binary",
-					preDigestA+"  w-darwin.tar.gz\n"+preDigestA+"  w-linux.tar.gz\n",
+				return newBuilds(t, "go-binary").manifests(t, preDigestA+"  w-darwin.tar.gz\n"+preDigestA+"  w-linux.tar.gz\n",
 					preDigestA+"  w-darwin.tar.gz\n")
 			},
 			"w-linux.tar.gz", "repro/absent-from-rebuild",
@@ -227,8 +225,7 @@ func TestPreReleaseReproFindings(t *testing.T) {
 			func(t *testing.T) *builds {
 				t.Helper()
 
-				return newBuilds(t, "go-binary").manifests(t, "go-binary",
-					preDigestA+"  w-linux.tar.gz\n",
+				return newBuilds(t, "go-binary").manifests(t, preDigestA+"  w-linux.tar.gz\n",
 					preDigestA+"  w-linux.tar.gz\n"+preDigestA+"  w-riscv.tar.gz\n")
 			},
 			"w-riscv.tar.gz", "repro/extra-in-rebuild",
@@ -297,7 +294,7 @@ func TestPreReleaseReproRehearsal(t *testing.T) {
 	t.Parallel()
 
 	doc := newBuilds(t, "go-binary,oci-image,pgrx-extension-image").
-		manifests(t, "go-binary", preDigestA+"  w-linux.tar.gz\n", preDigestA+"  w-linux.tar.gz\n").
+		manifests(t, preDigestA+"  w-linux.tar.gz\n", preDigestA+"  w-linux.tar.gz\n").
 		run(t, command.ExitOK, "--rehearsal")
 
 	if *doc.Verdict != "PASS" {
@@ -314,7 +311,7 @@ func TestPreReleaseReproRehearsal(t *testing.T) {
 
 	// Outside a rehearsal the same run is missing two classes' subjects.
 	stderr := newBuilds(t, "go-binary,oci-image").
-		manifests(t, "go-binary", preDigestA+"  w-linux.tar.gz\n", preDigestA+"  w-linux.tar.gz\n").
+		manifests(t, preDigestA+"  w-linux.tar.gz\n", preDigestA+"  w-linux.tar.gz\n").
 		refused(t, command.ExitRefused)
 	if want := "oci-image: a build produced no subjects — an empty proof is not a proof"; !strings.Contains(stderr, want) {
 		t.Errorf("stderr %q\nlacks %q", stderr, want)
@@ -335,7 +332,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 			func(t *testing.T) (*builds, []string) {
 				t.Helper()
 
-				return newBuilds(t, "go-binary").manifests(t, "go-binary", preDigestA+"  w.tar.gz\n", ""), nil
+				return newBuilds(t, "go-binary").manifests(t, preDigestA+"  w.tar.gz\n", ""), nil
 			},
 			command.ExitRefused, "stele verify repro: go-binary: a build produced no subjects — an empty proof is not a proof",
 		},
@@ -344,8 +341,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 			func(t *testing.T) (*builds, []string) {
 				t.Helper()
 
-				return newBuilds(t, "go-binary,rust-binary").manifests(t, "go-binary",
-					preDigestA+"  w.tar.gz\n", preDigestA+"  w.tar.gz\n"), nil
+				return newBuilds(t, "go-binary,rust-binary").manifests(t, preDigestA+"  w.tar.gz\n", preDigestA+"  w.tar.gz\n"), nil
 			},
 			command.ExitRefused, "rust-binary: a build produced no subjects — an empty proof is not a proof",
 		},
@@ -401,13 +397,40 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 			command.ExitUsage, "oci-image: a rehearsal pushes no image",
 		},
 		{
-			"an output for a class not requested",
+			"a first build's digests given to a rehearsal",
 			func(t *testing.T) (*builds, []string) {
 				t.Helper()
 
-				return newBuilds(t, "go-binary").manifests(t, "rust-binary", "", ""), nil
+				return newBuilds(t, "oci-image"), []string{"--rehearsal", "--first", "oci-image=" + t.TempDir()}
 			},
-			command.ExitUsage, "names rust-binary, which --classes does not request",
+			command.ExitUsage, "oci-image: a rehearsal pushes no image",
+		},
+		{
+			"a class the first build produced nothing for",
+			func(t *testing.T) (*builds, []string) {
+				t.Helper()
+
+				return newBuilds(t, "go-binary").manifests(t, "", preDigestA+"  w.tar.gz\n"), nil
+			},
+			command.ExitRefused, "stele verify repro: go-binary: a build produced no subjects — an empty proof is not a proof",
+		},
+		{
+			"a first build's output for a class not requested",
+			func(t *testing.T) (*builds, []string) {
+				t.Helper()
+
+				return newBuilds(t, "go-binary"), []string{"--first", "rust-binary=x"}
+			},
+			command.ExitUsage, "stele verify repro: --first names rust-binary, which --classes does not request",
+		},
+		{
+			"a rebuild's output for a class not requested",
+			func(t *testing.T) (*builds, []string) {
+				t.Helper()
+
+				return newBuilds(t, "go-binary"), []string{"--rebuild", "rust-binary=x"}
+			},
+			command.ExitUsage, "stele verify repro: --rebuild names rust-binary, which --classes does not request",
 		},
 		{
 			"a class requested twice",
@@ -437,6 +460,33 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 			command.ExitUsage, `"go-binary" is not <class>=<path>`,
 		},
 		{
+			"an output of no class",
+			func(t *testing.T) (*builds, []string) {
+				t.Helper()
+
+				return newBuilds(t, "go-binary"), []string{"--first", " =x"}
+			},
+			command.ExitUsage, `" =x" is not <class>=<path>`,
+		},
+		{
+			"an output that is neither",
+			func(t *testing.T) (*builds, []string) {
+				t.Helper()
+
+				return newBuilds(t, "go-binary"), []string{"--first", "="}
+			},
+			command.ExitUsage, `"=" is not <class>=<path>`,
+		},
+		{
+			"an output whose class and path are padded",
+			func(t *testing.T) (*builds, []string) {
+				t.Helper()
+
+				return newBuilds(t, "go-binary"), []string{"--first", " go-binary = /no/such "}
+			},
+			command.ExitUsage, "--first go-binary: reading the build's subject manifest: open /no/such: ",
+		},
+		{
 			"a manifest that cannot be read",
 			func(t *testing.T) (*builds, []string) {
 				t.Helper()
@@ -450,7 +500,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 			func(t *testing.T) (*builds, []string) {
 				t.Helper()
 
-				return newBuilds(t, "go-binary").manifests(t, "go-binary", preDigestA+"  w.tar.gz\n", "junk\n"), nil
+				return newBuilds(t, "go-binary").manifests(t, preDigestA+"  w.tar.gz\n", "junk\n"), nil
 			},
 			command.ExitUsage, "--rebuild go-binary: manifest: subject line 1 is not a sha256sum record",
 		},
@@ -493,15 +543,6 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 			command.ExitUsage, "--policy is required with --classes: each class's subject shape is declared there",
 		},
 		{
-			"a post-release flag in the pre-release form",
-			func(t *testing.T) (*builds, []string) {
-				t.Helper()
-
-				return newBuilds(t, "go-binary"), []string{"--targets", "linux-amd64"}
-			},
-			command.ExitUsage, "--targets belongs to the post-release form; --classes is the pre-release form",
-		},
-		{
 			"no repository",
 			func(t *testing.T) (*builds, []string) {
 				t.Helper()
@@ -530,6 +571,18 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 				t.Errorf("stderr %q\nlacks %q", stderr, tc.want)
 			}
 		})
+	}
+}
+
+// The post-release form's flags under --classes are read by nobody either.
+func TestPreReleaseReproRefusesThePostReleaseFlags(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"--released", "--rebuilt", "--class", "--targets"} {
+		want := "stele verify repro: " + name + " belongs to the post-release form; --classes is the pre-release form\n"
+		if got := newBuilds(t, "go-binary").refused(t, command.ExitUsage, name, "x"); got != want {
+			t.Errorf("%s: stderr %q, want %q", name, got, want)
+		}
 	}
 }
 
@@ -574,7 +627,7 @@ func TestPreReleaseReproBrokenStreams(t *testing.T) {
 	t.Run("progress", func(t *testing.T) {
 		t.Parallel()
 
-		b := newBuilds(t, "go-binary").manifests(t, "go-binary", preDigestA+"  w.tar.gz\n", preDigestA+"  w.tar.gz\n")
+		b := newBuilds(t, "go-binary").manifests(t, preDigestA+"  w.tar.gz\n", preDigestA+"  w.tar.gz\n")
 
 		var stderr bytes.Buffer
 		if code := newVerifyEnv(clitest.NewEnv(t)).run(

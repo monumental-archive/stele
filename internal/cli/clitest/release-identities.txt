@@ -1,0 +1,3 @@
+https://github.com/acme/signer/.github/workflows/sign.yml@SIGNER
+https://github.com/acme/widget/.github/workflows/publish.yml@refs/tags/TAG
+https://github.com/acme/canon/.github/workflows/publish.yml@MACHINERY

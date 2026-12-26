@@ -21,7 +21,7 @@ import (
 // exit 0, and the report carries the folded source revision — the one
 // fact the orchestration layer reads back.
 func TestVerifyReleasePasses(t *testing.T) {
-	w := clitest.NewReleaseWorld(t)
+	w := clitest.NewReleaseWorld()
 	e := scriptedVerify(t, w.BV, w.Store)
 
 	px := clitest.NewInputs(t)
@@ -60,7 +60,7 @@ func TestVerifyReleasePasses(t *testing.T) {
 // none, and the verdict aggregates over the plan rather than
 // demanding one decision for the whole release.
 func TestVerifyReleaseWithAPlan(t *testing.T) {
-	w := clitest.NewReleaseWorld(t)
+	w := clitest.NewReleaseWorld()
 	e := scriptedVerify(t, w.BV, w.Store)
 
 	px := clitest.NewInputs(t)
@@ -94,7 +94,7 @@ func TestVerifyReleaseWithAPlan(t *testing.T) {
 // plan that cannot be read, one that names nothing, and one naming a
 // document the release does not carry.
 func TestVerifyReleasePlanRefusals(t *testing.T) {
-	w := clitest.NewReleaseWorld(t)
+	w := clitest.NewReleaseWorld()
 
 	px := clitest.NewInputs(t)
 	manifests := w.Manifests(t)

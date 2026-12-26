@@ -22,7 +22,7 @@ const relSignerWF = "acme/signer/.github/workflows/sign.yml"
 // unnamed. The rendered document is the engine's; what this pins is
 // that the verb writes it where it was asked to.
 func TestEmitVSAWritesThePredicate(t *testing.T) {
-	w := clitest.NewReleaseWorld(t)
+	w := clitest.NewReleaseWorld()
 
 	px := clitest.NewInputs(t)
 	manifests := w.Manifests(t)
@@ -104,7 +104,7 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 // reaches it through the identical flag — one description, one
 // loader, no second spelling of what the denominator is.
 func TestEmitVSAWithAPlan(t *testing.T) {
-	w := clitest.NewReleaseWorld(t)
+	w := clitest.NewReleaseWorld()
 	e := scriptedEmit(t, w.BV, w.Store)
 
 	px := clitest.NewInputs(t)

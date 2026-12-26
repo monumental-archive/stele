@@ -1,0 +1,6 @@
+exit 4
+--- stdout
+{"target":"verify repro","subject":"acme/lab@v0.26.0","verdict":"CANNOT_JUDGE","population":{"size":0,"expected":1,"source":"declared","detail":"declared rebuild targets"},"facts":[{"name":"rebuiltArtifacts","value":"1"},{"name":"subjectTyping","value":"policy"},{"name":"classScope","value":"whole-release"},{"name":"classScopeUnmet","value":"no-class-answer"},{"name":"targetScope","value":"x86_64-linux"},{"name":"judgedArtifacts","value":"0"}],"findings":[{"subject":"x86_64-linux","assertion":"repro/target-not-typed","detail":"the released manifest types no targets, so no declared target can be placed in it"}]}
+--- stderr
+repro: the released manifest carries no class answer, so go-binary cannot be scoped — and it can place no declared target either
+stele verify: the run could not see enough to judge

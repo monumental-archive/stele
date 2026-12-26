@@ -25,6 +25,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -306,6 +307,25 @@ func TestVerifyReproUsageRefusals(t *testing.T) {
 				t.Fatalf("Run = %d, want %d; stderr: %s", code, command.ExitUsage, stderr.String())
 			}
 		})
+	}
+}
+
+// TestVerifyReproAsksForItsInputs: each input the post-release form needs
+// is asked for by its flag.
+func TestVerifyReproAsksForItsInputs(t *testing.T) {
+	t.Parallel()
+
+	given := []string{"--repo", "a/b", "--tag", "v1", "--released", "r", "--rebuilt", "b"}
+
+	for i, want := range []string{
+		"--repo must be owner/repo", "--tag is required", "--released is required", "--rebuilt is required",
+	} {
+		args := append([]string{"verify", "repro"}, slices.Delete(slices.Clone(given), 2*i, 2*i+2)...)
+
+		got := newVerifyEnv(clitest.NewEnv(t)).ran(t, args)
+		if got.Code != command.ExitUsage || got.Stderr != "stele verify repro: "+want+"\n" {
+			t.Errorf("without %s the run ended %+v, want %q", given[2*i], got, want)
+		}
 	}
 }
 

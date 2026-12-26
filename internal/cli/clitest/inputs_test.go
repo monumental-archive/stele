@@ -5,6 +5,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/tbtest"
 )
 
 // TestNewInputs: a run's files, each what the run takes it for.
@@ -20,5 +21,16 @@ func TestNewInputs(t *testing.T) {
 
 	if clitest.MustRead(t, px.Policy) != clitest.Policy || clitest.MustRead(t, px.Root) == "" {
 		t.Errorf("the policy or the root is not what a run reads")
+	}
+}
+
+// TestNewInputsNeedsSomewhereToWrite: the refusal is the test's that
+// asked.
+func TestNewInputsNeedsSomewhereToWrite(t *testing.T) {
+	t.Parallel()
+
+	got := tbtest.Refused(t, "", func(tb testing.TB) { tb.Helper(); clitest.NewInputs(tb) })
+	if len(got.Said) != 1 || got.Blamed != "" {
+		t.Errorf("refused %+v, want one refusal at the call", got)
 	}
 }

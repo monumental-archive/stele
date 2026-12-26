@@ -11,8 +11,6 @@ import (
 
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
-	"github.com/monumental-archive/stele/internal/chain"
-	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -57,10 +55,11 @@ func (b TruthfulBV) Attestation(raw []byte, id trust.Identity, sha256Hex string)
 		return nil, err
 	}
 
-	switch {
-	case id.SAN != p.SAN || id.Issuer != b.Issuer:
+	if id != (trust.Identity{SAN: p.SAN, Issuer: b.Issuer}) {
 		return nil, errors.New("the bundle was not signed under that identity")
-	case !p.Digests[sha256Hex]:
+	}
+
+	if !p.Digests[sha256Hex] {
 		return nil, errors.New("the bundle covers no such digest")
 	}
 
@@ -110,6 +109,12 @@ func (m MapStore) Bundles(_ context.Context, _, sha256Hex string) ([]verify.Stor
 	return m[sha256Hex], nil
 }
 
+// The digests of the release's artifact and of its SBOM.
+const (
+	appSHA  = "d8c3f013b13ed63ca6bf1605b2031565d20f67e43f89405db8c7282a7bc49e8c"
+	sbomSHA = "b0c2a549d431259b34e0b4271f4fd11e979ac40a7d64374c64b2f93fd8fa0ca1"
+)
+
 // ReleaseWorld is one release of acme/widget that verifies under Policy:
 // the store that holds its attestations and the verifier that agrees
 // with it.
@@ -119,72 +124,60 @@ type ReleaseWorld struct {
 	Store           MapStore
 }
 
-// releaseBundles is each bundle of the release world, with its pins, its
-// digests, its tag and its commit left as names.
-//
-//go:embed release-bundles.json
-var releaseBundles string
-
-// statedBundle is one bundle of that document.
-type statedBundle struct {
-	SAN            string    `json:"san"`
-	BuildConfigURI string    `json:"buildConfigURI"`
-	Statement      jsonx.Raw `json:"statement"`
-}
+// What the release's two bundles state and who signed them, with its
+// pins, its digests, its tag and its commit left as names. The
+// identities are the provenance's signer, the workflow that asked for it,
+// and the decision's signer.
+var (
+	//go:embed release-provenance.json
+	releaseProvenance string
+	//go:embed release-decision.json
+	releaseDecision string
+	//go:embed release-identities.txt
+	releaseIdentities string
+)
 
 // NewReleaseWorld builds that release: two subjects covered by one
 // provenance attestation, and a release decision over the SBOM.
-func NewReleaseWorld(tb testing.TB) *ReleaseWorld {
-	tb.Helper()
-
-	app, sbom := chain.SHA256Hex([]byte("app bytes")), chain.SHA256Hex([]byte("sbom bytes"))
-
-	stated, err := jsonx.DecodeBytes[struct {
-		Provenance statedBundle `json:"provenance"`
-		Decision   statedBundle `json:"decision"`
-	}]([]byte(strings.NewReplacer(
-		"APP_SHA", app, "SBOM_SHA", sbom, "SIGNER", SignerPin, "MACHINERY", MachineryPin,
+func NewReleaseWorld() *ReleaseWorld {
+	names := strings.NewReplacer(
+		"APP_SHA", appSHA, "SBOM_SHA", sbomSHA, "SIGNER", SignerPin, "MACHINERY", MachineryPin,
 		"REVISION", ReleaseRev, "TAG", ReleaseTag,
-	).Replace(releaseBundles)))
-	if err != nil {
-		tb.Fatalf("the release world's bundles: %v", err)
-	}
+	)
+	identities := strings.Fields(names.Replace(releaseIdentities))
 
 	prov := &Prepared{
 		Raw:       []byte(`{"prepared": "provenance"}`),
-		SAN:       stated.Provenance.SAN,
-		Digests:   map[string]bool{app: true, sbom: true},
-		Statement: stated.Provenance.Statement,
+		SAN:       identities[0],
+		Digests:   map[string]bool{appSHA: true, sbomSHA: true},
+		Statement: []byte(names.Replace(releaseProvenance)),
 		Extensions: certificate.Extensions{
 			BuildSignerDigest:   SignerPin,
 			RunnerEnvironment:   "github-hosted",
 			SourceRepositoryURI: "https://github.com/acme/widget",
-			BuildConfigURI:      stated.Provenance.BuildConfigURI,
+			BuildConfigURI:      identities[1],
 		},
 	}
 
 	dec := &Prepared{
 		Raw:        []byte(`{"prepared": "decision"}`),
-		SAN:        stated.Decision.SAN,
-		Digests:    map[string]bool{sbom: true},
-		Statement:  stated.Decision.Statement,
+		SAN:        identities[2],
+		Digests:    map[string]bool{sbomSHA: true},
+		Statement:  []byte(names.Replace(releaseDecision)),
 		Extensions: certificate.Extensions{BuildSignerDigest: MachineryPin},
 	}
 
+	stored := verify.StoredBundle{URI: "https://store.example/prov", Bundle: prov.Raw}
+	decided := verify.StoredBundle{URI: "https://store.example/dec", Bundle: dec.Raw}
+
 	return &ReleaseWorld{
-		AppSHA:  app,
-		SBOMSHA: sbom,
+		AppSHA:  appSHA,
+		SBOMSHA: sbomSHA,
 		BV: TruthfulBV{
 			Issuer: "https://token.actions.githubusercontent.com",
 			ByRaw:  map[string]*Prepared{string(prov.Raw): prov, string(dec.Raw): dec},
 		},
-		Store: MapStore{
-			app: {{URI: "https://store.example/prov", Bundle: jsonx.Raw(prov.Raw)}},
-			sbom: {
-				{URI: "https://store.example/prov", Bundle: jsonx.Raw(prov.Raw)},
-				{URI: "https://store.example/dec", Bundle: jsonx.Raw(dec.Raw)},
-			},
-		},
+		Store: MapStore{appSHA: {stored}, sbomSHA: {stored, decided}},
 	}
 }
 

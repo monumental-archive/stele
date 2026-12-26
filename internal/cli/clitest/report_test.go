@@ -1,6 +1,7 @@
 package clitest_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,10 +14,23 @@ import (
 func TestDecodeReport(t *testing.T) {
 	t.Parallel()
 
-	doc := clitest.DecodeReport(t, `{"verdict": "PASS", "facts": [{"name": "a", "value": "1"}], "unread": true}`)
-	if doc.Verdict == nil || *doc.Verdict != "PASS" || doc.Subject != nil || len(doc.Facts) != 1 ||
-		doc.Facts[0].Value != "1" {
-		t.Errorf("DecodeReport = %+v", doc)
+	doc := clitest.DecodeReport(t, `{"target": "t", "subject": "s", "verdict": "v", "unread": true,
+	  "population": {"size": 1, "expected": 2, "source": "o", "detail": "d"},
+	  "facts": [{"name": "n", "value": "w"}],
+	  "findings": [{"subject": "f", "assertion": "a", "detail": "e"}]}`)
+
+	read := []string{*doc.Target, *doc.Subject, *doc.Verdict, *doc.Population.Source, *doc.Population.Detail}
+	for _, f := range doc.Facts {
+		read = append(read, f.Name, f.Value)
+	}
+
+	for _, f := range doc.Findings {
+		read = append(read, f.Subject, f.Assertion, f.Detail)
+	}
+
+	if want := []string{"t", "s", "v", "o", "d", "n", "w", "f", "a", "e"}; !slices.Equal(read, want) ||
+		*doc.Population.Size != 1 || *doc.Population.Expected != 2 {
+		t.Errorf("DecodeReport read %q and %+v, want %q", read, doc.Population, want)
 	}
 
 	got := tbtest.Refused(t, "", func(tb testing.TB) { tb.Helper(); clitest.DecodeReport(tb, "PASS") })

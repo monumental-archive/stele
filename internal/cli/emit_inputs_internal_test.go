@@ -35,7 +35,7 @@ type vsaInputsWorld struct {
 func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 	t.Helper()
 
-	w := clitest.NewReleaseWorld(t)
+	w := clitest.NewReleaseWorld()
 	e := scriptedEmit(t, w.BV, w.Store)
 
 	px := clitest.NewInputs(t)
