@@ -495,16 +495,16 @@ func TestShield(t *testing.T) {
 	}
 }
 
-// TestShieldRoundTripsThroughItsOwnDecoder is the board's
-// never-overwrite rule, held at the one place it is decided.
+// TestShieldRoundTripsThroughItsOwnDecoder is the half of the board's
+// rule that reads a cell.
 //
 // A published board asks a cell what it ALREADY holds, so that a run
-// which cannot judge today does not publish grey over a level somebody
-// proved yesterday. Two things have to be true for that to work: a
-// shield this package wrote must read back through DecodeShield, and
-// Measured must answer from the same field the writer set — if the two
-// ever came apart, a grey cell could read as measured and overwrite a
-// real level, which is the one direction the rule exists to forbid.
+// which proves less because it could not see goes red. Two things have
+// to be true for that to work: a shield this package wrote must read
+// back through DecodeShield, and Measured must answer from the same
+// field the writer set — if the two ever came apart, a cell that lost
+// its level could read as one that never had it, and nobody would be
+// told.
 func TestShieldRoundTripsThroughItsOwnDecoder(t *testing.T) {
 	t.Parallel()
 
@@ -550,11 +550,79 @@ func TestShieldRoundTripsThroughItsOwnDecoder(t *testing.T) {
 	}
 }
 
+// TestShieldLevel: the level a shield carries is the one its writer put
+// there, and a message that is none carries none.
+func TestShieldLevel(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		message string
+		want    int
+		ok      bool
+	}{
+		{"L0", 0, true},
+		{"L1", 1, true},
+		{"L3 (draft)", 3, true},
+		{"unmeasured", 0, false},
+		{"unmeasured (draft)", 0, false},
+		{"Lunch", 0, false},
+		{"3", 0, false},
+		{"", 0, false},
+	} {
+		if got, ok := (level.Shield{Message: tt.message}).Level(); got != tt.want || ok != tt.ok {
+			t.Errorf("the level of %q = %d, %v, want %d, %v", tt.message, got, ok, tt.want, tt.ok)
+		}
+	}
+}
+
+// TestWhatAJudgmentSupportsAndContradicts: the level it supports, and
+// the lowest one it found against. A rung nobody could see is neither.
+func TestWhatAJudgmentSupportsAndContradicts(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name         string
+		build        func(*level.Ladder)
+		supports     int
+		contradicted int
+		found        bool
+	}{
+		{"no rung seen", func(l *level.Ladder) { l.Blind(1, "r") }, 0, 0, false},
+		{"the first rung refuted", func(l *level.Ladder) { l.Refute(1, "r") }, 0, 1, true},
+		{"nothing seen above a rung", func(l *level.Ladder) { l.Hold(1, "r"); l.Blind(2, "r") }, 1, 0, false},
+		{
+			"a rung held above one unseen", func(l *level.Ladder) { l.Hold(1, "r"); l.Blind(2, "r"); l.Hold(3, "r") },
+			1, 0, false,
+		},
+		{
+			"a rung refuted above one unseen", func(l *level.Ladder) { l.Hold(1, "r"); l.Blind(2, "r"); l.Refute(3, "r") },
+			1, 3, true,
+		},
+		{
+			"the next rung unclaimed", func(l *level.Ladder) { l.Hold(1, "r"); l.Unclaimed(2, "r"); l.Refute(3, "r") },
+			1, 2, true,
+		},
+		{
+			"the next rung refuted", func(l *level.Ladder) { l.Hold(1, "r"); l.Refute(2, "r"); l.Unclaimed(3, "r") },
+			1, 2, true,
+		},
+	} {
+		lad := level.NewLadder(level.TrackSource)
+		tt.build(lad)
+
+		a := level.Seal(level.TrackSource, lad, &level.Inputs{Subject: "acme/widget", InScope: 1, Determined: 1, Now: epoch})
+		if got, found := a.Contradicted(); a.Supports() != tt.supports || got != tt.contradicted || found != tt.found {
+			t.Errorf("%s: supports %d, contradicted %d, %v, want %d, %d, %v\n%s",
+				tt.name, a.Supports(), got, found, tt.supports, tt.contradicted, tt.found, a.Ladder())
+		}
+	}
+}
+
 // TestDecodeShieldRefusesWhatItDidNotWrite: the board reads cells off
 // a published site, and a document that is not a shield must refuse
 // rather than decode to a zero value — a zero Shield has the empty
 // colour, which Measured would read as measured, and the board would
-// then decline to publish over a cell that never held anything.
+// then go red over a cell that never held anything.
 func TestDecodeShieldRefusesWhatItDidNotWrite(t *testing.T) {
 	t.Parallel()
 
@@ -594,7 +662,7 @@ func TestUnenumeratedIsAnAnswerAboutTheRun(t *testing.T) {
 	}
 
 	if got := a.Shield(); got.Measured() {
-		t.Errorf("shield = %+v, want an unmeasured cell that cannot overwrite a published level", got)
+		t.Errorf("shield = %+v, want an unmeasured cell", got)
 	}
 
 	var buf bytes.Buffer

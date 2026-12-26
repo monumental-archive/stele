@@ -1,28 +1,30 @@
 // Package board publishes measured levels as a directory of cells,
 // and owns the one rule about what may replace what.
 //
-// The rule is stele#135's and it is the judge's, not a workflow's: a
-// cell that cannot be judged today never publishes over a level
-// somebody proved yesterday. The canon carried it as a shell `if`
-// between the judgment and the published state — which is a place the
-// two can disagree, and the only reason they had not is that nobody
-// had edited the `if` yet.
+// The rule is the judge's, not a workflow's (stele#135, stele#753): a
+// cell says what the last run that measured it proved, and nothing
+// else. A run that proved less because it could not see goes red. The
+// canon carried the rule as a shell `if` between the judgment and the
+// published state — which is a place the two can disagree.
 //
-// What "cannot be judged" MEANS depends entirely on whether the cell
-// was ever judgeable, and merging the two is how a board becomes
-// unreadable:
+// Three runs prove less than the cell they publish over held, or
+// nothing at all, and merging them is how a board becomes unreadable:
 //
 //   - never judged, still not judgeable — a repository that publishes
 //     nothing has no build level. That is a fact about it, not a
 //     fault: grey publishes and nothing pages. An alarm here would
 //     fire every week forever over repositories behaving exactly as
 //     intended.
-//   - judged before, not judgeable now — evidence went missing, a
-//     credential narrowed, a forge read degraded. The previous
-//     judgment stands and the run goes red, because something that
-//     could be proven no longer can.
+//   - judged before, and refuted now — the level fell because the
+//     evidence says so. The lower level publishes, and that is the
+//     board working.
+//   - judged before, and not seen now — evidence went missing, a
+//     credential narrowed, a forge read degraded. What the run did
+//     prove publishes, grey where that is nothing, because a level
+//     nobody proved today is not today's level. The run goes red,
+//     because something that could be proven no longer can.
 //
-// A cell outside the population is a third thing again and produces
+// A cell outside the population is another thing again and produces
 // no file at all. Not grey, not red, not there — an org that declared
 // a repository bears no build evidence is not owed a build badge for
 // it, and a board carrying one would be publishing a number nobody
@@ -75,10 +77,10 @@ const (
 	// Unmeasured: nothing could be measured, and nothing ever was
 	// here, so grey published. Information, never a finding.
 	Unmeasured Outcome = "unmeasured"
-	// Kept: nothing could be measured and a LEVEL is already published
-	// here. The good judgment stands and the caller must go red — this
-	// is the one outcome worth waking anyone for.
-	Kept Outcome = "kept"
+	// Lowered: what was written says less than the cell held, and it was
+	// lack of sight that lowered it, not evidence. The caller must go red
+	// — this is the one outcome worth waking anyone for.
+	Lowered Outcome = "lowered"
 	// Removed: a cell the population no longer holds, deleted.
 	Removed Outcome = "removed"
 )
@@ -88,26 +90,52 @@ type Board struct {
 	Dir string
 }
 
-// Publish writes one cell's judgment, or declines to.
+// Publish writes one cell's judgment, and says how it stands to what
+// the cell held.
 //
-// The decision reads the board's own prior state rather than anything
-// the caller passes in, so a caller cannot get it wrong by forgetting
-// to ask.
+// The answer reads the board's own prior state rather than anything the
+// caller passes in, so a caller cannot get it wrong by forgetting to
+// ask.
 func (b Board) Publish(c Cell, a *level.Assessment) (Outcome, error) {
-	if a.Shield().Measured() {
-		return Published, b.write(c, a)
-	}
-
-	held, err := b.priorMeasured(c)
-	if err != nil {
+	held, found, err := b.prior(c)
+	if err != nil && !a.Shield().Measured() {
 		return "", err
 	}
 
-	if held {
-		return Kept, nil
+	if err := b.write(c, a); err != nil {
+		return "", err
 	}
 
-	return Unmeasured, b.write(c, a)
+	switch {
+	case found && lowered(&held, a):
+		return Lowered, nil
+	case a.Shield().Measured():
+		return Published, nil
+	default:
+		return Unmeasured, nil
+	}
+}
+
+// lowered reports whether a says less than a cell that held this shield,
+// for want of sight. A judgment that established nothing says less than
+// any that did, a level of zero and a shield nobody can read included.
+// One with a level is held against what the evidence it found allows: the
+// level the cell held, or the one below the first that a contradicts.
+func lowered(held *level.Shield, a *level.Assessment) bool {
+	if !a.Shield().Measured() {
+		return held.Measured()
+	}
+
+	allowed, ok := held.Level()
+	if !ok {
+		return false
+	}
+
+	if n, contradicted := a.Contradicted(); contradicted {
+		allowed = min(allowed, n-1)
+	}
+
+	return a.Supports() < allowed
 }
 
 // Prune removes every cell the board holds that keep does not name,
@@ -124,11 +152,10 @@ func (b Board) Publish(c Cell, a *level.Assessment) (Outcome, error) {
 //
 // Spare is the other half of that sentence and the two must never
 // merge. "The population no longer holds this" is a removal; "this
-// run was never going to see it" is a repository whose cells are
-// exactly as proven as they were yesterday. Deleting the second would
-// let a narrowed enumeration erase a level somebody proved — the
-// never-overwrite law (stele#135) evaded by the back door, since a
-// deleted cell is a cell no reader can find.
+// run was never going to see it" is a repository whose cells are still
+// what the last run that looked at it found. Deleting the second would
+// let a narrowed enumeration erase a level somebody proved, with no run
+// red over it, since a deleted cell is a cell no reader can find.
 //
 // Only the cell layout is touched. A file the board did not write is
 // not the board's to delete.
@@ -178,39 +205,36 @@ func (b Board) prune(keep []Cell, mine func(repo string) bool) ([]Cell, error) {
 	return removed, b.tidy(mine)
 }
 
-// priorMeasured reports whether this cell already holds a level.
-//
-// Three prior states, and only one of them permits an overwrite with
-// grey. An ABSENT shield is a cell nobody has published, so grey may
-// land. A shield saying unmeasured is the same answer as last week.
-// Anything else — a level, or a document that opens and does not read —
-// counts as held: a board file that will not parse is one whose
-// contents are unknown, and overwriting an unknown with "could not
-// see" is the mute direction. It stays, and the caller goes red.
-func (b Board) priorMeasured(c Cell) (bool, error) {
+// prior is the shield this cell holds, and whether it holds one. A
+// document that opens and does not read is the zero shield: it counts as
+// measured and names no level, because what stood there is unknown.
+func (b Board) prior(c Cell) (level.Shield, bool, error) {
 	f, err := os.OpenInRoot(b.Dir, c.shieldName())
 
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return false, nil
+		return level.Shield{}, false, nil
 	case err != nil:
-		return false, fmt.Errorf("board: reading %s: %w", c, err)
+		return level.Shield{}, false, fmt.Errorf("board: reading %s: %w", c, err)
 	}
 
-	return holdsLevel(f), nil
+	return readShield(f), true, nil
 }
 
-// holdsLevel reads an opened shield, closes it, and reports whether it
-// holds a level, which one that does not read is taken to.
-func holdsLevel(f *os.File) bool {
+// readShield reads an opened shield and closes it. One that does not
+// read is the zero shield.
+func readShield(f *os.File) level.Shield {
 	raw, err := io.ReadAll(f)
 	if errors.Join(err, f.Close()) != nil {
-		return true
+		return level.Shield{}
 	}
 
-	prior, err := level.DecodeShield(raw)
+	shield, err := level.DecodeShield(raw)
+	if err != nil {
+		return level.Shield{}
+	}
 
-	return err != nil || prior.Measured()
+	return *shield
 }
 
 // write puts both documents down together. They are two renders of

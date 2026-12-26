@@ -11,7 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/osv"
 )
 
 // boardPolicy writes a policy declaring a population, and
@@ -98,45 +100,42 @@ func TestLevelBoardPublishesTheDeclaredGrid(t *testing.T) {
 	}
 }
 
-// TestLevelBoardNeverOverwritesALevel is stele#135 through the whole
-// verb: a run that cannot judge leaves the proven level alone and
-// goes red, because something that could be proven no longer can.
-func TestLevelBoardNeverOverwritesALevel(t *testing.T) {
-	e := levelWorld(t, &levelForge{repos: []string{"widget"}}, nil)
+// TestLevelBoardPublishesWhatItMeasured (stele#753): over a dependency
+// cell at level two, a run whose scanner fails proves the inventory and
+// sees nothing of the rung the scan holds. The cell says what this run
+// proved, and the run goes red for what it could not see.
+func TestLevelBoardPublishesWhatItMeasured(t *testing.T) {
+	t.Parallel()
 
+	release := releaseWithInventory()
+	release.repos = []string{"widget"}
+
+	e := levelWorld(t, &release, nil)
+	e.NewScanner = func() osv.Scanner { return failingScanner{} }
+
+	policy := boardPolicy(t, `"population": {"repositories": [
+	  {"repo": "widget", "tracks": ["dependency"], "reason": "one cell"}
+	]},`)
 	dir := t.TempDir()
-	proven := `{"schemaVersion":1,"label":"SLSA Source","message":"L3","color":"brightgreen"}`
+	shield := cellPath(dir, "widget", "dependency", ".shield.json")
+	report := cellPath(dir, "widget", "dependency", ".report.json")
 
-	if err := os.MkdirAll(filepath.Join(dir, "widget"), 0o750); err != nil {
-		t.Fatal(err)
+	const held = `{"schemaVersion":1,"label":"SLSA Dependencies","message":"L2 (draft)","color":"brightgreen"}`
+
+	writeCellFile(t, shield, held)
+	writeCellFile(t, report, "{}")
+
+	args := []string{"level", "--org", "acme", "--policy", policy, "--out-dir", dir}
+	clitest.Said(t, clitest.RanIn(t.Context(), e.Env, e.over, args),
+		filepath.Join("testdata", "level-said", "board-lowered.golden"))
+
+	const proved = `{"schemaVersion":1,"label":"SLSA Dependencies","message":"L1 (draft)","color":"brightgreen"}` + "\n"
+	if got := clitest.MustRead(t, shield); got != proved {
+		t.Errorf("the shield is %s, want %s", got, proved)
 	}
 
-	if err := os.WriteFile(cellPath(dir, "widget", "source", ".shield.json"), []byte(proven), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	var stdout, stderr bytes.Buffer
-
-	if got := e.run(
-		t.Context(), []string{"level", "--org", "acme", "--out-dir", dir}, &stdout, &stderr,
-	); got != command.ExitBlind {
-		t.Fatalf("Run = %d, want %d — a cell that regressed must be loud\nstderr: %s",
-			got, command.ExitBlind, stderr.String())
-	}
-
-	held, err := os.ReadFile(cellPath(dir, "widget", "source", ".shield.json"))
-	if err != nil || string(held) != proven {
-		t.Fatalf("the proven level was overwritten: %s (%v)", held, err)
-	}
-
-	if !strings.Contains(stderr.String(), "judged before and cannot be judged now") {
-		t.Errorf("stderr does not name the regression:\n%s", stderr.String())
-	}
-
-	// The tracks that were never measured still publish grey beside
-	// it: one regressed cell does not silence the rest of the board.
-	if !exists(t, cellPath(dir, "widget", "build", ".shield.json")) {
-		t.Error("the build cell was not published")
+	if got := clitest.MustRead(t, report); !strings.Contains(got, `"value":"SLSA_DEPENDENCY_LEVEL_1"`) {
+		t.Errorf("the report is not this run's:\n%s", got)
 	}
 }
 
@@ -411,8 +410,8 @@ func TestLevelBoardPerRepoBearingNothing(t *testing.T) {
 // org-wide run whose declared coverage does not reach a declared
 // member publishes the rest, names the one it could not look at, and
 // leaves that repository's published cells exactly where it found
-// them. A narrowed enumeration deleting a proven level is the
-// never-overwrite law evaded by the back door.
+// them. A narrowed enumeration deleting a proven level is the board
+// losing it with no run red over it.
 func TestLevelBoardSparesWhatItCouldNotSee(t *testing.T) {
 	e := levelWorld(t, &levelForge{repos: []string{"widget"}}, nil)
 

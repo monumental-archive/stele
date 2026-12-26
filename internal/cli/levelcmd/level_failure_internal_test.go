@@ -233,35 +233,35 @@ func TestLevelWithoutGit(t *testing.T) {
 	}
 }
 
-// TestBoardVerdict: a kept cell outranks drift, and both are named.
+// TestBoardVerdict: a lowered cell outranks drift, and both are named.
 func TestBoardVerdict(t *testing.T) {
 	t.Parallel()
 
 	const (
-		drift = "stele level: 2 cell(s) on the published board disagree with the measurement\n"
-		stood = "stele level: 1 cell(s) were judged before and cannot be judged now;" +
-			" the published judgments stand — investigate\n"
+		drift  = "stele level: 2 cell(s) on the published board disagree with the measurement\n"
+		unseen = "stele level: 1 cell(s) say less than they did because this run could not see;" +
+			" the board holds what it measured — investigate\n"
 	)
 
 	for _, tt := range []struct {
-		name   string
-		stood  []board.Cell
-		drift  []board.Drift
-		want   int
-		stderr string
+		name    string
+		lowered []board.Cell
+		drift   []board.Drift
+		want    int
+		stderr  string
 	}{
 		{name: "neither", want: command.ExitOK},
 		{name: "drift", drift: make([]board.Drift, 2), want: command.ExitRefused, stderr: drift},
-		{name: "a kept cell", stood: make([]board.Cell, 1), want: command.ExitBlind, stderr: stood},
+		{name: "a lowered cell", lowered: make([]board.Cell, 1), want: command.ExitBlind, stderr: unseen},
 		{
-			name: "both", stood: make([]board.Cell, 1), drift: make([]board.Drift, 2),
-			want: command.ExitBlind, stderr: drift + stood,
+			name: "both", lowered: make([]board.Cell, 1), drift: make([]board.Drift, 2),
+			want: command.ExitBlind, stderr: drift + unseen,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := clitest.Ended(t.Context(), boardVerdict(tt.stood, tt.drift))
+			got := clitest.Ended(t.Context(), boardVerdict(tt.lowered, tt.drift))
 			if got.Code != tt.want || got.Stderr != tt.stderr {
 				t.Fatalf("exit = %d, stderr %q, want %d and %q", got.Code, got.Stderr, tt.want, tt.stderr)
 			}

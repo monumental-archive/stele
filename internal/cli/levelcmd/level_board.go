@@ -2,8 +2,8 @@
 //
 // It exists because the canon's cron carried the loop AND the publish
 // rule as workflow bash — enumerate the org, iterate repo × track,
-// and decide by shell `if` whether a run that could not judge may
-// overwrite a level somebody proved. That `if` sits between the
+// and decide by shell `if` what a run that could not judge does to a
+// level somebody proved. That `if` sits between the
 // judgment and the published state, which is a place the two can
 // disagree; the rule is the judge's (stele#152, stele#135) and it
 // lives in internal/board now.
@@ -60,10 +60,10 @@ type boardArgs struct {
 // population members it could not look at.
 //
 // The second list is not a smaller version of the first. A cell in
-// `cells` gets measured and published under the never-overwrite law;
+// `cells` gets measured, and what was measured is published;
 // a repository in `unlooked` gets nothing done to it at all, INCLUDING
-// not being pruned — its published cells are exactly as proven as
-// they were before this run started, and a run that could not see a
+// not being pruned — its published cells are still what the last run
+// that looked at it found, and a run that could not see a
 // repository has no standing to delete what a run that could see it
 // wrote.
 type plan struct {
@@ -120,7 +120,7 @@ func levelBoard(ctx context.Context, e *levelEnv, args []string) error {
 
 	b := board.Board{Dir: opts.outDir}
 
-	stood, err := opts.publish(ctx, e, b, p, forge, git, out)
+	lowered, err := opts.publish(ctx, e, b, p, forge, git, out)
 	if err != nil {
 		return err
 	}
@@ -134,14 +134,13 @@ func levelBoard(ctx context.Context, e *levelEnv, args []string) error {
 		return command.AsOutput(out.Err)
 	}
 
-	return boardVerdict(stood, drift)
+	return boardVerdict(lowered, drift)
 }
 
 // seed fills --out-dir from the published board, when the run was given
-// one, so the replace rule judges against what was published: a cell
-// that cannot be judged today keeps the published level rather than
-// publishing grey into a directory that never held it and calling that
-// drift.
+// one, so each cell is held against what was published: one that says
+// less because this run could not see is known for that, rather than for
+// a cell nobody had judged.
 func (opts *boardArgs) seed(b board.Board) error {
 	if opts.published == "" {
 		return nil
@@ -161,8 +160,8 @@ func (opts *boardArgs) seed(b board.Board) error {
 
 // publish brings the board at b to what this run answers for: seeded,
 // each cell measured and published before the next is measured, and
-// pruned. It returns the cells whose published level stood because they
-// cannot be judged now.
+// pruned. It returns the cells that say less than they did because this
+// run could not see.
 func (opts *boardArgs) publish(
 	ctx context.Context, e *levelEnv, b board.Board, p plan, forge gh.Forge, git *gitfetch.Session, out *command.Latch,
 ) ([]board.Cell, error) {
@@ -170,7 +169,7 @@ func (opts *boardArgs) publish(
 		return nil, err
 	}
 
-	var stood []board.Cell
+	var lowered []board.Cell
 
 	for _, c := range p.cells {
 		assessment := opts.measure(ctx, e, c, p, forge, git, out)
@@ -187,8 +186,8 @@ func (opts *boardArgs) publish(
 		}
 
 		//mutants:equivalent conditional_binary 6 == <= every other outcome sorts after it
-		if outcome == board.Kept {
-			stood = append(stood, c)
+		if outcome == board.Lowered {
+			lowered = append(lowered, c)
 		}
 
 		out.Logf("level: %s: %s", c, outcome)
@@ -198,7 +197,7 @@ func (opts *boardArgs) publish(
 		return nil, err
 	}
 
-	return stood, nil
+	return lowered, nil
 }
 
 // compare holds the measured board against the published one, when
@@ -227,10 +226,10 @@ func (opts *boardArgs) compare(b board.Board, out *command.Latch) ([]board.Drift
 // went red over it would fire every week forever until the board was
 // something nobody read.
 //
-// A kept cell outranks drift, as CANNOT_JUDGE outranks FAIL
+// A lowered cell outranks drift, as CANNOT_JUDGE outranks FAIL
 // everywhere: a run that could not see part of what it judged has not
 // judged it, whatever else it found. Both are still named.
-func boardVerdict(stood []board.Cell, drift []board.Drift) error {
+func boardVerdict(lowered []board.Cell, drift []board.Drift) error {
 	var drifted, unjudged error
 
 	if len(drift) > 0 {
@@ -239,10 +238,10 @@ func boardVerdict(stood []board.Cell, drift []board.Drift) error {
 		))
 	}
 
-	if len(stood) > 0 {
+	if len(lowered) > 0 {
 		unjudged = command.AsBlind(fmt.Errorf(
-			"%s: %d cell(s) were judged before and cannot be judged now;"+
-				" the published judgments stand — investigate", boardName, len(stood),
+			"%s: %d cell(s) say less than they did because this run could not see;"+
+				" the board holds what it measured — investigate", boardName, len(lowered),
 		))
 	}
 

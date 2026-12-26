@@ -258,6 +258,7 @@ const (
 type Assessment struct {
 	rungs  []Rung
 	track  Track
+	scalar int
 	level  string
 	ladder string
 	rep    *report.Report
@@ -283,6 +284,23 @@ func (a *Assessment) Shield() Shield { return a.shield }
 
 // Rungs lists the per-level determinations this judgment reached.
 func (a *Assessment) Rungs() []Rung { return a.rungs }
+
+// Supports is the level this judgment supports, zero where nothing was
+// established.
+func (a *Assessment) Supports() int { return a.scalar }
+
+// Contradicted is the lowest level this judgment found refuted or
+// unclaimed, and false where it found none so: every level it does not
+// support is then one it could not see.
+func (a *Assessment) Contradicted() (int, bool) {
+	for _, r := range a.rungs {
+		if r.Determination == Refuted || r.Determination == Unclaimed {
+			return r.Level, true
+		}
+	}
+
+	return 0, false
+}
 
 // Inputs is everything a leg hands to Seal beside its ladder: what was
 // judged, what the policy declared, what the trust map permits, and
@@ -382,7 +400,7 @@ func Seal(t Track, lad *Ladder, in *Inputs) *Assessment {
 
 	return &Assessment{
 		rungs: lad.Rungs(),
-		track: t, level: computed, ladder: renderLadder(lad),
+		track: t, scalar: scalar, level: computed, ladder: renderLadder(lad),
 		rep: rep, shield: shieldFor(t, established, scalar),
 	}
 }
@@ -491,11 +509,18 @@ const (
 	colorBlind = "lightgrey"
 )
 
+// What a shield's message is made of: a level's number behind its mark,
+// and the word a draft track's carries after it.
+const (
+	levelMark = "L"
+	draftMark = " (draft)"
+)
+
 // shieldFor renders one judgment as an endpoint document. A draft
 // track says so in the message, where a reader sees it, rather than
 // in a field only a machine reads.
 func shieldFor(t Track, established bool, scalar int) Shield {
-	message := "L" + strconv.Itoa(scalar)
+	message := levelMark + strconv.Itoa(scalar)
 	color := colorLevel
 
 	if !established {
@@ -503,7 +528,7 @@ func shieldFor(t Track, established bool, scalar int) Shield {
 	}
 
 	if t.draft {
-		message += " (draft)"
+		message += draftMark
 	}
 
 	return Shield{SchemaVersion: 1, Label: t.label, Message: message, Color: color}
@@ -515,16 +540,29 @@ func shieldFor(t Track, established bool, scalar int) Shield {
 // the question "was this cell ever judged" cannot come apart.
 func (s Shield) Measured() bool { return s.Color != colorBlind }
 
+// Level is the level this shield carries, read back from the message
+// shieldFor wrote, and false where the message is no level: the grey
+// shield's, or one this package did not write.
+func (s Shield) Level() (int, bool) {
+	number, ok := strings.CutPrefix(strings.TrimSuffix(s.Message, draftMark), levelMark)
+	if !ok {
+		return 0, false
+	}
+
+	n, err := strconv.Atoi(number)
+
+	return n, err == nil
+}
+
 // DecodeShield reads back a shield this package wrote.
 //
 // There is deliberately no decoder from a report document into a
 // Report, for the reason report/report.go states: a render that
 // parsed one could be handed a forged verdict. This is a different
 // question and it never becomes a judgment — a published board is
-// asked what it ALREADY HOLDS at a cell, so that a run which cannot
-// judge today does not overwrite a level somebody proved yesterday
-// (stele#135). Nothing here can raise a level; the worst a wrong
-// answer does is refuse to overwrite, which is the safe direction.
+// asked what it ALREADY HOLDS at a cell, so that a run which proves
+// less because it could not see says so (stele#753). Nothing here can
+// change a level; the worst a wrong answer does is turn a run red.
 func DecodeShield(b []byte) (*Shield, error) {
 	s, err := jsonx.DecodeBytes[Shield](b)
 	if err != nil {

@@ -2,8 +2,7 @@
 // as published, then name every cell on which the two disagree. The
 // fixture's forge measures nothing, so every cell a run publishes is
 // grey — which is exactly what makes a published LEVEL the one state a
-// run here cannot reproduce, and so the one the never-overwrite rule
-// must keep.
+// run here cannot reproduce, and so the one it goes red over.
 
 package levelcmd
 
@@ -126,14 +125,15 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 				return dir
 			},
 			code:  command.ExitBlind,
-			quiet: true,
+			drift: []string{"widget source: published L3, measured unmeasured"},
 			check: func(t *testing.T, published, measured string) {
 				t.Helper()
 
-				for _, dir := range []string{published, measured} {
-					held, err := os.ReadFile(cellPath(dir, "widget", "source", ".shield.json"))
-					if err != nil || string(held) != proven {
-						t.Errorf("%s: the proven level did not stand: %s (%v)", dir, held, err)
+				const grey = `{"schemaVersion":1,"label":"SLSA Source","message":"unmeasured","color":"lightgrey"}` + "\n"
+
+				for dir, want := range map[string]string{published: proven, measured: grey} {
+					if got := clitest.MustRead(t, cellPath(dir, "widget", "source", ".shield.json")); got != want {
+						t.Errorf("%s holds %s, want %s", dir, got, want)
 					}
 				}
 			},

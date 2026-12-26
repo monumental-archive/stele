@@ -466,18 +466,19 @@ existence of the other.
 ### What may replace what
 
 One rule, and it belongs to the judge rather than to whatever
-schedules it. **A cell that cannot be judged today never publishes
-over a level somebody proved yesterday.** What that means depends
-entirely on whether the cell was ever judgeable, and the two must not
-be confused:
+schedules it. **A cell says what the last run that measured it proved,
+and nothing else. A run that proved less because it could not see goes
+red.** Every cell a run measures is written, and what differs is what
+the run says about it:
 
-| prior state | this run | what happens |
+| prior state | this run | what the run says |
 | --- | --- | --- |
-| anything | measured | the measurement publishes |
-| absent | could not judge | grey publishes, and **nothing pages** |
-| grey | could not judge | grey publishes, and nothing pages |
-| a level | could not judge | the level **stands**, and the run exits 4 |
-| unreadable | could not judge | the file stands, and the run exits 4 |
+| absent, or grey | could not judge | `unmeasured`, and **nothing pages** |
+| a level | the same level or a higher one | `published` |
+| a level | a lower one, because a rung was refuted or is unclaimed | `published` |
+| a level | a lower one or grey, because it could not see; over a measured L0, grey | `lowered`, and the run exits 4 |
+| unreadable | could not judge | `lowered`, and the run exits 4 |
+| anything but a level | a level | `published` |
 
 A repository that publishes nothing has no build level. That is a fact
 about it, not a fault — an alarm there would fire every week forever
@@ -487,9 +488,23 @@ and no longer can is the opposite: evidence went missing, a credential
 narrowed, or a forge read degraded, and that is the one state worth
 waking somebody for.
 
-A cell whose published shield this release cannot read counts as
-holding a level. Its contents are unknown, and overwriting an unknown
-with *could not see* is the direction that loses information.
+A measured L0 is a level here: it says a run looked and none held, where
+grey says nobody could look. What turns a run red is sight lost, not a
+number lost.
+
+What tells the two kinds of lower level apart is how far the evidence
+allows. A run that refutes level three over a cell at level three allows
+level two; where it proved two, the level fell on evidence, and where it
+proved one, it could not see the rung between.
+
+The earlier level does not stay on the board while somebody looks. A
+level is what was verified when it was verified, and one that a run could
+not verify is not that run's to state: the report names the rung it could
+not see, and the next run that sees it publishes the level again.
+
+A cell whose published shield this release cannot read may have held a
+level. Its contents are unknown, so a run with no level of its own to put
+there goes red over it.
 
 ### What leaves the board
 
@@ -503,9 +518,9 @@ level for a repository and track nobody measured.
 outside the declared coverage, and every repository other than the one
 a `--repo` run judged, keeps everything it has: the population still
 holds it, and a run that could not see a repository has no standing to
-delete what a run that could see it wrote. Removing it would evade the
-replacement rule by the back door, since a deleted cell is one no
-reader can find.
+delete what a run that could see it wrote. Its cells are still what the
+last run that did look found, and a deleted cell is one no reader can
+find.
 
 Only the cell layout is touched. A file the board did not write is not
 the board's to delete, and neither is a track this release does not
