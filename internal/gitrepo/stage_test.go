@@ -59,7 +59,7 @@ func stageOnce(t *testing.T, withLedger bool) {
 		t.Fatalf("Stage = %v", err)
 	}
 
-	if aerr := staged.AddNote(t.Context(), tip, []byte("staged")); aerr != nil {
+	if aerr := staged.AddNote(t.Context(), attester(), tip, []byte("staged")); aerr != nil {
 		t.Fatal(aerr)
 	}
 

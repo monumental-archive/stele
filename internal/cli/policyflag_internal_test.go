@@ -18,8 +18,7 @@ import (
 
 // minimalMembers is what every policy document declares before the
 // section a test is about.
-const minimalMembers = `"schema": 11,
-  "issuer": "https://token.example.com",
+const minimalMembers = `"issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}}`
 
 // policyObject reads one policy document as its top-level members.
@@ -329,13 +328,13 @@ func TestPolicyFlagLoad(t *testing.T) {
 	t.Parallel()
 
 	missing := filepath.Join(t.TempDir(), "policy.json")
-	malformed := writePolicy(t, `{"issuer": "https://token.example.com"}`)
+	malformed := writePolicy(t, `{"trust": null}`)
 	smallest := "{" + minimalMembers + "}"
 	good := writePolicy(t, smallest)
 
 	for _, tt := range []struct{ name, path, want string }{
 		{"a missing file", missing, "reading the policy (--policy): open " + missing + ": no such file or directory"},
-		{"a document that does not load", malformed, malformed + ": policy: jsonx: schema is absent"},
+		{"a document that does not load", malformed, malformed + ": policy: issuer must be present and https"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

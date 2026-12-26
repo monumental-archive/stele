@@ -18,7 +18,6 @@ import (
 )
 
 const blastPolicyJSON = `{
-  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {

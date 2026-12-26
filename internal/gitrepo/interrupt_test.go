@@ -85,7 +85,7 @@ func TestInterruptRestoresTheLedger(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		remote := silentRemote(t, cancel)
 
-		if err := ledger.DryRunPushNotes(ctx, remote, "", "HEAD"); !errors.Is(err, context.Canceled) {
+		if err := ledger.DryRunPushNotes(ctx, attester(), remote, "", "HEAD"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("DryRunPushNotes = %v, want the context's error", err)
 		}
 

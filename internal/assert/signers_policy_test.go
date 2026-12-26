@@ -11,7 +11,7 @@ import (
 func TestSignerCertificatesPolicyRefusals(t *testing.T) {
 	t.Parallel()
 
-	const base = `{"schema": 11, "issuer": "https://token.example.com",
+	const base = `{"issuer": "https://token.example.com",
 	  "trust": {"provenance": {"signerWorkflow": "acme/builder/.github/workflows/build.yml"}},
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
 	    "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json", "classes": {"a": {"bundles": ["b"]}}},

@@ -9,13 +9,9 @@
 // This asks it alone: a file is read, the loader runs, and the process
 // exits. Nothing is fetched, cloned, or written.
 //
-// The command adds no opinion of its own. It never reads the
-// implemented epoch, never compares it to anything, and never
-// reformats what the loader said — a consumer that had to re-derive
-// the epoch to interpret the answer would be holding a third copy of a
-// definition that already has exactly one (jsonx.Epoch), which is the
-// defect this exists to remove. The exit status IS the verdict and the
-// message IS the engine's.
+// The command adds no opinion of its own and never reformats what the
+// loader said: the exit status IS the verdict, and the message IS the
+// engine's, which names what it refused.
 
 package cli
 

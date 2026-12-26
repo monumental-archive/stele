@@ -33,8 +33,7 @@ const rootsSection = `"slsaRootsOfTrust": [
 func withRoots(t *testing.T, section string) string {
 	t.Helper()
 
-	return mutate(t, `"schema": 11,`, `"schema": 11,
-  `+section)
+	return mutate(t, `"issuer":`, section+`"issuer":`)
 }
 
 // TestMaxLevelDistinguishesUnmappedFromTrustedToNothing is the

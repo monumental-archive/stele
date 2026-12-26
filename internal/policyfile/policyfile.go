@@ -28,11 +28,14 @@ import (
 // section struct is embedded: two embedded structs sharing a key would
 // both drop it, silently.
 //
-// Schema, issuer and trust.provenance are the minimum. Every other
-// section is an obligation an organisation declares when it builds the
-// mechanism, and a verb that needs an undeclared one refuses at use.
+// Issuer and trust.provenance are the minimum. Every other section is an
+// obligation an organisation declares when it builds the mechanism, and
+// a verb that needs an undeclared one refuses at use.
+//
+// The document carries no version number: its version is the version of
+// the stele that reads it, and a key this build does not have is refused
+// by its name (docs/versioning.md).
 type Document struct {
-	Schema *int `json:"schema"`
 	// Issuer is the OIDC issuer every signing identity this policy
 	// names is vouched for by.
 	Issuer             *string                          `json:"issuer"`
@@ -52,12 +55,11 @@ type Document struct {
 }
 
 // Load decodes and validates the policy document. It takes the bytes,
-// so no caller can hold a document it has not checked. The schema gate
-// fires inside DecodeVersioned, BEFORE strict decoding, so a policy
-// from another schema refuses with a version error, never incidentally
-// with an unknown-field error (stele#107).
+// so no caller can hold a document it has not checked. The strict decode
+// and validate are the whole gate: a policy written for another stele is
+// refused by the name of the key this one cannot read or does not find.
 func Load(b []byte) (*Document, error) {
-	d, err := jsonx.DecodeVersioned[Document](b, jsonx.Epoch)
+	d, err := jsonx.DecodeBytes[Document](b)
 	if err != nil {
 		return nil, fmt.Errorf("policy: %w", err)
 	}

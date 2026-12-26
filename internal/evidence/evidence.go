@@ -41,13 +41,13 @@ import (
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
-// Schema is the manifest's own format number — outside the
-// live-document epoch (docs/versioning.md), because manifests are
-// published release assets, immutable once shipped. It moved to 2
-// when entries gained their type (stele#156), to 3 when they gained
-// the class that built them (stele#185), and to 4 when they gained
-// the target that produced them (stele#223), and to 5 when a release
-// could name what it published to a registry (stele#329).
+// Schema is the manifest's own format number (docs/versioning.md):
+// manifests are published release assets, immutable once shipped, and
+// read later by another stele. It moved to 2 when entries gained their
+// type (stele#156), to 3 when they gained the class that built them
+// (stele#185), to 4 when they gained the target that produced them
+// (stele#223), and to 5 when a release could name what it published to
+// a registry (stele#329).
 //
 // A manifest below this number is HISTORY, and history is admitted by
 // a declared epoch or not at all: the reader answers what that
@@ -58,9 +58,8 @@ import (
 // default for an adopter with no history to excuse.
 const Schema = 5
 
-// The schema each part of the document arrived at — the manifest's
-// own numbers, not the live-document epoch. firstSchema is the oldest
-// shape this reader can answer for at all: below it there is no
+// The schema each part of the document arrived at. firstSchema is the
+// oldest shape this reader can answer for at all: below it there is no
 // document to read, because the format did not exist.
 const (
 	firstSchema = 1

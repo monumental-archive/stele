@@ -5,10 +5,9 @@
 // business; this package only reads it, writes it whole, and refuses
 // to invent one.
 //
-// It carries its OWN version number, not the live-read epoch
-// (docs/versioning.md): the file persists between runs, so tying it to
-// the epoch would orphan every watch's checkpoint at each policy key
-// change and force a re-founding by --start-at.
+// It carries a version number of its own (docs/versioning.md): the file
+// persists between runs, so the stele that reads it may not be the one
+// that wrote it.
 
 package ctlog
 

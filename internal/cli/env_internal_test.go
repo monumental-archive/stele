@@ -19,6 +19,7 @@ import (
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
+	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/oci"
 	"github.com/monumental-archive/stele/internal/policy"
@@ -66,13 +67,13 @@ func newTestEnv(t *testing.T) *env {
 	e.newSigner = func(string) emit.Signer { return noSigner{} }
 	// A remote on this disk alone, and so the push that follows.
 	e.cloneEmitGit = func(
-		ctx context.Context, dir, notesRef, remote, token, branch, name, email string,
+		ctx context.Context, dir, notesRef, remote, token, branch string, author gitrepo.Author,
 	) (emit.Git, error) {
 		if !filepath.IsAbs(remote) {
 			return nil, fmt.Errorf("%w: %s", errNoNetwork, remote)
 		}
 
-		return cloneEmitGit(ctx, dir, notesRef, remote, token, branch, name, email)
+		return cloneEmitGit(ctx, dir, notesRef, remote, token, branch, author)
 	}
 	e.newPinTags = func(log func(string, ...any)) (assert.TagResolver, func() error) {
 		s := noRemotes(gitfetch.Want{Tags: true, Shallow: true}, log)
@@ -203,7 +204,9 @@ func (e *env) resolves(sha string, ok bool, err error) {
 
 // emitsInto hands them a scripted repository to emit a chain into.
 func (e *env) emitsInto(g emit.Git, err error) {
-	e.openEmitGit = func(context.Context, string, string, string, string) (emit.Git, error) { return g, err }
+	e.openEmitGit = func(context.Context, string, string, string, string, gitrepo.Author) (emit.Git, error) {
+		return g, err
+	}
 }
 
 // runIn runs one command line in e, writing to the two streams given.
@@ -291,7 +294,7 @@ func TestNewTestEnvReachesNothing(t *testing.T) {
 		}},
 		{"a clone", func() error {
 			_, err := e.cloneEmitGit(t.Context(), t.TempDir(), splitNotesRef, "https://forge.example/acme/widget.git",
-				"", "refs/heads/main", "t", "t@example.com")
+				"", "refs/heads/main", splitAuthor())
 
 			return err
 		}},

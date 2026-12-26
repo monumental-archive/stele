@@ -9,7 +9,7 @@ import (
 )
 
 // decisionPolicy is a policy declaring only the decision gate —
-// built, not loaded, so no schema number is restated here.
+// built, not loaded, so nothing else has to be declared.
 func decisionPolicy(t *testing.T) *policy.Policy {
 	t.Helper()
 

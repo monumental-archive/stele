@@ -3,29 +3,18 @@
 package assert_test
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// schemaPlusOne renders the epoch this build does NOT implement —
-// derived, never written, so an epoch bump cannot sweep both sides of
-// the mutation to the same value and leave the row asserting a
-// refusal against a valid document.
-func schemaPlusOne() string {
-	return fmt.Sprintf(`"schema": %d`, jsonx.Epoch+1)
-}
-
 // minimalMembers is what every policy document declares before the
 // section a row is about.
-const minimalMembers = `"schema": 11,
-  "issuer": "https://token.example.com",
+const minimalMembers = `"issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}}`
 
 // loadPolicy runs a document through the one loader and hands back the
@@ -47,8 +36,7 @@ func TestLoadPolicyRefusals(t *testing.T) {
 		json string
 		want string
 	}{
-		{"wrong schema", strings.Replace(testPolicyJSON, `"schema": 11`, schemaPlusOne(), 1), "schema"},
-		{"unknown field", strings.Replace(testPolicyJSON, `"schema": 11`, `"schema": 11, "extra": true`, 1), "unknown"},
+		{"unknown field", strings.Replace(testPolicyJSON, `"issuer":`, `"extra": true, "issuer":`, 1), "unknown"},
 		{
 			"empty classes",
 			`{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
@@ -189,16 +177,10 @@ func TestLoadPolicyRefusals(t *testing.T) {
 				`"oci-image": {"bundles": ["attestations-image.intoto.jsonl"], "enrichment": ["base-images", "base-images"]}`, 1),
 			"names \"base-images\" twice",
 		},
-		// The gate fires FIRST (stele#107): a pre-#84 policy declares
-		// schema 1 and carries the old vocabulary; it must refuse as a
-		// VERSION mismatch, never incidentally as an unknown field.
 		{
-			"a pre-rename policy refuses as a version error",
-			strings.NewReplacer(
-				`"schema": 11`, `"schema": 1`,
-				`"storeVsaFromVersion": "1.13.0"`, `"storeVsaFromCanon": "1.13.0"`,
-			).Replace(testPolicyJSON),
-			"not the implemented schema",
+			"a policy written before a key was renamed, by the name it no longer has",
+			strings.Replace(testPolicyJSON, `"storeVsaFromVersion": "1.13.0"`, `"storeVsaFromCanon": "1.13.0"`, 1),
+			`unknown object member name "storeVsaFromCanon"`,
 		},
 	}
 

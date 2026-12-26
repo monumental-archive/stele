@@ -15,7 +15,6 @@ import (
 
 	"github.com/monumental-archive/stele/internal/enrichment"
 	"github.com/monumental-archive/stele/internal/intoto"
-	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/vsa"
@@ -280,7 +279,7 @@ func peekPredicateType(s Subject, sb StoredBundle, bv BundleVerifier) (string, e
 		return "", fmt.Errorf("verify: %s: unreadable bundle in the store: %w", s.Name, err)
 	}
 
-	peek, err := jsonx.DecodeBytes[intoto.Statement](stmtPeek)
+	peek, err := intoto.Parse(stmtPeek)
 	if err != nil {
 		return "", fmt.Errorf("verify: %s: bundle payload is not a statement: %w", s.Name, err)
 	}
@@ -310,7 +309,7 @@ func judgeVSA(
 		return nil, fmt.Errorf("verify: %s: verdict signed at %q, pin is %q", s.Name, got, root.pin)
 	}
 
-	stmt, err := jsonx.DecodeBytes[intoto.Statement](verified.Payload)
+	stmt, err := intoto.Parse(verified.Payload)
 	if err != nil {
 		return nil, fmt.Errorf("verify: %s: verified payload is not a statement: %w", s.Name, err)
 	}
@@ -323,7 +322,7 @@ func judgeVSA(
 		return nil, fmt.Errorf("verify: %s: verified payload is not a verification summary", s.Name)
 	}
 
-	pred, err := jsonx.DecodeBytes[vsa.Predicate](stmt.Predicate)
+	pred, err := vsa.Parse(stmt.Predicate)
 	if err != nil {
 		return nil, fmt.Errorf("verify: %s: vsa predicate: %w", s.Name, err)
 	}

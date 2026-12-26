@@ -19,7 +19,6 @@ stele derive population --policy policy.json \
 
 ```json
 {
-  "schema": 11,
   "owner": "example-org",
   "declared": true,
   "members": [
@@ -52,9 +51,10 @@ stele derive population --policy policy.json \
 }
 ```
 
-- `schema` — the live-read document epoch
-  ([versioning.md](versioning.md)). The document is generated fresh by
-  the run that prints it.
+The document is generated fresh by the run that prints it, and carries no
+version number: its version is the version of the stele that wrote it
+([versioning.md](versioning.md)).
+
 - `declared` — whether the organisation's declaration placed the
   members (`true`) or the default predicate did (`false`): archived
   repositories and forks out, every other listed repository in, on

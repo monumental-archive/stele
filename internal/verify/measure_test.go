@@ -174,11 +174,33 @@ func TestMeasureChainRefusesMalformedLinks(t *testing.T) {
 			// thing between a signed blob and a link.
 			name: "a half whose signed bytes are not an in-toto statement",
 			note: func(cw chainWorld) []byte {
+				return cw.noteHalves(
+					cw.rawHalf([]byte(`["signed, and not a statement"]`)),
+					cw.half(cw.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})),
+				)
+			},
+			want: "provenance statement: jsonx: decode: JSON array where Go intoto.Statement is wanted",
+		},
+		{
+			// A signed object the format says nothing about: every field
+			// is ignored, and what a statement must carry is not there.
+			name: "a half whose signed bytes carry no field of a statement",
+			note: func(cw chainWorld) []byte {
 				return cw.note(3,
 					map[string]any{"this": "is signed, and is not a statement"},
 					cw.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"}))
 			},
-			want: "link at",
+			want: "provenance: intoto: _type is absent",
+		},
+		{
+			name: "a summary half whose predicate is not one",
+			note: func(cw chainWorld) []byte {
+				summary := cw.vsaStmt(revC2, []any{"SLSA_SOURCE_LEVEL_3"})
+				summary["predicate"] = []any{}
+
+				return cw.note(3, cw.linkStmt(revC2, "ledgerPrev", nil, []string{"ORG_SOURCE_GATED"}, false), summary)
+			},
+			want: "vsa predicate: jsonx: decode: JSON array where Go vsa.Predicate is wanted",
 		},
 		{
 			// A statement shaped right and carrying nothing: it decodes,

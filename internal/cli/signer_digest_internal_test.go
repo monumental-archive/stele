@@ -10,11 +10,9 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/trust"
 )
 
@@ -30,7 +28,7 @@ func signerPolicy(t *testing.T, dir, signer string) string {
 	t.Helper()
 
 	path := filepath.Join(dir, "policy.json")
-	content := `{"schema": ` + strconv.Itoa(jsonx.Epoch) + `, "issuer": "https://token.example.com", ` +
+	content := `{"issuer": "https://token.example.com", ` +
 		`"trust": {"provenance": {"signerWorkflow": "` + signer + `"}}}`
 
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -69,7 +67,7 @@ func TestDeriveSignerDigest(t *testing.T) {
 	role := signerPolicy(t, t.TempDir(), "{owner}/{repo}/.github/workflows/sign.yml")
 	broken := filepath.Join(dir, "broken-policy.json")
 
-	if err := os.WriteFile(broken, []byte(`{"schema": 1}`), 0o600); err != nil {
+	if err := os.WriteFile(broken, []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

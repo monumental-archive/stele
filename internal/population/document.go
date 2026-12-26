@@ -11,15 +11,11 @@ package population
 import (
 	"slices"
 
-	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/level"
 )
 
 // Document is a resolved population as printed.
 type Document struct {
-	// Schema is the live-read document epoch (docs/versioning.md): the
-	// population is generated fresh by the run that prints it.
-	Schema int `json:"schema"`
 	// Owner is the account every member sits under.
 	Owner string `json:"owner"`
 	// Declared reports whether an organisation's declaration (rather
@@ -81,7 +77,6 @@ type Reconciliation struct {
 // other case.
 func (s *Set) Document() Document {
 	doc := Document{
-		Schema:   jsonx.Epoch,
 		Owner:    s.owner,
 		Declared: s.declared,
 		Members:  make([]MemberDoc, 0, len(s.members)),
@@ -104,7 +99,6 @@ func (s *Set) Document() Document {
 // both directions by name, exactly as the refusal carries them.
 func (e *ReconcileError) RefusedDocument() Document {
 	return Document{
-		Schema:   jsonx.Epoch,
 		Owner:    e.Owner,
 		Declared: true,
 		Members:  []MemberDoc{},

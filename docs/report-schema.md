@@ -66,7 +66,6 @@ never null.
 
 ```json
 {
-  "schema": 11,
   "target": "verify vsa",
   "subject": "acme/widget@v1.2.3",
   "verdict": "PASS | FAIL | CANNOT_JUDGE",
@@ -98,12 +97,8 @@ never null.
 }
 ```
 
-- `schema` — the document's version identifier, stamped on every
-  encode. Refusal boundary: a consumer reading a schema it does not
-  implement refuses; it never best-efforts a newer one. When it moves
-  is governed by [docs/versioning.md](versioning.md) — added at
-  stele#107, before the second consumer arrived, because a format
-  acquires the ability to break someone at exactly that moment.
+The document carries no version number: its version is the version of the
+stele that wrote it ([docs/versioning.md](versioning.md)).
 
 - `target` — the judging mode that produced the document.
 

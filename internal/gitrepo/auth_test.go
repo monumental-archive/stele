@@ -33,7 +33,7 @@ func TestAFailedCloneNeverPrintsTheToken(t *testing.T) {
 
 	_, err := gitrepo.Clone(
 		t.Context(), filepath.Join(t.TempDir(), "scratch"), "file:///nonexistent/remote.git", tokenUnderTest,
-		"n", "e@example.com", "refs/heads/main", "refs/notes/commits",
+		"refs/heads/main", "refs/notes/commits",
 	)
 	if err == nil {
 		t.Fatal("Clone fetched from a remote that is not there")
@@ -103,7 +103,7 @@ func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
 	git := plantGit(t, nil)
 
 	r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "scratch"), remote.url, tokenUnderTest,
-		"n", "e@example.com", "refs/heads/main", notesRef)
+		"refs/heads/main", notesRef)
 	if err != nil {
 		t.Fatalf("Clone = %v", err)
 	}
@@ -118,11 +118,11 @@ func TestTheTokenReachesGitOnlyThroughItsEnvironment(t *testing.T) {
 		t.Fatalf("FetchNotes = %v", err)
 	}
 
-	if err := l.DryRunPushNotes(t.Context(), remote.url, tokenUnderTest, remote.tip); err != nil {
+	if err := l.DryRunPushNotes(t.Context(), attester(), remote.url, tokenUnderTest, remote.tip); err != nil {
 		t.Fatalf("DryRunPushNotes = %v", err)
 	}
 
-	if err := l.AddNote(t.Context(), remote.tip, []byte("a note to push")); err != nil {
+	if err := l.AddNote(t.Context(), attester(), remote.tip, []byte("a note to push")); err != nil {
 		t.Fatalf("AddNote = %v", err)
 	}
 
@@ -172,7 +172,7 @@ func TestAnAnonymousCallSetsNoCredentialConfig(t *testing.T) {
 	git := plantGit(t, nil)
 
 	r, err := gitrepo.Clone(t.Context(), filepath.Join(t.TempDir(), "scratch"), remote.url, "",
-		"n", "e@example.com", "refs/heads/main", notesRef)
+		"refs/heads/main", notesRef)
 	if err != nil {
 		t.Fatalf("Clone = %v", err)
 	}
@@ -186,7 +186,7 @@ func TestAnAnonymousCallSetsNoCredentialConfig(t *testing.T) {
 		t.Fatalf("FetchNotes = %v", err)
 	}
 
-	if err := l.DryRunPushNotes(t.Context(), remote.url, "", remote.tip); err != nil {
+	if err := l.DryRunPushNotes(t.Context(), attester(), remote.url, "", remote.tip); err != nil {
 		t.Fatalf("DryRunPushNotes = %v", err)
 	}
 

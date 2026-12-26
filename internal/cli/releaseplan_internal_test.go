@@ -572,7 +572,7 @@ func TestReleasePlanFinishesAnInterruptedPrepare(t *testing.T) {
 					t.Errorf("plan = %+v, want the additions %q", planned, tt.additions)
 				}
 			case tt.drift != "":
-				want := &release.Plan{Schema: release.Schema, Refusals: []release.Refusal{
+				want := &release.Plan{Refusals: []release.Refusal{
 					{Cause: release.CauseMirrorDrift, Detail: tt.drift},
 				}}
 				if !reflect.DeepEqual(planned, want) {

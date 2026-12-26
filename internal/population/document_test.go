@@ -42,7 +42,7 @@ func TestDocumentMembers(t *testing.T) {
 		{Repo: "signer", Tracks: []string{"source"}, TracksDeclared: true},
 	}
 
-	if doc.Owner != "acme" || !doc.Declared || doc.Schema != jsonx.Epoch {
+	if doc.Owner != "acme" || !doc.Declared {
 		t.Fatalf("document = %+v", doc)
 	}
 
@@ -62,6 +62,37 @@ func TestDocumentMembers(t *testing.T) {
 	if r.Undeclared == nil || r.Unlisted == nil || r.Unexercised == nil ||
 		len(r.Undeclared)+len(r.Unlisted)+len(r.Unexercised) != 0 {
 		t.Fatalf("reconciliation = %+v — agreement is three present, empty lists", r)
+	}
+}
+
+// TestDocumentCarriesNoSchema: a population document's version is the
+// version of the stele that printed it (stele#674), whether the
+// population resolved or refused.
+func TestDocumentCarriesNoSchema(t *testing.T) {
+	t.Parallel()
+
+	set, err := population.Scope{Org: "acme"}.Resolve(t.Context(), theOrg(), nil)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+
+	for name, printed := range map[string]population.Document{
+		"resolved": set.Document(),
+		"refused":  (&population.ReconcileError{Owner: "acme"}).RefusedDocument(),
+	} {
+		b, err := jsonx.Marshal(printed)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		doc, err := jsonx.DecodeForeign[map[string]jsonx.Raw](b)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if number, carried := (*doc)["schema"]; carried {
+			t.Errorf("the %s document carries schema %s", name, number)
+		}
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -793,19 +792,4 @@ func TestDecodeRefusalSentence(t *testing.T) {
 			t.Fatalf("DecodeVersioned = %v\nwant %s", err, want)
 		}
 	})
-}
-
-// TestEpochIsTheDocumentedOne: docs/policy-schema.md tells an adopter
-// which schema number to declare, and the gate refuses every other.
-func TestEpochIsTheDocumentedOne(t *testing.T) {
-	t.Parallel()
-
-	doc, err := os.ReadFile("../../docs/policy-schema.md")
-	if err != nil {
-		t.Fatalf("read the schema document: %v", err)
-	}
-
-	if want := fmt.Sprintf("Current: **%d** ", jsonx.Epoch); !strings.Contains(string(doc), want) {
-		t.Fatalf("docs/policy-schema.md does not state %q, the epoch the gate implements", want)
-	}
 }

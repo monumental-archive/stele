@@ -59,7 +59,7 @@ func (n *Note) Attested() (*intoto.Statement, *Predicate, error) {
 		return nil, nil, fmt.Errorf("chain: provenance statement: %w", err)
 	}
 
-	stmt, err := jsonx.DecodeBytes[intoto.Statement](raw)
+	stmt, err := intoto.Parse(raw)
 	if err != nil {
 		return nil, nil, fmt.Errorf("chain: provenance statement: %w", err)
 	}

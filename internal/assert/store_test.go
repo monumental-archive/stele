@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/workflow"
 )
@@ -154,7 +153,6 @@ var (
 // sections a row is about.
 func storePolicy(sections ...string) string {
 	return `{
-  "schema": 11,
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": "https://token.actions.githubusercontent.com",
   "evidence": {
@@ -1193,11 +1191,11 @@ func TestBaseImageScopeRefusals(t *testing.T) {
 	}
 }
 
-// TestBaseImagesEpochBothDirections is the issue's measurement: the
-// OLD four-field block is refused at the new epoch with a cause that
-// names what moved, and the scoped shape loads. Both directions,
-// because a bump proven in one is a bump nobody has tested.
-func TestBaseImagesEpochBothDirections(t *testing.T) {
+// TestBaseImagesReshapeBothDirections is the issue's measurement: the
+// OLD four-field block is refused with a cause that names what moved,
+// and the scoped shape loads. Both directions, because a reshape proven
+// in one is a reshape nobody has tested.
+func TestBaseImagesReshapeBothDirections(t *testing.T) {
 	t.Parallel()
 
 	oldShape := `"baseImages": {
@@ -1207,24 +1205,12 @@ func TestBaseImagesEpochBothDirections(t *testing.T) {
       "predicateType": "https://acme.example/attestations/base-image-approval/v1"
     }`
 
-	t.Run("the old block at the old epoch refuses as a version", func(t *testing.T) {
-		t.Parallel()
-
-		doc := strings.Replace(storePolicy(oldShape), `"schema": 11`, `"schema": 6`, 1)
-
-		_, err := loadPolicy(doc)
-		want := fmt.Sprintf("schema 6 is not the implemented schema %d", jsonx.Epoch)
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("Load = %v, want the version gate to fire first", err)
-		}
-	})
-
-	t.Run("the old block at the new epoch names the key that moved", func(t *testing.T) {
+	t.Run("the old block names the key that moved", func(t *testing.T) {
 		t.Parallel()
 
 		_, err := loadPolicy(storePolicy(oldShape))
 		if err == nil {
-			t.Fatal("Load accepted the pre-scopes block at the new epoch")
+			t.Fatal("Load accepted the pre-scopes block")
 		}
 
 		if !strings.Contains(err.Error(), `unknown object member name "pinFile"`) {
@@ -1232,7 +1218,7 @@ func TestBaseImagesEpochBothDirections(t *testing.T) {
 		}
 	})
 
-	t.Run("the scoped shape at the new epoch loads", func(t *testing.T) {
+	t.Run("the scoped shape loads", func(t *testing.T) {
 		t.Parallel()
 
 		pol, err := loadPolicy(bothKindsPolicyJSON)

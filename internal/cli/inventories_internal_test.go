@@ -23,7 +23,6 @@ import (
 )
 
 const inventoriesPolicy = `{
-  "schema": 11,
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "evidence": {
@@ -528,7 +527,7 @@ func TestDeriveInventoriesTrackedReadFailure(t *testing.T) {
 // TestDeriveInventoriesUsage: every usage refusal, by message.
 func TestDeriveInventoriesUsage(t *testing.T) {
 	policy := writeInventoryPlanPolicy(t, inventoriesPolicy)
-	notAPolicy := writeInventoryPlanPolicy(t, `{"schema": 11}`)
+	notAPolicy := writeInventoryPlanPolicy(t, `{}`)
 
 	base := func(drop string, extra ...string) []string {
 		args := []string{"derive", "inventories"}

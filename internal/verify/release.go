@@ -326,7 +326,7 @@ func (pp *provenancePass) subject(s Subject, bundles []StoredBundle, bv BundleVe
 			return fmt.Errorf("verify: %s: unreadable bundle in the store: %w", s.Name, err)
 		}
 
-		peek, err := jsonx.DecodeBytes[intoto.Statement](stmtPeek)
+		peek, err := intoto.Parse(stmtPeek)
 		if err != nil {
 			return fmt.Errorf("verify: %s: bundle payload is not a statement: %w", s.Name, err)
 		}
@@ -362,7 +362,7 @@ func (pp *provenancePass) verifyBundle(s Subject, sb StoredBundle, bsha string, 
 		return cerr
 	}
 
-	stmt, err := jsonx.DecodeBytes[intoto.Statement](verified.Payload)
+	stmt, err := intoto.Parse(verified.Payload)
 	if err != nil {
 		return fmt.Errorf("verify: %s: verified payload is not a statement: %w", s.Name, err)
 	}
@@ -376,7 +376,7 @@ func (pp *provenancePass) verifyBundle(s Subject, sb StoredBundle, bsha string, 
 		return fmt.Errorf("verify: %s: verified payload is not provenance", s.Name)
 	}
 
-	pred, perr := jsonx.DecodeBytes[provenance.Predicate](stmt.Predicate)
+	pred, perr := provenance.Parse(stmt.Predicate)
 	if perr != nil {
 		return fmt.Errorf("verify: %s: provenance predicate: %w", s.Name, perr)
 	}
@@ -894,7 +894,7 @@ func (dp *decisionPass) decisions(ctx context.Context, s Subject) ([]decision, e
 			return nil, fmt.Errorf("verify: %s: unreadable bundle in the store: %w", s.Name, perr)
 		}
 
-		peek, derr := jsonx.DecodeBytes[intoto.Statement](stmtPeek)
+		peek, derr := intoto.Parse(stmtPeek)
 		if derr != nil {
 			return nil, fmt.Errorf("verify: %s: bundle payload is not a statement: %w", s.Name, derr)
 		}

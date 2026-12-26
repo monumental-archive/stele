@@ -1,6 +1,6 @@
-// Package dsse implements the Dead Simple Signing Envelope — the
-// envelope shape, its validation, and the pre-authentication encoding
-// (PAE) that is the only thing a DSSE signature ever signs. Spec:
+// Package dsse implements two rules of the Dead Simple Signing Envelope:
+// the pre-authentication encoding (PAE), the only thing a DSSE signature
+// ever signs, and the base64 a verifier must accept. Spec:
 // secure-systems-lab/dsse protocol.md. Signature verification itself
 // lives with the trust code; this package owns the bytes.
 package dsse
@@ -8,62 +8,8 @@ package dsse
 import (
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"strconv"
 )
-
-// Envelope is the DSSE envelope, decoded strictly: the spec defines
-// exactly these fields, and an unrecognised key is version skew or a
-// forgery signal (the jsonx contract, enforced by the caller's
-// Decode). Payload and PayloadType are required; pointer fields keep
-// absent distinguishable from empty.
-type Envelope struct {
-	Payload     *string     `json:"payload"`
-	PayloadType *string     `json:"payloadType"`
-	Signatures  []Signature `json:"signatures"`
-}
-
-// Signature is one signature over the envelope's PAE. KeyID is the
-// spec's optional, unauthenticated hint; Sig is required.
-type Signature struct {
-	KeyID *string `json:"keyid"`
-	Sig   *string `json:"sig"`
-}
-
-// Validate refuses an envelope whose required fields are absent,
-// empty, or undecodable. It returns the decoded payload so the caller
-// verifies and parses the same bytes — the spec's requirement that
-// the body verified is the body handed to the application layer.
-func (e *Envelope) Validate() ([]byte, error) {
-	if e.Payload == nil {
-		return nil, errors.New("dsse: payload is absent")
-	}
-
-	body, err := DecodeBase64(*e.Payload)
-	if err != nil {
-		return nil, fmt.Errorf("dsse: payload: %w", err)
-	}
-
-	if e.PayloadType == nil || *e.PayloadType == "" {
-		return nil, errors.New("dsse: payloadType is absent or empty")
-	}
-
-	if len(e.Signatures) == 0 {
-		return nil, errors.New("dsse: no signatures — an unsigned envelope is not an envelope")
-	}
-
-	for i, s := range e.Signatures {
-		if s.Sig == nil || *s.Sig == "" {
-			return nil, fmt.Errorf("dsse: signatures[%d].sig is absent or empty", i)
-		}
-
-		if _, err := DecodeBase64(*s.Sig); err != nil {
-			return nil, fmt.Errorf("dsse: signatures[%d].sig: %w", i, err)
-		}
-	}
-
-	return body, nil
-}
 
 // PAE renders the pre-authentication encoding:
 //
