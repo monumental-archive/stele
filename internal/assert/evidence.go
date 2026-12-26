@@ -9,8 +9,8 @@
 // A policy that declares no evidence section says nothing of how a
 // release states its contents, so each release is judged by what the
 // forge lists instead (stele#771): provenance is published for every
-// artifact it lists and, at full depth, the release verifies as `stele verify
-// release` verifies it.
+// artifact it lists and, at full depth, the release verifies as
+// `stele verify release` verifies it.
 //
 // The two report-not-fail categories are typed, not interchangeable
 // (the report package's exception law): debt is a human-declared
@@ -44,12 +44,13 @@ var hex64OnlyRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Evidence walks the population's releases and seals the
 // completeness verdict. Whether the policy declares an evidence section
-// is asked here, once: it decides which of the two walks runs. The journal arrives carrying the committed
-// file's declared exceptions and leaves carrying every check this
-// walk performed; burned exceptions are derived into it as the walk
-// derives them. runFacts are the caller's facts about the run itself
-// — the trust material it held, which the walk cannot know and the
-// document must record.
+// is asked here, once: it decides which of the two walks runs.
+//
+// The journal arrives carrying the committed file's declared exceptions
+// and leaves carrying every check this walk performed; the walk that
+// reads the section derives burned exceptions into it. runFacts are the
+// caller's facts about the run itself — the trust material it held,
+// which the walk cannot know and the document must record.
 func Evidence(
 	ctx context.Context, pol *Policy, pop *population.Set, forge gh.Forge, att Attestor,
 	j *report.Journal, pinFiles map[string][]byte, full *FullDepth, log Logf, runFacts ...report.Fact,
