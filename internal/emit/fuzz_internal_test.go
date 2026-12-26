@@ -13,14 +13,14 @@ import (
 func FuzzRowClaims(f *testing.F) {
 	pins := testfile.Read(f, "../assert/testdata/pins/pgrx-base-images.toml.txt")
 
-	f.Add("18", "build", pins)
-	f.Add("glibc", "floor", pins)
-	f.Add("14", "smoke", pins)
+	f.Add("pgrx-base-images", "18", "build", pins)
+	f.Add("", "glibc", "floor", pins)
+	f.Add("", "14", "smoke", pins)
 
-	f.Fuzz(func(_ *testing.T, key, table string, content []byte) {
+	f.Fuzz(func(_ *testing.T, file, key, table string, content []byte) {
 		source := &Source{
 			Name: "pgrx-base", Tree: TreePolicy, Path: "docker/pgrx-base-images.toml",
-			Rows: &Rows{File: "pgrx-base-images", Keys: []string{key}, Tables: []string{table}, Prefix: "docker://"},
+			Rows: &Rows{File: file, Keys: []string{key}, Tables: []string{table}, Prefix: "docker://"},
 		}
 
 		if _, err := rowClaims(source, "https://example.com/pins", content); err != nil {

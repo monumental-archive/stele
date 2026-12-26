@@ -55,13 +55,24 @@ func FuzzParseUpstreamPin(f *testing.F) {
 	})
 }
 
+// FuzzJudgeUpstream takes the provenance of two platforms, none where
+// there are no bytes, and the source a policy says each must name.
 func FuzzJudgeUpstream(f *testing.F) {
-	for _, p := range recorded(f) {
-		f.Add(p.Statements[0], pgRepository, "14/bookworm")
+	images := recorded(f)
+	for _, p := range images {
+		f.Add(images[0].Statements[0], p.Statements[0], pgRepository, "14/bookworm")
 	}
 
-	f.Fuzz(func(_ *testing.T, statement []byte, repository, directory string) {
-		platforms := []oci.PlatformStatements{{Platform: "linux/amd64", Statements: [][]byte{statement}}}
+	f.Add(images[0].Statements[0], []byte(nil), pgRepository, "14/bookworm")
+
+	f.Fuzz(func(_ *testing.T, first, second []byte, repository, directory string) {
+		platforms := []oci.PlatformStatements{{Platform: "linux/amd64"}, {Platform: "linux/arm64/v8"}}
+
+		for i, statement := range [][]byte{first, second} {
+			if len(statement) > 0 {
+				platforms[i].Statements = [][]byte{statement}
+			}
+		}
 
 		if _, err := baseimage.JudgeUpstream(pgRef, platforms, repository, directory); err != nil {
 			return // a refusal is an answer; only a panic is a finding

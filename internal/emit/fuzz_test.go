@@ -14,8 +14,8 @@ import (
 	"github.com/monumental-archive/stele/internal/testfile"
 )
 
-// FuzzReadLinks reads a directory holding up to two files: the second is
-// the first a sequence can refuse.
+// FuzzReadLinks reads a directory holding up to two entries, the second of
+// them a file or a directory: it is the first a sequence can refuse.
 func FuzzReadLinks(f *testing.F) {
 	note := testfile.Read(f, "../chain/testdata/note-1edb12c.json.published")
 
@@ -25,10 +25,12 @@ func FuzzReadLinks(f *testing.F) {
 		{"0001-" + rev2 + ".json", "0003-" + rev4 + ".json"},
 		{"notes.txt", ""},
 	} {
-		f.Add(names[0], names[1], note)
+		f.Add(names[0], names[1], false, note)
 	}
 
-	f.Fuzz(func(t *testing.T, first, second string, note []byte) {
+	f.Add("0001-"+rev2+".json", "0002-"+rev3+".json", true, note)
+
+	f.Fuzz(func(t *testing.T, first, second string, directory bool, note []byte) {
 		dir := t.TempDir()
 
 		root, err := os.OpenRoot(dir)
@@ -36,8 +38,12 @@ func FuzzReadLinks(f *testing.F) {
 			t.Fatal(err)
 		}
 
+		if directory {
+			_ = root.Mkdir(second, 0o700) //nolint:errcheck // a name no directory can hold is no entry in it
+		}
+
 		for _, name := range []string{first, second} {
-			_ = root.WriteFile(name, note, 0o600) //nolint:errcheck // a name no directory can hold is no file in it
+			_ = root.WriteFile(name, note, 0o600) //nolint:errcheck // nor is one already a directory a file in it
 		}
 
 		if err := root.Close(); err != nil {

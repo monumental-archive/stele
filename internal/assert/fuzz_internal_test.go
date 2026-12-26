@@ -27,8 +27,8 @@ const (
 )
 
 // answering is a forge and a registry whose every read is answered with
-// the same bytes; any read it does not have panics on the nil interface
-// it embeds.
+// the same bytes, and which holds no file where there are none; any read
+// it does not have panics on the nil interface it embeds.
 type answering struct {
 	gh.Forge
 	oci.Reader
@@ -42,7 +42,7 @@ func (a answering) Asset(context.Context, string, string, string, string) ([]byt
 
 //nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
 func (a answering) FileAt(context.Context, string, string, string, string) ([]byte, bool, error) {
-	return a.content, true, nil
+	return a.content, len(a.content) > 0, nil
 }
 
 func (a answering) Attestations(context.Context, string, string, string) ([]jsonx.Raw, error) {
@@ -62,17 +62,23 @@ func (a answering) ConfigLabels(context.Context, string, string) (map[string]str
 	return doc.Annotations, nil
 }
 
-// approving is an attestor that finds every attestation it is asked for.
-type approving struct{}
+// approving is an attestor that finds every attestation it is asked for,
+// or none.
+type approving bool
 
-func (approving) Verify(context.Context, string, string, string, []Candidate, string) error {
+func (a approving) Verify(context.Context, string, string, string, []Candidate, string) error {
+	if !a {
+		return errNoAttestation
+	}
+
 	return nil
 }
 
-// fuzzWalk is an evidence walk over a forge that answers with content.
-func fuzzWalk(content []byte) *evidenceWalk {
+// fuzzWalk is an evidence walk over a forge that answers with content and
+// a store that holds every attestation asked for, or none.
+func fuzzWalk(content []byte, attested bool) *evidenceWalk {
 	return &evidenceWalk{
-		org: "acme", forge: answering{content: content}, attestor: approving{},
+		org: "acme", forge: answering{content: content}, attestor: approving(attested),
 		j: report.NewJournal(), log: func(string, ...any) {},
 	}
 }
@@ -99,7 +105,7 @@ func FuzzStoreHasVSA(f *testing.F) {
 	f.Add([]byte(`{"dsseEnvelope": {"payload": "e30="}}`))
 
 	f.Fuzz(func(t *testing.T, bundle []byte) {
-		if _, err := fuzzWalk(nil).storeHasVSA(t.Context(), fuzzRelease(bundle), "aa"); err != nil {
+		if _, err := fuzzWalk(nil, false).storeHasVSA(t.Context(), fuzzRelease(bundle), "aa"); err != nil {
 			return // a refusal is an answer; only a panic is a finding
 		}
 	})
@@ -129,9 +135,14 @@ func FuzzChecksumPins(f *testing.F) {
 	})
 }
 
-// FuzzImageFacts takes the two documents the judgment compares: the facts
-// a caller hands it, and what the registry serves.
+// FuzzImageFacts takes the image a caller names, the facts it hands over,
+// and what the registry serves.
 func FuzzImageFacts(f *testing.F) {
+	const (
+		image  = "ghcr.io/monumental-archive/monumental-archive-db"
+		digest = "sha256:8fd73f31851b7f982946c5df603c799d75fa96ab88e7fe4018c26ff596664378"
+	)
+
 	index := testfile.Read(f, "../cli/levelcmd/testdata/monumental-archive-db-latest/index.json")
 
 	doc, err := jsonx.DecodeForeign[indexDoc](index)
@@ -144,14 +155,12 @@ func FuzzImageFacts(f *testing.F) {
 		f.Fatal(err)
 	}
 
-	f.Add([]byte(facts), index)
-	f.Add([]byte(`{}`), []byte(`{}`))
+	f.Add(image, digest, []byte(facts), index)
+	f.Add(image, digest, []byte(`{}`), []byte(`{}`))
 
-	f.Fuzz(func(t *testing.T, facts, served []byte) {
-		const digest = "sha256:8fd73f31851b7f982946c5df603c799d75fa96ab88e7fe4018c26ff596664378"
-
-		if _, err := ImageFacts(t.Context(), "ghcr.io/monumental-archive/monumental-archive-db", digest, facts,
-			answering{content: served}, report.NewJournal(), func(string, ...any) {}); err != nil {
+	f.Fuzz(func(t *testing.T, image, digest string, facts, served []byte) {
+		if _, err := ImageFacts(t.Context(), image, digest, facts, answering{content: served}, report.NewJournal(),
+			func(string, ...any) {}); err != nil {
 			return // a refusal is an answer; only a panic is a finding
 		}
 	})
@@ -209,16 +218,19 @@ func FuzzSignerPins(f *testing.F) {
 	)
 
 	f.Fuzz(func(t *testing.T, stub, called []byte, stubUses, pattern string) {
-		if _, err := fuzzWalk(called).signerPins(t.Context(), stub, stubUses, pattern); err != nil {
+		if _, err := fuzzWalk(called, false).signerPins(t.Context(), stub, stubUses, pattern); err != nil {
 			return // a refusal is an answer; only a panic is a finding
 		}
 	})
 }
 
 func FuzzPinFileScope(f *testing.F) {
-	f.Add(testfile.Read(f, "testdata/pins/pgrx-base-images.toml.txt"))
+	pins := testfile.Read(f, "testdata/pins/pgrx-base-images.toml.txt")
 
-	f.Fuzz(func(t *testing.T, content []byte) {
+	f.Add(pins, true)
+	f.Add(pins, false)
+
+	f.Fuzz(func(t *testing.T, content []byte, attested bool) {
 		name, file, repo := "pgrx-bases", "docker/pgrx-base-images.toml", ".github"
 		identity, predicate := "https://example.com/attest.yml@refs/heads/main", "https://example.com/approval/v1"
 
@@ -226,31 +238,42 @@ func FuzzPinFileScope(f *testing.F) {
 			Name: &name, PinFile: &file, AttestorRepo: &repo, AttestorIdentity: &identity, PredicateType: &predicate,
 		}
 
-		if err := fuzzWalk(nil).pinFileScope(t.Context(), scope, content); err != nil {
+		if err := fuzzWalk(nil, attested).pinFileScope(t.Context(), scope, content); err != nil {
 			return // a refusal is an answer; only a panic is a finding
 		}
 	})
 }
 
-// FuzzPrefixScope takes the build file and what a policy reads its bases
-// by: which of them are the scope's, and the identity each one implies.
+// FuzzPrefixScope takes the build file, whether the store attests its
+// bases, and what a policy reads them by: which are the scope's, the
+// mechanism that approves them, and the pattern and template each one's
+// identity, or the ref that produced it, is derived by.
 func FuzzPrefixScope(f *testing.F) {
-	f.Add(
-		testfile.Read(f, "testdata/pins/fulcio.Dockerfile.txt"), "gcr.io/distroless/",
-		`^gcr\.io/distroless/(?P<repo>[a-z0-9-]+):(?P<tag>[a-z]+)@sha256:[0-9a-f]{64}$`,
-		"https://github.com/distroless/${repo}/.github/workflows/publish.yml@refs/tags/${tag}",
-	)
+	file := testfile.Read(f, "testdata/pins/fulcio.Dockerfile.txt")
 
-	f.Fuzz(func(t *testing.T, content []byte, prefix, pattern, identity string) {
+	for _, attested := range []bool{true, false} {
+		f.Add(file, attested, "gcr.io/distroless/", false,
+			`^gcr\.io/distroless/(?P<repo>[a-z0-9-]+):(?P<tag>[a-z]+)@sha256:[0-9a-f]{64}$`,
+			"https://github.com/distroless/${repo}/.github/workflows/publish.yml@refs/tags/${tag}")
+		f.Add(file, attested, "gcr.io/distroless/", true, `^(?P<tag>[a-z]+)$`, "refs/tags/${tag}")
+	}
+
+	f.Fuzz(func(t *testing.T, content []byte, attested bool, prefix string, shared bool, pattern, template string) {
 		name, file, mechanism := "upstream-bases", "Dockerfile", MechanismProvenanceVerified
-		predicate := "https://slsa.dev/provenance/v1"
+		predicate, runner := "https://slsa.dev/provenance/v1", "github-hosted"
+		signer := "acme/signer/.github/workflows/sign.yml"
 
-		scope := &BaseImageScope{
-			Name: &name, Mechanism: &mechanism, FromFile: &file, RegistryPrefix: &prefix,
-			PinPattern: &pattern, Identity: &identity, PredicateType: &predicate,
+		if shared {
+			mechanism = MechanismSharedSigner
 		}
 
-		if err := fuzzWalk(content).prefixScope(t.Context(), scope, "widget"); err != nil {
+		scope := &BaseImageScope{
+			Name: &name, Mechanism: &mechanism, FromFile: &file, RegistryPrefix: &prefix, PredicateType: &predicate,
+			PinPattern: &pattern, Identity: &template,
+			SignerWorkflow: &signer, RunnerEnvironment: &runner, Refs: []RefRule{{Tag: &pattern, Ref: &template}},
+		}
+
+		if err := fuzzWalk(content, attested).prefixScope(t.Context(), scope, "widget"); err != nil {
 			return // a refusal is an answer; only a panic is a finding
 		}
 	})
