@@ -2,39 +2,12 @@ package cli
 
 import (
 	"bytes"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/monumental-archive/stele/internal/gitfetch"
-	"github.com/monumental-archive/stele/internal/gittest"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
-
-// gitRemotes builds a session over repositories built in the test, by
-// owner/repo; any other repository is a remote that is not there, so a
-// walk over it could not see its history. No test reaches the network
-// through it.
-func gitRemotes(
-	t *testing.T, repos map[string]*gittest.Repo,
-) func(gitfetch.Want, func(string, ...any)) *gitfetch.Session {
-	t.Helper()
-
-	nowhere := t.TempDir()
-
-	return func(want gitfetch.Want, log func(string, ...any)) *gitfetch.Session {
-		return &gitfetch.Session{
-			Remote: func(owner, repo string) string {
-				if r, ok := repos[owner+"/"+repo]; ok {
-					return r.URL()
-				}
-
-				return "file://" + filepath.Join(nowhere, owner, repo)
-			},
-			Want: want,
-			Log:  log,
-		}
-	}
-}
 
 // TestTheSnapshotFlagsAreGoneFromTheGitWalks (stele#384): the tag and
 // chain audits read git objects through one fetch, and a forge
@@ -48,11 +21,11 @@ func TestTheSnapshotFlagsAreGoneFromTheGitWalks(t *testing.T) {
 		{"assert", "chains", "--repo", "acme/lab", "--policy", "p.json", "--capture", "s"},
 	} {
 		t.Run(strings.Join(args[1:2], "")+" "+args[len(args)-2], func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d", code, exitUsage)
+			if code := e.run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
 			}
 
 			want := "flag provided but not defined: " + strings.TrimPrefix(args[len(args)-2], "-")

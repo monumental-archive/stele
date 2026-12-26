@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 // escaped is what the directory's own open says of a name that leaves
@@ -53,7 +55,7 @@ func copyTree(t *testing.T, from string) string {
 // what it reads there, code how it ends when the read is refused.
 type directoryRead struct {
 	name    string
-	arrange func(t *testing.T, e *env) (args []string, file string)
+	arrange func(t *testing.T, e *command.Env) (args []string, file string)
 	code    int
 	want    string
 }
@@ -63,9 +65,9 @@ type directoryRead struct {
 func directoryReads() []directoryRead {
 	return []directoryRead{
 		{
-			name: "assert advisories --vex", code: exitUsage,
+			name: "assert advisories --vex", code: command.ExitUsage,
 			want: "stele assert advisories: vex decisions (--vex): openat d.openvex.json: " + escaped,
-			arrange: func(t *testing.T, _ *env) ([]string, string) {
+			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
 				t.Helper()
 
 				f := advisoryFixture(t, scanConfig+calledFinding, "not_affected")
@@ -75,13 +77,13 @@ func directoryReads() []directoryRead {
 			},
 		},
 		{
-			name: "assert blast-radius --vex", code: exitUsage,
+			name: "assert blast-radius --vex", code: command.ExitUsage,
 			want: "stele assert blast-radius: vex decisions (--vex): openat ",
-			arrange: func(t *testing.T, e *env) ([]string, string) {
+			arrange: func(t *testing.T, e *command.Env) ([]string, string) {
 				t.Helper()
 
 				f := blastSnapshot(t)
-				e.reads(snapshotAt(t, f.dir))
+				withForge(e, clitest.SnapshotAt(t, f.dir))
 				withScanner(e, cliScanner{out: `{"results": [{"packages": [{
 				  "package": {"name": "serde_cbor", "version": "0.11.2", "ecosystem": "crates.io"},
 				  "vulnerabilities": [{"id": "RUSTSEC-2021-0127", "affected": []}]}]}]}`})
@@ -91,21 +93,21 @@ func directoryReads() []directoryRead {
 			},
 		},
 		{
-			name: "emit enrichment --policy-tree", code: exitRefused,
+			name: "emit enrichment --policy-tree", code: command.ExitRefused,
 			want: "the policy tree (--policy-tree): openat mise/mise.lock: " + escaped,
-			arrange: func(t *testing.T, e *env) ([]string, string) {
+			arrange: func(t *testing.T, e *command.Env) ([]string, string) {
 				t.Helper()
 
 				w := newEnrWorld(t)
-				e.newForge = w.env.newForge
+				e.NewForge = w.env.NewForge
 
 				return w.args(), filepath.Join(w.tree, "mise", "mise.lock")
 			},
 		},
 		{
-			name: "assert permissions --tree", code: exitUsage,
+			name: "assert permissions --tree", code: command.ExitUsage,
 			want: "the reusable tree (--tree): reading ",
-			arrange: func(t *testing.T, _ *env) ([]string, string) {
+			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
 				t.Helper()
 
 				tree := permissionsCheckout(t, permissionsCLIGrantingCaller)
@@ -118,9 +120,9 @@ func directoryReads() []directoryRead {
 			},
 		},
 		{
-			name: "assert permissions --callers", code: exitBlind,
+			name: "assert permissions --callers", code: command.ExitBlind,
 			want: "the callers (--callers): reading ",
-			arrange: func(t *testing.T, _ *env) ([]string, string) {
+			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
 				t.Helper()
 
 				tree := permissionsCheckout(t, permissionsCLIGrantingCaller)
@@ -133,9 +135,9 @@ func directoryReads() []directoryRead {
 			},
 		},
 		{
-			name: "assert evidence --snapshot", code: exitBlind,
+			name: "assert evidence --snapshot", code: command.ExitBlind,
 			want: "gh: snapshot acme/repos.json: openat acme/repos.json: " + escaped,
-			arrange: func(t *testing.T, _ *env) ([]string, string) {
+			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
 				t.Helper()
 
 				snap := evidenceSnapshot(t)
@@ -145,9 +147,9 @@ func directoryReads() []directoryRead {
 			},
 		},
 		{
-			name: "derive claims --snapshot", code: exitRefused,
+			name: "derive claims --snapshot", code: command.ExitRefused,
 			want: "rules/branches/main.json: " + escaped,
-			arrange: func(t *testing.T, _ *env) ([]string, string) {
+			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
 				t.Helper()
 
 				f := newClaimsFixture(t)
@@ -157,10 +159,10 @@ func directoryReads() []directoryRead {
 			},
 		},
 		{
-			name: "derive claims --canon-root", code: exitRefused,
+			name: "derive claims --canon-root", code: command.ExitRefused,
 			want: "claims: reading mise/config.toml from the reviewed tree (--canon-root): " +
 				"openat mise/config.toml: " + escaped,
-			arrange: func(t *testing.T, _ *env) ([]string, string) {
+			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
 				t.Helper()
 
 				f := newClaimsFixture(t)
@@ -169,9 +171,9 @@ func directoryReads() []directoryRead {
 			},
 		},
 		{
-			name: "derive inventory-plan --crate-dir", code: exitRefused,
+			name: "derive inventory-plan --crate-dir", code: command.ExitRefused,
 			want: "reading Cargo.toml: openat Cargo.toml: " + escaped,
-			arrange: func(t *testing.T, _ *env) ([]string, string) {
+			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
 				t.Helper()
 
 				dir := fixtureCrateDir(t)
@@ -183,9 +185,9 @@ func directoryReads() []directoryRead {
 			},
 		},
 		{
-			name: "derive subjects --dir", code: exitRefused,
+			name: "derive subjects --dir", code: command.ExitRefused,
 			want: "derive subjects: release: reading asset ",
-			arrange: func(t *testing.T, _ *env) ([]string, string) {
+			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
 				t.Helper()
 
 				dir := copyTree(t, filepath.Join(subjectsFixtures, "go", "assets"))
@@ -197,9 +199,9 @@ func directoryReads() []directoryRead {
 			},
 		},
 		{
-			name: "emit manifest --assets-dir", code: exitUsage,
+			name: "emit manifest --assets-dir", code: command.ExitUsage,
 			want: "--assets-dir: statat " + widget + ": " + escaped,
-			arrange: func(t *testing.T, _ *env) ([]string, string) {
+			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
 				t.Helper()
 
 				r := theRelease(t)
@@ -233,21 +235,21 @@ func TestDirectoryReadsStayInside(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			inside := newTestEnv(t)
+			inside := clitest.NewEnv(t)
 			args, _ := tt.arrange(t, inside)
 
 			var stdout, stderr bytes.Buffer
-			if code := runIn(t, inside, args, &stdout, &stderr); code != exitOK {
-				t.Fatalf("inside: exit = %d, want %d: %s%s", code, exitOK, stdout.String(), stderr.String())
+			if code := runTree(t, inside, args, &stdout, &stderr); code != command.ExitOK {
+				t.Fatalf("inside: exit = %d, want %d: %s%s", code, command.ExitOK, stdout.String(), stderr.String())
 			}
 
-			linked := newTestEnv(t)
+			linked := clitest.NewEnv(t)
 			args, file := tt.arrange(t, linked)
 			linkOut(t, file)
 			stdout.Reset()
 			stderr.Reset()
 
-			code := runIn(t, linked, args, &stdout, &stderr)
+			code := runTree(t, linked, args, &stdout, &stderr)
 			said := stdout.String() + stderr.String()
 
 			if code != tt.code || !strings.Contains(said, tt.want) || !strings.Contains(said, escaped) {
@@ -306,8 +308,8 @@ func TestDirectoriesThatReadNoLink(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, scriptedEnv(t, scriptedBV{}, scriptedStore{}), tt.args, &stdout, &stderr)
-			if code == exitOK || !strings.Contains(stderr.String(), tt.want) {
+			code := runTree(t, scripted(t, clitest.ScriptedBV{}, clitest.ScriptedStore{}), tt.args, &stdout, &stderr)
+			if code == command.ExitOK || !strings.Contains(stderr.String(), tt.want) {
 				t.Errorf("exit = %d, stderr %q, want a refusal carrying %q", code, stderr.String(), tt.want)
 			}
 		})
@@ -320,8 +322,8 @@ func TestCaptureStaysInside(t *testing.T) {
 	t.Parallel()
 
 	snap := evidenceSnapshot(t)
-	e := newTestEnv(t)
-	e.reads(snapshotAt(t, snap.dir))
+	e := newAssertEnv(clitest.NewEnv(t))
+	withForge(e.Env, clitest.SnapshotAt(t, snap.dir))
 
 	into, outside := t.TempDir(), t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(into, "acme")); err != nil {
@@ -332,10 +334,10 @@ func TestCaptureStaysInside(t *testing.T) {
 
 	args := []string{"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--capture", into}
 
-	code := runIn(t, e, args, &stdout, &stderr)
-	if code != exitBlind || !strings.Contains(stderr.String(), "gh: capture acme/repos.json: ") ||
+	code := e.run(t.Context(), args, &stdout, &stderr)
+	if code != command.ExitBlind || !strings.Contains(stderr.String(), "gh: capture acme/repos.json: ") ||
 		!strings.Contains(stderr.String(), escaped) {
-		t.Errorf("exit = %d, stderr %q, want %d and the escape refused", code, stderr.String(), exitBlind)
+		t.Errorf("exit = %d, stderr %q, want %d and the escape refused", code, stderr.String(), command.ExitBlind)
 	}
 
 	written, err := os.ReadDir(outside)
@@ -360,16 +362,16 @@ func TestCoveredIsADirectory(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	want := "stele emit decision: emit: listing the covered set: open " + file.covered + ": not a directory"
-	if code := runIn(t, decisionEnv(t), file.args(), &stdout, &stderr); code != exitRefused ||
+	if code := decisionEnv(t).run(t.Context(), file.args(), &stdout, &stderr); code != command.ExitRefused ||
 		!strings.Contains(stderr.String(), strings.TrimPrefix(want, "stele emit decision: ")) {
-		t.Errorf("a file: exit = %d, stderr %q, want %d and %q", code, stderr.String(), exitRefused, want)
+		t.Errorf("a file: exit = %d, stderr %q, want %d and %q", code, stderr.String(), command.ExitRefused, want)
 	}
 
 	linked := newDecisionRun(t)
 	linkOut(t, linked.covered)
 	stderr.Reset()
 
-	if code := runIn(t, decisionEnv(t), linked.args(), &stdout, &stderr); code != exitOK {
+	if code := decisionEnv(t).run(t.Context(), linked.args(), &stdout, &stderr); code != command.ExitOK {
 		t.Fatalf("a symlinked directory: exit = %d, stderr %q", code, stderr.String())
 	}
 
@@ -559,7 +561,9 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, scriptedEnv(t, scriptedBV{}, scriptedStore{}), tt.args, &stdout, &stderr); code == exitOK {
+			if code := runTree(
+				t, scripted(t, clitest.ScriptedBV{}, clitest.ScriptedStore{}), tt.args, &stdout, &stderr,
+			); code == command.ExitOK {
 				t.Fatalf("exit = %d, want a refusal", code)
 			}
 
@@ -574,7 +578,7 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 		t.Parallel()
 
 		got := runNotes(t, releaseHistory(), "--changelog", gone)
-		if want := "derive notes: reading the changelog (--changelog): open "; got.code != exitRefused ||
+		if want := "derive notes: reading the changelog (--changelog): open "; got.code != command.ExitRefused ||
 			!strings.Contains(got.stderr, want) {
 			t.Errorf("exit = %d, stderr %q, want it to carry %q", got.code, got.stderr, want)
 		}
@@ -597,38 +601,5 @@ func TestAPinFileThatWillNotReadNamesItsFlag(t *testing.T) {
 		if _, err := readPinFiles(scopes, basePins{name: path}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("readPinFiles = %v, want it to carry %q", err, want)
 		}
-	}
-}
-
-// TestWrittenDocumentReportsItsFailure: the one writer, on a path whose
-// directory does not exist, returns an error naming the flag.
-func TestWrittenDocumentReportsItsFailure(t *testing.T) {
-	t.Parallel()
-
-	path := filepath.Join(t.TempDir(), "absent", "doc.json")
-
-	err := writeDoc("--facts-out", path, ownerRW, verbatim([]byte("{}")))
-	if want := "--facts-out: open " + path + ": no such file or directory"; err == nil || err.Error() != want {
-		t.Fatalf("writeDoc = %v, want %q", err, want)
-	}
-}
-
-// TestAWrittenDocumentKeepsItsMode: a document is created with the mode
-// its writer asked for, and holds the bytes it was given.
-func TestAWrittenDocumentKeepsItsMode(t *testing.T) {
-	t.Parallel()
-
-	path := filepath.Join(t.TempDir(), "doc.json")
-	if err := writeDoc("--out", path, ownerRW, verbatim([]byte("{}"))); err != nil {
-		t.Fatal(err)
-	}
-
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if got := readFile(t, path); info.Mode().Perm() != ownerRW || got != "{}" {
-		t.Errorf("mode = %v, content = %q, want %v and {}", info.Mode().Perm(), got, os.FileMode(ownerRW))
 	}
 }

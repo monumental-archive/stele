@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/chain/chaintest"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gittest"
 )
 
@@ -18,7 +20,7 @@ import (
 // ancestor of no tag target and witnesses nothing: it is counted and
 // named, and the tag is judged by the ledger's genesis.
 func TestAssertTagsJudgesPastAnUnreachableLink(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	r := gittest.New(t)
 	r.Commit("feat: c1")
 	r.Git("checkout", "-q", "-b", "gone")
@@ -49,11 +51,11 @@ func TestAssertTagsJudgesPastAnUnreachableLink(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "tags", "--repo", "acme/widget", "--policy", policy, "--trusted-root", root, "--json",
 	}, &stdout, &stderr)
-	if code != exitOK {
-		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitOK, stdout.String(), stderr.String())
+	if code != command.ExitOK {
+		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, command.ExitOK, stdout.String(), stderr.String())
 	}
 
 	for _, want := range []string{`"verdict":"PASS"`, `{"name":"unreachableLinks:widget","value":"1"}`} {

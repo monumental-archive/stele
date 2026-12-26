@@ -8,12 +8,17 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 const (
@@ -109,101 +114,101 @@ func TestDeriveSignerDigest(t *testing.T) {
 		{
 			name:   "a tree pinning one digest prints it alone",
 			args:   []string{"--policy", policy, "--workflows", one},
-			code:   exitOK,
+			code:   command.ExitOK,
 			stdout: signerPinA + "\n",
 			stderr: "derive signer-digest: " + one + " pins " + signerPath + " at " + signerPinA,
 		},
 		{
 			name:   "the calling workflow's own file — verify-signed's form",
 			args:   []string{"--policy", policy, "--workflow", caller},
-			code:   exitOK,
+			code:   command.ExitOK,
 			stdout: signerPinA + "\n",
 		},
 		{
 			name: "a file pinning none — verify-signed's `none` refusal",
 			args: []string{"--policy", policy, "--workflow", noPin},
-			code: exitRefused,
+			code: command.ExitRefused,
 			stderr: "derive signer-digest: " + noPin +
 				" pins no sign.yml uses: — nothing to derive the signer digest from",
 		},
 		{
 			name: "a tree pinning none — verify-release's `none` refusal",
 			args: []string{"--policy", policy, "--workflows", none},
-			code: exitRefused,
+			code: command.ExitRefused,
 			stderr: "derive signer-digest: " + none +
 				" pins no sign.yml uses: — nothing to derive the signer digest from",
 		},
 		{
 			name: "two digests in the tree — the `more than one` refusal",
 			args: []string{"--policy", policy, "--workflows", two},
-			code: exitRefused,
+			code: command.ExitRefused,
 			stderr: "derive signer-digest: " + two + " pins sign.yml at more than one digest — " +
 				"a tree states the trusted signer once: " + signerPinB + " " + signerPinA,
 		},
 		{
 			name:   "a role-shaped signer expands for the named repository",
 			args:   []string{"--policy", role, "--workflows", roleTree, "--repo", "acme/lab"},
-			code:   exitOK,
+			code:   command.ExitOK,
 			stdout: signerPinA + "\n",
 		},
 		{
 			name:   "a role-shaped signer with no repository to expand it for",
 			args:   []string{"--policy", role, "--workflows", roleTree},
-			code:   exitRefused,
+			code:   command.ExitRefused,
 			stderr: `the policy's signer workflow "{owner}/{repo}/.github/workflows/sign.yml" is a role`,
 		},
 		{
 			name:   "a role-shaped signer with a malformed repository",
 			args:   []string{"--policy", role, "--workflows", roleTree, "--repo", "acme/lab/extra"},
-			code:   exitRefused,
+			code:   command.ExitRefused,
 			stderr: "so --repo owner/repo must say whose",
 		},
 		{
 			name:   "no policy",
 			args:   []string{"--workflows", one},
-			code:   exitUsage,
+			code:   command.ExitUsage,
 			stderr: "stele derive signer-digest: --policy is required",
 		},
 		{
 			name:   "both tree flags",
 			args:   []string{"--policy", policy, "--workflows", one, "--workflow", caller},
-			code:   exitUsage,
+			code:   command.ExitUsage,
 			stderr: "--workflows and --workflow are exclusive",
 		},
 		{
 			name:   "no tree flag",
 			args:   []string{"--policy", policy},
-			code:   exitUsage,
+			code:   command.ExitUsage,
 			stderr: "one of --workflows or --workflow is required",
 		},
 		{
 			name:   "an unknown flag",
 			args:   []string{"--policy", policy, "--signer", "x"},
-			code:   exitUsage,
+			code:   command.ExitUsage,
 			stderr: "flag provided but not defined: -signer",
 		},
 		{
 			name:   "an unreadable policy",
 			args:   []string{"--policy", filepath.Join(dir, "absent.json"), "--workflows", one},
-			code:   exitRefused,
+			code:   command.ExitRefused,
 			stderr: "derive signer-digest: reading the policy (--policy): open " + filepath.Join(dir, "absent.json"),
 		},
 		{
 			name:   "a policy the loader refuses",
 			args:   []string{"--policy", broken, "--workflows", one},
-			code:   exitRefused,
+			code:   command.ExitRefused,
 			stderr: ": policy: ",
 		},
 		{
 			name:   "an unreadable workflow file",
 			args:   []string{"--policy", policy, "--workflow", filepath.Join(dir, "absent.yml")},
-			code:   exitRefused,
+			code:   command.ExitRefused,
 			stderr: "derive signer-digest: reading the workflow (--workflow): open " + filepath.Join(dir, "absent.yml"),
 		},
 		{
 			name:   "an unreadable workflows directory",
 			args:   []string{"--policy", policy, "--workflows", filepath.Join(dir, "absent")},
-			code:   exitRefused,
+			code:   command.ExitRefused,
 			stderr: "derive signer-digest: reading the workflows (--workflows): open " + filepath.Join(dir, "absent"),
 		},
 	}
@@ -223,7 +228,7 @@ func TestDeriveSignerDigest(t *testing.T) {
 				t.Fatalf("stdout = %q, want %q", stdout.String(), tt.stdout)
 			}
 
-			if tt.code != exitOK && stdout.Len() != 0 {
+			if tt.code != command.ExitOK && stdout.Len() != 0 {
 				t.Fatalf("a refusal printed %q on stdout — a caller reading the pin would read that", stdout.String())
 			}
 
@@ -259,7 +264,7 @@ func TestDeriveSignerDigestUnreadableEntry(t *testing.T) {
 
 	code := Run([]string{"derive", "signer-digest", "--policy", policy, "--workflows", tree}, &stdout, &stderr)
 	want := "derive signer-digest: reading the workflows (--workflows): reading " + locked + ": openat publish.yml: "
-	if code != exitRefused || !strings.Contains(stderr.String(), want) {
+	if code != command.ExitRefused || !strings.Contains(stderr.String(), want) {
 		t.Fatalf("exit %d, stderr %q: want a refusal naming %s", code, stderr.String(), locked)
 	}
 }
@@ -276,27 +281,27 @@ func TestDeriveSignerDigestBrokenStream(t *testing.T) {
 
 	args := []string{"derive", "signer-digest", "--policy", policy, "--workflows", tree}
 
-	if code := Run(args, failWriterI{}, &bytes.Buffer{}); code != exitIO {
-		t.Fatalf("a broken stdout exited %d, want %d", code, exitIO)
+	if code := Run(args, clitest.FailWriter{}, &bytes.Buffer{}); code != command.ExitIO {
+		t.Fatalf("a broken stdout exited %d, want %d", code, command.ExitIO)
 	}
 
-	if code := Run(args, &bytes.Buffer{}, failWriterI{}); code != exitIO {
-		t.Fatalf("a broken log stream exited %d, want %d", code, exitIO)
+	if code := Run(args, &bytes.Buffer{}, clitest.FailWriter{}); code != command.ExitIO {
+		t.Fatalf("a broken log stream exited %d, want %d", code, command.ExitIO)
 	}
 }
 
-// identityBV is truthfulBV that keeps the identity each verification
-// asked for.
-type identityBV struct {
-	truthfulBV
+// askedBV refuses every attestation, and keeps the identity each was
+// asked for under.
+type askedBV struct {
+	clitest.ScriptedBV
 
-	asked *[]string
+	asked []string
 }
 
-func (b identityBV) Attestation(raw []byte, id trust.Identity, sha256Hex string) (*trust.Verified, error) {
-	*b.asked = append(*b.asked, id.SAN)
+func (b *askedBV) Attestation(_ []byte, id trust.Identity, _ string) (*trust.Verified, error) {
+	b.asked = append(b.asked, id.SAN)
 
-	return b.truthfulBV.Attestation(raw, id, sha256Hex)
+	return nil, errors.New("not signed under that identity")
 }
 
 // TestSignerDigestAndVerifyExpandOneWay: the pin `derive signer-digest`
@@ -308,36 +313,42 @@ func TestSignerDigestAndVerifyExpandOneWay(t *testing.T) {
 		filled   = "acme/signer/.github/workflows/sign-widget.yml"
 	)
 
-	w := newReleaseWorld(t)
-	manifests := w.manifests(t)
-	px := files(t)
-	policy := writePolicy(t, strings.Replace(testPolicy, relSignerWF, template, 1))
+	policyAt := clitest.WritePolicy(
+		t, strings.Replace(clitest.Policy, "acme/signer/.github/workflows/sign.yml", template, 1),
+	)
 
 	tree := t.TempDir()
 	writeTree(t, tree, map[string]string{"publish.yml": signerCall(filled + "@" + signerPinA)})
 
-	var stdout, stderr bytes.Buffer
-
-	code := Run([]string{
-		"derive", "signer-digest", "--policy", policy, "--workflows", tree, "--repo", "acme/widget",
-	}, &stdout, &stderr)
-	if want := "pins " + filled + " at " + signerPinA; code != exitOK || !strings.Contains(stderr.String(), want) {
-		t.Fatalf("derive signer-digest = %d, %q; want %q", code, stderr.String(), want)
+	got := newDeriveTestEnv(t).ran(t, []string{
+		"derive", "signer-digest", "--policy", policyAt, "--workflows", tree, "--repo", "acme/widget",
+	})
+	if want := "pins " + filled + " at " + signerPinA; got.Code != command.ExitOK || !strings.Contains(got.Stderr, want) {
+		t.Fatalf("derive signer-digest = %d, %q; want %q", got.Code, got.Stderr, want)
 	}
 
-	var asked []string
+	doc, err := policyfile.Load([]byte(clitest.MustRead(t, policyAt)))
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	e := scriptedEnv(t, identityBV{truthfulBV: w.bv, asked: &asked}, w.store)
+	// No signature is accepted, so the release refuses: what it asked for
+	// is the subject.
+	bv := &askedBV{}
+	bv.Payload = []byte(`{"_type": "https://in-toto.io/Statement/v1", "predicateType": "https://slsa.dev/provenance/v1"}`)
+	pins := verify.Pins{Signer: strings.TrimSpace(got.Stdout), Machinery: strings.Repeat("b", 40)}
 
-	// The release was signed by the literal signer, so the run refuses:
-	// what it asked for is the subject.
-	runIn(t, e, []string{
-		"verify", "release", "--policy", policy, "--trusted-root", px.root,
-		"--repo", "acme/widget", "--tag", relTag, "--subjects", manifests.subjects, "--sboms", manifests.sboms,
-		"--signer-digest", strings.TrimSpace(stdout.String()), "--machinery-digest", strings.Repeat("b", 40),
-	}, &stdout, &stderr)
+	shipped := []verify.Subject{{Name: "app.spdx.json", SHA256: strings.Repeat("1", 64)}}
 
-	if want := "https://github.com/" + filled + "@" + signerPinA; len(asked) != 1 || asked[0] != want {
-		t.Fatalf("verify release expected the identities %q, want exactly %q", asked, want)
+	_, err = verify.Release(
+		t.Context(), doc.Verify(), verify.Coords{Owner: "acme", Repo: "widget", Tag: "v1.2.3"},
+		shipped, verify.SBOMs{Assets: shipped}, pins, verify.NewStoreView(clitest.ScriptedStore{}), bv, t.Logf,
+	)
+	if err == nil {
+		t.Fatal("verify.Release accepted a release nothing signed")
+	}
+
+	if want := "https://github.com/" + filled + "@" + signerPinA; len(bv.asked) != 1 || bv.asked[0] != want {
+		t.Fatalf("verify.Release expected the identities %q, want exactly %q: %v", bv.asked, want, err)
 	}
 }

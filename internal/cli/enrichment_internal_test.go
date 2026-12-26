@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/enrichment"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
@@ -46,7 +48,7 @@ func enrPolicy(build bool) string {
 
 // enrWorld lays out a policy tree and a forge snapshot of the source.
 type enrWorld struct {
-	env                *env
+	env                *emitEnv
 	tree, policy, snap string
 }
 
@@ -68,8 +70,8 @@ func newEnrWorld(t *testing.T) *enrWorld {
 		filepath.Join(files, "mise.toml", "x"): "a directory where the file is: the forge read fails",
 	})
 
-	e := newTestEnv(t)
-	e.reads(snapshotAt(t, filepath.Join(dir, "snap")))
+	e := newEmitTestEnv(t)
+	withForge(e.Env, clitest.SnapshotAt(t, filepath.Join(dir, "snap")))
 
 	return &enrWorld{
 		env:    e,
@@ -120,7 +122,7 @@ func TestEmitEnrichment(t *testing.T) {
 	w := newEnrWorld(t)
 
 	var stdout, stderr bytes.Buffer
-	if code := runIn(t, w.env, w.args(), &stdout, &stderr); code != exitOK {
+	if code := w.env.run(t.Context(), w.args(), &stdout, &stderr); code != command.ExitOK {
 		t.Fatalf("exit %d\nstderr: %s", code, stderr.String())
 	}
 
@@ -181,7 +183,7 @@ func TestEmitEnrichment(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 
-	if code := runIn(t, w.env, w.args("--out", out), &stdout, &stderr); code != exitOK {
+	if code := w.env.run(t.Context(), w.args("--out", out), &stdout, &stderr); code != command.ExitOK {
 		t.Fatalf("--out exit %d: %s", code, stderr.String())
 	}
 
@@ -264,9 +266,9 @@ func TestEmitEnrichmentInputRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, w.env, tt.args, &stdout, &stderr)
-			if code != exitUsage {
-				t.Fatalf("exit %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
+			code := w.env.run(t.Context(), tt.args, &stdout, &stderr)
+			if code != command.ExitUsage {
+				t.Fatalf("exit %d, want %d\nstderr: %s", code, command.ExitUsage, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tt.want) {
@@ -311,9 +313,9 @@ func TestEmitEnrichmentRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, w.env, tt.args, &stdout, &stderr)
-			if code != exitRefused {
-				t.Fatalf("exit %d, want %d\nstderr: %s", code, exitRefused, stderr.String())
+			code := w.env.run(t.Context(), tt.args, &stdout, &stderr)
+			if code != command.ExitRefused {
+				t.Fatalf("exit %d, want %d\nstderr: %s", code, command.ExitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tt.want) {
@@ -323,15 +325,17 @@ func TestEmitEnrichmentRefusals(t *testing.T) {
 	}
 
 	var stderr bytes.Buffer
-	if code := runIn(t, w.env, append(w.args(), "--bogus"), &bytes.Buffer{}, &stderr); code != exitUsage {
+	if code := w.env.run(t.Context(), append(w.args(), "--bogus"), &bytes.Buffer{}, &stderr); code != command.ExitUsage {
 		t.Fatalf("an unknown flag exited %d", code)
 	}
 
-	if code := runIn(t, w.env, w.args(), failWriterI{}, &bytes.Buffer{}); code != exitIO {
-		t.Fatalf("a broken document stream exited %d, want %d", code, exitIO)
+	if code := w.env.run(t.Context(), w.args(), clitest.FailWriter{}, &bytes.Buffer{}); code != command.ExitIO {
+		t.Fatalf("a broken document stream exited %d, want %d", code, command.ExitIO)
 	}
 
-	if code := runIn(t, w.env, w.args("--policy", ""), &bytes.Buffer{}, failWriterI{}); code != exitIO {
-		t.Fatalf("a usage refusal on a broken stderr exited %d, want %d", code, exitIO)
+	if code := w.env.run(
+		t.Context(), w.args("--policy", ""), &bytes.Buffer{}, clitest.FailWriter{},
+	); code != command.ExitIO {
+		t.Fatalf("a usage refusal on a broken stderr exited %d, want %d", code, command.ExitIO)
 	}
 }

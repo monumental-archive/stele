@@ -19,6 +19,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gitrepo"
@@ -61,9 +62,9 @@ func engineFullDepth(
 // whole (commits-only), the ledger and the tags. Fetched only on a
 // repository's first source-verdict read, and only for that walk.
 func openFullDepth(
-	ctx context.Context, e *env, vp *policy.Policy, rootJSON []byte, owesSource bool, log func(string, ...any),
+	ctx context.Context, e *assertEnv, vp *policy.Policy, rootJSON []byte, owesSource bool, log func(string, ...any),
 ) (*assert.FullDepth, func(io.Writer), error) {
-	pins := e.newGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
+	pins := e.NewGitSession(gitfetch.Want{Tags: true, Shallow: true}, log)
 	if err := pins.Check(ctx); err != nil {
 		return nil, nil, err
 	}
@@ -74,10 +75,10 @@ func openFullDepth(
 	}
 
 	closeAll := func(stderr io.Writer) {
-		closeSession(pins, stderr)
+		command.CloseSession(pins, stderr)
 
 		if history != nil {
-			closeSession(history, stderr)
+			command.CloseSession(history, stderr)
 		}
 	}
 
@@ -93,7 +94,7 @@ func openFullDepth(
 // are read against, built from the protected branches the policy's
 // source section declares; nil otherwise.
 func loadFullDepth(
-	e *env, vp *policy.Policy, rootJSON []byte, tags assert.TagResolver,
+	e *assertEnv, vp *policy.Policy, rootJSON []byte, tags assert.TagResolver,
 	owesSource bool, log func(string, ...any),
 ) (*assert.FullDepth, *gitfetch.Session, error) {
 	var history *gitfetch.Session
@@ -104,12 +105,12 @@ func loadFullDepth(
 				"the history they are read against is undeclared")
 		}
 
-		history = e.newGitSession(gitfetch.Want{
+		history = e.NewGitSession(gitfetch.Want{
 			Branches: protectedRefs(vp.Source), NotesRefs: ledgerRefs(vp.Source), Tags: true,
 		}, log)
 	}
 
-	bv, berr := e.newBundleVerifier(rootJSON)
+	bv, berr := e.NewBundleVerifier(rootJSON)
 	if berr != nil {
 		return nil, nil, berr
 	}
@@ -192,17 +193,17 @@ type storeInputs struct {
 // far likelier cause is the wrong working directory, and proceeding
 // would judge nothing while looking green.
 func loadStoreInputs(
-	e *env, pol *assert.Policy, forge gh.Forge, rootJSON []byte, overrides basePins,
+	e *assertEnv, pol *assert.Policy, forge gh.Forge, rootJSON []byte, overrides basePins,
 ) (*storeInputs, error) {
 	in := &storeInputs{}
 
 	if storeHalvesDeclared(pol) {
-		bv, err := e.newBundleVerifier(rootJSON)
+		bv, err := e.NewBundleVerifier(rootJSON)
 		if err != nil {
 			return nil, err
 		}
 
-		in.attestor = e.newAttestor(forge, bv, *pol.Issuer)
+		in.attestor = e.NewAttestor(forge, bv, *pol.Issuer)
 	}
 
 	scopes := pinFileScopes(pol)

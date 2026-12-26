@@ -13,18 +13,22 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 // publishedBoard is the board a previous run published, over the same
 // fixture org.
-func publishedBoard(t *testing.T, e *env) string {
+func publishedBoard(t *testing.T, e *levelEnv) string {
 	t.Helper()
 
 	dir := filepath.Join(t.TempDir(), "published")
 
 	var stdout, stderr bytes.Buffer
 
-	if got := runIn(t, e, []string{"level", "--org", "acme", "--out-dir", dir}, &stdout, &stderr); got != exitOK {
+	if got := e.run(
+		t.Context(), []string{"level", "--org", "acme", "--out-dir", dir}, &stdout, &stderr,
+	); got != command.ExitOK {
 		t.Fatalf("publishing the fixture board = %d\nstderr: %s", got, stderr.String())
 	}
 
@@ -53,7 +57,7 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		// published returns the published board's directory.
-		published func(t *testing.T, e *env) string
+		published func(t *testing.T, e *levelEnv) string
 		code      int
 		drift     []string
 		quiet     bool
@@ -62,12 +66,12 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 		{
 			name:      "identical boards",
 			published: publishedBoard,
-			code:      exitOK,
+			code:      command.ExitOK,
 			quiet:     true,
 		},
 		{
 			name: "a measured cell never published",
-			published: func(t *testing.T, e *env) string {
+			published: func(t *testing.T, e *levelEnv) string {
 				t.Helper()
 
 				dir := publishedBoard(t, e)
@@ -79,12 +83,12 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 
 				return dir
 			},
-			code:  exitRefused,
+			code:  command.ExitRefused,
 			drift: []string{"widget build: measured, never published"},
 		},
 		{
 			name: "a differing cell names both messages",
-			published: func(t *testing.T, e *env) string {
+			published: func(t *testing.T, e *levelEnv) string {
 				t.Helper()
 
 				dir := publishedBoard(t, e)
@@ -93,12 +97,12 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 
 				return dir
 			},
-			code:  exitRefused,
+			code:  command.ExitRefused,
 			drift: []string{"widget build: published stale, measured "},
 		},
 		{
 			name: "a published cell outside the population",
-			published: func(t *testing.T, e *env) string {
+			published: func(t *testing.T, e *levelEnv) string {
 				t.Helper()
 
 				dir := publishedBoard(t, e)
@@ -107,12 +111,12 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 
 				return dir
 			},
-			code:  exitRefused,
+			code:  command.ExitRefused,
 			drift: []string{"retired build: published, outside the declared population"},
 		},
 		{
 			name: "a previously judged cell that cannot be judged",
-			published: func(t *testing.T, e *env) string {
+			published: func(t *testing.T, e *levelEnv) string {
 				t.Helper()
 
 				dir := publishedBoard(t, e)
@@ -120,7 +124,7 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 
 				return dir
 			},
-			code:  exitBlind,
+			code:  command.ExitBlind,
 			quiet: true,
 			check: func(t *testing.T, published, measured string) {
 				t.Helper()
@@ -135,14 +139,14 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			e := levelEnv(t, &levelForge{repos: []string{"widget"}}, nil)
+			e := levelWorld(t, &levelForge{repos: []string{"widget"}}, nil)
 
 			published := tt.published(t, e)
 			measured := filepath.Join(t.TempDir(), "measured")
 
 			var stdout, stderr bytes.Buffer
 
-			got := runIn(t, e, []string{"level", "--org", "acme", "--out-dir", measured, "--published", published},
+			got := e.run(t.Context(), []string{"level", "--org", "acme", "--out-dir", measured, "--published", published},
 				&stdout, &stderr)
 			if got != tt.code {
 				t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", got, tt.code, stdout.String(), stderr.String())
@@ -169,7 +173,7 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 // directory compared with itself, and a measured directory that
 // already holds another run's cells.
 func TestLevelBoardCompareRefusals(t *testing.T) {
-	e := levelEnv(t, &levelForge{repos: []string{"widget"}}, nil)
+	e := levelWorld(t, &levelForge{repos: []string{"widget"}}, nil)
 
 	published := publishedBoard(t, e)
 
@@ -185,13 +189,13 @@ func TestLevelBoardCompareRefusals(t *testing.T) {
 		{
 			name: "one directory twice",
 			args: []string{"level", "--org", "acme", "--out-dir", published, "--published", published + "/."},
-			code: exitUsage,
+			code: command.ExitUsage,
 			says: "--published and --out-dir are one directory",
 		},
 		{
 			name: "a measured directory that is not empty",
 			args: []string{"level", "--org", "acme", "--out-dir", busy, "--published", published},
-			code: exitUsage,
+			code: command.ExitUsage,
 			says: "the directory to seed is not empty",
 		},
 		{
@@ -200,14 +204,14 @@ func TestLevelBoardCompareRefusals(t *testing.T) {
 				"level", "--org", "acme", "--out-dir", filepath.Join(t.TempDir(), "m"),
 				"--published", filepath.Join(busy, "stray"),
 			},
-			code: exitIO,
+			code: command.ExitIO,
 			says: "board: reading",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := runIn(t, e, tt.args, &stdout, &stderr); got != tt.code {
+			if got := e.run(t.Context(), tt.args, &stdout, &stderr); got != tt.code {
 				t.Fatalf("Run = %d, want %d\nstderr: %s", got, tt.code, stderr.String())
 			}
 

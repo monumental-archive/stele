@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/vexsubjects"
@@ -99,8 +101,8 @@ func readPlan(t *testing.T, path string) *vexsubjects.Plan {
 // 1 because something was refused.
 func TestDeriveVEXSubjectsPlansSeveral(t *testing.T) {
 	snap := vexSubjectsSnapshot(t)
-	e := newTestEnv(t)
-	withScanner(e, cliScanner{out: vexSubjectsScan})
+	e := newDeriveTestEnv(t)
+	withScanner(e.Env, cliScanner{out: vexSubjectsScan})
 
 	broken := filepath.Join(t.TempDir(), "broken.openvex.json")
 	if err := os.WriteFile(broken, []byte(`{"statements": []}`), 0o600); err != nil {
@@ -111,12 +113,12 @@ func TestDeriveVEXSubjectsPlansSeveral(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"derive", "vex-subjects", "--org", "acme", "--policy", snap.policy,
 		"--decision", broken, "--decision", snap.decision, "--snapshot", snap.dir, "--out", out,
 	}, &stdout, &stderr)
-	if code != exitRefused {
-		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitRefused, stdout.String(), stderr.String())
+	if code != command.ExitRefused {
+		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, command.ExitRefused, stdout.String(), stderr.String())
 	}
 
 	// The plan names what it refused; nothing is written beside it.
@@ -151,51 +153,51 @@ func TestDeriveVEXSubjectsUnsignedOnly(t *testing.T) {
 		noPlan bool
 		says   string
 	}{
-		{name: "the store holds the decision", held: true, code: exitOK, heldN: 1},
-		{name: "the store holds nothing (404 on both probes)", code: exitOK, cells: 1},
+		{name: "the store holds the decision", held: true, code: command.ExitOK, heldN: 1},
+		{name: "the store holds nothing (404 on both probes)", code: command.ExitOK, cells: 1},
 		{
 			name:  "a probe answers 403",
 			forge: vexStoreForge{probeErr: errors.New("gh: HTTP 403")},
-			code:  exitBlind, blind: true,
+			code:  command.ExitBlind, blind: true,
 			says: "the attestation store could not be read — refusing to read that as unsigned: gh: HTTP 403",
 		},
 		{
 			name:  "a probe answers 502",
 			forge: vexStoreForge{probeErr: errors.New("gh: HTTP 502")},
-			code:  exitBlind, blind: true,
+			code:  command.ExitBlind, blind: true,
 			says: "refusing to read that as unsigned: gh: HTTP 502",
 		},
 		{
 			name:  "the store's repository answers 404",
 			forge: vexStoreForge{missing: true},
-			code:  exitBlind, noPlan: true,
+			code:  command.ExitBlind, noPlan: true,
 			says: "the attestation store's repository is unreadable — refusing to read that as an empty store",
 		},
 		{
 			name:  "the store's repository read fails",
 			forge: vexStoreForge{controlErr: errors.New("gh: HTTP 503")},
-			code:  exitBlind, noPlan: true,
+			code:  command.ExitBlind, noPlan: true,
 			says: "gh: HTTP 503",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			snap := vexSubjectsSnapshot(t)
-			e := newTestEnv(t)
-			withScanner(e, cliScanner{out: vexSubjectsScan})
+			e := newDeriveTestEnv(t)
+			withScanner(e.Env, cliScanner{out: vexSubjectsScan})
 
 			if tt.held {
 				holdDecision(t, snap.dir, snap.decision)
 			}
 
 			f := tt.forge
-			f.Snapshot = snapshotAt(t, snap.dir)
-			e.newForge = func() gh.Forge { return f }
+			f.Snapshot = clitest.SnapshotAt(t, snap.dir)
+			e.NewForge = func() gh.Forge { return f }
 
 			out := filepath.Join(t.TempDir(), "plan.json")
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, []string{
+			code := e.run(t.Context(), []string{
 				"derive", "vex-subjects", "--org", "acme", "--policy", snap.policy, "--decision", snap.decision,
 				"--unsigned-only", "--store", "acme/canon", "--out", out,
 			}, &stdout, &stderr)
@@ -238,42 +240,42 @@ func TestDeriveVEXSubjectsPlanUsage(t *testing.T) {
 		{
 			name: "unsigned-only with no store",
 			args: append(append([]string{}, base...), "--unsigned-only"),
-			code: exitUsage,
+			code: command.ExitUsage,
 			says: "--unsigned-only needs --store owner/name",
 		},
 		{
 			name: "a store that is not owner/name",
 			args: append(append([]string{}, base...), "--unsigned-only", "--store", "canon"),
-			code: exitUsage,
+			code: command.ExitUsage,
 			says: "--unsigned-only needs --store owner/name",
 		},
 		{
 			name: "a store with nothing to ask it",
 			args: append(append([]string{}, base...), "--store", "acme/canon"),
-			code: exitUsage,
+			code: command.ExitUsage,
 			says: "--store is read only with --unsigned-only",
 		},
 		{
 			name: "one decision named twice",
 			args: append(append([]string{}, base...), "--decision", snap.decision),
-			code: exitUsage,
+			code: command.ExitUsage,
 			says: "is named twice — one decision is planned once",
 		},
 		{
 			// A replayed forge has no live store behind it.
 			name: "unsigned-only against a replay",
 			args: append(append([]string{}, base...), "--unsigned-only", "--store", "acme/canon", "--snapshot", snap.dir),
-			code: exitRefused,
+			code: command.ExitRefused,
 			says: "--unsigned-only asks the live attestation store, and this forge cannot read one",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
-			withScanner(e, cliScanner{out: vexSubjectsScan})
+			e := newDeriveTestEnv(t)
+			withScanner(e.Env, cliScanner{out: vexSubjectsScan})
 
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, tt.args, &stdout, &stderr); code != tt.code {
+			if code := e.run(t.Context(), tt.args, &stdout, &stderr); code != tt.code {
 				t.Fatalf("Run = %d, want %d; stderr: %s", code, tt.code, stderr.String())
 			}
 

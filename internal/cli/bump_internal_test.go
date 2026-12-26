@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 // bumpTree writes a canonical single-crate tree and returns its dir.
@@ -48,7 +50,7 @@ type bumpRun struct {
 func runBump(t *testing.T, dir string, h deriveHistory, extra ...string) bumpRun {
 	t.Helper()
 
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withHistory(e, h, nil)
 
 	var outBuf, errBuf bytes.Buffer
@@ -63,7 +65,7 @@ func TestBumpRewritesTheMirrors(t *testing.T) {
 	dir := bumpTree(t, "0.9.0")
 
 	r := runBump(t, dir, bumpHistory())
-	if r.code != exitOK {
+	if r.code != command.ExitOK {
 		t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 	}
 
@@ -91,7 +93,7 @@ func TestBumpNothingToRelease(t *testing.T) {
 	h.messages = map[string]string{"c1": "chore: tidy"}
 
 	r := runBump(t, dir, h)
-	if r.code != exitOK || !strings.Contains(r.stdout, "release=false") {
+	if r.code != command.ExitOK || !strings.Contains(r.stdout, "release=false") {
 		t.Fatalf("bump = %d, want release=false:\n%s", r.code, r.stdout)
 	}
 
@@ -107,7 +109,7 @@ func TestBumpNothingToRelease(t *testing.T) {
 
 func TestBumpNoMirrors(t *testing.T) {
 	r := runBump(t, t.TempDir(), bumpHistory())
-	if r.code != exitOK {
+	if r.code != command.ExitOK {
 		t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 	}
 
@@ -125,7 +127,9 @@ func TestBumpDriftAndRerun(t *testing.T) {
 		dir := bumpTree(t, "0.4.7")
 
 		r := runBump(t, dir, bumpHistory())
-		if r.code != exitRefused || !strings.Contains(r.stderr, `mirrors carry Cargo.toml package.version = "0.4.7"`) {
+		if r.code != command.ExitRefused || !strings.Contains(
+			r.stderr, `mirrors carry Cargo.toml package.version = "0.4.7"`,
+		) {
 			t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 		}
 	})
@@ -134,7 +138,7 @@ func TestBumpDriftAndRerun(t *testing.T) {
 		dir := bumpTree(t, "0.10.0") // the first run already moved it
 
 		r := runBump(t, dir, bumpHistory())
-		if r.code != exitOK || !strings.Contains(r.stdout, "version=0.10.0") {
+		if r.code != command.ExitOK || !strings.Contains(r.stdout, "version=0.10.0") {
 			t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 		}
 	})
@@ -148,7 +152,7 @@ func TestBumpDriftAndRerun(t *testing.T) {
 		}
 
 		r := runBump(t, dir, bumpHistory())
-		if r.code != exitRefused || !strings.Contains(r.stderr, `mirrors carry CITATION.cff version = "0.8.0"`) {
+		if r.code != command.ExitRefused || !strings.Contains(r.stderr, `mirrors carry CITATION.cff version = "0.8.0"`) {
 			t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 		}
 	})
@@ -164,7 +168,7 @@ func TestBumpCitationDate(t *testing.T) {
 
 	t.Run("defaults to the committer date, normalised to UTC", func(t *testing.T) {
 		r := runBump(t, dir, bumpHistory())
-		if r.code != exitOK {
+		if r.code != command.ExitOK {
 			t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 		}
 
@@ -183,7 +187,7 @@ func TestBumpCitationDate(t *testing.T) {
 
 	t.Run("--date overrides", func(t *testing.T) {
 		r := runBump(t, dir, bumpHistory(), "--date", "2026-12-01")
-		if r.code != exitOK {
+		if r.code != command.ExitOK {
 			t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 		}
 
@@ -208,21 +212,21 @@ func TestBumpCheck(t *testing.T) {
 	}{
 		{
 			name: "mirrors at the released version pass", version: "0.9.0",
-			hist: bumpHistory(), code: exitOK, out: "check=ok",
+			hist: bumpHistory(), code: command.ExitOK, out: "check=ok",
 		},
 		{
 			name: "a drifted mirror fails", version: "0.8.0",
-			hist: bumpHistory(), code: exitRefused, out: "",
+			hist: bumpHistory(), code: command.ExitRefused, out: "",
 		},
 		{
 			name: "no release yet checks agreement only", version: "0.1.0",
-			hist: &stubHistory{commitTime: "2026-08-18T10:00:00Z"}, code: exitOK, out: "check=agreement-only",
+			hist: &stubHistory{commitTime: "2026-08-18T10:00:00Z"}, code: command.ExitOK, out: "check=agreement-only",
 		},
 		{
 			// The release-being-cut window (stele#115): the Release PR
 			// branch, and the merged release commit before its tag.
 			name: "mirrors at the release being cut are pending, not drift", version: "0.10.0",
-			hist: bumpHistory(), code: exitOK, out: "check=pending",
+			hist: bumpHistory(), code: command.ExitOK, out: "check=pending",
 		},
 		{
 			name: "mirrors ahead of a range that releases nothing fail", version: "0.10.0",
@@ -230,11 +234,11 @@ func TestBumpCheck(t *testing.T) {
 				tags: []string{"v0.9.0"}, commits: []string{"c1"},
 				messages: map[string]string{"c1": "chore: tidy"}, commitTime: "2026-08-18T10:00:00Z",
 			},
-			code: exitRefused, out: "",
+			code: command.ExitRefused, out: "",
 		},
 		{
 			name: "mirrors at a version neither released nor derivable fail", version: "0.11.0",
-			hist: bumpHistory(), code: exitRefused, out: "",
+			hist: bumpHistory(), code: command.ExitRefused, out: "",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -263,7 +267,7 @@ func TestBumpCheck(t *testing.T) {
 
 	t.Run("no mirrors is its own stated outcome", func(t *testing.T) {
 		r := runBump(t, t.TempDir(), bumpHistory(), "--check")
-		if r.code != exitOK || !strings.Contains(r.stdout, "check=no-mirrors") {
+		if r.code != command.ExitOK || !strings.Contains(r.stdout, "check=no-mirrors") {
 			t.Fatalf("bump --check = %d, stdout:\n%s\nstderr: %s", r.code, r.stdout, r.stderr)
 		}
 	})
@@ -276,7 +280,7 @@ func TestBumpRefusesADetectError(t *testing.T) {
 	}
 
 	r := runBump(t, dir, bumpHistory())
-	if r.code != exitRefused || !strings.Contains(r.stderr, "parsing") {
+	if r.code != command.ExitRefused || !strings.Contains(r.stderr, "parsing") {
 		t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 	}
 }
@@ -289,7 +293,7 @@ func TestBumpRefusesABrokenDerivation(t *testing.T) {
 	hist.tagsErr = errors.New("git said no")
 
 	r := runBump(t, bumpTree(t, "0.9.0"), hist)
-	if r.code != exitRefused || !strings.Contains(r.stderr, "git said no") {
+	if r.code != command.ExitRefused || !strings.Contains(r.stderr, "git said no") {
 		t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 	}
 }
@@ -307,7 +311,7 @@ func TestBumpRefusesAnUndatableRelease(t *testing.T) {
 	hist.timeErr = errors.New("no committer date")
 
 	r := runBump(t, dir, hist)
-	if r.code != exitRefused || !strings.Contains(r.stderr, "no committer date") {
+	if r.code != command.ExitRefused || !strings.Contains(r.stderr, "no committer date") {
 		t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 	}
 }
@@ -324,7 +328,7 @@ func TestBumpCarriesTheRewriteRefusal(t *testing.T) {
 	// A date that would not sit in the slot measured for it: the
 	// rewrite refuses at the read-back and nothing is written.
 	r := runBump(t, dir, bumpHistory(), "--date", "2026-01-01 # comment")
-	if r.code != exitRefused || !strings.Contains(r.stderr, "reads back") {
+	if r.code != command.ExitRefused || !strings.Contains(r.stderr, "reads back") {
 		t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 	}
 
@@ -349,7 +353,7 @@ func TestBumpCheckBeforeAnyReleaseRefusesDisagreement(t *testing.T) {
 	})
 
 	r := runBump(t, dir, &stubHistory{commitTime: "2026-08-18T10:00:00Z"}, "--check")
-	if r.code != exitRefused {
+	if r.code != command.ExitRefused {
 		t.Fatalf("bump --check = %d, want the disagreement refusal (stderr: %s)", r.code, r.stderr)
 	}
 }
@@ -376,7 +380,7 @@ func TestBumpWritesADeclaredVersion(t *testing.T) {
 	dir := bumpTree(t, "0.9.0")
 
 	r := runBump(t, dir, bumpHistory(), "--release-as", "1.0.0")
-	if r.code != exitOK {
+	if r.code != command.ExitOK {
 		t.Fatalf("bump = %d, stderr: %s", r.code, r.stderr)
 	}
 
@@ -404,7 +408,7 @@ func TestBumpCheckAcceptsADeclaredPendingVersion(t *testing.T) {
 	dir := bumpTree(t, "1.0.0")
 
 	r := runBump(t, dir, bumpHistory(), "--release-as", "1.0.0", "--check")
-	if r.code != exitOK {
+	if r.code != command.ExitOK {
 		t.Fatalf("bump --check = %d, stderr: %s", r.code, r.stderr)
 	}
 
@@ -419,8 +423,8 @@ func TestBumpRefusedDeclarationWritesNothing(t *testing.T) {
 	dir := bumpTree(t, "0.9.0")
 
 	r := runBump(t, dir, bumpHistory(), "--release-as", "0.8.0")
-	if r.code != exitRefused {
-		t.Fatalf("bump = %d, want %d:\n%s", r.code, exitRefused, r.stdout)
+	if r.code != command.ExitRefused {
+		t.Fatalf("bump = %d, want %d:\n%s", r.code, command.ExitRefused, r.stdout)
 	}
 
 	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
@@ -494,11 +498,11 @@ func TestBumpFinishesAnInterruptedRewrite(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			want := mirrors(tt.cargo, tt.citation, "2026-01-01")
 			dir := write2(t, want)
-			code := exitRefused
+			code := command.ExitRefused
 
 			if tt.stderr == "" {
 				want = mirrors(tt.citation, tt.citation, "2026-08-18")
-				code = exitOK
+				code = command.ExitOK
 			}
 
 			r := runBump(t, dir, tt.hist, tt.args...)

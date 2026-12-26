@@ -42,6 +42,7 @@ import (
 	"github.com/Masterminds/semver/v3"
 	yaml "go.yaml.in/yaml/v4"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
@@ -88,9 +89,9 @@ type levelArgs struct {
 	notesRef    string
 	tag         string
 	shieldPath  string
-	policy      policyFlag
+	policy      command.PolicyFlag
 	jsonOut     bool
-	root        rootFlags
+	root        command.RootFlags
 	owner, name string
 	// surfaces is where this repository publishes, as its population
 	// row declared it — nil where nothing was declared, which is not
@@ -105,15 +106,15 @@ type levelArgs struct {
 // levelCommand declares `stele level <track>`. A leading flag is the
 // BOARD form: every track at once, published as files under --out-dir.
 // A track argument is the single cell.
-func levelCommand() *command {
-	cell := func(track, about string) *command {
-		return &command{name: track, about: about, run: func(ctx context.Context, e *env, args []string) error {
+func levelCommand(e *levelEnv) *command.Node {
+	cell := func(track, about string) *command.Node {
+		return command.Leaf(e, track, func(ctx context.Context, e *levelEnv, args []string) error {
 			return levelTrack(ctx, e, track, args)
-		}}
+		}, about)
 	}
 
-	return &command{
-		name: verbLevel, noun: "track", about: `what the evidence supports, per track, from
+	return &command.Node{
+		Name: verbLevel, Noun: "track", About: `what the evidence supports, per track, from
 SLSA's own requirements; exit 0 pass, 1 fail,
 4 could-not-judge. Takes --repo or --org: no
 clone, no trusted root, and the only policy
@@ -124,9 +125,9 @@ declared, folded to its weakest member. With
 --out-dir and no track it publishes every
 cell instead of folding, and never over a
 level already proven:`,
-		flags: levelBoard,
-		also:  "or --org with --out-dir <dir> to publish every track as its own document",
-		subs: []*command{
+		Flags: command.Bind(e, levelBoard),
+		Also:  "or --org with --out-dir <dir> to publish every track as its own document",
+		Subs: []*command.Node{
 			cell(trackBuild, `provenance, its authenticity, and the platform's own
 certificate claims about the runner and the workflow
 that held the signing capability`),
@@ -142,26 +143,26 @@ build fetched its dependencies from`),
 }
 
 // levelTrack measures one track.
-func levelTrack(ctx context.Context, e *env, track string, args []string) error {
+func levelTrack(ctx context.Context, e *levelEnv, track string, args []string) error {
 	la, err := parseLevelArgs(e, track, args)
 	if err != nil {
 		return err
 	}
 
-	out := e.progress(la.jsonOut)
+	out := e.Progress(la.jsonOut)
 
 	if la.track == trackSource {
-		la.git = e.newGitSession(la.sourceWant(), out.logf)
+		la.git = e.NewGitSession(la.sourceWant(), out.Logf)
 		if err := la.git.Check(ctx); err != nil {
-			return usageOf(levelName(track), err)
+			return command.UsageOf(levelName(track), err)
 		}
-		defer closeSession(la.git, e.stderr)
+		defer command.CloseSession(la.git, e.Stderr)
 	}
 
 	assessment := la.assess(ctx, e, out)
 
 	// An interrupted run has no level to state.
-	if err := interrupted(ctx); err != nil {
+	if err := command.Interrupted(ctx); err != nil {
 		return err
 	}
 
@@ -170,22 +171,22 @@ func levelTrack(ctx context.Context, e *env, track string, args []string) error 
 		subject = la.org
 	}
 
-	out.logf("level: %s %s: %s %s [%s]",
+	out.Logf("level: %s %s: %s %s [%s]",
 		la.track, subject, assessment.Track().Name(), assessment.Level(), assessment.Ladder())
 
-	if out.err != nil {
-		return asOutput(out.err)
+	if out.Err != nil {
+		return command.AsOutput(out.Err)
 	}
 
 	if la.shieldPath != "" {
 		// Rendered beside the report from the same seal, so no copy of
 		// the level can drift from another.
-		if err := writeDoc("--shield", la.shieldPath, sharedRW, assessment.Shield().Encode); err != nil {
-			return asOutput(err)
+		if err := command.WriteDoc("--shield", la.shieldPath, command.SharedRW, assessment.Shield().Encode); err != nil {
+			return command.AsOutput(err)
 		}
 	}
 
-	return e.emitReport(ctx, assessment.Report(), la.jsonOut)
+	return e.EmitReport(ctx, assessment.Report(), la.jsonOut)
 }
 
 // levelName is one track's command name, which its refusals say.
@@ -193,7 +194,7 @@ func levelName(track string) string { return boardName + " " + track }
 
 // parseLevelArgs parses flags. Only --repo is required, and it names
 // what to look at rather than what to expect.
-func parseLevelArgs(e *env, track string, args []string) (*levelArgs, error) {
+func parseLevelArgs(e *levelEnv, track string, args []string) (*levelArgs, error) {
 	la := &levelArgs{track: track}
 
 	fs := flag.NewFlagSet(levelName(track), flag.ContinueOnError)
@@ -204,11 +205,11 @@ func parseLevelArgs(e *env, track string, args []string) (*levelArgs, error) {
 	fs.StringVar(&la.ref, "ref", defaultBranch, "fully qualified branch ref to measure")
 	fs.StringVar(&la.notesRef, "notes-ref", defaultNotesRef, "fully qualified notes ref carrying the source chain")
 	fs.StringVar(&la.tag, "tag", "", "release to measure (default: the repository's highest released version)")
-	la.policy.register(fs,
+	la.policy.Register(fs,
 		", whose declared population scopes --org (membership only: no declaration reaches a verdict)")
-	la.root.register(fs)
+	la.root.Register(fs)
 
-	if err := e.parse(fs, args); err != nil {
+	if err := e.Parse(fs, args); err != nil {
 		return nil, err
 	}
 
@@ -216,13 +217,13 @@ func parseLevelArgs(e *env, track string, args []string) (*levelArgs, error) {
 	case la.repo != "" && la.org != "":
 		// Two populations is two questions; answering one and labelling
 		// it the other is how a measurement stops meaning anything.
-		return nil, usageOf(fs.Name(), errors.New("--repo and --org name two different populations — choose one"))
-	case la.repo != "" && la.policy.path != "":
+		return nil, command.UsageOf(fs.Name(), errors.New("--repo and --org name two different populations — choose one"))
+	case la.repo != "" && la.policy.Path != "":
 		// A declared population is a statement about an organisation's
 		// listing. Over the one repository a caller named, it can only
 		// veto the question that was asked — so it is refused rather
 		// than reinterpreted (the stele#79 shape).
-		return nil, usageOf(fs.Name(), errors.New(
+		return nil, command.UsageOf(fs.Name(), errors.New(
 			"--policy declares a population and --repo already is one — the declaration cannot apply",
 		))
 	case la.org != "":
@@ -230,12 +231,12 @@ func parseLevelArgs(e *env, track string, args []string) (*levelArgs, error) {
 
 		return la, nil
 	case la.repo == "":
-		return nil, usageOf(fs.Name(), errors.New("--repo or --org is required"))
+		return nil, command.UsageOf(fs.Name(), errors.New("--repo or --org is required"))
 	}
 
 	owner, name, ok := strings.Cut(la.repo, "/")
 	if !ok || owner == "" || name == "" {
-		return nil, usageOf(fs.Name(), errors.New("--repo must be owner/repo"))
+		return nil, command.UsageOf(fs.Name(), errors.New("--repo must be owner/repo"))
 	}
 
 	la.owner, la.name = owner, name
@@ -254,17 +255,17 @@ func parseLevelArgs(e *env, track string, args []string) (*levelArgs, error) {
 // amber. What it is NOT is an excuse: a repository that is asked is
 // measured on the platform's own facts, and no declaration can lift
 // its rung or hide a shortfall it did establish.
-func (la *levelArgs) assessOrg(ctx context.Context, e *env, out *latch) *level.Assessment {
-	forge := e.newForge()
+func (la *levelArgs) assessOrg(ctx context.Context, e *levelEnv, out *command.Latch) *level.Assessment {
+	forge := e.NewForge()
 
 	pop, err := la.members(ctx, forge)
 	if err != nil {
-		out.logf("level: the organisation's population could not be enumerated: %v", err)
+		out.Logf("level: the organisation's population could not be enumerated: %v", err)
 
 		// Sealed rather than measured: a run that does not know who it
 		// was asking about has measured nobody, and the report says so
 		// with the cause in it rather than only on this log.
-		return level.Unenumerated(la.trackValue(), la.org, err, e.clock())
+		return level.Unenumerated(la.trackValue(), la.org, err, e.Clock())
 	}
 
 	members := make([]*level.Evidence, 0, len(pop.members))
@@ -278,13 +279,13 @@ func (la *levelArgs) assessOrg(ctx context.Context, e *env, out *latch) *level.A
 		members = append(members, member.gather(ctx, e, forge, out))
 	}
 
-	out.logf("level: measured %d of %s's repositories", len(members), la.org)
+	out.Logf("level: measured %d of %s's repositories", len(members), la.org)
 
 	for _, name := range pop.unlooked {
-		out.logf("level: %s: not looked at — outside the declared enumeration coverage", name)
+		out.Logf("level: %s: not looked at — outside the declared enumeration coverage", name)
 	}
 
-	return level.AssessPopulation(la.trackValue(), members, pop.unlooked, e.clock())
+	return level.AssessPopulation(la.trackValue(), members, pop.unlooked, e.Clock())
 }
 
 // enumerated is one run's population: the members to measure, the
@@ -320,8 +321,8 @@ type enumerated struct {
 func (la *levelArgs) members(ctx context.Context, forge gh.Forge) (*enumerated, error) {
 	var declared *population.Declaration
 
-	if la.policy.path != "" {
-		doc, err := la.policy.load()
+	if la.policy.Path != "" {
+		doc, err := la.policy.Load()
 		if err != nil {
 			// Named here, because this cause travels IN the sealed
 			// report and the document carries no other verb.
@@ -331,7 +332,7 @@ func (la *levelArgs) members(ctx context.Context, forge gh.Forge) (*enumerated, 
 		declared = doc.Population
 	}
 
-	pop, err := resolvePopulation(ctx, population.Scope{Org: la.org}, forge, declared)
+	pop, err := population.Resolve(ctx, population.Scope{Org: la.org}, forge, declared)
 	if err != nil {
 		return nil, err
 	}
@@ -358,18 +359,18 @@ func (la *levelArgs) members(ctx context.Context, forge gh.Forge) (*enumerated, 
 // and the judge turns an absence into an unevaluated requirement. A
 // tool that refused to answer because one read failed would be less
 // useful than one that answers with the gap named.
-func (la *levelArgs) assess(ctx context.Context, e *env, out *latch) *level.Assessment {
+func (la *levelArgs) assess(ctx context.Context, e *levelEnv, out *command.Latch) *level.Assessment {
 	if la.org != "" {
 		return la.assessOrg(ctx, e, out)
 	}
 
-	return level.Assess(la.trackValue(), la.gather(ctx, e, e.newForge(), out))
+	return level.Assess(la.trackValue(), la.gather(ctx, e, e.NewForge(), out))
 }
 
 // gather fetches one repository's evidence for the selected track.
-func (la *levelArgs) gather(ctx context.Context, e *env, forge gh.Forge, out *latch) *level.Evidence {
+func (la *levelArgs) gather(ctx context.Context, e *levelEnv, forge gh.Forge, out *command.Latch) *level.Evidence {
 	ev := &level.Evidence{
-		Owner: la.owner, Repo: la.name, Ref: la.ref, Now: e.clock(),
+		Owner: la.owner, Repo: la.name, Ref: la.ref, Now: e.Clock(),
 	}
 
 	switch la.track {
@@ -402,16 +403,18 @@ func (la *levelArgs) trackValue() level.Track {
 // A history that could not be fetched is an absence, not a refusal:
 // the requirements that need no chain are still measured, and the
 // ones that do stay unevaluated with the fetch's own words logged.
-func (la *levelArgs) gatherSource(ctx context.Context, e *env, ev *level.Evidence, forge gh.Forge, out *latch) {
+func (la *levelArgs) gatherSource(
+	ctx context.Context, e *levelEnv, ev *level.Evidence, forge gh.Forge, out *command.Latch,
+) {
 	if la.git == nil {
-		out.logf("level: no git reader was bound, so the source history cannot be read")
+		out.Logf("level: no git reader was bound, so the source history cannot be read")
 
 		return
 	}
 
 	hist, herr := la.history(ctx)
 	if herr != nil {
-		out.logf("level: %s: history unreadable: %v", la.ref, herr)
+		out.Logf("level: %s: history unreadable: %v", la.ref, herr)
 	} else {
 		ev.HistoryFetch = &level.HistoryFetch{FilterIgnored: la.git.IgnoredFilter(la.owner, la.name)}
 		la.gatherRevisions(ctx, ev, hist, out)
@@ -421,13 +424,13 @@ func (la *levelArgs) gatherSource(ctx context.Context, e *env, ev *level.Evidenc
 
 	measurer, err := la.measurer(ctx, e)
 	if err != nil {
-		out.logf("level: %v", err)
+		out.Logf("level: %v", err)
 
 		return
 	}
 
 	if herr != nil {
-		out.logf("level: the source chain could not be measured: %v", herr)
+		out.Logf("level: the source chain could not be measured: %v", herr)
 	} else {
 		la.measureChain(ctx, ev, hist, measurer, out)
 	}
@@ -446,10 +449,10 @@ func (la *levelArgs) history(ctx context.Context) (*gitrepo.Repo, error) {
 }
 
 // gatherRevisions reads the measured branch's whole first-parent line.
-func (la *levelArgs) gatherRevisions(ctx context.Context, ev *level.Evidence, hist *gitrepo.Repo, out *latch) {
+func (la *levelArgs) gatherRevisions(ctx context.Context, ev *level.Evidence, hist *gitrepo.Repo, out *command.Latch) {
 	revs, err := hist.Revisions(ctx, la.ref, time.Time{})
 	if err != nil {
-		out.logf("level: %s: history unreadable: %v", la.ref, err)
+		out.Logf("level: %s: history unreadable: %v", la.ref, err)
 	}
 
 	for _, r := range revs {
@@ -460,27 +463,27 @@ func (la *levelArgs) gatherRevisions(ctx context.Context, ev *level.Evidence, hi
 
 // measureChain measures the branch's source chain from its tip.
 func (la *levelArgs) measureChain(
-	ctx context.Context, ev *level.Evidence, hist *gitrepo.Repo, measurer verify.Measurer, out *latch,
+	ctx context.Context, ev *level.Evidence, hist *gitrepo.Repo, measurer verify.Measurer, out *command.Latch,
 ) {
 	h, err := hist.Snapshot(ctx, la.ref, la.notesRef)
 	if err != nil {
-		out.logf("level: the source chain could not be measured: %v", err)
+		out.Logf("level: the source chain could not be measured: %v", err)
 
 		return
 	}
 
 	measured, err := verify.MeasureChain(
-		verify.Repository{Owner: la.owner, Name: la.name}, h, measurer, out.logf,
+		verify.Repository{Owner: la.owner, Name: la.name}, h, measurer, out.Logf,
 	)
 
 	switch {
 	case errors.Is(err, verify.ErrNoChain):
 		ev.NoChain = true
 	case err != nil:
-		out.logf("level: the source chain could not be measured: %v", err)
+		out.Logf("level: the source chain could not be measured: %v", err)
 	default:
 		ev.Measured = measured
-		out.logf("level: measured %d link(s), signed by %v", measured.Links(), measured.Signers())
+		out.Logf("level: measured %d link(s), signed by %v", measured.Links(), measured.Signers())
 	}
 }
 
@@ -504,14 +507,14 @@ const maxApprovalReads = 200
 // already settle the judgment: that pair is stronger evidence (a
 // contemporaneous record, corroborated), and reading a whole review
 // history to re-answer a settled question is cost without sight.
-func (la *levelArgs) gatherApprovals(ctx context.Context, ev *level.Evidence, forge gh.Forge, out *latch) {
+func (la *levelArgs) gatherApprovals(ctx context.Context, ev *level.Evidence, forge gh.Forge, out *command.Latch) {
 	if recordSettlesReview(tipProperties(ev), ev.Live) {
 		return
 	}
 
 	reader, ok := forge.(gh.ApprovalsReader)
 	if !ok {
-		out.logf("level: this forge cannot serve review history")
+		out.Logf("level: this forge cannot serve review history")
 
 		return
 	}
@@ -521,7 +524,7 @@ func (la *levelArgs) gatherApprovals(ctx context.Context, ev *level.Evidence, fo
 	}
 
 	if len(ev.Revisions) > maxApprovalReads {
-		out.logf("level: %d revisions exceed the %d-read bound for review history, so two-party review"+
+		out.Logf("level: %d revisions exceed the %d-read bound for review history, so two-party review"+
 			" stays unevaluated", len(ev.Revisions), maxApprovalReads)
 
 		return
@@ -532,7 +535,7 @@ func (la *levelArgs) gatherApprovals(ctx context.Context, ev *level.Evidence, fo
 	for _, r := range ev.Revisions {
 		parties, found, err := reader.Approvals(ctx, la.owner, la.name, r.ID)
 		if err != nil {
-			out.logf("level: review history for %.12s unreadable: %v", r.ID, err)
+			out.Logf("level: review history for %.12s unreadable: %v", r.ID, err)
 
 			continue // absent from the map, which the judge reads as unevaluated
 		}
@@ -543,7 +546,7 @@ func (la *levelArgs) gatherApprovals(ctx context.Context, ev *level.Evidence, fo
 	}
 
 	ev.Approvals = approvals
-	out.logf("level: review history read for %d of %d revision(s)", len(approvals), len(ev.Revisions))
+	out.Logf("level: review history read for %d of %d revision(s)", len(approvals), len(ev.Revisions))
 }
 
 // tipProperties lists the controls the measured tip records, empty
@@ -585,10 +588,10 @@ func recordSettlesReview(props []string, live *level.LiveRules) bool {
 // where this answer corroborates the record; nil (an unreadable read)
 // leaves those rungs unevaluated rather than letting a repository's
 // record about itself stand alone.
-func (la *levelArgs) liveRules(ctx context.Context, forge gh.Forge, out *latch) *level.LiveRules {
+func (la *levelArgs) liveRules(ctx context.Context, forge gh.Forge, out *command.Latch) *level.LiveRules {
 	reader, ok := forge.(gh.RulesReader)
 	if !ok {
-		out.logf("level: this forge cannot serve branch rules, so recorded controls have no corroboration")
+		out.Logf("level: this forge cannot serve branch rules, so recorded controls have no corroboration")
 
 		return nil
 	}
@@ -597,13 +600,13 @@ func (la *levelArgs) liveRules(ctx context.Context, forge gh.Forge, out *latch) 
 
 	live, err := gh.EnforcedControls(ctx, reader, la.owner, la.name, branch)
 	if err != nil {
-		out.logf("level: %s: effective rules unreadable, so recorded controls have no corroboration: %v",
+		out.Logf("level: %s: effective rules unreadable, so recorded controls have no corroboration: %v",
 			branch, err)
 
 		return nil
 	}
 
-	out.logf("level: %s: forge rules: restrictive=%t force-push-blocked=%t required-approvals=%d",
+	out.Logf("level: %s: forge rules: restrictive=%t force-push-blocked=%t required-approvals=%d",
 		branch, live.Restrictive, live.ForcePushBlocked, live.RequiredApprovals)
 
 	return live
@@ -616,7 +619,9 @@ func (la *levelArgs) liveRules(ctx context.Context, forge gh.Forge, out *latch) 
 // release that answered never stands in for a stream that could not
 // be read; the detectors ask the coverage question before they count
 // a single artifact.
-func (la *levelArgs) gatherBuild(ctx context.Context, e *env, ev *level.Evidence, forge gh.Forge, out *latch) {
+func (la *levelArgs) gatherBuild(
+	ctx context.Context, e *levelEnv, ev *level.Evidence, forge gh.Forge, out *command.Latch,
+) {
 	for _, s := range la.surfaceSet() {
 		surface := level.PublishSurface{Name: s.Name()}
 
@@ -638,7 +643,8 @@ func (la *levelArgs) gatherBuild(ctx context.Context, e *env, ev *level.Evidence
 // buildOnRelease gathers the release surface: the newest release's
 // artifacts and the platform claims behind each one's provenance.
 func (la *levelArgs) buildOnRelease(
-	ctx context.Context, e *env, ev *level.Evidence, surface *level.PublishSurface, forge gh.Forge, out *latch,
+	ctx context.Context, e *levelEnv, ev *level.Evidence, surface *level.PublishSurface, forge gh.Forge,
+	out *command.Latch,
 ) {
 	rel := la.releaseSubjects(ctx, forge, out)
 	if rel.missing != "" {
@@ -651,7 +657,7 @@ func (la *levelArgs) buildOnRelease(
 
 	measurer, err := la.measurer(ctx, e)
 	if err != nil {
-		out.logf("level: %v", err)
+		out.Logf("level: %v", err)
 		surface.Missing = append(surface.Missing, noTrustMaterial)
 
 		return
@@ -669,7 +675,7 @@ func (la *levelArgs) buildOnRelease(
 			// store was not seen, so the surface is unreached. The
 			// remaining subjects are still read, so the account names
 			// every digest that failed.
-			out.logf("level: attestations of %s unreadable: %v", shortDigest(sub.digest), err)
+			out.Logf("level: attestations of %s unreadable: %v", shortDigest(sub.digest), err)
 			surface.Missing = append(surface.Missing, fmt.Sprintf(
 				"the attestation store could not be read for %s (%s): %v", sub.name, sub.digest, err,
 			))
@@ -703,7 +709,7 @@ func (la *levelArgs) buildOnRelease(
 			}
 
 			if evidenceDoc {
-				out.logf("level: %s is an evidence document, not a build subject", sub.name)
+				out.Logf("level: %s is an evidence document, not a build subject", sub.name)
 
 				continue
 			}
@@ -722,7 +728,7 @@ func (la *levelArgs) buildOnRelease(
 		// A partial population is not judged: the coverage guard
 		// exists so a rung is never sealed across artifacts this run
 		// knowingly did not see (stele#252).
-		out.logf("level: release %s: %d read(s) did not finish, so no artifact is judged",
+		out.Logf("level: release %s: %d read(s) did not finish, so no artifact is judged",
 			tag, len(surface.Missing))
 
 		return
@@ -730,7 +736,7 @@ func (la *levelArgs) buildOnRelease(
 
 	ev.Subjects = append(ev.Subjects, measured...)
 
-	out.logf("level: release %s: %d artifact(s) measured (%d file, %d registry)",
+	out.Logf("level: release %s: %d artifact(s) measured (%d file, %d registry)",
 		tag, files+registry, files, registry)
 }
 
@@ -1052,7 +1058,9 @@ func runsTenantCode(content []byte) bool {
 // a release gather that found nothing may not be quietly answered by
 // a continuous one, because absence read as compliance is the failure
 // mode that costs more than the missing rung.
-func (la *levelArgs) gatherDependency(ctx context.Context, e *env, ev *level.Evidence, forge gh.Forge, out *latch) {
+func (la *levelArgs) gatherDependency(
+	ctx context.Context, e *levelEnv, ev *level.Evidence, forge gh.Forge, out *command.Latch,
+) {
 	for _, s := range la.surfaceSet() {
 		surface := level.PublishSurface{Name: s.Name()}
 
@@ -1093,7 +1101,8 @@ func (la *levelArgs) surfaceSet() []population.Surface {
 // enumeration of what that publish emitted, so an inventory missing
 // from it is an inventory the publish did not emit.
 func (la *levelArgs) dependencyOnRelease(
-	ctx context.Context, e *env, ev *level.Evidence, surface *level.PublishSurface, forge gh.Forge, out *latch,
+	ctx context.Context, e *levelEnv, ev *level.Evidence, surface *level.PublishSurface, forge gh.Forge,
+	out *command.Latch,
 ) {
 	rel := la.releaseSubjects(ctx, forge, out)
 	if rel.missing != "" {
@@ -1106,7 +1115,7 @@ func (la *levelArgs) dependencyOnRelease(
 
 	assets, err := forge.ReleaseAssets(ctx, la.owner, la.name, tag)
 	if err != nil {
-		out.logf("level: release %s: assets unreadable: %v", tag, err)
+		out.Logf("level: release %s: assets unreadable: %v", tag, err)
 		surface.Missing = append(surface.Missing,
 			fmt.Sprintf("release %s was found and its assets could not be listed: %v", tag, err))
 
@@ -1179,7 +1188,7 @@ func (la *levelArgs) dependencyOnRelease(
 
 	if len(surface.Missing) > 0 {
 		// A partial population is not judged (stele#252).
-		out.logf("level: release %s: %d asset read(s) failed, so no artifact is judged", tag, len(surface.Missing))
+		out.Logf("level: release %s: %d asset read(s) failed, so no artifact is judged", tag, len(surface.Missing))
 
 		return
 	}
@@ -1187,7 +1196,7 @@ func (la *levelArgs) dependencyOnRelease(
 	ev.Inventoried = append(ev.Inventoried, inventoried...)
 	ev.Uninventoried = append(ev.Uninventoried, uninventoried...)
 
-	out.logf("level: release %s: %d inventoried, %d not", tag, len(ev.Inventoried), len(ev.Uninventoried))
+	out.Logf("level: release %s: %d inventoried, %d not", tag, len(ev.Inventoried), len(ev.Uninventoried))
 
 	la.gatherIngestion(ctx, e, ev, forge, tag, invs, out)
 	la.gatherTriage(ctx, e, ev, forge, tag, assets, invs, out)
@@ -1200,11 +1209,12 @@ func (la *levelArgs) dependencyOnRelease(
 // ingestion policy, and it is a fact about published artifacts rather
 // than a claim about configuration.
 func (la *levelArgs) gatherIngestion(
-	ctx context.Context, e *env, ev *level.Evidence, forge gh.Forge, tag string, invs map[string][]byte, out *latch,
+	ctx context.Context, e *levelEnv, ev *level.Evidence, forge gh.Forge, tag string, invs map[string][]byte,
+	out *command.Latch,
 ) {
 	released, err := forge.ReleaseDate(ctx, la.owner, la.name, tag)
 	if err != nil {
-		out.logf("level: release %s: publication date unreadable, so ingestion intervals are unknown: %v", tag, err)
+		out.Logf("level: release %s: publication date unreadable, so ingestion intervals are unknown: %v", tag, err)
 
 		return
 	}
@@ -1239,7 +1249,7 @@ func (la *levelArgs) gatherIngestion(
 
 	ev.IngestionIntervals = intervals
 
-	out.logf("level: release %s: %d dependency publication time(s) resolved, %d not",
+	out.Logf("level: release %s: %d dependency publication time(s) resolved, %d not",
 		tag, len(intervals), unresolved)
 }
 
@@ -1249,8 +1259,8 @@ func (la *levelArgs) gatherIngestion(
 // TRIAGED, not that a release be free of them, so a decided finding is
 // the requirement met.
 func (la *levelArgs) gatherTriage(
-	ctx context.Context, e *env,
-	ev *level.Evidence, forge gh.Forge, tag string, assets []string, invs map[string][]byte, out *latch,
+	ctx context.Context, e *levelEnv,
+	ev *level.Evidence, forge gh.Forge, tag string, assets []string, invs map[string][]byte, out *command.Latch,
 ) {
 	decisions := publishedDecisions(ctx, la, forge, tag, assets, out)
 
@@ -1267,16 +1277,16 @@ func (la *levelArgs) gatherTriage(
 // decided finding, and the rung would quietly mean something different
 // depending on where a repository publishes.
 func scanAndJoin(
-	ctx context.Context, e *env,
-	ev *level.Evidence, invs map[string][]byte, decisions *vexjoin.Decisions, where string, out *latch,
+	ctx context.Context, e *levelEnv,
+	ev *level.Evidence, invs map[string][]byte, decisions *vexjoin.Decisions, where string, out *command.Latch,
 ) {
-	scanner := e.newScanner()
+	scanner := e.NewScanner()
 	scanned := false
 
 	for name, raw := range invs {
 		report, err := scanner.Scan(ctx, raw)
 		if err != nil {
-			out.logf("level: inventory %s could not be scanned: %v", name, err)
+			out.Logf("level: inventory %s could not be scanned: %v", name, err)
 
 			return
 		}
@@ -1289,7 +1299,7 @@ func scanAndJoin(
 	}
 
 	if scanned {
-		out.logf("level: %s: %d advisory finding(s), %d carrying a published decision",
+		out.Logf("level: %s: %d advisory finding(s), %d carrying a published decision",
 			where, ev.Findings, ev.Triaged)
 	}
 }
@@ -1365,7 +1375,7 @@ func joinFindings(report []byte, decisions *vexjoin.Decisions) findingCount {
 // is logged by name and the read carries on: a stranger's document may
 // speak about things this join does not scan.
 func publishedDecisions(
-	ctx context.Context, la *levelArgs, forge gh.Forge, tag string, assets []string, out *latch,
+	ctx context.Context, la *levelArgs, forge gh.Forge, tag string, assets []string, out *command.Latch,
 ) *vexjoin.Decisions {
 	decisions := &vexjoin.Decisions{}
 
@@ -1377,7 +1387,7 @@ func publishedDecisions(
 
 		unjoinable, perr := vexjoin.ParsePublished(decisions, raw, name)
 		if perr != nil {
-			out.logf("level: triage document %s unreadable: %v", name, perr)
+			out.Logf("level: triage document %s unreadable: %v", name, perr)
 
 			continue
 		}
@@ -1391,9 +1401,9 @@ func publishedDecisions(
 // logUnjoinable names each published statement the join could not
 // read, one line apiece — shared by both surfaces so a stream and a
 // release report an unusable statement in the same words.
-func logUnjoinable(unjoinable []vexjoin.Unjoinable, out *latch) {
+func logUnjoinable(unjoinable []vexjoin.Unjoinable, out *command.Latch) {
 	for _, u := range unjoinable {
-		out.logf("level: triage document %s", u)
+		out.Logf("level: triage document %s", u)
 	}
 }
 
@@ -1671,14 +1681,14 @@ type inventorySearch struct {
 // search cannot download a whole release of binaries, and hitting the
 // bound is logged rather than silently read as absence.
 func (la *levelArgs) inventories(
-	ctx context.Context, forge gh.Forge, tag string, assets []string, out *latch,
+	ctx context.Context, forge gh.Forge, tag string, assets []string, out *command.Latch,
 ) inventorySearch {
 	search := inventorySearch{found: map[string][]byte{}, unread: map[string]error{}}
 	probes := 0
 
 	for _, name := range hintedFirst(assets, "spdx", "cyclonedx", "sbom") {
 		if probes >= maxManifestProbes && len(search.found) == 0 {
-			out.logf("level: release %s: stopped looking for an inventory after %d asset(s)", tag, probes)
+			out.Logf("level: release %s: stopped looking for an inventory after %d asset(s)", tag, probes)
 
 			search.stoppedAfter = probes
 
@@ -1804,14 +1814,14 @@ type releaseRead struct {
 // published, unreadable, assets unreadable, or published with nothing
 // naming its artifacts.
 func (la *levelArgs) releaseSubjects(
-	ctx context.Context, forge gh.Forge, out *latch,
+	ctx context.Context, forge gh.Forge, out *command.Latch,
 ) releaseRead {
 	tag := la.tag
 
 	if tag == "" {
 		tags, err := forge.ReleaseTags(ctx, la.owner, la.name)
 		if err != nil {
-			out.logf("level: releases unreadable: %v", err)
+			out.Logf("level: releases unreadable: %v", err)
 
 			return releaseRead{missing: fmt.Sprintf("this repository's releases could not be listed: %v", err)}
 		}
@@ -1820,14 +1830,14 @@ func (la *levelArgs) releaseSubjects(
 	}
 
 	if tag == "" {
-		out.logf("level: this repository has published no release this tool can order")
+		out.Logf("level: this repository has published no release this tool can order")
 
 		return releaseRead{missing: "this repository has published no release this tool can order"}
 	}
 
 	assets, err := forge.ReleaseAssets(ctx, la.owner, la.name, tag)
 	if err != nil {
-		out.logf("level: release %s: assets unreadable: %v", tag, err)
+		out.Logf("level: release %s: assets unreadable: %v", tag, err)
 
 		return releaseRead{missing: fmt.Sprintf("release %s was found and its assets could not be listed: %v", tag, err)}
 	}
@@ -1844,7 +1854,7 @@ func (la *levelArgs) releaseSubjects(
 	subjects = append(subjects, la.registrySubjects(ctx, forge, tag, assets, out)...)
 
 	if len(subjects) == 0 {
-		out.logf("level: release %s: no asset lists artifact digests, so its artifacts cannot be located", tag)
+		out.Logf("level: release %s: no asset lists artifact digests, so its artifacts cannot be located", tag)
 
 		return releaseRead{missing: fmt.Sprintf(
 			"release %s publishes no asset listing artifact digests, so its artifacts cannot be located", tag,
@@ -1873,18 +1883,18 @@ func (la *levelArgs) releaseSubjects(
 // says plainly that registry subjects, if any, are not counted
 // (stele#373).
 func (la *levelArgs) registrySubjects(
-	ctx context.Context, forge gh.Forge, tag string, assets []string, out *latch,
+	ctx context.Context, forge gh.Forge, tag string, assets []string, out *command.Latch,
 ) []releaseSubject {
 	search := la.findEvidenceManifest(ctx, forge, tag, assets)
 	if search.stoppedAfter > 0 {
-		out.logf("level: release %s: stopped looking for an evidence manifest after %d of %d asset(s);"+
+		out.Logf("level: release %s: stopped looking for an evidence manifest after %d of %d asset(s);"+
 			" registry subjects, if the release names any, are not counted", tag, search.stoppedAfter, len(assets))
 
 		return nil
 	}
 
 	if search.manifest == nil {
-		out.logf("level: release %s names no registry subjects (no evidence manifest this build reads)", tag)
+		out.Logf("level: release %s names no registry subjects (no evidence manifest this build reads)", tag)
 
 		return nil
 	}
@@ -1944,13 +1954,13 @@ func (la *levelArgs) findEvidenceManifest(
 // asset whose lines parse as sha256sum records. Names are conventions
 // and a universal tool cannot require one.
 func (la *levelArgs) findManifest(
-	ctx context.Context, forge gh.Forge, tag string, assets []string, out *latch,
+	ctx context.Context, forge gh.Forge, tag string, assets []string, out *command.Latch,
 ) map[string]string {
 	probes := 0
 
 	for _, a := range assets {
 		if probes >= maxManifestProbes {
-			out.logf("level: release %s: stopped looking for a digest manifest after %d asset(s)", tag, probes)
+			out.Logf("level: release %s: stopped looking for a digest manifest after %d asset(s)", tag, probes)
 
 			break
 		}
@@ -2019,13 +2029,13 @@ func newestRelease(tags []string) string {
 // root resolves through TUF from the anchor pinned in this binary.
 //
 //nolint:ireturn // the boundary IS an interface — a caller able to name a concrete verifier could name a gating one
-func (la *levelArgs) measurer(ctx context.Context, e *env) (verify.Measurer, error) {
-	rootJSON, err := la.root.resolve(ctx, e.resolveTrustedRoot)
+func (la *levelArgs) measurer(ctx context.Context, e *levelEnv) (verify.Measurer, error) {
+	rootJSON, err := la.root.Resolve(ctx, e.ResolveTrustedRoot)
 	if err != nil {
 		return nil, fmt.Errorf("no trust material could be resolved: %w", err)
 	}
 
-	bv, err := e.newBundleVerifier(rootJSON)
+	bv, err := e.NewBundleVerifier(rootJSON)
 	if err != nil {
 		return nil, fmt.Errorf("the verifier could not be built: %w", err)
 	}

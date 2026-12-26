@@ -1,4 +1,4 @@
-package cli
+package command
 
 import (
 	"runtime/debug"
@@ -26,5 +26,20 @@ func TestBuildVersion(t *testing.T) {
 				t.Errorf("buildVersion() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestVersionIsThisBinarys: what Version reports is what the running
+// binary's own build information states.
+func TestVersionIsThisBinarys(t *testing.T) {
+	t.Parallel()
+
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		t.Fatal("the test binary carries no build information")
+	}
+
+	if got, want := Version(), buildVersion(info); got != want {
+		t.Errorf("Version() = %q, want %q", got, want)
 	}
 }

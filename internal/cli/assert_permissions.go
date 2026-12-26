@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/report"
@@ -32,7 +33,7 @@ import (
 
 // permissionsArgs is everything the target reads.
 type permissionsArgs struct {
-	policy     policyFlag
+	policy     command.PolicyFlag
 	debtPath   string
 	treeDir    string
 	callersDir string
@@ -42,11 +43,11 @@ type permissionsArgs struct {
 }
 
 // parsePermissionsArgs parses the target's flags.
-func parsePermissionsArgs(e *env, args []string) (*permissionsArgs, error) {
+func parsePermissionsArgs(e *assertEnv, args []string) (*permissionsArgs, error) {
 	in := &permissionsArgs{}
 
 	flags := flag.NewFlagSet(assertName(targetPermissions), flag.ContinueOnError)
-	in.policy.register(flags, " (required)")
+	in.policy.Register(flags, " (required)")
 	debtFlag(flags, &in.debtPath)
 	flags.StringVar(&in.treeDir, "tree", ".",
 		"checkout root holding the policy's declared reusable workflow tree")
@@ -60,12 +61,12 @@ func parsePermissionsArgs(e *env, args []string) (*permissionsArgs, error) {
 	flags.BoolVar(&in.jsonOut, "json", false,
 		"emit the verdict as one JSON report document on stdout (progress moves to stderr)")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
 	if err := in.check(flags.NArg()); err != nil {
-		return nil, usageOf(flags.Name(), err)
+		return nil, command.UsageOf(flags.Name(), err)
 	}
 
 	if !in.walked() && in.callersDir == "" {
@@ -81,7 +82,7 @@ func (in *permissionsArgs) walked() bool { return in.scope != population.Scope{}
 
 // check holds the flags together before anything is read.
 func (in *permissionsArgs) check(extra int) error {
-	if in.policy.path == "" {
+	if in.policy.Path == "" {
 		return errors.New("--policy is required")
 	}
 
@@ -112,7 +113,7 @@ func (in *permissionsArgs) check(extra int) error {
 }
 
 // assertPermissions runs the caller/callee permissions join.
-func assertPermissions(ctx context.Context, e *env, args []string) error {
+func assertPermissions(ctx context.Context, e *assertEnv, args []string) error {
 	in, err := parsePermissionsArgs(e, args)
 	if err != nil {
 		return err
@@ -122,12 +123,12 @@ func assertPermissions(ctx context.Context, e *env, args []string) error {
 
 	pol, err := loadPermissionsPolicy(&in.policy)
 	if err != nil {
-		return usageOf(name, err)
+		return command.UsageOf(name, err)
 	}
 
 	tree, err := reusableTree(pol.Permissions, in.treeDir)
 	if err != nil {
-		return usageOf(name, err)
+		return command.UsageOf(name, err)
 	}
 
 	j, err := openJournal(debtPathFor(pol, in.debtPath), targetPermissions)
@@ -146,17 +147,17 @@ func assertPermissions(ctx context.Context, e *env, args []string) error {
 	// client.
 	if in.walked() {
 		if err = run.readThrough(&in.recording); err != nil {
-			return e.emitReport(ctx, refusal(targetPermissions, run.subject, err.Error(), unread), in.jsonOut)
+			return e.EmitReport(ctx, assert.Refusal(targetPermissions, run.subject, err.Error(), unread), in.jsonOut)
 		}
 	}
 
 	callers, err := in.callers(ctx, pol, run.forge)
 	if err != nil {
 		// The report's own finding is the only place this is said.
-		return e.emitReport(ctx, refusal(targetPermissions, run.subject, err.Error(), unread), in.jsonOut)
+		return e.EmitReport(ctx, assert.Refusal(targetPermissions, run.subject, err.Error(), unread), in.jsonOut)
 	}
 
-	rep, err := assert.Permissions(pol, run.subject, tree, callers, j, run.out.logf)
+	rep, err := assert.Permissions(pol, run.subject, tree, callers, j, run.out.Logf)
 
 	return run.finish(ctx, rep, err, unread)
 }
@@ -165,8 +166,8 @@ func assertPermissions(ctx context.Context, e *env, args []string) error {
 // declares no permissions section — the section's PRESENCE is the
 // declared obligation, so its absence is a run that was asked for
 // nothing, never a run that found nothing.
-func loadPermissionsPolicy(policyAt *policyFlag) (*assert.Policy, error) {
-	doc, err := policyAt.load()
+func loadPermissionsPolicy(policyAt *command.PolicyFlag) (*assert.Policy, error) {
+	doc, err := policyAt.Load()
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +248,7 @@ func (in *permissionsArgs) callers(
 		return localCallers(pol.Permissions, in.callersDir)
 	}
 
-	pop, err := resolvePopulation(ctx, in.scope, forge, pol.Population)
+	pop, err := population.Resolve(ctx, in.scope, forge, pol.Population)
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +355,7 @@ func workflowsIn(dir *os.Root) ([]workflow.File, error) {
 	var files []workflow.File
 
 	for _, e := range entries {
-		if e.IsDir() || !isWorkflowName(e.Name()) {
+		if e.IsDir() || !workflow.IsFileName(e.Name()) {
 			continue
 		}
 
@@ -367,15 +368,4 @@ func workflowsIn(dir *os.Root) ([]workflow.File, error) {
 	}
 
 	return files, nil
-}
-
-// isWorkflowName reports whether a directory entry is a workflow
-// file. The two extensions are the platform's, not an org's — it
-// reads workflows from these and ignores everything else in the
-// directory, which is why the org's own properties.json files beside
-// its templates are not workflows this walk must refuse.
-func isWorkflowName(name string) bool {
-	ext := filepath.Ext(name)
-
-	return ext == ".yml" || ext == ".yaml"
 }

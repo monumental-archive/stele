@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/derive"
 	"github.com/monumental-archive/stele/internal/manifest"
 	"github.com/monumental-archive/stele/internal/release"
@@ -62,7 +63,7 @@ func registerPlanFlags(fs *flag.FlagSet, pa *planArgs) {
 
 // runDeriveReleasePlan assembles the plan and, under --prepare, writes
 // the tree it names.
-func runDeriveReleasePlan(ctx context.Context, e *env, da *deriveArgs, doc io.Writer, out *latch) error {
+func runDeriveReleasePlan(ctx context.Context, e *deriveEnv, da *deriveArgs, doc io.Writer, out *command.Latch) error {
 	d, err := deriveRelease(ctx, e, da, out)
 	if err != nil {
 		return err
@@ -115,7 +116,7 @@ func runDeriveReleasePlan(ctx context.Context, e *env, da *deriveArgs, doc io.Wr
 
 	// The same placement every document mode uses: a named file, or
 	// the document stream when unnamed.
-	if err := writeJSONDoc(da.plan.out, plan, doc, out); err != nil {
+	if err := command.WriteJSONDoc(da.plan.out, plan, doc, out); err != nil {
 		return err
 	}
 
@@ -137,7 +138,7 @@ func runDeriveReleasePlan(ctx context.Context, e *env, da *deriveArgs, doc io.Wr
 // is the right question for measuring a range and the wrong one for
 // minting a name.
 func planInputs(
-	ctx context.Context, da *deriveArgs, d *derived, set *manifest.Set, notes string, out *latch,
+	ctx context.Context, da *deriveArgs, d *derived, set *manifest.Set, notes string, out *command.Latch,
 ) (*release.Inputs, error) {
 	pa := &da.plan
 
@@ -145,7 +146,7 @@ func planInputs(
 		Root: da.gitDir, Base: d.base.Version, TagPrefix: da.prefix,
 		AppliedBump: d.decision.Applied().String(), RequestedBump: d.decision.Requested().String(),
 		Declared: d.decision.Declared(), Records: d.records, Notes: notes, Changelog: da.notes.changelog,
-		Also: splitTypes(pa.also), Subject: pa.subject, Branch: pa.branch, Staging: pa.staging,
+		Also: command.SplitTypes(pa.also), Subject: pa.subject, Branch: pa.branch, Staging: pa.staging,
 	}
 
 	if next, releases := d.decision.Next(); releases {
@@ -173,7 +174,7 @@ func planInputs(
 	// something was quietly left out of is a weaker check than the
 	// reader is being shown.
 	for _, tag := range namespace.Skipped {
-		out.logf("skipped %q: in the %q namespace but not a version", tag, da.prefix)
+		out.Logf("skipped %q: in the %q namespace but not a version", tag, da.prefix)
 	}
 
 	return in, nil
@@ -221,7 +222,7 @@ func planSplice(da *deriveArgs, plan *release.Plan) (changelogEdit, error) {
 // two renderings.
 func preparePlan(
 	ctx context.Context, da *deriveArgs, d *derived, set *manifest.Set,
-	plan *release.Plan, edit changelogEdit, out *latch,
+	plan *release.Plan, edit changelogEdit, out *command.Latch,
 ) error {
 	if len(set.Sites) > 0 {
 		date := da.notes.date
@@ -237,7 +238,7 @@ func preparePlan(
 			return err
 		}
 
-		out.logf("prepared mirrors: %s", strings.Join(files, " "))
+		out.Logf("prepared mirrors: %s", strings.Join(files, " "))
 	}
 
 	// The bytes already computed, never a second splice: the run that
@@ -248,7 +249,7 @@ func preparePlan(
 			return err
 		}
 
-		out.logf("prepared changelog: %s", da.notes.changelog)
+		out.Logf("prepared changelog: %s", da.notes.changelog)
 	}
 
 	return nil
@@ -258,17 +259,17 @@ func preparePlan(
 // key=value shape the other derive modes established. Each refusal is
 // said whole — cause and detail, in the plan's order — so a plan
 // refused for two causes is never fixed one run at a time.
-func reportPlan(plan *release.Plan, out *latch) {
+func reportPlan(plan *release.Plan, out *command.Latch) {
 	for _, refusal := range plan.Refusals {
-		out.logf("refused=%s: %s", refusal.Cause, refusal.Detail)
+		out.Logf("refused=%s: %s", refusal.Cause, refusal.Detail)
 	}
 
-	out.logf("release=%t", plan.Release)
+	out.Logf("release=%t", plan.Release)
 
 	if plan.Release {
-		out.logf("version=%s", plan.Version)
-		out.logf("tag=%s", plan.Tag)
-		out.logf("declared=%t", plan.Bump.Declared)
-		out.logf("files=%s", strings.Join(plan.Commit.Additions, " "))
+		out.Logf("version=%s", plan.Version)
+		out.Logf("tag=%s", plan.Tag)
+		out.Logf("declared=%t", plan.Bump.Declared)
+		out.Logf("files=%s", strings.Join(plan.Commit.Additions, " "))
 	}
 }

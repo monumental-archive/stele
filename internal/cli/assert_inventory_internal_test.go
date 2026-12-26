@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 // writeInventoryDoc puts one handed document on disk.
@@ -18,7 +21,7 @@ func writeInventoryDoc(t *testing.T, name, body string) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, []byte(body), ownerRW); err != nil {
+	if err := os.WriteFile(path, []byte(body), command.OwnerRW); err != nil {
 		t.Fatal(err)
 	}
 
@@ -42,22 +45,22 @@ func TestAssertInventoryExitCodes(t *testing.T) {
 		code int
 		out  string
 	}{
-		{"every document admits", []string{good}, exitOK, "assert: PASS"},
-		{"a versionless PURL fails", []string{good, bare}, exitRefused, "pkg:deb/debian/tzdata"},
+		{"every document admits", []string{good}, command.ExitOK, "assert: PASS"},
+		{"a versionless PURL fails", []string{good, bare}, command.ExitRefused, "pkg:deb/debian/tzdata"},
 		{
 			"a document that will not read cannot be judged",
 			[]string{good, filepath.Join(t.TempDir(), "absent.spdx.json")},
-			exitBlind,
+			command.ExitBlind,
 			"absent.spdx.json",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, append([]string{"assert", "inventory"}, tt.args...), &stdout, &stderr)
+			code := e.run(t.Context(), append([]string{"assert", "inventory"}, tt.args...), &stdout, &stderr)
 			if code != tt.code {
 				t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, tt.code, stdout.String(), stderr.String())
 			}
@@ -70,13 +73,15 @@ func TestAssertInventoryExitCodes(t *testing.T) {
 }
 
 func TestAssertInventoryJSON(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	bare := writeInventoryDoc(t, "arm64.spdx.json", versionlessImage)
 
 	var stdout, stderr bytes.Buffer
 
-	if code := runIn(t, e, []string{"assert", "inventory", "--json", bare}, &stdout, &stderr); code != exitRefused {
-		t.Fatalf("Run = %d, want %d (stderr: %s)", code, exitRefused, stderr.String())
+	if code := e.run(
+		t.Context(), []string{"assert", "inventory", "--json", bare}, &stdout, &stderr,
+	); code != command.ExitRefused {
+		t.Fatalf("Run = %d, want %d (stderr: %s)", code, command.ExitRefused, stderr.String())
 	}
 
 	doc := decodeReport(t, &stdout)
@@ -101,18 +106,20 @@ func TestAssertInventoryRefusals(t *testing.T) {
 		{
 			"no document",
 			nil,
-			exitUsage,
+			command.ExitUsage,
 			"stele assert inventory: at least one inventory document is required — a judgment over none judges nothing",
 		},
-		{"an unknown flag", []string{"--nope", good}, exitUsage, "flag provided but not defined: -nope"},
+		{"an unknown flag", []string{"--nope", good}, command.ExitUsage, "flag provided but not defined: -nope"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, append([]string{"assert", "inventory"}, tt.args...), &stdout, &stderr); code != tt.code {
+			if code := e.run(
+				t.Context(), append([]string{"assert", "inventory"}, tt.args...), &stdout, &stderr,
+			); code != tt.code {
 				t.Fatalf("Run = %d, want %d (stderr: %s)", code, tt.code, stderr.String())
 			}
 
@@ -123,29 +130,35 @@ func TestAssertInventoryRefusals(t *testing.T) {
 	}
 
 	t.Run("a failing stdout", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		var stderr bytes.Buffer
 
-		if code := runIn(t, e, []string{"assert", "inventory", good}, failWriterI{}, &stderr); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := e.run(
+			t.Context(), []string{"assert", "inventory", good}, clitest.FailWriter{}, &stderr,
+		); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 
 	t.Run("a failing stderr under --json", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		var stdout bytes.Buffer
 
-		if code := runIn(t, e, []string{"assert", "inventory", "--json", good}, &stdout, failWriterI{}); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := e.run(
+			t.Context(), []string{"assert", "inventory", "--json", good}, &stdout, clitest.FailWriter{},
+		); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 
 	t.Run("a failing stderr on the empty-list refusal", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		var stdout bytes.Buffer
 
-		if code := runIn(t, e, []string{"assert", "inventory"}, &stdout, failWriterI{}); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := e.run(
+			t.Context(), []string{"assert", "inventory"}, &stdout, clitest.FailWriter{},
+		); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 }

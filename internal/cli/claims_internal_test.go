@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/claims"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
@@ -127,8 +128,8 @@ func TestDeriveClaimsUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := runDeriveIn(t, newTestEnv(t), tc.args, &stdout, &stderr); got != exitUsage {
-				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, exitUsage, stderr.String())
+			if got := runDeriveIn(t, newDeriveTestEnv(t), tc.args, &stdout, &stderr); got != command.ExitUsage {
+				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, command.ExitUsage, stderr.String())
 			}
 		})
 	}
@@ -165,8 +166,8 @@ func TestDeriveClaimsNeedsTheReviewedTree(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := runDeriveIn(t, newTestEnv(t), tc.args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runDeriveIn(t, newDeriveTestEnv(t), tc.args, &stdout, &stderr); got != command.ExitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, command.ExitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -195,8 +196,8 @@ func TestDeriveClaimsUndeclaredTable(t *testing.T) {
 	args := []string{
 		"claims", "--policy", bare, "--repo", "acme/widget", "--branch", "main", "--snapshot", f.snapshot,
 	}
-	if got := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+	if got := runDeriveIn(t, newDeriveTestEnv(t), args, &stdout, &stderr); got != command.ExitRefused {
+		t.Fatalf("derive = %d, want %d (stderr: %s)", got, command.ExitRefused, stderr.String())
 	}
 
 	if !strings.Contains(stderr.String(), "declares no source.claims table") {
@@ -211,7 +212,7 @@ func TestDeriveClaimsEndToEnd(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := runDeriveIn(t, newTestEnv(t), f.args(), &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, newDeriveTestEnv(t), f.args(), &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -238,7 +239,7 @@ func TestDeriveClaimsWritesOut(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := runDeriveIn(t, newTestEnv(t), f.args("--out", out), &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, newDeriveTestEnv(t), f.args("--out", out), &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -260,8 +261,8 @@ func TestDeriveClaimsBlindReadRefuses(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := runDeriveIn(t, newTestEnv(t), f.args(), &stdout, &stderr); got != exitRefused {
-		t.Fatalf("derive = %d, want %d", got, exitRefused)
+	if got := runDeriveIn(t, newDeriveTestEnv(t), f.args(), &stdout, &stderr); got != command.ExitRefused {
+		t.Fatalf("derive = %d, want %d", got, command.ExitRefused)
 	}
 
 	if !strings.Contains(stderr.String(), "blind read") {
@@ -286,7 +287,7 @@ func TestDeriveClaimsReadsTheLiveForge(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	e.newClient = func() *gh.Client { return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client()} }
 
 	args := []string{
@@ -303,7 +304,7 @@ func TestDeriveClaimsReadsTheLiveForge(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
 			code := runDeriveIn(t, e, append(slices.Clone(args), extra...), &stdout, &stderr)
-			if code != exitRefused || asked == 0 || !strings.Contains(stderr.String(), "403") {
+			if code != command.ExitRefused || asked == 0 || !strings.Contains(stderr.String(), "403") {
 				t.Fatalf("derive = %d after %d request(s), stderr %q", code, asked, stderr.String())
 			}
 		})

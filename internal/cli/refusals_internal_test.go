@@ -10,15 +10,14 @@ package cli
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
-	"github.com/monumental-archive/stele/internal/gh"
-	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/trust"
 )
@@ -32,7 +31,7 @@ const baseScopeName = "org-pins"
 func baseImagesPolicy(t *testing.T, pinFile string) *assert.Policy {
 	t.Helper()
 
-	content := `{` + minimalMembers + `,
+	content := `{` + clitest.MinimalMembers + `,
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 	    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
 	    "classes": {"oci-image": {"bundles": ["b.jsonl"]}},
@@ -59,16 +58,18 @@ func overridePins(path string) basePins {
 // assertion.
 func TestAssertCaptureThrough(t *testing.T) {
 	t.Run("evidence", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		snap := evidenceSnapshot(t)
-		e.reads(snapshotAt(t, snap.dir))
+		withForge(e.Env, clitest.SnapshotAt(t, snap.dir))
 
 		into := filepath.Join(t.TempDir(), "capture")
 
 		var stdout, stderr bytes.Buffer
 
-		if code := runIn(t, e, []string{"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--capture", into},
-			&stdout, &stderr); code != exitOK {
+		code := e.run(t.Context(), []string{
+			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--capture", into,
+		}, &stdout, &stderr)
+		if code != command.ExitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
@@ -76,13 +77,13 @@ func TestAssertCaptureThrough(t *testing.T) {
 	})
 
 	t.Run("blast-radius", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		blast := blastSnapshot(t)
-		e.reads(snapshotAt(t, blast.dir))
+		withForge(e.Env, clitest.SnapshotAt(t, blast.dir))
 		// The policy declares a canary, so the scan must report it:
 		// anything else is CANNOT_JUDGE, and the capture would not be
 		// what failed.
-		withScanner(e, cliScanner{out: `{"results": [{"packages": [{
+		withScanner(e.Env, cliScanner{out: `{"results": [{"packages": [{
 		  "package": {"name": "serde_cbor", "version": "0.11.2", "ecosystem": "crates.io"},
 		  "vulnerabilities": [{"id": "RUSTSEC-2021-0127", "affected": []}]}]}]}`})
 
@@ -90,10 +91,10 @@ func TestAssertCaptureThrough(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex, "--capture", into,
 		}, &stdout, &stderr)
-		if code != exitOK {
+		if code != command.ExitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
@@ -246,11 +247,11 @@ func TestAssertUsageMatrix(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, tc.args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
+			if code := e.run(t.Context(), tc.args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitUsage, stderr.String())
 			}
 
 			if tc.want != "" && !strings.Contains(stderr.String(), tc.want) {
@@ -284,10 +285,11 @@ func TestAssertTagsUnsignedOnly(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			e := popEnv(t, &popForge{repos: []gh.Repo{{Name: "widget"}, {Name: "site"}}})
+			e := newAssertEnv(clitest.NewEnv(t))
+			withForge(e.Env, &levelForge{repos: []string{"widget", "site"}})
 			tagsWorld(t, e)
 
-			e.resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) {
+			e.ResolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) {
 				t.Error("a trusted root was resolved for a walk with nothing to verify")
 
 				return nil, errUnusedSeam
@@ -300,14 +302,14 @@ func TestAssertTagsUnsignedOnly(t *testing.T) {
 
 			policy := tagsPolicy(t, "widget")
 			if tt.pop != "" {
-				policy = writePolicy(t, withSections(t, mustRead(t, policy), tt.pop))
+				policy = clitest.WritePolicy(t, clitest.WithSections(t, clitest.MustRead(t, policy), tt.pop))
 			}
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, append([]string{"assert", "tags", "--policy", policy}, tt.scope...), &stdout, &stderr)
-			if code != exitOK {
-				t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitOK, stdout.String(), stderr.String())
+			code := e.run(t.Context(), append([]string{"assert", "tags", "--policy", policy}, tt.scope...), &stdout, &stderr)
+			if code != command.ExitOK {
+				t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, command.ExitOK, stdout.String(), stderr.String())
 			}
 		})
 	}
@@ -319,16 +321,18 @@ func TestAssertTagsUnsignedOnly(t *testing.T) {
 func TestAssertTagsWithNoSubject(t *testing.T) {
 	t.Parallel()
 
-	policy := writePolicy(t, withSections(t, mustRead(t, tagsPolicy(t)), `"population": {"repositories": [`+
+	policy := clitest.WritePolicy(t, clitest.WithSections(t, clitest.MustRead(
+		t, tagsPolicy(t),
+	), `"population": {"repositories": [`+
 		`{"repo": "widget", "tracks": ["build"], "reason": "tags nothing itself"}]}`))
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newAssertEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"assert", "tags", "--repo", "acme/widget", "--policy", policy, "--json",
 	}, &stdout, &stderr)
-	if code != exitBlind || !strings.Contains(stderr.String(), "outside the source track") {
-		t.Fatalf("Run = %d, stderr %q — want %d naming the track", code, stderr.String(), exitBlind)
+	if code != command.ExitBlind || !strings.Contains(stderr.String(), "outside the source track") {
+		t.Fatalf("Run = %d, stderr %q — want %d naming the track", code, stderr.String(), command.ExitBlind)
 	}
 
 	if !strings.Contains(stdout.String(), "the population could not be enumerated") {
@@ -349,11 +353,11 @@ func TestAssertTagsRefusesABrokenRoot(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newAssertEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"assert", "tags", "--repo", "acme/widget", "--policy", tagsPolicy(t), "--trusted-root", root,
 	}, &stdout, &stderr)
-	if code != exitUsage {
-		t.Fatalf("Run = %d, want %d", code, exitUsage)
+	if code != command.ExitUsage {
+		t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
 	}
 
 	if !strings.HasPrefix(stderr.String(), "stele assert tags: trusted root: ") {
@@ -420,96 +424,15 @@ func TestOpenJournalRefusesAMalformedLine(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var stderr bytes.Buffer
-
 	_, err := openJournal(path, "tags")
-	if code := conclude(t.Context(), &stderr, err); code != exitUsage {
-		t.Fatalf("openJournal = %d, want the usage refusal", code)
+
+	got := clitest.Ended(t, err)
+	if got.Code != command.ExitUsage {
+		t.Fatalf("openJournal = %d, want the usage refusal", got.Code)
 	}
 
-	if !strings.Contains(stderr.String(), "stele assert tags:") {
-		t.Errorf("stderr = %q, want the refusal to name the target that read the file", stderr.String())
-	}
-}
-
-// TestReadVEXDirGuards walks the decision loader's own reads: a
-// path that is not a directory refuses, non-VEX entries are skipped
-// rather than parsed, and an entry that cannot be read refuses.
-func TestReadVEXDirGuards(t *testing.T) {
-	t.Parallel()
-
-	t.Run("a path that is not a directory refuses", func(t *testing.T) {
-		t.Parallel()
-
-		notADir := filepath.Join(t.TempDir(), "file")
-		if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		if _, err := readVEXDir(notADir); err == nil {
-			t.Fatal("readVEXDir accepted it, want the refusal")
-		}
-	})
-
-	t.Run("non-VEX entries are skipped", func(t *testing.T) {
-		t.Parallel()
-
-		dir := t.TempDir()
-
-		// A directory, and a file that is not a decision document:
-		// neither is triage, and neither may abort the load.
-		if err := os.MkdirAll(filepath.Join(dir, "sub.openvex.json.d"), 0o750); err != nil {
-			t.Fatal(err)
-		}
-
-		if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("not a decision"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		got, err := readVEXDir(dir)
-		if err != nil {
-			t.Fatalf("readVEXDir = %v", err)
-		}
-
-		if got.Len() != 0 {
-			t.Fatalf("readVEXDir decided %d — a directory of no decisions decides nothing", got.Len())
-		}
-	})
-
-	t.Run("an unreadable decision refuses", func(t *testing.T) {
-		t.Parallel()
-
-		dir := t.TempDir()
-
-		// A decision document that is a link to nothing: the listing
-		// names it, the read cannot resolve it. Skipping it would
-		// silently drop reviewed triage.
-		if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "acme.openvex.json")); err != nil {
-			t.Fatal(err)
-		}
-
-		if _, err := readVEXDir(dir); err == nil {
-			t.Fatal("readVEXDir accepted it, want the refusal")
-		}
-	})
-}
-
-// TestStoreAttestorWithoutCandidates: a subject with stored bundles
-// but no candidate identity has nothing to verify against, and the
-// refusal must name the empty store rather than pass by exhausting an
-// empty loop.
-func TestStoreAttestorWithoutCandidates(t *testing.T) {
-	t.Parallel()
-
-	a := storeAttestor{
-		forge:  &storeForge{bundles: []jsonx.Raw{jsonx.Raw(`{}`)}},
-		bv:     attestorBV{},
-		issuer: "https://token.example.com",
-	}
-
-	err := a.Verify(t.Context(), "acme", "widget", assertDigest, nil, "")
-	if !errors.Is(err, errNoAttestation) {
-		t.Fatalf("Verify = %v, want errNoAttestation", err)
+	if !strings.Contains(got.Stderr, "stele assert tags:") {
+		t.Errorf("stderr = %q, want the refusal to name the target that read the file", got.Stderr)
 	}
 }
 
@@ -522,8 +445,8 @@ func TestLoadStoreInputsGuards(t *testing.T) {
 	root := []byte("not a trusted root")
 
 	t.Run("a root that is not one refuses", func(t *testing.T) {
-		e := newTestEnv(t)
-		if _, err := loadStoreInputs(e, baseImagesPolicy(t, "no-such-pins.toml"), &storeForge{}, root, nil); err == nil {
+		e := newAssertEnv(clitest.NewEnv(t))
+		if _, err := loadStoreInputs(e, baseImagesPolicy(t, "no-such-pins.toml"), clitest.NoForge(), root, nil); err == nil {
 			t.Fatal("loadStoreInputs accepted a root that is not one")
 		}
 	})
@@ -534,10 +457,10 @@ func TestLoadStoreInputsGuards(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		e := newTestEnv(t)
-		e.proves(attestorBV{})
+		e := newAssertEnv(clitest.NewEnv(t))
+		withVerifier(e.Env, attestorBV{})
 
-		_, err := loadStoreInputs(e, baseImagesPolicy(t, pins), &storeForge{}, root, overridePins(pins))
+		_, err := loadStoreInputs(e, baseImagesPolicy(t, pins), clitest.NoForge(), root, overridePins(pins))
 		if err == nil || strings.Contains(err.Error(), "absent from this checkout") {
 			t.Fatalf("loadStoreInputs = %v, want the read refusal, not the absence one", err)
 		}
@@ -556,8 +479,8 @@ func TestLoadStoreInputsPinFileMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	e := newTestEnv(t)
-	e.proves(attestorBV{})
+	e := newAssertEnv(clitest.NewEnv(t))
+	withVerifier(e.Env, attestorBV{})
 
 	tests := []struct {
 		name     string
@@ -583,7 +506,7 @@ func TestLoadStoreInputsPinFileMessage(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			in, err := loadStoreInputs(
-				e, baseImagesPolicy(t, tt.declared), &storeForge{}, nil, overridePins(tt.override),
+				e, baseImagesPolicy(t, tt.declared), clitest.NoForge(), nil, overridePins(tt.override),
 			)
 
 			if tt.want == "" {
@@ -666,11 +589,11 @@ func TestBasePinsNamesADeclaredScope(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	e := newTestEnv(t)
-	e.proves(attestorBV{})
+	e := newAssertEnv(clitest.NewEnv(t))
+	withVerifier(e.Env, attestorBV{})
 
 	t.Run("a scope the policy never declared", func(t *testing.T) {
-		_, err := loadStoreInputs(e, baseImagesPolicy(t, present), &storeForge{}, nil,
+		_, err := loadStoreInputs(e, baseImagesPolicy(t, present), clitest.NoForge(), nil,
 			basePins{"no-such-scope": present})
 		if err == nil || !strings.Contains(err.Error(), `names scope "no-such-scope"`) {
 			t.Fatalf("loadStoreInputs = %v, want the unknown-scope refusal", err)
@@ -678,7 +601,7 @@ func TestBasePinsNamesADeclaredScope(t *testing.T) {
 	})
 
 	t.Run("a scope that takes no pin file", func(t *testing.T) {
-		_, err := loadStoreInputs(e, provenanceScopePolicy(t), &storeForge{}, nil,
+		_, err := loadStoreInputs(e, provenanceScopePolicy(t), clitest.NoForge(), nil,
 			basePins{"org-bases": present})
 		if err == nil || !strings.Contains(err.Error(), `names scope "org-bases"`) {
 			t.Fatalf("loadStoreInputs = %v, want the refusal — a provenance scope reads no pin file", err)
@@ -686,7 +609,7 @@ func TestBasePinsNamesADeclaredScope(t *testing.T) {
 	})
 
 	t.Run("a provenance-only policy needs no pin file at all", func(t *testing.T) {
-		in, err := loadStoreInputs(e, provenanceScopePolicy(t), &storeForge{}, nil, nil)
+		in, err := loadStoreInputs(e, provenanceScopePolicy(t), clitest.NoForge(), nil, nil)
 		if err != nil || len(in.pinFiles) != 0 {
 			t.Fatalf("loadStoreInputs = (%v, %v), want no pin file demanded", in, err)
 		}
@@ -698,7 +621,7 @@ func TestBasePinsNamesADeclaredScope(t *testing.T) {
 func provenanceScopePolicy(t *testing.T) *assert.Policy {
 	t.Helper()
 
-	content := `{` + minimalMembers + `,
+	content := `{` + clitest.MinimalMembers + `,
 	  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 	    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
 	    "classes": {"oci-image": {"bundles": ["b.jsonl"]}},
@@ -716,7 +639,9 @@ func provenanceScopePolicy(t *testing.T) *assert.Policy {
 func TestLoadFullDepthRefusesABrokenRoot(t *testing.T) {
 	t.Parallel()
 
-	_, _, err := loadFullDepth(newTestEnv(t), loadTestPolicy(t), []byte("not a trusted root"), noPins{}, false, nil)
+	_, _, err := loadFullDepth(
+		newAssertEnv(clitest.NewEnv(t)), loadTestPolicy(t), []byte("not a trusted root"), noPins{}, false, nil,
+	)
 	if err == nil {
 		t.Fatal("loadFullDepth accepted a root that is not one")
 	}

@@ -9,12 +9,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/policy"
 )
 
@@ -82,15 +85,15 @@ func TestVerifyInputRefusals(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newVerifyEnv(clitest.NewEnv(t))
 			if !tc.theReal {
-				e = scriptedEnv(t, scriptedBV{}, scriptedStore{})
+				e = scriptedVerify(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 			}
 
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, tc.args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
+			if code := e.run(t.Context(), tc.args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitUsage, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -102,12 +105,12 @@ func TestVerifyInputRefusals(t *testing.T) {
 	// Blank lines are the manifest format's own noise — sha256sum
 	// output ends in one — so they are skipped, not refused.
 	t.Run("blank lines in a manifest are skipped", func(t *testing.T) {
-		e := scriptedEnv(t, scriptedBV{payload: []byte(vsaStatement)}, scriptedStore{})
+		e := scriptedVerify(t, clitest.ScriptedBV{Payload: []byte(vsaStatement)}, clitest.ScriptedStore{})
 
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, append([]string{"verify", "vsa", "--subjects", blank}, base...), &stdout, &stderr)
-		if code != exitOK {
+		code := e.run(t.Context(), append([]string{"verify", "vsa", "--subjects", blank}, base...), &stdout, &stderr)
+		if code != command.ExitOK {
 			t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 		}
 	})
@@ -117,19 +120,19 @@ func TestVerifyInputRefusals(t *testing.T) {
 // reports what it HAD under test — one branch ref — because a
 // population of zero would seal CANNOT_JUDGE and hide the refusal.
 func TestVerifyWalkRefusalSealsTheBranchPopulation(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scriptedVerify(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"verify", "chain", "--json",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--git-dir", t.TempDir(),
 	}, &stdout, &stderr)
-	if code != exitRefused {
-		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitRefused, stderr.String())
+	if code != command.ExitRefused {
+		t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitRefused, stderr.String())
 	}
 
 	doc := decodeReport(t, &stdout)
@@ -190,15 +193,15 @@ func TestEmitInputRefusals(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newEmitTestEnv(t)
 			if !tc.theReal {
-				e = scriptedEnv(t, scriptedBV{}, scriptedStore{})
+				e = scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 			}
 
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, tc.args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
+			if code := e.run(t.Context(), tc.args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitUsage, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -212,7 +215,7 @@ func TestEmitInputRefusals(t *testing.T) {
 // staging directory, so a run that cannot make one must refuse before
 // anything is signed — never sign into a path that does not exist.
 func TestEmitChainUnwritableStaging(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 	e.emitsChain(t, &fakeEmitGit{notes: map[string][]byte{}}, nil)
 
 	px := emitFiles(t)
@@ -223,8 +226,8 @@ func TestEmitChainUnwritableStaging(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, chainArgs(px), &stdout, &stderr)
-	if code != exitRefused || !strings.Contains(stderr.String(), "staging directory") {
+	code := e.run(t.Context(), chainArgs(px), &stdout, &stderr)
+	if code != command.ExitRefused || !strings.Contains(stderr.String(), "staging directory") {
 		t.Fatalf("Run = %d, stderr %q — want the staging refusal", code, stderr.String())
 	}
 }
@@ -233,7 +236,7 @@ func TestEmitChainUnwritableStaging(t *testing.T) {
 // emission, a refused one, and the usage refusals.
 func TestEmitStreamGuards(t *testing.T) {
 	t.Run("a passing chain emission", func(t *testing.T) {
-		e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+		e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
 		g := &fakeEmitGit{notes: map[string][]byte{}}
 		e.emitsChain(t, g, nil)
@@ -243,22 +246,24 @@ func TestEmitStreamGuards(t *testing.T) {
 		// A genesis emission appends a note, and a second genesis over
 		// the same history is refused by design — so each attempt gets
 		// a fresh history.
-		sweepReseeding(t, e, chainArgs(px), func() {
+		clitest.Sweep(t, func(stdout, stderr io.Writer) int {
 			g.notes = map[string][]byte{}
+
+			return e.run(t.Context(), chainArgs(px), stdout, stderr)
 		})
 	})
 
 	t.Run("a refused chain emission", func(t *testing.T) {
-		e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+		e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 		e.emitsChain(t, nil, errors.New("not a repository"))
 
 		px := emitFiles(t)
-		sweepIn(t, e, chainArgs(px))
+		e.sweep(t, chainArgs(px))
 	})
 
 	t.Run("a usage refusal", func(t *testing.T) {
-		e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
-		sweepIn(t, e, []string{"emit", "vsa", "--repo", "solo"})
+		e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
+		e.sweep(t, []string{"emit", "vsa", "--repo", "solo"})
 	})
 }
 
@@ -268,13 +273,13 @@ func TestEmitStreamGuards(t *testing.T) {
 func TestDeriveVersionPrereleaseBase(t *testing.T) {
 	hist := releaseHistory()
 	hist.tags = []string{"v1.0.0-rc.1"}
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withHistory(e, hist, nil)
 
 	var stdout, stderr bytes.Buffer
 
 	code := runDeriveIn(t, e, []string{"version", "--git-dir", "."}, &stdout, &stderr)
-	if code != exitRefused || !strings.Contains(stderr.String(), "prerelease") {
+	if code != command.ExitRefused || !strings.Contains(stderr.String(), "prerelease") {
 		t.Fatalf("derive = %d, stderr %q — want the prerelease refusal", code, stderr.String())
 	}
 }
@@ -286,29 +291,29 @@ func TestDeriveStreamGuardsOverAFailingHistory(t *testing.T) {
 	t.Run("version", func(t *testing.T) {
 		hist := releaseHistory()
 		hist.tagsErr = errors.New("git said no")
-		e := newTestEnv(t)
+		e := newDeriveTestEnv(t)
 		withHistory(e, hist, nil)
-		sweepIn(t, e, []string{"derive", "version", "--git-dir", "."})
+		e.sweep(t, []string{"derive", "version", "--git-dir", "."})
 	})
 
 	t.Run("notes", func(t *testing.T) {
 		hist := releaseHistory()
 		hist.tagsErr = errors.New("git said no")
-		e := newTestEnv(t)
+		e := newDeriveTestEnv(t)
 		withHistory(e, hist, nil)
-		sweepIn(t, e, []string{"derive", "notes", "--git-dir", "."})
+		e.sweep(t, []string{"derive", "notes", "--git-dir", "."})
 	})
 
 	t.Run("a passing notes render", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newDeriveTestEnv(t)
 		withHistory(e, releaseHistory(), nil)
-		sweepIn(t, e, []string{"derive", "notes", "--git-dir", "."})
+		e.sweep(t, []string{"derive", "notes", "--git-dir", "."})
 	})
 
 	t.Run("a passing version derivation", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newDeriveTestEnv(t)
 		withHistory(e, releaseHistory(), nil)
-		sweepIn(t, e, []string{"derive", "version", "--git-dir", "."})
+		e.sweep(t, []string{"derive", "version", "--git-dir", "."})
 	})
 }
 
@@ -318,7 +323,7 @@ func TestDeriveStreamGuardsOverAFailingHistory(t *testing.T) {
 func TestNotesRenderRefusals(t *testing.T) {
 	t.Run("an ordering that names a heading twice", func(t *testing.T) {
 		got := runNotes(t, releaseHistory(), "--group-order", "Added,Added")
-		if got.code != exitRefused || !strings.Contains(got.stderr, "ordered twice") {
+		if got.code != command.ExitRefused || !strings.Contains(got.stderr, "ordered twice") {
 			t.Fatalf("code = %d, stderr %q — want the ordering refusal", got.code, got.stderr)
 		}
 	})
@@ -328,7 +333,7 @@ func TestNotesRenderRefusals(t *testing.T) {
 		hist.timeErr = errors.New("no committer date")
 
 		got := runNotes(t, hist)
-		if got.code != exitRefused || !strings.Contains(got.stderr, "no committer date") {
+		if got.code != command.ExitRefused || !strings.Contains(got.stderr, "no committer date") {
 			t.Fatalf("code = %d, stderr %q — want the date refusal", got.code, got.stderr)
 		}
 	})
@@ -337,7 +342,7 @@ func TestNotesRenderRefusals(t *testing.T) {
 		absent := filepath.Join(t.TempDir(), "absent", "CHANGELOG.md")
 
 		got := runNotes(t, releaseHistory(), "--changelog", absent)
-		if got.code != exitRefused || !strings.Contains(got.stderr, "CHANGELOG.md") {
+		if got.code != command.ExitRefused || !strings.Contains(got.stderr, "CHANGELOG.md") {
 			t.Fatalf("code = %d, stderr %q — want the write refusal", got.code, got.stderr)
 		}
 	})
@@ -349,31 +354,32 @@ func TestNotesRenderRefusals(t *testing.T) {
 // hand-assembled link — so a format change that broke one leg and not
 // the other would fail here rather than in a ledger.
 func TestChainWalkAcceptsWhatTheEmitterWrote(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	emitter := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
 	g := &fakeEmitGit{notes: map[string][]byte{}}
-	e.emitsChain(t, g, nil)
+	emitter.emitsChain(t, g, nil)
 
 	px := emitFiles(t)
 
 	var emitOut, emitErr bytes.Buffer
 
-	if code := runIn(t, e, chainArgs(px), &emitOut, &emitErr); code != exitOK {
+	if code := emitter.run(t.Context(), chainArgs(px), &emitOut, &emitErr); code != command.ExitOK {
 		t.Fatalf("emitting the genesis link = %d, stderr: %s", code, emitErr.String())
 	}
 
 	// The emitter's own history is the walker's.
+	e := newVerifyEnv(emitter.Env)
 	e.walks(g)
 
 	t.Run("chain reports the link count", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"verify", "chain", "--json",
 			"--policy", px.policy, "--trusted-root", px.root,
 			"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",
 		}, &stdout, &stderr)
-		if code != exitOK {
+		if code != command.ExitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 
@@ -390,12 +396,12 @@ func TestChainWalkAcceptsWhatTheEmitterWrote(t *testing.T) {
 	t.Run("chain mode reports no level", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"verify", "chain", "--json",
 			"--policy", px.policy, "--trusted-root", px.root,
 			"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",
 		}, &stdout, &stderr)
-		if code != exitOK {
+		if code != command.ExitOK {
 			t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 		}
 
@@ -431,19 +437,19 @@ var errNoSuchRef = errors.New("no such ref in this clone")
 // clone that opens and then refuses. Both must exit as refusals, and
 // the second is the one a scripted opener hides.
 func TestVerifyWalkRefusesAfterOpening(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scriptedVerify(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 	e.walks(refless{})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"verify", "chain",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",
 	}, &stdout, &stderr)
-	if code != exitRefused || !strings.Contains(stderr.String(), "no such ref") {
+	if code != command.ExitRefused || !strings.Contains(stderr.String(), "no such ref") {
 		t.Fatalf("Run = %d, stderr %q — want the walk refusal", code, stderr.String())
 	}
 }
@@ -453,20 +459,20 @@ func TestVerifyWalkRefusesAfterOpening(t *testing.T) {
 // policy protects refs, so a bare name finds no entry, and the refusal
 // comes before the repository is opened.
 func TestVerifyChainRefusesAnUnqualifiedRef(t *testing.T) {
-	e := scriptedEnv(t, scriptedBV{}, scriptedStore{})
+	e := scriptedVerify(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
 	px := files(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"verify", "chain", "--ref", "main",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--git-dir", "never-opened",
 	}, &stdout, &stderr)
 
 	want := `verify: policy: "main" is not a protected branch — source.protectedBranches declares refs/heads/main`
-	if code != exitRefused || !strings.Contains(stderr.String(), want) {
+	if code != command.ExitRefused || !strings.Contains(stderr.String(), want) {
 		t.Fatalf("Run = %d, stderr %q — want the ref refusal", code, stderr.String())
 	}
 }
@@ -480,21 +486,21 @@ func TestVerifyChainRefusesAnUnqualifiedRef(t *testing.T) {
 // cannot say refuses rather than emitting a verdict nobody can check.
 func TestEmitVSARefusesAnUnnameablePolicy(t *testing.T) {
 	w := newReleaseWorld(t)
-	e := scriptedEnv(t, w.bv, w.store)
+	e := scriptedEmit(t, w.bv, w.store)
 
 	px := files(t)
 	manifests := w.manifests(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"emit", "vsa",
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,
 		"--subjects", manifests.subjects, "--sboms", manifests.sboms,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)
-	if code != exitRefused || !strings.Contains(stderr.String(), "predicate") {
+	if code != command.ExitRefused || !strings.Contains(stderr.String(), "predicate") {
 		t.Fatalf("Run = %d, stderr %q — want the predicate refusal", code, stderr.String())
 	}
 }
@@ -511,7 +517,7 @@ func TestLoaderStreamGuards(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		sweepIn(t, newTestEnv(t), []string{
+		newAssertEnv(clitest.NewEnv(t)).sweep(t, []string{
 			"assert", "evidence", "--org", "acme", "--policy", policyPath, "--debt", debt,
 		})
 	})
@@ -524,7 +530,7 @@ func TestLoaderStreamGuards(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		sweepIn(t, newTestEnv(t), []string{
+		newAssertEnv(clitest.NewEnv(t)).sweep(t, []string{
 			"assert", "blast-radius", "--org", "acme", "--policy", policyPath, "--vex", notADir,
 		})
 	})
@@ -532,7 +538,7 @@ func TestLoaderStreamGuards(t *testing.T) {
 	t.Run("signatures owed with no trusted root", func(t *testing.T) {
 		policyPath := tagsPolicy(t)
 
-		sweepIn(t, newTestEnv(t), []string{"assert", "tags", "--repo", "acme/widget", "--policy", policyPath})
+		newAssertEnv(clitest.NewEnv(t)).sweep(t, []string{"assert", "tags", "--repo", "acme/widget", "--policy", policyPath})
 	})
 }
 
@@ -544,5 +550,5 @@ func TestDeriveSBOMStreamGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sweepIn(t, newTestEnv(t), []string{"derive", "sbom", notABinary})
+	newDeriveTestEnv(t).sweep(t, []string{"derive", "sbom", notABinary})
 }

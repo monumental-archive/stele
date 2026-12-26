@@ -218,8 +218,16 @@ copied into this repository.
 - **Every guard branch gets a table test** (carried from .github#364's
   closure). Guards that fire only in degraded states are the least
   exercised code in the org, and a guard that skips when it should run
-  looks exactly like success. The failing-writer tests in
-  `internal/cli` are the pattern.
+  looks exactly like success. The failing-writer sweep in
+  `internal/cli/clitest` is the pattern.
+
+- **Each command is its own package under `internal/cli`.** What two
+  commands share of the command line is in `internal/cli/command`,
+  their shared wiring in a topic package beside it, and what reads or
+  judges evidence is in an engine package. What two packages' tests
+  share is in `internal/cli/clitest`, which has tests of its own.
+  (stele#652 builds this in slices; a command not yet moved is still in
+  `internal/cli` itself.)
 
 - **`encoding/json`, its v2 and `jsontext` only inside
   `internal/jsonx`** (depguard-enforced). Reading goes through v2, so a

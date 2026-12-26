@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/inventoryplan"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
@@ -23,30 +24,30 @@ const deriveInventoryPlan = "inventory-plan"
 // inventoryPlanArgs is the mode's whole argument surface.
 type inventoryPlanArgs struct {
 	class  string
-	policy policyFlag
+	policy command.PolicyFlag
 	out    string
 	in     inventoryplan.PlanInputs
 }
 
 // parseInventoryPlanArgs parses and validates the flags.
-func parseInventoryPlanArgs(e *env, args []string) (*inventoryPlanArgs, error) {
+func parseInventoryPlanArgs(e *deriveEnv, args []string) (*inventoryPlanArgs, error) {
 	pa := &inventoryPlanArgs{}
 
 	flags := flag.NewFlagSet("stele derive inventory-plan", flag.ContinueOnError)
 	flags.StringVar(&pa.class, "class", "", "the evidence class whose build leg this is (required)")
-	pa.policy.register(flags, ": the class's inventory declaration and planned prefix (required)")
+	pa.policy.Register(flags, ": the class's inventory declaration and planned prefix (required)")
 	flags.StringVar(&pa.out, "out", "", "file to write the plan to; empty prints to stdout")
 	flags.StringVar(&pa.in.Dir, "dir", "", "directory holding the packaged crates (a crates leg)")
 	flags.StringVar(&pa.in.Version, "version", "", "the version every packaged crate is named for (a crates leg)")
 	flags.StringVar(&pa.in.CrateDir, "crate-dir", "", "the crate this cell built (a variants leg)")
 	flags.StringVar(&pa.in.Variant, "variant", "", "the variant this cell built (a variants leg)")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
 	if err := pa.check(flags.Args()); err != nil {
-		return nil, usageOf(flags.Name(), err)
+		return nil, command.UsageOf(flags.Name(), err)
 	}
 
 	return pa, nil
@@ -60,7 +61,7 @@ func (pa *inventoryPlanArgs) check(rest []string) error {
 		return fmt.Errorf("unexpected argument %q", rest[0])
 	case pa.class == "":
 		return errors.New("--class is required")
-	case pa.policy.path == "":
+	case pa.policy.Path == "":
 		return errors.New("--policy is required")
 	}
 
@@ -69,8 +70,8 @@ func (pa *inventoryPlanArgs) check(rest []string) error {
 
 // runDeriveInventoryPlan reads the class's declaration, writes the
 // plan, and names every document it planned.
-func runDeriveInventoryPlan(pa *inventoryPlanArgs, doc io.Writer, out *latch) error {
-	pol, err := pa.policy.load()
+func runDeriveInventoryPlan(pa *inventoryPlanArgs, doc io.Writer, out *command.Latch) error {
+	pol, err := pa.policy.Load()
 	if err != nil {
 		return fmt.Errorf("derive inventory-plan: %w", err)
 	}
@@ -93,15 +94,15 @@ func runDeriveInventoryPlan(pa *inventoryPlanArgs, doc io.Writer, out *latch) er
 	encode := func(w io.Writer) error { return jsonx.EncodeIndent(w, entries) }
 
 	if pa.out == "" {
-		if out.err == nil {
-			out.err = encode(doc)
+		if out.Err == nil {
+			out.Err = encode(doc)
 		}
-	} else if err := writeDoc("--out", pa.out, ownerRW, encode); err != nil {
+	} else if err := command.WriteDoc("--out", pa.out, command.OwnerRW, encode); err != nil {
 		return fmt.Errorf("derive inventory-plan: %w", err)
 	}
 
 	for _, e := range entries {
-		out.logf("plans inventory %s for package %s", e.Doc, e.Params.CargoPackage)
+		out.Logf("plans inventory %s for package %s", e.Doc, e.Params.CargoPackage)
 	}
 
 	return nil

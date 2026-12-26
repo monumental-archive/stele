@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/level"
 	"github.com/monumental-archive/stele/internal/trust"
@@ -144,7 +146,7 @@ func TestBuildReleaseStoreUnreadable(t *testing.T) {
 			f := unreadRelease(t, tt.image)
 			f.attErrs, f.assetErrs, f.bundles = tt.attErrs, tt.assetErrs, tt.bundles
 
-			e := streamEnv(t, f, scriptedOCI{}, map[string]*trust.Verified{
+			e := streamEnv(t, f, clitest.ScriptedOCI{}, map[string]*trust.Verified{
 				"release provenance": {SAN: dbSAN, Payload: []byte(provenanceFor(t, "sha256:"+linuxDigest))},
 			})
 
@@ -234,11 +236,11 @@ func TestDependencyReleaseAssetUnreadable(t *testing.T) {
 				f.files[name] = raw
 			}
 
-			e := streamEnv(t, f, scriptedOCI{}, nil)
+			e := streamEnv(t, f, clitest.ScriptedOCI{}, nil)
 
 			ev := &level.Evidence{Owner: "acme", Repo: "widget"}
 			la := &levelArgs{track: trackDependency, owner: "acme", name: "widget", repo: "acme/widget"}
-			la.gatherDependency(t.Context(), e, ev, f, &latch{w: &bytes.Buffer{}})
+			la.gatherDependency(t.Context(), e, ev, f, command.NewLatch(&bytes.Buffer{}))
 
 			var doc bytes.Buffer
 			if err := level.Assess(level.TrackDependency, ev).Report().Encode(&doc); err != nil {
@@ -321,11 +323,11 @@ func TestDependencyInventorySearchBound(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			e := streamEnv(t, tt.forge, scriptedOCI{}, nil)
+			e := streamEnv(t, tt.forge, clitest.ScriptedOCI{}, nil)
 
 			ev := &level.Evidence{Owner: "acme", Repo: "widget"}
 			la := &levelArgs{track: trackDependency, owner: "acme", name: "widget", repo: "acme/widget"}
-			la.gatherDependency(t.Context(), e, ev, tt.forge, &latch{w: &bytes.Buffer{}})
+			la.gatherDependency(t.Context(), e, ev, tt.forge, command.NewLatch(&bytes.Buffer{}))
 
 			var doc bytes.Buffer
 			if err := level.Assess(level.TrackDependency, ev).Report().Encode(&doc); err != nil {

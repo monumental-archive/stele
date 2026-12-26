@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -38,8 +40,8 @@ func (noPins) TagCommit(_ context.Context, _, _, _ string) (string, error) {
 func TestLoadFullDepthHappyPath(t *testing.T) {
 	t.Parallel()
 
-	e := newTestEnv(t)
-	e.proves(attestorBV{})
+	e := newAssertEnv(clitest.NewEnv(t))
+	withVerifier(e.Env, attestorBV{})
 
 	full, _, err := loadFullDepth(e, loadTestPolicy(t), []byte(`{"any": "bytes"}`), noPins{}, false, nil)
 	if err != nil {
@@ -74,7 +76,7 @@ func (passDeep) SourceVSA(context.Context, verify.Coords, []byte, verify.Pins) e
 
 // deepSnapshot stages the whole --depth full world and returns the
 // argument list one Run needs.
-func deepSnapshot(t *testing.T, e *env, rewrite func(files map[string]string)) []string {
+func deepSnapshot(t *testing.T, e *assertEnv, rewrite func(files map[string]string)) []string {
 	t.Helper()
 
 	return deepWorld(t, e, rewrite).args
@@ -91,14 +93,14 @@ type deepFiles struct {
 // the engine scripted to pass. The forge reads replay through the
 // environment's forge, never --snapshot, which full depth refuses: its
 // pins are git objects (stele#384).
-func deepWorld(t *testing.T, e *env, rewrite func(files map[string]string)) deepFiles {
+func deepWorld(t *testing.T, e *assertEnv, rewrite func(files map[string]string)) deepFiles {
 	t.Helper()
 
 	w := stageDeep(t, rewrite)
 
-	e.proves(attestorBV{})
+	withVerifier(e.Env, attestorBV{})
 	e.reverifies(passDeep{})
-	e.reads(snapshotAt(t, w.snap))
+	withForge(e.Env, clitest.SnapshotAt(t, w.snap))
 
 	return w
 }
@@ -136,8 +138,8 @@ func stageDeep(t *testing.T, rewrite func(files map[string]string)) deepFiles {
 
 	// The walk's evidence section beside the trust identities the engine
 	// judges by: one document, as an auditing adopter commits it.
-	evidence := mustMarshal(t, policyObject(t, mustRead(t, snap.policy))["evidence"])
-	stageFile(t, snap.policy, withSections(t, testPolicy, `"evidence": `+string(evidence)))
+	evidence := clitest.MustMarshal(t, clitest.PolicyObject(t, clitest.MustRead(t, snap.policy))["evidence"])
+	stageFile(t, snap.policy, clitest.WithSections(t, clitest.Policy, `"evidence": `+string(evidence)))
 
 	root := filepath.Join(dir, "root.json")
 	if err := os.WriteFile(root, []byte(`{}`), 0o600); err != nil {
@@ -155,11 +157,11 @@ func stageDeep(t *testing.T, rewrite func(files map[string]string)) deepFiles {
 // path, the trust-authority load and the walk's deep branch in one
 // stroke.
 func TestAssertEvidenceFullDepth(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, deepSnapshot(t, e, nil), &stdout, &stderr)
-	if code != exitOK {
+	code := e.run(t.Context(), deepSnapshot(t, e, nil), &stdout, &stderr)
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
@@ -172,14 +174,14 @@ func TestAssertEvidenceFullDepth(t *testing.T) {
 // source verdict asset needs no history to read one against, so it needs
 // no source section either.
 func TestAssertEvidenceFullDepthOwingNoSourceVerdict(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	args := deepSnapshot(t, e, nil)
 
 	i := slices.Index(args, "--policy") + 1
-	args[i] = withoutSection(t, args[i], "source")
+	args[i] = clitest.WithoutSection(t, args[i], "source")
 
 	var stdout, stderr bytes.Buffer
-	if code := runIn(t, e, args, &stdout, &stderr); code != exitOK {
+	if code := e.run(t.Context(), args, &stdout, &stderr); code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 }
@@ -191,7 +193,7 @@ func TestEngineVerifierFailsClosed(t *testing.T) {
 	t.Parallel()
 
 	ev := &engineVerifier{vp: loadTestPolicy(t), bv: attestorBV{}}
-	store := verify.NewStoreView(scriptedStore{})
+	store := verify.NewStoreView(clitest.ScriptedStore{})
 	c := verify.Coords{Owner: "acme", Repo: "widget", Tag: "v1.0.0"}
 	pins := verify.Pins{Machinery: strings.Repeat("a", 40), Signer: strings.Repeat("b", 40)}
 
@@ -279,7 +281,7 @@ func TestAssertEvidenceThrottledBaseApproval(t *testing.T) {
 func blindBaseApproval(t *testing.T, respond http.HandlerFunc, says string) {
 	t.Helper()
 
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 
 	baseHex := strings.Repeat("8", 64)
 	ref := "docker.io/library/debian:trixie@sha256:" + baseHex
@@ -326,14 +328,14 @@ func blindBaseApproval(t *testing.T, respond http.HandlerFunc, says string) {
 	live.Base = srv.URL
 	live.Sleep = func(context.Context, time.Duration) error { return nil }
 
-	e.reads(storeThrottle{Snapshot: snapshotAt(t, w.snap), store: live, digest: baseHex})
+	withForge(e.Env, storeThrottle{Snapshot: clitest.SnapshotAt(t, w.snap), store: live, digest: baseHex})
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, args, &stdout, &stderr)
-	if code != exitBlind {
+	code := e.run(t.Context(), args, &stdout, &stderr)
+	if code != command.ExitBlind {
 		t.Fatalf("Run = %d, want %d (CANNOT_JUDGE)\nstdout: %s\nstderr: %s",
-			code, exitBlind, stdout.String(), stderr.String())
+			code, command.ExitBlind, stdout.String(), stderr.String())
 	}
 
 	if reads.Load() == 0 {

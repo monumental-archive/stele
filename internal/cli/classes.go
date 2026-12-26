@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 // deriveClasses is the mode name.
@@ -21,7 +22,7 @@ const deriveClasses = "classes"
 
 // classesArgs is the mode's whole argument surface.
 type classesArgs struct {
-	policy  policyFlag
+	policy  command.PolicyFlag
 	classes string
 	given   givenFlag
 }
@@ -50,31 +51,31 @@ func (g givenFlag) Set(v string) error {
 }
 
 // deriveClassesCmd runs `stele derive classes`.
-func deriveClassesCmd(_ context.Context, e *env, args []string) error {
+func deriveClassesCmd(_ context.Context, e *deriveEnv, args []string) error {
 	ca, err := parseClassesArgs(e, args)
 	if err != nil {
 		return err
 	}
 
-	return e.document("", func(doc io.Writer, log *latch) error { return runDeriveClasses(ca, doc, log) })
+	return e.Document("", func(doc io.Writer, log *command.Latch) error { return runDeriveClasses(ca, doc, log) })
 }
 
 // parseClassesArgs parses and validates the flags.
-func parseClassesArgs(e *env, args []string) (*classesArgs, error) {
+func parseClassesArgs(e *deriveEnv, args []string) (*classesArgs, error) {
 	ca := &classesArgs{given: givenFlag{}}
 
 	flags := flag.NewFlagSet("stele derive classes", flag.ContinueOnError)
-	ca.policy.register(flags, ", whose evidence.classes is the vocabulary (required)")
+	ca.policy.Register(flags, ", whose evidence.classes is the vocabulary (required)")
 	flags.StringVar(&ca.classes, "classes", "", "the requested classes, comma-separated (required)")
 	flags.Var(ca.given, "given",
 		"a request input an expansion turns on, as name=value; repeatable, and an empty value is not given")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
-	if ca.policy.path == "" {
-		return nil, usageOf(flags.Name(), errors.New("--policy is required"))
+	if ca.policy.Path == "" {
+		return nil, command.UsageOf(flags.Name(), errors.New("--policy is required"))
 	}
 
 	return ca, nil
@@ -84,8 +85,8 @@ func parseClassesArgs(e *env, args []string) (*classesArgs, error) {
 // as `key=value` lines, the shape a workflow step's outputs take:
 // classes first, then every declared output key in policy order,
 // always — an output whose expansion did not fire is printed empty.
-func runDeriveClasses(ca *classesArgs, doc io.Writer, out *latch) error {
-	pol, err := ca.policy.load()
+func runDeriveClasses(ca *classesArgs, doc io.Writer, out *command.Latch) error {
+	pol, err := ca.policy.Load()
 	if err != nil {
 		return fmt.Errorf("derive classes: %w", err)
 	}
@@ -100,7 +101,7 @@ func runDeriveClasses(ca *classesArgs, doc io.Writer, out *latch) error {
 		return fmt.Errorf("derive classes: %w", err)
 	}
 
-	out.logf("derive: classes: the evidence declares %s", strings.Join(d.Classes, ","))
+	out.Logf("derive: classes: the evidence declares %s", strings.Join(d.Classes, ","))
 
 	lines := []string{"classes=" + strings.Join(d.Classes, ",")}
 	for _, o := range d.Outputs {
@@ -108,7 +109,7 @@ func runDeriveClasses(ca *classesArgs, doc io.Writer, out *latch) error {
 	}
 
 	if _, err := fmt.Fprintln(doc, strings.Join(lines, "\n")); err != nil {
-		out.err = err
+		out.Err = err
 	}
 
 	return nil

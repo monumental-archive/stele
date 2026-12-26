@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cargo"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/npm"
 )
@@ -36,7 +38,7 @@ func releaseInfo(goos, goarch string) *debug.BuildInfo {
 
 // withBinaries scripts the binaries e reads: each named path resolves
 // to a canned build info, everything else to err.
-func withBinaries(e *env, infos map[string]*debug.BuildInfo, err error) {
+func withBinaries(e *deriveEnv, infos map[string]*debug.BuildInfo, err error) {
 	e.readBinary = func(path string) (*debug.BuildInfo, error) {
 		if info, ok := infos[path]; ok {
 			return info, nil
@@ -57,15 +59,15 @@ func TestDeriveSBOMUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := runDeriveIn(t, newTestEnv(t), tc.args, &stdout, &stderr); got != exitUsage {
-				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, exitUsage, stderr.String())
+			if got := runDeriveIn(t, newDeriveTestEnv(t), tc.args, &stdout, &stderr); got != command.ExitUsage {
+				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, command.ExitUsage, stderr.String())
 			}
 		})
 	}
 }
 
 func TestDeriveSBOMPrintsTheUnion(t *testing.T) {
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withBinaries(e, map[string]*debug.BuildInfo{
 		"dist/a": releaseInfo("linux", "amd64"),
 		"dist/b": releaseInfo("darwin", "arm64"),
@@ -73,7 +75,7 @@ func TestDeriveSBOMPrintsTheUnion(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := runDeriveIn(t, e, []string{"sbom", "dist/a", "dist/b"}, &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, e, []string{"sbom", "dist/a", "dist/b"}, &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -105,14 +107,14 @@ func TestDeriveSBOMPrintsTheUnion(t *testing.T) {
 }
 
 func TestDeriveSBOMWritesTheOutFile(t *testing.T) {
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withBinaries(e, map[string]*debug.BuildInfo{"bin": releaseInfo("linux", "amd64")}, nil)
 
 	out := filepath.Join(t.TempDir(), "stele.spdx.json")
 
 	var stdout, stderr bytes.Buffer
 
-	if got := runDeriveIn(t, e, []string{"sbom", "--out", out, "bin"}, &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, e, []string{"sbom", "--out", out, "bin"}, &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -209,13 +211,13 @@ func TestDeriveSBOMRefusals(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newDeriveTestEnv(t)
 			withBinaries(e, tc.infos, sentinel)
 
 			var stdout, stderr bytes.Buffer
 
-			if got := runDeriveIn(t, e, tc.args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("derive(%v) = %d, want %d", tc.args, got, exitRefused)
+			if got := runDeriveIn(t, e, tc.args, &stdout, &stderr); got != command.ExitRefused {
+				t.Fatalf("derive(%v) = %d, want %d", tc.args, got, command.ExitRefused)
 			}
 
 			if !strings.Contains(stderr.String(), tc.match) {
@@ -230,25 +232,27 @@ func TestDeriveSBOMRefusals(t *testing.T) {
 // artifact's own stamp.
 func TestDeriveSBOMExpectVersionForms(t *testing.T) {
 	t.Run("the released commit", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newDeriveTestEnv(t)
 		withBinaries(e, map[string]*debug.BuildInfo{"bin": releaseInfo("linux", "amd64")}, nil)
 
 		var stdout, stderr bytes.Buffer
 
 		args := []string{"sbom", "--expect-revision", "aaaabbbbccccddddeeeeffff0000111122223333", "bin"}
-		if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+		if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitOK {
 			t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 		}
 	})
 
 	for _, expect := range []string{"0.3.0", "v0.3.0"} {
 		t.Run(expect, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newDeriveTestEnv(t)
 			withBinaries(e, map[string]*debug.BuildInfo{"bin": releaseInfo("linux", "amd64")}, nil)
 
 			var stdout, stderr bytes.Buffer
 
-			if got := runDeriveIn(t, e, []string{"sbom", "--expect-version", expect, "bin"}, &stdout, &stderr); got != exitOK {
+			if got := runDeriveIn(
+				t, e, []string{"sbom", "--expect-version", expect, "bin"}, &stdout, &stderr,
+			); got != command.ExitOK {
 				t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 			}
 		})
@@ -259,14 +263,14 @@ func TestDeriveSBOMExpectVersionForms(t *testing.T) {
 // failing to write them — for both things this mode writes: the
 // document stream and the summary line.
 func TestDeriveSBOMFailingWriter(t *testing.T) {
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withBinaries(e, map[string]*debug.BuildInfo{"bin": releaseInfo("linux", "amd64")}, nil)
 
 	t.Run("document to stdout", func(t *testing.T) {
 		var stderr bytes.Buffer
 
-		if got := runDeriveIn(t, e, []string{"sbom", "bin"}, failWriterI{}, &stderr); got != exitIO {
-			t.Fatalf("derive = %d, want %d", got, exitIO)
+		if got := runDeriveIn(t, e, []string{"sbom", "bin"}, clitest.FailWriter{}, &stderr); got != command.ExitIO {
+			t.Fatalf("derive = %d, want %d", got, command.ExitIO)
 		}
 	})
 
@@ -275,8 +279,10 @@ func TestDeriveSBOMFailingWriter(t *testing.T) {
 
 		out := filepath.Join(t.TempDir(), "x.json")
 
-		if got := runDeriveIn(t, e, []string{"sbom", "--out", out, "bin"}, failWriterI{}, &stderr); got != exitIO {
-			t.Fatalf("derive = %d, want %d", got, exitIO)
+		if got := runDeriveIn(
+			t, e, []string{"sbom", "--out", out, "bin"}, clitest.FailWriter{}, &stderr,
+		); got != command.ExitIO {
+			t.Fatalf("derive = %d, want %d", got, command.ExitIO)
 		}
 	})
 }
@@ -295,7 +301,7 @@ func (s *stubResolver) Metadata(_ context.Context, tree string, sel cargo.Select
 	return []byte(s.metadata), s.err
 }
 
-func withResolver(e *env, r cargo.Resolver) {
+func withResolver(e *deriveEnv, r cargo.Resolver) {
 	e.newCargoResolver = func() cargo.Resolver { return r }
 }
 
@@ -311,7 +317,7 @@ const cargoMetadata = `{"packages": [
 // versioned, dated by the artifact rather than by the run.
 func TestDeriveSBOMFromACargoClosure(t *testing.T) {
 	resolver := &stubResolver{metadata: cargoMetadata}
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withResolver(e, resolver)
 
 	var stdout, stderr bytes.Buffer
@@ -320,7 +326,7 @@ func TestDeriveSBOMFromACargoClosure(t *testing.T) {
 		"sbom", "--cargo-package", "lab-cli", "--tree", "/w",
 		"--target", "x86_64-unknown-linux-gnu", "--created", "2026-08-18T12:00:00Z",
 	}
-	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -383,7 +389,7 @@ func TestDeriveSBOMUnionAggregates(t *testing.T) {
 		"sbom", "--union", a + "," + b, "--union-name", "widget@1.0.0",
 		"--created", "2026-08-18T12:00:00Z",
 	}
-	if got := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, newDeriveTestEnv(t), args, &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -403,7 +409,7 @@ func TestDeriveSBOMUnionAggregates(t *testing.T) {
 }
 
 func TestDeriveSBOMSourceRefusals(t *testing.T) {
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withResolver(e, &stubResolver{metadata: cargoMetadata})
 
 	for _, tc := range []struct {
@@ -450,8 +456,8 @@ func TestDeriveSBOMSourceRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := runDeriveIn(t, e, tc.args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runDeriveIn(t, e, tc.args, &stdout, &stderr); got != command.ExitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, command.ExitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -468,7 +474,7 @@ func TestDeriveSBOMSourceRefusals(t *testing.T) {
 // exactly what a Postgres extension built for pg16 and pg17 would get.
 func TestDeriveSBOMCarriesTheFeatureSelection(t *testing.T) {
 	resolver := &stubResolver{metadata: cargoMetadata}
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withResolver(e, resolver)
 
 	var stdout, stderr bytes.Buffer
@@ -477,7 +483,7 @@ func TestDeriveSBOMCarriesTheFeatureSelection(t *testing.T) {
 		"sbom", "--cargo-package", "lab-cli", "--tree", "/w", "--created", "2026-08-18T12:00:00Z",
 		"--features", "pg17,serde", "--no-default-features",
 	}
-	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -493,7 +499,7 @@ func TestDeriveSBOMCarriesTheFeatureSelection(t *testing.T) {
 // cargo refuses --all-features beside an explicit list, so a resolver
 // that silently preferred one would answer a question nobody asked.
 func TestDeriveSBOMRefusesContradictoryFeatures(t *testing.T) {
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withResolver(e, &stubResolver{metadata: cargoMetadata})
 
 	var stdout, stderr bytes.Buffer
@@ -502,8 +508,8 @@ func TestDeriveSBOMRefusesContradictoryFeatures(t *testing.T) {
 		"sbom", "--cargo-package", "lab-cli", "--tree", "/w", "--created", "2026-08-18T12:00:00Z",
 		"--all-features", "--features", "pg17",
 	}
-	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitRefused {
-		t.Fatalf("derive = %d, want %d", got, exitRefused)
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitRefused {
+		t.Fatalf("derive = %d, want %d", got, command.ExitRefused)
 	}
 
 	if !strings.Contains(stderr.String(), "exclusive") {
@@ -524,7 +530,7 @@ func (s *stubNpmResolver) Tree(_ context.Context, dir string) ([]byte, error) {
 	return s.tree, s.err
 }
 
-func withNpmResolver(e *env, r npm.Resolver) {
+func withNpmResolver(e *deriveEnv, r npm.Resolver) {
 	e.newNpmResolver = func() npm.Resolver { return r }
 }
 
@@ -536,13 +542,13 @@ func TestDeriveSBOMNpmClosure(t *testing.T) {
 	resolver := &stubNpmResolver{tree: []byte(`{
 	  "name": "@acme/widget-wasm", "version": "1.2.0",
 	  "dependencies": {"zlib-shim": {"version": "3.0.0"}}}`)}
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withNpmResolver(e, resolver)
 
 	var stdout, stderr bytes.Buffer
 
 	args := []string{"sbom", "--npm-dir", "/w/pkg", "--created", "2026-08-18T12:00:00Z"}
-	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 
@@ -564,7 +570,7 @@ func TestDeriveSBOMNpmClosure(t *testing.T) {
 
 // The npm leg is dated by the artifact like every other source.
 func TestDeriveSBOMNpmRefusals(t *testing.T) {
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withNpmResolver(e, &stubNpmResolver{tree: []byte(`{"name": "w", "version": "1.0.0"}`)})
 
 	for _, tc := range []struct {
@@ -586,8 +592,8 @@ func TestDeriveSBOMNpmRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := runDeriveIn(t, e, tc.args, &stdout, &stderr); got != exitRefused {
-				t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+			if got := runDeriveIn(t, e, tc.args, &stdout, &stderr); got != command.ExitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got, command.ExitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -603,7 +609,7 @@ func TestDeriveSBOMNpmRefusals(t *testing.T) {
 // matching runs on what the artifact IS (stele#126).
 func TestDeriveSBOMArtifactDisplayName(t *testing.T) {
 	resolver := &stubResolver{metadata: cargoMetadata}
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withResolver(e, resolver)
 
 	var stdout, stderr bytes.Buffer
@@ -612,7 +618,7 @@ func TestDeriveSBOMArtifactDisplayName(t *testing.T) {
 		"sbom", "--cargo-package", "lab-cli", "--tree", "/w",
 		"--artifact", "lab-cli-pg16", "--created", "2026-08-18T12:00:00Z",
 	}
-	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, e, args, &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 

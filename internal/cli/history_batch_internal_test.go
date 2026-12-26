@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/standin"
 )
 
@@ -70,12 +71,12 @@ func TestChainReadsHistoryInBatches(t *testing.T) {
 		return gitStarts(t, func() {
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, w.env, []string{
+			code := newVerifyEnv(w.env.Env).run(t.Context(), []string{
 				"verify", "chain", "--json",
 				"--policy", w.px.policy, "--trusted-root", w.px.root,
 				"--repo", "acme/widget", "--git-dir", dir,
 			}, &stdout, &stderr)
-			if code != exitOK {
+			if code != command.ExitOK {
 				t.Fatalf("verify chain = %d: %s", code, stderr.String())
 			}
 

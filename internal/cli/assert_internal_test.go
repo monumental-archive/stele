@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,12 +20,11 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/chain/chaintest"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/gittest"
-	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/trust"
-	"github.com/monumental-archive/stele/internal/verify"
-	"github.com/monumental-archive/stele/internal/workflow"
 )
 
 const (
@@ -34,78 +32,53 @@ const (
 	assertChild  = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 )
 
-// scriptedOCI serves one index and one label map for every read.
-type scriptedOCI struct {
-	index      string
-	indexErr   error
-	labels     map[string]string
-	resolved   string
-	resolveErr error
-}
-
-func (s scriptedOCI) Resolve(_ context.Context, _, _ string) (string, error) {
-	if s.resolveErr != nil {
-		return "", s.resolveErr
-	}
-
-	return s.resolved, nil
-}
-
-func (s scriptedOCI) Index(_ context.Context, _, _ string) ([]byte, error) {
-	if s.indexErr != nil {
-		return nil, s.indexErr
-	}
-
-	return []byte(s.index), nil
-}
-
-func (s scriptedOCI) ConfigLabels(_ context.Context, _, _ string) (map[string]string, error) {
-	return s.labels, nil
-}
-
-func cleanOCI() scriptedOCI {
-	return scriptedOCI{
-		index: `{"mediaType": "application/vnd.oci.image.index.v1+json",
+func cleanOCI() clitest.ScriptedOCI {
+	return clitest.ScriptedOCI{
+		IndexJSON: `{"mediaType": "application/vnd.oci.image.index.v1+json",
 		  "annotations": {"rev": "abc"},
 		  "manifests": [{"digest": "` + assertChild + `", "platform": {"os": "linux", "architecture": "amd64"}}]}`,
-		labels: map[string]string{"rev": "abc"},
+		Labels: map[string]string{"rev": "abc"},
 	}
 }
 
-func setImageFactsEnv(t *testing.T, facts string) {
-	t.Helper()
-	t.Setenv("IMAGE", "ghcr.io/acme/widget")
-	t.Setenv("DIGEST", assertDigest)
-	t.Setenv("FACTS", facts)
+// handsFacts hands the command an image's coordinates and its facts, but
+// for the variables named in unset.
+func (e *assertEnv) handsFacts(facts string, unset ...string) {
+	vars := map[string]string{"IMAGE": "ghcr.io/acme/widget", "DIGEST": assertDigest, "FACTS": facts}
+	for _, name := range unset {
+		delete(vars, name)
+	}
+
+	withVars(e.Env, vars)
 }
 
 func TestAssertImageFactsExitCodes(t *testing.T) {
 	tests := []struct {
 		name  string
-		reg   scriptedOCI
+		reg   clitest.ScriptedOCI
 		facts string
 		want  int
 		out   string
 	}{
-		{"equal facts pass", cleanOCI(), `{"rev": "abc"}`, exitOK, "assert: PASS"},
-		{"drifted facts fail", cleanOCI(), `{"rev": "zzz"}`, exitRefused, "diverges"},
+		{"equal facts pass", cleanOCI(), `{"rev": "abc"}`, command.ExitOK, "assert: PASS"},
+		{"drifted facts fail", cleanOCI(), `{"rev": "zzz"}`, command.ExitRefused, "diverges"},
 		{
 			"a dead registry is blind, not a verdict",
-			scriptedOCI{indexErr: errors.New("registry torn")},
+			clitest.ScriptedOCI{IndexErr: errors.New("registry torn")},
 			`{"rev": "abc"}`,
-			exitBlind, "",
+			command.ExitBlind, "",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			e.pulls(tt.reg)
-			setImageFactsEnv(t, tt.facts)
+			e.handsFacts(tt.facts)
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, []string{"assert", "image-facts"}, &stdout, &stderr)
+			code := e.run(t.Context(), []string{"assert", "image-facts"}, &stdout, &stderr)
 			if code != tt.want {
 				t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, tt.want, stdout.String(), stderr.String())
 			}
@@ -121,14 +94,16 @@ func TestAssertImageFactsExitCodes(t *testing.T) {
 // stdout in every outcome, including the blind one.
 func TestAssertImageFactsJSON(t *testing.T) {
 	t.Run("blind run still emits a CANNOT_JUDGE document", func(t *testing.T) {
-		e := newTestEnv(t)
-		e.pulls(scriptedOCI{indexErr: errors.New("registry torn")})
-		setImageFactsEnv(t, `{"rev": "abc"}`)
+		e := newAssertEnv(clitest.NewEnv(t))
+		e.pulls(clitest.ScriptedOCI{IndexErr: errors.New("registry torn")})
+		e.handsFacts(`{"rev": "abc"}`)
 
 		var stdout, stderr bytes.Buffer
 
-		if code := runIn(t, e, []string{"assert", "image-facts", "--json"}, &stdout, &stderr); code != exitBlind {
-			t.Fatalf("Run = %d, want %d", code, exitBlind)
+		if code := e.run(
+			t.Context(), []string{"assert", "image-facts", "--json"}, &stdout, &stderr,
+		); code != command.ExitBlind {
+			t.Fatalf("Run = %d, want %d", code, command.ExitBlind)
 		}
 
 		doc := decodeReport(t, &stdout)
@@ -142,13 +117,13 @@ func TestAssertImageFactsJSON(t *testing.T) {
 	})
 
 	t.Run("passing run emits a PASS document", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		e.pulls(cleanOCI())
-		setImageFactsEnv(t, `{"rev": "abc"}`)
+		e.handsFacts(`{"rev": "abc"}`)
 
 		var stdout, stderr bytes.Buffer
 
-		if code := runIn(t, e, []string{"assert", "image-facts", "--json"}, &stdout, &stderr); code != exitOK {
+		if code := e.run(t.Context(), []string{"assert", "image-facts", "--json"}, &stdout, &stderr); code != command.ExitOK {
 			t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 		}
 
@@ -168,27 +143,26 @@ func TestAssertUsageRefusals(t *testing.T) {
 
 	for _, args := range rows {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d", code, exitUsage)
+			if code := e.run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
 			}
 		})
 	}
 
 	t.Run("each missing env input refuses by name", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		e.pulls(cleanOCI())
 
 		for _, unset := range []string{"IMAGE", "DIGEST", "FACTS"} {
-			setImageFactsEnv(t, `{"rev": "abc"}`)
-			t.Setenv(unset, "")
+			e.handsFacts(`{"rev": "abc"}`, unset)
 
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, []string{"assert", "image-facts"}, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("unset %s: Run = %d, want %d", unset, code, exitUsage)
+			if code := e.run(t.Context(), []string{"assert", "image-facts"}, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("unset %s: Run = %d, want %d", unset, code, command.ExitUsage)
 			}
 
 			if !strings.Contains(stderr.String(), unset+" must be set") {
@@ -198,15 +172,11 @@ func TestAssertUsageRefusals(t *testing.T) {
 	})
 
 	t.Run("the first of several missing is the one named", func(t *testing.T) {
-		for _, name := range []string{"IMAGE", "DIGEST", "FACTS"} {
-			t.Setenv(name, "")
-		}
-
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, newTestEnv(t), []string{"assert", "image-facts"}, &stdout, &stderr)
-		if want := "stele assert image-facts: IMAGE must be set\n"; code != exitUsage || stderr.String() != want {
-			t.Fatalf("Run = %d, stderr %q, want %d and %q", code, stderr.String(), exitUsage, want)
+		code := newAssertEnv(clitest.NewEnv(t)).run(t.Context(), []string{"assert", "image-facts"}, &stdout, &stderr)
+		if want := "stele assert image-facts: IMAGE must be set\n"; code != command.ExitUsage || stderr.String() != want {
+			t.Fatalf("Run = %d, stderr %q, want %d and %q", code, stderr.String(), command.ExitUsage, want)
 		}
 	})
 }
@@ -214,33 +184,39 @@ func TestAssertUsageRefusals(t *testing.T) {
 // TestAssertOutputFailures pins the stream contract for the verb.
 func TestAssertOutputFailures(t *testing.T) {
 	t.Run("dead stdout during a passing run", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		e.pulls(cleanOCI())
-		setImageFactsEnv(t, `{"rev": "abc"}`)
+		e.handsFacts(`{"rev": "abc"}`)
 
 		var stderr bytes.Buffer
 
-		if code := runIn(t, e, []string{"assert", "image-facts"}, failWriterI{}, &stderr); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := e.run(
+			t.Context(), []string{"assert", "image-facts"}, clitest.FailWriter{}, &stderr,
+		); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 
 	t.Run("dead stdout during a --json run", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		e.pulls(cleanOCI())
-		setImageFactsEnv(t, `{"rev": "abc"}`)
+		e.handsFacts(`{"rev": "abc"}`)
 
 		var stderr bytes.Buffer
 
-		if code := runIn(t, e, []string{"assert", "image-facts", "--json"}, failWriterI{}, &stderr); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		if code := e.run(
+			t.Context(), []string{"assert", "image-facts", "--json"}, clitest.FailWriter{}, &stderr,
+		); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 
 	t.Run("dead stderr on a usage error", func(t *testing.T) {
-		e := newTestEnv(t)
-		if code := runIn(t, e, []string{"assert"}, failWriterI{}, failWriterI{}); code != exitIO {
-			t.Fatalf("Run = %d, want %d", code, exitIO)
+		e := newAssertEnv(clitest.NewEnv(t))
+		if code := e.run(
+			t.Context(), []string{"assert"}, clitest.FailWriter{}, clitest.FailWriter{},
+		); code != command.ExitIO {
+			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 }
@@ -286,7 +262,7 @@ func evidenceSnapshotWith(t *testing.T, rewrite func(files map[string]string)) s
 			`"class": "oci-image", "target": "linux-amd64"}]}`,
 		"snap/acme/widget/releases/v1.0.0/assets/attestations-image.intoto.jsonl": bundle,
 		"snap/acme/widget/attestations/" + digest + ".json":                       `[` + bundle + `]`,
-		"policy.json": `{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", ` +
+		"policy.json": `{` + clitest.MinimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", ` +
 			`"checksums": "checksums.txt", "umbrellaBundle": "attestations.intoto.jsonl", ` +
 			`"manifestAsset": "evidence-manifest.json", ` +
 			`"publish": {"stubPath": ".github/workflows/publish.yml", "stubUses": "acme/canon/"}, ` +
@@ -314,15 +290,15 @@ func evidenceSnapshotWith(t *testing.T, rewrite func(files map[string]string)) s
 // TestAssertEvidenceSnapshotEndToEnd replays a captured snapshot
 // through the whole verb: PASS as text and as a document.
 func TestAssertEvidenceSnapshotEndToEnd(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	snap := evidenceSnapshot(t)
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir, "--json",
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
@@ -339,7 +315,7 @@ func TestAssertEvidenceSnapshotEndToEnd(t *testing.T) {
 // not learned its own population, so it seals CANNOT_JUDGE naming the
 // repository — never a pass over a set nobody enumerated.
 func TestAssertPopulationReconciliation(t *testing.T) {
-	base := `{` + minimalMembers + `, %s"evidence": {"sbomSuffix": ".spdx.json", ` +
+	base := `{` + clitest.MinimalMembers + `, %s"evidence": {"sbomSuffix": ".spdx.json", ` +
 		`"checksums": "checksums.txt", "umbrellaBundle": "attestations.intoto.jsonl", ` +
 		`"manifestAsset": "evidence-manifest.json", ` +
 		`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}}`
@@ -365,7 +341,7 @@ func TestAssertPopulationReconciliation(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			snap := evidenceSnapshot(t)
 
 			if err := os.WriteFile(snap.policy, fmt.Appendf(nil, base, tc.pop), 0o600); err != nil {
@@ -374,14 +350,14 @@ func TestAssertPopulationReconciliation(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, []string{
+			code := e.run(t.Context(), []string{
 				"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir, "--json",
 			}, &stdout, &stderr)
 
 			doc := decodeReport(t, &stdout)
 
 			if tc.want == "" {
-				if code != exitOK || doc.Verdict == nil || *doc.Verdict != "PASS" {
+				if code != command.ExitOK || doc.Verdict == nil || *doc.Verdict != "PASS" {
 					t.Fatalf("Run = %d, verdict = %v, want a clean reconciled walk\nstderr: %s",
 						code, doc.Verdict, stderr.String())
 				}
@@ -389,7 +365,7 @@ func TestAssertPopulationReconciliation(t *testing.T) {
 				return
 			}
 
-			if code != exitBlind || doc.Verdict == nil || *doc.Verdict != "CANNOT_JUDGE" {
+			if code != command.ExitBlind || doc.Verdict == nil || *doc.Verdict != "CANNOT_JUDGE" {
 				t.Fatalf("Run = %d, verdict = %v, want CANNOT_JUDGE", code, doc.Verdict)
 			}
 
@@ -414,17 +390,17 @@ func TestAssertEvidenceUsageRefusals(t *testing.T) {
 
 	for _, args := range rows {
 		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d; stderr: %s", code, exitUsage, stderr.String())
+			if code := e.run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d; stderr: %s", code, command.ExitUsage, stderr.String())
 			}
 		})
 	}
 
 	t.Run("a malformed debt file refuses", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		debt := filepath.Join(t.TempDir(), "debt.txt")
 		if err := os.WriteFile(debt, []byte("not a debt line\n"), 0o600); err != nil {
 			t.Fatal(err)
@@ -432,11 +408,11 @@ func TestAssertEvidenceUsageRefusals(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir, "--debt", debt,
 		}, &stdout, &stderr)
-		if code != exitUsage {
-			t.Fatalf("Run = %d, want %d", code, exitUsage)
+		if code != command.ExitUsage {
+			t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
 		}
 	})
 }
@@ -465,7 +441,7 @@ func blastSnapshot(t *testing.T) blastFiles {
 		"snap/acme/widget/releases/v1.0.0/assets.json":          `["app.spdx.json"]`,
 		"snap/acme/widget/releases/v1.0.0/assets/app.spdx.json": sbom,
 		"snap/acme/widget/attestations/" + digest + ".json":     `[{"bundle": 1}]`,
-		"policy.json": `{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", ` +
+		"policy.json": `{` + clitest.MinimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", ` +
 			`"checksums": "checksums.txt", "umbrellaBundle": "attestations.intoto.jsonl", ` +
 			`"manifestAsset": "evidence-manifest.json", ` +
 			`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}, ` +
@@ -501,19 +477,19 @@ type cliScanner struct{ out string }
 func (s cliScanner) Scan(context.Context, []byte) ([]byte, error) { return []byte(s.out), nil }
 
 func TestAssertBlastRadiusEndToEnd(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	blast := blastSnapshot(t)
-	withScanner(e, cliScanner{out: `{"results": [{"packages": [{
+	withScanner(e.Env, cliScanner{out: `{"results": [{"packages": [{
 	  "package": {"name": "serde_cbor", "version": "0.11.2", "ecosystem": "crates.io"},
 	  "vulnerabilities": [{"id": "RUSTSEC-2021-0127", "affected": []}]}]}]}`})
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex,
 		"--snapshot", blast.dir, "--json",
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
@@ -538,17 +514,17 @@ func TestAssertBlastRadiusUsageRefusals(t *testing.T) {
 
 	for _, args := range rows {
 		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newAssertEnv(clitest.NewEnv(t))
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d", code, exitUsage)
+			if code := e.run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
 			}
 		})
 	}
 
 	t.Run("a malformed vex document refuses", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		bad := t.TempDir()
 		if err := os.WriteFile(filepath.Join(bad, "x.openvex.json"), []byte("not json"), 0o600); err != nil {
 			t.Fatal(err)
@@ -556,73 +532,31 @@ func TestAssertBlastRadiusUsageRefusals(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", bad, "--snapshot", blast.dir,
 		}, &stdout, &stderr)
-		if code != exitUsage {
-			t.Fatalf("Run = %d, want %d", code, exitUsage)
+		if code != command.ExitUsage {
+			t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
 		}
 	})
 
 	t.Run("an absent vex directory decides nothing and gates", func(t *testing.T) {
-		e := newTestEnv(t)
-		withScanner(e, cliScanner{out: `{"results": [{"packages": [{
+		e := newAssertEnv(clitest.NewEnv(t))
+		withScanner(e.Env, cliScanner{out: `{"results": [{"packages": [{
 		  "package": {"name": "serde_cbor", "version": "0.11.2", "ecosystem": "crates.io"},
 		  "vulnerabilities": [{"id": "RUSTSEC-2021-0127", "affected": []}]}]}]}`})
 
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy,
 			"--vex", filepath.Join(t.TempDir(), "no-such-dir"), "--snapshot", blast.dir,
 		}, &stdout, &stderr)
-		if code != exitRefused {
-			t.Fatalf("Run = %d, want %d — nothing decided must gate", code, exitRefused)
+		if code != command.ExitRefused {
+			t.Fatalf("Run = %d, want %d — nothing decided must gate", code, command.ExitRefused)
 		}
 	})
 }
-
-// storeForge serves scripted attestation bundles for the attestor.
-type storeForge struct {
-	scriptedOCI
-
-	bundles []jsonx.Raw
-	err     error
-}
-
-func (s *storeForge) Attestations(_ context.Context, _, _, _ string) ([]jsonx.Raw, error) {
-	return s.bundles, s.err
-}
-
-func (s *storeForge) Repos(string) ([]string, error) { return nil, nil }
-
-func (s *storeForge) ReleaseTags(_ context.Context, _, _ string) ([]string, error) { return nil, nil }
-
-var errNoReleaseDate = errors.New("this fixture serves no release date")
-
-func (s *storeForge) ReleaseAssets(_ context.Context, _, _, _ string) ([]string, error) {
-	return nil, nil
-}
-
-func (s *storeForge) ReleaseDate(_ context.Context, _, _, _ string) (time.Time, error) {
-	return time.Time{}, errNoReleaseDate
-}
-func (s *storeForge) Asset(_ context.Context, _, _, _, _ string) ([]byte, error) { return nil, nil }
-
-//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
-func (s *storeForge) FileAt(_ context.Context, _, _, _, _ string) ([]byte, bool, error) {
-	return nil, false, nil
-}
-
-func (s *storeForge) PackageVersionDigest(_ context.Context, _, _, _ string) (string, error) {
-	return "", nil
-}
-
-func (s *storeForge) Workflows(_ context.Context, _, _ string) ([]workflow.File, error) {
-	return nil, nil
-}
-
-func (s *storeForge) FailedRuns(_ context.Context, _, _, _ string) ([]string, error) { return nil, nil }
 
 // attestorBV scripts the cryptographic boundary.
 type attestorBV struct {
@@ -655,231 +589,6 @@ var errUnusedSeam = errors.New("this seam is not exercised by the attestor tests
 func (b attestorBV) Peek([]byte) ([]byte, error) { return nil, errUnusedSeam }
 
 const okStatement = `{"predicateType": "https://acme.example/approval/v1"}`
-
-// TestStoreAttestor pins the rule that decides whether a stored
-// attestation counts: it must verify, carry the required predicate,
-// and (when pins are given) be signed from one of them.
-func TestStoreAttestor(t *testing.T) {
-	t.Parallel()
-
-	one := []jsonx.Raw{jsonx.Raw(`{"bundle": 1}`)}
-	pin := strings.Repeat("a", 40)
-
-	tests := []struct {
-		name      string
-		forge     storeForge
-		bv        attestorBV
-		pins      []string
-		predicate string
-		wantErr   string
-	}{
-		{
-			"a verifying bundle with no pin required passes",
-			storeForge{bundles: one},
-			attestorBV{payload: okStatement},
-			nil, "", "",
-		},
-		{
-			"a verifying bundle signed at an expected pin passes",
-			storeForge{bundles: one},
-			attestorBV{payload: okStatement, pin: pin},
-			[]string{pin},
-			"", "",
-		},
-		{
-			"a bundle signed at an unexpected pin refuses",
-			storeForge{bundles: one},
-			attestorBV{payload: okStatement, pin: "b"},
-			[]string{pin},
-			"", "not the declared pin",
-		},
-		{
-			"a bundle carrying the wrong predicate refuses",
-			storeForge{bundles: one},
-			attestorBV{payload: okStatement},
-			nil,
-			"https://acme.example/other/v1", "predicate type is not",
-		},
-		{
-			"a bundle carrying the required predicate passes",
-			storeForge{bundles: one},
-			attestorBV{payload: okStatement},
-			nil,
-			"https://acme.example/approval/v1", "",
-		},
-		{
-			"an empty store refuses by name",
-			storeForge{},
-			attestorBV{payload: okStatement},
-			nil, "", "holds no attestation",
-		},
-		{
-			"a refused signature surfaces",
-			storeForge{bundles: one},
-			attestorBV{err: errors.New("cert not trusted")},
-			nil, "", "cert not trusted",
-		},
-		{
-			"a store read failure surfaces as such",
-			storeForge{err: errors.New("store torn")},
-			attestorBV{payload: okStatement},
-			nil, "", "store torn",
-		},
-		{
-			"a verified payload that is not a statement refuses",
-			storeForge{bundles: one},
-			attestorBV{payload: "not json"},
-			nil,
-			"https://acme.example/approval/v1", "not a statement",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			a := storeAttestor{forge: &tt.forge, bv: tt.bv, issuer: "https://issuer.example"}
-
-			candidates := []assert.Candidate{{
-				Identity: "https://github.com/acme/signer/.github/workflows/sign.yml@refs/heads/main",
-			}}
-			if len(tt.pins) > 0 {
-				candidates = nil
-				for _, p := range tt.pins {
-					candidates = append(candidates, assert.Candidate{
-						Identity: "https://github.com/acme/signer/.github/workflows/sign.yml@" + p, SignerPin: p,
-					})
-				}
-			}
-
-			err := a.Verify(t.Context(), "acme", "widget", "sha256:"+strings.Repeat("c", 64), candidates, tt.predicate)
-
-			switch {
-			case tt.wantErr == "" && err != nil:
-				t.Fatalf("Verify = %v, want nil", err)
-			case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
-				t.Fatalf("Verify = %v, want substring %q", err, tt.wantErr)
-			}
-		})
-	}
-}
-
-// workflowBV scripts the published-artifact path beside the exact
-// one, recording each identity it is asked to prove under.
-type workflowBV struct {
-	attestorBV
-
-	asked *[]string
-}
-
-func (b workflowBV) AttestationFromWorkflow(
-	raw []byte, id *trust.WorkflowIdentity, hex string,
-) (*trust.Verified, error) {
-	*b.asked = append(*b.asked, id.String())
-
-	return b.Attestation(raw, trust.Identity{}, hex)
-}
-
-// TestStoreAttestorWorkflow pins a published artifact's candidate
-// (stele#402): it is proven through the separate workflow path under
-// the attestor's own issuer, its anchors are refused before any proof
-// when malformed, its predicate is still required, and a boundary that
-// cannot prove one refuses rather than passing.
-func TestStoreAttestorWorkflow(t *testing.T) {
-	t.Parallel()
-
-	const signer = "https://github.com/acme/signer/.github/workflows/sign.yml"
-
-	one := []jsonx.Raw{jsonx.Raw(`{"bundle": 1}`)}
-	published := assert.WorkflowCandidate{
-		Workflow: signer, Owner: "acme", Ref: "refs/tags/v1.2.3", Runner: "github-hosted",
-	}
-
-	tests := []struct {
-		name      string
-		bv        func(asked *[]string) verify.BundleVerifier
-		issuer    string
-		edit      func(*assert.WorkflowCandidate)
-		predicate string
-		want      string // "" for verified
-	}{
-		{
-			name: "a published artifact verifies under its workflow identity",
-			bv: func(asked *[]string) verify.BundleVerifier {
-				return workflowBV{payload: okStatement, asked: asked}
-			},
-			predicate: "https://acme.example/approval/v1",
-		},
-		{
-			name: "its predicate is still required",
-			bv: func(asked *[]string) verify.BundleVerifier {
-				return workflowBV{payload: okStatement, asked: asked}
-			},
-			predicate: "https://acme.example/other/v1", want: "predicate type is not https://acme.example/other/v1",
-		},
-		{
-			name: "a refused signature surfaces",
-			bv: func(asked *[]string) verify.BundleVerifier {
-				return workflowBV{err: errors.New("cert not trusted"), asked: asked}
-			},
-			want: "cert not trusted",
-		},
-		{
-			name: "a ref that is not fully qualified refuses before any proof",
-			bv: func(asked *[]string) verify.BundleVerifier {
-				return workflowBV{payload: okStatement, asked: asked}
-			},
-			edit: func(c *assert.WorkflowCandidate) { c.Ref = "v1.2.3" },
-			want: `trust: source ref "v1.2.3" is not a fully qualified ref`,
-		},
-		{
-			name: "the attestor's issuer completes the identity",
-			bv: func(asked *[]string) verify.BundleVerifier {
-				return workflowBV{payload: okStatement, asked: asked}
-			},
-			issuer: "-", want: `trust: issuer "" is not an https URL`,
-		},
-		{
-			name: "a boundary that cannot prove a published artifact refuses",
-			bv:   func(*[]string) verify.BundleVerifier { return attestorBV{payload: okStatement} },
-			want: "this verifier cannot prove an artifact another run signed",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			var asked []string
-
-			issuer := "https://issuer.example"
-			if tt.issuer == "-" {
-				issuer = ""
-			}
-
-			candidate := published
-			if tt.edit != nil {
-				tt.edit(&candidate)
-			}
-
-			a := storeAttestor{forge: &storeForge{bundles: one}, bv: tt.bv(&asked), issuer: issuer}
-
-			err := a.Verify(t.Context(), "acme", "", "sha256:"+strings.Repeat("c", 64),
-				[]assert.Candidate{{Workflow: &candidate}}, tt.predicate)
-
-			switch {
-			case tt.want == "" && err != nil:
-				t.Fatalf("Verify = %v, want nil", err)
-			case tt.want == "" && !reflect.DeepEqual(asked, []string{
-				signer + "@* from https://github.com/acme at refs/tags/v1.2.3 on github-hosted",
-			}):
-				t.Fatalf("proven under %q", asked)
-			case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
-				t.Fatalf("Verify = %v, want the refusal %q", err, tt.want)
-			}
-		})
-	}
-}
 
 // storeSnapshot writes a snapshot plus a policy declaring the store
 // halves, so the CLI's trusted-root and pin-file guards are reachable.
@@ -914,7 +623,7 @@ func TestStoreHalvesDeclared(t *testing.T) {
 	t.Parallel()
 
 	load := func(evidence string) *assert.Policy {
-		return auditPolicy(t, `{`+minimalMembers+`,
+		return auditPolicy(t, `{`+clitest.MinimalMembers+`,
 		  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 		    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
 		    "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}`+evidence+`}}`)
@@ -947,14 +656,14 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 	snap := storeSnapshot(t)
 
 	t.Run("declared halves resolve a root rather than skipping", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
 		}, &stdout, &stderr)
-		if code != exitUsage {
-			t.Fatalf("Run = %d, want %d", code, exitUsage)
+		if code != command.ExitUsage {
+			t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
 		}
 
 		// Naming no local document takes the TUF origin, which the
@@ -966,20 +675,20 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 	})
 
 	t.Run("an unreadable trusted root refuses", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
 			"--trusted-root", "/no/such/root.json",
 		}, &stdout, &stderr)
-		if code != exitUsage {
-			t.Fatalf("Run = %d, want %d", code, exitUsage)
+		if code != command.ExitUsage {
+			t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
 		}
 	})
 
 	t.Run("a declared pin file absent from the checkout refuses by name", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		e.pulls(cleanOCI())
 
 		root := filepath.Join(t.TempDir(), "root.json")
@@ -987,16 +696,16 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		e.proves(attestorBV{payload: okStatement})
+		withVerifier(e.Env, attestorBV{payload: okStatement})
 
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
 			"--trusted-root", root, "--json",
 		}, &stdout, &stderr)
-		if code != exitUsage {
-			t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitUsage, stdout.String(), stderr.String())
+		if code != command.ExitUsage {
+			t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, command.ExitUsage, stdout.String(), stderr.String())
 		}
 
 		if !strings.Contains(stderr.String(), "no-such-pins.toml") {
@@ -1005,20 +714,20 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 	})
 
 	t.Run("an unknown depth refuses by name", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
 			"--trusted-root", "/no/such/root.json", "--depth", "bottomless",
 		}, &stdout, &stderr)
-		if code != exitUsage || !strings.Contains(stderr.String(), "bottomless") {
+		if code != command.ExitUsage || !strings.Contains(stderr.String(), "bottomless") {
 			t.Fatalf("Run = %d, stderr = %q — want the depth refusal", code, stderr.String())
 		}
 	})
 
 	t.Run("a root plus a present pin file walks clean", func(t *testing.T) {
-		e := newTestEnv(t)
+		e := newAssertEnv(clitest.NewEnv(t))
 		e.pulls(cleanOCI())
 
 		dir := t.TempDir()
@@ -1047,15 +756,15 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		e.proves(attestorBV{payload: okStatement})
+		withVerifier(e.Env, attestorBV{payload: okStatement})
 
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
 			"--trusted-root", root, "--base-pins", "org-pins=" + pins, "--json",
 		}, &stdout, &stderr)
-		if code != exitOK {
+		if code != command.ExitOK {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 		}
 	})
@@ -1064,7 +773,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 // tagsWorld builds the tag-audit world as a real repository the run
 // fetches (stele#384): one annotated, signed tag on a linked revision,
 // with the chain genesis one commit earlier. It returns the policy.
-func tagsWorld(t *testing.T, e *env) string {
+func tagsWorld(t *testing.T, e *assertEnv) string {
 	t.Helper()
 
 	r := gittest.New(t)
@@ -1086,10 +795,10 @@ func tagsWorld(t *testing.T, e *env) string {
 func tagsPolicy(t *testing.T, unsigned ...string) string {
 	t.Helper()
 
-	return writePolicy(t, withSections(t, testPolicy, evidenceDeclaring("")+`, `+
+	return clitest.WritePolicy(t, clitest.WithSections(t, clitest.Policy, evidenceDeclaring("")+`, `+
 		`"tags": {"tagPattern": "^v[0-9]", "taggerName": "release-mint[bot]", `+
 		`"identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"}, `+
-		`"unsigned": `+string(mustMarshal(t, append([]string{}, unsigned...)))+`}`))
+		`"unsigned": `+string(clitest.MustMarshal(t, append([]string{}, unsigned...)))+`}`))
 }
 
 // scriptedTagVerifier accepts every signature — the trust boundary is
@@ -1105,7 +814,7 @@ func (s scriptedTagVerifier) Verify(_ context.Context, _, _ []byte, _ string) (a
 }
 
 func TestAssertTagsEndToEnd(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	policy := tagsWorld(t, e)
 	e.provesTags(scriptedTagVerifier{})
 
@@ -1116,10 +825,10 @@ func TestAssertTagsEndToEnd(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "tags", "--repo", "acme/widget", "--policy", policy, "--trusted-root", root,
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
@@ -1132,8 +841,8 @@ func TestAssertTagsEndToEnd(t *testing.T) {
 // protected, so there is no ledger to fetch and no link to witness. The
 // signature is judged and the link is excused, naming why.
 func TestAssertTagsWithoutASourceSection(t *testing.T) {
-	e := newTestEnv(t)
-	policy := withoutSection(t, tagsWorld(t, e), "source")
+	e := newAssertEnv(clitest.NewEnv(t))
+	policy := clitest.WithoutSection(t, tagsWorld(t, e), "source")
 	e.provesTags(scriptedTagVerifier{})
 
 	root := filepath.Join(t.TempDir(), "root.json")
@@ -1143,10 +852,10 @@ func TestAssertTagsWithoutASourceSection(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "tags", "--repo", "acme/widget", "--policy", policy, "--trusted-root", root,
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
@@ -1161,7 +870,7 @@ func TestAssertTagsWithoutASourceSection(t *testing.T) {
 }
 
 func TestAssertTagsRefusingSignature(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	policy := tagsWorld(t, e)
 	e.provesTags(scriptedTagVerifier{err: errors.New("chains to no trusted authority")})
 
@@ -1172,16 +881,16 @@ func TestAssertTagsRefusingSignature(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, e, []string{
+	code := e.run(t.Context(), []string{
 		"assert", "tags", "--repo", "acme/widget", "--policy", policy, "--trusted-root", root,
 	}, &stdout, &stderr)
-	if code != exitRefused {
-		t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitRefused, stdout.String())
+	if code != command.ExitRefused {
+		t.Fatalf("Run = %d, want %d\nstdout: %s", code, command.ExitRefused, stdout.String())
 	}
 }
 
 func TestAssertTagsUsageRefusals(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	policy := tagsWorld(t, e)
 
 	rows := [][]string{
@@ -1199,8 +908,8 @@ func TestAssertTagsUsageRefusals(t *testing.T) {
 		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if code := runIn(t, e, args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d; stderr: %s", code, exitUsage, stderr.String())
+			if code := e.run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d; stderr: %s", code, command.ExitUsage, stderr.String())
 			}
 		})
 	}
@@ -1236,10 +945,10 @@ func TestLoadTagTrust(t *testing.T) {
 }
 
 func TestAssertTagsPolicyWithoutSection(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	dir := t.TempDir()
 	policy := filepath.Join(dir, "policy.json")
-	doc := `{` + minimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
+	doc := `{` + clitest.MinimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
 	  "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json", 	  "classes": {"a": {"bundles": ["b"]}}}}`
 
 	if err := os.WriteFile(policy, []byte(doc), 0o600); err != nil {
@@ -1248,9 +957,9 @@ func TestAssertTagsPolicyWithoutSection(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if code := runIn(t, e, []string{"assert", "tags", "--repo", "acme/widget", "--policy", policy},
-		&stdout, &stderr); code != exitUsage {
-		t.Fatalf("Run = %d, want %d", code, exitUsage)
+	if code := e.run(t.Context(), []string{"assert", "tags", "--repo", "acme/widget", "--policy", policy},
+		&stdout, &stderr); code != command.ExitUsage {
+		t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
 	}
 
 	if !strings.Contains(stderr.String(), "no tags section") {
@@ -1259,7 +968,7 @@ func TestAssertTagsPolicyWithoutSection(t *testing.T) {
 }
 
 func TestAssertTagsJSONAndWalkFailure(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	policy := tagsWorld(t, e)
 	e.provesTags(scriptedTagVerifier{})
 
@@ -1271,10 +980,10 @@ func TestAssertTagsJSONAndWalkFailure(t *testing.T) {
 	t.Run("json emits one PASS document", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "tags", "--repo", "acme/widget", "--policy", policy, "--trusted-root", root, "--json",
 		}, &stdout, &stderr)
-		if code != exitOK {
+		if code != command.ExitOK {
 			t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 		}
 
@@ -1289,29 +998,29 @@ func TestAssertTagsJSONAndWalkFailure(t *testing.T) {
 
 		// A repository whose history is not there to fetch: the walk
 		// could not see it, which says nothing about its tags.
-		code := runIn(t, e, []string{
+		code := e.run(t.Context(), []string{
 			"assert", "tags", "--repo", "acme/gone", "--policy", policy, "--trusted-root", root,
 		}, &stdout, &stderr)
-		if code != exitBlind {
+		if code != command.ExitBlind {
 			t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s",
-				code, exitBlind, stdout.String(), stderr.String())
+				code, command.ExitBlind, stdout.String(), stderr.String())
 		}
 	})
 
 	t.Run("an unreadable policy refuses", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		if code := runIn(t, e, []string{"assert", "tags", "--repo", "acme/widget", "--policy", "/no/such"},
-			&stdout, &stderr); code != exitUsage {
-			t.Fatalf("Run = %d, want %d", code, exitUsage)
+		if code := e.run(t.Context(), []string{"assert", "tags", "--repo", "acme/widget", "--policy", "/no/such"},
+			&stdout, &stderr); code != command.ExitUsage {
+			t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
 		}
 	})
 
 	t.Run("a bad flag refuses", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
-		if code := runIn(t, e, []string{"assert", "tags", "--conjure"}, &stdout, &stderr); code != exitUsage {
-			t.Fatalf("Run = %d, want %d", code, exitUsage)
+		if code := e.run(t.Context(), []string{"assert", "tags", "--conjure"}, &stdout, &stderr); code != command.ExitUsage {
+			t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
 		}
 	})
 }

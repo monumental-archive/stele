@@ -26,6 +26,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 // manifestPolicyJSON is the evidence vocabulary the stamping reads.
@@ -157,7 +160,7 @@ func goBinaryLines(t *testing.T) string {
 }
 
 // emitWants runs emit manifest and checks the exit code.
-func emitWants(t *testing.T, args []string, code int) ran {
+func emitWants(t *testing.T, args []string, code int) clitest.Ran {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
@@ -165,14 +168,14 @@ func emitWants(t *testing.T, args []string, code int) ran {
 		t.Fatalf("emitCmd = %d, want %d (stderr: %s)", got, code, stderr.String())
 	}
 
-	return ran{code: code, stdout: stdout.String(), stderr: stderr.String()}
+	return clitest.Ran{Code: code, Stdout: stdout.String(), Stderr: stderr.String()}
 }
 
 func TestEmitManifestWritesTheDeclaredContract(t *testing.T) {
 	t.Parallel()
 
 	r := theRelease(t)
-	out := emitWants(t, r.args("go-binary,oci-image", "--leg-lines", goBinaryLines(t)), exitOK).stdout
+	out := emitWants(t, r.args("go-binary,oci-image", "--leg-lines", goBinaryLines(t)), command.ExitOK).Stdout
 
 	for _, want := range []string{
 		`"schema":5`,
@@ -211,9 +214,9 @@ func TestEmitManifestRefusesReleaseAssetVerdicts(t *testing.T) {
 
 	args := setFlag(theRelease(t).args("go-binary", "--leg-lines", goBinaryLines(t)), "--store-vsa", "false")
 
-	run := emitWants(t, args, exitRefused)
-	if run.stdout != "" || !strings.Contains(run.stderr, "emit manifest: evidence: storeVsa is false") {
-		t.Errorf("stdout %q, stderr %q, want the layout refused and no document", run.stdout, run.stderr)
+	run := emitWants(t, args, command.ExitRefused)
+	if run.Stdout != "" || !strings.Contains(run.Stderr, "emit manifest: evidence: storeVsa is false") {
+		t.Errorf("stdout %q, stderr %q, want the layout refused and no document", run.Stdout, run.Stderr)
 	}
 }
 
@@ -263,7 +266,7 @@ func TestEmitManifestUsage(t *testing.T) {
 		{"a policy with no evidence vocabulary", func(t *testing.T, r releaseFixture) []string {
 			t.Helper()
 
-			return setFlag(r.args("go-binary"), "--policy", writePolicy(t, "{"+minimalMembers+"}"))
+			return setFlag(r.args("go-binary"), "--policy", clitest.WritePolicy(t, "{"+clitest.MinimalMembers+"}"))
 		}, "stele emit manifest: the policy declares no evidence section"},
 		// Every way the caller's class split can disagree with the
 		// assets the release actually published. Each is a distinct
@@ -302,7 +305,7 @@ func TestEmitManifestUsage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			stderr := emitWants(t, tt.args(t, theRelease(t)), exitUsage).stderr
+			stderr := emitWants(t, tt.args(t, theRelease(t)), command.ExitUsage).Stderr
 			if !strings.Contains(stderr, tt.want) {
 				t.Errorf("stderr %q\nlacks %q", stderr, tt.want)
 			}
@@ -348,7 +351,7 @@ func TestEmitManifestRefusesThroughTheSharedDefinition(t *testing.T) {
 
 	r := theRelease(t)
 
-	stderr := emitWants(t, r.args("go-binary,go-binary", "--leg-lines", goBinaryLines(t)), exitRefused).stderr
+	stderr := emitWants(t, r.args("go-binary,go-binary", "--leg-lines", goBinaryLines(t)), command.ExitRefused).Stderr
 	if !strings.Contains(stderr, "declared twice") {
 		t.Fatalf("stderr = %q", stderr)
 	}
@@ -363,7 +366,7 @@ func TestEmitManifestRefusesAnUndeclaredEntryClass(t *testing.T) {
 
 	r := theRelease(t)
 
-	stderr := emitWants(t, r.args("oci-image", "--leg-lines", goBinaryLines(t)), exitRefused).stderr
+	stderr := emitWants(t, r.args("oci-image", "--leg-lines", goBinaryLines(t)), command.ExitRefused).Stderr
 	if !strings.Contains(stderr, "is not one this release declared") {
 		t.Fatalf("stderr = %q", stderr)
 	}
@@ -378,7 +381,7 @@ func TestEmitManifestNeedsNoLegWhenNothingWasBuiltHere(t *testing.T) {
 
 	r := newRelease(t, map[string]string{"widget-1.0.0.spdx.json": "sbom\n"}, map[string]string{goBundle: "b\n"})
 
-	out := emitWants(t, r.args("oci-image"), exitOK).stdout
+	out := emitWants(t, r.args("oci-image"), command.ExitOK).Stdout
 
 	if strings.Contains(out, `"class"`) {
 		t.Errorf("a document about the release took a class: %s", out)
@@ -402,7 +405,7 @@ func TestEmitManifestTypesEachTargetOfOneClass(t *testing.T) {
 	lines := writeClassLines(t, "go-binary", legLine("linux-amd64", widget, widgetBody)+
 		legLine("darwin-arm64", darwin, "darwin\n"))
 
-	out := emitWants(t, r.args("go-binary", "--leg-lines", lines), exitOK).stdout
+	out := emitWants(t, r.args("go-binary", "--leg-lines", lines), command.ExitOK).Stdout
 
 	for _, want := range []string{
 		`{"name":"` + widget + `","sha256":"` + sumOf(widgetBody) +
@@ -435,7 +438,7 @@ func TestEmitManifestNamesWhatARegistryHolds(t *testing.T) {
 	// With --out the document has a file of its own and progress keeps
 	// stdout.
 	progress := emitWants(t, r.args("oci-image", "--registry-lines", lines, "--out",
-		filepath.Join(t.TempDir(), "m.json")), exitOK).stdout
+		filepath.Join(t.TempDir(), "m.json")), command.ExitOK).Stdout
 
 	if !strings.Contains(progress, "0 build subject(s) and 2 registry subject(s)") {
 		t.Errorf("the progress line does not count the registry subjects: %s", progress)
@@ -443,7 +446,7 @@ func TestEmitManifestNamesWhatARegistryHolds(t *testing.T) {
 
 	r = newRelease(t, map[string]string{"widget-1.0.0.spdx.json": "sbom\n"},
 		map[string]string{"attestations-image.intoto.jsonl": "b\n"})
-	out := emitWants(t, r.args("oci-image", "--registry-lines", lines), exitOK).stdout
+	out := emitWants(t, r.args("oci-image", "--registry-lines", lines), command.ExitOK).Stdout
 
 	for _, want := range []string{
 		`{"name":"` + image + `","sha256":"` + sumOf("sixteen") +
@@ -476,7 +479,7 @@ func TestEmitManifestRegistrySubjectRefusals(t *testing.T) {
 		{
 			"a value that is not <class>=<file>",
 			func(*testing.T) []string { return []string{"oci-image"} },
-			exitUsage, `invalid value "oci-image" for flag -registry-lines: "oci-image" is not <class>=<file>`,
+			command.ExitUsage, `invalid value "oci-image" for flag -registry-lines: "oci-image" is not <class>=<file>`,
 		},
 		{
 			"one class's lines twice",
@@ -487,12 +490,12 @@ func TestEmitManifestRegistrySubjectRefusals(t *testing.T) {
 
 				return []string{lines, lines}
 			},
-			exitUsage, "--registry-lines names go-binary twice",
+			command.ExitUsage, "--registry-lines names go-binary twice",
 		},
 		{
 			"lines that are not there",
 			func(*testing.T) []string { return []string{"go-binary=/nowhere/at/all.lines"} },
-			exitUsage, "no such file",
+			command.ExitUsage, "no such file",
 		},
 		{
 			"a registry subject the release also publishes as an asset",
@@ -501,7 +504,7 @@ func TestEmitManifestRegistrySubjectRefusals(t *testing.T) {
 
 				return []string{writeClassLines(t, "go-binary", legLine("image", widget, widgetBody))}
 			},
-			exitUsage, "--registry-lines go-binary:image names " + widget + ", which this release publishes as" +
+			command.ExitUsage, "--registry-lines go-binary:image names " + widget + ", which this release publishes as" +
 				" an asset — an asset is claimed by --leg-lines, and one artifact lives in one place",
 		},
 		{
@@ -511,7 +514,7 @@ func TestEmitManifestRegistrySubjectRefusals(t *testing.T) {
 
 				return []string{writeClassLines(t, "oci-image", legLine("image", image, "i"))}
 			},
-			exitRefused, "is not one this release declared",
+			command.ExitRefused, "is not one this release declared",
 		},
 	}
 
@@ -524,7 +527,7 @@ func TestEmitManifestRegistrySubjectRefusals(t *testing.T) {
 				args = append(args, "--registry-lines", v)
 			}
 
-			stderr := emitWants(t, args, tt.code).stderr
+			stderr := emitWants(t, args, tt.code).Stderr
 			if !strings.Contains(stderr, tt.want) {
 				t.Errorf("stderr %q\nlacks %q", stderr, tt.want)
 			}
@@ -554,7 +557,7 @@ func TestEmitManifestTypesTheSourceVerdictEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out := emitWants(t, r.args("go-binary,oci-image", "--leg-lines", goBinaryLines(t)), exitOK).stdout
+	out := emitWants(t, r.args("go-binary,oci-image", "--leg-lines", goBinaryLines(t)), command.ExitOK).Stdout
 
 	want := `{"name":"source-verdict.json","sha256":"` + sumOf("envelope\n") + `","type":"evidence"}`
 	if !strings.Contains(out, want) {

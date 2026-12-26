@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/published"
@@ -68,7 +69,7 @@ func (p *packageFlags) Set(v string) error {
 
 // publishedArgs is everything the target reads.
 type publishedArgs struct {
-	policy                   policyFlag
+	policy                   command.PolicyFlag
 	repo, releaseTag         string
 	subjectsPath, imagesPath string
 	mode, out, debtPath      string
@@ -77,11 +78,11 @@ type publishedArgs struct {
 }
 
 // parsePublishedArgs parses the target's flags.
-func parsePublishedArgs(e *env, args []string) (*publishedArgs, error) {
+func parsePublishedArgs(e *assertEnv, args []string) (*publishedArgs, error) {
 	pa := &publishedArgs{}
 
 	flags := flag.NewFlagSet(assertName(targetPublished), flag.ContinueOnError)
-	pa.policy.register(flags, "; its published section says which registry serves which file (required)")
+	pa.policy.Register(flags, "; its published section says which registry serves which file (required)")
 	flags.StringVar(&pa.repo, "repo", "", "owner/name whose release this is, named in the report (required)")
 	flags.StringVar(&pa.releaseTag, "release-tag", "",
 		"declares that a file no registry claims is an asset of this published release; without it, such a "+
@@ -101,19 +102,19 @@ func parsePublishedArgs(e *env, args []string) (*publishedArgs, error) {
 	flags.BoolVar(&pa.jsonOut, "json", false,
 		"emit the verdict as one JSON report document on stdout (progress moves to stderr)")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
 	if err := pa.check(); err != nil {
-		return nil, usageOf(flags.Name(), err)
+		return nil, command.UsageOf(flags.Name(), err)
 	}
 
 	return pa, nil
 }
 
 // assertPublished runs the published-bytes proof.
-func assertPublished(ctx context.Context, e *env, args []string) error {
+func assertPublished(ctx context.Context, e *assertEnv, args []string) error {
 	pa, err := parsePublishedArgs(e, args)
 	if err != nil {
 		return err
@@ -123,10 +124,10 @@ func assertPublished(ctx context.Context, e *env, args []string) error {
 
 	pol, files, images, err := pa.load()
 	if err != nil {
-		return usageOf(name, err)
+		return command.UsageOf(name, err)
 	}
 
-	out := e.progress(pa.jsonOut)
+	out := e.Progress(pa.jsonOut)
 
 	if pa.rehearsal {
 		return pa.rehearse(files, images, out)
@@ -134,7 +135,7 @@ func assertPublished(ctx context.Context, e *env, args []string) error {
 
 	located, err := pa.locate(pol, files)
 	if err != nil {
-		return usageOf(name, err)
+		return command.UsageOf(name, err)
 	}
 
 	j, err := openJournal(debtPathFor(pol, pa.debtPath), targetPublished)
@@ -143,27 +144,27 @@ func assertPublished(ctx context.Context, e *env, args []string) error {
 	}
 
 	rep := assert.Published(
-		ctx, pa.repo+pa.atTag(), located, images, e.newPublishedFetcher(), e.newOCIReader(), j, out.logf,
+		ctx, pa.repo+pa.atTag(), located, images, e.newPublishedFetcher(), e.NewOCIReader(), j, out.Logf,
 	)
 
 	if pa.out != "" && rep.Passed() {
 		judged := func(w io.Writer) error { return writeJudgedLines(w, rep.Judged()) }
-		if err := writeDoc("--out", pa.out, sharedRW, judged); err != nil {
-			return asOutput(err)
+		if err := command.WriteDoc("--out", pa.out, command.SharedRW, judged); err != nil {
+			return command.AsOutput(err)
 		}
 	}
 
-	if out.err != nil {
-		return asOutput(out.err)
+	if out.Err != nil {
+		return command.AsOutput(out.Err)
 	}
 
-	return e.emitReport(ctx, rep, pa.jsonOut)
+	return e.EmitReport(ctx, rep, pa.jsonOut)
 }
 
 // check holds the flag surface together before anything is read.
 func (pa *publishedArgs) check() error {
 	switch {
-	case pa.policy.path == "":
+	case pa.policy.Path == "":
 		return errors.New("--policy is required")
 	case !strings.Contains(pa.repo, "/"):
 		return errors.New("--repo must be owner/name")
@@ -183,7 +184,7 @@ func (pa *publishedArgs) check() error {
 // load reads the policy and the two subject inputs; an empty proof
 // refuses here, before any store is asked.
 func (pa *publishedArgs) load() (*assert.Policy, []published.File, []published.Image, error) {
-	doc, err := pa.policy.load()
+	doc, err := pa.policy.Load()
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -257,9 +258,9 @@ func (pa *publishedArgs) locate(pol *assert.Policy, files []published.File) ([]a
 // rehearse is the dry run: nothing was published, so nothing is
 // proved, the manifest passes through as built, and every subject says
 // so by name. No report is sealed — a rehearsal judges nothing.
-func (pa *publishedArgs) rehearse(files []published.File, images []published.Image, out *latch) error {
+func (pa *publishedArgs) rehearse(files []published.File, images []published.Image, out *command.Latch) error {
 	lines := published.Rehearse(files, images, func(format string, args ...any) {
-		out.logf("assert: published: "+format, args...)
+		out.Logf("assert: published: "+format, args...)
 	})
 
 	if pa.out != "" {
@@ -268,14 +269,16 @@ func (pa *publishedArgs) rehearse(files []published.File, images []published.Ima
 			text = append(text, l.String())
 		}
 
-		if err := writeDoc("--out", pa.out, sharedRW, func(w io.Writer) error { return writeLines(w, text) }); err != nil {
-			return asOutput(err)
+		if err := command.WriteDoc(
+			"--out", pa.out, command.SharedRW, func(w io.Writer) error { return writeLines(w, text) },
+		); err != nil {
+			return command.AsOutput(err)
 		}
 	}
 
-	out.logf("assert: published: rehearsal — %d subject(s) passed through, none proved", len(lines))
+	out.Logf("assert: published: rehearsal — %d subject(s) passed through, none proved", len(lines))
 
-	return out.outcome(nil)
+	return out.Outcome(nil)
 }
 
 // atTag renders the release in the report's subject, when one was

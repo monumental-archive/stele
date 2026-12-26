@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/release"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -72,7 +73,7 @@ type preReleaseArgs struct {
 	// requested class's subject shape: whether it ships files or pushes
 	// to a registry, and how its legs record what they pushed. No class
 	// is named in code (stele#442).
-	policy             policyFlag
+	policy             command.PolicyFlag
 	first, rebuild     buildInputs
 	rehearsal, jsonOut bool
 }
@@ -83,7 +84,7 @@ func (pa *preReleaseArgs) check() error {
 		return err
 	}
 
-	if pa.policy.path == "" {
+	if pa.policy.Path == "" {
 		return errors.New("--policy is required with --classes: each class's subject shape is declared" +
 			" there, never assumed")
 	}
@@ -110,7 +111,7 @@ type preReleaseRun struct {
 // one verdict. Refusals — a requested class one build produced nothing
 // for, a run that compared nothing — exit refused with the class named:
 // they are judgments about the run, not about the flags.
-func runPreReleaseRepro(ctx context.Context, e *env, pa *preReleaseArgs) error {
+func runPreReleaseRepro(ctx context.Context, e *verifyEnv, pa *preReleaseArgs) error {
 	// Every refusal is settled before anything is compared or said: a
 	// run that will refuse prints no progress a reader could mistake
 	// for a partial verdict.
@@ -119,17 +120,17 @@ func runPreReleaseRepro(ctx context.Context, e *env, pa *preReleaseArgs) error {
 		return fmt.Errorf("%s: %w", reproName, err)
 	}
 
-	out := e.progress(pa.jsonOut)
+	out := e.Progress(pa.jsonOut)
 
 	for _, class := range run.skipped {
-		out.logf("repro: rehearsal: %s pushed nothing, not compared", class)
+		out.Logf("repro: rehearsal: %s pushed nothing, not compared", class)
 	}
 
 	j := report.NewJournal()
 	judged := 0
 
 	for _, r := range run.reads {
-		divergences := verify.Repro(verify.ReproSets{Judged: r.first, Rebuilt: r.rebuilt, Published: r.first}, out.logf)
+		divergences := verify.Repro(verify.ReproSets{Judged: r.first, Rebuilt: r.rebuilt, Published: r.first}, out.Logf)
 
 		for i := range r.first {
 			j.Check(r.first[i].Name, "repro")
@@ -143,8 +144,8 @@ func runPreReleaseRepro(ctx context.Context, e *env, pa *preReleaseArgs) error {
 		}
 	}
 
-	if out.err != nil {
-		return asOutput(out.err)
+	if out.Err != nil {
+		return command.AsOutput(out.Err)
 	}
 
 	facts := []report.Fact{
@@ -160,12 +161,12 @@ func runPreReleaseRepro(ctx context.Context, e *env, pa *preReleaseArgs) error {
 		report.PopulationFromEvidence(judged, "first-build subjects under rebuild"),
 		j, report.NoCanary(), report.NoJudgedSet(), facts...)
 
-	return e.emitReport(ctx, rep, pa.jsonOut)
+	return e.EmitReport(ctx, rep, pa.jsonOut)
 }
 
 // requestedClasses checks the request against the outputs given.
 func requestedClasses(pa *preReleaseArgs) ([]string, error) {
-	requested := splitTypes(pa.classes)
+	requested := command.SplitTypes(pa.classes)
 
 	seen := map[string]bool{}
 	for _, c := range requested {
@@ -192,7 +193,7 @@ func requestedClasses(pa *preReleaseArgs) ([]string, error) {
 func readPreRelease(pa *preReleaseArgs) (*preReleaseRun, error) {
 	requested, err := requestedClasses(pa)
 	if err != nil {
-		return nil, asUsage(err)
+		return nil, command.AsUsage(err)
 	}
 
 	run := &preReleaseRun{}
@@ -201,14 +202,14 @@ func readPreRelease(pa *preReleaseArgs) (*preReleaseRun, error) {
 		// Whether the class is a registry class, and how its digest
 		// files read, is its declaration; a class the policy does not
 		// declare, or declares with no subjects, refuses by name.
-		shape, err := subjectShape(&pa.policy, class)
+		shape, err := command.SubjectShape(&pa.policy, class)
 		if err != nil {
-			return nil, asUsage(err)
+			return nil, command.AsUsage(err)
 		}
 
 		if pa.rehearsal && shape.Registry != nil {
 			if pa.first[class] != "" || pa.rebuild[class] != "" {
-				return nil, asUsage(fmt.Errorf("%s: a rehearsal pushes no image, so there are no digests to give", class))
+				return nil, command.AsUsage(fmt.Errorf("%s: a rehearsal pushes no image, so there are no digests to give", class))
 			}
 
 			run.skipped = append(run.skipped, class)
@@ -218,11 +219,11 @@ func readPreRelease(pa *preReleaseArgs) (*preReleaseRun, error) {
 
 		both, err := readBothBuilds(class, shape.Registry, pa.first[class], pa.rebuild[class])
 		if err != nil {
-			return nil, asUsage(err)
+			return nil, command.AsUsage(err)
 		}
 
 		if len(both.first) == 0 || len(both.rebuilt) == 0 {
-			return nil, asRefused(fmt.Errorf("%s: a build produced no subjects — %s", class, emptyProof))
+			return nil, command.AsRefused(fmt.Errorf("%s: a build produced no subjects — %s", class, emptyProof))
 		}
 
 		run.reads = append(run.reads, both)
@@ -230,7 +231,7 @@ func readPreRelease(pa *preReleaseArgs) (*preReleaseRun, error) {
 	}
 
 	if len(run.compared) == 0 {
-		return nil, asRefused(errors.New("the gate compared nothing — " + emptyProof))
+		return nil, command.AsRefused(errors.New("the gate compared nothing — " + emptyProof))
 	}
 
 	return run, nil
@@ -264,7 +265,7 @@ func readBuild(class string, registry *release.RegistryClass, path string) ([]ve
 	}
 
 	if registry == nil {
-		return digestManifest("the build's subject manifest", path)
+		return command.DigestManifest("the build's subject manifest", path)
 	}
 
 	digests, err := registry.Digests(path)

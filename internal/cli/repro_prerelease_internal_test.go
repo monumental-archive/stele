@@ -20,6 +20,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 const (
@@ -129,7 +132,9 @@ func (b *builds) run(t *testing.T, code int, extra ...string) *jsonReportDoc {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
-	if got := runIn(t, newTestEnv(t), append(append(b.args, extra...), "--json"), &stdout, &stderr); got != code {
+	if got := newVerifyEnv(clitest.NewEnv(t)).run(
+		t.Context(), append(append(b.args, extra...), "--json"), &stdout, &stderr,
+	); got != code {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", got, code, stderr.String())
 	}
 
@@ -141,7 +146,7 @@ func (b *builds) refused(t *testing.T, code int, extra ...string) string {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
-	if got := runIn(t, newTestEnv(t), append(b.args, extra...), &stdout, &stderr); got != code {
+	if got := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), append(b.args, extra...), &stdout, &stderr); got != code {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", got, code, stderr.String())
 	}
 
@@ -163,7 +168,7 @@ func TestPreReleaseReproIdenticalBuilds(t *testing.T) {
 		digests(t, "pgrx-extension-image",
 			map[string]string{"pg16.json": pgIndex("16", preDigestA)},
 			map[string]string{"pg16.json": pgIndex("16", preDigestA)}).
-		run(t, exitOK)
+		run(t, command.ExitOK)
 
 	if *doc.Verdict != "PASS" || len(doc.Findings) != 0 {
 		t.Fatalf("verdict = %s with %d finding(s), want PASS and none", *doc.Verdict, len(doc.Findings))
@@ -267,7 +272,7 @@ func TestPreReleaseReproFindings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			doc := tc.build(t).run(t, exitRefused)
+			doc := tc.build(t).run(t, command.ExitRefused)
 
 			if *doc.Verdict != "FAIL" || len(doc.Findings) != 1 {
 				t.Fatalf("verdict = %s with findings %+v, want FAIL and one", *doc.Verdict, doc.Findings)
@@ -293,7 +298,7 @@ func TestPreReleaseReproRehearsal(t *testing.T) {
 
 	doc := newBuilds(t, "go-binary,oci-image,pgrx-extension-image").
 		manifests(t, "go-binary", preDigestA+"  w-linux.tar.gz\n", preDigestA+"  w-linux.tar.gz\n").
-		run(t, exitOK, "--rehearsal")
+		run(t, command.ExitOK, "--rehearsal")
 
 	if *doc.Verdict != "PASS" {
 		t.Fatalf("verdict = %s, want PASS", *doc.Verdict)
@@ -310,7 +315,7 @@ func TestPreReleaseReproRehearsal(t *testing.T) {
 	// Outside a rehearsal the same run is missing two classes' subjects.
 	stderr := newBuilds(t, "go-binary,oci-image").
 		manifests(t, "go-binary", preDigestA+"  w-linux.tar.gz\n", preDigestA+"  w-linux.tar.gz\n").
-		refused(t, exitRefused)
+		refused(t, command.ExitRefused)
 	if want := "oci-image: a build produced no subjects — an empty proof is not a proof"; !strings.Contains(stderr, want) {
 		t.Errorf("stderr %q\nlacks %q", stderr, want)
 	}
@@ -332,7 +337,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, "go-binary").manifests(t, "go-binary", preDigestA+"  w.tar.gz\n", ""), nil
 			},
-			exitRefused, "stele verify repro: go-binary: a build produced no subjects — an empty proof is not a proof",
+			command.ExitRefused, "stele verify repro: go-binary: a build produced no subjects — an empty proof is not a proof",
 		},
 		{
 			"a requested class neither build was given",
@@ -342,7 +347,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 				return newBuilds(t, "go-binary,rust-binary").manifests(t, "go-binary",
 					preDigestA+"  w.tar.gz\n", preDigestA+"  w.tar.gz\n"), nil
 			},
-			exitRefused, "rust-binary: a build produced no subjects — an empty proof is not a proof",
+			command.ExitRefused, "rust-binary: a build produced no subjects — an empty proof is not a proof",
 		},
 		{
 			"an empty digest directory",
@@ -352,7 +357,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 				return newBuilds(t, "oci-image").digests(t, "oci-image",
 					map[string]string{"amd64": "sha256:" + preDigestA}, map[string]string{}), nil
 			},
-			exitRefused, "oci-image: a build produced no subjects — an empty proof is not a proof",
+			command.ExitRefused, "oci-image: a build produced no subjects — an empty proof is not a proof",
 		},
 		{
 			"nothing compared: a rehearsal of registry classes alone",
@@ -361,7 +366,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, "oci-image"), []string{"--rehearsal"}
 			},
-			exitRefused, "stele verify repro: the gate compared nothing — an empty proof is not a proof",
+			command.ExitRefused, "stele verify repro: the gate compared nothing — an empty proof is not a proof",
 		},
 		{
 			"nothing compared: no class requested",
@@ -370,7 +375,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, " , "), nil
 			},
-			exitRefused, "the gate compared nothing — an empty proof is not a proof",
+			command.ExitRefused, "the gate compared nothing — an empty proof is not a proof",
 		},
 		{
 			"digests given to a rehearsal",
@@ -381,7 +386,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 					map[string]string{"amd64": "sha256:" + preDigestA},
 					map[string]string{"amd64": "sha256:" + preDigestA}), []string{"--rehearsal"}
 			},
-			exitUsage, "oci-image: a rehearsal pushes no image, so there are no digests to give",
+			command.ExitUsage, "oci-image: a rehearsal pushes no image, so there are no digests to give",
 		},
 		{
 			"a rebuild's digests given to a rehearsal",
@@ -393,7 +398,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return b, []string{"--rehearsal"}
 			},
-			exitUsage, "oci-image: a rehearsal pushes no image",
+			command.ExitUsage, "oci-image: a rehearsal pushes no image",
 		},
 		{
 			"an output for a class not requested",
@@ -402,7 +407,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, "go-binary").manifests(t, "rust-binary", "", ""), nil
 			},
-			exitUsage, "names rust-binary, which --classes does not request",
+			command.ExitUsage, "names rust-binary, which --classes does not request",
 		},
 		{
 			"a class requested twice",
@@ -411,7 +416,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, "go-binary,go-binary"), nil
 			},
-			exitUsage, "--classes names go-binary twice",
+			command.ExitUsage, "--classes names go-binary twice",
 		},
 		{
 			"one class's output named twice",
@@ -420,7 +425,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, "go-binary"), []string{"--first", "go-binary=a", "--first", "go-binary=b"}
 			},
-			exitUsage, "go-binary is named twice — one build has one output per class",
+			command.ExitUsage, "go-binary is named twice — one build has one output per class",
 		},
 		{
 			"an output that is not <class>=<path>",
@@ -429,7 +434,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, "go-binary"), []string{"--first", "go-binary"}
 			},
-			exitUsage, `"go-binary" is not <class>=<path>`,
+			command.ExitUsage, `"go-binary" is not <class>=<path>`,
 		},
 		{
 			"a manifest that cannot be read",
@@ -438,7 +443,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, "go-binary"), []string{"--first", "go-binary=/no/such", "--rebuild", "go-binary=/no/such"}
 			},
-			exitUsage, "--first go-binary: reading the build's subject manifest: open /no/such",
+			command.ExitUsage, "--first go-binary: reading the build's subject manifest: open /no/such",
 		},
 		{
 			"a rebuild manifest that is not one",
@@ -447,7 +452,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, "go-binary").manifests(t, "go-binary", preDigestA+"  w.tar.gz\n", "junk\n"), nil
 			},
-			exitUsage, "--rebuild go-binary: manifest: subject line 1 is not a sha256sum record",
+			command.ExitUsage, "--rebuild go-binary: manifest: subject line 1 is not a sha256sum record",
 		},
 		{
 			"a digest directory that cannot be read",
@@ -456,7 +461,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, "oci-image"), []string{"--first", "oci-image=/no/such", "--rebuild", "oci-image=/no/such"}
 			},
-			exitUsage, "--first oci-image: release: reading the asset directory: open /no/such",
+			command.ExitUsage, "--first oci-image: release: reading the asset directory: open /no/such",
 		},
 		{
 			"a class the policy does not declare",
@@ -465,7 +470,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, "wasm-npm"), nil
 			},
-			exitUsage, `class "wasm-npm" is not declared in`,
+			command.ExitUsage, `class "wasm-npm" is not declared in`,
 		},
 		{
 			"a class declared with no subjects",
@@ -474,7 +479,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, "docs-only"), nil
 			},
-			exitUsage, "evidence.classes.docs-only in",
+			command.ExitUsage, "evidence.classes.docs-only in",
 		},
 		{
 			"no policy",
@@ -485,7 +490,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 					"verify", "repro", "--repo", "a/b", "--tag", "v1", "--classes", "go-binary",
 				}}, nil
 			},
-			exitUsage, "--policy is required with --classes: each class's subject shape is declared there",
+			command.ExitUsage, "--policy is required with --classes: each class's subject shape is declared there",
 		},
 		{
 			"a post-release flag in the pre-release form",
@@ -494,7 +499,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return newBuilds(t, "go-binary"), []string{"--targets", "linux-amd64"}
 			},
-			exitUsage, "--targets belongs to the post-release form; --classes is the pre-release form",
+			command.ExitUsage, "--targets belongs to the post-release form; --classes is the pre-release form",
 		},
 		{
 			"no repository",
@@ -503,7 +508,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return &builds{args: []string{"verify", "repro", "--tag", "v1", "--classes", "go-binary"}}, nil
 			},
-			exitUsage, "--repo must be owner/repo",
+			command.ExitUsage, "--repo must be owner/repo",
 		},
 		{
 			"no tag",
@@ -512,7 +517,7 @@ func TestPreReleaseReproRefusals(t *testing.T) {
 
 				return &builds{args: []string{"verify", "repro", "--repo", "a/b", "--classes", "go-binary"}}, nil
 			},
-			exitUsage, "--tag is required",
+			command.ExitUsage, "--tag is required",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -548,8 +553,8 @@ func TestPostReleaseReproRefusesThePreReleaseFlags(t *testing.T) {
 			}, flagArgs...)
 
 			var stdout, stderr bytes.Buffer
-			if code := runIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitUsage {
-				t.Fatalf("Run = %d, want %d", code, exitUsage)
+			if code := newVerifyEnv(clitest.NewEnv(t)).run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage {
+				t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
 			}
 
 			if want := flagArgs[0] + " belongs to the pre-release form, which --classes names"; !strings.Contains(
@@ -561,7 +566,7 @@ func TestPostReleaseReproRefusesThePreReleaseFlags(t *testing.T) {
 	}
 }
 
-// A stream that breaks is exitIO, never a verdict or a refusal: on the
+// A stream that breaks is command.ExitIO, never a verdict or a refusal: on the
 // progress stream mid-comparison, and on stderr while refusing.
 func TestPreReleaseReproBrokenStreams(t *testing.T) {
 	t.Parallel()
@@ -572,8 +577,10 @@ func TestPreReleaseReproBrokenStreams(t *testing.T) {
 		b := newBuilds(t, "go-binary").manifests(t, "go-binary", preDigestA+"  w.tar.gz\n", preDigestA+"  w.tar.gz\n")
 
 		var stderr bytes.Buffer
-		if code := runIn(t, newTestEnv(t), b.args, failWriterI{}, &stderr); code != exitIO {
-			t.Errorf("Run = %d, want %d", code, exitIO)
+		if code := newVerifyEnv(clitest.NewEnv(t)).run(
+			t.Context(), b.args, clitest.FailWriter{}, &stderr,
+		); code != command.ExitIO {
+			t.Errorf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 
@@ -583,8 +590,10 @@ func TestPreReleaseReproBrokenStreams(t *testing.T) {
 		b := newBuilds(t, "go-binary")
 
 		var stdout bytes.Buffer
-		if code := runIn(t, newTestEnv(t), b.args, &stdout, failWriterI{}); code != exitIO {
-			t.Errorf("Run = %d, want %d", code, exitIO)
+		if code := newVerifyEnv(clitest.NewEnv(t)).run(
+			t.Context(), b.args, &stdout, clitest.FailWriter{},
+		); code != command.ExitIO {
+			t.Errorf("Run = %d, want %d", code, command.ExitIO)
 		}
 	})
 }

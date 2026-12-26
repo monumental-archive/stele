@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
@@ -118,7 +120,7 @@ func runCargo(t *testing.T, stream string, decisions map[string]string) cargoRun
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{
+	code := newAssertEnv(clitest.NewEnv(t)).run(t.Context(), []string{
 		"assert", "advisories", "--scanner", "cargo-deny", "--scan", scanPath, "--vex", vexDir,
 		"--subject", "iiif-server", "--json",
 	}, &stdout, &stderr)
@@ -152,7 +154,7 @@ func TestAdvisoriesCargoDenyCanonDecisionsExcuseBoth(t *testing.T) {
 	})
 	code, rep, stderr := run.code, run.rep, run.stderr
 
-	if code != exitOK || rep.Verdict == nil || *rep.Verdict != "PASS" {
+	if code != command.ExitOK || rep.Verdict == nil || *rep.Verdict != "PASS" {
 		t.Fatalf("exit %d, verdict %v, want PASS: %+v\n%s", code, rep.Verdict, rep.Findings, stderr)
 	}
 
@@ -211,7 +213,7 @@ func TestAdvisoriesCargoDenyVerdicts(t *testing.T) {
 	}{
 		{
 			name: "no decisions: both findings gate", stream: recorded,
-			exit: exitRefused, verdict: "FAIL", findings: []string{humantimeKey, chronoKey},
+			exit: command.ExitRefused, verdict: "FAIL", findings: []string{humantimeKey, chronoKey},
 		},
 		{
 			name: "a decision for another version excuses nothing", stream: recorded,
@@ -219,7 +221,7 @@ func TestAdvisoriesCargoDenyVerdicts(t *testing.T) {
 				"chrono.openvex.json":            cargoDecision("RUSTSEC-2026-0543", "pkg:cargo/chrono@0.4.44", "not_affected"),
 				"RUSTSEC-2026-0542.openvex.json": canonDecision(t, "RUSTSEC-2026-0542"),
 			},
-			exit: exitRefused, verdict: "FAIL", findings: []string{chronoKey},
+			exit: command.ExitRefused, verdict: "FAIL", findings: []string{chronoKey},
 			detail: []string{"chrono.openvex.json", "0.4.44", "0.4.45", "fresh judgment"},
 		},
 		{
@@ -228,7 +230,7 @@ func TestAdvisoriesCargoDenyVerdicts(t *testing.T) {
 				"chrono.openvex.json":            cargoDecision("RUSTSEC-2026-0543", "pkg:cargo/chrono@0.4.45", "affected"),
 				"RUSTSEC-2026-0542.openvex.json": canonDecision(t, "RUSTSEC-2026-0542"),
 			},
-			exit: exitRefused, verdict: "FAIL", findings: []string{chronoKey},
+			exit: command.ExitRefused, verdict: "FAIL", findings: []string{chronoKey},
 			detail: []string{`"affected"`, "does not excuse", "chrono.openvex.json"},
 		},
 		{
@@ -236,24 +238,24 @@ func TestAdvisoriesCargoDenyVerdicts(t *testing.T) {
 			decisions: map[string]string{
 				"foo.openvex.json": cargoDecision("yanked", "pkg:cargo/foo@1.0.0", "not_affected"),
 			},
-			exit: exitRefused, verdict: "FAIL", findings: []string{"yanked:pkg:cargo/foo@1.0.0"},
+			exit: command.ExitRefused, verdict: "FAIL", findings: []string{"yanked:pkg:cargo/foo@1.0.0"},
 			detail: []string{"foo@1.0.0", "yanked", "names no advisory"},
 		},
 		{
 			name: "a stream with no summary cannot be judged", stream: diagnostics,
-			exit: exitBlind, verdict: "CANNOT_JUDGE",
+			exit: command.ExitBlind, verdict: "CANNOT_JUDGE",
 		},
 		{
 			name: "a summary counting 3 over two diagnostics cannot be judged", stream: diagnostics + summary("3"),
-			exit: exitBlind, verdict: "CANNOT_JUDGE",
+			exit: command.ExitBlind, verdict: "CANNOT_JUDGE",
 		},
 		{
 			name: "a line that is not JSON cannot be judged", stream: recorded + "error: index failure\n",
-			exit: exitBlind, verdict: "CANNOT_JUDGE",
+			exit: command.ExitBlind, verdict: "CANNOT_JUDGE",
 		},
 		{
 			name: "a warning diagnostic gates nothing", stream: warning + summary("0"),
-			exit: exitOK, verdict: "PASS",
+			exit: command.ExitOK, verdict: "PASS",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -301,7 +303,7 @@ func TestAdvisoriesCargoDenyCountsAWarning(t *testing.T) {
 // --scanner govulncheck and no flag at all are one reader: the same
 // report, byte for byte, over the same govulncheck stream.
 func TestAdvisoriesScannerGovulncheckIsTheDefault(t *testing.T) {
-	e := newTestEnv(t)
+	e := newAssertEnv(clitest.NewEnv(t))
 	advisory := advisoryFixture(t, scanConfig+calledFinding, "affected")
 
 	run := func(extra ...string) string {
@@ -310,8 +312,8 @@ func TestAdvisoriesScannerGovulncheckIsTheDefault(t *testing.T) {
 		args := append([]string{
 			"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex, "--subject", "example.com/mod", "--json",
 		}, extra...)
-		if code := runIn(t, e, args, &stdout, &stderr); code != exitRefused {
-			t.Fatalf("Run(%v) = %d, want %d: %s", extra, code, exitRefused, stderr.String())
+		if code := e.run(t.Context(), args, &stdout, &stderr); code != command.ExitRefused {
+			t.Fatalf("Run(%v) = %d, want %d: %s", extra, code, command.ExitRefused, stderr.String())
 		}
 
 		return stdout.String()

@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/policy"
@@ -47,7 +48,7 @@ const deriveVEX = "vex"
 
 // vexArgs is everything `derive vex` reads.
 type vexArgs struct {
-	policy      policyFlag
+	policy      command.PolicyFlag
 	subjects    string
 	inventories string
 	vexDir      string
@@ -86,11 +87,11 @@ func namedSubject(flagName, product, path string) (subject, error) {
 }
 
 // parseVEXArgs reads the flag surface.
-func parseVEXArgs(e *env, args []string) (*vexArgs, error) {
+func parseVEXArgs(e *deriveEnv, args []string) (*vexArgs, error) {
 	va := &vexArgs{}
 
 	flags := flag.NewFlagSet("stele derive vex", flag.ContinueOnError)
-	va.policy.register(flags, ": blastRadius names the base-layer ecosystems and the author (required)")
+	va.policy.Register(flags, ": blastRadius names the base-layer ecosystems and the author (required)")
 	flags.StringVar(&va.subjects, "subjects", "",
 		"comma-separated <product-id>=<inventory-path> pairs; one per artifact this release ships "+
 			"(this or --inventories)")
@@ -111,12 +112,12 @@ func parseVEXArgs(e *env, args []string) (*vexArgs, error) {
 		"RFC 3339 instant of the release this document describes, never a clock reading (required)")
 	flags.StringVar(&va.out, "out", "", "file to write the document to; empty prints to stdout")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
 	if err := va.check(); err != nil {
-		return nil, usageOf(flags.Name(), err)
+		return nil, command.UsageOf(flags.Name(), err)
 	}
 
 	return va, nil
@@ -126,7 +127,7 @@ func parseVEXArgs(e *env, args []string) (*vexArgs, error) {
 // that contradict each other.
 func (va *vexArgs) check() error {
 	switch {
-	case va.policy.path == "":
+	case va.policy.Path == "":
 		return errors.New("--policy is required")
 	case va.subjects == "" && va.inventories == "":
 		return errors.New("--subjects or --inventories is required")
@@ -192,8 +193,8 @@ func parseSubjects(spec string) ([]subject, error) {
 
 // runDeriveVEX scans every inventory, joins, refuses the undecided,
 // and renders what the decisions cover.
-func runDeriveVEX(ctx context.Context, e *env, va *vexArgs, doc io.Writer, out *latch) error {
-	policyDoc, err := va.policy.load()
+func runDeriveVEX(ctx context.Context, e *deriveEnv, va *vexArgs, doc io.Writer, out *command.Latch) error {
+	policyDoc, err := va.policy.Load()
 	if err != nil {
 		return fmt.Errorf("derive vex: %w", err)
 	}
@@ -203,10 +204,10 @@ func runDeriveVEX(ctx context.Context, e *env, va *vexArgs, doc io.Writer, out *
 	switch {
 	case br == nil:
 		return fmt.Errorf("derive vex: %s declares no blastRadius section — the base-layer"+
-			" classification this derivation reads has no source", va.policy.path)
+			" classification this derivation reads has no source", va.policy.Path)
 	case br.VEXAuthor == nil:
 		return fmt.Errorf("derive vex: %s declares no blastRadius.vexAuthor — a document's statements"+
-			" are asserted by someone, and only the org can say who", va.policy.path)
+			" are asserted by someone, and only the org can say who", va.policy.Path)
 	}
 
 	subjects, err := vexSubjects(va, policyDoc)
@@ -224,13 +225,13 @@ func runDeriveVEX(ctx context.Context, e *env, va *vexArgs, doc io.Writer, out *
 		return fmt.Errorf("derive vex: --released %q is not RFC 3339: %w", va.released, err)
 	}
 
-	decisions, err := readVEXDir(va.vexDir)
+	decisions, err := command.Decisions(va.vexDir)
 	if err != nil {
 		return fmt.Errorf("derive vex: reading decisions from %s: %w", va.vexDir, err)
 	}
 
 	classes := &triage.Policy{BaseEcosystems: br.OSEcosystems}
-	scanner := e.newScanner()
+	scanner := e.NewScanner()
 
 	var (
 		coverage  []vex.Coverage
@@ -254,7 +255,7 @@ func runDeriveVEX(ctx context.Context, e *env, va *vexArgs, doc io.Writer, out *
 			coverage = append(coverage, coverageOf(s.product, &split.Decided[i]))
 		}
 
-		out.logf("%s: %d decided, %d undecided, %d on the rebuild cadence",
+		out.Logf("%s: %d decided, %d undecided, %d on the rebuild cadence",
 			s.product, len(split.Decided), len(split.Undecided), len(split.Rebuild))
 	}
 
@@ -482,12 +483,12 @@ func coverageOf(product string, d *triage.Decided) vex.Coverage {
 // applies. Nothing to say is the ordinary outcome, not a failure, and
 // saying so in machine-readable form spares the caller a glob.
 func renderVEX(
-	va *vexArgs, opts vex.Options, complete *vex.Complete, rebuilds int, doc io.Writer, out *latch,
+	va *vexArgs, opts vex.Options, complete *vex.Complete, rebuilds int, doc io.Writer, out *command.Latch,
 ) error {
 	document, err := vex.Render(opts, complete)
 	if errors.Is(err, vex.ErrNoCoverage) {
-		out.logf("derived=false")
-		out.logf("no recorded decision applies to this release; %d finding(s) on the rebuild cadence", rebuilds)
+		out.Logf("derived=false")
+		out.Logf("no recorded decision applies to this release; %d finding(s) on the rebuild cadence", rebuilds)
 
 		return nil
 	}
@@ -496,12 +497,12 @@ func renderVEX(
 		return err
 	}
 
-	if err := writeJSONDoc(va.out, document, doc, out); err != nil {
+	if err := command.WriteJSONDoc(va.out, document, doc, out); err != nil {
 		return err
 	}
 
-	out.logf("derived=true")
-	out.logf("statements=%d", len(document.Statements))
+	out.Logf("derived=true")
+	out.Logf("statements=%d", len(document.Statements))
 
 	return nil
 }

@@ -20,6 +20,7 @@ import (
 	"errors"
 	"flag"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/policyfile"
 )
 
@@ -29,18 +30,18 @@ const modePolicy = "policy"
 // loadPolicyDoc runs `stele verify policy`. It takes no trust
 // material, no repository and no store: the document under test is the
 // whole input, and the answer is whether the engine accepts it.
-func loadPolicyDoc(_ context.Context, e *env, args []string) error {
-	var policyAt policyFlag
+func loadPolicyDoc(_ context.Context, e *verifyEnv, args []string) error {
+	var policyAt command.PolicyFlag
 
 	fs := flag.NewFlagSet("stele verify policy", flag.ContinueOnError)
-	policyAt.register(fs, " to load (required)")
+	policyAt.Register(fs, " to load (required)")
 
-	if err := e.parse(fs, args); err != nil {
+	if err := e.Parse(fs, args); err != nil {
 		return err
 	}
 
-	if policyAt.path == "" {
-		return usageOf(fs.Name(), errors.New("--policy is required"))
+	if policyAt.Path == "" {
+		return command.UsageOf(fs.Name(), errors.New("--policy is required"))
 	}
 
 	// A path that will not READ is the operator's error, not the
@@ -48,9 +49,9 @@ func loadPolicyDoc(_ context.Context, e *env, args []string) error {
 	// refusal and not the refusal that means "your committed policy has
 	// drifted". A lint demanding exit 0 fails either way; a human
 	// reading the two needs them to be different answers.
-	raw, err := policyAt.read()
+	raw, err := policyAt.Read()
 	if err != nil {
-		return usageOf(fs.Name(), err)
+		return command.UsageOf(fs.Name(), err)
 	}
 
 	if _, err := policyfile.Load(raw); err != nil {
@@ -68,7 +69,7 @@ func loadPolicyDoc(_ context.Context, e *env, args []string) error {
 		// drifted policy is. It also keeps the two failures a
 		// consumer's lint must tell apart on separate codes: 1 means
 		// bump the document, 2 means fix the lint's own path.
-		return asRefused(err)
+		return command.AsRefused(err)
 	}
 
 	return nil

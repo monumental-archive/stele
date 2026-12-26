@@ -1,6 +1,6 @@
 // `derive population` (stele#388): the population stele computes,
 // printed, so no caller keeps a second implementation of how a roster
-// is read. The set comes from resolvePopulation — the one door every
+// is read. The set comes from population.Resolve — the one door every
 // assert target enumerates through — and is printed as the set
 // returned it; nothing here re-reads the declaration.
 //
@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/level"
@@ -30,7 +31,7 @@ const derivePopulation = "population"
 
 // populationArgs is everything `derive population` reads.
 type populationArgs struct {
-	policy policyFlag
+	policy command.PolicyFlag
 	org    string
 	repo   string
 	tracks string
@@ -38,11 +39,11 @@ type populationArgs struct {
 }
 
 // parsePopulationArgs reads the flag surface.
-func parsePopulationArgs(e *env, args []string) (*populationArgs, error) {
+func parsePopulationArgs(e *deriveEnv, args []string) (*populationArgs, error) {
 	pa := &populationArgs{}
 
 	flags := flag.NewFlagSet("stele derive population", flag.ContinueOnError)
-	pa.policy.register(flags, " (required)")
+	pa.policy.Register(flags, " (required)")
 	flags.StringVar(&pa.org, "org", "", "organisation whose population is printed (this or --repo)")
 	flags.StringVar(&pa.repo, "repo", "",
 		"owner/name to ask about: is it a member, and do --tracks equal its declared tracks (this or --org)")
@@ -50,12 +51,12 @@ func parsePopulationArgs(e *env, args []string) (*populationArgs, error) {
 		"whitespace- or comma-separated tracks the caller states for --repo")
 	flags.StringVar(&pa.out, "out", "", "file to write the document to; empty prints to stdout")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
 	if err := pa.check(); err != nil {
-		return nil, usageOf(flags.Name(), err)
+		return nil, command.UsageOf(flags.Name(), err)
 	}
 
 	return pa, nil
@@ -65,7 +66,7 @@ func parsePopulationArgs(e *env, args []string) (*populationArgs, error) {
 // that contradict each other.
 func (pa *populationArgs) check() error {
 	switch {
-	case pa.policy.path == "":
+	case pa.policy.Path == "":
 		return errors.New("--policy is required")
 	case pa.org == "" && pa.repo == "":
 		return errors.New("--org or --repo is required")
@@ -84,13 +85,13 @@ func (pa *populationArgs) check() error {
 // refused when the roster and the listing disagree, or a single
 // repository's question is; blind when the population could not be
 // enumerated at all.
-func runDerivePopulation(ctx context.Context, e *env, pa *populationArgs) error {
-	pol, err := pa.policy.load()
+func runDerivePopulation(ctx context.Context, e *deriveEnv, pa *populationArgs) error {
+	pol, err := pa.policy.Load()
 	if err != nil {
-		return usageOf("stele derive population", err)
+		return command.UsageOf("stele derive population", err)
 	}
 
-	set, err := resolvePopulation(ctx, population.Scope{Org: pa.org, Repo: pa.repo}, e.newForge(), pol.Population)
+	set, err := population.Resolve(ctx, population.Scope{Org: pa.org, Repo: pa.repo}, e.NewForge(), pol.Population)
 
 	var disagree *population.ReconcileError
 
@@ -100,9 +101,9 @@ func runDerivePopulation(ctx context.Context, e *env, pa *populationArgs) error 
 			return perr
 		}
 
-		return asRefused(fmt.Errorf("derive population: %w", err))
+		return command.AsRefused(fmt.Errorf("derive population: %w", err))
 	case err != nil:
-		return asBlind(fmt.Errorf("derive population: %w — the population could not be enumerated", err))
+		return command.AsBlind(fmt.Errorf("derive population: %w — the population could not be enumerated", err))
 	}
 
 	// A listing that came back with nobody in it is the degraded forge
@@ -111,7 +112,7 @@ func runDerivePopulation(ctx context.Context, e *env, pa *populationArgs) error 
 	// population cannot reach here empty — the reconciliation refuses a
 	// listing that does not show what the roster names.
 	if len(set.Roster()) == 0 && len(set.UnexercisedRoster()) == 0 {
-		return asBlind(fmt.Errorf("derive population: the listing of %s holds no repository the population"+
+		return command.AsBlind(fmt.Errorf("derive population: the listing of %s holds no repository the population"+
 			" admits — an empty answer is a blind read until shown otherwise", set.Subject()))
 	}
 
@@ -119,7 +120,7 @@ func runDerivePopulation(ctx context.Context, e *env, pa *populationArgs) error 
 
 	if pa.repo != "" {
 		if err := askMembership(pa, set, pol.Population != nil); err != nil {
-			return asRefused(fmt.Errorf("derive population: %w", err))
+			return command.AsRefused(fmt.Errorf("derive population: %w", err))
 		}
 	} else if pol.Tags != nil {
 		// The org form says which members carry a release tag; the
@@ -138,30 +139,30 @@ func runDerivePopulation(ctx context.Context, e *env, pa *populationArgs) error 
 // release tag, so the two cannot disagree about which repositories have
 // released. A member whose tags cannot be read is CANNOT_JUDGE for the
 // run, named, never "carries none".
-func markReleaseTags(ctx context.Context, e *env, doc *population.Document, pattern string) error {
+func markReleaseTags(ctx context.Context, e *deriveEnv, doc *population.Document, pattern string) error {
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		// Validated at policy load; reaching here is a loader defect.
-		return asUsage(fmt.Errorf("derive population: tags.tagPattern: %w", err))
+		return command.AsUsage(fmt.Errorf("derive population: tags.tagPattern: %w", err))
 	}
 
-	log := &latch{w: e.stderr}
+	log := command.NewLatch(e.Stderr)
 
 	// Not shallow: git refuses a --depth fetch whose tag glob matches
 	// nothing, so a shallow read would make every untagged member look
 	// unreadable. Commits-only still brings down no tree.
-	git := e.newGitSession(gitfetch.Want{Tags: true}, log.logf)
+	git := e.NewGitSession(gitfetch.Want{Tags: true}, log.Logf)
 	if err := git.Check(ctx); err != nil {
-		return asBlind(fmt.Errorf("derive population: %w — release tags cannot be read", err))
+		return command.AsBlind(fmt.Errorf("derive population: %w — release tags cannot be read", err))
 	}
-	defer closeSession(git, e.stderr)
+	defer command.CloseSession(git, e.Stderr)
 
 	for i := range doc.Members {
 		m := &doc.Members[i]
 
 		refs, err := git.TagRefs(ctx, doc.Owner, m.Repo)
 		if err != nil {
-			return asBlind(fmt.Errorf("derive population: the tags of %s/%s could not be read — "+
+			return command.AsBlind(fmt.Errorf("derive population: the tags of %s/%s could not be read — "+
 				"whether it has released is unknown, not no: %w", doc.Owner, m.Repo, err))
 		}
 
@@ -169,7 +170,7 @@ func markReleaseTags(ctx context.Context, e *env, doc *population.Document, patt
 		m.ReleaseTags = &carries
 	}
 
-	return log.outcome(nil)
+	return log.Outcome(nil)
 }
 
 // askMembership answers the single-repository question: the repository
@@ -235,12 +236,12 @@ func statedTracks(spec string) ([]string, error) {
 }
 
 // printPopulation writes the document where asked.
-func printPopulation(e *env, path string, doc *population.Document) error {
-	out := &latch{}
+func printPopulation(e *deriveEnv, path string, doc *population.Document) error {
+	out := &command.Latch{}
 
-	if err := writeJSONDoc(path, doc, e.stdout, out); err != nil {
-		return asOutput(fmt.Errorf("derive population: %w", err))
+	if err := command.WriteJSONDoc(path, doc, e.Stdout, out); err != nil {
+		return command.AsOutput(fmt.Errorf("derive population: %w", err))
 	}
 
-	return out.outcome(nil)
+	return out.Outcome(nil)
 }

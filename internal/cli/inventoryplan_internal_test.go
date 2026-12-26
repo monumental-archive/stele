@@ -19,6 +19,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 // inventoryPlanPolicy declares the canon's two producing shapes (the
@@ -68,7 +71,7 @@ func fixtureCrateDir(t *testing.T) string {
 	}
 
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Cargo.toml"), manifest, ownerRW); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Cargo.toml"), manifest, command.OwnerRW); err != nil {
 		t.Fatal(err)
 	}
 
@@ -79,7 +82,7 @@ func writeInventoryPlanPolicy(t *testing.T, body string) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), "policy.json")
-	if err := os.WriteFile(path, []byte(body), ownerRW); err != nil {
+	if err := os.WriteFile(path, []byte(body), command.OwnerRW); err != nil {
 		t.Fatal(err)
 	}
 
@@ -130,7 +133,7 @@ func TestDeriveInventoryPlanWritesTheShellsBytes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := runDeriveIn(t, newTestEnv(t), tt.args, &stdout, &stderr); got != exitOK {
+			if got := runDeriveIn(t, newDeriveTestEnv(t), tt.args, &stdout, &stderr); got != command.ExitOK {
 				t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 			}
 
@@ -162,7 +165,9 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 
-		if got := runDeriveIn(t, newTestEnv(t), append(cratesArgs(policy), "--out", out), &stdout, &stderr); got != exitOK {
+		if got := runDeriveIn(
+			t, newDeriveTestEnv(t), append(cratesArgs(policy), "--out", out), &stdout, &stderr,
+		); got != command.ExitOK {
 			t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 		}
 
@@ -187,8 +192,8 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		args := append(cratesArgs(policy), "--out", out)
-		if got := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); got != exitRefused {
-			t.Fatalf("derive = %d, want %d (stderr: %s)", got, exitRefused, stderr.String())
+		if got := runDeriveIn(t, newDeriveTestEnv(t), args, &stdout, &stderr); got != command.ExitRefused {
+			t.Fatalf("derive = %d, want %d (stderr: %s)", got, command.ExitRefused, stderr.String())
 		}
 
 		if !strings.Contains(stderr.String(), "derive inventory-plan: --out: open ") {
@@ -199,8 +204,10 @@ func TestDeriveInventoryPlanOut(t *testing.T) {
 	t.Run("a failing stdout", func(t *testing.T) {
 		var stderr bytes.Buffer
 
-		if got := runDeriveIn(t, newTestEnv(t), cratesArgs(policy), failWriterI{}, &stderr); got != exitIO {
-			t.Fatalf("derive = %d, want %d", got, exitIO)
+		if got := runDeriveIn(
+			t, newDeriveTestEnv(t), cratesArgs(policy), clitest.FailWriter{}, &stderr,
+		); got != command.ExitIO {
+			t.Fatalf("derive = %d, want %d", got, command.ExitIO)
 		}
 	})
 }
@@ -220,38 +227,38 @@ func TestDeriveInventoryPlanRefusals(t *testing.T) {
 		{
 			name: "no class",
 			args: []string{"inventory-plan", "--policy", policy},
-			code: exitUsage,
+			code: command.ExitUsage,
 			want: "stele derive inventory-plan: --class is required",
 		},
 		{
 			name: "no policy",
 			args: []string{"inventory-plan", "--class", "rust-crate"},
-			code: exitUsage,
+			code: command.ExitUsage,
 			want: "stele derive inventory-plan: --policy is required",
 		},
 		{
 			name: "an unexpected argument",
 			args: []string{"inventory-plan", "--class", "rust-crate", "--policy", policy, "extra"},
-			code: exitUsage,
+			code: command.ExitUsage,
 			want: `stele derive inventory-plan: unexpected argument "extra"`,
 		},
 		{
 			name: "an unknown flag",
 			args: []string{"inventory-plan", "--nope"},
-			code: exitUsage,
+			code: command.ExitUsage,
 			want: "flag provided but not defined: -nope",
 		},
 		{
 			name: "a class whose kind stele writes no plan for",
 			args: []string{"inventory-plan", "--class", "go-binary", "--policy", policy},
-			code: exitRefused,
+			code: command.ExitRefused,
 			want: `derive inventory-plan: class "go-binary" declares inventory kind "binaries", which stele writes no` +
 				` plan for`,
 		},
 		{
 			name: "a class declaring no inventory",
 			args: []string{"inventory-plan", "--class", "source-archive", "--policy", policy},
-			code: exitRefused,
+			code: command.ExitRefused,
 			want: `derive inventory-plan: class "source-archive" declares no inventory — its leg has no plan to write`,
 		},
 		{
@@ -259,13 +266,13 @@ func TestDeriveInventoryPlanRefusals(t *testing.T) {
 			args: []string{
 				"inventory-plan", "--class", "rust-crate", "--policy", filepath.Join(t.TempDir(), "absent.json"),
 			},
-			code: exitRefused,
+			code: command.ExitRefused,
 			want: "derive inventory-plan: reading the policy (--policy): open ",
 		},
 		{
 			name: "a policy that does not load",
 			args: []string{"inventory-plan", "--class", "rust-crate", "--policy", notAPolicy},
-			code: exitRefused,
+			code: command.ExitRefused,
 			want: "derive inventory-plan: ",
 		},
 		{
@@ -274,7 +281,7 @@ func TestDeriveInventoryPlanRefusals(t *testing.T) {
 				"inventory-plan", "--class", "rust-crate",
 				"--policy", writeInventoryPlanPolicy(t, strings.Replace(inventoryPlanPolicy, `"rust-crate"`, `"crates"`, 1)),
 			},
-			code: exitRefused,
+			code: command.ExitRefused,
 			want: `derive inventory-plan: class "rust-crate" is not declared in the policy`,
 		},
 		{
@@ -285,7 +292,7 @@ func TestDeriveInventoryPlanRefusals(t *testing.T) {
 					`[{"prefix": "sbom-cargo-", "planned": true}]`,
 					`[{"prefix": "sbom-cargo-", "planned": true}, {"prefix": "sbom-crates-", "planned": true}]`, 1)),
 			},
-			code: exitRefused,
+			code: command.ExitRefused,
 			want: `evidence.classes.rust-crate.inventory.kind "crates" writes the plan under the class's one planned` +
 				` prefix, and the class declares 2`,
 		},
@@ -295,7 +302,7 @@ func TestDeriveInventoryPlanRefusals(t *testing.T) {
 				"inventory-plan", "--class", "rust-crate", "--policy", policy,
 				"--dir", t.TempDir(), "--version", "0.4.2",
 			},
-			code: exitRefused,
+			code: command.ExitRefused,
 			want: "derive inventory-plan: cargo package produced no crates — a class that ships nothing plans nothing",
 		},
 	}
@@ -304,7 +311,7 @@ func TestDeriveInventoryPlanRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			if got := runDeriveIn(t, newTestEnv(t), tt.args, &stdout, &stderr); got != tt.code {
+			if got := runDeriveIn(t, newDeriveTestEnv(t), tt.args, &stdout, &stderr); got != tt.code {
 				t.Fatalf("derive = %d, want %d (stderr: %s)", got, tt.code, stderr.String())
 			}
 
@@ -324,7 +331,7 @@ func TestDeriveInventoryPlanFollowsAPolicyRename(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if got := runDeriveIn(t, newTestEnv(t), cratesArgs(renamed), &stdout, &stderr); got != exitOK {
+	if got := runDeriveIn(t, newDeriveTestEnv(t), cratesArgs(renamed), &stdout, &stderr); got != command.ExitOK {
 		t.Fatalf("derive = %d (stderr: %s)", got, stderr.String())
 	}
 

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/level"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -52,7 +54,7 @@ func interruptedRun(t *testing.T, at string, args ...string) string {
 
 	var stdout, stderr bytes.Buffer
 
-	var forge gh.Forge = &interruptingForge{interrupt: cancel}
+	var forge gh.Forge = &clitest.InterruptingForge{Interrupt: cancel}
 
 	if at != "" {
 		releases := &interruptingReleases{at: at, interrupt: cancel}
@@ -60,11 +62,10 @@ func interruptedRun(t *testing.T, at string, args ...string) string {
 		forge = releases
 	}
 
-	e := levelEnv(t, forge, nil)
-	e.stdout, e.stderr = &stdout, &stderr
+	e := levelWorld(t, forge, nil)
 
-	if code := run(ctx, e, args); code != exitBlind {
-		t.Fatalf("run = %d, want %d\nstdout: %s\nstderr: %s", code, exitBlind, stdout.String(), stderr.String())
+	if code := e.run(ctx, args, &stdout, &stderr); code != command.ExitBlind {
+		t.Fatalf("run = %d, want %d\nstdout: %s\nstderr: %s", code, command.ExitBlind, stdout.String(), stderr.String())
 	}
 
 	if !strings.HasSuffix(stderr.String(), interruptedLine) {
@@ -170,9 +171,9 @@ func TestALevelThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 
 			var stderr bytes.Buffer
 
-			code := runIn(t, levelEnv(t, &levelForge{}, nil), tt.args, failWriterI{}, &stderr)
-			if code != exitIO || stderr.String() != "sink closed\n" {
-				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), exitIO, "sink closed\n")
+			code := levelWorld(t, &levelForge{}, nil).run(t.Context(), tt.args, clitest.FailWriter{}, &stderr)
+			if code != command.ExitIO || stderr.String() != "sink closed\n" {
+				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), command.ExitIO, "sink closed\n")
 			}
 		})
 	}
@@ -195,7 +196,7 @@ func TestLevelStreamGuards(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			sweepIn(t, levelEnv(t, &levelForge{}, nil), tt.args)
+			levelWorld(t, &levelForge{}, nil).sweep(t, tt.args)
 		})
 	}
 }
@@ -222,10 +223,10 @@ func TestLevelWithoutGit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, levelEnv(t, &levelForge{}, nil), tt.args, &stdout, &stderr)
-			if code != exitUsage || !strings.HasPrefix(stderr.String(), tt.says) || stdout.Len() != 0 {
+			code := levelWorld(t, &levelForge{}, nil).run(t.Context(), tt.args, &stdout, &stderr)
+			if code != command.ExitUsage || !strings.HasPrefix(stderr.String(), tt.says) || stdout.Len() != 0 {
 				t.Fatalf("exit = %d, stdout %q, stderr %q, want %d and %q",
-					code, stdout.String(), stderr.String(), exitUsage, tt.says)
+					code, stdout.String(), stderr.String(), command.ExitUsage, tt.says)
 			}
 		})
 	}
@@ -247,19 +248,17 @@ func TestBoardVerdict(t *testing.T) {
 		want          int
 		stderr        string
 	}{
-		{name: "neither", want: exitOK},
-		{name: "drift", drifted: 2, want: exitRefused, stderr: drift},
-		{name: "a kept cell", kept: 1, want: exitBlind, stderr: stood},
-		{name: "both", kept: 1, drifted: 2, want: exitBlind, stderr: drift + stood},
+		{name: "neither", want: command.ExitOK},
+		{name: "drift", drifted: 2, want: command.ExitRefused, stderr: drift},
+		{name: "a kept cell", kept: 1, want: command.ExitBlind, stderr: stood},
+		{name: "both", kept: 1, drifted: 2, want: command.ExitBlind, stderr: drift + stood},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			var stderr bytes.Buffer
-
-			code := conclude(t.Context(), &stderr, boardVerdict(tt.kept, tt.drifted))
-			if code != tt.want || stderr.String() != tt.stderr {
-				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), tt.want, tt.stderr)
+			got := clitest.Ended(t, boardVerdict(tt.kept, tt.drifted))
+			if got.Code != tt.want || got.Stderr != tt.stderr {
+				t.Fatalf("exit = %d, stderr %q, want %d and %q", got.Code, got.Stderr, tt.want, tt.stderr)
 			}
 		})
 	}
@@ -303,23 +302,25 @@ func TestTheBoardsRefusals(t *testing.T) {
 	}{
 		{
 			name: "the policy will not load", forge: &levelForge{},
-			args: []string{"--org", "acme", "--out-dir", t.TempDir(), "--policy", "absent.json"},
-			want: exitBlind, stderr: "level: reading the policy (--policy): open absent.json: no such file or directory\n",
+			args:   []string{"--org", "acme", "--out-dir", t.TempDir(), "--policy", "absent.json"},
+			want:   command.ExitBlind,
+			stderr: "level: reading the policy (--policy): open absent.json: no such file or directory\n",
 		},
 		{
 			name: "the population cannot be enumerated", forge: &levelForge{listErr: errors.New("HTTP 502")},
-			args: []string{"--org", "acme", "--out-dir", t.TempDir()},
-			want: exitBlind, stderr: "level: the population could not be enumerated: population: listing acme: HTTP 502\n",
+			args:   []string{"--org", "acme", "--out-dir", t.TempDir()},
+			want:   command.ExitBlind,
+			stderr: "level: the population could not be enumerated: population: listing acme: HTTP 502\n",
 		},
 		{
 			name: "an organisation's population holds no cell", forge: &levelForge{},
 			args: []string{"--org", "acme", "--out-dir", t.TempDir()},
-			want: exitBlind, stderr: "level: acme's population holds no cell — a board over nobody publishes nothing\n",
+			want: command.ExitBlind, stderr: "level: acme's population holds no cell — a board over nobody publishes nothing\n",
 		},
 		{
 			name: "the board cannot be pruned", forge: &levelForge{},
 			args: []string{"--repo", "acme/widget", "--policy", noTrack, "--out-dir", file},
-			want: exitIO, stderr: "level: board: reading " + file + ": open " + file + ": not a directory\n",
+			want: command.ExitIO, stderr: "level: board: reading " + file + ": open " + file + ": not a directory\n",
 		},
 		{
 			// The published board is there to be seeded from, and gone
@@ -333,7 +334,7 @@ func TestTheBoardsRefusals(t *testing.T) {
 				writeCellFile(t, published, "")
 			}},
 			args: []string{"--repo", "acme/widget", "--out-dir", t.TempDir(), "--published", published},
-			want: exitIO, stderr: "level: board: reading " + published + ": open " + published + ": not a directory\n",
+			want: command.ExitIO, stderr: "level: board: reading " + published + ": open " + published + ": not a directory\n",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -341,7 +342,7 @@ func TestTheBoardsRefusals(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, levelEnv(t, tt.forge, nil), append([]string{"level"}, tt.args...), &stdout, &stderr)
+			code := levelWorld(t, tt.forge, nil).run(t.Context(), append([]string{"level"}, tt.args...), &stdout, &stderr)
 			if code != tt.want || stderr.String() != tt.stderr {
 				t.Fatalf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), tt.want, tt.stderr)
 			}
@@ -360,24 +361,24 @@ func TestMeasurerRefusals(t *testing.T) {
 
 	for _, tt := range []struct {
 		name string
-		lose func(e *env)
+		lose func(e *levelEnv)
 		want string
 	}{
 		{
-			name: "no trusted root", lose: (*env).withoutTrust,
+			name: "no trusted root", lose: (*levelEnv).withoutTrust,
 			want: "no trust material could be resolved: no root",
 		},
 		{
 			name: "no verifier",
-			lose: func(e *env) {
-				e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return nil, errors.New("bad root") }
+			lose: func(e *levelEnv) {
+				e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return nil, errors.New("bad root") }
 			},
 			want: "the verifier could not be built: bad root",
 		},
 		{
 			name: "a verifier that only gates",
-			lose: func(e *env) {
-				e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return scriptedBV{}, nil }
+			lose: func(e *levelEnv) {
+				e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return clitest.ScriptedBV{}, nil }
 			},
 			want: "this verifier cannot measure without an identity",
 		},
@@ -385,7 +386,7 @@ func TestMeasurerRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			e := levelEnv(t, &levelForge{}, nil)
+			e := levelWorld(t, &levelForge{}, nil)
 			tt.lose(e)
 
 			if m, err := (&levelArgs{}).measurer(t.Context(), e); err == nil || err.Error() != tt.want || m != nil {

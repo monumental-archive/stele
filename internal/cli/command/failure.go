@@ -2,7 +2,7 @@
 // chooses the exit code (stele#592). A failure's class says which of
 // the five codes it is; the words are the error's own.
 
-package cli
+package command
 
 import (
 	"context"
@@ -10,6 +10,21 @@ import (
 	"flag"
 	"fmt"
 	"io"
+)
+
+// The five exit codes, all printed by `stele help` and enumerated in
+// MAINTENANCE.md, which surface_internal_test.go holds to the binary.
+const (
+	ExitOK = 0
+	// ExitRefused is a judgment that found divergence, or a derivation
+	// that will not stand: distinct from a wrong invocation and from a
+	// stream that failed.
+	ExitRefused = 1
+	ExitUsage   = 2
+	ExitIO      = 3
+	// ExitBlind is CANNOT_JUDGE's own code: the run could not see enough
+	// to judge.
+	ExitBlind = 4
 )
 
 // classedError is what the four classes share: the error they classify,
@@ -32,33 +47,37 @@ type (
 	outputError struct{ classedError }
 )
 
-func asUsage(err error) error { return usageError{classedError{err}} }
+// AsUsage classes err as a wrong invocation.
+func AsUsage(err error) error { return usageError{classedError{err}} }
 
-// usageOf is a usage error found by a command itself, which says which
+// UsageOf is a usage error found by a command itself, which says which
 // command was invoked wrong.
-func usageOf(command string, err error) error {
-	return asUsage(fmt.Errorf("%s: %w", command, err))
+func UsageOf(command string, err error) error {
+	return AsUsage(fmt.Errorf("%s: %w", command, err))
 }
 
-func asRefused(err error) error { return refusedError{classedError{err}} }
+// AsRefused classes err as a judgment that found divergence.
+func AsRefused(err error) error { return refusedError{classedError{err}} }
 
-func asBlind(err error) error { return blindError{classedError{err}} }
+// AsBlind classes err as a run that could not see enough to judge.
+func AsBlind(err error) error { return blindError{classedError{err}} }
 
-func asOutput(err error) error { return outputError{classedError{err}} }
+// AsOutput classes err as an output that could not be written.
+func AsOutput(err error) error { return outputError{classedError{err}} }
 
-// errReported is the failure a sealed report already states. The report
+// ErrReported is the failure a sealed report already states. The report
 // is the check's own finding, so nothing is written beside it.
-var errReported = errors.New("the report states the verdict")
+var ErrReported = errors.New("the report states the verdict")
 
-// interrupted is the failure of a run whose context has ended, nil
+// Interrupted is the failure of a run whose context has ended, nil
 // while it has not. Such a run is blind: whatever it had read, it was
 // stopped before it could judge.
-func interrupted(ctx context.Context) error {
+func Interrupted(ctx context.Context) error {
 	if ctx.Err() == nil {
 		return nil
 	}
 
-	return asBlind(errors.New("stele: interrupted before the run could finish"))
+	return AsBlind(errors.New("stele: interrupted before the run could finish"))
 }
 
 // conclude writes a command's failure to stderr and returns the exit
@@ -68,16 +87,16 @@ func interrupted(ctx context.Context) error {
 // command asked for its flags has answered (flag.ErrHelp).
 func conclude(ctx context.Context, stderr io.Writer, err error) int {
 	if err == nil || errors.Is(err, flag.ErrHelp) {
-		return exitOK
+		return ExitOK
 	}
 
-	if !errors.Is(err, errReported) {
-		if cut := interrupted(ctx); cut != nil {
+	if !errors.Is(err, ErrReported) {
+		if cut := Interrupted(ctx); cut != nil {
 			err = cut
 		}
 
 		if _, werr := fmt.Fprintln(stderr, err); werr != nil {
-			return exitIO
+			return ExitIO
 		}
 	}
 
@@ -89,12 +108,12 @@ func conclude(ctx context.Context, stderr io.Writer, err error) int {
 
 	switch {
 	case errors.As(err, &usage):
-		return exitUsage
+		return ExitUsage
 	case errors.As(err, &blind):
-		return exitBlind
+		return ExitBlind
 	case errors.As(err, &output):
-		return exitIO
+		return ExitIO
 	default:
-		return exitRefused
+		return ExitRefused
 	}
 }

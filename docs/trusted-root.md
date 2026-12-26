@@ -114,9 +114,10 @@ refusals. `trust.ResolveRoot`'s file origin is table-tested. The
 `fetchTUF` body is the network boundary: exercising it means either
 reaching the live instance (a network dependency the gate refuses by
 law) or standing up a fake TUF repository, which would prove the fake.
-`internal/cli`'s test binary fences the network out structurally —
-`TestMain` refuses the TUF origin, so a test that reaches it fails
-loudly instead of depending on the instance.
+The commands' tests fence the network out structurally: the environment
+`internal/cli/clitest` hands a test (`NewEnv`) refuses the TUF origin,
+so a test that reaches it fails loudly instead of depending on the
+instance.
 
 It was proven where a network boundary honestly can be: **in shadow
 mode against the live instance before the cutover**, at each of the

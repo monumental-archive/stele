@@ -26,6 +26,7 @@ package workflow
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -505,4 +506,15 @@ func localRef(s string) (Ref, error) {
 	}
 
 	return Ref{Local: true, Path: path}, nil
+}
+
+// IsFileName reports whether a directory entry is a workflow
+// file. The two extensions are the platform's, not an org's — it
+// reads workflows from these and ignores everything else in the
+// directory, which is why the org's own properties.json files beside
+// its templates are not workflows this walk must refuse.
+func IsFileName(name string) bool {
+	ext := filepath.Ext(name)
+
+	return ext == ".yml" || ext == ".yaml"
 }

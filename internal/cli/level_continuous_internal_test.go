@@ -22,6 +22,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/level"
@@ -157,14 +159,14 @@ func (streamScanner) Scan(context.Context, []byte) ([]byte, error) {
 
 // streamEnv is levelEnv with the continuous leg pointed at a scripted
 // registry, store and verifier.
-func streamEnv(t *testing.T, forge gh.Forge, reader scriptedOCI, proven map[string]*trust.Verified) *env {
+func streamEnv(t *testing.T, forge gh.Forge, reader clitest.ScriptedOCI, proven map[string]*trust.Verified) *levelEnv {
 	t.Helper()
 
-	e := levelEnv(t, forge, nil)
+	e := levelWorld(t, forge, nil)
 
-	e.newOCIReader = func() oci.Reader { return reader }
-	e.newScanner = func() osv.Scanner { return streamScanner{} }
-	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
+	e.NewOCIReader = func() oci.Reader { return reader }
+	e.NewScanner = func() osv.Scanner { return streamScanner{} }
+	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
 		return scriptedMeasurer{proven: proven}, nil
 	}
 
@@ -180,7 +182,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// reader is the registry this run reads.
-		reader scriptedOCI
+		reader clitest.ScriptedOCI
 		// bundles is the attestation store, by bare subject digest.
 		bundles map[string][]jsonx.Raw
 		attErr  error
@@ -193,27 +195,27 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 	}{
 		{
 			name:   "the registry cannot be asked what the tag names",
-			reader: scriptedOCI{resolveErr: errors.New("registry unreachable")},
+			reader: clitest.ScriptedOCI{ResolveErr: errors.New("registry unreachable")},
 			want:   []string{"the registry could not be asked what " + streamRegistry + ":" + streamTag + " names"},
 		},
 		{
 			name:   "the rolling tag names nothing yet",
-			reader: scriptedOCI{},
+			reader: clitest.ScriptedOCI{},
 			want:   []string{"the registry holds nothing under the rolling tag " + streamRegistry + ":" + streamTag},
 		},
 		{
 			name:   "the manifest the tag names cannot be read",
-			reader: scriptedOCI{resolved: indexDigest, indexErr: errors.New("manifest unreachable")},
+			reader: clitest.ScriptedOCI{Resolved: indexDigest, IndexErr: errors.New("manifest unreachable")},
 			want:   []string{"that manifest could not be read"},
 		},
 		{
 			name:   "the manifest the tag names is not readable JSON",
-			reader: scriptedOCI{resolved: indexDigest, index: "not a manifest"},
+			reader: clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: "not a manifest"},
 			want:   []string{"that manifest could not be parsed"},
 		},
 		{
 			name:    "a published index whose store holds nothing at all",
-			reader:  scriptedOCI{resolved: indexDigest, index: twoArchIndex},
+			reader:  clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 			bundles: map[string][]jsonx.Raw{},
 			want: []string{
 				"carries a dependency inventory (an SPDX or CycloneDX document)",
@@ -222,7 +224,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 		},
 		{
 			name:    "the store itself refuses",
-			reader:  scriptedOCI{resolved: indexDigest, index: twoArchIndex},
+			reader:  clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 			attErr:  errors.New("store unreachable"),
 			bundles: map[string][]jsonx.Raw{},
 			want: []string{
@@ -231,7 +233,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 		},
 		{
 			name:   "an attestation that does not verify is not evidence",
-			reader: scriptedOCI{resolved: indexDigest, index: twoArchIndex},
+			reader: clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 			bundles: map[string][]jsonx.Raw{
 				bare(amdDigest): {jsonx.Raw("forged")},
 				bare(armDigest): {jsonx.Raw("forged")},
@@ -244,7 +246,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 		},
 		{
 			name:   "an attestation under somebody else's identity",
-			reader: scriptedOCI{resolved: indexDigest, index: twoArchIndex},
+			reader: clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 			bundles: map[string][]jsonx.Raw{
 				bare(amdDigest): {jsonx.Raw("stranger")},
 				bare(armDigest): {jsonx.Raw("stranger")},
@@ -259,7 +261,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 		},
 		{
 			name:   "a verified attestation that is neither an inventory nor a decision",
-			reader: scriptedOCI{resolved: indexDigest, index: twoArchIndex},
+			reader: clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 			bundles: map[string][]jsonx.Raw{
 				bare(indexDigest): {jsonx.Raw("provenance")},
 				bare(amdDigest):   {jsonx.Raw("provenance")},
@@ -274,7 +276,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 		},
 		{
 			name:   "a verified attestation carrying no predicate at all",
-			reader: scriptedOCI{resolved: indexDigest, index: twoArchIndex},
+			reader: clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 			bundles: map[string][]jsonx.Raw{
 				bare(indexDigest): {jsonx.Raw("empty")},
 				bare(amdDigest):   {jsonx.Raw("empty")},
@@ -287,7 +289,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 		},
 		{
 			name:   "an inventory but no decision document is a whole publish",
-			reader: scriptedOCI{resolved: indexDigest, index: twoArchIndex},
+			reader: clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 			bundles: map[string][]jsonx.Raw{
 				bare(indexDigest): {invBundle},
 				bare(amdDigest):   {invBundle},
@@ -298,7 +300,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 		},
 		{
 			name:   "a decision this run cannot read",
-			reader: scriptedOCI{resolved: indexDigest, index: twoArchIndex},
+			reader: clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 			bundles: map[string][]jsonx.Raw{
 				bare(indexDigest): {invBundle, jsonx.Raw("broken")},
 				bare(amdDigest):   {invBundle},
@@ -312,7 +314,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 		},
 		{
 			name:   "both, over every digest the publish names",
-			reader: scriptedOCI{resolved: indexDigest, index: twoArchIndex},
+			reader: clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 			bundles: map[string][]jsonx.Raw{
 				bare(indexDigest): {vexBundle},
 				bare(amdDigest):   {invBundle},
@@ -333,7 +335,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 			surface := level.PublishSurface{Name: streamSurface().Name()}
 			la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
 
-			la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, &latch{w: &bytes.Buffer{}})
+			la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, command.NewLatch(&bytes.Buffer{}))
 
 			account := strings.Join(surface.Missing, " | ")
 
@@ -376,7 +378,7 @@ func TestContinuousSurfaceYieldsALevel(t *testing.T) {
 
 	e := streamEnv(t,
 		forge,
-		scriptedOCI{resolved: indexDigest, index: twoArchIndex},
+		clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 		map[string]*trust.Verified{"inventory": invVerified, "decision": vexVerified},
 	)
 
@@ -386,7 +388,7 @@ func TestContinuousSurfaceYieldsALevel(t *testing.T) {
 		surfaces: []population.Surface{streamSurface()},
 	}
 
-	la.gatherDependency(t.Context(), e, ev, forge, &latch{w: &bytes.Buffer{}})
+	la.gatherDependency(t.Context(), e, ev, forge, command.NewLatch(&bytes.Buffer{}))
 
 	switch {
 	case len(ev.Inventoried) != 2:
@@ -424,14 +426,14 @@ func TestContinuousInventoryCoveringNothing(t *testing.T) {
 	}}
 
 	e := streamEnv(t, forge,
-		scriptedOCI{resolved: indexDigest, index: twoArchIndex},
+		clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 		map[string]*trust.Verified{"empty-inventory": emptyVerified})
 
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	surface := level.PublishSurface{}
 	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
 
-	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, &latch{w: &bytes.Buffer{}})
+	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, command.NewLatch(&bytes.Buffer{}))
 
 	if len(ev.Uninventoried) != 2 || len(ev.Inventoried) != 0 {
 		t.Fatalf("inventoried = %v, uninventoried = %v — an inventory naming nothing covers nothing",
@@ -451,14 +453,14 @@ func TestContinuousSingleManifest(t *testing.T) {
 	}}
 
 	e := streamEnv(t, forge,
-		scriptedOCI{resolved: indexDigest, index: `{"mediaType":"application/vnd.oci.image.manifest.v1+json"}`},
+		clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: `{"mediaType":"application/vnd.oci.image.manifest.v1+json"}`},
 		map[string]*trust.Verified{"inventory": invVerified})
 
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	surface := level.PublishSurface{}
 	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
 
-	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, &latch{w: &bytes.Buffer{}})
+	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, command.NewLatch(&bytes.Buffer{}))
 
 	if len(ev.Inventoried) != 1 || ev.Inventoried[0] != streamRegistry+"@"+indexDigest {
 		t.Fatalf("inventoried = %v, want the one artifact the tag names", ev.Inventoried)
@@ -470,7 +472,7 @@ func TestContinuousSingleManifest(t *testing.T) {
 // hand-built surface — and it must still report rather than panic.
 func TestContinuousUnusableSigner(t *testing.T) {
 	forge := &storeForgeStream{}
-	e := streamEnv(t, forge, scriptedOCI{resolved: indexDigest, index: twoArchIndex}, nil)
+	e := streamEnv(t, forge, clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex}, nil)
 
 	s := streamSurface()
 	broken := "^https://forge(.example"
@@ -480,7 +482,7 @@ func TestContinuousUnusableSigner(t *testing.T) {
 	surface := level.PublishSurface{}
 	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
 
-	la.dependencyOnContinuous(t.Context(), e, ev, &surface, s, forge, &latch{w: &bytes.Buffer{}})
+	la.dependencyOnContinuous(t.Context(), e, ev, &surface, s, forge, command.NewLatch(&bytes.Buffer{}))
 
 	if len(surface.Missing) != 1 || !strings.Contains(surface.Missing[0], "does not compile") {
 		t.Fatalf("missing = %v, want the unusable pattern reported", surface.Missing)
@@ -492,7 +494,7 @@ func TestContinuousUnusableSigner(t *testing.T) {
 // nothing rather than found nothing.
 func TestContinuousWithoutTrustMaterial(t *testing.T) {
 	forge := &storeForgeStream{}
-	e := streamEnv(t, forge, scriptedOCI{resolved: indexDigest, index: twoArchIndex}, nil)
+	e := streamEnv(t, forge, clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex}, nil)
 
 	e.withoutTrust()
 
@@ -500,7 +502,7 @@ func TestContinuousWithoutTrustMaterial(t *testing.T) {
 	surface := level.PublishSurface{}
 	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
 
-	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, &latch{w: &bytes.Buffer{}})
+	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, command.NewLatch(&bytes.Buffer{}))
 
 	if len(surface.Missing) != 1 || !strings.Contains(surface.Missing[0], "no trust material") {
 		t.Fatalf("missing = %v, want the run to say it could prove nothing", surface.Missing)
@@ -551,7 +553,7 @@ func TestSurfaceSetShapes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			forge := &storeForgeStream{}
-			e := streamEnv(t, forge, scriptedOCI{}, nil)
+			e := streamEnv(t, forge, clitest.ScriptedOCI{}, nil)
 
 			ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 			la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
@@ -560,7 +562,7 @@ func TestSurfaceSetShapes(t *testing.T) {
 				la.surfaces = tc.surfaces
 			}
 
-			la.gatherDependency(t.Context(), e, ev, forge, &latch{w: &bytes.Buffer{}})
+			la.gatherDependency(t.Context(), e, ev, forge, command.NewLatch(&bytes.Buffer{}))
 
 			if got := len(ev.PublishSurfaces); got != len(tc.want) {
 				t.Fatalf("%d surface(s) looked at, want %d: %+v", got, len(tc.want), ev.PublishSurfaces)
@@ -598,7 +600,7 @@ func TestNoFallbackBetweenSurfaces(t *testing.T) {
 	}}
 
 	e := streamEnv(t, forge,
-		scriptedOCI{resolved: indexDigest, index: twoArchIndex},
+		clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 		map[string]*trust.Verified{"inventory": invVerified, "decision": vexVerified})
 
 	kind := population.SurfaceRelease
@@ -608,7 +610,7 @@ func TestNoFallbackBetweenSurfaces(t *testing.T) {
 		surfaces: []population.Surface{{Kind: &kind}, streamSurface()},
 	}
 
-	la.gatherDependency(t.Context(), e, ev, forge, &latch{w: &bytes.Buffer{}})
+	la.gatherDependency(t.Context(), e, ev, forge, command.NewLatch(&bytes.Buffer{}))
 
 	if len(ev.PublishSurfaces) != 2 {
 		t.Fatalf("%d surface(s) looked at, want both", len(ev.PublishSurfaces))
@@ -660,7 +662,7 @@ func TestStrangerDeclaresItsOwnSurface(t *testing.T) {
 	}}
 
 	e := streamEnv(t, forge,
-		scriptedOCI{resolved: indexDigest, index: twoArchIndex},
+		clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 		map[string]*trust.Verified{"inventory": invVerified, "decision": vexVerified})
 
 	dir := t.TempDir()
@@ -674,9 +676,9 @@ func TestStrangerDeclaresItsOwnSurface(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if code := runIn(t, e, []string{
+	if code := e.run(t.Context(), []string{
 		"level", "--repo", "atelier/loom", "--policy", path, "--out-dir", outDir,
-	}, &stdout, &stderr); code != exitOK {
+	}, &stdout, &stderr); code != command.ExitOK {
 		t.Fatalf("the stranger's board exited %d:\n%s\n%s", code, stdout.String(), stderr.String())
 	}
 
@@ -766,10 +768,10 @@ func TestContinuousPublishWithoutDecisionDocument(t *testing.T) {
 			}}
 
 			e := streamEnv(t, forge,
-				scriptedOCI{resolved: indexDigest, index: twoArchIndex},
+				clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 				map[string]*trust.Verified{"inventory": invVerified})
 
-			e.newScanner = func() osv.Scanner { return tc.scanner }
+			e.NewScanner = func() osv.Scanner { return tc.scanner }
 
 			ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 			la := &levelArgs{
@@ -777,7 +779,7 @@ func TestContinuousPublishWithoutDecisionDocument(t *testing.T) {
 				surfaces: []population.Surface{streamSurface()},
 			}
 
-			la.gatherDependency(t.Context(), e, ev, forge, &latch{w: &bytes.Buffer{}})
+			la.gatherDependency(t.Context(), e, ev, forge, command.NewLatch(&bytes.Buffer{}))
 
 			if len(ev.PublishSurfaces) != 1 || !ev.PublishSurfaces[0].Reached() {
 				t.Errorf("the stream was not reached: %v", ev.PublishSurfaces)

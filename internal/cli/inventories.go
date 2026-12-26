@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/report"
@@ -60,7 +61,7 @@ type dependencyGraph interface {
 
 // releaseInventoriesArgs is the mode's whole argument surface.
 type releaseInventoriesArgs struct {
-	policy          policyFlag
+	policy          command.PolicyFlag
 	classes         string
 	evidenceClasses string
 	repo            string
@@ -76,11 +77,11 @@ type releaseInventoriesArgs struct {
 }
 
 // parseReleaseInventoriesArgs parses and validates the flags.
-func parseReleaseInventoriesArgs(e *env, args []string) (*releaseInventoriesArgs, error) {
+func parseReleaseInventoriesArgs(e *deriveEnv, args []string) (*releaseInventoriesArgs, error) {
 	ia := &releaseInventoriesArgs{}
 
 	flags := flag.NewFlagSet("stele derive inventories", flag.ContinueOnError)
-	ia.policy.register(flags, ": the plans' judgment and the documents' names (required)")
+	ia.policy.Register(flags, ": the plans' judgment and the documents' names (required)")
 	flags.StringVar(&ia.classes, "classes", "", "comma-separated classes whose build legs ran (required)")
 	flags.StringVar(&ia.evidenceClasses, "evidence-classes", "",
 		"comma-separated classes the release's evidence declares, which the plans are judged for"+
@@ -99,14 +100,14 @@ func parseReleaseInventoriesArgs(e *env, args []string) (*releaseInventoriesArgs
 			" kind must cover each")
 	flags.StringVar(&ia.outDir, "out-dir", "", "where every document is written (required)")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
 	ia.plans = flags.Args()
 
 	if err := ia.check(); err != nil {
-		return nil, usageOf(flags.Name(), err)
+		return nil, command.UsageOf(flags.Name(), err)
 	}
 
 	return ia, nil
@@ -116,7 +117,7 @@ func parseReleaseInventoriesArgs(e *env, args []string) (*releaseInventoriesArgs
 // that contradict each other.
 func (ia *releaseInventoriesArgs) check() error {
 	switch {
-	case ia.policy.path == "":
+	case ia.policy.Path == "":
 		return errors.New("--policy is required")
 	case strings.Trim(ia.classes, ",") == "":
 		return errors.New("--classes is required — a release that ran no build leg ships nothing to describe")
@@ -139,18 +140,20 @@ func (ia *releaseInventoriesArgs) check() error {
 type inventoriesRun struct {
 	// dst is the output directory, opened.
 	dst    *os.Root
-	e      *env
+	e      *deriveEnv
 	ia     *releaseInventoriesArgs
 	pol    *assert.Policy
 	suffix string
 	base   string
-	out    *latch
+	out    *command.Latch
 }
 
 // runDeriveInventories derives the release's inventories and prints
 // the list of documents the release decision covers.
-func runDeriveInventories(ctx context.Context, e *env, ia *releaseInventoriesArgs, doc io.Writer, out *latch) error {
-	loaded, err := ia.policy.load()
+func runDeriveInventories(
+	ctx context.Context, e *deriveEnv, ia *releaseInventoriesArgs, doc io.Writer, out *command.Latch,
+) error {
+	loaded, err := ia.policy.Load()
 	if err != nil {
 		return fmt.Errorf("derive inventories: %w", err)
 	}
@@ -166,7 +169,7 @@ func runDeriveInventories(ctx context.Context, e *env, ia *releaseInventoriesArg
 	if err != nil {
 		return fmt.Errorf("derive inventories: --out-dir: %w", err)
 	}
-	defer closeSession(dst, e.stderr)
+	defer command.CloseSession(dst, e.Stderr)
 
 	run := &inventoriesRun{e: e, ia: ia, dst: dst, pol: pol, suffix: *ev.SBOMSuffix, base: baseName(ia), out: out}
 
@@ -190,11 +193,11 @@ func runDeriveInventories(ctx context.Context, e *env, ia *releaseInventoriesArg
 		return err
 	}
 
-	if out.err == nil {
-		out.err = jsonx.Encode(doc, covered)
+	if out.Err == nil {
+		out.Err = jsonx.Encode(doc, covered)
 	}
 
-	out.logf("decision population: %s", strings.Join(quoteAll(covered), ","))
+	out.Logf("decision population: %s", strings.Join(quoteAll(covered), ","))
 
 	return nil
 }
@@ -275,7 +278,7 @@ func (r *inventoriesRun) fromBinaries(carries []string) ([]string, error) {
 		return nil, err
 	}
 
-	r.out.logf("%s: %d packages from %d binary leg(s) of %s", r.viewName(), len(document.Packages), legs,
+	r.out.Logf("%s: %d packages from %d binary leg(s) of %s", r.viewName(), len(document.Packages), legs,
 		strings.Join(carries, ","))
 
 	// The release decides as one release: one population member, the
@@ -306,7 +309,7 @@ func (r *inventoriesRun) fromPlans(ctx context.Context) ([]string, error) {
 			return nil, werr
 		}
 
-		r.out.logf("%s: %d packages", name, len(document.Packages))
+		r.out.Logf("%s: %d packages", name, len(document.Packages))
 
 		docs = append(docs, document)
 		covered[name] = true
@@ -316,7 +319,7 @@ func (r *inventoriesRun) fromPlans(ctx context.Context) ([]string, error) {
 		return nil, cerr
 	}
 
-	view, err := sbom.Union(r.base+"@v"+r.ia.version, r.ia.created, "stele-"+selfVersion(), docs)
+	view, err := sbom.Union(r.base+"@v"+r.ia.version, r.ia.created, creator(), docs)
 	if err != nil {
 		return nil, err
 	}
@@ -325,7 +328,7 @@ func (r *inventoriesRun) fromPlans(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 
-	r.out.logf("%s: %d packages aggregated from %d artifact(s)", r.viewName(), len(view.Packages)-1, len(docs))
+	r.out.Logf("%s: %d packages aggregated from %d artifact(s)", r.viewName(), len(view.Packages)-1, len(docs))
 
 	// The view bears no decision of its own (#492): it is not listed.
 	list := make([]string, 0, len(covered))
@@ -354,7 +357,7 @@ func (r *inventoriesRun) judgePlans() ([]assert.PlanEntry, error) {
 		files = append(files, assert.PlanFile{Name: path, Content: content})
 	}
 
-	rep := assert.Plans(r.pol, splitList(r.ia.evidenceClasses), files, report.NewJournal(), r.out.logf)
+	rep := assert.Plans(r.pol, splitList(r.ia.evidenceClasses), files, report.NewJournal(), r.out.Logf)
 	if !rep.Passed() {
 		findings := make([]string, 0, len(rep.Findings()))
 		for _, f := range rep.Findings() {
@@ -526,7 +529,7 @@ func (r *inventoriesRun) withoutPlans(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 
-	r.out.logf("%s: %d packages from the forge's dependency graph", r.viewName(), len(document.Packages))
+	r.out.Logf("%s: %d packages from the forge's dependency graph", r.viewName(), len(document.Packages))
 
 	return []string{""}, nil
 }
@@ -541,12 +544,12 @@ func (r *inventoriesRun) write(name string, document *sbom.Document) error {
 		return err
 	}
 
-	f, err := r.dst.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, sharedRW)
+	f, err := r.dst.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, command.SharedRW)
 	if err != nil {
 		return fmt.Errorf("derive inventories: --out-dir: %w", err)
 	}
 
-	if err := encodeInto(f, func(w io.Writer) error { return jsonx.Encode(w, document) }); err != nil {
+	if err := command.EncodeInto(f, func(w io.Writer) error { return jsonx.Encode(w, document) }); err != nil {
 		return fmt.Errorf("derive inventories: --out-dir: %s: %w", name, err)
 	}
 

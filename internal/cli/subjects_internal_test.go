@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 const subjectsFixtures = "../release/testdata/subjects"
@@ -51,13 +54,13 @@ func TestDeriveSubjectsFileClass(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runDeriveIn(t, newTestEnv(t), []string{
+	code := runDeriveIn(t, newDeriveTestEnv(t), []string{
 		"subjects", "--policy", subjectsPolicy, "--class", "go-binary",
 		"--expected", filepath.Join(subjectsFixtures, "go", "expected.json"),
 		"--dir", filepath.Join(subjectsFixtures, "go", "assets"),
 		"--subjects-out", subjects, "--leg-subjects-out", legs,
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("exit %d, stderr: %s", code, stderr.String())
 	}
 
@@ -85,13 +88,13 @@ func TestDeriveSubjectsPgrxClass(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runDeriveIn(t, newTestEnv(t), []string{
+	code := runDeriveIn(t, newDeriveTestEnv(t), []string{
 		"subjects", "--policy", subjectsPolicy, "--class", "pgrx-extension",
 		"--expected", filepath.Join(subjectsFixtures, "pgrx", "expected.json"),
 		"--dir", filepath.Join(subjectsFixtures, "pgrx", "assets"),
 		"--leg-subjects-out", legs,
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("exit %d, stderr: %s", code, stderr.String())
 	}
 
@@ -116,13 +119,13 @@ func TestDeriveSubjectsRegistryClass(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runDeriveIn(t, newTestEnv(t), []string{
+	code := runDeriveIn(t, newDeriveTestEnv(t), []string{
 		"subjects", "--policy", subjectsPolicy, "--class", "pgrx-extension-image",
 		"--expected", filepath.Join(subjectsFixtures, "images", "expected.json"),
 		"--dir", filepath.Join(subjectsFixtures, "images", "digests"),
 		"--registry-subjects-out", registry,
 	}, &stdout, &stderr)
-	if code != exitOK {
+	if code != command.ExitOK {
 		t.Fatalf("exit %d, stderr: %s", code, stderr.String())
 	}
 
@@ -214,8 +217,8 @@ func TestDeriveSubjectsUsage(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
 			args := append([]string{"subjects"}, tc.args...)
-			if code := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitUsage {
-				t.Errorf("exit %d, want %d (stderr: %s)", code, exitUsage, stderr.String())
+			if code := runDeriveIn(t, newDeriveTestEnv(t), args, &stdout, &stderr); code != command.ExitUsage {
+				t.Errorf("exit %d, want %d (stderr: %s)", code, command.ExitUsage, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -292,8 +295,8 @@ func TestDeriveSubjectsRefusals(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			if code := runDeriveIn(t, newTestEnv(t), args, &stdout, &stderr); code != exitRefused {
-				t.Errorf("exit %d, want %d (stderr: %s)", code, exitRefused, stderr.String())
+			if code := runDeriveIn(t, newDeriveTestEnv(t), args, &stdout, &stderr); code != command.ExitRefused {
+				t.Errorf("exit %d, want %d (stderr: %s)", code, command.ExitRefused, stderr.String())
 			}
 
 			if !strings.Contains(stderr.String(), tc.want) {
@@ -327,9 +330,11 @@ func TestDeriveSubjectsPlacementFailures(t *testing.T) {
 
 		bad := filepath.Join(t.TempDir(), "missing", "subjects")
 
-		code := runDeriveIn(t, newTestEnv(t), append(append([]string{}, goArgs...), "--subjects-out", bad), &stdout, &stderr)
-		if code != exitRefused {
-			t.Errorf("exit %d, want %d", code, exitRefused)
+		code := runDeriveIn(
+			t, newDeriveTestEnv(t), append(append([]string{}, goArgs...), "--subjects-out", bad), &stdout, &stderr,
+		)
+		if code != command.ExitRefused {
+			t.Errorf("exit %d, want %d", code, command.ExitRefused)
 		}
 
 		want := "derive subjects: writing the lines: --subjects-out: open " + bad
@@ -343,8 +348,8 @@ func TestDeriveSubjectsPlacementFailures(t *testing.T) {
 
 		var stderr bytes.Buffer
 
-		if code := runDeriveIn(t, newTestEnv(t), goArgs, failWriterI{}, &stderr); code != exitIO {
-			t.Errorf("exit %d, want %d (stderr: %s)", code, exitIO, stderr.String())
+		if code := runDeriveIn(t, newDeriveTestEnv(t), goArgs, clitest.FailWriter{}, &stderr); code != command.ExitIO {
+			t.Errorf("exit %d, want %d (stderr: %s)", code, command.ExitIO, stderr.String())
 		}
 	})
 }

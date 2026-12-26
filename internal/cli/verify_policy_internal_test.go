@@ -11,11 +11,14 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
@@ -121,44 +124,46 @@ func TestVerifyPolicyMirrorsTheLoader(t *testing.T) {
 		content string
 		code    int
 	}{
-		{"the smallest policy", cleanPolicy, exitOK},
-		{"a policy declaring an evidence section", cleanEvidencePolicy, exitOK},
+		{"the smallest policy", cleanPolicy, command.ExitOK},
+		{"a policy declaring an evidence section", cleanEvidencePolicy, command.ExitOK},
 		{
 			"a policy still carrying the version number",
-			strings.Replace(cleanPolicy, `"issuer":`, `"schema": 11, "issuer":`, 1), exitRefused,
+			strings.Replace(cleanPolicy, `"issuer":`, `"schema": 11, "issuer":`, 1), command.ExitRefused,
 		},
 		{
 			// proofFloor as a string is the shape the live incident
 			// carried before it became a floor-with-a-from.
 			"a policy whose proofFloor is a string",
 			strings.Replace(cleanEvidencePolicy, `"classes"`,
-				`"proofFloor": "certificate-transparency", "classes"`, 1), exitRefused,
+				`"proofFloor": "certificate-transparency", "classes"`, 1), command.ExitRefused,
 		},
 		{
 			"a policy declaring a key this engine has no field for",
-			strings.Replace(cleanPolicy, `"issuer":`, `"sourceLevel": 4, "issuer":`, 1), exitRefused,
+			strings.Replace(cleanPolicy, `"issuer":`, `"sourceLevel": 4, "issuer":`, 1), command.ExitRefused,
 		},
 		{
 			"a document carrying no issuer",
-			strings.Replace(cleanPolicy, `"issuer": "https://token.actions.githubusercontent.com",`, ``, 1), exitRefused,
+			strings.Replace(cleanPolicy, `"issuer": "https://token.actions.githubusercontent.com",`, ``, 1), command.ExitRefused,
 		},
 		// The stele#247 reshape, measured from outside in both
 		// directions: the scoped shape loads, and the block it replaced
 		// refuses here rather than at whatever verb the consumer next
 		// runs.
-		{"a policy naming both approval scopes", bothScopesPolicy, exitOK},
-		{"a policy carrying the pre-scopes block", preScopesPolicy, exitRefused},
+		{"a policy naming both approval scopes", bothScopesPolicy, command.ExitOK},
+		{"a policy carrying the pre-scopes block", preScopesPolicy, command.ExitRefused},
 	}
 
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
 
-			path := writePolicy(t, row.content)
+			path := clitest.WritePolicy(t, row.content)
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, newTestEnv(t), []string{"verify", modePolicy, "--policy", path}, &stdout, &stderr)
+			code := newVerifyEnv(clitest.NewEnv(t)).run(
+				t.Context(), []string{"verify", modePolicy, "--policy", path}, &stdout, &stderr,
+			)
 			if code != row.code {
 				t.Errorf("exit = %d, want %d (stderr: %s)", code, row.code, stderr.String())
 			}
@@ -170,7 +175,7 @@ func TestVerifyPolicyMirrorsTheLoader(t *testing.T) {
 			want := loaderVerdict(row.content)
 
 			switch row.code {
-			case exitOK:
+			case command.ExitOK:
 				if want != "" {
 					t.Fatalf("the row claims this document loads, and the loader refuses it: %s", want)
 				}
@@ -235,9 +240,11 @@ func TestVerifyPolicyRefusesItsOwnUsage(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, newTestEnv(t), append([]string{"verify", modePolicy}, row.args...), &stdout, &stderr)
-			if code != exitUsage {
-				t.Errorf("exit = %d, want exitUsage — a usage error is not a document verdict", code)
+			code := newVerifyEnv(clitest.NewEnv(t)).run(
+				t.Context(), append([]string{"verify", modePolicy}, row.args...), &stdout, &stderr,
+			)
+			if code != command.ExitUsage {
+				t.Errorf("exit = %d, want a usage error — a usage error is not a document verdict", code)
 			}
 
 			if got := stderr.String(); !strings.Contains(got, row.want) {
@@ -261,9 +268,11 @@ func TestVerifyPolicyRefusesAnUnknownFlag(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code := runIn(t, newTestEnv(t), []string{"verify", modePolicy, "--kind", "assert"}, &stdout, &stderr)
-	if code != exitUsage {
-		t.Errorf("exit = %d, want exitUsage", code)
+	code := newVerifyEnv(clitest.NewEnv(t)).run(
+		t.Context(), []string{"verify", modePolicy, "--kind", "assert"}, &stdout, &stderr,
+	)
+	if code != command.ExitUsage {
+		t.Errorf("exit = %d, want a usage error", code)
 	}
 }
 
@@ -273,14 +282,14 @@ func TestVerifyPolicyRefusesAnUnknownFlag(t *testing.T) {
 // called; a clean load and a refusal must both complete without
 // touching any of them.
 func TestVerifyPolicyReachesNothing(t *testing.T) {
-	e := newTestEnv(t)
+	e := newVerifyEnv(clitest.NewEnv(t))
 
-	e.newBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
+	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
 		t.Error("the load-check built a bundle verifier — it holds no trust material")
 
-		return nil, errSinkI
+		return nil, io.ErrClosedPipe
 	}
-	e.newStore = func(bool) verify.Store {
+	e.NewStore = func(bool) verify.Store {
 		t.Error("the load-check opened the attestation store — it reads no evidence")
 
 		return nil
@@ -288,29 +297,29 @@ func TestVerifyPolicyReachesNothing(t *testing.T) {
 	e.openHistory = func(context.Context, string, *policy.ProtectedBranch) (*chain.History, error) {
 		t.Error("the load-check opened a repository — it walks no history")
 
-		return nil, errSinkI
+		return nil, io.ErrClosedPipe
 	}
-	e.resolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) {
+	e.ResolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) {
 		t.Error("the load-check resolved a trusted root — TUF is a network reach")
 
-		return nil, errSinkI
+		return nil, io.ErrClosedPipe
 	}
 
-	clean := writePolicy(t, cleanPolicy)
-	refused := writePolicy(t, strings.Replace(cleanPolicy, `"issuer":`, `"sourceLevel": 4, "issuer":`, 1))
+	clean := clitest.WritePolicy(t, cleanPolicy)
+	refused := clitest.WritePolicy(t, strings.Replace(cleanPolicy, `"issuer":`, `"sourceLevel": 4, "issuer":`, 1))
 
 	for _, row := range []struct {
 		name string
 		path string
 		want int
 	}{
-		{"a clean load", clean, exitOK},
-		{"a refusal", refused, exitRefused},
+		{"a clean load", clean, command.ExitOK},
+		{"a refusal", refused, command.ExitRefused},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 
-			code := runIn(t, e, []string{"verify", modePolicy, "--policy", row.path}, &stdout, &stderr)
+			code := e.run(t.Context(), []string{"verify", modePolicy, "--policy", row.path}, &stdout, &stderr)
 			if code != row.want {
 				t.Errorf("exit = %d, want %d", code, row.want)
 			}
@@ -322,13 +331,13 @@ func TestVerifyPolicyReachesNothing(t *testing.T) {
 // loader's refusal and the command's own usage error. A clean load
 // writes nothing, so there is no stream on it to fail.
 func TestVerifyPolicyStreamGuards(t *testing.T) {
-	refused := writePolicy(t, strings.Replace(cleanEvidencePolicy, `"issuer":`, `"sourceLevel": 4, "issuer":`, 1))
+	refused := clitest.WritePolicy(t, strings.Replace(cleanEvidencePolicy, `"issuer":`, `"sourceLevel": 4, "issuer":`, 1))
 
 	t.Run("a refused document", func(t *testing.T) {
-		sweepIn(t, newTestEnv(t), []string{"verify", modePolicy, "--policy", refused})
+		newVerifyEnv(clitest.NewEnv(t)).sweep(t, []string{"verify", modePolicy, "--policy", refused})
 	})
 
 	t.Run("a usage refusal", func(t *testing.T) {
-		sweepIn(t, newTestEnv(t), []string{"verify", modePolicy})
+		newVerifyEnv(clitest.NewEnv(t)).sweep(t, []string{"verify", modePolicy})
 	})
 }

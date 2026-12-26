@@ -34,6 +34,7 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/board"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/level"
@@ -50,10 +51,10 @@ type boardArgs struct {
 	owner, name string
 	outDir      string
 	published   string
-	policy      policyFlag
+	policy      command.PolicyFlag
 	ref         string
 	notesRef    string
-	root        rootFlags
+	root        command.RootFlags
 }
 
 // plan is what one run answers for: the cells it measures, and the
@@ -92,14 +93,14 @@ const boardName = "stele level"
 
 // levelBoard measures every cell the population holds and publishes
 // it under --out-dir.
-func levelBoard(ctx context.Context, e *env, args []string) error {
+func levelBoard(ctx context.Context, e *levelEnv, args []string) error {
 	opts, err := parseBoardArgs(e, args)
 	if err != nil {
 		return err
 	}
 
-	out := e.progress(false)
-	forge := e.newForge()
+	out := e.Progress(false)
+	forge := e.NewForge()
 
 	p, err := opts.plan(ctx, forge, out)
 	if err != nil {
@@ -110,13 +111,13 @@ func levelBoard(ctx context.Context, e *env, args []string) error {
 	// repository fetched once, and the whole of it removed at the end
 	// (stele#384). A run with a source cell and no usable git refuses
 	// before it measures anything.
-	git := e.newGitSession(gitfetch.Want{Branches: []string{opts.ref}, NotesRefs: []string{opts.notesRef}}, out.logf)
+	git := e.NewGitSession(gitfetch.Want{Branches: []string{opts.ref}, NotesRefs: []string{opts.notesRef}}, out.Logf)
 	if p.hasSource() {
 		if err = git.Check(ctx); err != nil {
-			return usageOf(boardName, err)
+			return command.UsageOf(boardName, err)
 		}
 	}
-	defer closeSession(git, e.stderr)
+	defer command.CloseSession(git, e.Stderr)
 
 	b := board.Board{Dir: opts.outDir}
 
@@ -130,8 +131,8 @@ func levelBoard(ctx context.Context, e *env, args []string) error {
 		return err
 	}
 
-	if out.err != nil {
-		return asOutput(out.err)
+	if out.Err != nil {
+		return command.AsOutput(out.Err)
 	}
 
 	return boardVerdict(kept, drifted)
@@ -153,9 +154,9 @@ func (opts *boardArgs) seed(b board.Board) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, board.ErrNotEmpty):
-		return usageOf(boardName, err)
+		return command.UsageOf(boardName, err)
 	default:
-		return asOutput(fmt.Errorf("%s: %w", boardName, err))
+		return command.AsOutput(fmt.Errorf("%s: %w", boardName, err))
 	}
 }
 
@@ -164,7 +165,7 @@ func (opts *boardArgs) seed(b board.Board) error {
 // pruned. It counts the cells whose published level stood because they
 // cannot be judged now.
 func (opts *boardArgs) publish(
-	ctx context.Context, e *env, b board.Board, p plan, forge gh.Forge, git *gitfetch.Session, out *latch,
+	ctx context.Context, e *levelEnv, b board.Board, p plan, forge gh.Forge, git *gitfetch.Session, out *command.Latch,
 ) (int, error) {
 	if err := opts.seed(b); err != nil {
 		return 0, err
@@ -177,20 +178,20 @@ func (opts *boardArgs) publish(
 
 		// What an interrupted run could not read is not evidence, so
 		// the cell it was measuring is not published, nor any after it.
-		if err := interrupted(ctx); err != nil {
+		if err := command.Interrupted(ctx); err != nil {
 			return 0, err
 		}
 
 		outcome, err := b.Publish(c, assessment)
 		if err != nil {
-			return 0, asOutput(err)
+			return 0, command.AsOutput(err)
 		}
 
 		if outcome == board.Kept {
 			kept++
 		}
 
-		out.logf("level: %s: %s", c, outcome)
+		out.Logf("level: %s: %s", c, outcome)
 	}
 
 	if err := opts.prune(b, p, out); err != nil {
@@ -203,18 +204,18 @@ func (opts *boardArgs) publish(
 // compare holds the measured board against the published one, when
 // the run was given one, naming every cell that drifts. It returns how
 // many did.
-func (opts *boardArgs) compare(b board.Board, out *latch) (int, error) {
+func (opts *boardArgs) compare(b board.Board, out *command.Latch) (int, error) {
 	if opts.published == "" {
 		return 0, nil
 	}
 
 	drift, err := b.Compare(board.Board{Dir: opts.published})
 	if err != nil {
-		return 0, asOutput(fmt.Errorf("level: %w", err))
+		return 0, command.AsOutput(fmt.Errorf("level: %w", err))
 	}
 
 	for _, d := range drift {
-		out.logf("level: drift: %s", d)
+		out.Logf("level: drift: %s", d)
 	}
 
 	return len(drift), nil
@@ -233,13 +234,13 @@ func boardVerdict(kept, drifted int) error {
 	var drift, unjudged error
 
 	if drifted > 0 {
-		drift = asRefused(fmt.Errorf(
+		drift = command.AsRefused(fmt.Errorf(
 			"%s: %d cell(s) on the published board disagree with the measurement", boardName, drifted,
 		))
 	}
 
 	if kept > 0 {
-		unjudged = asBlind(fmt.Errorf(
+		unjudged = command.AsBlind(fmt.Errorf(
 			"%s: %d cell(s) were judged before and cannot be judged now;"+
 				" the published judgments stand — investigate", boardName, kept,
 		))
@@ -250,24 +251,24 @@ func boardVerdict(kept, drifted int) error {
 
 // plan enumerates what this run answers for, through the population
 // component and nothing else.
-func (opts *boardArgs) plan(ctx context.Context, forge gh.Forge, out *latch) (plan, error) {
+func (opts *boardArgs) plan(ctx context.Context, forge gh.Forge, out *command.Latch) (plan, error) {
 	var declared *population.Declaration
 
-	if opts.policy.path != "" {
-		doc, err := opts.policy.load()
+	if opts.policy.Path != "" {
+		doc, err := opts.policy.Load()
 		if err != nil {
 			// This call site's verb, on the one line the cause reaches:
 			// the loader names none, and a board that refused before it
 			// planned publishes no document to carry one.
-			return plan{}, asBlind(fmt.Errorf("level: %w", err))
+			return plan{}, command.AsBlind(fmt.Errorf("level: %w", err))
 		}
 
 		declared = doc.Population
 	}
 
-	pop, err := resolvePopulation(ctx, population.Scope{Org: opts.org, Repo: opts.repo}, forge, declared)
+	pop, err := population.Resolve(ctx, population.Scope{Org: opts.org, Repo: opts.repo}, forge, declared)
 	if err != nil {
-		return plan{}, asBlind(fmt.Errorf("level: the population could not be enumerated: %w", err))
+		return plan{}, command.AsBlind(fmt.Errorf("level: the population could not be enumerated: %w", err))
 	}
 
 	grid := pop.Grid()
@@ -280,7 +281,7 @@ func (opts *boardArgs) plan(ctx context.Context, forge gh.Forge, out *latch) (pl
 	p := plan{cells: cells, unlooked: pop.UnexercisedRoster(), set: pop}
 
 	for _, name := range p.unlooked {
-		out.logf("level: %s: not looked at — outside the declared enumeration coverage;"+
+		out.Logf("level: %s: not looked at — outside the declared enumeration coverage;"+
 			" its published cells stand", name)
 	}
 
@@ -304,14 +305,14 @@ func (opts *boardArgs) plan(ctx context.Context, forge gh.Forge, out *latch) (pl
 // so the run publishes nothing, removes any cell that declaration
 // used to hold, and exits clean. An exclusion produces nothing: no
 // finding, no count, no cell, and no exit code either.
-func (opts *boardArgs) empty(out *latch) error {
+func (opts *boardArgs) empty(out *command.Latch) error {
 	if opts.repo != "" {
-		out.logf("level: %s bears evidence on no track — nothing to publish", opts.repo)
+		out.Logf("level: %s bears evidence on no track — nothing to publish", opts.repo)
 
 		return nil
 	}
 
-	return asBlind(fmt.Errorf(
+	return command.AsBlind(fmt.Errorf(
 		"level: %s's population holds no cell — a board over nobody publishes nothing", opts.org,
 	))
 }
@@ -319,7 +320,7 @@ func (opts *boardArgs) empty(out *latch) error {
 // measure judges one cell through the single-cell path, so the board
 // and `stele level <track> --repo …` cannot answer differently.
 func (opts *boardArgs) measure(
-	ctx context.Context, e *env, c board.Cell, p plan, forge gh.Forge, git *gitfetch.Session, out *latch,
+	ctx context.Context, e *levelEnv, c board.Cell, p plan, forge gh.Forge, git *gitfetch.Session, out *command.Latch,
 ) *level.Assessment {
 	la := &levelArgs{
 		track: c.Track.Key(), owner: opts.owner, name: c.Repo,
@@ -344,14 +345,14 @@ func (opts *boardArgs) measure(
 // run this one knows nothing about — and a run over an organisation
 // spares the members it could not look at, for the same reason at a
 // different grain.
-func (opts *boardArgs) prune(b board.Board, p plan, out *latch) error {
+func (opts *boardArgs) prune(b board.Board, p plan, out *command.Latch) error {
 	removed, err := opts.removals(b, p)
 	if err != nil {
-		return asOutput(fmt.Errorf("level: %w", err))
+		return command.AsOutput(fmt.Errorf("level: %w", err))
 	}
 
 	for _, c := range removed {
-		out.logf("level: %s: %s (outside the declared population)", c, board.Removed)
+		out.Logf("level: %s: %s (outside the declared population)", c, board.Removed)
 	}
 
 	return nil
@@ -367,7 +368,7 @@ func (opts *boardArgs) removals(b board.Board, p plan) ([]board.Cell, error) {
 
 // parseBoardArgs parses the board form's flags and refuses a run that
 // names no one population or nowhere to publish it.
-func parseBoardArgs(e *env, args []string) (*boardArgs, error) {
+func parseBoardArgs(e *levelEnv, args []string) (*boardArgs, error) {
 	opts := &boardArgs{}
 
 	fs := flag.NewFlagSet(boardName, flag.ContinueOnError)
@@ -379,13 +380,13 @@ func parseBoardArgs(e *env, args []string) (*boardArgs, error) {
 	fs.StringVar(&opts.published, "published", "",
 		"the board as published: --out-dir (which must be empty) is seeded from it, measured over, and "+
 			"compared with it, every differing cell a finding")
-	opts.policy.register(fs,
+	opts.policy.Register(fs,
 		", whose declared population scopes the board (membership only: no declaration reaches a verdict)")
 	fs.StringVar(&opts.ref, "ref", defaultBranch, "fully qualified branch ref to measure")
 	fs.StringVar(&opts.notesRef, "notes-ref", defaultNotesRef, "fully qualified notes ref carrying the source chain")
-	opts.root.register(fs)
+	opts.root.Register(fs)
 
-	if err := e.parse(fs, args); err != nil {
+	if err := e.Parse(fs, args); err != nil {
 		return nil, err
 	}
 
@@ -394,17 +395,17 @@ func parseBoardArgs(e *env, args []string) (*boardArgs, error) {
 		// Two populations is two questions; answering one and
 		// labelling it the other is how a measurement stops meaning
 		// anything. The single-cell form refuses the same pair.
-		return nil, usageOf(fs.Name(), errors.New("--repo and --org name two different populations — choose one"))
+		return nil, command.UsageOf(fs.Name(), errors.New("--repo and --org name two different populations — choose one"))
 	case opts.org == "" && opts.repo == "":
-		return nil, usageOf(fs.Name(), errors.New("--out-dir publishes a board, so --org or --repo is required"))
+		return nil, command.UsageOf(fs.Name(), errors.New("--out-dir publishes a board, so --org or --repo is required"))
 	case opts.outDir == "":
 		// The track-less form measures every track, and there is
 		// nowhere but a directory to put the answer: one document per
 		// cell is the format, and there is no combined one.
-		return nil, usageOf(fs.Name(), errors.New(levelCommand().required()+"\n"+
+		return nil, command.UsageOf(fs.Name(), errors.New(levelCommand(e).Required()+"\n"+
 			boardName+": or --out-dir <dir> to publish every track as its own document"))
 	case opts.published != "" && samePath(opts.published, opts.outDir):
-		return nil, usageOf(fs.Name(), errors.New(
+		return nil, command.UsageOf(fs.Name(), errors.New(
 			"--published and --out-dir are one directory — a board compared with itself never drifts",
 		))
 	case opts.repo == "":
@@ -415,7 +416,7 @@ func parseBoardArgs(e *env, args []string) (*boardArgs, error) {
 
 	owner, name, ok := strings.Cut(opts.repo, "/")
 	if !ok || owner == "" || name == "" {
-		return nil, usageOf(fs.Name(), errors.New("--repo must be owner/repo"))
+		return nil, command.UsageOf(fs.Name(), errors.New("--repo must be owner/repo"))
 	}
 
 	opts.owner, opts.name = owner, name

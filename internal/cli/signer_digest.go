@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/workflow"
 )
@@ -27,7 +28,7 @@ const deriveSignerDigest = "signer-digest"
 
 // signerDigestArgs is everything the mode reads.
 type signerDigestArgs struct {
-	policy    policyFlag
+	policy    command.PolicyFlag
 	workflows string
 	workflow  string
 	repo      string
@@ -36,11 +37,11 @@ type signerDigestArgs struct {
 // parseSignerDigestArgs reads the flag surface. Exactly one of --workflows
 // and --workflow names the tree: a directory is a repository's whole
 // workflow set, a file is the one workflow a caller is running.
-func parseSignerDigestArgs(e *env, args []string) (*signerDigestArgs, error) {
+func parseSignerDigestArgs(e *deriveEnv, args []string) (*signerDigestArgs, error) {
 	sa := &signerDigestArgs{}
 
 	flags := flag.NewFlagSet("stele derive "+deriveSignerDigest, flag.ContinueOnError)
-	sa.policy.register(flags,
+	sa.policy.Register(flags,
 		"; its trust.provenance.signerWorkflow names the workflow whose pin is derived (required)")
 	flags.StringVar(&sa.workflows, "workflows", "",
 		"a workflows directory: every .yml and .yaml file in it is read (one of --workflows, --workflow)")
@@ -49,12 +50,12 @@ func parseSignerDigestArgs(e *env, args []string) (*signerDigestArgs, error) {
 	flags.StringVar(&sa.repo, "repo", "",
 		"owner/repo the policy's {owner} and {repo} expand to; required when the signer workflow is templated")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return nil, err
 	}
 
 	if err := sa.check(); err != nil {
-		return nil, usageOf(flags.Name(), err)
+		return nil, command.UsageOf(flags.Name(), err)
 	}
 
 	return sa, nil
@@ -64,7 +65,7 @@ func parseSignerDigestArgs(e *env, args []string) (*signerDigestArgs, error) {
 // that contradict each other.
 func (sa *signerDigestArgs) check() error {
 	switch {
-	case sa.policy.path == "":
+	case sa.policy.Path == "":
 		return errors.New("--policy is required")
 	case sa.workflows != "" && sa.workflow != "":
 		return errors.New("--workflows and --workflow are exclusive — one names the tree")
@@ -78,7 +79,7 @@ func (sa *signerDigestArgs) check() error {
 // runDeriveSignerDigest derives the pin and prints it alone, so a
 // caller reads the value with nothing to strip; what it was derived
 // from goes to the log.
-func runDeriveSignerDigest(sa *signerDigestArgs, doc io.Writer, out *latch) error {
+func runDeriveSignerDigest(sa *signerDigestArgs, doc io.Writer, out *command.Latch) error {
 	target, err := signerWorkflow(&sa.policy, sa.repo)
 	if err != nil {
 		return err
@@ -94,10 +95,10 @@ func runDeriveSignerDigest(sa *signerDigestArgs, doc io.Writer, out *latch) erro
 		return fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
 	}
 
-	out.logf("derive %s: %s pins %s at %s", deriveSignerDigest, subject, target, pin)
+	out.Logf("derive %s: %s pins %s at %s", deriveSignerDigest, subject, target, pin)
 
 	if _, err := fmt.Fprintln(doc, pin); err != nil {
-		out.err = err
+		out.Err = err
 	}
 
 	return nil
@@ -105,8 +106,8 @@ func runDeriveSignerDigest(sa *signerDigestArgs, doc io.Writer, out *latch) erro
 
 // signerWorkflow reads the policy's signer workflow, expanded for the
 // repository when the policy states it as a role.
-func signerWorkflow(policyAt *policyFlag, repo string) (string, error) {
-	doc, err := policyAt.load()
+func signerWorkflow(policyAt *command.PolicyFlag, repo string) (string, error) {
+	doc, err := policyAt.Load()
 	if err != nil {
 		return "", fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
 	}
@@ -182,7 +183,7 @@ func regularWorkflows(root *os.Root) ([]workflow.File, error) {
 	var files []workflow.File
 
 	for _, e := range entries {
-		if !e.Type().IsRegular() || !isWorkflowName(e.Name()) {
+		if !e.Type().IsRegular() || !workflow.IsFileName(e.Name()) {
 			continue
 		}
 

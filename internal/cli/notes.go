@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/derive"
 )
 
@@ -65,7 +66,7 @@ func parseGroups(s string) (map[string]string, error) {
 
 // runDeriveNotes derives the release, renders its section, and either
 // prints it or splices it into a changelog.
-func runDeriveNotes(ctx context.Context, e *env, da *deriveArgs, out *latch) error {
+func runDeriveNotes(ctx context.Context, e *deriveEnv, da *deriveArgs, out *command.Latch) error {
 	d, err := deriveRelease(ctx, e, da, out)
 	if err != nil {
 		return err
@@ -73,7 +74,7 @@ func runDeriveNotes(ctx context.Context, e *env, da *deriveArgs, out *latch) err
 
 	next, releases := d.decision.Next()
 	if !releases {
-		out.logf("nothing to release; no notes to render")
+		out.Logf("nothing to release; no notes to render")
 
 		return nil
 	}
@@ -84,7 +85,7 @@ func runDeriveNotes(ctx context.Context, e *env, da *deriveArgs, out *latch) err
 	}
 
 	if da.notes.changelog == "" {
-		out.logf("%s", strings.TrimRight(section, "\n"))
+		out.Logf("%s", strings.TrimRight(section, "\n"))
 
 		return nil
 	}
@@ -116,7 +117,7 @@ func renderNotes(ctx context.Context, da *deriveArgs, d *derived) (string, error
 
 	notes, err := derive.NewNotes(&derive.NotesOptions{
 		Groups:        groups,
-		Order:         splitTypes(na.order),
+		Order:         command.SplitTypes(na.order),
 		BreakingGroup: na.breaking,
 		CompareURL:    na.compareURL,
 		ReleaseURL:    na.releaseURL,
@@ -152,7 +153,7 @@ func renderNotes(ctx context.Context, da *deriveArgs, d *derived) (string, error
 // so the newest section's position is the only one that does not depend
 // on parsing the preamble or understanding what it says. A file with no
 // sections yet gets the first one appended, preamble untouched.
-func splice(path, section, version, tag string, out *latch) error {
+func splice(path, section, version, tag string, out *command.Latch) error {
 	content, err := spliced(path, section, version, tag)
 	if err != nil {
 		return err
@@ -216,12 +217,12 @@ func spliced(path, section, version, tag string) ([]byte, error) {
 }
 
 // writeSpliced places the computed content and says so.
-func writeSpliced(path string, content []byte, version string, out *latch) error {
-	if err := writeDoc("--changelog", path, ownerRW, verbatim(content)); err != nil {
+func writeSpliced(path string, content []byte, version string, out *command.Latch) error {
+	if err := command.WriteDoc("--changelog", path, command.OwnerRW, command.Verbatim(content)); err != nil {
 		return fmt.Errorf("derive notes: writing the changelog: %w", err)
 	}
 
-	out.logf("wrote the %s section to %s", version, path)
+	out.Logf("wrote the %s section to %s", version, path)
 
 	return nil
 }

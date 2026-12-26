@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/policy"
@@ -102,7 +103,7 @@ func (k *keyedFlags) Set(v string) error {
 
 // enrichmentArgs is everything the mode reads.
 type enrichmentArgs struct {
-	policy                            policyFlag
+	policy                            command.PolicyFlag
 	policyTree, policyRepo, machinery string
 	repo, tag, source, out            string
 
@@ -111,7 +112,7 @@ type enrichmentArgs struct {
 }
 
 // emitEnrichmentCmd runs `stele emit enrichment`.
-func emitEnrichmentCmd(ctx context.Context, e *env, args []string) error {
+func emitEnrichmentCmd(ctx context.Context, e *emitEnv, args []string) error {
 	ea := &enrichmentArgs{
 		tables:   keyedFlags{flag: "--rows-tables", values: map[string]string{}},
 		prefixes: keyedFlags{flag: "--rows-prefix", values: map[string]string{}},
@@ -120,7 +121,7 @@ func emitEnrichmentCmd(ctx context.Context, e *env, args []string) error {
 	}
 
 	flags := flag.NewFlagSet("stele emit "+emitEnrichment, flag.ContinueOnError)
-	ea.policy.register(flags, ": build.enrichment says which names a claim must and may carry (required)")
+	ea.policy.Register(flags, ": build.enrichment says which names a claim must and may carry (required)")
 	flags.StringVar(&ea.policyTree, "policy-tree", "", "the checkout the policy is read from (required)")
 	flags.StringVar(&ea.policyRepo, "policy-repo", "", "owner/repo the policy tree is (required)")
 	flags.StringVar(&ea.machinery, "machinery-digest", "",
@@ -140,36 +141,36 @@ func emitEnrichmentCmd(ctx context.Context, e *env, args []string) error {
 		"<name>=<key>,...: the rows the build consumed; empty claims none, and not the file either")
 	flags.StringVar(&ea.out, "out", "", "write the predicate here instead of stdout")
 
-	if err := e.parse(flags, args); err != nil {
+	if err := e.Parse(flags, args); err != nil {
 		return err
 	}
 
 	in, p, err := ea.load()
 	if err != nil {
-		return usageOf(flags.Name(), err)
+		return command.UsageOf(flags.Name(), err)
 	}
 
 	owner, repo, _ := strings.Cut(ea.repo, "/")
 
 	policyTree, err := os.OpenRoot(ea.policyTree)
 	if err != nil {
-		return usageOf(flags.Name(), fmt.Errorf("the policy tree (--policy-tree): %w", err))
+		return command.UsageOf(flags.Name(), fmt.Errorf("the policy tree (--policy-tree): %w", err))
 	}
-	defer closeSession(policyTree, e.stderr)
+	defer command.CloseSession(policyTree, e.Stderr)
 
-	trees := enrichTrees{args: ea, policyTree: policyTree, owner: owner, repo: repo, forge: e.newForge(), urls: gh.New("")}
+	trees := enrichTrees{args: ea, policyTree: policyTree, owner: owner, repo: repo, forge: e.NewForge(), urls: gh.New("")}
 
-	return e.document(ea.out, func(doc io.Writer, log *latch) error {
-		pred, err := emit.Enrichment(ctx, p.Build.Enrichment, in, trees, log.logf)
+	return e.Document(ea.out, func(doc io.Writer, log *command.Latch) error {
+		pred, err := emit.Enrichment(ctx, p.Build.Enrichment, in, trees, log.Logf)
 		if err != nil {
 			return err
 		}
 
-		if err := interrupted(ctx); err != nil {
+		if err := command.Interrupted(ctx); err != nil {
 			return err
 		}
 
-		return writeJSONDoc(ea.out, pred, doc, log)
+		return command.WriteJSONDoc(ea.out, pred, doc, log)
 	})
 }
 
@@ -181,7 +182,7 @@ func (ea *enrichmentArgs) load() (*emit.EnrichmentInputs, *policy.Policy, error)
 	powner, prepo, pok := strings.Cut(ea.policyRepo, "/")
 
 	switch {
-	case ea.policy.path == "":
+	case ea.policy.Path == "":
 		return nil, nil, errors.New("--policy is required")
 	case !ok || owner == "" || repo == "":
 		return nil, nil, errors.New("--repo must be owner/repo")
@@ -197,12 +198,12 @@ func (ea *enrichmentArgs) load() (*emit.EnrichmentInputs, *policy.Policy, error)
 		return nil, nil, errors.New("--policy-repo must be owner/repo")
 	}
 
-	rel, err := policyPathInTree(ea.policyTree, ea.policy.path)
+	rel, err := policyPathInTree(ea.policyTree, ea.policy.Path)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	raw, err := ea.policy.read()
+	raw, err := ea.policy.Read()
 	if err != nil {
 		return nil, nil, err
 	}

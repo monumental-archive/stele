@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
@@ -91,10 +93,10 @@ func (s stubGraph) DependencyGraphSBOM(context.Context, string, string) ([]byte,
 
 // inventoriesWorld is an environment scripting everything the mode
 // reads: the cargo resolver, the tracked manifests and the forge.
-func inventoriesWorld(t *testing.T, tracked []string, graph stubGraph) *env {
+func inventoriesWorld(t *testing.T, tracked []string, graph stubGraph) *deriveEnv {
 	t.Helper()
 
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 	withResolver(e, &stubResolver{metadata: edtfMetadata})
 	e.trackedManifests = func(context.Context, string) ([]string, error) { return tracked, nil }
 	e.newDependencyGraph = func() dependencyGraph { return graph }
@@ -117,7 +119,7 @@ func planFiles(t *testing.T, plans ...string) []string {
 		}
 
 		path := filepath.Join(leg, "plan.json")
-		if err := os.WriteFile(path, []byte(p), ownerRW); err != nil {
+		if err := os.WriteFile(path, []byte(p), command.OwnerRW); err != nil {
 			t.Fatal(err)
 		}
 
@@ -157,15 +159,15 @@ func TestDeriveInventoriesFromPlans(t *testing.T) {
 	args := inventoriesArgsFor(t, "rust-crate,pgrx-extension", out, append([]string{"--variants", "16,17"},
 		withPlans("rust-crate,pgrx-extension", planFiles(t, cratePlan, extPlan16, extPlan17, extPlan16))...)...)
 
-	got := ranIn(t, e, args)
-	if got.code != exitOK {
-		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
+	got := e.ran(t, args)
+	if got.Code != command.ExitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got.Code, got.Stderr)
 	}
 
 	want := `["sbom-cargo-edtf-crate-0.4.2.spdx.json","sbom-pgrx-pg_edtf-pg16-0.4.2.spdx.json",` +
 		`"sbom-pgrx-pg_edtf-pg17-0.4.2.spdx.json"]` + "\n"
-	if got.stdout != want {
-		t.Errorf("stdout = %q, want %q", got.stdout, want)
+	if got.Stdout != want {
+		t.Errorf("stdout = %q, want %q", got.Stdout, want)
 	}
 
 	for _, name := range []string{
@@ -204,8 +206,8 @@ func TestDeriveInventoriesFromPlans(t *testing.T) {
 		t.Errorf("the view is not named for the release:\n%s", view)
 	}
 
-	if !strings.Contains(got.stderr, "decision population:") {
-		t.Errorf("stderr = %q, want the decision population named", got.stderr)
+	if !strings.Contains(got.Stderr, "decision population:") {
+		t.Errorf("stderr = %q, want the decision population named", got.Stderr)
 	}
 }
 
@@ -215,7 +217,7 @@ func TestDeriveInventoriesFromBinaries(t *testing.T) {
 	e := inventoriesWorld(t, nil, stubGraph{})
 
 	bins := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bins, "stele"), nil, ownerRW); err != nil {
+	if err := os.WriteFile(filepath.Join(bins, "stele"), nil, command.OwnerRW); err != nil {
 		t.Fatal(err)
 	}
 
@@ -228,13 +230,13 @@ func TestDeriveInventoriesFromBinaries(t *testing.T) {
 		"--binaries-dir", bins, "--expect-revision", "aaaabbbbccccddddeeeeffff0000111122223333")
 	args[slices.Index(args, "--version")+1] = "0.3.0"
 
-	got := ranIn(t, e, args)
-	if got.code != exitOK {
-		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
+	got := e.ran(t, args)
+	if got.Code != command.ExitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got.Code, got.Stderr)
 	}
 
-	if got.stdout != `[""]`+"\n" {
-		t.Errorf("stdout = %q, want the one-release population", got.stdout)
+	if got.Stdout != `[""]`+"\n" {
+		t.Errorf("stdout = %q, want the one-release population", got.Stdout)
 	}
 
 	if _, err := os.Stat(filepath.Join(out, "edtf-0.3.0.spdx.json")); err != nil {
@@ -262,13 +264,13 @@ func TestDeriveInventoriesFromTheDependencyGraph(t *testing.T) {
 
 	out := t.TempDir()
 
-	got := ranIn(t, e, inventoriesArgsFor(t, "source-archive", out, "--name", ".github"))
-	if got.code != exitOK {
-		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
+	got := e.ran(t, inventoriesArgsFor(t, "source-archive", out, "--name", ".github"))
+	if got.Code != command.ExitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got.Code, got.Stderr)
 	}
 
-	if got.stdout != `[""]`+"\n" {
-		t.Errorf("stdout = %q, want the one-release population", got.stdout)
+	if got.Stdout != `[""]`+"\n" {
+		t.Errorf("stdout = %q, want the one-release population", got.Stdout)
 	}
 
 	// The leading dot goes: a dotfile is skipped by every release-asset
@@ -496,13 +498,13 @@ func TestDeriveInventoriesRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e := inventoriesWorld(t, tt.tracked, tt.graph)
 
-			got := ranIn(t, e, tt.args(t, t.TempDir()))
-			if got.code != exitRefused {
-				t.Fatalf("derive = %d, want %d (stderr: %s)", got.code, exitRefused, got.stderr)
+			got := e.ran(t, tt.args(t, t.TempDir()))
+			if got.Code != command.ExitRefused {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got.Code, command.ExitRefused, got.Stderr)
 			}
 
-			if !strings.Contains(got.stderr, tt.want) {
-				t.Errorf("stderr = %q\nwant it to carry %q", got.stderr, tt.want)
+			if !strings.Contains(got.Stderr, tt.want) {
+				t.Errorf("stderr = %q\nwant it to carry %q", got.Stderr, tt.want)
 			}
 		})
 	}
@@ -517,10 +519,10 @@ func TestDeriveInventoriesTrackedReadFailure(t *testing.T) {
 		return nil, errors.New("gitrepo: /w is not a git repository")
 	}
 
-	got := ranIn(t, e, inventoriesArgsFor(t, "rust-crate", t.TempDir()))
-	if got.code != exitRefused ||
-		!strings.Contains(got.stderr, "derive inventories: gitrepo: /w is not a git repository") {
-		t.Fatalf("derive = %d, stderr %q; want the read refusal", got.code, got.stderr)
+	got := e.ran(t, inventoriesArgsFor(t, "rust-crate", t.TempDir()))
+	if got.Code != command.ExitRefused ||
+		!strings.Contains(got.Stderr, "derive inventories: gitrepo: /w is not a git repository") {
+		t.Fatalf("derive = %d, stderr %q; want the read refusal", got.Code, got.Stderr)
 	}
 }
 
@@ -554,24 +556,26 @@ func TestDeriveInventoriesUsage(t *testing.T) {
 		code int
 		want string
 	}{
-		{"no policy", base("--policy"), exitUsage, "stele derive inventories: --policy is required"},
-		{"no classes", base("--classes"), exitUsage, "--classes is required — a release that ran no build leg"},
-		{"no repo", base("--repo"), exitUsage, "--repo is required as owner/repo"},
-		{"no version", base("--version"), exitUsage, "--version is required, with no v prefix"},
-		{"a v-prefixed version", base("", "--version", "v0.4.2"), exitUsage, "--version is required, with no v prefix"},
-		{"no created", base("--created"), exitUsage, "--created is required"},
-		{"no out-dir", base("--out-dir"), exitUsage, "--out-dir is required"},
+		{"no policy", base("--policy"), command.ExitUsage, "stele derive inventories: --policy is required"},
+		{"no classes", base("--classes"), command.ExitUsage, "--classes is required — a release that ran no build leg"},
+		{"no repo", base("--repo"), command.ExitUsage, "--repo is required as owner/repo"},
+		{"no version", base("--version"), command.ExitUsage, "--version is required, with no v prefix"},
+		{"a v-prefixed version", base(
+			"", "--version", "v0.4.2",
+		), command.ExitUsage, "--version is required, with no v prefix"},
+		{"no created", base("--created"), command.ExitUsage, "--created is required"},
+		{"no out-dir", base("--out-dir"), command.ExitUsage, "--out-dir is required"},
 		{
 			"plans without their judgment's inputs",
 			base("", "plan.json"),
-			exitUsage,
+			command.ExitUsage,
 			"--evidence-classes is required to judge the plans",
 		},
-		{"an unknown flag", base("", "--nope"), exitUsage, "flag provided but not defined: -nope"},
+		{"an unknown flag", base("", "--nope"), command.ExitUsage, "flag provided but not defined: -nope"},
 		{
 			"the machinery version selects nothing, so it is no flag",
 			base("", "--machinery-version", "v1.0.0"),
-			exitUsage,
+			command.ExitUsage,
 			"flag provided but not defined: -machinery-version",
 		},
 		{
@@ -579,26 +583,26 @@ func TestDeriveInventoriesUsage(t *testing.T) {
 			// goes on to read its policy.
 			"evidence classes with no plan to judge",
 			append(base("--policy", "--evidence-classes", "rust-crate"), "--policy", notAPolicy),
-			exitRefused,
+			command.ExitRefused,
 			"derive inventories: " + notAPolicy + ":",
 		},
 		{
 			"a policy that does not load",
 			append(base("--policy"), "--policy", notAPolicy),
-			exitRefused,
+			command.ExitRefused,
 			"derive inventories: " + notAPolicy + ":",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := ranIn(t, newTestEnv(t), tt.args)
-			if got.code != tt.code {
-				t.Fatalf("derive = %d, want %d (stderr: %s)", got.code, tt.code, got.stderr)
+			got := newDeriveTestEnv(t).ran(t, tt.args)
+			if got.Code != tt.code {
+				t.Fatalf("derive = %d, want %d (stderr: %s)", got.Code, tt.code, got.Stderr)
 			}
 
-			if !strings.Contains(got.stderr, tt.want) {
-				t.Errorf("stderr = %q\nwant it to carry %q", got.stderr, tt.want)
+			if !strings.Contains(got.Stderr, tt.want) {
+				t.Errorf("stderr = %q\nwant it to carry %q", got.Stderr, tt.want)
 			}
 		})
 	}
@@ -609,8 +613,8 @@ func TestDeriveInventoriesUsage(t *testing.T) {
 		var stderr bytes.Buffer
 
 		args := inventoriesArgsFor(t, "rust-crate", t.TempDir(), withPlans("rust-crate", planFiles(t, cratePlan))...)
-		if code := runIn(t, e, args, failWriterI{}, &stderr); code != exitIO {
-			t.Fatalf("derive = %d, want %d", code, exitIO)
+		if code := e.run(t.Context(), args, clitest.FailWriter{}, &stderr); code != command.ExitIO {
+			t.Fatalf("derive = %d, want %d", code, command.ExitIO)
 		}
 	})
 }
@@ -631,19 +635,19 @@ func TestDeriveInventoriesForAStranger(t *testing.T) {
 	args := inventoriesArgsFor(t, "lua-module", out, append([]string{"--variants", "53,54"},
 		withPlans("lua-module", planFiles(t, luaPlan("53"), luaPlan("54")))...)...)
 
-	got := ranIn(t, e, args)
-	if got.code != exitOK {
-		t.Fatalf("derive = %d (stderr: %s)", got.code, got.stderr)
+	got := e.ran(t, args)
+	if got.Code != command.ExitOK {
+		t.Fatalf("derive = %d (stderr: %s)", got.Code, got.Stderr)
 	}
 
 	want := `["inv-lua-pg_edtf_lua53-0.4.2.spdx.json","inv-lua-pg_edtf_lua54-0.4.2.spdx.json"]` + "\n"
-	if got.stdout != want {
-		t.Errorf("stdout = %q, want %q", got.stdout, want)
+	if got.Stdout != want {
+		t.Errorf("stdout = %q, want %q", got.Stdout, want)
 	}
 
-	got = ranIn(t, e, inventoriesArgsFor(t, "firmware,lua-module", t.TempDir()))
-	if got.code != exitRefused || !strings.Contains(got.stderr, "firmware cannot yet ship beside lua-module") {
-		t.Fatalf("derive = %d, stderr %q; want the binaries-beside-a-plan refusal", got.code, got.stderr)
+	got = e.ran(t, inventoriesArgsFor(t, "firmware,lua-module", t.TempDir()))
+	if got.Code != command.ExitRefused || !strings.Contains(got.Stderr, "firmware cannot yet ship beside lua-module") {
+		t.Fatalf("derive = %d, stderr %q; want the binaries-beside-a-plan refusal", got.Code, got.Stderr)
 	}
 }
 
@@ -658,7 +662,7 @@ func TestTrackedManifestsReadsARealIndex(t *testing.T) {
 	r.File("crates/a/Cargo.lock", "version = 4\n", "feat: a crate")
 	r.File("README.md", "# m\n", "docs: say so")
 
-	e := newTestEnv(t)
+	e := newDeriveTestEnv(t)
 
 	got, err := e.trackedManifests(t.Context(), r.Dir)
 	if want := []string{"crates/a/Cargo.lock", "go.mod"}; err != nil || !slices.Equal(got, want) {
