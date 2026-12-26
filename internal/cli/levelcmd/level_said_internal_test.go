@@ -406,6 +406,7 @@ func TestLevelStreamSays(t *testing.T) {
 	beside, _ := world(whole, provBundle, tornBundle)
 
 	single, _ := world(clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: `{}`}, provBundle)
+	unproven, _ := world(clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: `{}`})
 	unnamed, _ := world(clitest.ScriptedOCI{
 		Resolved: indexDigest, IndexJSON: `{"manifests":[{},{"digest":""},{"digest":"` + amdDigest + `"}]}`,
 	})
@@ -421,6 +422,7 @@ func TestLevelStreamSays(t *testing.T) {
 		"stream-dependency-beside":       {e: beside, args: over("dependency")},
 		"stream-dependency-unnamed":      {e: unnamed, args: over("dependency")},
 		"stream-build-single":            {e: single, args: over("build")},
+		"stream-build-single-unproven":   {e: unproven, args: over("build")},
 		"stream-build-partly":            {e: partly, args: over("build")},
 		"stream-dependency-broken":       {e: undecided, args: over("dependency")},
 		"stream-dependency-unresolved":   {e: unresolved, args: over("dependency")},
