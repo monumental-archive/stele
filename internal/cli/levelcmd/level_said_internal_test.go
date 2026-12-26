@@ -302,7 +302,7 @@ func TestLevelReleaseSays(t *testing.T) {
 
 	untrusted, unscanned := world(release()), world(release())
 	untrusted.withoutTrust()
-	unscanned.NewScanner = func() osv.Scanner { return failingScanner{} }
+	clitest.WithScanner(unscanned.Env, failingScanner{})
 
 	build, dependency := []string{"build", "--repo", "acme/widget"}, []string{"dependency", "--repo", "acme/widget"}
 

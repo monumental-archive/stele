@@ -19,8 +19,11 @@ import (
 	"github.com/monumental-archive/stele/internal/trust"
 )
 
+// What osv-scanner prints for an inventory it finds nothing in, beside the
+// config block it always emits, and for one that holds the stream's own
+// package, so a decision over it can be joined.
 const (
-	cleanReport = `{"results":[]}`
+	cleanReport = `{"results":[],"experimental_config":{"licenses":{"summary":false,"allowlist":null}}}`
 	loomReport  = `{"results":[{"packages":[{"package":{"name":"loom-core","version":"0.1.0","ecosystem":"cargo"},` +
 		`"vulnerabilities":[{"id":"GHSA-loom"}]}]}]}`
 )

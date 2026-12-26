@@ -17,7 +17,6 @@ import (
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/level"
-	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/pkgtime"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -99,14 +98,11 @@ func (s scriptedPkgTime) Published(_ context.Context, purl string) (time.Time, b
 	return got, ok, nil
 }
 
-// scriptedScanner reports one finding against the inventory's package.
-type scriptedScanner struct{}
-
-func (scriptedScanner) Scan(context.Context, []byte) (*osv.Report, error) {
-	return osv.ReadReport([]byte(`{"results":[{"packages":[{` +
-		`"package":{"name":"example.com/dep","version":"v1.0.0"},` +
-		`"vulnerabilities":[{"id":"GHSA-xxxx"}]}]}]}`))
-}
+// oneFinding is a scan that found one advisory against the inventory's
+// package.
+const oneFinding = `{"results":[{"packages":[{` +
+	`"package":{"name":"example.com/dep","version":"v1.0.0"},` +
+	`"vulnerabilities":[{"id":"GHSA-xxxx"}]}]}]}`
 
 // scriptedVerifier stands in for the cryptographic boundary: it proves
 // nothing, so a subject reads as carrying no provenance. That is the
@@ -134,7 +130,7 @@ func levelWorld(t *testing.T, f gh.Forge, times map[string]time.Time) *levelEnv 
 	e.NewForge = func() gh.Forge { return f }
 	e.Clock = func() time.Time { return time.Unix(0, 0).UTC() }
 	e.newPkgTime = func() pkgtime.Resolver { return scriptedPkgTime{when: times} }
-	e.NewScanner = func() osv.Scanner { return scriptedScanner{} }
+	clitest.WithScanner(e.Env, clitest.ScriptedScanner{Report: oneFinding})
 	e.ResolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return []byte("{}"), nil }
 	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return scriptedVerifier{}, nil }
 

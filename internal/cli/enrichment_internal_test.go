@@ -58,7 +58,7 @@ func newEnrWorld(t *testing.T) *enrWorld {
 	dir := t.TempDir()
 	files := filepath.Join("snap", "acme", "widget", "files", enrSource)
 
-	writeTree(t, dir, map[string]string{
+	clitest.WriteTree(t, dir, map[string]string{
 		"canon/slsa/policy.json":   enrPolicy(true),
 		"canon/slsa/no-build.json": enrPolicy(false),
 		"canon/mise/mise.lock":     "lock",

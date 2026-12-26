@@ -21,7 +21,6 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gittest"
-	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/trust"
 )
 
@@ -412,17 +411,10 @@ func blastSnapshot(t *testing.T) blastFiles {
 	}
 }
 
-// cliScanner scripts the scanner for CLI tests.
-type cliScanner struct{ out string }
-
-func (s cliScanner) Scan(context.Context, []byte) (*osv.Report, error) {
-	return osv.ReadReport([]byte(s.out))
-}
-
 func TestAssertBlastRadiusEndToEnd(t *testing.T) {
 	e := newAssertEnv(clitest.NewEnv(t))
 	blast := blastSnapshot(t)
-	withScanner(e.Env, cliScanner{out: `{"results": [{"packages": [{
+	clitest.WithScanner(e.Env, clitest.ScriptedScanner{Report: `{"results": [{"packages": [{
 	  "package": {"name": "serde_cbor", "version": "0.11.2", "ecosystem": "crates.io"},
 	  "vulnerabilities": [{"id": "RUSTSEC-2021-0127", "affected": []}]}]}]}`})
 
@@ -485,7 +477,7 @@ func TestAssertBlastRadiusUsageRefusals(t *testing.T) {
 
 	t.Run("an absent vex directory decides nothing and gates", func(t *testing.T) {
 		e := newAssertEnv(clitest.NewEnv(t))
-		withScanner(e.Env, cliScanner{out: `{"results": [{"packages": [{
+		clitest.WithScanner(e.Env, clitest.ScriptedScanner{Report: `{"results": [{"packages": [{
 		  "package": {"name": "serde_cbor", "version": "0.11.2", "ecosystem": "crates.io"},
 		  "vulnerabilities": [{"id": "RUSTSEC-2021-0127", "affected": []}]}]}]}`})
 

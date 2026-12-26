@@ -77,7 +77,7 @@ func TestAssertStreamGuards(t *testing.T) {
 	t.Run("blast-radius over a snapshot", func(t *testing.T) {
 		e := newAssertEnv(clitest.NewEnv(t))
 		blast := blastSnapshot(t)
-		withScanner(e.Env, cliScanner{out: `{"results": []}`})
+		clitest.WithScanner(e.Env, clitest.ScriptedScanner{Report: `{"results": []}`})
 		e.sweep(t, []string{
 			"assert", "blast-radius", "--org", "acme", "--policy", blast.Policy, "--vex", blast.vex, "--snapshot", blast.Dir,
 		})
@@ -91,7 +91,7 @@ func TestAssertStreamGuards(t *testing.T) {
 	t.Run("blast-radius walk torn", func(t *testing.T) {
 		e := newAssertEnv(clitest.NewEnv(t))
 		blast := blastSnapshot(t)
-		withScanner(e.Env, cliScanner{out: `{"results": []}`})
+		clitest.WithScanner(e.Env, clitest.ScriptedScanner{Report: `{"results": []}`})
 		e.sweep(t, []string{
 			"assert", "blast-radius", "--org", "acme", "--policy", blast.Policy, "--vex", blast.vex,
 			"--snapshot", t.TempDir(),
@@ -226,29 +226,5 @@ func TestAssertStreamGuards(t *testing.T) {
 	t.Run("no target", func(t *testing.T) {
 		e := newAssertEnv(clitest.NewEnv(t))
 		e.sweep(t, []string{"assert"})
-	})
-}
-
-// TestDeriveStreamGuards sweeps the derive verb: its dispatch, and the
-// two modes' refusals.
-func TestDeriveStreamGuards(t *testing.T) {
-	t.Run("no mode", func(t *testing.T) {
-		newDeriveTestEnv(t).sweep(t, []string{"derive"})
-	})
-
-	t.Run("an unknown mode", func(t *testing.T) {
-		newDeriveTestEnv(t).sweep(t, []string{"derive", "conjure"})
-	})
-
-	t.Run("version without a clone", func(t *testing.T) {
-		newDeriveTestEnv(t).sweep(t, []string{"derive", "version"})
-	})
-
-	t.Run("notes without a clone", func(t *testing.T) {
-		newDeriveTestEnv(t).sweep(t, []string{"derive", "notes"})
-	})
-
-	t.Run("sbom without a binary", func(t *testing.T) {
-		newDeriveTestEnv(t).sweep(t, []string{"derive", "sbom"})
 	})
 }

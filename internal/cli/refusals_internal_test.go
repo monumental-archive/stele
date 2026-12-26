@@ -83,7 +83,7 @@ func TestAssertCaptureThrough(t *testing.T) {
 		// The policy declares a canary, so the scan must report it:
 		// anything else is CANNOT_JUDGE, and the capture would not be
 		// what failed.
-		withScanner(e.Env, cliScanner{out: `{"results": [{"packages": [{
+		clitest.WithScanner(e.Env, clitest.ScriptedScanner{Report: `{"results": [{"packages": [{
 		  "package": {"name": "serde_cbor", "version": "0.11.2", "ecosystem": "crates.io"},
 		  "vulnerabilities": [{"id": "RUSTSEC-2021-0127", "affected": []}]}]}]}`})
 

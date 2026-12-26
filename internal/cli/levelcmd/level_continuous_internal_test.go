@@ -151,16 +151,6 @@ func signedBy(name, statement string) (jsonx.Raw, *trust.Verified) {
 	return jsonx.Raw(name), &trust.Verified{SAN: streamSAN, Payload: []byte(statement)}
 }
 
-// streamScanner reports one finding against the stream's own package,
-// so a decision over it can be joined.
-type streamScanner struct{}
-
-func (streamScanner) Scan(context.Context, []byte) (*osv.Report, error) {
-	return osv.ReadReport([]byte(`{"results":[{"packages":[{` +
-		`"package":{"name":"loom-core","version":"0.1.0","ecosystem":"cargo"},` +
-		`"vulnerabilities":[{"id":"GHSA-loom"}]}]}]}`))
-}
-
 // streamEnv is levelEnv with the continuous leg pointed at a scripted
 // registry, store and verifier.
 func streamEnv(t *testing.T, forge gh.Forge, reader clitest.ScriptedOCI, proven map[string]*trust.Verified) *levelEnv {
@@ -169,7 +159,7 @@ func streamEnv(t *testing.T, forge gh.Forge, reader clitest.ScriptedOCI, proven 
 	e := levelWorld(t, forge, nil)
 
 	e.NewOCIReader = func() oci.Reader { return reader }
-	e.NewScanner = func() osv.Scanner { return streamScanner{} }
+	clitest.WithScanner(e.Env, clitest.ScriptedScanner{Report: loomReport})
 	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
 		return scriptedMeasurer{proven: proven}, nil
 	}
@@ -827,18 +817,6 @@ func TestStrangerDeclaresItsOwnSurface(t *testing.T) {
 	}
 }
 
-// cleanStreamScanner is what osv-scanner prints for an inventory it
-// finds nothing in: an empty result set, beside the config block the
-// real binary always emits. The JSON shape is the scanner's own, so
-// the decode the gather runs is the one a clean live publish meets.
-type cleanStreamScanner struct{}
-
-func (cleanStreamScanner) Scan(context.Context, []byte) (*osv.Report, error) {
-	return osv.ReadReport(
-		[]byte(`{"results":[],"experimental_config":{"licenses":{"summary":false,"allowlist":null}}}`),
-	)
-}
-
 // oneFindingScanner reports the stream's advisory in the first
 // inventory it is handed and nothing in the rest: one finding across
 // the publish, the smallest set a decision could be owed for.
@@ -847,10 +825,10 @@ type oneFindingScanner struct{ calls *int }
 func (s oneFindingScanner) Scan(ctx context.Context, sbom []byte) (*osv.Report, error) {
 	*s.calls++
 	if *s.calls > 1 {
-		return cleanStreamScanner{}.Scan(ctx, sbom)
+		return clitest.ScriptedScanner{Report: cleanReport}.Scan(ctx, sbom)
 	}
 
-	return streamScanner{}.Scan(ctx, sbom)
+	return clitest.ScriptedScanner{Report: loomReport}.Scan(ctx, sbom)
 }
 
 // TestContinuousPublishWithoutDecisionDocument is stele#362: a stream
@@ -872,7 +850,7 @@ func TestContinuousPublishWithoutDecisionDocument(t *testing.T) {
 	}{
 		{
 			name:    "a clean scan with no document reads as triaged",
-			scanner: cleanStreamScanner{},
+			scanner: clitest.ScriptedScanner{Report: cleanReport},
 			want: map[string]string{
 				"dependency/inventory": "HELD: a published inventory covers all 2 published artifact(s)",
 				"dependency/triaged":   "HELD: the scan identified no known vulnerability in the publish's inventories",
@@ -902,7 +880,7 @@ func TestContinuousPublishWithoutDecisionDocument(t *testing.T) {
 				clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 				map[string]*trust.Verified{"inventory": invVerified})
 
-			e.NewScanner = func() osv.Scanner { return tc.scanner }
+			clitest.WithScanner(e.Env, tc.scanner)
 
 			ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 			la := &levelArgs{

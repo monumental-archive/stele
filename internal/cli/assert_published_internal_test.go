@@ -68,7 +68,7 @@ func newPubFixture(t *testing.T) *pubFixture {
 		images:   filepath.Join(dir, "images.json"),
 	}
 
-	writeTree(t, dir, map[string]string{
+	clitest.WriteTree(t, dir, map[string]string{
 		"policy.json": `{` + clitest.MinimalMembers + `, ` + evidence + `, "published": {"registries": [
 		  {"extension": ".crate", "coordinate": "file",
 		   "url": "https://crates.example/crates/{name}/{name}-{version}.crate"},
