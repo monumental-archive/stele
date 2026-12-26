@@ -120,6 +120,21 @@ func TestFindingsAreStable(t *testing.T) {
 	}
 }
 
+// TestFindingsPassOver: an advisory with no identifier names nothing a
+// decision could match, and one reported twice is one. What follows
+// either is still a finding.
+func TestFindingsPassOver(t *testing.T) {
+	t.Parallel()
+
+	got := policy().Findings(scanned(t, `{"results": [{"packages": [
+	  {"package": {"name": "a", "version": "1", "ecosystem": "npm"},
+	   "vulnerabilities": [{"id": ""}, {"id": "CVE-1"}, {"id": "CVE-1"}, {"id": "CVE-2"}]}]}]}`))
+
+	if len(got) != 2 || got[0].String() != "CVE-1:a@1" || got[1].String() != "CVE-2:a@1" {
+		t.Fatalf("Findings = %+v, want the two advisories that are named", got)
+	}
+}
+
 // decisions parses a set from one document.
 func decisions(t *testing.T, doc string) *vexjoin.Decisions {
 	t.Helper()

@@ -91,6 +91,7 @@ func (p *Policy) Findings(report *osv.Report) []Finding {
 
 	for _, f := range report.Findings {
 		key := vexjoin.KeyFromFinding(f.Advisory, f.Ecosystem, f.Package, f.Version)
+		//mutants:equivalent logical_binary 6 || != a key with no advisory is never seen
 		if key.Advisory() == "" || seen[key] {
 			continue
 		}

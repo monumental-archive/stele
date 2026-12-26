@@ -164,12 +164,14 @@ func (findingsTriaged) Detect(ev *Evidence) Outcome {
 		return Unevaluated("no scan ran, so there is no set of findings to have triaged")
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= findings are counted up from none
 	if ev.Scan.findings == 0 {
 		// The draft asks that known vulnerabilities be triaged. None
 		// known is that requirement met, not dodged.
 		return Established("the scan identified no known vulnerability in the publish's inventories")
 	}
 
+	//mutants:equivalent conditional_binary 54 > != no more findings are decided than were found
 	if undecided := ev.Scan.findings - ev.Scan.decided; undecided > 0 {
 		return Contradicted("%d of %d advisory finding(s) carry no published triage decision",
 			undecided, ev.Scan.findings)
