@@ -9,12 +9,15 @@
 // wants to claim Source Level 4 does not declare Level 4; it enforces
 // two-party review, and this tool finds it.
 //
-// Each requirement carries the spec's own words. That is deliberate:
-// when a report says a level is not established, the reader is owed
-// the requirement as the specification states it, not this author's
-// paraphrase of it.
+// Each requirement carries the spec's own words: whole sentences of its
+// own entry, in the entry's order, and for the draft track its cell of
+// the draft's table. That is deliberate: when a report says a level is
+// not established, the reader is owed the requirement as the
+// specification states it, not this author's paraphrase of it. A test
+// holds every one to the recorded page (testdata/slsa-v1.2).
 //
-// Sources, read at the v1.2 tag of slsa-framework/slsa:
+// Sources, read at the v1.2 tag of slsa-framework/slsa, commit
+// 19e4e2f005f871270c4f555fc47afecfb37f3efe:
 //   - build-requirements.md, verifying-artifacts.md (Build L0–L3)
 //   - source-requirements.md (Source L1–L4)
 //   - the draft dependency-track.md, marked as draft everywhere it
@@ -42,7 +45,8 @@ type Requirement struct {
 	// Level is the level this requirement belongs to. The spec's
 	// cumulative rule does the rest: a level implies those below it.
 	Level int
-	// Text is what the specification requires, in its own words.
+	// Text is what the specification requires, in its own words, less
+	// the links and the emphasis the page sets them with.
 	Text string
 	// Evidence names, in one line, where a detector looks. It is
 	// documentation, not dispatch: the registry binds detectors by ID.
@@ -74,7 +78,7 @@ var buildRequirements = []Requirement{
 	},
 	{
 		ID:       "build/provenance-distributed",
-		Level:    1,
+		Level:    levelOne,
 		Text:     "The producer MUST distribute provenance to artifact consumers.",
 		Evidence: "the store a stranger queries, keyed by the artifact digest",
 	},
@@ -102,18 +106,15 @@ var buildRequirements = []Requirement{
 	{
 		ID:    "build/unforgeable",
 		Level: levelThree,
-		Text: "Provenance MUST be strongly resistant to forgery by tenants: secret material used for" +
-			" authenticating the provenance MUST NOT be accessible to the environment running the" +
-			" user-defined build steps.",
+		Text:  "Provenance MUST be strongly resistant to forgery by tenants.",
 		Evidence: "the certificate's job-workflow-ref, and that workflow's content at that commit:" +
 			" the signing job must run no caller-controlled step",
 	},
 	{
 		ID:    "build/isolated",
 		Level: levelThree,
-		Text: "The build platform ensured that the build steps ran in an isolated environment, free of" +
-			" unintended external influence: builds cannot influence one another, and an ephemeral build" +
-			" environment is provisioned for each build.",
+		Text: "The build platform ensured that the build steps ran in an isolated environment, free of unintended" +
+			" external influence.",
 		Evidence: "the certificate's runner-environment claim: a hosted runner is ephemeral per build by construction",
 	},
 }
@@ -134,43 +135,47 @@ var sourceRequirements = []Requirement{
 	{
 		ID:    "SLSA_SOURCE_ORG_SCS",
 		Level: levelOne,
-		Text: "An organization producing source revisions MUST select a source control system capable of" +
-			" reaching their desired SLSA Source Level.",
+		Text: "An organization producing Source Revisions MUST select an SCS capable of reaching their desired" +
+			" SLSA Source Level.",
 		Evidence: "the SCS serving this repository issues source attestations at all",
 	},
 	{
-		ID:       "SLSA_SOURCE_SCS_REPO_ID",
-		Level:    levelOne,
-		Text:     "The repository ID MUST be uniquely identifiable within the context of the SCS with a stable locator.",
+		ID:    "SLSA_SOURCE_SCS_REPO_ID",
+		Level: levelOne,
+		Text: "The repository ID is defined by the SCS and MUST be uniquely identifiable within the context of" +
+			" the SCS with a stable locator, such as a URI.",
 		Evidence: "the forge's stable identifier for the repository",
 	},
 	{
 		ID:    "SLSA_SOURCE_SCS_REVISION_ID",
 		Level: levelOne,
-		Text: "Revisions MUST be immutable and uniquely identifiable within the context of the repository." +
-			" When the revision ID is a digest of the content of the revision, nothing more is needed.",
+		Text: "The revision ID is defined by the SCS and MUST be uniquely identifiable within the context of the" +
+			" repository. When the revision ID is a digest of the content of the revision (as in git) nothing" +
+			" more is needed.",
 		Evidence: "the revision identifier is a content digest (git)",
 	},
 	{
 		ID:    "SLSA_SOURCE_SCS_DIFF_DISPLAY",
 		Level: levelOne,
-		Text: "The SCS MUST provide tooling to display changes between one source revision and another in a" +
-			" human readable form for all plain-text changes.",
+		Text: "The SCS MUST provide tooling to display Changes between one Source Revision and another in a human" +
+			" readable form (e.g. 'diffs') for all plain-text changes and SHOULD provide mechanisms to provide" +
+			" human understandable interpretations of non-plain-text changes (e.g. render images, verify and" +
+			" display provenance for binaries, etc.).",
 		Evidence: "the SCS serves the walked revisions as parented content-addressed commits",
 	},
 	{
 		ID:    "SLSA_SOURCE_SCS_VSA",
 		Level: levelOne,
-		Text: "The SCS MUST generate a source verification summary attestation to indicate the SLSA Source Level" +
-			" of any revision at Level 1 or above. If the SCS DOES NOT generate a VSA for a revision, the" +
-			" revision has Source Level 0.",
+		Text: "The SCS MUST generate a source verification summary attestation (Source VSA) to indicate the SLSA" +
+			" Source Level of any revision at Level 1 or above.",
 		Evidence: "a source VSA at the tip that verifies",
 	},
 	{
 		ID:    "SLSA_SOURCE_ORG_ACCESS_CONTROL",
 		Level: levelTwo,
-		Text: "The organization MUST configure access controls to restrict sensitive operations on the source" +
-			" repository, implemented using the SCS-provided identity management capability.",
+		Text: "The organization MUST configure access controls to restrict sensitive operations on the Source" +
+			" Repository. These controls MUST be implemented using the SCS-provided Identity Management" +
+			" capability.",
 		// Which controls were configured WHEN a revision landed is not
 		// recoverable afterwards — a rules API answers about now. The
 		// contemporaneous attestation is the only possible evidence,
@@ -180,8 +185,8 @@ var sourceRequirements = []Requirement{
 	{
 		ID:    "SLSA_SOURCE_ORG_SAFE_EXPUNGE",
 		Level: levelTwo,
-		Text: "An organization MUST document the Safe Expunging Process and describe how requests and actions" +
-			" are tracked.",
+		Text: "An organization MUST document the Safe Expunging Process and describe how requests and actions are" +
+			" tracked and SHOULD log the fact that content was removed.",
 		// Git has no expunge: content leaves a branch only by force
 		// push. So protected refs ARE the control, and the SLSA source
 		// proof-of-concept establishes it the same way.
@@ -190,15 +195,16 @@ var sourceRequirements = []Requirement{
 	{
 		ID:    "SLSA_SOURCE_ORG_CONTINUITY",
 		Level: levelTwo,
-		Text: "The organization MUST provide evidence of continuous enforcement for any claims made in the" +
-			" source provenance attestations or VSAs.",
+		Text: "The organization MUST provide evidence of continuous enforcement via technical controls for any" +
+			" claims made in the Source Provenance attestations or VSAs (see control continuity).",
 		Evidence: "the controls recorded at the tip, each with a continuity start predating the revision",
 	},
 	{
 		ID:    "SLSA_SOURCE_SCS_HISTORY",
 		Level: levelTwo,
-		Text: "The SCS MUST ensure that a branch can only be updated to point to revisions that descend from" +
-			" the current revision. In git, this requires a technical control to prohibit `git push --force`.",
+		Text: "If Source Revisions have ancestry relationships in the VCS, the SCS MUST ensure that a Branch can" +
+			" only be updated to point to revisions that descend from the current revision. In git, this" +
+			" requires a technical control to prohibit `git push --force`.",
 		Evidence: "every revision on the branch descends from its predecessor, walked first-parent",
 	},
 	{
@@ -213,14 +219,14 @@ var sourceRequirements = []Requirement{
 		ID:    "SLSA_SOURCE_SCS_IDENTITY",
 		Level: levelTwo,
 		Text: "The SCS MUST provide an identity management system or some other means of identifying and" +
-			" authenticating actors, and MUST document how actors are identified for attribution.",
+			" authenticating actors.",
 		Evidence: "each link is signed by an SCS-authenticated identity carried in its certificate",
 	},
 	{
 		ID:    "SLSA_SOURCE_SCS_PROVENANCE",
 		Level: levelTwo,
-		Text: "Source provenance MUST be created contemporaneously with the branch being updated such that they" +
-			" provide a credible, auditable record of changes.",
+		Text: "Source Provenance MUST be created contemporaneously with the branch being updated such that they" +
+			" provide a credible, auditable, record of changes.",
 		Evidence: "a link at each revision, timed against that revision's commit time",
 	},
 	{
@@ -234,8 +240,7 @@ var sourceRequirements = []Requirement{
 		ID:    "SLSA_SOURCE_SCS_TWO_PARTY_REVIEW",
 		Level: levelFour,
 		Text: "Changes in protected branches MUST be agreed to by two or more trusted persons prior to" +
-			" submission: the final revision submitted MUST be reviewed, approvals are context-specific, and" +
-			" the reviewer MUST be presented with a clear representation of the result of accepting the change.",
+			" submission.",
 		Evidence: "the control the SCS recorded, or the approvals on the change that produced each revision",
 	},
 }
@@ -249,36 +254,40 @@ var dependencyRequirements = []Requirement{
 	{
 		ID:    "dependency/inventory",
 		Level: levelOne,
-		Text: "An organization producing artifacts MUST implement tooling that inventories dependencies for" +
-			" every version they release.",
+		Text: "An organization producing artifacts MUST implement tooling that inventories dependencies for every" +
+			" version they release",
 		Evidence: "an inventory published for every artifact the release ships",
 	},
 	{
 		ID:    "dependency/scanned",
 		Level: levelTwo,
-		Text: "An organization MUST proactively identify third-party dependencies in their build that have" +
-			" known vulnerabilities.",
+		Text: "An organization MUST proactively identify 3rd party dependency in their build that have known" +
+			" vulnerabilities",
 		Evidence: "the inventories scanned against a vulnerability database",
 	},
 	{
 		ID:    "dependency/triaged",
 		Level: levelTwo,
-		Text: "An organization MUST triage all known vulnerabilities and either remediate the vulnerability," +
-			" or not remediate in the given release.",
+		Text: "An organization MUST triage all known vulnerabilities and either remediate the vulnerability, or" +
+			" not remediate in the given release. For example, an organization may make the decision for" +
+			" unremediated vulnerabilities to be recorded in a VEX attestation due to not being exploitable in" +
+			" the manner the dependency was integrated into their artifact",
 		Evidence: "every finding matched to a published triage decision",
 	},
 	{
 		ID:    "dependency/producer-controlled",
 		Level: levelThree,
-		Text: "The build process MUST consume all third-party build dependencies only from artifact" +
-			" producer-controlled locations, instead of directly from upstream.",
+		Text: "An organization MUST consume dependencies through an artifact producer-controlled location," +
+			" instead of directly from upstream.",
 		Evidence: "the resolved sources in the release's own lockfiles and inventories",
 	},
 	{
 		ID:    "dependency/secure-ingestion",
 		Level: levelFour,
-		Text: "An organization MUST consume dependencies that have been determined to have acceptable risk," +
-			" enforcing a secure ingestion policy over third-party build dependencies.",
+		Text: "An organization MUST consume dependencies that have been determined to have acceptable risk. For" +
+			" example, an organization may implement a malware scanning solution to determine if a dependency" +
+			" is safe, or implement a quantine period before consumption of newest versions are allowed, or" +
+			" leverage a dependency security metadata feed to inform policy decisions.",
 		Evidence: "the ingestion controls the producer publishes",
 	},
 }
