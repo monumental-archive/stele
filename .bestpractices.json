@@ -1,7 +1,7 @@
 {
   "osps_ac_01_01_justification": "Two-factor authentication is required organisation-wide: GitHub reports two_factor_requirement_enabled for the monumental-archive organisation, covering repository write access and private vulnerability reports alike.",
   "osps_ac_01_01_status": "Met",
-  "osps_ac_02_01_justification": "Collaborator permissions are assigned explicitly, never inherited by default. The repository baseline script sets the default repository permission to the lowest privilege and review routing goes through CODEOWNERS to the `owners` team; the settings are code, applied and drift-checked by settings/repo-baseline.sh. https://github.com/monumental-archive/.github/tree/main/settings",
+  "osps_ac_02_01_justification": "Collaborator permissions are assigned explicitly, never inherited by default. The repository baseline script sets the default repository permission to the lowest privilege and review routing goes through CODEOWNERS to the `owners` team; the settings are code, applied and drift-checked by the canon's `belt repo-baseline`. https://github.com/monumental-archive/.github/tree/main/settings",
   "osps_ac_02_01_status": "Met",
   "osps_ac_03_01_justification": "An organisation-level ruleset blocks direct pushes to main: every change must arrive as a pull request and pass required status checks. The rules and their rationale are recorded in docs/rulesets.md and the Monday audit re-checks them for drift. https://github.com/monumental-archive/.github/blob/main/docs/rulesets.md",
   "osps_ac_03_01_status": "Met",
