@@ -44,7 +44,7 @@ The scope of the SLSA Dependency Track is to properly manage and securely consum
 ---
 
 ## Level 0: No mitigations to dependency threats
-  
+
 **Summary:**
 
 L0 represents the lack of any SLSA dependency track claims.
@@ -117,7 +117,7 @@ The build process consumes all third party build dependencies only from artifact
 Compliance with this level enables the ability to achieve Level 4 compliance.
 
 ## Level 4: Proactive defence against upstream attack
-  
+
 **Summary:**
 
 Artifact producer is able to enforce a secure ingestion policy over third-party build dependencies in order to prevent the consumption of compromised upstream artifacts.

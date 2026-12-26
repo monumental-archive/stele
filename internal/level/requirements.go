@@ -14,11 +14,12 @@
 // the draft's table. That is deliberate: when a report says a level is
 // not established, the reader is owed the requirement as the
 // specification states it, not this author's paraphrase of it. A test
-// holds every one to the recorded page (testdata/slsa-v1.2).
+// holds every one to the recorded page (testdata/slsa-v1.2). A sentence
+// that runs into a list is its opening words and the list's first item.
 //
 // Sources, read at the v1.2 tag of slsa-framework/slsa, commit
 // 19e4e2f005f871270c4f555fc47afecfb37f3efe:
-//   - build-requirements.md, verifying-artifacts.md (Build L0–L3)
+//   - build-requirements.md (Build L0–L3)
 //   - source-requirements.md (Source L1–L4)
 //   - the draft dependency-track.md, marked as draft everywhere it
 //     surfaces, because SLSA v1.2 approves no such track
@@ -45,8 +46,7 @@ type Requirement struct {
 	// Level is the level this requirement belongs to. The spec's
 	// cumulative rule does the rest: a level implies those below it.
 	Level int
-	// Text is what the specification requires, in its own words, less
-	// the links and the emphasis the page sets them with.
+	// Text is what the specification requires, in its own words.
 	Text string
 	// Evidence names, in one line, where a detector looks. It is
 	// documentation, not dispatch: the registry binds detectors by ID.
@@ -64,8 +64,8 @@ type Requirement struct {
 }
 
 // buildRequirements is the Build track, from build-requirements.md's
-// two tables (provenance generation, isolation strength) and the
-// verification procedure in verifying-artifacts.md.
+// producer requirements and its two tables (provenance generation,
+// isolation strength).
 //
 //nolint:gochecknoglobals // the catalogue is a constant; Go has no const slice
 var buildRequirements = []Requirement{
@@ -78,15 +78,16 @@ var buildRequirements = []Requirement{
 	},
 	{
 		ID:       "build/provenance-distributed",
-		Level:    levelOne,
+		Level:    1,
 		Text:     "The producer MUST distribute provenance to artifact consumers.",
 		Evidence: "the store a stranger queries, keyed by the artifact digest",
 	},
 	{
 		ID:    "build/provenance-authentic",
 		Level: levelTwo,
-		Text: "Consumers MUST be able to validate the authenticity of the provenance attestation:" +
-			" verify that the digital signature is valid and the provenance was not tampered with after the build.",
+		Text: "Consumers MUST be able to validate the authenticity of the provenance attestation in order to:" +
+			" Ensure integrity: Verify that the digital signature of the provenance attestation is valid and the" +
+			" provenance was not tampered with after the build.",
 		Evidence: "the DSSE signature and its Fulcio certificate chain",
 	},
 	{
@@ -97,10 +98,9 @@ var buildRequirements = []Requirement{
 		Evidence: "the certificate's runner-environment claim, issued by the platform's own OIDC issuer",
 	},
 	{
-		ID:    "build/external-parameters-complete",
-		Level: levelThree,
-		Text: "External parameters MUST be fully enumerated. Every field in the provenance MUST be generated" +
-			" or verified by the build platform in a trusted control plane.",
+		ID:       "build/external-parameters-complete",
+		Level:    levelThree,
+		Text:     "External parameters MUST be fully enumerated.",
 		Evidence: "the provenance's externalParameters against the buildType's declared key set",
 	},
 	{
@@ -232,8 +232,8 @@ var sourceRequirements = []Requirement{
 	{
 		ID:    "SLSA_SOURCE_SCS_PROTECTED_REFS",
 		Level: levelThree,
-		Text: "The SCS MUST record technical controls enforced on named references in contemporaneously produced" +
-			" attestations associated with the corresponding source revisions.",
+		Text: "The SCS MUST Record technical controls enforced on Named References in contemporaneously produced" +
+			" attestations associated with the corresponding Source Revisions.",
 		Evidence: "the controls recorded in each revision's own signed provenance",
 	},
 	{

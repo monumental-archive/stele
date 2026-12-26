@@ -12,9 +12,12 @@ import (
 )
 
 // The Markdown a requirement's text leaves behind: a link is its words,
-// and emphasis and code ticks are nothing. An underscore is emphasis
-// only at a word's edge, so an identifier keeps its own.
+// and emphasis, code ticks and list markers are nothing. A marker has its
+// item on the same line, so a sentence whose last word is a number on a
+// line of its own keeps it. An underscore is emphasis only at a word's
+// edge, so an identifier keeps its own.
 var (
+	markdownItem       = regexp.MustCompile(`(?m)^[ \t]*(?:[-*+]|\d+\.)[ \t]+`)
 	markdownLink       = regexp.MustCompile(`\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])?`)
 	markdownUnderscore = regexp.MustCompile(`\b_([^_]+)_\b`)
 	markdownMark       = strings.NewReplacer("*", "", "`", "")
@@ -24,7 +27,8 @@ var (
 // Markdown that sets them and with every run of white space as one
 // space.
 func prose(markdown string) string {
-	words := markdownLink.ReplaceAllString(markdown, "$1")
+	words := markdownItem.ReplaceAllString(markdown, "")
+	words = markdownLink.ReplaceAllString(words, "$1")
 	words = markdownUnderscore.ReplaceAllString(words, "$1")
 
 	return strings.Join(strings.Fields(markdownMark.Replace(words)), " ")
@@ -96,13 +100,15 @@ func TestProse(t *testing.T) {
 	t.Parallel()
 
 	for markdown, want := range map[string]string{
-		"two\n  lines":                    "two lines",
-		"*Accuracy:* it **MUST** _hold_.": "Accuracy: it MUST hold.",
-		"prohibit `git push --force`":     "prohibit git push --force",
-		"a [Source VSA](#vsa), signed":    "a Source VSA, signed",
-		"the [levels][build levels] here": "the levels here",
-		"[External parameters] MUST be":   "External parameters MUST be",
-		"other than ORG_SOURCE_.":         "other than ORG_SOURCE_.",
+		"MUST\n\n-   Record it.\n1.  Keep it.": "MUST Record it. Keep it.",
+		"has Source Level\n0.\n\nAt":           "has Source Level 0. At",
+		"two\n  lines":                         "two lines",
+		"*Accuracy:* it **MUST** _hold_.":      "Accuracy: it MUST hold.",
+		"prohibit `git push --force`":          "prohibit git push --force",
+		"a [Source VSA](#vsa), signed":         "a Source VSA, signed",
+		"the [levels][build levels] here":      "the levels here",
+		"[External parameters] MUST be":        "External parameters MUST be",
+		"other than ORG_SOURCE_.":              "other than ORG_SOURCE_.",
 	} {
 		if got := prose(markdown); got != want {
 			t.Errorf("prose(%q) = %q, want %q", markdown, got, want)
