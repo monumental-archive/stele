@@ -14,9 +14,12 @@ import (
 // The Markdown a requirement's text leaves behind: a link is its words,
 // and emphasis, code ticks and list markers are nothing. A marker has its
 // item on the same line, so a sentence whose last word is a number on a
-// line of its own keeps it. An underscore is emphasis only at a word's
-// edge, so an identifier keeps its own.
+// line of its own keeps it. A heading, and a label that opens a
+// paragraph, is a sentence of its own. An underscore is emphasis only at
+// a word's edge, so an identifier keeps its own.
 var (
+	markdownHeading    = regexp.MustCompile(`(?m)^#+[ \t]+(.*)$`)
+	markdownLabel      = regexp.MustCompile(`(?m)^\*([^*]+):\*`)
 	markdownItem       = regexp.MustCompile(`(?m)^[ \t]*(?:[-*+]|\d+\.)[ \t]+`)
 	markdownLink       = regexp.MustCompile(`\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])?`)
 	markdownUnderscore = regexp.MustCompile(`\b_([^_]+)_\b`)
@@ -27,17 +30,28 @@ var (
 // Markdown that sets them and with every run of white space as one
 // space.
 func prose(markdown string) string {
-	words := markdownItem.ReplaceAllString(markdown, "")
+	words := markdownHeading.ReplaceAllString(markdown, "$1.")
+	words = markdownLabel.ReplaceAllString(words, "$1.")
+	words = markdownItem.ReplaceAllString(words, "")
 	words = markdownLink.ReplaceAllString(words, "$1")
 	words = markdownUnderscore.ReplaceAllString(words, "$1")
 
 	return strings.Join(strings.Fields(markdownMark.Replace(words)), " ")
 }
 
-// carried holds one requirement's text to the page it was copied from:
-// a run of the page's own words, whole at both ends.
+// carried holds one requirement's text to the page it was copied from: a
+// run of the page's own words, and whole. It starts where the page starts
+// a sentence or a cell, and it ends with a full stop or with its cell.
 func carried(page string, r level.Requirement) error {
-	if strings.Contains(" "+prose(page)+" ", " "+prose(r.Text)+" ") {
+	text := prose(r.Text)
+
+	end := `(?: |$)`
+	if !strings.HasSuffix(text, ".") {
+		end = ` \|`
+	}
+
+	whole := regexp.MustCompile(`(?:^|[.>|] )` + regexp.QuoteMeta(text) + end)
+	if whole.MatchString(prose(page)) {
 		return nil
 	}
 
@@ -75,24 +89,42 @@ func TestCatalogueCarriesTheSpecificationsWords(t *testing.T) {
 func TestCatalogueTextAlteredByOneWord(t *testing.T) {
 	t.Parallel()
 
-	const page = "The producer MUST distribute provenance to\nartifact consumers. The producer MAY delegate."
+	const page = "## Provenance\n\nThe producer MUST distribute provenance to\nartifact consumers. It MAY delegate.\n\n" +
+		"It MUST:\n\n-   Record it.\n\n| Inventory | A producer MUST list what it ships | ✓ |\n"
 
-	r := level.Requirement{ID: "planted", Text: "The producer MUST distribute provenance to artifact consumers."}
-	if err := carried(page, r); err != nil {
-		t.Errorf("the page's own sentence was refused: %v", err)
-	}
-
-	for _, altered := range []string{
-		"The producer SHOULD distribute provenance to artifact consumers.",
-		// Every letter is on the page, and the first word is not.
-		"he producer MUST distribute provenance to artifact consumers.",
+	for _, tt := range []struct {
+		name, text string
+		carried    bool
+	}{
+		{"a sentence", "The producer MUST distribute provenance to artifact consumers.", true},
+		{"two sentences", "The producer MUST distribute provenance to artifact consumers. It MAY delegate.", true},
+		{"a cell with no full stop", "A producer MUST list what it ships", true},
+		{"one word altered", "The producer SHOULD distribute provenance to artifact consumers.", false},
+		{"a sentence without its start", "MUST distribute provenance to artifact consumers.", false},
+		{"a sentence without its end", "The producer MUST distribute provenance", false},
+		{"a sentence that runs into a list", "It MUST: Record it.", true},
+		{"a list item without its sentence", "Record it.", false},
+		{"a cell without its start", "MUST list what it ships", false},
+		{"a cell without its end", "A producer MUST list", false},
+		{"nothing", "", false},
 	} {
-		r.Text = altered
-		want := fmt.Sprintf("planted: not in the recorded page: %q", altered)
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		if err := carried(page, r); err == nil || err.Error() != want {
-			t.Errorf("carried = %v, want %s", err, want)
-		}
+			want := ""
+			if !tt.carried {
+				want = fmt.Sprintf("planted: not in the recorded page: %q", tt.text)
+			}
+
+			got := ""
+			if err := carried(page, level.Requirement{ID: "planted", Text: tt.text}); err != nil {
+				got = err.Error()
+			}
+
+			if got != want {
+				t.Errorf("carried = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
@@ -102,8 +134,10 @@ func TestProse(t *testing.T) {
 	for markdown, want := range map[string]string{
 		"MUST\n\n-   Record it.\n1.  Keep it.": "MUST Record it. Keep it.",
 		"has Source Level\n0.\n\nAt":           "has Source Level 0. At",
+		"#### Process\n\nIt MUST hold.":        "Process. It MUST hold.",
+		"-   *Integrity:* It MUST hold.":       "Integrity: It MUST hold.",
 		"two\n  lines":                         "two lines",
-		"*Accuracy:* it **MUST** _hold_.":      "Accuracy: it MUST hold.",
+		"*Accuracy:* it **MUST** _hold_.":      "Accuracy. it MUST hold.",
 		"prohibit `git push --force`":          "prohibit git push --force",
 		"a [Source VSA](#vsa), signed":         "a Source VSA, signed",
 		"the [levels][build levels] here":      "the levels here",
