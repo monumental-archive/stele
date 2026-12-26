@@ -2,8 +2,7 @@
 // as published, then name every cell on which the two disagree. The
 // fixture's forge measures nothing, so every cell a run publishes is
 // grey — which is exactly what makes a published LEVEL the one state a
-// run here cannot reproduce, and so the one the never-overwrite rule
-// must keep.
+// run here cannot reproduce, and so the one it goes red over.
 
 package levelcmd
 
@@ -11,6 +10,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,6 +48,19 @@ func writeCellFile(t *testing.T, path, content string) {
 	}
 }
 
+// driftIn is each cell a run named as drift, in order.
+func driftIn(said string) []string {
+	var named []string
+
+	for line := range strings.Lines(said) {
+		if d, ok := strings.CutPrefix(line, "level: drift: "); ok {
+			named = append(named, strings.TrimSuffix(d, "\n"))
+		}
+	}
+
+	return named
+}
+
 // TestLevelBoardComparesThePublishedBoard: each row a published board
 // built in the test, the verb run over it, and the exit and findings
 // it must give. The first row is the one that fails before this
@@ -61,14 +74,14 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 		published func(t *testing.T, e *levelEnv) string
 		code      int
 		drift     []string
-		quiet     bool
-		check     func(t *testing.T, published, measured string)
+		// says is another line the run must print.
+		says  string
+		check func(t *testing.T, published, measured string)
 	}{
 		{
 			name:      "identical boards",
 			published: publishedBoard,
 			code:      command.ExitOK,
-			quiet:     true,
 		},
 		{
 			name: "a measured cell never published",
@@ -99,7 +112,7 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 				return dir
 			},
 			code:  command.ExitRefused,
-			drift: []string{"widget build: published stale, measured "},
+			drift: []string{"widget build: published stale, measured unmeasured"},
 		},
 		{
 			name: "a published cell outside the population",
@@ -125,18 +138,35 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 
 				return dir
 			},
-			code:  command.ExitBlind,
-			quiet: true,
+			code: command.ExitBlind,
+			says: "level: widget source: lowered\n",
 			check: func(t *testing.T, published, measured string) {
 				t.Helper()
 
-				for _, dir := range []string{published, measured} {
-					held, err := os.ReadFile(cellPath(dir, "widget", "source", ".shield.json"))
-					if err != nil || string(held) != proven {
-						t.Errorf("%s: the proven level did not stand: %s (%v)", dir, held, err)
+				const grey = `{"schemaVersion":1,"label":"SLSA Source","message":"unmeasured","color":"lightgrey"}` + "\n"
+
+				for dir, want := range map[string]string{published: proven, measured: grey} {
+					if got := clitest.MustRead(t, cellPath(dir, "widget", "source", ".shield.json")); got != want {
+						t.Errorf("%s holds %s, want %s", dir, got, want)
 					}
 				}
 			},
+		},
+		{
+			name: "a cell that cannot be judged beside one that differs",
+			published: func(t *testing.T, e *levelEnv) string {
+				t.Helper()
+
+				dir := publishedBoard(t, e)
+				writeCellFile(t, cellPath(dir, "widget", "source", ".shield.json"), proven)
+				writeCellFile(t, cellPath(dir, "widget", "build", ".shield.json"),
+					`{"schemaVersion":1,"label":"SLSA Build","message":"stale","color":"lightgrey"}`+"\n")
+
+				return dir
+			},
+			code:  command.ExitBlind,
+			drift: []string{"widget build: published stale, measured unmeasured"},
+			says:  "level: widget source: lowered\n",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -153,14 +183,12 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 				t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", got, tt.code, stdout.String(), stderr.String())
 			}
 
-			for _, d := range tt.drift {
-				if !strings.Contains(stdout.String(), "level: drift: "+d) {
-					t.Errorf("stdout does not name the drift %q:\n%s", d, stdout.String())
-				}
+			if named := driftIn(stdout.String()); !slices.Equal(named, tt.drift) {
+				t.Errorf("named as drift %q, want %q:\n%s", named, tt.drift, stdout.String())
 			}
 
-			if tt.quiet && strings.Contains(stdout.String(), "level: drift:") {
-				t.Errorf("drift reported where there is none:\n%s", stdout.String())
+			if !strings.Contains(stdout.String(), tt.says) {
+				t.Errorf("stdout does not say %q:\n%s", tt.says, stdout.String())
 			}
 
 			if tt.check != nil {

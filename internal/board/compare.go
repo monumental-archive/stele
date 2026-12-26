@@ -61,10 +61,9 @@ func (d Drift) String() string {
 var ErrNotEmpty = errors.New("board: the directory to seed is not empty")
 
 // Seed copies every cell the published board holds into b, so that a
-// measurement over b judges what may replace what against what was
-// published: a cell that cannot be judged today keeps the level the
-// published board proved, rather than publishing grey into a
-// directory that never held it and calling the difference drift.
+// measurement over b is held against what was published: a cell that
+// says less today because the run could not see is known for one that
+// did, rather than for a first look at a cell nobody had judged.
 //
 // b must hold nothing yet. A board that already holds cells would mix
 // another run's state into the comparison, and the comparison would

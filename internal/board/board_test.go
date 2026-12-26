@@ -22,20 +22,26 @@ import (
 // reason for a test to differ from itself.
 var epoch = time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
 
+// found is an assessment of the rungs run records.
+func found(t *testing.T, track level.Track, run func(*level.Ladder)) *level.Assessment {
+	t.Helper()
+
+	lad := level.NewLadder(track)
+	run(lad)
+
+	return level.Seal(track, lad, &level.Inputs{
+		Subject: "acme/widget", InScope: 1, Determined: 1,
+		PopulationDetail: "repositories with a determinable ladder", Now: epoch,
+	})
+}
+
 // measured is an assessment whose shield carries a level: the source
 // track holds L1 for any repository with a branch under a chain, and
 // what matters here is only that the shield is not grey.
 func measured(t *testing.T, track level.Track) *level.Assessment {
 	t.Helper()
 
-	lad := level.NewLadder(track)
-	lad.Hold(1, "the fixture establishes this rung")
-
-	a := level.Seal(track, lad, &level.Inputs{
-		Subject: "acme/widget", InScope: 1, Determined: 1,
-		PopulationDetail: "repositories with a determinable ladder", Now: epoch,
-	})
-
+	a := found(t, track, func(l *level.Ladder) { l.Hold(1, "the fixture establishes this rung") })
 	if !a.Shield().Measured() {
 		t.Fatalf("the fixture is not measured: %s", a.Shield().Message)
 	}
@@ -87,64 +93,73 @@ func read(t *testing.T, path string) string {
 	return string(b)
 }
 
-// TestPublishRule is the whole of stele#135 as a table: what may
-// replace what, and what a caller is told about it.
+// TestPublishRule is the whole rule as a table (stele#135, stele#753):
+// the cell is the run's own whatever it held, and the caller is told
+// whether it says less for want of sight.
 func TestPublishRule(t *testing.T) {
 	t.Parallel()
 
+	const (
+		grey  = `{"schemaVersion":1,"label":"SLSA Source","message":"unmeasured","color":"lightgrey"}`
+		later = `{"schemaVersion":1,"unknownField":"from a later stele"}`
+	)
+
+	shield := func(message string) string {
+		return `{"schemaVersion":1,"label":"SLSA Source","message":"` + message + `","color":"brightgreen"}`
+	}
+	unseen := func(l *level.Ladder) { l.Blind(1, "r") }
+	one := func(l *level.Ladder) { l.Hold(1, "r"); l.Blind(2, "r") }
+
 	for _, tc := range []struct {
 		name string
-		// prior is the shield already published at the cell, or "" for
-		// a cell nobody has published.
+		// prior is the shield already published at the cell, or "" for a
+		// cell nobody has published.
 		prior string
-		// now is whether this run could measure.
-		now  bool
-		want board.Outcome
-		// keeps is whether the PRIOR bytes must survive.
-		keeps bool
+		run   func(*level.Ladder)
+		want  board.Outcome
+		// reads is the message the cell's shield then carries.
+		reads string
 	}{
+		{name: "a level onto absence", run: one, want: board.Published, reads: "L1"},
+		{name: "a level onto grey", prior: grey, run: one, want: board.Published, reads: "L1"},
+		{name: "the level that is published", prior: shield("L1"), run: one, want: board.Published, reads: "L1"},
 		{
-			name: "a measurement publishes onto absence",
-			now:  true, want: board.Published,
+			name: "a higher level", prior: shield("L1"), want: board.Published, reads: "L2",
+			run: func(l *level.Ladder) { l.Hold(1, "r"); l.Hold(2, "r"); l.Blind(3, "r") },
+		},
+		{name: "a level onto a shield that does not read", prior: later, run: one, want: board.Published, reads: "L1"},
+		{name: "the next rung out of sight", prior: shield("L2"), run: one, want: board.Lowered, reads: "L1"},
+		{
+			name: "a rung out of sight below one that holds", prior: shield("L3"), want: board.Lowered, reads: "L1",
+			run: func(l *level.Ladder) { l.Hold(1, "r"); l.Blind(2, "r"); l.Hold(3, "r") },
 		},
 		{
-			name:  "a measurement replaces an older measurement",
-			prior: `{"schemaVersion":1,"label":"SLSA Source","message":"L1","color":"brightgreen"}`,
-			now:   true, want: board.Published,
+			// The refuted rung allows level two, and this run proved one.
+			name: "a rung out of sight below one refuted", prior: shield("L3"), want: board.Lowered, reads: "L1",
+			run: func(l *level.Ladder) { l.Hold(1, "r"); l.Blind(2, "r"); l.Refute(3, "r") },
 		},
 		{
-			name:  "a measurement replaces grey",
-			prior: `{"schemaVersion":1,"label":"SLSA Source","message":"unmeasured","color":"lightgrey"}`,
-			now:   true, want: board.Published,
+			name: "the next rung refuted", prior: shield("L2"), want: board.Published, reads: "L1",
+			run: func(l *level.Ladder) { l.Hold(1, "r"); l.Refute(2, "r") },
 		},
 		{
-			name: "grey publishes onto absence and nothing pages",
-			now:  false, want: board.Unmeasured,
+			name: "the next rung unclaimed", prior: shield("L2"), want: board.Published, reads: "L1",
+			run: func(l *level.Ladder) { l.Hold(1, "r"); l.Unclaimed(2, "r") },
 		},
 		{
-			name:  "grey replaces grey — the same answer as last week",
-			prior: `{"schemaVersion":1,"label":"SLSA Source","message":"unmeasured","color":"lightgrey"}`,
-			now:   false, want: board.Unmeasured,
+			name: "every level refuted", prior: shield("L2"), want: board.Published, reads: "L0",
+			run: func(l *level.Ladder) { l.Refute(1, "r") },
 		},
-		{
-			// The one outcome worth waking anyone for.
-			name:  "grey NEVER replaces a level",
-			prior: `{"schemaVersion":1,"label":"SLSA Source","message":"L3","color":"brightgreen"}`,
-			now:   false, want: board.Kept, keeps: true,
-		},
-		{
-			// A board file whose contents cannot be read is a cell
-			// whose state is unknown, and "could not see" must not
-			// overwrite an unknown.
-			name:  "grey never replaces a shield this release cannot read",
-			prior: `{"schemaVersion":1,"unknownField":"from a later stele"}`,
-			now:   false, want: board.Kept, keeps: true,
-		},
-		{
-			name:  "grey never replaces a shield that is not JSON at all",
-			prior: "not json",
-			now:   false, want: board.Kept, keeps: true,
-		},
+		// Nobody has judged the cell, and nobody can: nothing pages.
+		{name: "grey onto absence", run: unseen, want: board.Unmeasured, reads: "unmeasured"},
+		{name: "grey onto grey", prior: grey, run: unseen, want: board.Unmeasured, reads: "unmeasured"},
+		{name: "grey onto a level", prior: shield("L2"), run: unseen, want: board.Lowered, reads: "unmeasured"},
+		// A run looked, and found that no level holds. This one could not look.
+		{name: "grey onto a measured zero", prior: shield("L0"), run: unseen, want: board.Lowered, reads: "unmeasured"},
+		{name: "grey onto a draft level", prior: shield("L2 (draft)"), run: unseen, want: board.Lowered, reads: "unmeasured"},
+		// What stood there is unknown, and it is gone.
+		{name: "grey onto a shield that does not read", prior: later, run: unseen, want: board.Lowered, reads: "unmeasured"},
+		{name: "grey onto what is no JSON", prior: "not json", run: unseen, want: board.Lowered, reads: "unmeasured"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -155,31 +170,25 @@ func TestPublishRule(t *testing.T) {
 
 			seedPrior(t, at, tc.prior)
 
-			a := measured(t, c.Track)
-			if !tc.now {
-				a = blind(t, c.Track)
+			a := found(t, c.Track, tc.run)
+
+			got, err := board.Board{Dir: dir}.Publish(c, a)
+			if err != nil || got != tc.want {
+				t.Fatalf("Publish = %q, %v, want %q", got, err, tc.want)
 			}
 
-			b := board.Board{Dir: dir}
-
-			got, err := b.Publish(c, a)
-			if err != nil {
-				t.Fatalf("Publish: %v", err)
+			var shield, report strings.Builder
+			if err := errors.Join(a.Shield().Encode(&shield), a.Report().Encode(&report)); err != nil {
+				t.Fatal(err)
 			}
 
-			if got != tc.want {
-				t.Fatalf("outcome = %q, want %q", got, tc.want)
+			if read(t, at.shield) != shield.String() || read(t, at.report) != report.String() {
+				t.Errorf("the cell is not this run's own two documents:\n%s%s", read(t, at.shield), read(t, at.report))
 			}
 
-			if tc.keeps {
-				if held := read(t, at.shield); held != tc.prior {
-					t.Fatalf("the published judgment was overwritten:\n%s", held)
-				}
-
-				return
+			if a.Shield().Message != tc.reads {
+				t.Errorf("the cell reads %q, want %q", a.Shield().Message, tc.reads)
 			}
-
-			landed(t, a, at)
 		})
 	}
 }
@@ -201,22 +210,6 @@ func seedPrior(t *testing.T, at docs, prior string) {
 		if err := os.WriteFile(p, []byte(prior), 0o600); err != nil {
 			t.Fatal(err)
 		}
-	}
-}
-
-// landed checks the cell's two documents against the seal that wrote
-// them. They are two renders of ONE seal, so a board carrying a
-// report and a shield that disagree is worse than one carrying
-// neither.
-func landed(t *testing.T, a *level.Assessment, at docs) {
-	t.Helper()
-
-	if !strings.Contains(read(t, at.shield), a.Shield().Message) {
-		t.Fatalf("the shield does not carry this run's message")
-	}
-
-	if !strings.Contains(read(t, at.report), a.Level()) {
-		t.Fatalf("the report does not carry this run's level")
 	}
 }
 
@@ -250,9 +243,8 @@ func TestPublishWritesNothingHalfway(t *testing.T) {
 	}
 }
 
-// TestPublishRefusesAnUnreadablePrior: a prior shield the process
-// cannot read is not the same as one that says unmeasured, and
-// guessing which would be guessing about a published level.
+// TestPublishRefusesAnUnreadablePrior: what opens in the shield's place
+// and is no document cannot be published over, and the run says so.
 func TestPublishRefusesAnUnreadablePrior(t *testing.T) {
 	t.Parallel()
 
@@ -266,12 +258,8 @@ func TestPublishRefusesAnUnreadablePrior(t *testing.T) {
 	}
 
 	got, err := board.Board{Dir: dir}.Publish(c, blind(t, c.Track))
-	if err != nil {
-		t.Fatalf("Publish: %v", err)
-	}
-
-	if got != board.Kept {
-		t.Fatalf("outcome = %q, want %q — an unreadable cell is not an empty one", got, board.Kept)
+	if err == nil || !strings.Contains(err.Error(), c.String()) || got != "" {
+		t.Fatalf("Publish = %q, %v, want a refusal naming the cell", got, err)
 	}
 }
 
@@ -323,15 +311,11 @@ func TestBoardCannotBeBuilt(t *testing.T) {
 	})
 }
 
-// TestPublishRefusesAnUnopenablePrior is the sharper edge of the
-// never-overwrite rule, and the one direction that cannot be guessed.
-//
-// A prior shield the process cannot even OPEN is not an absent one.
-// Absent means nobody has published this cell, and grey may land;
-// unreadable means a document is there and its contents are unknown.
-// Treating the second as the first would publish "could not see" over
-// a level somebody proved — the exact erasure stele#135 exists to
-// prevent — so the run refuses and the caller goes red instead.
+// TestPublishRefusesAnUnopenablePrior: a prior shield the process cannot
+// even OPEN is not an absent one. Absent means nobody has published this
+// cell, and grey is information; here a document is there and nothing of
+// it is known, not even that it is this board's. A run that saw nothing
+// itself refuses, and the caller goes red.
 func TestPublishRefusesAnUnopenablePrior(t *testing.T) {
 	t.Parallel()
 
@@ -351,9 +335,28 @@ func TestPublishRefusesAnUnopenablePrior(t *testing.T) {
 	//nolint:errcheck // restored so TempDir can clean up
 	t.Cleanup(func() { _ = os.Chmod(shield, 0o600) })
 
-	_, err := b.Publish(c, blind(t, c.Track))
-	if err == nil || !strings.Contains(err.Error(), c.String()) {
-		t.Fatalf("Publish = %v, want a refusal naming the cell it could not read", err)
+	got, err := b.Publish(c, blind(t, c.Track))
+	if err == nil || !strings.Contains(err.Error(), c.String()) || got != "" {
+		t.Fatalf("Publish = %q, %v, want a refusal naming the cell it could not read", got, err)
+	}
+
+	// A run that measured has a level to put there, whatever it was.
+	if got, err := b.Publish(c, measured(t, c.Track)); err != nil || got != board.Published {
+		t.Fatalf("Publish = %q, %v, want the measurement published", got, err)
+	}
+}
+
+// TestOutcomeWords: what a run prints of each cell, which is how its
+// reader tells them apart.
+func TestOutcomeWords(t *testing.T) {
+	t.Parallel()
+
+	for got, want := range map[board.Outcome]string{
+		board.Published: "published", board.Unmeasured: "unmeasured", board.Lowered: "lowered", board.Removed: "removed",
+	} {
+		if string(got) != want {
+			t.Errorf("an outcome reads %q, want %q", got, want)
+		}
 	}
 }
 
@@ -650,9 +653,8 @@ func exists(t *testing.T, dir string, c board.Cell) bool {
 // TestPruneSpares: the difference between a repository the population
 // no longer holds and one this run could not look at. Both are absent
 // from the cells a run measured, and merging them lets a narrowed
-// enumeration delete a level somebody proved — the never-overwrite law
-// evaded by the back door, because a deleted cell is one no reader can
-// find.
+// enumeration delete a level somebody proved with no run red over it,
+// because a deleted cell is one no reader can find.
 func TestPruneSpares(t *testing.T) {
 	t.Parallel()
 
@@ -770,56 +772,5 @@ func TestPruneRepoEmptiesOnlyItself(t *testing.T) {
 
 	if _, err := os.Stat(hollow); err != nil {
 		t.Errorf("a run over one repository tidied a directory it did not answer for: %v", err)
-	}
-}
-
-// TestNeverOverwriteHoldsUnderBothDoors: the publish law is untouched
-// by which door prunes. A cell that cannot be judged today never
-// publishes over a level somebody proved yesterday, whether the run
-// judged an organisation or one repository.
-func TestNeverOverwriteHoldsUnderBothDoors(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name  string
-		prune func(b board.Board, keep []board.Cell) ([]board.Cell, error)
-	}{
-		{
-			name:  "an organisation's run",
-			prune: func(b board.Board, keep []board.Cell) ([]board.Cell, error) { return b.Prune(keep, nil) },
-		},
-		{
-			name:  "one repository's own run",
-			prune: func(b board.Board, keep []board.Cell) ([]board.Cell, error) { return b.PruneRepo("canon", keep) },
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			dir := t.TempDir()
-			b := board.Board{Dir: dir}
-			c := board.Cell{Repo: "canon", Track: level.TrackSource}
-
-			populate(t, b, c)
-
-			proven := read(t, paths(dir, c).shield)
-
-			outcome, err := b.Publish(c, blind(t, c.Track))
-			if err != nil {
-				t.Fatalf("Publish: %v", err)
-			}
-
-			if outcome != board.Kept {
-				t.Fatalf("outcome = %s, want the proven judgment kept", outcome)
-			}
-
-			if _, err := tc.prune(b, []board.Cell{c}); err != nil {
-				t.Fatalf("prune: %v", err)
-			}
-
-			if got := read(t, paths(dir, c).shield); got != proven {
-				t.Errorf("the published judgment changed:\n got %s\nwant %s", got, proven)
-			}
-		})
 	}
 }

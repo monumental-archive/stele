@@ -1,0 +1,9 @@
+exit 4
+--- stdout
+level: release v1.0.0 names no registry subjects (no evidence manifest this build reads)
+level: release v1.0.0: 1 inventoried, 0 not
+level: release v1.0.0: publication date unreadable, so ingestion intervals are unknown: this fixture serves no release date
+level: inventory widget.spdx.json could not be scanned: scanner torn
+level: widget dependency: lowered
+--- stderr
+stele level: 1 cell(s) say less than they did because this run could not see; the board holds what it measured — investigate

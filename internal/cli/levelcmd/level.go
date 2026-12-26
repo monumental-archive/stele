@@ -120,8 +120,8 @@ answer is. An --org population is the forge's
 own listing, narrowed by whatever the org
 declared, folded to its weakest member. With
 --out-dir and no track it publishes every
-cell instead of folding, and never over a
-level already proven:`,
+cell instead of folding, as this run
+measured it:`,
 		Flags: command.Bind(e, levelBoard),
 		Also:  "or --org with --out-dir <dir> to publish every track as its own document",
 		Subs: []*command.Node{
