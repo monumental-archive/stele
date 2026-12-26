@@ -5,7 +5,7 @@
 // the truthful verifier — so the emitter's own read-back judges the
 // exact bytes it is about to write.
 
-package cli
+package emitcmd
 
 import (
 	"bytes"
@@ -53,10 +53,11 @@ type sourceWorld struct {
 	commit string
 	// tagged is the commit the release tag points at.
 	tagged string
-	// lastFloor and lastIdentity record what the tag check asked of the
-	// signature verifier.
+	// lastFloor, lastIdentity and lastRoot record what the tag check asked
+	// of the signature verifier.
 	lastFloor    trust.TagFloor
 	lastIdentity trust.TagIdentity
+	lastRoot     string
 }
 
 // signedLink renders a version-3 chain link on rev whose two halves the
@@ -158,9 +159,9 @@ func (w *sourceWorld) script(t *testing.T, store verify.Store, s emit.Signer, ta
 	// The instant both verdicts are stamped with.
 	w.env.stamps(time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC))
 	w.env.verifyTagSignature = func(
-		_ context.Context, _, _, _ []byte, id trust.TagIdentity, floor trust.TagFloor,
+		_ context.Context, root, _, _ []byte, id trust.TagIdentity, floor trust.TagFloor,
 	) (*trust.TagVerdict, error) {
-		w.lastFloor, w.lastIdentity = floor, id
+		w.lastFloor, w.lastIdentity, w.lastRoot = floor, id, string(root)
 		if tagErr != nil {
 			return nil, tagErr
 		}
@@ -178,6 +179,8 @@ type registeringSigner struct {
 	// unregistered signs without telling the verifier — a bundle that
 	// will not prove as published.
 	unregistered bool
+	// torn answers with bytes that are no bundle.
+	torn bool
 }
 
 func (s registeringSigner) Check(context.Context) error { return s.checkErr }
@@ -185,6 +188,10 @@ func (s registeringSigner) Check(context.Context) error { return s.checkErr }
 func (s registeringSigner) Sign(_ context.Context, payload []byte) ([]byte, error) {
 	if s.signErr != nil {
 		return nil, s.signErr
+	}
+
+	if s.torn {
+		return []byte("{"), nil
 	}
 
 	// One bundle per payload, so a run signing two verdicts keeps both.
@@ -344,6 +351,10 @@ func TestEmitSourceVSAWritesTheEnvelopeWithoutARelease(t *testing.T) {
 			w.lastFloor, w.lastIdentity)
 	}
 
+	if want := clitest.MustRead(t, clitest.NewInputs(t).Root); w.lastRoot != want {
+		t.Errorf("tag judged under the root %q, want the run's own", w.lastRoot)
+	}
+
 	vp := loadTestPolicy(t)
 
 	g, err := sourcechain.Open(t.Context(), w.repo.Dir)
@@ -403,6 +414,10 @@ func TestEmitSourceVSARefusals(t *testing.T) {
 			name: "a tag by another tagger", tagger: "someone", code: command.ExitRefused,
 			want: `made by tagger "someone", not the minting identity`,
 		},
+		{
+			name: "a tag by a tagger before it by name", tagger: "a bot", code: command.ExitRefused,
+			want: `emit: source verdict: tag v1.2.3 was made by tagger "a bot", not the minting identity "release-mint[bot]"`,
+		},
 		{name: "no chain link at the target", setup: func(t *testing.T, w *sourceWorld) {
 			t.Helper()
 			w.tagged = w.repo.Commit("feat: past the ledger")
@@ -413,7 +428,7 @@ func TestEmitSourceVSARefusals(t *testing.T) {
 		},
 		{
 			name: "the tag is not fetched", tagger: "-", code: command.ExitRefused,
-			want: "tag " + clitest.ReleaseTag + " is not in the clone",
+			want: "emit: source verdict: tag " + clitest.ReleaseTag + " is not in the clone — fetch it",
 		},
 		{
 			name: "a repository declared unsigned", policy: func(t *testing.T) string {
@@ -435,7 +450,7 @@ func TestEmitSourceVSARefusals(t *testing.T) {
 		},
 		{
 			name: "the signer is unusable", signer: &registeringSigner{checkErr: errors.New("no cosign")},
-			code: command.ExitRefused, want: "no cosign",
+			code: command.ExitRefused, want: "emit: source verdict: no cosign\n",
 		},
 		{
 			name: "signing fails", signer: &registeringSigner{signErr: errors.New("no token")}, code: command.ExitRefused,
@@ -448,7 +463,19 @@ func TestEmitSourceVSARefusals(t *testing.T) {
 		{name: "a protected branch's walk refuses", setup: func(t *testing.T, w *sourceWorld) {
 			t.Helper()
 			w.repo.Note("refs/notes/commits", w.commit, w.signedLink(t, strings.Repeat("e", 40), nil))
-		}, code: command.ExitRefused, want: "walks refused: refs/heads/main"},
+		}, code: command.ExitRefused, want: "emit: source verdict for v1.2.3: "},
+		{name: "a link that claims no level", setup: func(t *testing.T, w *sourceWorld) {
+			t.Helper()
+			w.repo.Note("refs/notes/commits", w.commit, w.signedLink(t, w.commit, []string{}))
+		}, code: command.ExitRefused, want: "claims no level to copy"},
+		{
+			name: "a policy with no address", extra: []string{"--policy-uri", ""}, code: command.ExitRefused,
+			want: "verify: source verdict predicate: ",
+		},
+		{
+			name: "a signature that is no bundle", signer: &registeringSigner{torn: true}, code: command.ExitRefused,
+			want: "emit: source verdict: jsonx: ",
+		},
 		{
 			name: "an unwritable output", extra: []string{"--out", "/nonexistent/dir/source.json"}, code: command.ExitRefused,
 			want: "emit: writing the source verdict",
@@ -576,31 +603,77 @@ func TestEmitVSARequiresThePublishedSourceVerdict(t *testing.T) {
 		}
 	})
 
-	t.Run("present with another commit is refused by name", func(t *testing.T) {
-		w := newSourceWorld(t)
-		w.build(t)
+	t.Run("present with a commit after the release's is refused by name", func(t *testing.T) {
+		boundElsewhere(t, strings.Repeat("0", 40))
+	})
 
-		env := w.publishSource(t)
-
-		// The release's own provenance names another commit than the
-		// one the published verdict binds.
-		other := strings.Repeat("f", 40)
-		prov := w.BV.ByRaw[`{"prepared": "provenance"}`]
-		prov.Statement = bytes.ReplaceAll(prov.Statement, []byte(w.commit), []byte(other))
-
-		run := w.emitVSA(t, sourcePolicy(t, true), env)
-		want := "the published source verdict binds " + clitest.ReleaseTag + " to commit " + w.commit +
-			", but the release was built from " + other
-		if run.Code != command.ExitRefused || !strings.Contains(run.Stderr, want) {
-			t.Fatalf("Run = %d, stderr %q — want %q", run.Code, run.Stderr, want)
-		}
-
-		if written(run.predicate) {
-			t.Error("the release predicate was written beside a source verdict for another commit")
-		}
+	t.Run("present with a commit before the release's is refused by name", func(t *testing.T) {
+		boundElsewhere(t, strings.Repeat("f", 40))
 	})
 
 	t.Run("not owed and absent writes the same bytes as before", notOwedIsUnchanged)
+}
+
+// boundElsewhere: the release's own provenance names other, not the commit
+// the published verdict binds.
+func boundElsewhere(t *testing.T, other string) {
+	t.Helper()
+
+	w := newSourceWorld(t)
+	w.build(t)
+	env := w.publishSource(t)
+
+	prov := w.BV.ByRaw[`{"prepared": "provenance"}`]
+	prov.Statement = bytes.ReplaceAll(prov.Statement, []byte(w.commit), []byte(other))
+
+	run := w.emitVSA(t, sourcePolicy(t, true), env)
+
+	want := "the published source verdict binds " + clitest.ReleaseTag + " to commit " + w.commit +
+		", but the release was built from " + other
+	if run.Code != command.ExitRefused || !strings.Contains(run.Stderr, want) {
+		t.Fatalf("Run = %d, stderr %q — want %q", run.Code, run.Stderr, want)
+	}
+
+	if written(run.predicate) {
+		t.Error("the release predicate was written beside a source verdict for another commit")
+	}
+}
+
+// TestReleaseTagRefusedNamesNoCommit: a tag that does not prove answers
+// with no commit, whichever check refuses it.
+func TestReleaseTagRefusedNamesNoCommit(t *testing.T) {
+	t.Parallel()
+
+	for name, lay := range map[string]func(w *sourceWorld){
+		"no tag":        func(*sourceWorld) {},
+		"a lightweight": func(w *sourceWorld) { w.repo.Lightweight(clitest.ReleaseTag, w.commit) },
+		"another's":     func(w *sourceWorld) { w.repo.Annotated(clitest.ReleaseTag, w.commit, "someone", true) },
+		"unsigned":      func(w *sourceWorld) { w.repo.Annotated(clitest.ReleaseTag, w.commit, srcMinter, false) },
+		"unproven":      func(w *sourceWorld) { w.repo.Annotated(clitest.ReleaseTag, w.commit, srcMinter, true) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newSourceWorld(t)
+			lay(w)
+			w.script(t, w.Store, registeringSigner{bv: w.BV}, errors.New("chain untrusted"))
+
+			doc, err := (&command.PolicyFlag{Path: sourcePolicy(t, true)}).Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			g, err := sourcechain.Open(t.Context(), w.repo.Dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ea := &emitArgs{tags: doc.Tags, coords: verify.Coords{Owner: "acme", Repo: "widget", Tag: clitest.ReleaseTag}}
+			if commit, proof, err := ea.releaseTag(t.Context(), w.env, g); err == nil || commit != "" || proof != nil {
+				t.Errorf("releaseTag = %q, %v, %v, want a refusal alone", commit, proof, err)
+			}
+		})
+	}
 }
 
 // notOwedIsUnchanged: with no evidence section, and with one that owes

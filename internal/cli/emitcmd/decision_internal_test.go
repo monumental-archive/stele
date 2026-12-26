@@ -3,7 +3,7 @@
 // every usage and write guard refuses by name. The engine's own
 // refusals and the golden predicates are proven in internal/emit.
 
-package cli
+package emitcmd
 
 import (
 	"bytes"
@@ -172,12 +172,22 @@ func TestEmitDecisionRefusals(t *testing.T) {
 			want: "--covered is required",
 		},
 		{
-			name: "an output missing",
-			args: func(r decisionRun) []string {
-				return []string{"emit", "decision", "--policy", r.policy, "--covered", r.covered, "--predicate-out", "x"}
-			},
+			name: "no subjects output",
+			args: func(r decisionRun) []string { return r.args("--subjects-out", "") },
 			code: command.ExitUsage,
-			want: "--predicate-out and --subjects-out are both required",
+			want: "--predicate-out and --subjects-out are both required — the signer reads the two together",
+		},
+		{
+			name: "no predicate output",
+			args: func(r decisionRun) []string { return r.args("--predicate-out", "") },
+			code: command.ExitUsage,
+			want: "--predicate-out and --subjects-out are both required — the signer reads the two together",
+		},
+		{
+			name: "neither output",
+			args: func(r decisionRun) []string { return r.args("--predicate-out", "", "--subjects-out", "") },
+			code: command.ExitUsage,
+			want: "--predicate-out and --subjects-out are both required — the signer reads the two together",
 		},
 		{
 			name: "the policy unreadable",

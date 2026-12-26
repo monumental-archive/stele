@@ -4,7 +4,7 @@
 // root, repository or pins — it judges proof results the
 // orchestration hands it and hashes the documents they covered.
 
-package cli
+package emitcmd
 
 import (
 	"context"
@@ -31,20 +31,16 @@ type decisionArgs struct {
 	p            *policy.Policy
 }
 
-// proofFlag collects `--proof name=result`, in order.
-type proofFlag []emit.Proof
-
-func (f *proofFlag) String() string { return fmt.Sprint(*f) }
-
-// Set splits at the LAST '=': a proof's name is prose and may carry
-// one, its result is a single word that never does.
-func (f *proofFlag) Set(v string) error {
+// prove reads one `--proof name=result` onto the proofs, in order. It
+// splits at the LAST '=': a proof's name is prose and may carry one, its
+// result is a single word that never does.
+func (da *decisionArgs) prove(v string) error {
 	name, result, ok := strings.CutLast(v, "=")
 	if !ok {
 		return fmt.Errorf("--proof %q is not name=result", v)
 	}
 
-	*f = append(*f, emit.Proof{Name: name, Result: result})
+	da.in.Proofs = append(da.in.Proofs, emit.Proof{Name: name, Result: result})
 
 	return nil
 }
@@ -64,19 +60,16 @@ func emitDecisionCmd(ctx context.Context, e *emitEnv, args []string) error {
 func parseDecisionArgs(e *emitEnv, args []string) (*decisionArgs, error) {
 	da := &decisionArgs{}
 
-	var (
-		proofs proofFlag
-		also   command.LineFlag
-	)
+	var also command.LineFlag
 
 	fs := flag.NewFlagSet("stele emit decision", flag.ContinueOnError)
 	da.policy.Register(fs, " (required); its trust.decision names the predicate type and the conclusion")
 	fs.StringVar(&da.in.Tag, "tag", "", "the release tag the decision opens (this, or --stream)")
 	fs.BoolVar(&da.in.Stream, "stream", false, "the decision is for a stream: a publish with no tag")
 	fs.StringVar(&da.in.Classes, "classes", "", "the evidence classes being published, as recorded (required)")
-	fs.Var(&proofs, "proof",
+	fs.Func("proof",
 		"one required proof as name=result, repeatable, in the order the record lists them; any result but "+
-			"success refuses (at least one)")
+			"success refuses (at least one)", da.prove)
 	fs.StringVar(&da.in.Covered, "covered", "",
 		"directory of the documents the decision covers (required); every regular file is a subject")
 	fs.StringVar(&da.in.Inventory, "inventory", "",
@@ -90,7 +83,7 @@ func parseDecisionArgs(e *emitEnv, args []string) (*decisionArgs, error) {
 		return nil, err
 	}
 
-	da.in.Proofs, da.in.Also = proofs, also
+	da.in.Also = also
 
 	if err := da.load(); err != nil {
 		return nil, command.UsageOf(fs.Name(), err)

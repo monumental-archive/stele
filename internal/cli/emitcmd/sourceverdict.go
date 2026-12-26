@@ -15,7 +15,7 @@
 // comparison only the release-verdict leg can make, because only it
 // knows that commit. Where none is owed it is byte-for-byte what it was.
 
-package cli
+package emitcmd
 
 import (
 	"context"
@@ -137,13 +137,7 @@ func (ea *emitArgs) sourceVerdictOwed() assert.SourceVerdictDuty {
 // runEmitSourceVSA produces the source verdict for one tag and writes
 // its envelope — the mode reads no release, so it runs before one
 // exists.
-func runEmitSourceVSA(ctx context.Context, e *emitEnv, ea *emitArgs, out *command.Latch) error {
-	workDir, err := os.MkdirTemp("", "stele-source-verdict-*")
-	if err != nil {
-		return fmt.Errorf("emit: staging directory: %w", err)
-	}
-	defer os.RemoveAll(workDir) //nolint:errcheck // best-effort cleanup of a temp dir
-
+func runEmitSourceVSA(ctx context.Context, e *emitEnv, ea *emitArgs, workDir string, out *command.Latch) error {
 	when := e.Clock().UTC().Truncate(time.Second).Format(time.RFC3339)
 
 	env, err := ea.sourceVerdict(ctx, e, when, workDir, out)
@@ -253,6 +247,7 @@ func (ea *emitArgs) releaseTag(ctx context.Context, e *emitEnv, g sourcechain.Ta
 	}
 
 	id, err := sourcechain.TagIdentity(*ea.tags.IdentityPattern, ea.issuer)
+	//mutants:unreachable empty_block 16 {...} {} a policy that loads holds a pattern that compiles
 	if err != nil {
 		return "", nil, fmt.Errorf("emit: source verdict: %w", err)
 	}

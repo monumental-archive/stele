@@ -17,12 +17,10 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/assertcmd"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/cli/derivecmd"
+	"github.com/monumental-archive/stele/internal/cli/emitcmd"
 	"github.com/monumental-archive/stele/internal/cli/levelcmd"
 	"github.com/monumental-archive/stele/internal/cli/verifycmd"
 )
-
-// verbEmit is the name of the emit command.
-const verbEmit = "emit"
 
 // The bare commands. cmdVersion reports the binary's own build version —
 // distinct from the derive mode that happens to share the word.
@@ -63,7 +61,7 @@ func tree(e *command.Env) *command.Node {
 		derivecmd.Command(e),
 		assertcmd.Command(e),
 		levelcmd.Command(e),
-		emitCommand(newEmitEnv(e)),
+		emitcmd.Command(e),
 	}
 
 	return root

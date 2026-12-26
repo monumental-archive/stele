@@ -4,7 +4,7 @@
 // start and passes it on to the real one, so the count is of processes
 // and not of calls to a scripted one.
 
-package cli
+package emitcmd
 
 import (
 	"testing"

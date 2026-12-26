@@ -3,7 +3,7 @@
 // an input read wrong is the failure that produces a confident verdict
 // over the wrong bytes.
 
-package cli
+package emitcmd
 
 import (
 	"bytes"

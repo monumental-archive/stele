@@ -12,7 +12,6 @@ package cli
 
 import (
 	"bytes"
-	"io"
 	"os"
 	"regexp"
 	"slices"
@@ -58,12 +57,6 @@ func help(t *testing.T) string {
 	}
 
 	return stdout.String()
-}
-
-// runVerb enters through Run, the package's one door, with the verb
-// before its arguments.
-func runVerb(verb string, args []string, stdout, stderr io.Writer) int {
-	return Run(append([]string{verb}, args...), stdout, stderr)
 }
 
 // verbs is every command after `stele`.

@@ -53,7 +53,7 @@
 // reader the assert walk uses, so a manifest this writer can produce
 // and a manifest the reader admits are one set by construction.
 
-package cli
+package emitcmd
 
 import (
 	"bytes"
@@ -85,12 +85,6 @@ type manifestArgs struct {
 	// rehearsal's missing bundle — reported once the manifest stands.
 	notes []string
 }
-
-// legSubjects are the release's build legs. Keying them by class alone
-// left the manifest unable to say which artifacts one target's rebuild
-// covers, and a judge that cannot ask that question grades artifacts
-// nobody rebuilt.
-type legSubjects []releaseinputs.LegSubjects
 
 // manifestFlags is the raw flag surface, before anything is read.
 type manifestFlags struct {
@@ -247,13 +241,13 @@ func prepareManifest(ma *manifestArgs, mf *manifestFlags) error {
 func manifestEntries(
 	listed []verify.Subject, pol *assert.EvidencePolicy, legLines, registryLines releaseinputs.ClassLines,
 ) ([]evidence.Entry, error) {
-	var perLeg, registry legSubjects
-
-	if err := joinClassLines(&perLeg, releaseinputs.FlagLegLines, legLines); err != nil {
+	perLeg, err := releaseinputs.SplitClassLines(releaseinputs.FlagLegLines, legLines)
+	if err != nil {
 		return nil, err
 	}
 
-	if err := joinClassLines(&registry, releaseinputs.FlagRegistryLines, registryLines); err != nil {
+	registry, err := releaseinputs.SplitClassLines(releaseinputs.FlagRegistryLines, registryLines)
+	if err != nil {
 		return nil, err
 	}
 
@@ -275,7 +269,7 @@ func manifestEntries(
 // and digest — never trusted as a second list of what shipped
 // (stele#185, at target grain stele#223).
 func typedEntries(
-	listed []verify.Subject, pol *assert.EvidencePolicy, perLeg, registry legSubjects,
+	listed []verify.Subject, pol *assert.EvidencePolicy, perLeg, registry []releaseinputs.LegSubjects,
 ) ([]evidence.Entry, error) {
 	built, err := legOfAsset(listed, perLeg, pol)
 	if err != nil {
@@ -285,6 +279,7 @@ func typedEntries(
 	entries := make([]evidence.Entry, 0, len(listed))
 
 	for _, a := range listed {
+		//mutants:equivalent conditional_binary 6 == >= the one other type Classify answers sorts before it
 		if pol.Classify(a.Name) == evidence.TypeEvidence {
 			entries = append(entries, evidence.NewEvidence(a.Name, a.SHA256))
 
@@ -320,7 +315,7 @@ func typedEntries(
 // else about an entry (a class the release declared, one answer per
 // name, no subject twice) is the manifest's own rule and is refused
 // where every writer and reader shares it.
-func registryEntries(listed []verify.Subject, registry legSubjects) ([]evidence.Entry, error) {
+func registryEntries(listed []verify.Subject, registry []releaseinputs.LegSubjects) ([]evidence.Entry, error) {
 	shipped := make(map[string]bool, len(listed))
 	for _, a := range listed {
 		shipped[a.Name] = true
@@ -353,7 +348,7 @@ func registryEntries(listed []verify.Subject, registry legSubjects) ([]evidence.
 // bytes; one claimed by two legs has no answer; and a document the
 // release publishes about itself is not an artifact any leg built.
 func legOfAsset(
-	listed []verify.Subject, perLeg legSubjects, pol *assert.EvidencePolicy,
+	listed []verify.Subject, perLeg []releaseinputs.LegSubjects, pol *assert.EvidencePolicy,
 ) (map[string]releaseinputs.LegSubjects, error) {
 	shipped := make(map[string]string, len(listed))
 	for _, a := range listed {
@@ -371,6 +366,7 @@ func legOfAsset(
 			case digest != s.SHA256:
 				return nil, fmt.Errorf("%s %s pins %s at %s, but the release publishes %s"+
 					" — one artifact, two digests", leg.Flag, leg.Key(), s.Name, s.SHA256, digest)
+			//mutants:equivalent conditional_binary 9 == >= the one other type Classify answers sorts before it
 			case pol.Classify(s.Name) == evidence.TypeEvidence:
 				return nil, fmt.Errorf("%s %s names %s, which the evidence vocabulary calls a"+
 					" document ABOUT the release — a document belongs to no one leg", leg.Flag, leg.Key(), s.Name)
@@ -388,20 +384,6 @@ func legOfAsset(
 	return built, nil
 }
 
-// joinClassLines splits each class's lines into legs. A leg cannot
-// arrive twice: one class's lines are split once, merging a target's
-// lines into one leg, and a class named twice is refused by the split.
-func joinClassLines(into *legSubjects, flagName string, files releaseinputs.ClassLines) error {
-	legs, err := releaseinputs.SplitClassLines(flagName, files)
-	if err != nil {
-		return err
-	}
-
-	*into = append(*into, legs...)
-
-	return nil
-}
-
 // runEmitManifest builds, proves, and writes the manifest.
 func runEmitManifest(ctx context.Context, ma *manifestArgs, doc io.Writer, out *command.Latch) error {
 	manifest, err := evidence.New(ma.classes, ma.storeVSA, ma.machineryVersion, ma.entries)
@@ -413,6 +395,7 @@ func runEmitManifest(ctx context.Context, ma *manifestArgs, doc io.Writer, out *
 	// by its own bookkeeping passes its own exam, so what gets checked
 	// is exactly what a stranger's assert walk will decode.
 	var rendered bytes.Buffer
+	//mutants:unreachable empty_block 51 {...} {} a manifest of strings always encodes, and a buffer takes every write
 	if err := manifest.Encode(&rendered); err != nil {
 		return fmt.Errorf("emit manifest: %w", err)
 	}

@@ -1,4 +1,4 @@
-package cli
+package emitcmd
 
 import (
 	"bytes"
@@ -108,13 +108,13 @@ func TestEmitManifestSays(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "manifest.json")
 
 	clitest.Said(t, newEmitTestEnv(t).ran(t,
-		append([]string{"emit"}, r.args("go-binary,oci-image", "--leg-lines", goBinaryLines(t), "--out", out)...)),
+		r.args("go-binary,oci-image", "--leg-lines", goBinaryLines(t), "--out", out)),
 		emitSaid("manifest"))
 
 	r, nowhere := theRelease(t), filepath.Join(t.TempDir(), "no", "manifest.json")
 
 	clitest.Said(t, newEmitTestEnv(t).ran(t,
-		append([]string{"emit"}, r.args("go-binary,oci-image", "--leg-lines", goBinaryLines(t), "--out", nowhere)...)),
+		r.args("go-binary,oci-image", "--leg-lines", goBinaryLines(t), "--out", nowhere)),
 		emitSaid("manifest-unwritable"), nowhere, "OUT")
 }
 

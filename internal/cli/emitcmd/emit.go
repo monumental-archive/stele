@@ -1,14 +1,12 @@
-// The emit verb: argument surface for the emission modes. `emit
-// chain` assembles, signs (via cosign — the capability boundary stays
-// above this tool) and appends source chain links — or, with
-// --no-append, signs and hands the links out for `emit chain-append`
-// to verify and push from a job holding no signing identity
-// (stele#390); `emit vsa` runs
-// the full release verification and renders the build-track VSA
-// predicate the workflow then signs — fed by the verdict type, so a
-// predicate cannot exist unearned.
-
-package cli
+// Package emitcmd is the emit verb: argument surface for the emission
+// modes. `emit chain` assembles, signs (via cosign — the capability
+// boundary stays above this tool) and appends source chain links — or,
+// with --no-append, signs and hands the links out for `emit
+// chain-append` to verify and push from a job holding no signing
+// identity (stele#390); `emit vsa` runs the full release verification
+// and renders the build-track VSA predicate the workflow then signs —
+// fed by the verdict type, so a predicate cannot exist unearned.
+package emitcmd
 
 import (
 	"bytes"
@@ -70,6 +68,16 @@ func cloneEmitGit(
 	return newEmitGit(r, notesRef, remote, token, author)
 }
 
+// chainGit is the repository a chain is emitted into. StageNotes puts a
+// scratch ledger in the place of the branch's own, so git stores every
+// link the signing half writes exactly as it would in the ledger while
+// the ledger itself never moves; the release it returns puts the ledger
+// back.
+type chainGit interface {
+	emit.Git
+	StageNotes(ctx context.Context) (release func(context.Context) error, err error)
+}
+
 // emitGit curries the attested branch's ledger, the network coordinates
 // and who writes the notes onto the repository, so the engine only ever
 // says add, fetch and push. Constructor: newEmitGit.
@@ -116,7 +124,7 @@ func (g *emitGit) DryRunPushNotes(ctx context.Context, rev string) error {
 	return g.ledger.DryRunPushNotes(ctx, g.author, g.remote, g.token, rev)
 }
 
-// StageNotes implements notesStager: every note from here on is written
+// StageNotes implements chainGit: every note from here on is written
 // to a scratch copy of the ledger, until the returned release puts the
 // ledger back and discards the copy.
 func (g *emitGit) StageNotes(ctx context.Context) (func(context.Context) error, error) {
@@ -260,6 +268,10 @@ type emitArgs struct {
 	claimsDoc     *claims.Payload
 }
 
+// Command declares `stele emit` over what the binary hands every
+// command.
+func Command(base *command.Env) *command.Node { return emitCommand(newEmitEnv(base)) }
+
 // emitCommand declares `stele emit <mode>`. The modes with a function
 // of their own share none of the chain/vsa flag surface: manifest
 // reads the assert vocabulary, enrichment needs no trust root and no
@@ -272,7 +284,7 @@ func emitCommand(e *emitEnv) *command.Node {
 	}
 
 	return &command.Node{
-		Name: verbEmit, Noun: command.NounMode, About: `produce and place signed evidence; modes:`,
+		Name: "emit", Noun: command.NounMode, About: `produce and place signed evidence; modes:`,
 		Subs: []*command.Node{
 			shared(emitChain, `source chain links for the pushed revision and any
 holes earlier lapses left, signed via cosign, appended
@@ -337,12 +349,9 @@ func parseEmitArgs(ctx context.Context, e *emitEnv, mode string, args []string) 
 			"URI where a stranger reads the policy at that pin (required)")
 	}
 
-	if mode == emitChain || mode == emitChainAppend {
-		registerLedgerFlags(fs, ea)
-	}
-
 	switch mode {
 	case emitChain:
+		registerLedgerFlags(fs, ea)
 		fs.StringVar(&ea.rev, "rev", "", "the pushed revision (required)")
 		fs.StringVar(&ea.claims, "claims", "", "path to the claims stage's payload JSON (required)")
 		fs.StringVar(&ea.actor, "actor", "", "login of the actor who triggered the run (required)")
@@ -354,6 +363,7 @@ func parseEmitArgs(ctx context.Context, e *emitEnv, mode string, args []string) 
 				"pushed, and no push grant is needed; `emit chain-append` appends them")
 		fs.StringVar(&ea.linksOut, "out", "", "with --no-append: the directory the signed links are written to")
 	case emitChainAppend:
+		registerLedgerFlags(fs, ea)
 		fs.StringVar(&ea.linksIn, "links", "",
 			"directory of signed links from `emit chain --no-append` (required); each is verified before it is "+
 				"appended")
@@ -385,8 +395,8 @@ func parseEmitArgs(ctx context.Context, e *emitEnv, mode string, args []string) 
 
 // load reads and validates the file-backed inputs.
 func (ea *emitArgs) load(ctx context.Context, e *emitEnv) error {
-	owner, repo, ok := strings.Cut(ea.repo, "/")
-	if !ok || owner == "" || repo == "" {
+	owner, repo, _ := strings.Cut(ea.repo, "/")
+	if owner == "" || repo == "" {
 		return errors.New("--repo must be owner/repo")
 	}
 
@@ -453,6 +463,7 @@ func (ea *emitArgs) loadTree() error {
 	case ea.clone != "" && ea.gitDir != "":
 		return errors.New("--git-dir cannot accompany --clone — the engine materializes its own scratch " +
 			"repository, and a caller-named path is the restated preparation --clone exists to remove")
+	//mutants:equivalent logical_binary 7 && == a run naming both is refused above
 	case ea.clone == "" && ea.gitDir == "":
 		return errors.New("--git-dir is required without --clone")
 	}
@@ -495,6 +506,7 @@ func (ea *emitArgs) loadChain() error {
 	switch {
 	case ea.noAppend && ea.linksOut == "":
 		return errors.New("--no-append needs --out: the signed links must land somewhere the append half reads")
+	//mutants:equivalent logical_binary 7 && == --no-append with no --out is refused above
 	case !ea.noAppend && ea.linksOut != "":
 		return errors.New("--out is the --no-append hand-off; without --no-append the links are appended here")
 	}
@@ -532,13 +544,13 @@ func (ea *emitArgs) loadVSA() error {
 	switch {
 	case ea.sboms != "" && ea.vsaIn.sbomSuffix != "":
 		return errors.New("--sboms and --sbom-assets are exclusive — the SBOM manifest is stated once")
-	case ea.sboms == "" && ea.vsaIn.sbomSuffix == "":
-		return errors.New(sbomsRequired)
 	case ea.sboms != "":
 		ea.sbomList, err = command.DigestManifest("the SBOM manifest (--sboms)", ea.sboms)
 		if err != nil {
 			return err
 		}
+	case ea.vsaIn.sbomSuffix == "":
+		return errors.New("--sboms is required unless --sbom-assets names the release's own SBOM assets")
 	}
 
 	if ea.inventories != "" {
@@ -564,15 +576,19 @@ func (ea *emitArgs) loadVSA() error {
 func runEmit(ctx context.Context, e *emitEnv, ea *emitArgs, out *command.Latch) error {
 	switch ea.mode {
 	case emitChain:
-		return runEmitChain(ctx, e, ea, out)
+		return staged("stele-emit-*", func(workDir string) error { return runEmitChain(ctx, e, ea, workDir, out) })
 	case emitChainAppend:
-		return runEmitChainAppend(ctx, e, ea, out)
+		return staged("stele-emit-*", func(workDir string) error {
+			return runEmitChainAppend(ctx, e, ea, workDir, out)
+		})
 	case emitSourceVSA:
 		if err := ea.pin.resolve(ctx, e, ea, out.Logf); err != nil {
 			return err
 		}
 
-		return runEmitSourceVSA(ctx, e, ea, out)
+		return staged("stele-source-verdict-*", func(workDir string) error {
+			return runEmitSourceVSA(ctx, e, ea, workDir, out)
+		})
 	default:
 		if err := ea.vsaIn.resolve(ctx, e, ea, out.Logf); err != nil {
 			return err
@@ -582,17 +598,21 @@ func runEmit(ctx context.Context, e *emitEnv, ea *emitArgs, out *command.Latch) 
 	}
 }
 
-// runEmitChain assembles the engine's dependencies and emits.
-func runEmitChain(ctx context.Context, e *emitEnv, ea *emitArgs, out *command.Latch) error {
-	token := e.ForgeToken()
-
-	workDir, err := os.MkdirTemp("", "stele-emit-*")
+// staged runs fn over a scratch directory of its own, which is gone when
+// fn ends.
+func staged(pattern string, fn func(workDir string) error) error {
+	workDir, err := os.MkdirTemp("", pattern)
 	if err != nil {
 		return fmt.Errorf("emit: staging directory: %w", err)
 	}
 	defer os.RemoveAll(workDir) //nolint:errcheck // best-effort cleanup of a temp dir
 
-	g, err := emitRepo(ctx, e, ea, token, workDir)
+	return fn(workDir)
+}
+
+// runEmitChain assembles the engine's dependencies and emits.
+func runEmitChain(ctx context.Context, e *emitEnv, ea *emitArgs, workDir string, out *command.Latch) error {
+	g, err := emitRepo(ctx, e, ea, workDir)
 	if err != nil {
 		return err
 	}
@@ -618,31 +638,19 @@ func runEmitChain(ctx context.Context, e *emitEnv, ea *emitArgs, out *command.La
 	return emit.Chain(ctx, ea.p, in, g, e.newSigner(workDir), ea.bv, e.Clock, out.Logf)
 }
 
-// notesStager is the repository surface the signing half alone needs:
-// a scratch ledger to write into, so git stores every link exactly as
-// it would in the ledger while the ledger itself never moves.
-type notesStager interface {
-	StageNotes(ctx context.Context) (func(context.Context) error, error)
-}
-
 // signLinks is `emit chain --no-append`: the signing half against a
 // staged ledger, its stored notes read back out and handed to the
 // append half as files.
 func signLinks(
-	ctx context.Context, e *emitEnv, ea *emitArgs, in *emit.ChainInputs, g emit.Git, workDir string, out *command.Latch,
+	ctx context.Context, e *emitEnv, ea *emitArgs, in *emit.ChainInputs, g chainGit, workDir string, out *command.Latch,
 ) (err error) {
-	st, ok := g.(notesStager)
-	if !ok {
-		return errors.New("emit: this repository cannot stage a ledger — --no-append has nowhere to sign against")
-	}
-
-	release, err := st.StageNotes(ctx)
+	release, err := g.StageNotes(ctx)
 	if err != nil {
 		return err
 	}
 
 	defer func() {
-		if rerr := release(ctx); rerr != nil && err == nil {
+		if rerr := release(ctx); err == nil {
 			err = rerr
 		}
 	}()
@@ -679,16 +687,8 @@ func signLinks(
 // runEmitChainAppend is `emit chain-append`: no signer, no workflow
 // identity — the links are judged as a stranger would judge them,
 // then appended and pushed.
-func runEmitChainAppend(ctx context.Context, e *emitEnv, ea *emitArgs, out *command.Latch) error {
-	token := e.ForgeToken()
-
-	workDir, err := os.MkdirTemp("", "stele-emit-*")
-	if err != nil {
-		return fmt.Errorf("emit: staging directory: %w", err)
-	}
-	defer os.RemoveAll(workDir) //nolint:errcheck // best-effort cleanup of a temp dir
-
-	g, err := emitRepo(ctx, e, ea, token, workDir)
+func runEmitChainAppend(ctx context.Context, e *emitEnv, ea *emitArgs, workDir string, out *command.Latch) error {
+	g, err := emitRepo(ctx, e, ea, workDir)
 	if err != nil {
 		return err
 	}
@@ -768,18 +768,18 @@ func runEmitVSA(ctx context.Context, e *emitEnv, ea *emitArgs, out *command.Latc
 // unrepresentable when no caller supplies a path at all.
 //
 //nolint:ireturn // env chooses the repository
-func emitRepo(ctx context.Context, e *emitEnv, ea *emitArgs, token, workDir string) (emit.Git, error) {
+func emitRepo(ctx context.Context, e *emitEnv, ea *emitArgs, workDir string) (chainGit, error) {
 	branch, err := ea.p.Source.Branch(ea.ref)
 	if err != nil {
 		return nil, fmt.Errorf("emit: %w", err)
 	}
 
 	if ea.clone == "" {
-		return e.openEmitGit(ctx, ea.gitDir, *branch.NotesRef, ea.remote, token, ea.author)
+		return e.openEmitGit(ctx, ea.gitDir, *branch.NotesRef, ea.remote, e.ForgeToken(), ea.author)
 	}
 
 	return e.cloneEmitGit(
-		ctx, filepath.Join(workDir, "scratch-repo"), *branch.NotesRef, ea.clone, token, branch.Ref(),
+		ctx, filepath.Join(workDir, "scratch-repo"), *branch.NotesRef, ea.clone, e.ForgeToken(), branch.Ref(),
 		ea.author,
 	)
 }

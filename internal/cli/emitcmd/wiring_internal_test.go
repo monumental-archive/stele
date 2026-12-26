@@ -1,63 +1,15 @@
-// The production wiring itself: the constructors every other test
-// replaces. The git repository is a real one, because a constructor
-// proven only through its fake proves the fake.
+// The signer the binary runs, which every other test replaces.
 
-package cli
+package emitcmd
 
 import (
-	"bytes"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
-	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/standin"
 )
-
-// gitWorld builds a real one-commit repository — the git boundary is
-// what the openers open, and a fake git here would leave them
-// untested.
-func gitWorld(t *testing.T) string {
-	t.Helper()
-
-	dir := t.TempDir()
-
-	git := func(args ...string) {
-		t.Helper()
-
-		cmd := exec.CommandContext(t.Context(), "git",
-			append([]string{"-C", dir}, args...)...)
-		// gitrepo.Env, never os.Environ: a hook exporting GIT_DIR
-		// overrides -C outright, and a fixture that inherited one
-		// commits its scratch history onto the real branch (#101).
-		cmd.Env = gitrepo.Env(
-			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
-			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
-		)
-
-		var out bytes.Buffer
-
-		cmd.Stdout, cmd.Stderr = &out, &out
-
-		if err := cmd.Run(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out.String())
-		}
-	}
-
-	git("init", "-q", "-b", "main")
-
-	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("one"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	git("add", "f")
-	git("commit", "-q", "-m", "one")
-
-	return dir
-}
 
 // fakeCosign plants a stand-in cosign onto PATH (internal/standin: the
 // test binary behind a symlink, never a written script, stele#320).
