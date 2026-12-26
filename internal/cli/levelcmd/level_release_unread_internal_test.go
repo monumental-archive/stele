@@ -13,12 +13,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/gh/ghtest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/level"
 	"github.com/monumental-archive/stele/internal/trust"
@@ -49,8 +49,14 @@ func (f *unreadForge) Asset(ctx context.Context, owner, repo, tag, name string) 
 	return f.levelForge.Asset(ctx, owner, repo, tag, name)
 }
 
-// The release these rows read: two binaries pinned by a digest
-// manifest, and the iiif-server v0.2.4 evidence manifest naming one
+func (f *unreadForge) AssetHead(ctx context.Context, owner, repo, tag, name string, n int64) ([]byte, error) {
+	raw, err := f.Asset(ctx, owner, repo, tag, name)
+
+	return ghtest.Head(raw, n), err
+}
+
+// The release these rows read: two binaries, a checksum file, and the
+// iiif-server v0.2.4 evidence manifest naming one
 // registry image beside them where a row needs it.
 const (
 	linuxDigest  = "6666666666666666666666666666666666666666666666666666666666666666"
@@ -70,6 +76,7 @@ func unreadRelease(t *testing.T, withImage bool) *unreadForge {
 		"widget_linux":  []byte("\x7fELF linux bytes"),
 		"widget_darwin": []byte("\xcf\xfa\xed\xfe darwin bytes"),
 	}
+	f.stated = map[string]string{"widget_linux": linuxDigest, "widget_darwin": darwinDigest}
 
 	if withImage {
 		f.assets = append(f.assets, "evidence-manifest.json")
@@ -91,6 +98,7 @@ func TestBuildReleaseStoreUnreadable(t *testing.T) {
 		image     bool
 		attErrs   map[string]error
 		assetErrs map[string]error
+		stated    map[string]string
 		bundles   map[string][]jsonx.Raw
 		want      []string
 		subjects  int
@@ -134,6 +142,26 @@ func TestBuildReleaseStoreUnreadable(t *testing.T) {
 			blind: true,
 		},
 		{
+			// Provenance shows an asset to be an artifact whatever became
+			// of the read that asks.
+			name:      "an unreadable file the store proves",
+			assetErrs: map[string]error{"widget_darwin": throttled},
+			bundles:   map[string][]jsonx.Raw{linuxDigest: {prov}, darwinDigest: {prov}},
+			subjects:  2,
+			want:      []string{`"build/provenance-exists","value":"HELD: all 2 published artifact(s) carry provenance`},
+		},
+		{
+			// With no digest stated for it the store cannot be asked, and
+			// the file beside it is still not judged alone.
+			name:      "an unreadable file with no digest stated",
+			assetErrs: map[string]error{"widget_darwin": throttled},
+			stated:    map[string]string{"widget_linux": linuxDigest, "widget_darwin": ""},
+			bundles:   map[string][]jsonx.Raw{linuxDigest: {prov}, "": {prov}},
+			want: []string{"release: release v1.0.0: asset widget_darwin could not be read, so whether it is an" +
+				" artifact or evidence about the release is unknown: HTTP 403: API rate limit exceeded"},
+			blind: true,
+		},
+		{
 			// Unchanged: a store that answered with nothing is a
 			// measurement, and it refutes.
 			name:     "every store read answered and none verified",
@@ -145,6 +173,10 @@ func TestBuildReleaseStoreUnreadable(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := unreadRelease(t, tt.image)
 			f.attErrs, f.assetErrs, f.bundles = tt.attErrs, tt.assetErrs, tt.bundles
+
+			if tt.stated != nil {
+				f.stated = tt.stated
+			}
 
 			e := streamEnv(t, f, clitest.ScriptedOCI{}, map[string]*trust.Verified{
 				"release provenance": {SAN: dbSAN, Payload: []byte(provenanceFor(t, "sha256:"+linuxDigest))},
@@ -173,8 +205,7 @@ func subjectNames(ev *level.Evidence) []string {
 }
 
 // TestDependencyReleaseAssetUnreadable: on the Dependency leg the
-// release gather reads no store, but it reads assets — to find the
-// inventory and to tell an artifact from evidence about the release.
+// release gather reads no store, but it asks each asset what it is.
 // When no covering inventory was found, an asset it could not read
 // might have been the inventory, or might be evidence rather than an
 // uninventoried artifact; either way a read error is not "not
@@ -198,7 +229,7 @@ func TestDependencyReleaseAssetUnreadable(t *testing.T) {
 			want: []string{
 				`"dependency/inventory","value":"UNDETERMINED: 1 of the 1 surface(s)`,
 				"release: release v1.0.0: asset widget.spdx.json could not be read, so whether it is an" +
-					" inventory is unknown: HTTP 403: API rate limit exceeded",
+					" artifact or evidence about the release is unknown: HTTP 403: API rate limit exceeded",
 			},
 		},
 		{
@@ -255,87 +286,6 @@ func TestDependencyReleaseAssetUnreadable(t *testing.T) {
 
 			if tt.unwanted != "" && strings.Contains(doc.String(), tt.unwanted) {
 				t.Errorf("the report carries %q:\n%s", tt.unwanted, doc.String())
-			}
-		})
-	}
-}
-
-// TestDependencyInventorySearchBound (stele#373): the search for an
-// inventory is bounded so it cannot download a release of binaries,
-// and a search the bound stopped is a look not finished. The release
-// here carries the real iiif-server evidence manifest (found first, by
-// its name hint) and a dozen-odd unhinted binaries.
-func TestDependencyInventorySearchBound(t *testing.T) {
-	inventory := []byte(`{"spdxVersion":"SPDX-2.3","packages":[{"externalRefs":[` +
-		`{"referenceLocator":"pkg:golang/example.com/dep@v1.0.0"}]}]}`)
-
-	// release lists the digest manifest, the evidence manifest, the
-	// artifact, fillers unhinted binaries and, where given, the
-	// inventory under a name that carries no hint, at position at.
-	release := func(fillers, at int) *unreadForge {
-		f := &unreadForge{}
-		f.tags = []string{"v1.0.0"}
-		f.assets = []string{"checksums.txt", "evidence-manifest.json", "widget_linux"}
-		f.files = map[string][]byte{
-			"checksums.txt":          []byte(linuxDigest + "  widget_linux\n"),
-			"evidence-manifest.json": iiifFixture(t, "evidence-manifest.json.published"),
-			"widget_linux":           []byte("\x7fELF linux bytes"),
-		}
-
-		for i := range fillers {
-			name := "part-" + string(rune('a'+i)) + ".bin"
-			f.assets = append(f.assets, name)
-			f.files[name] = []byte("\x7fELF part bytes")
-		}
-
-		if at >= 0 {
-			f.assets = slices.Insert(f.assets, at, "deps.json")
-			f.files["deps.json"] = inventory
-		}
-
-		return f
-	}
-
-	for _, tt := range []struct {
-		name  string
-		forge *unreadForge
-		want  string
-	}{
-		{
-			name:  "the inventory lies past the bound",
-			forge: release(10, 13),
-			want: `"dependency/inventory","value":"UNDETERMINED: 1 of the 1 surface(s) this repository` +
-				` publishes on yielded no publish this run could see, so whatever they publish has not been` +
-				` asked for an inventory — release: release v1.0.0: stopped looking for an inventory after` +
-				` 12 of 14 asset(s), so whether the release carries one is unknown"`,
-		},
-		{
-			name:  "the inventory lies within the bound",
-			forge: release(10, 5),
-			want:  `"dependency/inventory","value":"HELD: a published inventory covers all 2 published artifact(s)"`,
-		},
-		{
-			// Every asset was read: absence is then a measurement.
-			name:  "twelve assets and no inventory",
-			forge: release(9, -1),
-			want: `"dependency/inventory","value":"REFUTED: 2 of 2 published artifact(s) have no published` +
-				` inventory: [widget_linux ` + iiifImage + `]`,
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			e := streamEnv(t, tt.forge, clitest.ScriptedOCI{}, nil)
-
-			ev := &level.Evidence{Owner: "acme", Repo: "widget"}
-			la := &levelArgs{track: level.TrackDependency, owner: "acme", name: "widget"}
-			la.gatherDependency(t.Context(), e, ev, tt.forge, command.NewLatch(&bytes.Buffer{}))
-
-			var doc bytes.Buffer
-			if err := level.Assess(level.TrackDependency, ev).Report().Encode(&doc); err != nil {
-				t.Fatalf("Encode = %v", err)
-			}
-
-			if !strings.Contains(doc.String(), tt.want) {
-				t.Errorf("the report does not carry %q:\n%s", tt.want, doc.String())
 			}
 		})
 	}

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -131,8 +132,11 @@ type scriptedMeasurer struct {
 	proven map[string]*trust.Verified
 }
 
+// bareHexRE is a sha256 as the live verifier takes it.
+var bareHexRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 func (m scriptedMeasurer) MeasureAttestation(raw []byte, digest string) (*trust.Verified, error) {
-	if v, ok := m.proven[string(raw)]; ok && sha256HexRE.MatchString(digest) {
+	if v, ok := m.proven[string(raw)]; ok && bareHexRE.MatchString(digest) {
 		return v, nil
 	}
 

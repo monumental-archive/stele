@@ -1,13 +1,12 @@
 // A release whose artifacts live in a registry (stele#363).
 //
 // The level walk learns what a release published in one place,
-// releaseSubjects, and that answer is the union of the files the
-// digest manifest pins and the registry subjects the release's own
-// evidence manifest names. Measured on iiif-server v0.2.4: the digest
-// manifest names five evidence documents and nothing else, the image
-// is named only by the evidence manifest, and a walk reading the
-// digest manifest alone measured "0 artifact(s)" for a release whose
-// evidence was complete.
+// releaseSubjects, and that answer is the union of the assets that are
+// no document about the release and the registry subjects the release's
+// own evidence manifest names. Measured on iiif-server v0.2.4: every
+// asset is an evidence document, the image is named only by the evidence
+// manifest, and a walk reading the assets alone measured "0 artifact(s)"
+// for a release whose evidence was complete.
 //
 // The fixture is that release's own published bytes, not a
 // hand-written imitation: testdata/iiif-server-0.2.4 holds its
@@ -25,12 +24,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/sha256sum"
 	"github.com/monumental-archive/stele/internal/trust"
 )
 
@@ -82,10 +83,15 @@ func TestFixtureIsThePublishedBytes(t *testing.T) {
 	t.Parallel()
 
 	sum := sha256.Sum256(iiifFixture(t, "evidence-manifest.json.published"))
-	pins := parseDigestManifest(string(iiifFixture(t, "checksums.txt")))
 
-	if got, want := hex.EncodeToString(sum[:]), pins["evidence-manifest.json"]; got != want {
-		t.Errorf("the fixture is not the published manifest: sha256 %s, the release pins %s", got, want)
+	pins, err := sha256sum.Parse(string(iiifFixture(t, "checksums.txt")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	published := sha256sum.Record{SHA256: hex.EncodeToString(sum[:]), Name: "evidence-manifest.json"}
+	if !slices.Contains(pins, published) {
+		t.Errorf("the fixture is not the published manifest: the release does not pin %s", published)
 	}
 }
 
@@ -112,7 +118,7 @@ const imageProvenance = `{"predicateType":"https://slsa.dev/provenance/v1","pred
 	`"externalParameters":{"workflow":{}}}}}`
 
 // TestImageOnlyReleaseIsMeasured is the Done-when row: a release whose
-// digest manifest names only evidence documents and whose evidence
+// assets are evidence documents and whose evidence
 // manifest names one registry subject with verifying provenance and a
 // covering inventory. One artifact is measured, and both tracks
 // establish their first requirement on it. Before stele#363 this
@@ -193,6 +199,8 @@ func TestRegistrySubjectGuards(t *testing.T) {
 	const (
 		fileDigest = "5555555555555555555555555555555555555555555555555555555555555555"
 		noRegistry = "level: release v1.0.0 names no registry subjects (no evidence manifest this build reads)"
+		unread     = "release v1.0.0: the evidence manifest evidence-manifest.json could not be read, so what the" +
+			" release published outside its assets is unknown: evidence: "
 	)
 
 	// The real manifest moved back to schema 4: the format before this
@@ -215,26 +223,12 @@ func TestRegistrySubjectGuards(t *testing.T) {
 		[]byte(`"entries":[{"name":"widget","sha256":"`+fileDigest+
 			`","type":"build-subject","class":"oci-image-crate","target":"image"},`), 1)
 
-	manyAssets := []string{"checksums.txt", "widget"}
-	manyFiles := map[string][]byte{"checksums.txt": checksums, "widget": artifact}
-
-	for i := range maxManifestProbes {
-		name := "z" + strings.Repeat("x", i)
-		manyAssets = append(manyAssets, name)
-		manyFiles[name] = artifact
-	}
-
-	// Named with no hint, so it is probed in listing order, last.
-	manyAssets = append(manyAssets, "zz-release.json")
-	manyFiles["zz-release.json"] = published
-
 	for _, tt := range []struct {
-		name     string
-		assets   []string
-		files    map[string][]byte
-		logs     []string
-		unlogged string
-		report   string
+		name   string
+		assets []string
+		files  map[string][]byte
+		logs   []string
+		report string
 	}{
 		{
 			name:   "no evidence manifest",
@@ -249,35 +243,18 @@ func TestRegistrySubjectGuards(t *testing.T) {
 			files: map[string][]byte{
 				"checksums.txt": checksums, "evidence-manifest.json": schema4, "widget": artifact,
 			},
-			logs:   []string{noRegistry, "1 artifact(s) measured (1 file, 0 registry)"},
-			report: "carry no provenance identifying them: [widget]",
+			logs:   []string{"level: " + unread + "jsonx: schema 4 is not the implemented schema 5"},
+			report: "has not been asked for provenance — release: " + unread + "jsonx: schema 4 is not",
 		},
 		{
-			name:   "an asset claiming to be a manifest that does not parse",
+			name:   "a manifest that does not hold together",
 			assets: []string{"checksums.txt", "evidence-manifest.json", "widget"},
 			files: map[string][]byte{
-				"checksums.txt": checksums, "evidence-manifest.json": []byte(`{"classes":[]}`), "widget": artifact,
+				"checksums.txt": checksums, "widget": artifact,
+				"evidence-manifest.json": []byte(`{"schema":5,"classes":[],"entries":[]}`),
 			},
-			logs:   []string{noRegistry, "1 artifact(s) measured (1 file, 0 registry)"},
-			report: "carry no provenance identifying them: [widget]",
-		},
-		{
-			name:   "the probe bound reached before the manifest",
-			assets: manyAssets,
-			files:  manyFiles,
-			// The evidence manifest is one publisher family's format, so
-			// a search the bound stopped is not a blind surface
-			// (stele#373, as corrected): the files are judged as
-			// before, the walk says registry subjects are not counted,
-			// and nothing is said about whether the release names any.
-			logs: []string{
-				"level: release v1.0.0: stopped looking for an evidence manifest after 12 of 15 asset(s);" +
-					" registry subjects, if the release names any, are not counted",
-				"1 artifact(s) measured (1 file, 0 registry)",
-			},
-			unlogged: noRegistry,
-			report: `"build/provenance-exists","value":"REFUTED: 1 of 1 published artifact(s)` +
-				` carry no provenance identifying them: [widget]`,
+			logs:   []string{"level: " + unread + "classes, storeVsa and machineryVersion are all required"},
+			report: "has not been asked for provenance — release: " + unread + "classes, storeVsa",
 		},
 		{
 			name:   "a mixed release counts its image beside its file",
@@ -289,22 +266,30 @@ func TestRegistrySubjectGuards(t *testing.T) {
 			report: "2 of 2 published artifact(s) carry no provenance identifying them: [widget " + iiifImage + "]",
 		},
 		{
-			name:   "registry subjects alone, with no digest manifest",
+			name:   "registry subjects alone",
 			assets: []string{"evidence-manifest.json"},
 			files:  map[string][]byte{"evidence-manifest.json": published},
 			logs:   []string{"1 artifact(s) measured (0 file, 1 registry)"},
 			report: "1 of 1 published artifact(s) carry no provenance identifying them: [" + iiifImage + "]",
 		},
 		{
-			name:   "neither a digest manifest nor a registry subject",
-			assets: []string{"evidence-manifest.json", "widget"},
-			files:  map[string][]byte{"evidence-manifest.json": schema4, "widget": artifact},
+			name:   "no artifact and a manifest in an older schema",
+			assets: []string{"evidence-manifest.json"},
+			files:  map[string][]byte{"evidence-manifest.json": schema4},
+			logs:   []string{"level: " + unread + "jsonx: schema 4 is not the implemented schema 5"},
+			report: "has not been asked for provenance — release: " + unread + "jsonx: schema 4 is not",
+		},
+		{
+			name:   "neither an artifact nor a registry subject",
+			assets: []string{"checksums.txt"},
+			files:  map[string][]byte{"checksums.txt": checksums},
 			logs: []string{
 				noRegistry,
-				"level: release v1.0.0: no asset lists artifact digests, so its artifacts cannot be located",
+				"level: release v1.0.0 publishes no artifact: every one of its 1 asset(s) is evidence about it," +
+					" and it names none outside them",
 			},
-			report: "has not been asked for provenance — release: release v1.0.0 publishes no asset listing" +
-				" artifact digests, so its artifacts cannot be located",
+			report: "has not been asked for provenance — release: release v1.0.0 publishes no artifact: every one" +
+				" of its 1 asset(s) is evidence about it, and it names none outside them",
 		},
 	} {
 		e := levelWorld(t, &levelForge{tags: []string{"v1.0.0"}, assets: tt.assets, files: tt.files}, nil)
@@ -317,10 +302,6 @@ func TestRegistrySubjectGuards(t *testing.T) {
 			if !strings.Contains(stderr.String(), want) {
 				t.Errorf("%s: the walk did not log %q:\n%s", tt.name, want, stderr.String())
 			}
-		}
-
-		if tt.unlogged != "" && strings.Contains(stderr.String(), tt.unlogged) {
-			t.Errorf("%s: the walk logged %q:\n%s", tt.name, tt.unlogged, stderr.String())
 		}
 
 		if !strings.Contains(stdout.String(), tt.report) {

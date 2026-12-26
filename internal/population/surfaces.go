@@ -51,9 +51,8 @@ type SurfaceKind string
 
 const (
 	// SurfaceRelease is the versioned surface: the repository's newest
-	// release, the artifacts its digest manifest names, and the
-	// evidence documents published beside them as assets. It takes no
-	// parameters — the release is found by ordering the repository's
+	// release, the artifacts among its assets, and the evidence
+	// documents published beside them. It takes no parameters — the release is found by ordering the repository's
 	// own released versions, and everything on it is found BY CONTENT,
 	// so there is no convention for an adopter to declare.
 	SurfaceRelease SurfaceKind = "release"

@@ -313,11 +313,9 @@ func TestBuildNeverAnswersOneSurfaceWithAnother(t *testing.T) {
 	prov := jsonx.Raw("release provenance")
 	forge := &storeForgeStream{bundles: map[string][]jsonx.Raw{artifact: {prov}}}
 	forge.tags = []string{"v1.0.0"}
-	forge.assets = []string{"checksums.txt", "widget"}
-	forge.files = map[string][]byte{
-		"checksums.txt": []byte(artifact + "  widget\n"),
-		"widget":        []byte("\x7fELF binary bytes"),
-	}
+	forge.assets = []string{"widget"}
+	forge.files = map[string][]byte{"widget": []byte("\x7fELF binary bytes")}
+	forge.stated = map[string]string{"widget": artifact}
 
 	e := streamEnv(t, forge, clitest.ScriptedOCI{ResolveErr: errors.New("registry refused")}, map[string]*trust.Verified{
 		"release provenance": {SAN: dbSAN, Payload: []byte(provenanceFor(t, "sha256:"+artifact))},
@@ -369,8 +367,7 @@ func TestBuildReleaseSurfaceReportsItsAbsence(t *testing.T) {
 			forge: func() *storeForgeStream {
 				f := &storeForgeStream{}
 				f.tags = []string{"v1.0.0"}
-				f.assets = []string{"checksums.txt"}
-				f.files = map[string][]byte{"checksums.txt": []byte(strings.Repeat("8", 64) + "  widget\n")}
+				f.assets = []string{"widget"}
 
 				return f
 			}(),

@@ -237,14 +237,12 @@ func TestLevelReleaseSays(t *testing.T) {
 	inventory := []byte(`{"spdxVersion":"SPDX-2.3","packages":[{"externalRefs":[` +
 		`{"referenceLocator":"` + purl + `"},{"referenceLocator":"pkg:golang/example.com/unknown@v1.0.0"}]}]}`)
 
-	// release is unreadRelease with the inventory beside the artifacts,
-	// pinned by the same digest manifest.
+	// release is unreadRelease with the inventory beside the artifacts.
 	release := func() *unreadForge {
 		f := unreadRelease(t, false)
 		f.released = time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 		f.assets = append(f.assets, "widget.spdx.json")
 		f.files["widget.spdx.json"] = inventory
-		f.files["checksums.txt"] = append(f.files["checksums.txt"], []byte(bare(indexDigest)+"  widget.spdx.json\n")...)
 		f.bundles = map[string][]jsonx.Raw{linuxDigest: {jsonx.Raw("release provenance")}}
 
 		return f
@@ -263,9 +261,9 @@ func TestLevelReleaseSays(t *testing.T) {
 	unlisted := &unlistedAssets{}
 	unlisted.tags = []string{"v1.0.0"}
 
-	crowded := &levelForge{tags: []string{"v1.0.0"}}
-	for i := range maxManifestProbes + 1 {
-		crowded.assets = append(crowded.assets, fmt.Sprintf("part-%02d.bin", i))
+	documents := &levelForge{
+		tags: []string{"v1.0.0"}, assets: []string{"widget.spdx.json"},
+		files: map[string][]byte{"widget.spdx.json": inventory},
 	}
 
 	// One artifact's provenance lies behind two bundles that are not it:
@@ -315,7 +313,7 @@ func TestLevelReleaseSays(t *testing.T) {
 		"build-store-unread":       {e: world(throttled), args: build},
 		"build-no-trust":           {e: untrusted, args: build},
 		"build-assets-unlisted":    {e: world(unlisted), args: build},
-		"build-crowded":            {e: world(crowded), args: build},
+		"build-documents-alone":    {e: world(documents), args: build},
 		"dependency":               {e: world(release()), args: dependency},
 		"dependency-ingestion":     {e: dated, args: dependency},
 		"dependency-no-package":    {e: world(unnamed), args: dependency},
