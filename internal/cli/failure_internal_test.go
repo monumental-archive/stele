@@ -21,6 +21,7 @@ import (
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/oci"
+	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/standin"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -158,7 +159,7 @@ func (h *interruptingHistory) Tags(ctx context.Context, _ string) ([]string, err
 // for.
 type interruptingScanner struct{ interrupt context.CancelFunc }
 
-func (s interruptingScanner) Scan(ctx context.Context, _ []byte) ([]byte, error) {
+func (s interruptingScanner) Scan(ctx context.Context, _ []byte) (*osv.Report, error) {
 	s.interrupt()
 
 	return nil, fmt.Errorf("scanning: %w", ctx.Err())

@@ -28,11 +28,10 @@
 package triage
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 
-	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/vexjoin"
 )
 
@@ -83,91 +82,33 @@ type Policy struct {
 	BaseEcosystems []string
 }
 
-// scanReport is the scanner's output shape. Foreign — somebody else's
-// evolving schema — so it is read leniently, but every field the
-// classification needs is read explicitly rather than inferred.
-type scanReport struct {
-	Results []struct {
-		Packages []struct {
-			Package struct {
-				Name      string `json:"name"`
-				Version   string `json:"version"`
-				Ecosystem string `json:"ecosystem"`
-			} `json:"package"`
-			Vulnerabilities []vulnerability `json:"vulnerabilities"`
-		} `json:"packages"`
-	} `json:"results"`
-}
-
-type vulnerability struct {
-	ID       string `json:"id"`
-	Affected []struct {
-		Ranges []struct {
-			Events []struct {
-				Fixed string `json:"fixed"`
-			} `json:"events"`
-		} `json:"ranges"`
-	} `json:"affected"`
-}
-
-// fixable reports whether the advisory names any version that fixes
-// it. A `fixed` event anywhere in any affected range is a published
-// remediation; its absence everywhere means there is nothing to
-// upgrade to.
-func (v vulnerability) fixable() bool {
-	for _, a := range v.Affected {
-		for _, r := range a.Ranges {
-			for _, e := range r.Events {
-				if e.Fixed != "" {
-					return true
-				}
-			}
-		}
-	}
-
-	return false
-}
-
-// Findings decodes one scanner report and classifies everything in
-// it, deduplicated and ordered so two runs over one inventory produce
-// the same list.
-func (p *Policy) Findings(report []byte) ([]Finding, error) {
-	decoded, err := jsonx.DecodeForeign[scanReport](report)
-	if err != nil {
-		return nil, fmt.Errorf("triage: scanner report: %w", err)
-	}
-
+// Findings classifies everything one scan reported, deduplicated and
+// ordered so two runs over one inventory produce the same list.
+func (p *Policy) Findings(report *osv.Report) []Finding {
 	seen := map[vexjoin.Key]bool{}
 
 	var out []Finding
 
-	for _, res := range decoded.Results {
-		for _, pkg := range res.Packages {
-			for _, vuln := range pkg.Vulnerabilities {
-				key := vexjoin.KeyFromFinding(
-					vuln.ID, pkg.Package.Ecosystem, pkg.Package.Name, pkg.Package.Version,
-				)
-				if key.Advisory() == "" || seen[key] {
-					continue
-				}
-
-				seen[key] = true
-
-				fix := vuln.fixable()
-				out = append(out, Finding{
-					Key:       key,
-					Package:   pkg.Package.Name,
-					Ecosystem: pkg.Package.Ecosystem,
-					Fixable:   fix,
-					Class:     p.classify(pkg.Package.Ecosystem, fix),
-				})
-			}
+	for _, f := range report.Findings {
+		key := vexjoin.KeyFromFinding(f.Advisory, f.Ecosystem, f.Package, f.Version)
+		if key.Advisory() == "" || seen[key] {
+			continue
 		}
+
+		seen[key] = true
+
+		out = append(out, Finding{
+			Key:       key,
+			Package:   f.Package,
+			Ecosystem: f.Ecosystem,
+			Fixable:   f.Fixable,
+			Class:     p.classify(f.Ecosystem, f.Fixable),
+		})
 	}
 
 	sort.Slice(out, func(i, j int) bool { return out[i].String() < out[j].String() })
 
-	return out, nil
+	return out
 }
 
 // Split is one inventory's findings after the join: those a decision

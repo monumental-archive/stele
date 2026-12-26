@@ -49,6 +49,7 @@ import (
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/level"
+	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/vexjoin"
@@ -1261,90 +1262,57 @@ func (la *levelArgs) gatherTriage(
 // between them — two copies of this join would be two definitions of a
 // decided finding, and the rung would quietly mean something different
 // depending on where a repository publishes.
+//
+// The surface goes into the evidence whole or as a failure: an inventory
+// nobody could scan leaves its findings unknown, and the rest are not
+// the publish's.
 func scanAndJoin(
 	ctx context.Context, e *levelEnv,
 	ev *level.Evidence, invs map[string][]byte, decisions *vexjoin.Decisions, where string, out *command.Latch,
 ) {
-	scanner := e.NewScanner()
-	scanned := false
+	if len(invs) == 0 {
+		return
+	}
 
-	for name, raw := range invs {
-		report, err := scanner.Scan(ctx, raw)
+	scanner := e.NewScanner()
+
+	var count findingCount
+
+	for _, name := range slices.Sorted(maps.Keys(invs)) {
+		report, err := scanner.Scan(ctx, invs[name])
 		if err != nil {
 			out.Logf("level: inventory %s could not be scanned: %v", name, err)
+			ev.Scan.Fail(fmt.Sprintf("%s: inventory %s could not be scanned: %v", where, name, err))
 
 			return
 		}
 
-		ev.Scanned, scanned = true, true
-
-		joined := joinFindings(report, decisions)
-		ev.Findings += joined.found
-		ev.Triaged += joined.decided
+		count.join(report, decisions)
 	}
 
-	if scanned {
-		out.Logf("level: %s: %d advisory finding(s), %d carrying a published decision",
-			where, ev.Findings, ev.Triaged)
-	}
+	ev.Scan.Complete(count.found, count.decided)
+	out.Logf("level: %s: %d advisory finding(s), %d carrying a published decision", where, count.found, count.decided)
 }
 
-// scanReport is the scanner's output, read for the triple a decision
-// matches on.
-type scanReport struct {
-	Results []struct {
-		Packages []struct {
-			Package struct {
-				Name    string `json:"name"`
-				Version string `json:"version"`
-				// Read for the join, not for classification: the
-				// ecosystem decides whether the name compares
-				// case-insensitively (docs/vex-join.md), so a report
-				// decoded without it would join a mixed-case package
-				// differently from the evidence walk.
-				Ecosystem string `json:"ecosystem"`
-			} `json:"package"`
-			Vulnerabilities []struct {
-				ID string `json:"id"`
-			} `json:"vulnerabilities"`
-		} `json:"packages"`
-	} `json:"results"`
-}
-
-// findingCount is one scan's findings: how many there are, and how many
-// of those carry a published decision.
+// findingCount is one surface's findings: how many there are, and how
+// many of those carry a published decision.
 type findingCount struct {
 	found   int
 	decided int
 }
 
-// joinFindings counts findings and how many carry a decision, on the
+// join counts one scan's findings and how many carry a decision, on the
 // exact (advisory, package, version) triple — the same join the
 // evidence walk performs, because a looser match would decide a
 // vulnerability nobody looked at.
-func joinFindings(report []byte, decisions *vexjoin.Decisions) findingCount {
-	decoded, err := jsonx.DecodeForeign[scanReport](report)
-	if err != nil {
-		return findingCount{}
-	}
+func (c *findingCount) join(report *osv.Report, decisions *vexjoin.Decisions) {
+	for _, f := range report.Findings {
+		c.found++
 
-	var count findingCount
-
-	for _, res := range decoded.Results {
-		for _, pkg := range res.Packages {
-			for _, vuln := range pkg.Vulnerabilities {
-				count.found++
-
-				if decisions.Has(vexjoin.KeyFromFinding(
-					vuln.ID, pkg.Package.Ecosystem, pkg.Package.Name, pkg.Package.Version,
-				)) {
-					count.decided++
-				}
-			}
+		if decisions.Has(vexjoin.KeyFromFinding(f.Advisory, f.Ecosystem, f.Package, f.Version)) {
+			c.decided++
 		}
 	}
-
-	return count
 }
 
 // publishedDecisions reads the triage decisions a release publishes.

@@ -454,12 +454,7 @@ func scanSubject(
 		return triage.Split{}, fmt.Errorf("derive vex: scanning %s: %w", s.product, err)
 	}
 
-	findings, err := pol.Findings(report)
-	if err != nil {
-		return triage.Split{}, err
-	}
-
-	return triage.Join(findings, decisions), nil
+	return triage.Join(pol.Findings(report), decisions), nil
 }
 
 // coverageOf carries one decision onto one product. The judgment and

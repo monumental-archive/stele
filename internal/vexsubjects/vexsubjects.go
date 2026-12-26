@@ -162,10 +162,7 @@ func (a *affected) inventory(inv *sbomwalk.Inventory) error {
 	case sbomwalk.DefectNone:
 	}
 
-	findings, err := a.d.Triage.Findings(inv.Report)
-	if err != nil {
-		return fmt.Errorf("vexsubjects: %s: %w", inv.Subject(), err)
-	}
+	findings := a.d.Triage.Findings(inv.Report)
 
 	// The SAME join blast-radius runs, asked from the other side:
 	// every Decided entry here is this document's decision matching

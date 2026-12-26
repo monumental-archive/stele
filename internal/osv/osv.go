@@ -23,9 +23,9 @@ import (
 // scan that reads nothing must not report clean.
 var ErrZeroPackages = errors.New("osv: the SBOM parsed to zero packages")
 
-// Scanner scans one SBOM's bytes and returns the scanner's JSON.
+// Scanner scans one SBOM's bytes and returns what the scanner reported.
 type Scanner interface {
-	Scan(ctx context.Context, sbom []byte) ([]byte, error)
+	Scan(ctx context.Context, sbom []byte) (*Report, error)
 }
 
 // zeroPackagesExit is osv-scanner's exit code for an input that
@@ -42,8 +42,9 @@ type Runner struct {
 }
 
 // Scan implements Scanner: the SBOM bytes go to a scratch file (the
-// scanner reads paths), the JSON report comes back.
-func (r Runner) Scan(ctx context.Context, sbom []byte) ([]byte, error) {
+// scanner reads paths), and the report it printed is read before it is
+// returned.
+func (r Runner) Scan(ctx context.Context, sbom []byte) (*Report, error) {
 	bin := r.Bin
 	if bin == "" {
 		bin = "osv-scanner"
@@ -76,9 +77,9 @@ func (r Runner) Scan(ctx context.Context, sbom []byte) ([]byte, error) {
 
 	switch {
 	case err == nil:
-		return stdout.Bytes(), nil
+		return ReadReport(stdout.Bytes())
 	case errors.As(err, &exitErr) && exitErr.ExitCode() == findingsExit:
-		return stdout.Bytes(), nil
+		return ReadReport(stdout.Bytes())
 	case errors.As(err, &exitErr) && exitErr.ExitCode() == zeroPackagesExit:
 		return nil, ErrZeroPackages
 	default:

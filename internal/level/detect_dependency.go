@@ -135,7 +135,11 @@ type dependenciesScanned struct{}
 func (dependenciesScanned) For() string { return "dependency/scanned" }
 
 func (dependenciesScanned) Detect(ev *Evidence) Outcome {
-	if !ev.Scanned {
+	if failure := ev.Scan.failure(); failure != "" {
+		return Unevaluated("the publish's inventories were not all scanned against a vulnerability database — %s", failure)
+	}
+
+	if !ev.Scan.completed {
 		return Unevaluated("the inventories were not scanned against a vulnerability database in this run")
 	}
 
@@ -144,7 +148,7 @@ func (dependenciesScanned) Detect(ev *Evidence) Outcome {
 	}
 
 	return Established("the inventories covering %d published artifact(s) were scanned against a vulnerability database,"+
-		" identifying %d finding(s)", len(ev.Inventoried), ev.Findings)
+		" identifying %d finding(s)", len(ev.Inventoried), ev.Scan.findings)
 }
 
 type findingsTriaged struct{}
@@ -152,22 +156,26 @@ type findingsTriaged struct{}
 func (findingsTriaged) For() string { return "dependency/triaged" }
 
 func (findingsTriaged) Detect(ev *Evidence) Outcome {
-	if !ev.Scanned {
+	if failure := ev.Scan.failure(); failure != "" {
+		return Unevaluated("the scan did not finish, so the set of findings to have triaged is not known — %s", failure)
+	}
+
+	if !ev.Scan.completed {
 		return Unevaluated("no scan ran, so there is no set of findings to have triaged")
 	}
 
-	if ev.Findings == 0 {
+	if ev.Scan.findings == 0 {
 		// The draft asks that known vulnerabilities be triaged. None
 		// known is that requirement met, not dodged.
 		return Established("the scan identified no known vulnerability in the publish's inventories")
 	}
 
-	if undecided := ev.Findings - ev.Triaged; undecided > 0 {
+	if undecided := ev.Scan.findings - ev.Scan.decided; undecided > 0 {
 		return Contradicted("%d of %d advisory finding(s) carry no published triage decision",
-			undecided, ev.Findings)
+			undecided, ev.Scan.findings)
 	}
 
-	return Established("all %d advisory finding(s) carry a published triage decision", ev.Findings)
+	return Established("all %d advisory finding(s) carry a published triage decision", ev.Scan.findings)
 }
 
 type secureIngestion struct{}
