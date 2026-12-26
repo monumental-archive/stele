@@ -243,7 +243,7 @@ Use a new policy key only once the stele you pin has it. Ask the
 engine directly, in a lint rather than at the moment some unrelated
 verb runs:
 
-```console
+```sh
 stele verify policy --policy path/to/policy.json
 ```
 
