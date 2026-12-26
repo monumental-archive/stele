@@ -8,25 +8,14 @@
 package trust_test
 
 import (
-	"os"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/testfile"
 	"github.com/monumental-archive/stele/internal/trust"
 )
 
-func seed(f *testing.F, path string) {
-	f.Helper()
-
-	b, err := os.ReadFile(path)
-	if err != nil {
-		f.Fatal(err)
-	}
-
-	f.Add(b)
-}
-
 func FuzzLoadRoot(f *testing.F) {
-	seed(f, "testdata/trusted-root-seed.json")
+	f.Add(testfile.Read(f, "testdata/trusted-root-seed.json"))
 	f.Add([]byte(`{}`))
 	f.Add([]byte(`not json`))
 
@@ -38,7 +27,7 @@ func FuzzLoadRoot(f *testing.F) {
 }
 
 func FuzzLoadBundle(f *testing.F) {
-	seed(f, "testdata/bundle-seed.jsonl")
+	f.Add(testfile.Read(f, "testdata/bundle-seed.jsonl"))
 	f.Add([]byte(`{"mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.3"}`))
 	f.Add([]byte(`[]`))
 

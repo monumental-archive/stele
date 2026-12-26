@@ -1,13 +1,13 @@
 package provenance_test
 
 import (
-	"os"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/intoto"
 	"github.com/monumental-archive/stele/internal/provenance"
+	"github.com/monumental-archive/stele/internal/testfile"
 )
 
 const (
@@ -144,23 +144,27 @@ func TestValidateRefusals(t *testing.T) {
 	}
 }
 
+// recorded is the predicate monumental-archive-db's build attested for
+// its index.
+func recorded(tb testing.TB) []byte {
+	tb.Helper()
+
+	stmt, err := intoto.Parse(
+		testfile.Read(tb, "../cli/levelcmd/testdata/monumental-archive-db-latest/index.provenance.json"),
+	)
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	return stmt.Predicate
+}
+
 // TestParseIgnoresAnUnrecognisedField: a recorded predicate parses the
 // same with a field added that this version of the format does not name.
 func TestParseIgnoresAnUnrecognisedField(t *testing.T) {
 	t.Parallel()
 
-	// monumental-archive-db's index, as its build attested it.
-	recorded, err := os.ReadFile("../cli/levelcmd/testdata/monumental-archive-db-latest/index.provenance.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	stmt, err := intoto.Parse(recorded)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	doc := string(stmt.Predicate)
+	doc := string(recorded(t))
 
 	want := decode(t, doc)
 	if err := want.Validate(); err != nil {

@@ -5,17 +5,13 @@
 package report
 
 import (
-	"os"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/testfile"
 )
 
 func FuzzParseDebt(f *testing.F) {
-	b, err := os.ReadFile("testdata/debt-seed.txt")
-	if err != nil {
-		f.Fatal(err)
-	}
-
-	f.Add(b)
+	f.Add(testfile.Read(f, "testdata/debt-seed.txt"))
 	f.Add([]byte("# comment only\n"))
 	f.Add([]byte("widget@v1.0.0(sbom)\n"))
 	f.Add([]byte("malformed line\n"))
