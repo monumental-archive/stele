@@ -258,6 +258,12 @@ func TestLoadRefusals(t *testing.T) {
 				"so the canary could never be found",
 		},
 		{
+			"a canary whose tag is no release tag",
+			document(issuerMember, trustMember, tagsMember, canaryMember("pkg-v1.0.0")),
+			"policy: blastRadius.canary names widget pkg-v1.0.0, which tags.tagPattern \"^v[0-9]\" does not select — " +
+				"a release outside the pattern is never scanned, so the canary could never be found",
+		},
+		{
 			"a build target no declared attester reaches",
 			document(issuerMember, trustMember, buildMember, rootsMember(`"SLSA_BUILD_LEVEL_2"`)),
 			"policy: build.targetLevel demands SLSA_BUILD_LEVEL_3 but no slsaRootsOfTrust entry is trusted that far" +
@@ -364,6 +370,11 @@ func TestSpanningRulesAskOnlyDeclaredSections(t *testing.T) {
 			document(issuerMember, trustMember, releasesFromMember, canaryMember("v1.0.0")),
 		},
 		{"a canary with no start declared", document(issuerMember, trustMember, canaryMember("v0.9.0"))},
+		{
+			"a canary the pattern selects",
+			document(issuerMember, trustMember, tagsMember, canaryMember("v1.0.0")),
+		},
+		{"a canary with no pattern declared", document(issuerMember, trustMember, canaryMember("pkg-v1.0.0"))},
 		{"targets with no roots of trust", document(issuerMember, trustMember, buildMember, sourceMember)},
 		{
 			// The adopter who publishes binaries and makes no source

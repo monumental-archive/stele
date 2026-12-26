@@ -486,17 +486,6 @@ func TestDerivePopulationOneRepositoryFetchesNothing(t *testing.T) {
 	}
 }
 
-// TestDerivePopulationTagPatternThatDoesNotCompile: the loader refuses
-// such a policy first, so the guard is met directly.
-func TestDerivePopulationTagPatternThatDoesNotCompile(t *testing.T) {
-	err := markReleaseTags(t.Context(), popEnv(t, popVisibleOrg()), &population.Document{}, "(")
-
-	got := clitest.Ended(t.Context(), err)
-	if got.Code != command.ExitUsage || !strings.HasPrefix(got.Stderr, "derive population: tags.tagPattern: ") {
-		t.Fatalf("markReleaseTags = %+v, want a usage error naming the pattern", got)
-	}
-}
-
 // TestDerivePopulationStreamGuards sweeps the writes of the two runs
 // that say something on stderr: a refusal after the document, and a
 // member whose tags cannot be read.

@@ -198,7 +198,7 @@ func planVEXSubjects(
 		SBOMSuffix: *ev.SBOMSuffix,
 		Checksums:  *ev.Checksums,
 		Triage:     &triage.Policy{BaseEcosystems: pol.BlastRadius.OSEcosystems},
-		Judged:     pol.ReleasesFrom.Judged,
+		Judged:     pol.Assert().ReleaseTags().Published("derive: vex-subjects", out.Logf),
 		Forge:      forge,
 		Scanner:    e.NewScanner(),
 		Log:        out.Logf,

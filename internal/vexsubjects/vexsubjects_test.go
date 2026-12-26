@@ -9,6 +9,7 @@ package vexsubjects_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -163,7 +164,7 @@ func twoReleases() *fakeForge {
 }
 
 // every judges every release.
-func every(_, _ string) bool { return true }
+func every(_ string, published []string) []string { return published }
 
 func deriverOver(f *fakeForge) *vexsubjects.Deriver {
 	return &vexsubjects.Deriver{
@@ -214,13 +215,15 @@ func TestAffected(t *testing.T) {
 	}
 }
 
-// TestAffectedReachesNoReleaseThatIsNotJudged: a release before its
-// repository's start is reached by no decision, whatever it ships.
+// TestAffectedReachesNoReleaseThatIsNotJudged: a release the policy
+// does not judge is reached by no decision, whatever it ships.
 func TestAffectedReachesNoReleaseThatIsNotJudged(t *testing.T) {
 	t.Parallel()
 
 	d := deriverOver(twoReleases())
-	d.Judged = func(repo, tag string) bool { return repo == "widget" && tag != "v1.0.0" }
+	d.Judged = func(_ string, published []string) []string {
+		return slices.DeleteFunc(slices.Clone(published), func(tag string) bool { return tag == "v1.0.0" })
+	}
 
 	doc, err := d.Affected(t.Context(), []string{"widget"}, decided(t, decisionDoc(pkgVer)), "d.openvex.json")
 	if doc != nil || err == nil || !strings.Contains(err.Error(), "no published release ships a package") {

@@ -112,7 +112,7 @@ func oneRelease() *fakeForge {
 }
 
 // every judges every release.
-func every(_, _ string) bool { return true }
+func every(_ string, published []string) []string { return published }
 
 // TestWalkReadsOnlyWhatIsJudged: a release that is not judged is never
 // read, whatever stands after it in the listing.
@@ -126,10 +126,12 @@ func TestWalkReadsOnlyWhatIsJudged(t *testing.T) {
 
 	var visited, asked []string
 
-	judged := func(repo, tag string) bool {
-		asked = append(asked, repo+"@"+tag)
+	judged := func(repo string, published []string) []string {
+		for _, tag := range published {
+			asked = append(asked, repo+"@"+tag)
+		}
 
-		return tag == "v1.0.0"
+		return []string{"v1.0.0"}
 	}
 
 	if err := w.Releases(t.Context(), []string{"widget"}, judged, func(inv *sbomwalk.Inventory) error {

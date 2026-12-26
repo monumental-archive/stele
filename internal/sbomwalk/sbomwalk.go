@@ -78,9 +78,10 @@ type Walk struct {
 // returning, and one that records it says so by not.
 type Visit func(*Inventory) error
 
-// Judged reports whether one release is walked at all: which releases
-// an org still answers for is its declaration, not this package's.
-type Judged func(repo, tag string) bool
+// Judged picks the releases that are walked out of one repository's
+// published listing: which releases an org still answers for is its
+// declaration, not this package's.
+type Judged func(repo string, published []string) []string
 
 // Releases walks every judged release of every named repository and
 // calls visit once per SBOM asset, plus once per release that ships
@@ -98,11 +99,7 @@ func (w *Walk) Releases(ctx context.Context, repos []string, judged Judged, visi
 			return fmt.Errorf("sbomwalk: releases of %s/%s: %w", w.Org, repo, err)
 		}
 
-		for _, tag := range tags {
-			if !judged(repo, tag) {
-				continue
-			}
-
+		for _, tag := range judged(repo, tags) {
 			if rerr := w.release(ctx, repo, tag, visit); rerr != nil {
 				return rerr
 			}

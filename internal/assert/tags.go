@@ -42,7 +42,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -107,8 +106,7 @@ func Tags(
 	}
 
 	w := &tagsWalk{
-		pol: tp, starts: pol.ReleasesFrom, org: pop.Owner(), git: git, tv: tv, branches: branches, j: j, log: log,
-		tagRE: regexp.MustCompile(*tp.TagPattern),
+		pol: tp, releases: pol.ReleaseTags(), org: pop.Owner(), git: git, tv: tv, branches: branches, j: j, log: log,
 	}
 
 	for _, repo := range repos {
@@ -157,14 +155,13 @@ const factsPerRepo = 4
 
 type tagsWalk struct {
 	pol      *TagsPolicy
-	starts   ReleaseStarts
+	releases ReleaseTags
 	org      string
 	git      GitReader
 	tv       TagVerifier
 	branches []policy.ProtectedBranch
 	j        *report.Journal
 	log      Logf
-	tagRE    *regexp.Regexp
 	// counts holds one reconciliation per repository that releases
 	// tags, in walk order.
 	counts []tagCount
@@ -224,7 +221,7 @@ func (w *tagsWalk) repo(ctx context.Context, repo string) error {
 	var listed []gitrepo.TagRef
 
 	for _, r := range refs {
-		if w.tagRE.MatchString(r.Name) {
+		if w.releases.Selects(r.Name) {
 			listed = append(listed, r)
 		}
 	}
@@ -240,7 +237,7 @@ func (w *tagsWalk) repo(ctx context.Context, repo string) error {
 
 	w.counts = append(w.counts, count)
 	w.log("assert: tags: %s: %d tag(s) listed, %d excluded %s, %d in population: %d judged, %d unjudgeable",
-		count.repo, count.listed, count.excluded, w.starts.clause(repo),
+		count.repo, count.listed, count.excluded, w.releases.starts.clause(repo),
 		count.members(), count.judged, count.unjudgeable)
 
 	return nil
@@ -256,7 +253,7 @@ func (w *tagsWalk) split(ctx context.Context, repo string, listed []gitrepo.TagR
 	admitted := make([]gitrepo.TagRef, 0, len(listed))
 
 	for _, ref := range listed {
-		if w.starts.Judged(repo, ref.Name) {
+		if w.releases.Judged(repo, ref.Name) {
 			admitted = append(admitted, ref)
 
 			continue

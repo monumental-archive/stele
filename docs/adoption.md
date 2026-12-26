@@ -283,7 +283,8 @@ Stated honestly rather than discovered:
 
 - **All of `assert`**, until you have a corpus worth auditing.
 - **`releasesFrom`**, if you have no releases from before you adopted
-  this. Absent, every release is judged, which is exactly right for a
+  this. Absent, every release is judged (every one `tags.tagPattern`
+  selects, once you declare `tags`), which is exactly right for a
   repository with no history. One that has history declares one tag: the
   first release that carries everything the policy asks.
 - **`trust.verdict` and `trust.decision`**, until something of yours
