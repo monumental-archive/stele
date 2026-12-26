@@ -196,7 +196,7 @@ func TestLevelOverReleasesNeedsNoGit(t *testing.T) {
 // unlistedAssets is a release whose assets the forge will not list.
 type unlistedAssets struct{ levelForge }
 
-func (*unlistedAssets) ReleaseAssets(context.Context, string, string, string) ([]string, error) {
+func (*unlistedAssets) ReleaseAssets(context.Context, string, string, string) ([]gh.ReleaseAsset, error) {
 	return nil, errors.New("HTTP 502")
 }
 

@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/gh/ghtest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/sbomwalk"
@@ -25,6 +27,8 @@ import (
 // torn names the ONE read that fails, because which read tears
 // decides which refusal a caller sees.
 type fakeForge struct {
+	gh.Forge
+
 	tags   map[string][]string
 	assets map[string][]string
 	bytes  map[string]string
@@ -38,8 +42,8 @@ func (f *fakeForge) ReleaseTags(_ context.Context, _, repo string) ([]string, er
 	return f.tags[repo], f.torn["ReleaseTags"]
 }
 
-func (f *fakeForge) ReleaseAssets(_ context.Context, _, repo, tag string) ([]string, error) {
-	return f.assets[repo+"@"+tag], f.torn["ReleaseAssets"]
+func (f *fakeForge) ReleaseAssets(_ context.Context, _, repo, tag string) ([]gh.ReleaseAsset, error) {
+	return ghtest.Listing(f.assets[repo+"@"+tag], nil), f.torn["ReleaseAssets"]
 }
 
 func (f *fakeForge) Asset(_ context.Context, _, repo, tag, name string) ([]byte, error) {

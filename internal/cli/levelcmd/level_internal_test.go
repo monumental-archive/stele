@@ -14,6 +14,7 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/gh/ghtest"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/level"
@@ -57,8 +58,8 @@ func (f *levelForge) ReleaseTags(_ context.Context, _, _ string) ([]string, erro
 	return f.tags, f.err
 }
 
-func (f *levelForge) ReleaseAssets(_ context.Context, _, _, _ string) ([]string, error) {
-	return f.assets, f.err
+func (f *levelForge) ReleaseAssets(_ context.Context, _, _, _ string) ([]gh.ReleaseAsset, error) {
+	return ghtest.Listing(f.assets, f.files), f.err
 }
 
 func (f *levelForge) ReleaseDate(_ context.Context, _, _, _ string) (time.Time, error) {

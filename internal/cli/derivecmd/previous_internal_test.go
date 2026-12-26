@@ -61,11 +61,11 @@ const edtfRelease = `{"id": 367295915, "tag_name": "edtf-postgres-v1.2.3",
   "html_url": "https://forge.example/acme/widget/releases/tag/edtf-postgres-v1.2.3",
   "assets": [
     {"name": "edtf_postgres-1.2.3-pg14-linux-amd64.tar.gz",
-     "browser_download_url": "https://forge.example/d/edtf_postgres-1.2.3-pg14-linux-amd64.tar.gz"}]}`
+     "browser_download_url": "https://forge.example/d/edtf_postgres-1.2.3-pg14-linux-amd64.tar.gz", "size": 1}]}`
 
 const steleRelease = `{"id": 374082140, "tag_name": "v0.19.1", "name": "v0.19.1", "draft": false,
   "html_url": "https://forge.example/acme/widget/releases/tag/v0.19.1",
-  "assets": [{"name": "checksums.txt", "browser_download_url": "https://forge.example/d/checksums.txt"}]}`
+  "assets": [{"name": "checksums.txt", "browser_download_url": "https://forge.example/d/checksums.txt", "size": 1}]}`
 
 func TestDeriveVersionPreviousBlock(t *testing.T) {
 	for _, tc := range []struct {

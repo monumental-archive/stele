@@ -12,7 +12,8 @@
 //   - --signer-workflows instead of --signer-digest: the pin derived
 //     from the tree's own uses: lines (derive signer-digest's rule);
 //   - --sbom-assets instead of --sboms: the release's own SBOM assets,
-//     downloaded and hashed into the manifest;
+//     each under the digest the forge states for it, or the one taken
+//     of its bytes where the forge states none;
 //   - --inventory-plan instead of --inventories: the planned inventory
 //     NAMES, filtered from those assets by exact name.
 //
@@ -29,9 +30,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/releaseinputs"
+	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/shipped"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/workflow"
 )
@@ -259,24 +261,24 @@ func (v *vsaInputs) resolveSBOMs(
 ) error {
 	forge := e.NewForge()
 
-	names, err := forge.ReleaseAssets(ctx, ea.coords.Owner, ea.coords.Repo, ea.tag)
+	assets, err := forge.ReleaseAssets(ctx, ea.coords.Owner, ea.coords.Repo, ea.tag)
 	if err != nil {
 		return fmt.Errorf("emit: listing the release's assets: %w", err)
 	}
 
-	slices.Sort(names)
+	slices.SortFunc(assets, func(a, b gh.ReleaseAsset) int { return strings.Compare(a.Name, b.Name) })
 
-	for _, name := range names {
-		if !strings.HasSuffix(name, v.sbomSuffix) {
+	for _, asset := range assets {
+		if !strings.HasSuffix(asset.Name, v.sbomSuffix) {
 			continue
 		}
 
-		content, err := forge.Asset(ctx, ea.coords.Owner, ea.coords.Repo, ea.tag, name)
+		sum, err := shipped.Digest(ctx, forge, ea.coords.Owner, ea.coords.Repo, ea.tag, asset)
 		if err != nil {
-			return fmt.Errorf("emit: downloading %s: %w", name, err)
+			return fmt.Errorf("emit: the digest of %s: %w", asset.Name, err)
 		}
 
-		ea.sbomList = append(ea.sbomList, verify.Subject{Name: name, SHA256: chain.SHA256Hex(content)})
+		ea.sbomList = append(ea.sbomList, verify.Subject{Name: asset.Name, SHA256: sum})
 	}
 
 	if len(ea.sbomList) == 0 {

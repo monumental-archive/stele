@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -93,6 +94,13 @@ func decodeInto(raw jsonx.Raw, into any) error {
 		}
 
 		*t = *v
+	case *[]ReleaseAsset:
+		v, err := jsonx.DecodeBytes[[]ReleaseAsset](raw)
+		if err != nil {
+			return err
+		}
+
+		*t = *v
 	case *[]string:
 		v, err := jsonx.DecodeBytes[[]string](raw)
 		if err != nil {
@@ -142,8 +150,8 @@ func (s Snapshot) ReleaseTags(_ context.Context, owner, repo string) ([]string, 
 }
 
 // ReleaseAssets implements Forge.
-func (s Snapshot) ReleaseAssets(_ context.Context, owner, repo, tag string) ([]string, error) {
-	var out []string
+func (s Snapshot) ReleaseAssets(_ context.Context, owner, repo, tag string) ([]ReleaseAsset, error) {
+	var out []ReleaseAsset
 	if err := s.readJSON(filepath.Join(seg(owner), seg(repo), "releases", seg(tag), "assets.json"), &out); err != nil {
 		return nil, err
 	}
@@ -175,6 +183,32 @@ func (s Snapshot) Asset(_ context.Context, owner, repo, tag, name string) ([]byt
 	}
 
 	return b, nil
+}
+
+// headPath is where the first n bytes of an asset are recorded: apart
+// for each n, since another length is another question.
+func headPath(owner, repo, tag, name string, n int64) string {
+	return filepath.Join(seg(owner), seg(repo), "releases", seg(tag), "heads", strconv.FormatInt(n, 10), seg(name))
+}
+
+// digestPath is where the digest taken of an asset's bytes is recorded.
+func digestPath(owner, repo, tag, name string) string {
+	return filepath.Join(seg(owner), seg(repo), "releases", seg(tag), "digests", seg(name)+".json")
+}
+
+// AssetHead implements Forge.
+func (s Snapshot) AssetHead(_ context.Context, owner, repo, tag, name string, n int64) ([]byte, error) {
+	return s.readRaw(headPath(owner, repo, tag, name, n))
+}
+
+// AssetSHA256 implements Forge.
+func (s Snapshot) AssetSHA256(_ context.Context, owner, repo, tag string, asset ReleaseAsset) (string, error) {
+	var out string
+	if err := s.readJSON(digestPath(owner, repo, tag, asset.Name), &out); err != nil {
+		return "", err
+	}
+
+	return out, nil
 }
 
 // FileAt implements Forge. Absence is recorded as a missing file.
@@ -373,7 +407,7 @@ func (c Capture) ReleaseTags(ctx context.Context, owner, repo string) ([]string,
 }
 
 // ReleaseAssets implements Forge.
-func (c Capture) ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]string, error) {
+func (c Capture) ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]ReleaseAsset, error) {
 	out, err := c.live.ReleaseAssets(ctx, owner, repo, tag)
 	if err != nil {
 		return nil, err
@@ -411,6 +445,34 @@ func (c Capture) Asset(ctx context.Context, owner, repo, tag, name string) ([]by
 	dest := filepath.Join(seg(owner), seg(repo), "releases", seg(tag), "assets", seg(name))
 	if err := c.writeFile(dest, out); err != nil {
 		return nil, err
+	}
+
+	return out, nil
+}
+
+// AssetHead implements Forge.
+func (c Capture) AssetHead(ctx context.Context, owner, repo, tag, name string, n int64) ([]byte, error) {
+	out, err := c.live.AssetHead(ctx, owner, repo, tag, name, n)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := c.writeFile(headPath(owner, repo, tag, name, n), out); err != nil {
+		return nil, err
+	}
+
+	return out, nil
+}
+
+// AssetSHA256 implements Forge.
+func (c Capture) AssetSHA256(ctx context.Context, owner, repo, tag string, asset ReleaseAsset) (string, error) {
+	out, err := c.live.AssetSHA256(ctx, owner, repo, tag, asset)
+	if err != nil {
+		return "", err
+	}
+
+	if err := c.writeJSON(digestPath(owner, repo, tag, asset.Name), out); err != nil {
+		return "", err
 	}
 
 	return out, nil
