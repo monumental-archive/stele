@@ -404,8 +404,7 @@ func TestEvidenceBeforeTheStart(t *testing.T) {
 
 // TestEvidenceLogsWhatItJudged: how many releases a declared pattern
 // left out, each release, and why a declared source verdict is not owed.
-// A policy that declares none is not told so of
-// every release.
+// A policy that declares none is not told so of every release.
 func TestEvidenceLogsWhatItJudged(t *testing.T) {
 	t.Parallel()
 

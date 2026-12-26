@@ -2,13 +2,13 @@
 // package? The SBOM of every release the policy judges (ReleaseTags)
 // is scanned and every finding joined against the committed VEX
 // decisions by the exact (advisory, package, version) triple. The
-// report model carries the bash's whole taxonomy as types: a VEX decision is a DECLARED exception
-// (its origin is the reviewed statement file), the unfixed
-// base-layer background is a DERIVED exception (its remediation is
-// the rebuild cadence, not a per-CVE judgment — but an OS finding
-// WITH a shipped fix gates like everything else), and a decision
-// matching no current finding surfaces as a stale exception: a
-// retirement candidate, never an archaeology project.
+// report model carries the bash's whole taxonomy as types: a VEX
+// decision is a DECLARED exception (its origin is the reviewed
+// statement file), the unfixed base-layer background is a DERIVED
+// exception (its remediation is the rebuild cadence, not a per-CVE
+// judgment — but an OS finding WITH a shipped fix gates like everything
+// else), and a decision matching no current finding surfaces as a stale
+// exception: a retirement candidate, never an archaeology project.
 //
 // A decision excuses on its STATUS, never its existence (#222): only
 // one that denies the advisory applies is an exit, and that question
