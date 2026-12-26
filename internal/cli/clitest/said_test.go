@@ -31,7 +31,11 @@ func TestSaid(t *testing.T) {
 	}{
 		{name: "the same", got: clitest.Ran{Code: 4, Stdout: "read /tmp/1/a\n", Stderr: "blind\n"}},
 		{
-			name: "another code", got: clitest.Ran{Code: 1, Stdout: "read /tmp/1/a\n", Stderr: "blind\n"},
+			name: "a higher code", got: clitest.Ran{Code: 5, Stdout: "read /tmp/1/a\n", Stderr: "blind\n"},
+			said: []string{"the run said\nexit 5\n--- stdout\nread DIR/a\n--- stderr\nblind\n\nwant\n" + golden},
+		},
+		{
+			name: "a lower code", got: clitest.Ran{Code: 1, Stdout: "read /tmp/1/a\n", Stderr: "blind\n"},
 			said: []string{"the run said\nexit 1\n--- stdout\nread DIR/a\n--- stderr\nblind\n\nwant\n" + golden},
 		},
 	} {

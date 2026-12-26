@@ -1,7 +1,9 @@
 package clitest
 
 import (
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -33,7 +35,8 @@ func Help(tb testing.TB, cmd Command, dir string) {
 		says["flags"] = asked(node.Name)
 	}
 
-	for name, got := range says {
+	for _, name := range slices.Sorted(maps.Keys(says)) {
+		got := says[name]
 		if want := MustRead(tb, filepath.Join(dir, name+".golden")); got != want {
 			tb.Errorf("%s of %s =\n%s\nwant\n%s", name, node.Name, got, want)
 		}

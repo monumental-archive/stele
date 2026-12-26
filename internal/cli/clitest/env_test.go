@@ -164,7 +164,7 @@ func TestLeavesNothing(t *testing.T) {
 	}{
 		"clears up":           {run: func() { remove(t, made()) }},
 		"leaves a file":       {run: func() { made() }, said: "the run left [- fetch-"},
-		"takes the directory": {run: func() { remove(t, os.Getenv("TMPDIR")) }, said: "the run left [], open "},
+		"takes the directory": {run: func() { remove(t, os.Getenv("TMPDIR")) }, said: "what the run left: open "},
 	} {
 		got := tbtest.Refused(t, t.TempDir(), func(tb testing.TB) { tb.Helper(); clitest.LeavesNothing(tb, tt.run) })
 		if strings.Join(got.Said, "") != "" != (tt.said != "") || got.Blamed != "" ||

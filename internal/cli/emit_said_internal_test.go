@@ -99,7 +99,8 @@ func TestEmitEnrichmentOverAnUnreadableTree(t *testing.T) {
 }
 
 // TestEmitManifestSays: what placing the inputs did is said once the
-// manifest stands, and so is what it holds.
+// manifest stands, and so is what it holds. One that could not be
+// written says neither.
 func TestEmitManifestSays(t *testing.T) {
 	t.Parallel()
 
@@ -109,6 +110,12 @@ func TestEmitManifestSays(t *testing.T) {
 	clitest.Said(t, newEmitTestEnv(t).ran(t,
 		append([]string{"emit"}, r.args("go-binary,oci-image", "--leg-lines", goBinaryLines(t), "--out", out)...)),
 		emitSaid("manifest"))
+
+	r, nowhere := theRelease(t), filepath.Join(t.TempDir(), "no", "manifest.json")
+
+	clitest.Said(t, newEmitTestEnv(t).ran(t,
+		append([]string{"emit"}, r.args("go-binary,oci-image", "--leg-lines", goBinaryLines(t), "--out", nowhere)...)),
+		emitSaid("manifest-unwritable"), nowhere, "OUT")
 }
 
 // TestEmitManifestRefusesWhatWouldNotReadBack: two names that differ only

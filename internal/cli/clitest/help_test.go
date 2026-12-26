@@ -3,10 +3,10 @@ package clitest_test
 import (
 	"context"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
@@ -42,8 +42,11 @@ func TestHelp(t *testing.T) {
 		"flags":    "Usage of weigh:\n  -scale string\n        the scale (default \"kitchen\")\n",
 	}
 
-	for _, stale := range []string{"", "synopsis", "ox", "flags"} {
-		t.Run("stale "+stale, func(t *testing.T) {
+	// A golden is stale whichever way the two texts sort.
+	for _, tt := range []struct{ stale, text string }{
+		{}, {"synopsis", "old"}, {"ox", "old"}, {"flags", "old"}, {"ox", ""},
+	} {
+		t.Run(fmt.Sprintf("%s as %q", tt.stale, tt.text), func(t *testing.T) {
 			t.Parallel()
 
 			dir := t.TempDir()
@@ -51,9 +54,9 @@ func TestHelp(t *testing.T) {
 			var want []string
 
 			for name, text := range goldens {
-				if name == stale {
-					want = []string{name + " of weigh =\n" + text + "\nwant\nold"}
-					text = "old"
+				if name == tt.stale {
+					want = []string{name + " of weigh =\n" + text + "\nwant\n" + tt.text}
+					text = tt.text
 				}
 
 				if err := os.WriteFile(filepath.Join(dir, name+".golden"), []byte(text), command.OwnerRW); err != nil {
@@ -75,9 +78,11 @@ func TestHelpOfABareCommand(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
+	synopsis := echo(clitest.NewEnv(t)).Synopsis()
 
-	got := tbtest.Refused(t, dir, func(tb testing.TB) { tb.Helper(); clitest.Help(tb, echo, dir) })
-	if len(got.Said) != 1 || !strings.HasPrefix(got.Said[0], "reading synopsis.golden: ") {
-		t.Errorf("Help refused %q, want the one golden asked for", got.Said)
+	if err := os.WriteFile(filepath.Join(dir, "synopsis.golden"), []byte(synopsis), command.OwnerRW); err != nil {
+		t.Fatal(err)
 	}
+
+	clitest.Help(t, echo, dir)
 }

@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+derive: --out: open OUT: no such file or directory
