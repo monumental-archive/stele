@@ -31,7 +31,6 @@ import (
 	"flag"
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/monumental-archive/stele/internal/board"
 	"github.com/monumental-archive/stele/internal/cli/command"
@@ -121,12 +120,12 @@ func levelBoard(ctx context.Context, e *levelEnv, args []string) error {
 
 	b := board.Board{Dir: opts.outDir}
 
-	kept, err := opts.publish(ctx, e, b, p, forge, git, out)
+	stood, err := opts.publish(ctx, e, b, p, forge, git, out)
 	if err != nil {
 		return err
 	}
 
-	drifted, err := opts.compare(b, out)
+	drift, err := opts.compare(b, out)
 	if err != nil {
 		return err
 	}
@@ -135,7 +134,7 @@ func levelBoard(ctx context.Context, e *levelEnv, args []string) error {
 		return command.AsOutput(out.Err)
 	}
 
-	return boardVerdict(kept, drifted)
+	return boardVerdict(stood, drift)
 }
 
 // seed fills --out-dir from the published board, when the run was given
@@ -162,16 +161,16 @@ func (opts *boardArgs) seed(b board.Board) error {
 
 // publish brings the board at b to what this run answers for: seeded,
 // each cell measured and published before the next is measured, and
-// pruned. It counts the cells whose published level stood because they
+// pruned. It returns the cells whose published level stood because they
 // cannot be judged now.
 func (opts *boardArgs) publish(
 	ctx context.Context, e *levelEnv, b board.Board, p plan, forge gh.Forge, git *gitfetch.Session, out *command.Latch,
-) (int, error) {
+) ([]board.Cell, error) {
 	if err := opts.seed(b); err != nil {
-		return 0, err
+		return nil, err
 	}
 
-	kept := 0
+	var stood []board.Cell
 
 	for _, c := range p.cells {
 		assessment := opts.measure(ctx, e, c, p, forge, git, out)
@@ -179,48 +178,47 @@ func (opts *boardArgs) publish(
 		// What an interrupted run could not read is not evidence, so
 		// the cell it was measuring is not published, nor any after it.
 		if err := command.Interrupted(ctx); err != nil {
-			return 0, err
+			return nil, err
 		}
 
 		outcome, err := b.Publish(c, assessment)
 		if err != nil {
-			//mutants:equivalent boundary_value 11 0 1 the caller reads no count beside an error
-			return 0, command.AsOutput(err)
+			return nil, command.AsOutput(err)
 		}
 
+		//mutants:equivalent conditional_binary 6 == <= every other outcome sorts after it
 		if outcome == board.Kept {
-			kept++
+			stood = append(stood, c)
 		}
 
 		out.Logf("level: %s: %s", c, outcome)
 	}
 
 	if err := opts.prune(b, p, out); err != nil {
-		return 0, err
+		return nil, err
 	}
 
-	return kept, nil
+	return stood, nil
 }
 
 // compare holds the measured board against the published one, when
-// the run was given one, naming every cell that drifts. It returns how
-// many did.
-func (opts *boardArgs) compare(b board.Board, out *command.Latch) (int, error) {
+// the run was given one, naming every cell that drifts. It returns
+// them.
+func (opts *boardArgs) compare(b board.Board, out *command.Latch) ([]board.Drift, error) {
 	if opts.published == "" {
-		return 0, nil
+		return nil, nil
 	}
 
 	drift, err := b.Compare(board.Board{Dir: opts.published})
 	if err != nil {
-		//mutants:equivalent boundary_value 10 0 1 the caller reads no count beside an error
-		return 0, command.AsOutput(fmt.Errorf("level: %w", err))
+		return nil, command.AsOutput(fmt.Errorf("level: %w", err))
 	}
 
 	for _, d := range drift {
 		out.Logf("level: drift: %s", d)
 	}
 
-	return len(drift), nil
+	return drift, nil
 }
 
 // boardVerdict fails over the states worth waking anyone for. A grey
@@ -232,23 +230,23 @@ func (opts *boardArgs) compare(b board.Board, out *command.Latch) (int, error) {
 // A kept cell outranks drift, as CANNOT_JUDGE outranks FAIL
 // everywhere: a run that could not see part of what it judged has not
 // judged it, whatever else it found. Both are still named.
-func boardVerdict(kept, drifted int) error {
-	var drift, unjudged error
+func boardVerdict(stood []board.Cell, drift []board.Drift) error {
+	var drifted, unjudged error
 
-	if drifted > 0 {
-		drift = command.AsRefused(fmt.Errorf(
-			"%s: %d cell(s) on the published board disagree with the measurement", boardName, drifted,
+	if len(drift) > 0 {
+		drifted = command.AsRefused(fmt.Errorf(
+			"%s: %d cell(s) on the published board disagree with the measurement", boardName, len(drift),
 		))
 	}
 
-	if kept > 0 {
+	if len(stood) > 0 {
 		unjudged = command.AsBlind(fmt.Errorf(
 			"%s: %d cell(s) were judged before and cannot be judged now;"+
-				" the published judgments stand — investigate", boardName, kept,
+				" the published judgments stand — investigate", boardName, len(stood),
 		))
 	}
 
-	return errors.Join(drift, unjudged)
+	return errors.Join(drifted, unjudged)
 }
 
 // plan enumerates what this run answers for, through the population
@@ -325,8 +323,9 @@ func (opts *boardArgs) measure(
 	ctx context.Context, e *levelEnv, c board.Cell, p plan, forge gh.Forge, git *gitfetch.Session, out *command.Latch,
 ) *level.Assessment {
 	la := &levelArgs{
-		track: c.Track.Key(), owner: opts.owner, name: c.Repo,
-		repo:     opts.owner + "/" + c.Repo,
+		track:    c.Track,
+		owner:    opts.owner,
+		name:     c.Repo,
 		ref:      opts.ref,
 		notesRef: opts.notesRef,
 		root:     opts.root,
@@ -398,6 +397,7 @@ func parseBoardArgs(e *levelEnv, args []string) (*boardArgs, error) {
 		// labelling it the other is how a measurement stops meaning
 		// anything. The single-cell form refuses the same pair.
 		return nil, command.UsageOf(fs.Name(), errors.New("--repo and --org name two different populations — choose one"))
+	//mutants:equivalent logical_binary 7 && == the case above took a run that names both
 	case opts.org == "" && opts.repo == "":
 		return nil, command.UsageOf(fs.Name(), errors.New("--out-dir publishes a board, so --org or --repo is required"))
 	case opts.outDir == "":
@@ -416,12 +416,12 @@ func parseBoardArgs(e *levelEnv, args []string) (*boardArgs, error) {
 		return opts, nil
 	}
 
-	owner, name, ok := strings.Cut(opts.repo, "/")
-	if !ok || owner == "" || name == "" {
-		return nil, command.UsageOf(fs.Name(), errors.New("--repo must be owner/repo"))
+	repo, err := repoFlag(opts.repo)
+	if err != nil {
+		return nil, command.UsageOf(fs.Name(), err)
 	}
 
-	opts.owner, opts.name = owner, name
+	opts.owner, opts.name = repo.Owner, repo.Name
 
 	return opts, nil
 }

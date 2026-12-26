@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -245,16 +246,44 @@ func TestLevelReleaseSays(t *testing.T) {
 	})
 }
 
-// TestLevelOrgSays: how many of an organisation were measured, and a
-// listing that would not say who they are.
+// askedForge serves no release, and says whose it was asked for.
+type askedForge struct{ levelForge }
+
+func (*askedForge) ReleaseTags(_ context.Context, owner, repo string) ([]string, error) {
+	return nil, fmt.Errorf("no releases of %s/%s", owner, repo)
+}
+
+// TestLevelOrgSays: how many of an organisation were measured, each
+// repository asked for by its own name, a listing that would not say who
+// they are, and the members a declaration leaves out of a track or out of
+// sight.
 func TestLevelOrgSays(t *testing.T) {
 	t.Parallel()
 
 	args := []string{"build", "--org", "acme"}
+	asked := &askedForge{levelForge{repos: []string{"widget"}}}
+	bearsNone := boardPolicy(t, `"population": {"repositories": [
+	  {"repo": "widget", "tracks": ["dependency"], "reason": "publishes no build of its own"}
+	]},`)
+	partly := boardPolicy(t, `"population": {
+	  "coverage": {"visibility": ["public"]},
+	  "repositories": [
+	    {"repo": "widget", "tracks": ["build"], "reason": "one cell"},
+	    {"repo": "vault", "visibility": "private", "tracks": ["build"], "reason": "one cell"}
+	  ]
+	},`)
 
 	holdLevelSays(t, map[string]levelSays{
 		"org":          {e: levelWorld(t, &levelForge{repos: []string{"widget", "gadget"}}, nil), args: args},
 		"org-unlisted": {e: levelWorld(t, &levelForge{listErr: errors.New("HTTP 502")}, nil), args: args},
+		"org-unread":   {e: levelWorld(t, asked, nil), args: args},
+		"org-bears-none": {
+			e:    levelWorld(t, &levelForge{repos: []string{"widget"}}, nil),
+			args: append(slices.Clone(args), "--policy", bearsNone),
+		},
+		"board-org": {
+			e: levelWorld(t, asked, nil), args: []string{"--org", "acme", "--policy", partly, "--out-dir", t.TempDir()},
+		},
 	})
 }
 

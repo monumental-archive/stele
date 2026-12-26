@@ -139,31 +139,91 @@ func (e *levelEnv) withoutTrust() {
 	e.ResolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return nil, errors.New("no root") }
 }
 
-// TestLevelUsage covers the dispatch guards: a verb that cannot tell
-// which track or which subject it was asked about must say so rather
-// than measure something.
+// TestLevelUsage covers the dispatch guards, on both forms of the verb:
+// one that cannot tell which track or which subject it was asked about
+// must say so rather than measure something.
 func TestLevelUsage(t *testing.T) {
+	t.Parallel()
+
+	const (
+		slug = "--repo must be owner/repo"
+		two  = "--repo and --org name two different populations — choose one"
+	)
+
 	for _, tt := range []struct {
 		name string
 		args []string
-		want int
+		want string
 	}{
-		{name: "no track", args: []string{"level"}, want: command.ExitUsage},
-		{name: "unknown track", args: []string{"level", "provenance"}, want: command.ExitUsage},
-		{name: "no subject", args: []string{"level", "source"}, want: command.ExitUsage},
-		{name: "malformed repo", args: []string{"level", "source", "--repo", "widget"}, want: command.ExitUsage},
 		{
-			name: "two populations",
-			args: []string{"level", "source", "--repo", "acme/widget", "--org", "acme"},
-			want: command.ExitUsage,
+			name: "no track",
+			want: "stele level: a track is required: build, source or dependency\n" +
+				"stele level: or --org with --out-dir <dir> to publish every track as its own document",
 		},
-		{name: "unknown flag", args: []string{"level", "source", "--policy", "p.json"}, want: command.ExitUsage},
+		{
+			name: "unknown track", args: []string{"provenance"},
+			want: `stele level: unknown track "provenance" (build, source, dependency)`,
+		},
+		{
+			name: "no subject", args: []string{"source"},
+			want: "stele level source: --repo or --org is required",
+		},
+		{name: "a repo with no owner", args: []string{"source", "--repo", "widget"}, want: "stele level source: " + slug},
+		{name: "an empty owner", args: []string{"source", "--repo", "/widget"}, want: "stele level source: " + slug},
+		{name: "an empty name", args: []string{"source", "--repo", "acme/"}, want: "stele level source: " + slug},
+		{name: "neither half", args: []string{"source", "--repo", "/"}, want: "stele level source: " + slug},
+		{
+			name: "two populations", args: []string{"source", "--repo", "acme/widget", "--org", "acme"},
+			want: "stele level source: " + two,
+		},
+		{
+			name: "a declared population over one repository",
+			args: []string{"build", "--repo", "acme/widget", "--policy", "any.json"},
+			want: "stele level build: --policy declares a population and --repo already is one" +
+				" — the declaration cannot apply",
+		},
+		{
+			name: "an unknown flag", args: []string{"source", "--repo", "acme/widget", "--out-dir", "board"},
+			want: "stele level source: flag provided but not defined: -out-dir",
+		},
+		{
+			name: "a board of nobody's", args: []string{"--out-dir", "board"},
+			want: "stele level: --out-dir publishes a board, so --org or --repo is required",
+		},
+		{
+			name: "a board of two populations", args: []string{"--org", "acme", "--repo", "acme/widget", "--out-dir", "board"},
+			want: "stele level: " + two,
+		},
+		{
+			name: "a board with nowhere to go", args: []string{"--org", "acme"},
+			want: "stele level: a track is required: build, source or dependency\n" +
+				"stele level: or --out-dir <dir> to publish every track as its own document",
+		},
+		{
+			name: "a board of a repo with no owner", args: []string{"--repo", "widget", "--out-dir", "board"},
+			want: "stele level: " + slug,
+		},
+		{
+			name: "a board compared with itself",
+			args: []string{"--org", "acme", "--out-dir", "board", "--published", "./board/"},
+			want: "stele level: --published and --out-dir are one directory — a board compared with itself never drifts",
+		},
+		{
+			name: "an unknown flag of the board's", args: []string{"--org", "acme", "--out-dir", "board", "--tag", "v1.0.0"},
+			want: "stele level: flag provided but not defined: -tag",
+		},
 	} {
-		var stdout, stderr bytes.Buffer
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		if got := newLevelEnv(clitest.NewEnv(t)).run(t.Context(), tt.args, &stdout, &stderr); got != tt.want {
-			t.Errorf("%s: Run = %d, want %d\nstderr: %s", tt.name, got, tt.want, stderr.String())
-		}
+			e := newLevelEnv(clitest.NewEnv(t))
+
+			got := clitest.RanIn(t.Context(), e.Env, e.over, append([]string{"level"}, tt.args...))
+			if got.Code != command.ExitUsage || got.Stdout != "" || got.Stderr != tt.want+"\n" {
+				t.Errorf("exit = %d, stdout %q, stderr %q, want %d and %q",
+					got.Code, got.Stdout, got.Stderr, command.ExitUsage, tt.want+"\n")
+			}
+		})
 	}
 }
 

@@ -63,7 +63,7 @@ func (f *approvalsForge) Approvals(_ context.Context, _, _, rev string) (int, bo
 // fail leaves nil — which the judge turns into unevaluated control
 // rungs — never a fabricated answer in either direction.
 func TestLiveRulesDegradedReads(t *testing.T) {
-	la := &levelArgs{track: trackSource, owner: "acme", name: "widget", ref: "refs/heads/main"}
+	la := &levelArgs{track: level.TrackSource, owner: "acme", name: "widget", ref: "refs/heads/main"}
 
 	t.Run("a forge that cannot serve rules", func(t *testing.T) {
 		out := command.NewLatch(&strings.Builder{})
@@ -97,7 +97,7 @@ func TestLiveRulesDegradedReads(t *testing.T) {
 // missing surface, the read bound, the per-revision failure — each
 // leave an absence the judge reports, never a count.
 func TestGatherApprovalsBranches(t *testing.T) {
-	la := &levelArgs{track: trackSource, owner: "acme", name: "widget", ref: "refs/heads/main"}
+	la := &levelArgs{track: level.TrackSource, owner: "acme", name: "widget", ref: "refs/heads/main"}
 
 	revs := func(n int) []level.Revision {
 		out := make([]level.Revision, 0, n)
@@ -276,7 +276,7 @@ func TestReleaseSubjectsUnreadable(t *testing.T) {
 // by its bytes; the name hint orders the probe, never gates it; and
 // the probe bound is logged rather than read as absence.
 func TestInventoriesFoundByContent(t *testing.T) {
-	la := &levelArgs{track: trackDependency, owner: "acme", name: "widget"}
+	la := &levelArgs{track: level.TrackDependency, owner: "acme", name: "widget"}
 
 	t.Run("a producer's own filename is not required", func(t *testing.T) {
 		out := command.NewLatch(&strings.Builder{})

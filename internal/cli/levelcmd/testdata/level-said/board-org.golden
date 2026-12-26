@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+level: vault: not looked at — outside the declared enumeration coverage; its published cells stand
+level: releases unreadable: no releases of acme/widget
+level: widget build: unmeasured
+--- stderr

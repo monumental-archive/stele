@@ -1,0 +1,8 @@
+exit 4
+--- stdout
+level: the organisation's population could not be enumerated: population: the policy declares acme outside the build track, and this walk judges build — what owes nothing there has nothing to judge
+level: build acme: BUILD SLSA_BUILD_LEVEL_0 [1:UNDETERMINED 2:UNDETERMINED 3:UNDETERMINED]
+level: acme: population: population: the policy declares acme outside the build track, and this walk judges build — what owes nothing there has nothing to judge
+level: CANNOT_JUDGE
+--- stderr
+stele level: the run could not see enough to judge

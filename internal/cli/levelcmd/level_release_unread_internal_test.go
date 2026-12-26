@@ -150,7 +150,7 @@ func TestBuildReleaseStoreUnreadable(t *testing.T) {
 				"release provenance": {SAN: dbSAN, Payload: []byte(provenanceFor(t, "sha256:"+linuxDigest))},
 			})
 
-			la := &levelArgs{track: trackBuild, owner: "acme", name: "widget", repo: "acme/widget"}
+			la := &levelArgs{track: level.TrackBuild, owner: "acme", name: "widget"}
 			run := buildReport(t, e, la, f)
 
 			if len(run.ev.Subjects) != tt.subjects {
@@ -239,7 +239,7 @@ func TestDependencyReleaseAssetUnreadable(t *testing.T) {
 			e := streamEnv(t, f, clitest.ScriptedOCI{}, nil)
 
 			ev := &level.Evidence{Owner: "acme", Repo: "widget"}
-			la := &levelArgs{track: trackDependency, owner: "acme", name: "widget", repo: "acme/widget"}
+			la := &levelArgs{track: level.TrackDependency, owner: "acme", name: "widget"}
 			la.gatherDependency(t.Context(), e, ev, f, command.NewLatch(&bytes.Buffer{}))
 
 			var doc bytes.Buffer
@@ -326,7 +326,7 @@ func TestDependencyInventorySearchBound(t *testing.T) {
 			e := streamEnv(t, tt.forge, clitest.ScriptedOCI{}, nil)
 
 			ev := &level.Evidence{Owner: "acme", Repo: "widget"}
-			la := &levelArgs{track: trackDependency, owner: "acme", name: "widget", repo: "acme/widget"}
+			la := &levelArgs{track: level.TrackDependency, owner: "acme", name: "widget"}
 			la.gatherDependency(t.Context(), e, ev, tt.forge, command.NewLatch(&bytes.Buffer{}))
 
 			var doc bytes.Buffer

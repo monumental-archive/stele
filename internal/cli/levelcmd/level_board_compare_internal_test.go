@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
@@ -167,6 +168,56 @@ func TestLevelBoardComparesThePublishedBoard(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestOneDirectoryIsSpelledManyWays: two paths are one board by where
+// they lead, and a path the run cannot place is no board it knows.
+func TestOneDirectoryIsSpelledManyWays(t *testing.T) {
+	here := t.TempDir()
+	t.Chdir(here)
+
+	for _, tt := range []struct {
+		a, b string
+		want bool
+	}{
+		{"board", "./board/", true},
+		{"board", "published", false},
+		{"published", "board", false},
+	} {
+		if got := samePath(tt.a, tt.b); got != tt.want {
+			t.Errorf("samePath(%q, %q) = %v, want %v", tt.a, tt.b, got, tt.want)
+		}
+	}
+
+	if err := os.Remove(here); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range [][2]string{{"board", "published"}, {"/board", "board"}, {"board", "/board"}} {
+		if samePath(tt[0], tt[1]) {
+			t.Errorf("samePath(%q, %q) with no working directory: want no answer read as one place", tt[0], tt[1])
+		}
+	}
+}
+
+// TestLevelBoardGoesWhereItIsRun: a board published into the working
+// directory is compared with nothing when no published board is named.
+func TestLevelBoardGoesWhereItIsRun(t *testing.T) {
+	policy := boardPolicy(t, `"population": {"repositories": [
+	  {"repo": "widget", "tracks": ["build"], "reason": "one cell"}
+	]},`)
+
+	golden, err := filepath.Abs(filepath.Join("testdata", "level-said", "board.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(t.TempDir())
+
+	e := levelWorld(t, &levelForge{}, nil)
+	args := []string{"level", "--repo", "acme/widget", "--policy", policy, "--out-dir", "."}
+
+	clitest.Said(t, clitest.RanIn(t.Context(), e.Env, e.over, args), golden)
 }
 
 // TestLevelBoardCompareRefusals: the comparison's own guards — a

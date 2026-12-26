@@ -333,7 +333,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 
 			ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 			surface := level.PublishSurface{Name: streamSurface().Name()}
-			la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
+			la := &levelArgs{track: level.TrackDependency, owner: "atelier", name: "loom"}
 
 			la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, command.NewLatch(&bytes.Buffer{}))
 
@@ -384,7 +384,7 @@ func TestContinuousSurfaceYieldsALevel(t *testing.T) {
 
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	la := &levelArgs{
-		track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom",
+		track: level.TrackDependency, owner: "atelier", name: "loom",
 		surfaces: []population.Surface{streamSurface()},
 	}
 
@@ -431,7 +431,7 @@ func TestContinuousInventoryCoveringNothing(t *testing.T) {
 
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	surface := level.PublishSurface{}
-	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
+	la := &levelArgs{track: level.TrackDependency, owner: "atelier", name: "loom"}
 
 	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, command.NewLatch(&bytes.Buffer{}))
 
@@ -458,7 +458,7 @@ func TestContinuousSingleManifest(t *testing.T) {
 
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	surface := level.PublishSurface{}
-	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
+	la := &levelArgs{track: level.TrackDependency, owner: "atelier", name: "loom"}
 
 	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, command.NewLatch(&bytes.Buffer{}))
 
@@ -480,7 +480,7 @@ func TestContinuousUnusableSigner(t *testing.T) {
 
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	surface := level.PublishSurface{}
-	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
+	la := &levelArgs{track: level.TrackDependency, owner: "atelier", name: "loom"}
 
 	la.dependencyOnContinuous(t.Context(), e, ev, &surface, s, forge, command.NewLatch(&bytes.Buffer{}))
 
@@ -500,7 +500,7 @@ func TestContinuousWithoutTrustMaterial(t *testing.T) {
 
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	surface := level.PublishSurface{}
-	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
+	la := &levelArgs{track: level.TrackDependency, owner: "atelier", name: "loom"}
 
 	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, command.NewLatch(&bytes.Buffer{}))
 
@@ -556,7 +556,7 @@ func TestSurfaceSetShapes(t *testing.T) {
 			e := streamEnv(t, forge, clitest.ScriptedOCI{}, nil)
 
 			ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
-			la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
+			la := &levelArgs{track: level.TrackDependency, owner: "atelier", name: "loom"}
 
 			if tc.declared {
 				la.surfaces = tc.surfaces
@@ -606,7 +606,7 @@ func TestNoFallbackBetweenSurfaces(t *testing.T) {
 	kind := population.SurfaceRelease
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	la := &levelArgs{
-		track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom",
+		track: level.TrackDependency, owner: "atelier", name: "loom",
 		surfaces: []population.Surface{{Kind: &kind}, streamSurface()},
 	}
 
@@ -775,7 +775,7 @@ func TestContinuousPublishWithoutDecisionDocument(t *testing.T) {
 
 			ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 			la := &levelArgs{
-				track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom",
+				track: level.TrackDependency, owner: "atelier", name: "loom",
 				surfaces: []population.Surface{streamSurface()},
 			}
 

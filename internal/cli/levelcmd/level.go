@@ -55,13 +55,6 @@ import (
 	"github.com/monumental-archive/stele/internal/workflow"
 )
 
-// The three tracks.
-const (
-	trackBuild      = "build"
-	trackSource     = "source"
-	trackDependency = "dependency"
-)
-
 // Defaults that make the verb answer with no configuration. Each is
 // the ecosystem's own convention, not one organization's: git's notes
 // ref, git's usual primary branch.
@@ -82,7 +75,7 @@ var sha256HexRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // levelArgs is everything the three tracks read.
 type levelArgs struct {
-	track       string
+	track       level.Track
 	repo        string
 	org         string
 	ref         string
@@ -111,8 +104,8 @@ func Command(base *command.Env) *command.Node { return levelCommand(newLevelEnv(
 // BOARD form: every track at once, published as files under --out-dir.
 // A track argument is the single cell.
 func levelCommand(e *levelEnv) *command.Node {
-	cell := func(track, about string) *command.Node {
-		return command.Leaf(e, track, func(ctx context.Context, e *levelEnv, args []string) error {
+	cell := func(track level.Track, about string) *command.Node {
+		return command.Leaf(e, track.Key(), func(ctx context.Context, e *levelEnv, args []string) error {
 			return levelTrack(ctx, e, track, args)
 		}, about)
 	}
@@ -132,13 +125,13 @@ level already proven:`,
 		Flags: command.Bind(e, levelBoard),
 		Also:  "or --org with --out-dir <dir> to publish every track as its own document",
 		Subs: []*command.Node{
-			cell(trackBuild, `provenance, its authenticity, and the platform's own
+			cell(level.TrackBuild, `provenance, its authenticity, and the platform's own
 certificate claims about the runner and the workflow
 that held the signing capability`),
-			cell(trackSource, `the source chain measured with no expected identity:
+			cell(level.TrackSource, `the source chain measured with no expected identity:
 the summary attestation, continuity, history, the
 controls each link records, and two-party review`),
-			cell(trackDependency, `the DRAFT dependency track (not part of SLSA v1.2,
+			cell(level.TrackDependency, `the DRAFT dependency track (not part of SLSA v1.2,
 and marked draft in every output): an inventory per
 shipped artifact, findings triaged, and where the
 build fetched its dependencies from`),
@@ -147,7 +140,7 @@ build fetched its dependencies from`),
 }
 
 // levelTrack measures one track.
-func levelTrack(ctx context.Context, e *levelEnv, track string, args []string) error {
+func levelTrack(ctx context.Context, e *levelEnv, track level.Track, args []string) error {
 	la, err := parseLevelArgs(e, track, args)
 	if err != nil {
 		return err
@@ -155,7 +148,7 @@ func levelTrack(ctx context.Context, e *levelEnv, track string, args []string) e
 
 	out := e.Progress(la.jsonOut)
 
-	if la.track == trackSource {
+	if la.track == level.TrackSource {
 		la.git = e.NewGitSession(la.sourceWant(), out.Logf)
 		if err := la.git.Check(ctx); err != nil {
 			return command.UsageOf(levelName(track), err)
@@ -176,7 +169,7 @@ func levelTrack(ctx context.Context, e *levelEnv, track string, args []string) e
 	}
 
 	out.Logf("level: %s %s: %s %s [%s]",
-		la.track, subject, assessment.Track().Name(), assessment.Level(), assessment.Ladder())
+		la.track.Key(), subject, assessment.Track().Name(), assessment.Level(), assessment.Ladder())
 
 	if out.Err != nil {
 		return command.AsOutput(out.Err)
@@ -194,11 +187,11 @@ func levelTrack(ctx context.Context, e *levelEnv, track string, args []string) e
 }
 
 // levelName is one track's command name, which its refusals say.
-func levelName(track string) string { return boardName + " " + track }
+func levelName(track level.Track) string { return boardName + " " + track.Key() }
 
 // parseLevelArgs parses flags. Only --repo is required, and it names
 // what to look at rather than what to expect.
-func parseLevelArgs(e *levelEnv, track string, args []string) (*levelArgs, error) {
+func parseLevelArgs(e *levelEnv, track level.Track, args []string) (*levelArgs, error) {
 	la := &levelArgs{track: track}
 
 	fs := flag.NewFlagSet(levelName(track), flag.ContinueOnError)
@@ -238,14 +231,24 @@ func parseLevelArgs(e *levelEnv, track string, args []string) (*levelArgs, error
 		return nil, command.UsageOf(fs.Name(), errors.New("--repo or --org is required"))
 	}
 
-	owner, name, ok := strings.Cut(la.repo, "/")
-	if !ok || owner == "" || name == "" {
-		return nil, command.UsageOf(fs.Name(), errors.New("--repo must be owner/repo"))
+	repo, err := repoFlag(la.repo)
+	if err != nil {
+		return nil, command.UsageOf(fs.Name(), err)
 	}
 
-	la.owner, la.name = owner, name
+	la.owner, la.name = repo.Owner, repo.Name
 
 	return la, nil
+}
+
+// repoFlag reads the repository --repo names.
+func repoFlag(value string) (verify.Repository, error) {
+	owner, name, _ := strings.Cut(value, "/")
+	if owner == "" || name == "" {
+		return verify.Repository{}, errors.New("--repo must be owner/repo")
+	}
+
+	return verify.Repository{Owner: owner, Name: name}, nil
 }
 
 // assessOrg measures every repository in the organisation's
@@ -269,7 +272,7 @@ func (la *levelArgs) assessOrg(ctx context.Context, e *levelEnv, out *command.La
 		// Sealed rather than measured: a run that does not know who it
 		// was asking about has measured nobody, and the report says so
 		// with the cause in it rather than only on this log.
-		return level.Unenumerated(la.trackValue(), la.org, err, e.Clock())
+		return level.Unenumerated(la.track, la.org, err, e.Clock())
 	}
 
 	members := make([]*level.Evidence, 0, len(pop.members))
@@ -277,7 +280,6 @@ func (la *levelArgs) assessOrg(ctx context.Context, e *levelEnv, out *command.La
 	for _, name := range pop.members {
 		member := *la
 		member.name = name
-		member.repo = la.org + "/" + name
 		member.surfaces = pop.set.Surfaces(name)
 
 		members = append(members, member.gather(ctx, e, forge, out))
@@ -289,7 +291,7 @@ func (la *levelArgs) assessOrg(ctx context.Context, e *levelEnv, out *command.La
 		out.Logf("level: %s: not looked at — outside the declared enumeration coverage", name)
 	}
 
-	return level.AssessPopulation(la.trackValue(), members, pop.unlooked, e.Clock())
+	return level.AssessPopulation(la.track, members, pop.unlooked, e.Clock())
 }
 
 // enumerated is one run's population: the members to measure, the
@@ -341,12 +343,12 @@ func (la *levelArgs) members(ctx context.Context, forge gh.Forge) (*enumerated, 
 		return nil, err
 	}
 
-	members, err := pop.Members(la.trackValue())
+	members, err := pop.Members(la.track)
 	if err != nil {
 		return nil, err
 	}
 
-	unlooked := pop.UnexercisedMembers(la.trackValue())
+	unlooked := pop.UnexercisedMembers(la.track)
 	for i, name := range unlooked {
 		// Spelled as the members are, because they end up in one
 		// document: a subject named two ways in one report is two
@@ -368,7 +370,7 @@ func (la *levelArgs) assess(ctx context.Context, e *levelEnv, out *command.Latch
 		return la.assessOrg(ctx, e, out)
 	}
 
-	return level.Assess(la.trackValue(), la.gather(ctx, e, e.NewForge(), out))
+	return level.Assess(la.track, la.gather(ctx, e, e.NewForge(), out))
 }
 
 // gather fetches one repository's evidence for the selected track.
@@ -378,26 +380,15 @@ func (la *levelArgs) gather(ctx context.Context, e *levelEnv, forge gh.Forge, ou
 	}
 
 	switch la.track {
-	case trackSource:
+	case level.TrackSource:
 		la.gatherSource(ctx, e, ev, forge, out)
-	case trackBuild:
+	case level.TrackBuild:
 		la.gatherBuild(ctx, e, ev, forge, out)
-	case trackDependency:
+	case level.TrackDependency:
 		la.gatherDependency(ctx, e, ev, forge, out)
 	}
 
 	return ev
-}
-
-func (la *levelArgs) trackValue() level.Track {
-	switch la.track {
-	case trackBuild:
-		return level.TrackBuild
-	case trackDependency:
-		return level.TrackDependency
-	default:
-		return level.TrackSource
-	}
 }
 
 // gatherSource reads the branch and its chain from the history it

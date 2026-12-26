@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/board"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
@@ -243,20 +244,24 @@ func TestBoardVerdict(t *testing.T) {
 	)
 
 	for _, tt := range []struct {
-		name          string
-		kept, drifted int
-		want          int
-		stderr        string
+		name   string
+		stood  []board.Cell
+		drift  []board.Drift
+		want   int
+		stderr string
 	}{
 		{name: "neither", want: command.ExitOK},
-		{name: "drift", drifted: 2, want: command.ExitRefused, stderr: drift},
-		{name: "a kept cell", kept: 1, want: command.ExitBlind, stderr: stood},
-		{name: "both", kept: 1, drifted: 2, want: command.ExitBlind, stderr: drift + stood},
+		{name: "drift", drift: make([]board.Drift, 2), want: command.ExitRefused, stderr: drift},
+		{name: "a kept cell", stood: make([]board.Cell, 1), want: command.ExitBlind, stderr: stood},
+		{
+			name: "both", stood: make([]board.Cell, 1), drift: make([]board.Drift, 2),
+			want: command.ExitBlind, stderr: drift + stood,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := clitest.Ended(t.Context(), boardVerdict(tt.kept, tt.drifted))
+			got := clitest.Ended(t.Context(), boardVerdict(tt.stood, tt.drift))
 			if got.Code != tt.want || got.Stderr != tt.stderr {
 				t.Fatalf("exit = %d, stderr %q, want %d and %q", got.Code, got.Stderr, tt.want, tt.stderr)
 			}
