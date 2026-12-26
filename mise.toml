@@ -1,5 +1,4 @@
-# Repo-specific tools and tasks only; the org belt arrives through the
-# `.config/mise/` link.
+# Repo-specific tools and tasks only.
 # ci is assembled by the toolbelt: define test/build/lint:* tasks here
 # and they are collected automatically.
 #
@@ -33,9 +32,9 @@ go = "1.27.5"
 [env]
 CGO_ENABLED = "0"
 GOTOOLCHAIN = "local"
-# The parts a commit subject may name. The canon's commit lint holds a
-# scope to this list, and holds an `area:` label for each (canon #3214).
-ORG_COMMIT_SCOPES = "derive,assert,emit,verify,level,policy,cli,deps,canon"
+# The parts of this repository a commit subject may name, each with an
+# `area:` label (canon #3214).
+ORG_COMMIT_SCOPES = "derive,assert,emit,verify,level,policy,cli"
 
 # -trimpath keeps machine paths out of the binary (the reproducibility
 # half). The first dependency (sigstore-go, the trust layer) was

@@ -96,7 +96,8 @@ while IFS= read -r flags; do
   file="selection-${n}.json.golden"
   # The flags are cargo's own words: split into them, never globbed.
   read -r -a words <<< "${flags}"
-  (cd "${work}/tree" && "${cargo_bin}" metadata --format-version 1 --locked ${words[@]+"${words[@]}"}) > "${set_dir}/cargo/${file}"
+  (cd "${work}/tree" && "${cargo_bin}" metadata --format-version 1 --locked ${words[@]+"${words[@]}"}) \
+    > "${set_dir}/cargo/${file}"
   index=$(jq --arg flags "${flags}" --arg file "${file}" '. + [{flags: $flags, file: $file}]' <<< "${index}")
 done <<< "${selections}"
 jq . <<< "${index}" > "${set_dir}/cargo/index.json"
