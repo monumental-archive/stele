@@ -16,3 +16,10 @@
   `6eaf95b72f42c5ce276866712a00d7546f0de1cc` (`main`, read
   2026-12-26). Its `SOURCE.md` records the commands, and that the
   canon's formatter laid out their whitespace.
+- `get-sth-seed.json`: the signed tree head
+  `https://ctfe.sigstore.dev/2022` served on 2026-12-26, laid out by
+  `jq`, its values untouched.
+- `get-sth-consistency-seed.json`: the same log's proof that its tree
+  of size 448221522 is a prefix of its tree of size 448222427, the
+  heads of the two checkpoints above. Read and laid out the same way,
+  the same day.

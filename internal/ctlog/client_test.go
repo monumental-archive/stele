@@ -70,19 +70,28 @@ func (s *scripted) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(a.status)
 
-	if _, err := io.WriteString(w, a.body); err != nil {
+	// A 204 and a 304 carry no body, whatever the script holds for one.
+	if _, err := io.WriteString(w, a.body); err != nil && !errors.Is(err, http.ErrBodyNotAllowed) {
 		panic(err)
 	}
 }
 
+// restart replaces the script and forgets what was asked.
+func (s *scripted) restart(answers ...answer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.answers, s.asked = answers, nil
+}
+
 // client is a reader of a log answering with the script, on a fresh
 // clock, with the given budget.
-func client(t *testing.T, budget time.Duration, answers ...answer) (*ctlog.Client, *scripted, *clock) {
-	t.Helper()
+func client(tb testing.TB, budget time.Duration, answers ...answer) (*ctlog.Client, *scripted, *clock) {
+	tb.Helper()
 
 	s := &scripted{answers: answers}
 	srv := httptest.NewTLSServer(s)
-	t.Cleanup(srv.Close)
+	tb.Cleanup(srv.Close)
 
 	c := newClock()
 
