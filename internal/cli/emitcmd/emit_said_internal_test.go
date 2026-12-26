@@ -1,4 +1,4 @@
-package cli
+package emitcmd
 
 import (
 	"bytes"
@@ -108,13 +108,13 @@ func TestEmitManifestSays(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "manifest.json")
 
 	clitest.Said(t, newEmitTestEnv(t).ran(t,
-		append([]string{"emit"}, r.args("go-binary,oci-image", "--leg-lines", goBinaryLines(t), "--out", out)...)),
+		r.args("go-binary,oci-image", "--leg-lines", goBinaryLines(t), "--out", out)),
 		emitSaid("manifest"))
 
 	r, nowhere := theRelease(t), filepath.Join(t.TempDir(), "no", "manifest.json")
 
 	clitest.Said(t, newEmitTestEnv(t).ran(t,
-		append([]string{"emit"}, r.args("go-binary,oci-image", "--leg-lines", goBinaryLines(t), "--out", nowhere)...)),
+		r.args("go-binary,oci-image", "--leg-lines", goBinaryLines(t), "--out", nowhere)),
 		emitSaid("manifest-unwritable"), nowhere, "OUT")
 }
 
@@ -147,7 +147,7 @@ func TestEmitManifestRefusesWhatWouldNotReadBack(t *testing.T) {
 // TestCosignSignerCannotStageItsPayload: a payload that cannot be put
 // down is said, and nothing is signed.
 func TestCosignSignerCannotStageItsPayload(t *testing.T) {
-	t.Parallel()
+	fakeCosign(t)
 
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "payload.json"), 0o700); err != nil {

@@ -19,7 +19,7 @@
 // Nothing here renders or judges a verdict: it fills emitArgs, and the
 // verification that follows is unchanged.
 
-package cli
+package emitcmd
 
 import (
 	"context"
@@ -31,7 +31,6 @@ import (
 
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/releaseinputs"
-	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/workflow"
@@ -138,7 +137,7 @@ func (p *policyPin) load(ea *emitArgs) error {
 			"--machinery-digest and --policy-uri cannot accompany it")
 	}
 
-	if owner, repo, ok := strings.Cut(p.repo, "/"); !ok || owner == "" || repo == "" {
+	if owner, repo, _ := strings.Cut(p.repo, "/"); owner == "" || repo == "" {
 		return errors.New("--policy-ref needs --policy-repo owner/repo: the repository the ref is resolved in")
 	}
 
@@ -181,9 +180,6 @@ func (v *vsaInputs) loadSigner(ea *emitArgs) error {
 
 	return nil
 }
-
-// sbomsRequired is the refusal for a run naming no SBOM manifest.
-const sbomsRequired = "--sboms is required unless --sbom-assets names the release's own SBOM assets"
 
 // resolve does what needs the forge: the ref's commit, the release's
 // SBOM assets, and the plan filtered from them. A refusal here is the
@@ -247,7 +243,7 @@ func (p *policyPin) resolve(ctx context.Context, e *emitEnv, ea *emitArgs, log f
 	}
 
 	ea.machineryPin = commit
-	ea.policyURI = gh.New("").BlobURL(owner, repo, commit, p.rel)
+	ea.policyURI = addresses().BlobURL(owner, repo, commit, p.rel)
 
 	log("emit: policy ref %s is commit %s", p.ref, commit)
 

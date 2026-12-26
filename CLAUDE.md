@@ -226,8 +226,6 @@ copied into this repository.
   their shared wiring in a topic package beside it, and what reads or
   judges evidence is in an engine package. What two packages' tests
   share is in `internal/cli/clitest`, which has tests of its own.
-  (stele#652 builds this in slices; a command not yet moved is still in
-  `internal/cli` itself.)
 
 - **`encoding/json`, its v2 and `jsontext` only inside
   `internal/jsonx`** (depguard-enforced). Reading goes through v2, so a

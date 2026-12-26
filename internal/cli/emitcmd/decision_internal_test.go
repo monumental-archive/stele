@@ -3,7 +3,7 @@
 // every usage and write guard refuses by name. The engine's own
 // refusals and the golden predicates are proven in internal/emit.
 
-package cli
+package emitcmd
 
 import (
 	"bytes"
@@ -71,10 +71,11 @@ func TestEmitDecisionWritesBoth(t *testing.T) {
 	e := decisionEnv(t)
 
 	r := newDecisionRun(t)
+	also := strings.Repeat("a", 64) + "  registry.example/widget"
 
 	var stdout, stderr bytes.Buffer
 
-	if code := e.run(t.Context(), r.args(), &stdout, &stderr); code != command.ExitOK {
+	if code := e.run(t.Context(), r.args("--also", also), &stdout, &stderr); code != command.ExitOK {
 		t.Fatalf("Run = %d: %s", code, stderr.String())
 	}
 
@@ -101,7 +102,7 @@ func TestEmitDecisionWritesBoth(t *testing.T) {
 	}
 
 	// sha256("{}")
-	want = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a  widget.spdx.json\n"
+	want = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a  widget.spdx.json\n" + also + "\n"
 	if string(subjects) != want {
 		t.Fatalf("subjects = %q, want %q", subjects, want)
 	}
@@ -172,12 +173,22 @@ func TestEmitDecisionRefusals(t *testing.T) {
 			want: "--covered is required",
 		},
 		{
-			name: "an output missing",
-			args: func(r decisionRun) []string {
-				return []string{"emit", "decision", "--policy", r.policy, "--covered", r.covered, "--predicate-out", "x"}
-			},
+			name: "no subjects output",
+			args: func(r decisionRun) []string { return r.args("--subjects-out", "") },
 			code: command.ExitUsage,
-			want: "--predicate-out and --subjects-out are both required",
+			want: "--predicate-out and --subjects-out are both required — the signer reads the two together",
+		},
+		{
+			name: "no predicate output",
+			args: func(r decisionRun) []string { return r.args("--predicate-out", "") },
+			code: command.ExitUsage,
+			want: "--predicate-out and --subjects-out are both required — the signer reads the two together",
+		},
+		{
+			name: "neither output",
+			args: func(r decisionRun) []string { return r.args("--predicate-out", "", "--subjects-out", "") },
+			code: command.ExitUsage,
+			want: "--predicate-out and --subjects-out are both required — the signer reads the two together",
 		},
 		{
 			name: "the policy unreadable",

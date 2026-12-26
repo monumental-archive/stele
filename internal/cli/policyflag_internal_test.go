@@ -4,7 +4,6 @@ package cli
 
 import (
 	"bytes"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -23,13 +22,13 @@ func policyModes() [][]string {
 		{"verify", "repro"},
 		{"verify", "base"},
 		{"verify", "policy"},
-		{verbEmit, emitChain},
-		{verbEmit, emitChainAppend},
-		{verbEmit, emitVSA},
-		{verbEmit, emitSourceVSA},
-		{verbEmit, emitManifest},
-		{verbEmit, emitEnrichment},
-		{verbEmit, emitDecision},
+		{"emit", "chain"},
+		{"emit", "chain-append"},
+		{"emit", "vsa"},
+		{"emit", "source-vsa"},
+		{"emit", "manifest"},
+		{"emit", "enrichment"},
+		{"emit", "decision"},
 		{"assert", "evidence"},
 		{"assert", "blast-radius"},
 		{"assert", "tags"},
@@ -87,82 +86,6 @@ func TestEveryPolicyModeTakesTheOneFlag(t *testing.T) {
 				if got := refusal(t, mode, "-"+gone); !strings.Contains(got, undefined+gone) {
 					t.Errorf("-%s = %q, want it refused as unknown", gone, got)
 				}
-			}
-		})
-	}
-}
-
-// TestVerbsRefuseAnUndeclaredSection: loading is by declared obligation,
-// so the smallest document loads everywhere, and each verb refuses, by
-// name, the section it needs and the policy does not declare. One row
-// per verb and section; none may panic, pass, or judge without it.
-func TestVerbsRefuseAnUndeclaredSection(t *testing.T) {
-	e := scripted(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
-
-	dir := t.TempDir()
-	smallest := clitest.WritePolicy(t, "{"+clitest.MinimalMembers+"}")
-	links := filepath.Join(dir, "links")
-	clitest.WriteTree(t, links, map[string]string{"x": ""})
-
-	px := clitest.NewInputs(t)
-	root, lines := px.Root, px.Subjects
-	pin := strings.Repeat("a", 40)
-	repo := []string{"--repo", "acme/widget"}
-	trusted := append([]string{"--trusted-root", root}, repo...)
-	release := append([]string{"--tag", "v1.0.0", "--machinery-digest", pin}, trusted...)
-	emitted := append([]string{"--policy-uri", "https://policy.example"}, release...)
-
-	for _, tt := range []struct {
-		mode []string
-		args []string
-		want string
-	}{
-		{
-			[]string{verbEmit, emitChain},
-			append([]string{"--git-dir", dir}, trusted...),
-			"the policy declares no source section",
-		},
-		{
-			[]string{verbEmit, emitChainAppend},
-			append([]string{"--git-dir", dir, "--links", links}, trusted...),
-			"the policy declares no source section",
-		},
-		{
-			[]string{verbEmit, emitVSA},
-			append([]string{"--subjects", lines, "--sboms", lines, "--signer-digest", pin}, emitted...),
-			"the policy declares no build section",
-		},
-		{
-			[]string{verbEmit, emitSourceVSA},
-			append([]string{"--git-dir", dir, "--out", dir + "/o"}, emitted...),
-			"the policy declares no source section",
-		},
-		{
-			[]string{verbEmit, emitEnrichment},
-			append([]string{
-				"--tag", "v1.0.0", "--machinery-digest", pin, "--source-revision", pin, "--policy-repo", "acme/canon",
-				"--policy-tree", filepath.Dir(smallest),
-			}, repo...),
-			"the policy declares no build section",
-		},
-		{
-			[]string{verbEmit, emitDecision},
-			[]string{
-				"--tag", "v1.0.0", "--classes", "a", "--proof", "gate=success", "--covered", dir,
-				"--predicate-out", dir + "/p", "--subjects-out", dir + "/s",
-			},
-			"the policy declares no trust.decision",
-		},
-	} {
-		t.Run(strings.Join(tt.mode, " "), func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-
-			args := append(append(slices.Clone(tt.mode), "--policy", smallest), tt.args...)
-
-			code := runTree(t, e, args, &stdout, &stderr)
-			if code == command.ExitOK || !strings.Contains(stderr.String(), tt.want) {
-				t.Fatalf("Run = %d, stdout %q, stderr %q — want a refusal saying %q",
-					code, stdout.String(), stderr.String(), tt.want)
 			}
 		})
 	}

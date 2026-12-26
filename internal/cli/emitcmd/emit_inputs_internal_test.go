@@ -4,17 +4,19 @@
 // name — driven end to end over the release world, and every refusal
 // asserting its message.
 
-package cli
+package emitcmd
 
 import (
 	"bytes"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 const (
@@ -62,7 +64,7 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 		"snap/acme/torn/releases/v1.2.3/assets.json":            `["app.spdx.json"]`,
 	})
 
-	withForge(e.Env, clitest.SnapshotAt(t, filepath.Join(dir, "snap")))
+	e.reads(clitest.SnapshotAt(t, filepath.Join(dir, "snap")))
 
 	return &vsaInputsWorld{
 		env: e, root: px.Root, subjects: subjects,
@@ -206,6 +208,25 @@ func TestEmitVSAInputRefusals(t *testing.T) {
 				" cannot accompany it",
 		},
 		{
+			"a ref beside an explicit policy URI", v.args("--policy-uri", "https://policy.example"), command.ExitUsage,
+			"--policy-ref resolves the machinery digest and the policy URI — --machinery-digest and --policy-uri" +
+				" cannot accompany it",
+		},
+		{
+			"a ref beside both", v.args("--machinery-digest", policyCommit, "--policy-uri", "https://policy.example"),
+			command.ExitUsage,
+			"--policy-ref resolves the machinery digest and the policy URI — --machinery-digest and --policy-uri" +
+				" cannot accompany it",
+		},
+		{
+			"a ref in a repository with no owner", v.without("--policy-repo", "--policy-repo", "/canon"),
+			command.ExitUsage, "--policy-ref needs --policy-repo owner/repo: the repository the ref is resolved in",
+		},
+		{
+			"a ref in a repository with no name", v.without("--policy-repo", "--policy-repo", "acme/"),
+			command.ExitUsage, "--policy-ref needs --policy-repo owner/repo: the repository the ref is resolved in",
+		},
+		{
 			"a ref with no repository to resolve it in", v.without("--policy-repo"), command.ExitUsage,
 			"--policy-ref needs --policy-repo owner/repo",
 		},
@@ -284,5 +305,51 @@ func TestEmitVSAEmptyPlanIsNoPlan(t *testing.T) {
 		if strings.Contains(stdout.String(), "planned inventories") {
 			t.Fatalf("plan %s was read as a plan:\n%s", plan, stdout.String())
 		}
+	}
+}
+
+// TestVSAInputsReadTheReleasesOwnSBOMs: every asset of the suffix is read
+// and no other, in name order whatever order the forge lists them in, and
+// each planned inventory is the one of exactly its name.
+func TestVSAInputsReadTheReleasesOwnSBOMs(t *testing.T) {
+	t.Parallel()
+
+	const assets = "snap/acme/widget/releases/v1.2.3/assets"
+
+	dir := t.TempDir()
+	clitest.WriteTree(t, dir, map[string]string{
+		assets + ".json":        `["c.spdx.json", "README.md", "a.spdx.json", "b.spdx.json"]`,
+		assets + "/a.spdx.json": "a",
+		assets + "/b.spdx.json": "b",
+		assets + "/c.spdx.json": "c",
+	})
+
+	e := newEmitTestEnv(t)
+	e.reads(clitest.SnapshotAt(t, filepath.Join(dir, "snap")))
+
+	in := vsaInputs{sbomSuffix: ".spdx.json", planned: []string{"b.spdx.json", "a.spdx.json"}}
+	ea := &emitArgs{coords: verify.Coords{Owner: "acme", Repo: "widget"}, tag: "v1.2.3"}
+
+	if err := in.resolve(t.Context(), e, ea, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+
+	a := verify.Subject{Name: "a.spdx.json", SHA256: sumOf("a")}
+	b := verify.Subject{Name: "b.spdx.json", SHA256: sumOf("b")}
+	c := verify.Subject{Name: "c.spdx.json", SHA256: sumOf("c")}
+
+	if want := []verify.Subject{a, b, c}; !slices.Equal(ea.sbomList, want) {
+		t.Errorf("SBOMs = %v, want %v", ea.sbomList, want)
+	}
+
+	if want := []verify.Subject{b, a}; !slices.Equal(ea.inventoryList, want) {
+		t.Errorf("planned inventories = %v, want %v", ea.inventoryList, want)
+	}
+
+	in.planned = []string{"0.spdx.json"}
+
+	const want = "emit: the plan names 0.spdx.json but the release publishes no such inventory"
+	if err := in.resolve(t.Context(), e, ea, t.Logf); err == nil || err.Error() != want {
+		t.Errorf("a plan named before every asset = %v, want %q", err, want)
 	}
 }

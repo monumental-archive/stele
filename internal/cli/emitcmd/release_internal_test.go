@@ -1,6 +1,6 @@
 // The release verdict `emit vsa` renders, over a release that verifies.
 
-package cli
+package emitcmd
 
 import (
 	"bytes"

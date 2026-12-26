@@ -16,7 +16,7 @@
 // class's lines. Every row builds its own, because placing bundles
 // moves files.
 
-package cli
+package emitcmd
 
 import (
 	"bytes"
@@ -120,7 +120,7 @@ func newRelease(t *testing.T, files, bundles map[string]string) releaseFixture {
 // args is the command with this fixture's inputs, then extra.
 func (r releaseFixture) args(classes string, extra ...string) []string {
 	return append([]string{
-		"manifest", "--classes", classes, "--store-vsa", "true", "--machinery-tree", r.tree,
+		"emit", "manifest", "--classes", classes, "--store-vsa", "true", "--machinery-tree", r.tree,
 		"--assets-dir", r.assets, "--bundles-dir", r.bundles, "--policy", r.policy,
 	}, extra...)
 }
@@ -165,12 +165,12 @@ func goBinaryLines(t *testing.T) string {
 func emitWants(t *testing.T, args []string, code int) clitest.Ran {
 	t.Helper()
 
-	var stdout, stderr bytes.Buffer
-	if got := runVerb(verbEmit, args, &stdout, &stderr); got != code {
-		t.Fatalf("emitCmd = %d, want %d (stderr: %s)", got, code, stderr.String())
+	got := newEmitTestEnv(t).ran(t, args)
+	if got.Code != code {
+		t.Fatalf("emit manifest = %d, want %d (stderr: %s)", got.Code, code, got.Stderr)
 	}
 
-	return clitest.Ran{Code: code, Stdout: stdout.String(), Stderr: stderr.String()}
+	return got
 }
 
 func TestEmitManifestWritesTheDeclaredContract(t *testing.T) {
@@ -222,8 +222,26 @@ func TestEmitManifestRefusesReleaseAssetVerdicts(t *testing.T) {
 	}
 }
 
+// pinnedAt is a leg that names the release's artifact at another digest.
+func pinnedAt(digest string) func(t *testing.T, r releaseFixture) []string {
+	return func(t *testing.T, r releaseFixture) []string {
+		t.Helper()
+
+		return r.args("go-binary", "--leg-lines",
+			writeClassLines(t, "go-binary", "linux-amd64 "+digest+"  "+widget+"\n"))
+	}
+}
+
+// pinRefusal is how that leg is refused.
+func pinRefusal(digest string) string {
+	return "--leg-lines go-binary:linux-amd64 pins " + widget + " at " + digest + ", but the release publishes " +
+		sumOf(widgetBody) + " — one artifact, two digests"
+}
+
 func TestEmitManifestUsage(t *testing.T) {
 	t.Parallel()
+
+	zeros, effs := strings.Repeat("0", 64), strings.Repeat("f", 64)
 
 	tests := []struct {
 		name string
@@ -244,13 +262,15 @@ func TestEmitManifestUsage(t *testing.T) {
 		}, "--machinery-tree is required — the manifest states the machinery version that published the release"},
 		{"no asset directory", func(_ *testing.T, r releaseFixture) []string {
 			return dropFlag(r.args("go-binary"), "--assets-dir")
-		}, "--assets-dir is required"},
+		}, "--assets-dir is required — a manifest that lists nothing says nothing about what the release published"},
 		{"no bundle directory", func(_ *testing.T, r releaseFixture) []string {
 			return dropFlag(r.args("go-binary"), "--bundles-dir")
-		}, "--bundles-dir is required"},
+		}, "--bundles-dir is required — a release's provenance is placed beside what it describes, or its absence is" +
+			" declared a rehearsal"},
 		{"no policy", func(_ *testing.T, r releaseFixture) []string {
 			return dropFlag(r.args("go-binary"), "--policy")
-		}, "--policy is required"},
+		}, "--policy is required: the asset types come from the org's declared evidence vocabulary, and this tool holds" +
+			" no names of its own"},
 		{"a stray argument", func(_ *testing.T, r releaseFixture) []string {
 			return append(r.args("go-binary"), "extra")
 		}, `unexpected argument "extra"`},
@@ -306,13 +326,8 @@ func TestEmitManifestUsage(t *testing.T) {
 				legLine("linux-amd64", widget, widgetBody)+legLine("linux-amd64", "never-shipped.tar.gz", "x")))
 		}, "--leg-lines go-binary:linux-amd64 names never-shipped.tar.gz, which this release does not publish" +
 			" — a leg cannot claim an artifact that did not ship"},
-		{"a class pinning one artifact at another digest", func(t *testing.T, r releaseFixture) []string {
-			t.Helper()
-
-			return r.args("go-binary", "--leg-lines", writeClassLines(t, "go-binary",
-				legLine("linux-amd64", widget, "other bytes")))
-		}, "--leg-lines go-binary:linux-amd64 pins " + widget + " at " + sumOf("other bytes") +
-			", but the release publishes " + sumOf(widgetBody) + " — one artifact, two digests"},
+		{"a class pinning one artifact at a lower digest", pinnedAt(zeros), pinRefusal(zeros)},
+		{"a class pinning one artifact at a higher digest", pinnedAt(effs), pinRefusal(effs)},
 		{"a class claiming a document about the release", func(t *testing.T, r releaseFixture) []string {
 			t.Helper()
 

@@ -7,7 +7,7 @@
 // verifier binds every bundle to the digest it was signed over, so a
 // tampered link is refused for real.
 
-package cli
+package emitcmd
 
 import (
 	"bytes"
@@ -89,36 +89,13 @@ func (digestBV) LoggedAt(*trust.Verified) (time.Time, error) {
 	return time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC), nil
 }
 
-// splitEnv is the environment for a git this file spawns: gitrepo's
-// hermetic environment with every variable git itself names local to
-// a repository removed (`git rev-parse --local-env-vars`) — a hook
-// exports GIT_DIR and its companions in a linked worktree, and a
-// fixture that inherited one would write to the wrong repository.
-func splitEnv(t *testing.T) []string {
-	t.Helper()
-
-	out, err := exec.CommandContext(t.Context(), "git", "rev-parse", "--local-env-vars").Output()
-	if err != nil {
-		t.Fatalf("git rev-parse --local-env-vars: %v", err)
-	}
-
-	local := strings.Fields(string(out))
-
-	return slices.DeleteFunc(gitrepo.Env(), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-
-		return slices.Contains(local, name)
-	})
-}
-
-// splitGit runs real git in dir under splitEnv, with the identity and
-// the date of every commit pinned, so identical histories have
-// identical object names.
+// splitGit runs real git in dir, with the identity and the date of every
+// commit pinned, so identical histories have identical object names.
 func splitGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 
 	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(splitEnv(t),
+	cmd.Env = gitrepo.Env(
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
 		"GIT_AUTHOR_DATE=@1700000000 +0000", "GIT_COMMITTER_DATE=@1700000000 +0000",
@@ -149,9 +126,9 @@ func newSplitWorld(t *testing.T) *splitWorld {
 	t.Helper()
 
 	e := newEmitTestEnv(t)
-	withVerifier(e.Env, digestBV{})
+	e.proves(digestBV{})
 
-	withVars(e.Env, map[string]string{"GITHUB_WORKFLOW_REF": splitWorkflowRef})
+	e.finds(map[string]string{"GITHUB_WORKFLOW_REF": splitWorkflowRef})
 	e.signs(digestSigner{})
 	e.stamps(time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC))
 
@@ -809,7 +786,7 @@ func TestEmitCommitterRefusals(t *testing.T) {
 			for _, where := range []string{"--clone", "--git-dir"} {
 				t.Run(tt.name+"/"+mode+" "+where, func(t *testing.T) {
 					got := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{}).ran(t, append([]string{
-						verbEmit, mode, "--repo", "acme/widget", "--policy", px.Policy, "--trusted-root", px.Root,
+						"emit", mode, "--repo", "acme/widget", "--policy", px.Policy, "--trusted-root", px.Root,
 						where, t.TempDir(),
 					}, tt.committer...))
 
@@ -832,7 +809,7 @@ func TestEmitCommitterHelp(t *testing.T) {
 		"permanent ledger, so none is taken from a git config, the environment or the machine\n"
 
 	for _, mode := range []string{emitChain, emitChainAppend} {
-		if got := newEmitTestEnv(t).ran(t, []string{verbEmit, mode, "-h"}); got.Code != command.ExitOK ||
+		if got := newEmitTestEnv(t).ran(t, []string{"emit", mode, "-h"}); got.Code != command.ExitOK ||
 			!strings.Contains(got.Stdout, want) {
 			t.Errorf("emit %s -h = %d: %s\nwant it to hold %q", mode, got.Code, got.Stdout, want)
 		}
@@ -882,20 +859,10 @@ func TestEmitChainSplitRefusals(t *testing.T) {
 
 	for _, tt := range []struct {
 		name string
-		g    emit.Git
+		g    chainGit
 		args func(t *testing.T) []string
 		want string
 	}{
-		{
-			name: "a repository that cannot stage",
-			g:    &fakeEmitGit{notes: map[string][]byte{}},
-			args: func(t *testing.T) []string {
-				t.Helper()
-
-				return signArgs(t.TempDir())
-			},
-			want: "this repository cannot stage a ledger",
-		},
 		{
 			name: "staging fails",
 			g:    &stagingGit{fakeEmitGit: &fakeEmitGit{notes: map[string][]byte{}}, stageErr: errors.New("refs locked")},
@@ -941,7 +908,7 @@ func TestEmitChainSplitRefusals(t *testing.T) {
 
 				return signArgs(out)
 			},
-			want: "is not empty",
+			want: "--out: emit: link directory ",
 		},
 		{
 			name: "the staging cannot be released",
@@ -954,6 +921,19 @@ func TestEmitChainSplitRefusals(t *testing.T) {
 				return signArgs(t.TempDir())
 			},
 			want: "scratch ref stuck",
+		},
+		{
+			name: "the signing half refuses and the staging cannot be released",
+			g: &stagingGit{
+				fakeEmitGit: &fakeEmitGit{notes: map[string][]byte{}},
+				noteErr:     errors.New("object store torn"), releaseErr: errors.New("scratch ref stuck"),
+			},
+			args: func(t *testing.T) []string {
+				t.Helper()
+
+				return signArgs(t.TempDir())
+			},
+			want: "object store torn",
 		},
 		{
 			name: "the append half's repository cannot be opened",
@@ -987,6 +967,107 @@ func TestEmitChainSplitRefusals(t *testing.T) {
 			}
 		})
 	}
+}
+
+// lastReadLost is a staged ledger whose last read fails: the one that
+// takes the links back out to be handed over.
+type lastReadLost struct {
+	stagingGit
+
+	reads, last int
+}
+
+func (g *lastReadLost) Note(ctx context.Context, rev string) ([]byte, error) {
+	g.reads++
+	if g.reads == g.last {
+		return nil, errors.New("object store torn")
+	}
+
+	return g.stagingGit.Note(ctx, rev)
+}
+
+// TestEmitChainCannotReadItsLinksBack: a link signed and stored that
+// cannot be read back is not handed over.
+func TestEmitChainCannotReadItsLinksBack(t *testing.T) {
+	t.Parallel()
+
+	px := emitFiles(t)
+	sign := func(last int) (*lastReadLost, clitest.Ran, string) {
+		g := &lastReadLost{fakeEmitGit: &fakeEmitGit{notes: map[string][]byte{}}, last: last}
+		e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
+		e.emitsChain(t, g, nil)
+
+		out := filepath.Join(t.TempDir(), "links")
+
+		return g, e.ran(t, append(chainArgs(px), "--no-append", "--out", out)), out
+	}
+
+	whole, got, _ := sign(0)
+	if got.Code != command.ExitOK {
+		t.Fatalf("%+v, want the links written", got)
+	}
+
+	_, got, out := sign(whole.reads)
+	if want := "emit: reading the staged note for " + emitRev + ": object store torn\n"; got.Code != command.ExitRefused ||
+		got.Stderr != want {
+		t.Errorf("%+v, want %d and %q", got, command.ExitRefused, want)
+	}
+
+	if written(out) {
+		t.Error("a run that lost a link wrote its links out")
+	}
+}
+
+// TestEmitStagesUnderItsOwnName: each mode that stages files does it in
+// one directory named for it, which the run removes.
+func TestEmitStagesUnderItsOwnName(t *testing.T) {
+	clitest.LeavesNothing(t, func() {
+		staging := os.Getenv("TMPDIR")
+		holds := func(t *testing.T, name string) {
+			t.Helper()
+
+			if found, err := filepath.Glob(filepath.Join(staging, name)); err != nil || len(found) != 1 {
+				t.Errorf("staging directories of the name %s: %v, %v, want one", name, found, err)
+			}
+		}
+
+		px := emitFiles(t)
+		e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
+		e.emitsChain(t, &fakeEmitGit{notes: map[string][]byte{}}, nil)
+		e.newSigner = func(string) emit.Signer {
+			holds(t, "stele-emit-*")
+
+			return fakeEmitSigner{}
+		}
+
+		if got := e.ran(t, chainArgs(px)); got.Code != command.ExitOK {
+			t.Fatalf("emit chain: %+v", got)
+		}
+
+		e.openEmitGit = func(context.Context, string, string, string, string, gitrepo.Author) (chainGit, error) {
+			holds(t, "stele-emit-*")
+
+			return nil, errors.New("stop here")
+		}
+		if got := e.ran(t, []string{
+			"emit", "chain-append", "--repo", "acme/widget", "--policy", px.Policy, "--trusted-root", px.Root,
+			"--git-dir", "x", "--committer", splitCommitter, "--links", t.TempDir(),
+		}); got.Stderr != "stop here\n" {
+			t.Fatalf("emit chain-append: %+v", got)
+		}
+
+		w := newSourceWorld(t)
+		w.build(t)
+		w.env.newSigner = func(string) emit.Signer {
+			holds(t, "stele-source-verdict-*")
+
+			return registeringSigner{bv: w.BV}
+		}
+
+		if got := w.emitSource(t, sourcePolicy(t, true)); got.Code != command.ExitOK {
+			t.Fatalf("emit source-vsa: %+v", got)
+		}
+	})
 }
 
 // TestEmitChainAppendStagingDirectory: the append half, like the

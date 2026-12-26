@@ -1,9 +1,9 @@
-// How the commands reach files: a directory a flag named is read and
+// How the command reaches files: a directory a flag named is read and
 // written inside itself, a file that will not read is reported under the
 // flag that named it, and a document that will not land is too
 // (stele#595).
 
-package cli
+package emitcmd
 
 import (
 	"bytes"
@@ -20,7 +20,7 @@ import (
 // what it reads there, code how it ends when the read is refused.
 type directoryRead struct {
 	name    string
-	arrange func(t *testing.T, e *command.Env) (args []string, file string)
+	arrange func(t *testing.T) (e *emitEnv, args []string, file string)
 	code    int
 	want    string
 }
@@ -32,24 +32,23 @@ func directoryReads() []directoryRead {
 		{
 			name: "emit enrichment --policy-tree", code: command.ExitRefused,
 			want: "the policy tree (--policy-tree): openat mise/mise.lock: " + clitest.Escaped,
-			arrange: func(t *testing.T, e *command.Env) ([]string, string) {
+			arrange: func(t *testing.T) (*emitEnv, []string, string) {
 				t.Helper()
 
 				w := newEnrWorld(t)
-				e.NewForge = w.env.NewForge
 
-				return w.args(), filepath.Join(w.tree, "mise", "mise.lock")
+				return w.env, w.args(), filepath.Join(w.tree, "mise", "mise.lock")
 			},
 		},
 		{
 			name: "emit manifest --assets-dir", code: command.ExitUsage,
 			want: "--assets-dir: statat " + widget + ": " + clitest.Escaped,
-			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
+			arrange: func(t *testing.T) (*emitEnv, []string, string) {
 				t.Helper()
 
 				r := theRelease(t)
 
-				return append([]string{"emit"}, r.args("go-binary", "--leg-lines", goBinaryLines(t))...),
+				return newEmitTestEnv(t), r.args("go-binary", "--leg-lines", goBinaryLines(t)),
 					filepath.Join(r.assets, widget)
 			},
 		},
@@ -67,10 +66,9 @@ func TestDirectoryReadsStayInside(t *testing.T) {
 			t.Parallel()
 
 			clitest.StaysInside(t, func() (func() clitest.Ran, string) {
-				e := clitest.NewEnv(t)
-				args, file := tt.arrange(t, e)
+				e, args, file := tt.arrange(t)
 
-				return func() clitest.Ran { return ranTree(t, e, args) }, file
+				return func() clitest.Ran { return e.ran(t, args) }, file
 			}, tt.code, tt.want)
 		})
 	}
@@ -164,7 +162,7 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 			"--links: emit: link directory: open ",
 		},
 		{
-			"--leg-lines", append([]string{"emit"}, append(manifest, "--leg-lines", "go-binary="+gone)...),
+			"--leg-lines", append(manifest, "--leg-lines", "go-binary="+gone),
 			"reading the go-binary lines (--leg-lines): open ",
 		},
 		{
@@ -184,17 +182,9 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			var stdout, stderr bytes.Buffer
-
-			if code := runTree(
-				t, scripted(t, clitest.ScriptedBV{}, clitest.ScriptedStore{}), tt.args, &stdout, &stderr,
-			); code == command.ExitOK {
-				t.Fatalf("exit = %d, want a refusal", code)
-			}
-
-			// What a planner refuses by name it says in its document.
-			if said := stdout.String() + stderr.String(); !strings.Contains(said, tt.want) {
-				t.Errorf("said %q, want it to carry %q", said, tt.want)
+			got := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{}).ran(t, tt.args)
+			if got.Code != command.ExitUsage || !strings.Contains(got.Stderr, tt.want) {
+				t.Errorf("%+v, want %d and it to carry %q", got, command.ExitUsage, tt.want)
 			}
 		})
 	}

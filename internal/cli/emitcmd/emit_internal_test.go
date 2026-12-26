@@ -2,7 +2,7 @@
 // scripted, so every guard and exit path is a table row. The engine itself is proven in internal/emit; the render in
 // internal/verify.
 
-package cli
+package emitcmd
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,8 +20,8 @@ import (
 	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
-	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/standin"
 )
@@ -61,6 +62,11 @@ func (g *fakeEmitGit) AddNote(_ context.Context, rev string, note []byte) error 
 	return nil
 }
 
+// StageNotes stages nothing: what is written is written in place.
+func (g *fakeEmitGit) StageNotes(context.Context) (func(context.Context) error, error) {
+	return func(context.Context) error { return nil }, nil
+}
+
 func (g *fakeEmitGit) FetchNotes(context.Context) error { return nil }
 func (g *fakeEmitGit) PushNotes(context.Context) error  { return nil }
 
@@ -76,12 +82,12 @@ func (fakeEmitSigner) Check(context.Context) error { return nil }
 
 // emitsChain scripts what a chain emission is handed: its repository,
 // or why that cannot be opened, its signer and its clock.
-func (e *emitEnv) emitsChain(t *testing.T, g emit.Git, gitErr error) {
+func (e *emitEnv) emitsChain(t *testing.T, g chainGit, gitErr error) {
 	t.Helper()
 
 	// The scripted world's reserved identity, since an absent ref is a
 	// refusal in its own right (stele#69 item 4).
-	withVars(e.Env, map[string]string{"GITHUB_WORKFLOW_REF": splitWorkflowRef})
+	e.finds(map[string]string{"GITHUB_WORKFLOW_REF": splitWorkflowRef})
 
 	e.emitsInto(g, gitErr)
 	e.signs(fakeEmitSigner{})
@@ -229,6 +235,16 @@ func TestEmitUsageRefusals(t *testing.T) {
 			"owner/repo",
 		},
 		{
+			"repo with no owner",
+			[]string{"emit", "chain", "--policy", px.Policy, "--trusted-root", px.Root, "--repo", "/widget"},
+			"--repo must be owner/repo",
+		},
+		{
+			"no repo",
+			[]string{"emit", "chain", "--policy", px.Policy, "--trusted-root", px.Root},
+			"--repo must be owner/repo",
+		},
+		{
 			"policy missing",
 			[]string{"emit", "chain", "--repo", "acme/widget", "--trusted-root", px.Root},
 			"--policy is required",
@@ -256,7 +272,8 @@ func TestEmitUsageRefusals(t *testing.T) {
 				"--policy", px.Policy, "--trusted-root", px.Root,
 				"--git-dir", "x", "--clone", "https://example.test/acme/widget.git",
 			},
-			"--git-dir cannot accompany --clone",
+			"--git-dir cannot accompany --clone — the engine materializes its own scratch repository, and a " +
+				"caller-named path is the restated preparation --clone exists to remove",
 		},
 		{
 			"claims missing",
@@ -344,12 +361,12 @@ func TestEmitOutputFailures(t *testing.T) {
 }
 
 // TestCosignSigner proves the signer against a stand-in cosign on
-// PATH (internal/standin — never a written script, stele#320): the
-// success path (bundle read back) and the failure path (non-zero exit
-// surfaces cosign's own words).
+// PATH (internal/standin — never a written script, stele#320): what it
+// is asked, the success path (bundle read back) and the failure path
+// (non-zero exit surfaces cosign's own words).
 func TestCosignSigner(t *testing.T) {
 	dir := standin.Plant(t, "cosign", &standin.Spec{WriteAfter: "--bundle", Write: `{"stub":"bundle"}`})
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("PATH", dir)
 
 	s := cosignSigner{dir: t.TempDir()}
 
@@ -362,11 +379,39 @@ func TestCosignSigner(t *testing.T) {
 		t.Errorf("Sign returned %q, want the bundle the tool wrote", bundle)
 	}
 
-	failing := standin.Plant(t, "cosign", &standin.Spec{Stderr: "no ambient identity\n", Exit: 1})
-	t.Setenv("PATH", failing+string(os.PathListSeparator)+os.Getenv("PATH"))
+	payload := filepath.Join(s.dir, "payload.json")
+	want := []string{"sign-blob", "--yes", "--bundle", filepath.Join(s.dir, "bundle.json"), payload}
 
-	if _, err := s.Sign(t.Context(), []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "no ambient identity") {
-		t.Errorf("Sign = %v, want cosign's own failure words", err)
+	if got := standin.Argv(t, dir); !slices.Equal(got, want) {
+		t.Errorf("cosign was asked %q, want %q", got, want)
+	}
+
+	if got := clitest.MustRead(t, payload); got != `{"the":"payload"}` {
+		t.Errorf("cosign was handed %q, want the payload", got)
+	}
+}
+
+// TestCosignSignerFailures: a cosign that fails is reported by what was
+// asked of it and in its own words.
+func TestCosignSignerFailures(t *testing.T) {
+	dir := standin.Plant(t, "cosign", &standin.Spec{Stderr: "no ambient identity\n", Exit: 1})
+	t.Setenv("PATH", dir)
+
+	s := cosignSigner{dir: t.TempDir()}
+
+	const signing = "cosign sign-blob: exit status 1: no ambient identity"
+	if _, err := s.Sign(t.Context(), []byte(`{}`)); err == nil || err.Error() != signing {
+		t.Errorf("Sign = %v, want %q", err, signing)
+	}
+
+	const checking = "cosign is not usable on PATH: exit status 1: no ambient identity"
+	if err := s.Check(t.Context()); err == nil || err.Error() != checking {
+		t.Errorf("Check = %v, want %q", err, checking)
+	}
+
+	calls := standin.Calls(t, dir)
+	if last := calls[len(calls)-1].Args; !slices.Equal(last, []string{"version"}) {
+		t.Errorf("the check asked cosign %q, want its version", last)
 	}
 }
 
@@ -377,31 +422,13 @@ func TestEmitGitWrapper(t *testing.T) {
 
 	dir := t.TempDir()
 
-	run := func(args ...string) {
-		t.Helper()
-
-		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = gitrepo.Env(
-			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@e",
-		)
-
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
-		}
-	}
-
-	run("init", "-q", "-b", "main")
-	run("commit", "-q", "--allow-empty", "-m", "one")
-	run("notes", "add", "-m", "n", "HEAD")
+	splitGit(t, dir, "init", "-q", "-b", "main")
+	splitGit(t, dir, "commit", "-q", "--allow-empty", "-m", "one")
+	splitGit(t, dir, "notes", "add", "-m", "n", "HEAD")
 
 	remote := t.TempDir()
-	run2 := exec.CommandContext(t.Context(), "git", "-C", remote, "init", "-q", "--bare")
-	run2.Env = gitrepo.Env()
-	if out, err := run2.CombinedOutput(); err != nil {
-		t.Fatalf("git init --bare: %v: %s", err, out)
-	}
-
-	run("remote", "add", "origin", remote)
+	splitGit(t, remote, "init", "-q", "--bare")
+	splitGit(t, dir, "remote", "add", "origin", remote)
 
 	g, err := openEmitGit(t.Context(), dir, "refs/notes/commits", "origin", "", splitAuthor())
 	if err != nil {
@@ -418,6 +445,63 @@ func TestEmitGitWrapper(t *testing.T) {
 
 	if _, err := openEmitGit(t.Context(), t.TempDir(), "refs/notes/commits", "origin", "", splitAuthor()); err == nil {
 		t.Error("openEmitGit accepted a directory git does not recognise")
+	}
+
+	const want = `gitrepo: notes ref "commits" is not fully qualified`
+	if _, err := openEmitGit(t.Context(), dir, "commits", "origin", "", splitAuthor()); err == nil || err.Error() != want {
+		t.Errorf("openEmitGit = %v, want %q", err, want)
+	}
+}
+
+// TestEmitGitStagesItsLedger: a note written while the ledger is staged
+// is read back from the scratch copy and is not in the ledger once the
+// staging is released. A repository that is gone stages nothing.
+func TestEmitGitStagesItsLedger(t *testing.T) {
+	t.Parallel()
+
+	repo := gittest.New(t)
+	rev := repo.Commit("one")
+
+	g, err := openEmitGit(t.Context(), repo.Dir, splitNotesRef, "origin", "", splitAuthor())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	release, err := g.StageNotes(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := g.AddNote(t.Context(), rev, []byte("staged\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	if note, err := g.Note(t.Context(), rev); err != nil || string(note) != "staged\n" {
+		t.Errorf("Note while staged = %q, %v, want what was written", note, err)
+	}
+
+	if err := release(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if note, err := g.Note(t.Context(), rev); err != nil || note != nil {
+		t.Errorf("Note once released = %q, %v, want none in the ledger", note, err)
+	}
+
+	if err := g.AddNote(t.Context(), rev, []byte("kept\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	if note := repo.Git("notes", "--ref", splitNotesRef, "show", rev); note != "kept" {
+		t.Errorf("the ledger's note = %q, want the one written once released", note)
+	}
+
+	if err := os.RemoveAll(repo.Dir); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := g.StageNotes(t.Context()); err == nil {
+		t.Error("StageNotes staged the ledger of a repository that is gone")
 	}
 }
 
@@ -442,6 +526,18 @@ func TestEmitVSAManifestRefusals(t *testing.T) {
 		{"sboms malformed", px.Subjects, bad, "not a sha256sum record"},
 	}
 
+	t.Run("plan malformed", func(t *testing.T) {
+		got := e.ran(t, []string{
+			"emit", "vsa",
+			"--policy", px.Policy, "--trusted-root", px.Root, "--repo", "acme/widget", "--tag", "v1.2.3",
+			"--subjects", px.Subjects, "--sboms", px.Subjects, "--inventories", bad,
+			"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
+		})
+		if got.Code != command.ExitUsage || !strings.Contains(got.Stderr, "not a sha256sum record") {
+			t.Fatalf("%+v, want the plan refused", got)
+		}
+	})
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -458,16 +554,6 @@ func TestEmitVSAManifestRefusals(t *testing.T) {
 				t.Fatalf("Run = %d, stderr %q — want %q", code, stderr.String(), tt.want)
 			}
 		})
-	}
-}
-
-// TestCosignCheckRefusesWithoutBinary pins the preflight's tooling
-// probe: no cosign on PATH is a named refusal, deterministically.
-func TestCosignCheckRefusesWithoutBinary(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
-
-	if err := (cosignSigner{}).Check(t.Context()); err == nil {
-		t.Fatal("Check passed with no cosign on PATH")
 	}
 }
 
@@ -527,21 +613,23 @@ func policyNamingNotesRef(ref string) *policy.Policy {
 // is the failure this makes unspellable.
 func TestEmitClonePreparesTheRefsThePolicyNames(t *testing.T) {
 	var got struct {
-		dir, notesRef, remote, branch string
-		author                        gitrepo.Author
-		called                        bool
+		dir, notesRef, remote, token, branch string
+		author                               gitrepo.Author
+		called                               bool
 	}
 
 	e := newEmitTestEnv(t)
 	e.cloneEmitGit = func(
-		_ context.Context, dir, notesRef, remote, _, branch string, author gitrepo.Author,
-	) (emit.Git, error) {
+		_ context.Context, dir, notesRef, remote, token, branch string, author gitrepo.Author,
+	) (chainGit, error) {
 		got.dir, got.notesRef, got.remote = dir, notesRef, remote
-		got.branch, got.author = branch, author
+		got.token, got.branch, got.author = token, branch, author
 		got.called = true
 
 		return nil, errors.New("stop here: the wiring is what this row proves")
 	}
+
+	e.finds(map[string]string{"GITHUB_TOKEN": "tok"})
 
 	ea := &emitArgs{
 		clone:  "https://example.test/acme/widget.git",
@@ -552,7 +640,7 @@ func TestEmitClonePreparesTheRefsThePolicyNames(t *testing.T) {
 
 	work := t.TempDir()
 
-	if _, err := emitRepo(t.Context(), e, ea, "tok", work); err == nil {
+	if _, err := emitRepo(t.Context(), e, ea, work); err == nil {
 		t.Fatal("emitRepo = nil error, want the stub's")
 	}
 
@@ -574,6 +662,10 @@ func TestEmitClonePreparesTheRefsThePolicyNames(t *testing.T) {
 		t.Errorf("clone = %q into %q, want the engine-owned scratch under %q", got.remote, got.dir, work)
 	}
 
+	if got.token != "tok" {
+		t.Errorf("token = %q, want the run's own", got.token)
+	}
+
 	if got.author != splitAuthor() {
 		t.Errorf("author = %+v, want the one the run was given", got.author)
 	}
@@ -587,21 +679,21 @@ func TestEmitWithoutCloneDoesNotNetwork(t *testing.T) {
 	e := newEmitTestEnv(t)
 	e.cloneEmitGit = func(
 		context.Context, string, string, string, string, string, gitrepo.Author,
-	) (emit.Git, error) {
+	) (chainGit, error) {
 		cloned = true
 
 		return nil, errors.New("must not be called")
 	}
 
 	opened := false
-	e.openEmitGit = func(context.Context, string, string, string, string, gitrepo.Author) (emit.Git, error) {
+	e.openEmitGit = func(context.Context, string, string, string, string, gitrepo.Author) (chainGit, error) {
 		opened = true
 
 		return nil, errors.New("stop here")
 	}
 
 	ea := &emitArgs{gitDir: "/existing", ref: "refs/heads/main", p: policyNamingNotesRef("refs/notes/commits")}
-	if _, err := emitRepo(t.Context(), e, ea, "", t.TempDir()); err == nil {
+	if _, err := emitRepo(t.Context(), e, ea, t.TempDir()); err == nil {
 		t.Fatal("emitRepo = nil error, want the stub's")
 	}
 
@@ -637,38 +729,11 @@ func TestEmitCloneRefusals(t *testing.T) {
 			ea := tt.args
 			ea.p = policyNamingNotesRef("refs/notes/commits")
 
-			_, err := emitRepo(t.Context(), newEmitTestEnv(t), &ea, "", t.TempDir())
+			_, err := emitRepo(t.Context(), newEmitTestEnv(t), &ea, t.TempDir())
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("emitRepo = %v, want it to mention %q", err, tt.want)
 			}
 		})
-	}
-}
-
-// gitAt returns a runner for real git in dir, echoing output — the
-// end-to-end clone test builds and inspects real repositories.
-func gitAt(t *testing.T, dir string) func(...string) string {
-	t.Helper()
-
-	return func(args ...string) string {
-		t.Helper()
-
-		cmd := exec.CommandContext(t.Context(), "git",
-			append([]string{"-C", dir}, args...)...)
-		cmd.Env = gitrepo.Env(
-			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
-			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
-		)
-
-		var out bytes.Buffer
-
-		cmd.Stdout, cmd.Stderr = &out, &out
-
-		if err := cmd.Run(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out.String())
-		}
-
-		return strings.TrimSpace(out.String())
 	}
 }
 
@@ -681,7 +746,7 @@ func gitAt(t *testing.T, dir string) func(...string) string {
 // the bundle verifier and the clock are scripted.
 func TestEmitChainClonesForReal(t *testing.T) {
 	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
-	withVars(e.Env, map[string]string{"GITHUB_WORKFLOW_REF": splitWorkflowRef})
+	e.finds(map[string]string{"GITHUB_WORKFLOW_REF": splitWorkflowRef})
 
 	e.signs(fakeEmitSigner{})
 	e.stamps(time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC))
@@ -689,13 +754,11 @@ func TestEmitChainClonesForReal(t *testing.T) {
 	// A bare remote seeded with one commit on main and NO ledger —
 	// the fresh repository every genesis run meets.
 	remoteDir := t.TempDir()
-	gitAt(t, remoteDir)("init", "-q", "--bare")
+	splitGit(t, remoteDir, "init", "-q", "--bare")
 
-	seed := gitWorld(t)
-	seedGit := gitAt(t, seed)
-	seedGit("remote", "add", "origin", remoteDir)
-	seedGit("push", "-q", "origin", "main")
-	tip := seedGit("rev-parse", "HEAD")
+	seed := gittest.New(t)
+	tip := seed.Commit("one")
+	seed.Git("push", "-q", remoteDir, "main")
 
 	px := emitFiles(t)
 
@@ -720,12 +783,11 @@ func TestEmitChainClonesForReal(t *testing.T) {
 
 	// The push landed: the REMOTE now carries the founded ledger,
 	// with a note on the attested revision.
-	remoteGit := gitAt(t, remoteDir)
-	if ref := remoteGit("rev-parse", "--verify", "refs/notes/commits"); ref == "" {
+	if ref := splitGit(t, remoteDir, "rev-parse", "--verify", "refs/notes/commits"); ref == "" {
 		t.Fatal("the remote has no ledger after a genesis emit")
 	}
 
-	if listing := remoteGit("notes", "--ref", "refs/notes/commits", "list", tip); listing == "" {
+	if listing := splitGit(t, remoteDir, "notes", "--ref", "refs/notes/commits", "list", tip); listing == "" {
 		t.Errorf("no note on the attested revision %s", tip)
 	}
 }

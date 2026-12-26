@@ -1,10 +1,11 @@
-package cli
+package emitcmd
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,16 +13,40 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/emit"
+	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/standin"
 	"github.com/monumental-archive/stele/internal/verify"
 )
+
+// TestMain lets the binary serve as its own stand-in cosign
+// (internal/standin, stele#320).
+func TestMain(m *testing.M) { os.Exit(standin.Main(m)) }
 
 // newEmitTestEnv is an emit environment that reaches no forge, no
 // signing identity and no git remote but one on this disk.
 func newEmitTestEnv(t *testing.T) *emitEnv {
 	t.Helper()
 
-	return fencedEmit(newEmitEnv(clitest.NewEnv(t)))
+	e := newEmitEnv(clitest.NewEnv(t))
+
+	e.resolveCommit = func(ctx context.Context, owner, repo, ref string) (string, bool, error) {
+		return clitest.NoForge().CommitSHA(ctx, owner, repo, ref)
+	}
+	e.newSigner = func(string) emit.Signer { return noSigner{} }
+	// A remote on this disk alone, and so the push that follows.
+	clone := e.cloneEmitGit
+	e.cloneEmitGit = func(
+		ctx context.Context, dir, notesRef, remote, token, branch string, author gitrepo.Author,
+	) (chainGit, error) {
+		if !filepath.IsAbs(remote) {
+			return nil, fmt.Errorf("%w: %s", clitest.ErrNoNetwork, remote)
+		}
+
+		return clone(ctx, dir, notesRef, remote, token, branch, author)
+	}
+
+	return e
 }
 
 // scriptedEmit is newEmitTestEnv with the cryptographic verifier and the
@@ -29,25 +54,9 @@ func newEmitTestEnv(t *testing.T) *emitEnv {
 func scriptedEmit(t *testing.T, bv verify.BundleVerifier, store verify.Store) *emitEnv {
 	t.Helper()
 
-	return fencedEmit(newEmitEnv(scripted(t, bv, store)))
-}
-
-// fencedEmit replaces what emit alone would leave the machine through.
-func fencedEmit(e *emitEnv) *emitEnv {
-	e.resolveCommit = func(ctx context.Context, owner, repo, ref string) (string, bool, error) {
-		return clitest.NoForge().CommitSHA(ctx, owner, repo, ref)
-	}
-	e.newSigner = func(string) emit.Signer { return noSigner{} }
-	// A remote on this disk alone, and so the push that follows.
-	e.cloneEmitGit = func(
-		ctx context.Context, dir, notesRef, remote, token, branch string, author gitrepo.Author,
-	) (emit.Git, error) {
-		if !filepath.IsAbs(remote) {
-			return nil, fmt.Errorf("%w: %s", clitest.ErrNoNetwork, remote)
-		}
-
-		return cloneEmitGit(ctx, dir, notesRef, remote, token, branch, author)
-	}
+	e := newEmitTestEnv(t)
+	e.proves(bv)
+	e.NewStore = func(bool) verify.Store { return store }
 
 	return e
 }
@@ -89,6 +98,19 @@ func (e *emitEnv) sweep(t *testing.T, args []string) {
 	clitest.SweepIn(t, e.Env, e.over, args)
 }
 
+// proves scripts the cryptographic verifier.
+func (e *emitEnv) proves(bv verify.BundleVerifier) {
+	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return bv, nil }
+}
+
+// reads scripts the forge.
+func (e *emitEnv) reads(f gh.Forge) { e.NewForge = func() gh.Forge { return f } }
+
+// finds hands them the process's variables, by name.
+func (e *emitEnv) finds(vars map[string]string) {
+	e.Getenv = func(name string) string { return vars[name] }
+}
+
 // signs hands them a scripted signer.
 func (e *emitEnv) signs(s emit.Signer) { e.newSigner = func(string) emit.Signer { return s } }
 
@@ -101,8 +123,8 @@ func (e *emitEnv) resolves(sha string, ok bool, err error) {
 }
 
 // emitsInto hands them a scripted repository to emit a chain into.
-func (e *emitEnv) emitsInto(g emit.Git, err error) {
-	e.openEmitGit = func(context.Context, string, string, string, string, gitrepo.Author) (emit.Git, error) {
+func (e *emitEnv) emitsInto(g chainGit, err error) {
+	e.openEmitGit = func(context.Context, string, string, string, string, gitrepo.Author) (chainGit, error) {
 		return g, err
 	}
 }

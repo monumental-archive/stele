@@ -4,19 +4,23 @@
 // The released source is a forge snapshot; the policy tree is a
 // directory, as the caller's checkout is.
 
-package cli
+package emitcmd
 
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/enrichment"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
@@ -71,7 +75,7 @@ func newEnrWorld(t *testing.T) *enrWorld {
 	})
 
 	e := newEmitTestEnv(t)
-	withForge(e.Env, clitest.SnapshotAt(t, filepath.Join(dir, "snap")))
+	e.reads(clitest.SnapshotAt(t, filepath.Join(dir, "snap")))
 
 	return &enrWorld{
 		env:    e,
@@ -205,6 +209,8 @@ func TestEmitEnrichmentInputRefusals(t *testing.T) {
 	}{
 		{"no policy", replace("--policy", ""), "--policy is required"},
 		{"a repository that is no owner/repo", replace("--repo", "widget"), "--repo must be owner/repo"},
+		{"a repository with no owner", replace("--repo", "/widget"), "--repo must be owner/repo"},
+		{"no repository", replace("--repo", ""), "--repo must be owner/repo"},
 		{"an implausible tag", replace("--tag", "1.0.0 rc"), `--tag "1.0.0 rc" is not a plausible release tag`},
 		{
 			"a source revision that is no commit — the verdict step's 'stated no source revision'",
@@ -220,6 +226,8 @@ func TestEmitEnrichmentInputRefusals(t *testing.T) {
 			"a policy repository that is no owner/repo", replace("--policy-repo", "canon"),
 			"--policy-repo must be owner/repo",
 		},
+		{"a policy repository with no owner", replace("--policy-repo", "/canon"), "--policy-repo must be owner/repo"},
+		{"no policy repository", replace("--policy-repo", ""), "--policy-repo must be owner/repo"},
 		{"no policy tree", replace("--policy-tree", ""), "--policy-tree is required"},
 		{
 			"a policy outside its tree",
@@ -231,19 +239,32 @@ func TestEmitEnrichmentInputRefusals(t *testing.T) {
 		{
 			"a policy with no build section",
 			replace("--policy", filepath.Join(w.tree, "slsa", "no-build.json")),
-			"the policy declares no build section",
+			"the policy declares no build section — an enrichment binds to the resource and repository it names",
 		},
-		{"a source that is no name=tree:path", w.args("--file", "go.sum"), `--file "go.sum" is not <name>=<tree>:<path>`},
-		{"an unknown tree", w.args("--file", "x=cache:x"), `--file "x=cache:x": the tree is policy or source`},
 		{
-			"a path that leaves its tree",
-			w.args("--rows", "x=policy:../x.toml"),
-			`--rows "x=policy:../x.toml": the path must be clean and stay inside its tree`,
+			"a file source no tree holds", w.args("--file", "x=cache:x"),
+			`invalid value "x=cache:x" for flag -file: --file "x=cache:x": the tree is policy or source`,
 		},
-		{"an absolute path", w.args("--file", "x=source:/etc/x"), "the path must be clean"},
+		{
+			"a rows source that leaves its tree", w.args("--rows", "x=policy:../x.toml"),
+			`invalid value "x=policy:../x.toml" for flag -rows: ` +
+				`--rows "x=policy:../x.toml": the path must be clean and stay inside its tree`,
+		},
 		{
 			"a row parameter no --rows declares", w.args("--rows-prefix", "other=x"),
 			"--rows-prefix names other, which no --rows declares",
+		},
+		{
+			"a row parameter named after every --rows", w.args("--rows-prefix", "z=x"),
+			"--rows-prefix names z, which no --rows declares",
+		},
+		{
+			"a row parameter of a file", w.args("--rows-file", "Cargo.lock=x"),
+			"--rows-file names Cargo.lock, which no --rows declares",
+		},
+		{
+			"the first by name of two no --rows declares", w.args("--rows-tables", "z=t", "--rows-tables", "b=t"),
+			"--rows-tables names b, which no --rows declares",
 		},
 		{
 			"rows with no tables", w.args("--rows", "r=policy:r.toml", "--rows-prefix", "r=x"),
@@ -259,6 +280,8 @@ func TestEmitEnrichmentInputRefusals(t *testing.T) {
 			`--rows-keys pgrx-base must be comma-separated keys, got: "14;16"`,
 		},
 		{"a keyed flag with no name", w.args("--rows-file", "=x"), `--rows-file "=x" is not <name>=<value>`},
+		{"a keyed flag with no value", w.args("--rows-file", "x"), `--rows-file "x" is not <name>=<value>`},
+		{"a keyed flag with neither", w.args("--rows-file", ""), `--rows-file "" is not <name>=<value>`},
 		{"a keyed flag twice", w.args("--rows-keys", "pgrx-base=16"), "--rows-keys names pgrx-base twice"},
 	}
 
@@ -337,5 +360,163 @@ func TestEmitEnrichmentRefusals(t *testing.T) {
 		t.Context(), w.args("--policy", ""), &bytes.Buffer{}, clitest.FailWriter{},
 	); code != command.ExitIO {
 		t.Fatalf("a usage refusal on a broken stderr exited %d, want %d", code, command.ExitIO)
+	}
+}
+
+// TestDeclareASource: what --file and --rows take, and each form they
+// refuse, whole.
+func TestDeclareASource(t *testing.T) {
+	t.Parallel()
+
+	const (
+		shape = " is not <name>=<tree>:<path>"
+		tree  = ": the tree is policy or source"
+		clean = ": the path must be clean and stay inside its tree"
+	)
+
+	for _, tt := range []struct{ value, want string }{
+		{"go.sum", shape},
+		{"", shape},
+		{"x=policy", shape},
+		{"x=policy:", shape},
+		{"=policy:x", shape},
+		{"x=cache:x", tree},
+		{"x=tree:x", tree},
+		{"x=source:/etc/x", clean},
+		{"x=source:..", clean},
+		{"x=source:../x", clean},
+		{"x=source:../x/", clean},
+		{"x=source:a//b", clean},
+		{"x=source:x/", clean},
+	} {
+		var ea enrichmentArgs
+
+		want := fmt.Sprintf("--file %q", tt.value) + tt.want
+		if err := ea.declare("--file", tt.value, nil); err == nil || err.Error() != want {
+			t.Errorf("--file %q = %v, want %q", tt.value, err, want)
+		}
+
+		if ea.sources != nil {
+			t.Errorf("--file %q was refused and declared %v", tt.value, ea.sources)
+		}
+	}
+
+	var ea enrichmentArgs
+
+	rows := &emit.Rows{}
+	if err := errors.Join(
+		ea.declare("--file", "a=policy:b/..c", nil), ea.declare("--rows", "d=source:e:f=g", rows),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	if want := []emit.Source{
+		{Name: "a", Tree: "policy", Path: "b/..c"}, {Name: "d", Tree: "source", Path: "e:f=g", Rows: rows},
+	}; !slices.Equal(ea.sources, want) {
+		t.Errorf("declared %+v, want %+v", ea.sources, want)
+	}
+}
+
+// TestBindRows: each rows source takes the parameters under its name. Its
+// keys may be spaced, and one that names none claims none and leaves the
+// next its own.
+func TestBindRows(t *testing.T) {
+	t.Parallel()
+
+	values := func(v map[string]string) keyedFlag { return keyedFlag{values: v} }
+	ea := enrichmentArgs{
+		sources: []emit.Source{
+			{Name: "a file"}, {Name: "none", Rows: &emit.Rows{}}, {Name: "two", Rows: &emit.Rows{}},
+		},
+		tables:   values(map[string]string{"none": "t", "two": "t,u"}),
+		prefixes: values(map[string]string{"none": "p", "two": "q"}),
+		files:    values(map[string]string{"two": "f"}),
+		keys:     values(map[string]string{"none": " ", "two": "14, 16"}),
+	}
+
+	if err := ea.bindRows(); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := *ea.sources[1].Rows, (emit.Rows{Tables: []string{"t"}, Prefix: "p"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("the rows with no key = %+v, want %+v", got, want)
+	}
+
+	if got, want := *ea.sources[2].Rows, (emit.Rows{
+		Tables: []string{"t", "u"}, Prefix: "q", File: "f", Keys: []string{"14", "16"},
+	}); !reflect.DeepEqual(got, want) {
+		t.Errorf("the rows with two keys = %+v, want %+v", got, want)
+	}
+}
+
+// TestPolicyPathInTree: a policy is addressed by its path in its tree, and
+// one outside it has no address.
+func TestPolicyPathInTree(t *testing.T) {
+	t.Parallel()
+
+	outside := func(policy, tree string) string {
+		return "--policy " + policy + " is not inside --policy-tree " + tree +
+			" — the policy's address is its path in that tree"
+	}
+
+	for _, tt := range []struct{ tree, policy, want, refused string }{
+		{tree: "/canon", policy: "/canon/slsa/policy.json", want: "slsa/policy.json"},
+		{tree: "/canon", policy: "/canon/..policy.json", want: "..policy.json"},
+		{policy: "policy.json", refused: "--policy-tree is required"},
+		{tree: "/canon/slsa", policy: "/canon", refused: outside("/canon", "/canon/slsa")},
+		{tree: "/canon", policy: "/policy.json", refused: outside("/policy.json", "/canon")},
+		{tree: "canon", policy: "/canon/policy.json", refused: outside("/canon/policy.json", "canon")},
+	} {
+		got, err := policyPathInTree(tt.tree, tt.policy)
+
+		said := ""
+		if err != nil {
+			said = err.Error()
+		}
+
+		if got != tt.want || said != tt.refused {
+			t.Errorf("policyPathInTree(%q, %q) = %q, %q, want %q, %q", tt.tree, tt.policy, got, said, tt.want, tt.refused)
+		}
+	}
+}
+
+// TestEnrichTreesReadAFile: a file either tree holds is found, one it does
+// not hold is not there, and one that will not read is an error and not
+// found.
+func TestEnrichTreesReadAFile(t *testing.T) {
+	t.Parallel()
+
+	w := newEnrWorld(t)
+
+	root, err := os.OpenRoot(w.tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer command.CloseSession(root, t.Output())
+
+	trees := enrichTrees{
+		args: &enrichmentArgs{source: enrSource}, policyTree: root, owner: "acme", repo: "widget",
+		forge: w.env.NewForge(),
+	}
+
+	for _, tt := range []struct {
+		tree, path, content, refused string
+		found                        bool
+	}{
+		{tree: emit.TreePolicy, path: "mise/mise.lock", content: "lock", found: true},
+		{tree: emit.TreePolicy, path: "mise/absent"},
+		{tree: emit.TreePolicy, path: "mise", refused: "the policy tree (--policy-tree): "},
+		{tree: emit.TreeSource, path: "Cargo.lock", content: "cargo", found: true},
+		{tree: emit.TreeSource, path: "absent"},
+		{tree: emit.TreeSource, path: "mise.toml", refused: "the forge: "},
+	} {
+		got, found, err := trees.Read(t.Context(), tt.tree, tt.path)
+		if string(got) != tt.content || found != tt.found {
+			t.Errorf("%s of the %s tree = %q, %t, want %q, %t", tt.path, tt.tree, got, found, tt.content, tt.found)
+		}
+
+		if (err != nil) != (tt.refused != "") || err != nil && !strings.HasPrefix(err.Error(), tt.refused) {
+			t.Errorf("%s of the %s tree refuses with %v, want %q", tt.path, tt.tree, err, tt.refused)
+		}
 	}
 }
