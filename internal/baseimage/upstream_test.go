@@ -8,7 +8,6 @@
 package baseimage_test
 
 import (
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +15,7 @@ import (
 	"github.com/monumental-archive/stele/internal/baseimage"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/oci"
+	"github.com/monumental-archive/stele/internal/testfile"
 )
 
 const (
@@ -26,17 +26,14 @@ const (
 
 // recorded reads the recorded map as the reader returns it: every
 // platform, in platform order, with its one provenance statement.
-func recorded(t *testing.T) []oci.PlatformStatements {
-	t.Helper()
+func recorded(tb testing.TB) []oci.PlatformStatements {
+	tb.Helper()
 
-	raw, err := os.ReadFile("testdata/postgres-14-bookworm.provenance.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := testfile.Read(tb, "testdata/postgres-14-bookworm.provenance.json")
 
 	m, err := jsonx.DecodeForeign[map[string]jsonx.Raw](raw)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 
 	var out []oci.PlatformStatements

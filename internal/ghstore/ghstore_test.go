@@ -1,18 +1,24 @@
 package ghstore_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/klauspost/compress/snappy"
+
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/ghstore"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 const digest = "1111111111111111111111111111111111111111111111111111111111111111"
@@ -54,7 +60,7 @@ func TestBundles(t *testing.T) {
 		w.Write([]byte(`{"attestations": [{"bundle": {"a": 1}, "bundle_url": "x"}, {"bundle": {"b": 2}}]}`))
 	})
 
-	got, err := c.Bundles(t.Context(), "acme/widget", digest)
+	got, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 	if err != nil {
 		t.Fatalf("Bundles = %v", err)
 	}
@@ -94,7 +100,7 @@ func TestBundlesRetries(t *testing.T) {
 
 		cl := &ghstore.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 
-		got, err := cl.Bundles(t.Context(), "acme/widget", digest)
+		got, err := cl.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err != nil || len(got) != 1 {
 			t.Errorf("Bundles = %v, %v — want the retry to succeed", got, err)
 		}
@@ -111,7 +117,7 @@ func TestBundlesRetries(t *testing.T) {
 			w.Write([]byte(`{"attestations": []}`)) //nolint:errcheck // test server write
 		})
 
-		_, err := c.Bundles(t.Context(), "acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err == nil || !strings.Contains(err.Error(), "no attestations") {
 			t.Errorf("Bundles = %v, want the empty-store refusal", err)
 		}
@@ -134,7 +140,7 @@ func TestBundlesRetries(t *testing.T) {
 			http.Error(w, "secret prose", http.StatusInternalServerError)
 		})
 
-		_, err := c.Bundles(t.Context(), "acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err == nil || !strings.Contains(err.Error(), "HTTP 500") {
 			t.Errorf("Bundles = %v, want the status", err)
 		}
@@ -151,7 +157,7 @@ func TestBundlesRetries(t *testing.T) {
 			w.Write([]byte(`not json`)) //nolint:errcheck // test server write
 		})
 
-		_, err := c.Bundles(t.Context(), "acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err == nil || !strings.Contains(err.Error(), "page 1: jsonx: decode") {
 			t.Errorf("Bundles = %v, want the decode refusal", err)
 		}
@@ -169,7 +175,7 @@ func TestPropagationSignalIsUnchanged(t *testing.T) {
 		http.Error(w, "not yet", http.StatusNotFound)
 	})
 
-	_, err := c.Bundles(t.Context(), "acme/widget", digest)
+	_, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 404") {
 		t.Fatalf("Bundles = %v, want the propagation refusal", err)
 	}
@@ -180,6 +186,46 @@ func TestPropagationSignalIsUnchanged(t *testing.T) {
 
 	if errors.Is(err, gh.ErrForbidden) {
 		t.Error("a 404 typed as a refusal — the propagation signal is not one")
+	}
+}
+
+// TestAnEmptyStoreIsAnAnswer: a store that holds nothing says so by type,
+// whether it lists nothing or answers 404, and one that could not be read
+// does not: a caller with evidence of its own goes on from the first alone.
+func TestAnEmptyStoreIsAnAnswer(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		status int
+		body   string
+		empty  bool
+		// calls is how often a caller that takes an absence asks.
+		calls int
+	}{
+		{"a listing of nothing", http.StatusOK, `{"attestations": []}`, true, 1},
+		{"a digest not listed", http.StatusNotFound, `{}`, true, 1},
+		{"a store that is down", http.StatusServiceUnavailable, `{}`, false, ghstore.DefaultAttempts},
+		{"a store this run may not read", http.StatusForbidden, `{}`, false, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, calls := client(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				//nolint:errcheck // test server write
+				w.Write([]byte(tt.body))
+			})
+
+			if _, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceIsAnswer); err == nil ||
+				errors.Is(err, verify.ErrNothingStored) != tt.empty {
+				t.Errorf("Bundles = %v, want an empty store named as one: %v", err, tt.empty)
+			}
+
+			if int(calls.Load()) != tt.calls {
+				t.Errorf("the store was asked %d time(s), want %d", calls.Load(), tt.calls)
+			}
+		})
 	}
 }
 
@@ -194,7 +240,7 @@ func TestBundlesFailFast(t *testing.T) {
 	})
 	c.Attempts = 1
 
-	if _, err := c.Bundles(t.Context(), "acme/widget", digest); err == nil {
+	if _, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass); err == nil {
 		t.Fatal("an empty store did not refuse")
 	}
 
@@ -248,7 +294,7 @@ func TestBundlesTransportFailures(t *testing.T) {
 		// never exists to be sent.
 		c := &ghstore.Client{Base: "http://example\x7f.invalid", HTTP: http.DefaultClient, Sleep: noWait}
 
-		_, err := c.Bundles(t.Context(), "acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err == nil || !strings.Contains(err.Error(), "build request") {
 			t.Fatalf("Bundles = %v, want the build-request refusal", err)
 		}
@@ -263,7 +309,7 @@ func TestBundlesTransportFailures(t *testing.T) {
 
 		c := &ghstore.Client{Base: base, HTTP: cl, Sleep: noWait}
 
-		_, err := c.Bundles(t.Context(), "acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err == nil || !strings.Contains(err.Error(), "connection refused") {
 			t.Fatalf("Bundles = %v, want the fetch refusal", err)
 		}
@@ -295,7 +341,7 @@ func TestBundlesTransportFailures(t *testing.T) {
 			conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n{\"attestations\":"))
 		})
 
-		_, err := c.Bundles(t.Context(), "acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err == nil || !strings.Contains(err.Error(), "read") {
 			t.Fatalf("Bundles = %v, want the read refusal", err)
 		}
@@ -532,7 +578,7 @@ func TestThrottleIsNotAFactAboutTheDigest(t *testing.T) {
 
 			p := newThrottleProbe(t, tc.refuse, tc.respond)
 
-			got, err := p.client.Bundles(t.Context(), "acme/widget", digest)
+			got, err := p.client.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 
 			switch {
 			case tc.found && (err != nil || len(got) != 1):
@@ -596,7 +642,7 @@ func TestBundlesReadsEveryPage(t *testing.T) {
 	})
 	base = c.Base
 
-	got, err := c.Bundles(t.Context(), "acme/widget", digest)
+	got, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -611,6 +657,95 @@ func TestBundlesReadsEveryPage(t *testing.T) {
 
 	if calls.Load() != 2 {
 		t.Errorf("requests = %d, want one per page", calls.Load())
+	}
+}
+
+// TestBundlesReadsALinkedBundle (stele#763): the forge can answer an
+// entry with an address and no bundle, and the verdict reader gets the
+// bundle, citing the listing page a stranger can ask again.
+func TestBundlesReadsALinkedBundle(t *testing.T) {
+	t.Parallel()
+
+	const recorded = "../gh/testdata/store-by-link"
+
+	listing, err := os.ReadFile(recorded + "/listing.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bodies := http.FileServer(http.Dir(recorded))
+	path := "/repos/acme/widget/attestations/sha256:" + digest
+
+	var srv *httptest.Server
+
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			bodies.ServeHTTP(w, r)
+
+			return
+		}
+
+		//nolint:errcheck // test server write
+		w.Write(bytes.ReplaceAll(listing, []byte(`"bundle_url": "`), []byte(`"bundle_url": "`+srv.URL)))
+	}))
+	t.Cleanup(srv.Close)
+
+	c := &ghstore.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}
+
+	got, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
+	if err != nil || len(got) != 4 {
+		t.Fatalf("Bundles = %d bundle(s), %v, want the four listed", len(got), err)
+	}
+
+	for i, b := range got {
+		if b.URI != srv.URL+path+"?per_page=100" {
+			t.Errorf("bundle %d cites %s, want the listing page", i+1, b.URI)
+		}
+
+		if !bytes.HasPrefix(b.Bundle, []byte(`{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"`)) {
+			t.Errorf("bundle %d = %.80s, want a Sigstore bundle", i+1, b.Bundle)
+		}
+	}
+}
+
+// A host that fails at the address is waited out by this ladder, which
+// reads the listing again and asks the address the new one states.
+func TestBundlesReadsTheListingAgainForAFreshLink(t *testing.T) {
+	t.Parallel()
+
+	var (
+		srv    *httptest.Server
+		listed atomic.Int32
+		waits  []time.Duration
+	)
+
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/link-1":
+			w.Header().Set("Retry-After", "7")
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "/link-2":
+			w.Write(snappy.Encode(nil, []byte(`{"a": 1}`))) //nolint:errcheck // test server write
+		default:
+			//nolint:errcheck // test server write
+			fmt.Fprintf(w, `{"attestations": [{"bundle": null, "bundle_url": "%s/link-%d"}]}`, srv.URL, listed.Add(1))
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c := &ghstore.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
+
+		return nil
+	}}
+
+	got, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
+	if err != nil || len(got) != 1 || string(got[0].Bundle) != `{"a": 1}` {
+		t.Fatalf("Bundles = %v, %v, want the bundle at the second link", got, err)
+	}
+
+	if !slices.Equal(waits, []time.Duration{7 * time.Second}) {
+		t.Errorf("waits = %v, want the one the address's host named", waits)
 	}
 }
 
@@ -634,7 +769,7 @@ func TestBundlesNeverReturnsAPartialStore(t *testing.T) {
 	base = c.Base
 	c.Attempts = 2
 
-	got, err := c.Bundles(t.Context(), "acme/widget", digest)
+	got, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 	if err == nil || !strings.Contains(err.Error(), "after 2 attempt(s)") || !strings.Contains(err.Error(), "HTTP 500") {
 		t.Fatalf("Bundles = %v, want the failed page through the ladder", err)
 	}

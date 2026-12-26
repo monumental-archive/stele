@@ -51,9 +51,9 @@ func (e *levelEnv) prints(t *testing.T, reports ...string) {
 // that covers it.
 func releaseWithInventory() levelForge {
 	return levelForge{
-		tags: []string{"v1.0.0"}, assets: []string{"checksums.txt", "widget.spdx.json"},
+		tags: []string{"v1.0.0"}, assets: []string{"widget", "widget.spdx.json"},
 		files: map[string][]byte{
-			"checksums.txt": []byte(linuxDigest + "  widget\n"),
+			"widget": []byte("\x7fELF"),
 			"widget.spdx.json": []byte(`{"spdxVersion":"SPDX-2.3","packages":[{"externalRefs":[` +
 				`{"referenceLocator":"pkg:cargo/loom-core@0.1.0"}]}]}`),
 		},

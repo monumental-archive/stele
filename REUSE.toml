@@ -17,3 +17,47 @@ path = ["**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Carl Allen"
 SPDX-License-Identifier = "Apache-2.0"
+
+# The SLSA specification's own pages, which the requirement catalogue is
+# held to: another work's prose, under that work's licence, whose README
+# keeps Apache-2.0 for the portions that predate it. The attribution is
+# the one the licence's section 1.2 asks for: the material's name, its
+# version and where it was retrieved.
+[[annotations]]
+path = ["internal/level/testdata/slsa-v1.2/*.fixture"]
+precedence = "override"
+SPDX-FileCopyrightText = "SLSA specification v1.2, the SLSA Working Group, retrieved from https://github.com/slsa-framework/slsa at 19e4e2f005f871270c4f555fc47afecfb37f3efe"
+SPDX-License-Identifier = "Community-Spec-1.0 AND Apache-2.0"
+
+# A capture that holds another work's authored text carries that work's
+# own declaration, never this repository's; override, so the blanket
+# above does not claim it too. The canon's CONTRIBUTING.md holds the
+# rule ("A copied fixture keeps its source's licence").
+[[annotations]]
+# The text of two RustSec advisories, each marked CC0-1.0 in the capture
+# itself. The database gives its content to the public domain and names
+# no copyright holder.
+path = ["internal/cargodeny/testdata/iiif-server-advisories.jsonl"]
+precedence = "override"
+SPDX-FileCopyrightText = "NONE"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+# The Dockerfile of sigstore/fulcio, under the notice at its head.
+path = ["internal/assert/testdata/pins/fulcio.Dockerfile.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright 2021 The Sigstore Authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = [
+  # Workflow files of monumental-archive/.github.
+  "internal/assert/testdata/signer-certificates/contents/**",
+  # docker/pgrx-base-images.toml of monumental-archive/.github.
+  "internal/assert/testdata/pins/pgrx-base-images.toml.txt",
+  # crates/lab-pg/schema.snapshot.sql of monumental-archive/release-lab.
+  "internal/derive/testdata/release-lab-schema.sql.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Carl Allen"
+SPDX-License-Identifier = "0BSD"

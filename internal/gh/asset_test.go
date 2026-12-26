@@ -6,6 +6,7 @@ package gh_test
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -148,16 +149,47 @@ func TestAssetHeadAsksForARange(t *testing.T) {
 	}
 }
 
-// TestAnAssetIsReadWhole: only a read that asked for a range takes part
-// of an asset for an answer.
+// TestAnAssetIsReadWhole: a read of the whole asset asks for no range,
+// and takes part of one for no answer.
 func TestAnAssetIsReadWhole(t *testing.T) {
 	t.Parallel()
 
-	for _, status := range []int{http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable} {
+	for _, status := range []int{http.StatusOK, http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable} {
+		var asked []string
+
+		c := &gh.Client{Sleep: noWait, HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) *http.Response {
+			asked = r.Header.Values("Range")
+
+			return &http.Response{
+				StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("abc")), Request: r,
+			}
+		})}}
+
+		got, err := c.Asset(t.Context(), "acme", "widget", "v1.0.0", "app.bin")
+		if whole := status == http.StatusOK; (err == nil) != whole || (string(got) == "abc") != whole {
+			t.Errorf("Asset over HTTP %d = %q, %v, want an answer: %v", status, got, err, whole)
+		}
+
+		if len(asked) != 0 {
+			t.Errorf("Asset asked for the range %q", asked)
+		}
+	}
+}
+
+// TestAssetHeadStatuses: the statuses either side of the two that answer
+// a range are refusals, and so is no answer at all.
+func TestAssetHeadStatuses(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []int{
+		http.StatusSwitchingProtocols, http.StatusResetContent, http.StatusMultiStatus,
+		http.StatusUnsupportedMediaType, http.StatusExpectationFailed, http.StatusInternalServerError,
+	} {
 		c := answering(status, io.NopCloser(strings.NewReader("abc")))
 
-		if got, err := c.Asset(t.Context(), "acme", "widget", "v1.0.0", "app.bin"); got != nil || err == nil {
-			t.Errorf("Asset over HTTP %d = %q, %v, want the status refused", status, got, err)
+		got, err := c.AssetHead(t.Context(), "acme", "widget", "v1.0.0", "app.bin", 2)
+		if got != nil || err == nil || !strings.Contains(err.Error(), fmt.Sprintf(": HTTP %d", status)) {
+			t.Errorf("AssetHead over HTTP %d = %q, %v, want the status refused", status, got, err)
 		}
 	}
 }
@@ -185,11 +217,11 @@ func TestAssetSHA256(t *testing.T) {
 		{name: "the bytes the listing states", body: strings.NewReader("abc"), size: 3, want: sum},
 		{
 			name: "a shorter body", body: strings.NewReader("abc"), size: 4,
-			refusal: read + "the host served 3 byte(s) of the 4 the listing states",
+			refusal: read + "3 byte(s) arrived where the listing states 4",
 		},
 		{
 			name: "a longer body", body: strings.NewReader("abcd"), size: 3,
-			refusal: read + "the host served more than the 3 byte(s) the listing states",
+			refusal: read + "4 byte(s) arrived where the listing states 3",
 		},
 		{
 			name: "a body that tore", body: io.MultiReader(strings.NewReader("ab"), tornReader{torn}), size: 3,
@@ -210,37 +242,70 @@ func TestAssetSHA256(t *testing.T) {
 	}
 }
 
+// TestAssetSHA256ReadsNoFurtherThanItMust: a host cannot hold the run on
+// a body that never ends.
+func TestAssetSHA256ReadsNoFurtherThanItMust(t *testing.T) {
+	t.Parallel()
+
+	endless := &zeros{}
+
+	_, err := answering(http.StatusOK, io.NopCloser(endless)).
+		AssetSHA256(t.Context(), "acme", "widget", "v1.0.0", gh.ReleaseAsset{Name: "app.bin", Size: 3})
+	if err == nil || endless.read != 4 {
+		t.Errorf("AssetSHA256 read %d byte(s) of an endless body (%v), want 4 and a refusal", endless.read, err)
+	}
+}
+
 // tornReader fails with its error.
 type tornReader struct{ err error }
 
 func (r tornReader) Read([]byte) (int, error) { return 0, r.err }
 
 // TestAStreamIsGivenTimeForItsSize: one call's time bounds a document,
-// and a body known to be long is given a second more for each MiB.
+// and a body known to be long is given a second more for each MiB. A
+// client with no limit is given none, however long the body.
 func TestAStreamIsGivenTimeForItsSize(t *testing.T) {
 	t.Parallel()
 
-	for size, want := range map[int64]time.Duration{
-		0: time.Minute, 1<<20 - 1: time.Minute, 1 << 20: 61 * time.Second, 1 << 30: 1084 * time.Second,
+	for _, tt := range []struct {
+		name string
+		own  time.Duration
+		size int64
+		// want is the time the request was given, and zero for no limit.
+		want time.Duration
+	}{
+		{name: "an empty body", own: time.Minute, want: time.Minute},
+		{name: "a body short of a MiB", own: time.Minute, size: 1<<20 - 1, want: time.Minute},
+		{name: "a body of one MiB", own: time.Minute, size: 1 << 20, want: 61 * time.Second},
+		{name: "a body of a GiB", own: time.Minute, size: 1 << 30, want: 1084 * time.Second},
+		{name: "a body of a GiB and no limit", size: 1 << 30},
+		{name: "a limit below none, which is none", own: -1, size: 1 << 20},
+		{name: "the shortest limit there is", own: 1, size: 1 << 20, want: time.Second + 1},
 	} {
-		synctest.Test(t, func(t *testing.T) {
-			var given time.Duration
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-			c := &gh.Client{Sleep: noWait, HTTP: &http.Client{
-				Timeout: time.Minute,
-				Transport: roundTrip(func(r *http.Request) *http.Response {
-					if deadline, bounded := r.Context().Deadline(); bounded {
-						given = time.Until(deadline)
-					}
+			synctest.Test(t, func(t *testing.T) {
+				var given time.Duration
 
-					return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: http.NoBody, Request: r}
-				}),
-			}}
+				c := &gh.Client{Sleep: noWait, HTTP: &http.Client{
+					Timeout: tt.own,
+					Transport: roundTrip(func(r *http.Request) *http.Response {
+						if deadline, limited := r.Context().Deadline(); limited {
+							given = time.Until(deadline)
+						}
 
-			_, err := c.AssetSHA256(t.Context(), "acme", "widget", "v1.0.0", gh.ReleaseAsset{Name: "app.bin", Size: size})
-			if err == nil || given != want || c.HTTP.Timeout != time.Minute {
-				t.Errorf("%d byte(s) were given %v (%v), want %v and the client's own time kept", size, given, err, want)
-			}
+						return &http.Response{
+							StatusCode: http.StatusNotFound, Header: http.Header{}, Body: http.NoBody, Request: r,
+						}
+					}),
+				}}
+
+				_, err := c.AssetSHA256(t.Context(), "acme", "widget", "v1.0.0", gh.ReleaseAsset{Name: "app.bin", Size: tt.size})
+				if err == nil || given != tt.want || c.HTTP.Timeout != tt.own {
+					t.Errorf("given %v (%v), want %v and the client's own time kept", given, err, tt.want)
+				}
+			})
 		})
 	}
 }

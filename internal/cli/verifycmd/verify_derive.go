@@ -89,7 +89,7 @@ func (va *verifyArgs) derive(ctx context.Context, e *verifyEnv, out *command.Lat
 	}
 
 	if va.subjectsDerived() {
-		va.contents = in.Contents
+		va.contents, va.carried = in.Contents, in.Carried
 		for _, s := range va.contents.Subjects {
 			out.Logf("verify: derived subject %s  %s", s.SHA256, s.Name)
 		}
@@ -123,6 +123,12 @@ func (va *verifyArgs) shipped(
 		in, err := assert.ListedRelease(ctx, rel, va.p.Build)
 		if err != nil {
 			return nil, fmt.Errorf("verify: %w", err)
+		}
+
+		// Asked about one release by name, the answer is never a pass over
+		// nothing. A walk over every release has no such question.
+		if va.subjectsDerived() && len(in.Contents.Subjects) == 0 {
+			return nil, fmt.Errorf("verify: %s lists no artifact, so there is nothing to verify", rel)
 		}
 
 		return in, nil

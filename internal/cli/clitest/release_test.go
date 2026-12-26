@@ -66,7 +66,7 @@ func TestReleaseWorldIsServed(t *testing.T) {
 	w := clitest.NewReleaseWorld()
 
 	for digest, want := range map[string][]string{w.AppSHA: {prov}, w.SBOMSHA: {prov, dec}, "unknown": nil} {
-		held, err := w.Store.Bundles(t.Context(), "acme/widget", digest)
+		held, err := w.Store.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 
 		var got []string
 		for _, b := range held {

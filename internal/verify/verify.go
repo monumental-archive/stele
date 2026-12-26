@@ -110,8 +110,27 @@ type StoredBundle struct {
 // fetch here also a persistence proof. The engine reads one through a
 // StoreView, so an implementation need remember nothing.
 type Store interface {
-	Bundles(ctx context.Context, slug, sha256Hex string) ([]StoredBundle, error)
+	Bundles(ctx context.Context, slug, sha256Hex string, absence Absence) ([]StoredBundle, error)
 }
+
+// Absence is what a caller makes of a store that holds nothing for a
+// digest. It is about that answer alone: a store that could not be read
+// gave none, and is retried whatever the caller makes of one.
+type Absence int
+
+const (
+	// AbsenceMayPass waits the answer out, as an attestation just
+	// published is not listed at once.
+	AbsenceMayPass Absence = iota
+	// AbsenceIsAnswer takes it: the caller holds the evidence the wait
+	// would be for.
+	AbsenceIsAnswer
+)
+
+// ErrNothingStored is a store's answer that it holds no attestation for a
+// digest: an answer, where every other refusal is a read that was not
+// made. A store that reports the absence as an error wraps this one.
+var ErrNothingStored = errors.New("the store holds no attestations for this digest")
 
 // BundleVerifier is the cryptographic boundary, interface-shaped so
 // the engine's guards are table-testable. Attestation proves a DSSE

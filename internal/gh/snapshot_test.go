@@ -346,6 +346,47 @@ func TestCaptureThenReplayAssetReads(t *testing.T) {
 	if got, err := snap.AssetHead(t.Context(), owner, repo, tag, name, 8); err == nil {
 		t.Errorf("a length nobody asked for replayed as %q", got)
 	}
+
+	if got, err := snap.AssetSHA256(t.Context(), owner, repo, tag, gh.ReleaseAsset{Name: "b"}); err == nil || got != "" {
+		t.Errorf("a digest nobody asked for replayed as %q, %v", got, err)
+	}
+}
+
+// TestCaptureRecordsARelease: a recording is read by a person and by the
+// other leg of a shadow run, so where each read of a release is kept, and
+// the keys of its listing, are part of it. A digest the forge did not
+// state is left out.
+func TestCaptureRecordsARelease(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	rec := newCapture(t, scriptedForge{}, dir)
+	asset := gh.ReleaseAsset{Name: "app.bin"}
+
+	for _, read := range []func() error{
+		func() error { _, err := rec.ReleaseAssets(t.Context(), "acme", "widget", "v1.0.0"); return err },
+		func() error {
+			_, err := rec.AssetHead(t.Context(), "acme", "widget", "v1.0.0", "app.bin", 512)
+			return err
+		},
+		func() error { _, err := rec.AssetSHA256(t.Context(), "acme", "widget", "v1.0.0", asset); return err },
+	} {
+		if err := read(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for path, want := range map[string]string{
+		"assets.json": `[{"name":"checksums.txt","url":"https://forge.example/d/checksums.txt","size":13,"sha256":"` +
+			testHex + `"},{"name":"app.bin","url":"https://forge.example/d/app.bin","size":5}]`,
+		"heads/512/app.bin":    "512 of app.bin",
+		"digests/app.bin.json": `"sum of app.bin"`,
+	} {
+		got, err := os.ReadFile(filepath.Join(dir, "acme", "widget", "releases", "v1.0.0", filepath.FromSlash(path)))
+		if err != nil || string(got) != want {
+			t.Errorf("%s = %s, %v, want %s", path, got, err, want)
+		}
+	}
 }
 
 // TestCaptureUnwritableDir pins the write-failure branches: a capture
@@ -704,7 +745,11 @@ func TestCaptureRecordsNoFailures(t *testing.T) {
 			return err
 		}},
 		{"AssetSHA256", func() error {
-			_, err := rec.AssetSHA256(t.Context(), "acme", "widget", "v1.0.0", gh.ReleaseAsset{})
+			got, err := rec.AssetSHA256(t.Context(), "acme", "widget", "v1.0.0", gh.ReleaseAsset{})
+			if got != "" {
+				t.Errorf("AssetSHA256 = %q beside its error, want none", got)
+			}
+
 			return err
 		}},
 		{"FileAt", func() error { _, _, err := rec.FileAt(t.Context(), "acme", "widget", "ci.yml", "v1.0.0"); return err }},

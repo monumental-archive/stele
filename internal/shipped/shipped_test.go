@@ -99,10 +99,16 @@ func TestReadSaysWhatEachAssetIs(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	verdict, err := os.ReadFile("testdata/signed-statement-seed.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	const (
 		mark       = "\ufeff"
 		dependency = `{"spdxVersion":"SPDX-2.3","packages":[]}`
-		bundle     = `{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","dsseEnvelope":{}}`
+		bundle     = `{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json",` +
+			`"verificationMaterial":{},"dsseEnvelope":{}}`
 	)
 
 	// The first record's name runs past the bytes that are read first.
@@ -124,6 +130,10 @@ func TestReadSaysWhatEachAssetIs(t *testing.T) {
 		{name: "a CycloneDX document", content: `{"bomFormat":"CycloneDX"}`, kind: shipped.Inventory},
 		{name: "one indented over lines", content: "{\n  \"bomFormat\": \"CycloneDX\"\n}\n", kind: shipped.Inventory},
 		{name: "a bundle", content: bundle, kind: shipped.Bundle},
+		{
+			name: "a bundle that signs a file", content: `{"verificationMaterial":{},"messageSignature":{}}`,
+			kind: shipped.Bundle,
+		},
 		{name: "a JSON-lines file of bundles", content: bundle + "\n" + bundle + "\n", kind: shipped.Bundle},
 		{name: "one opening with a blank line", content: "\n" + bundle + "\n" + bundle, kind: shipped.Bundle},
 		{name: "a bare DSSE envelope", content: string(recorded), kind: shipped.Envelope},
@@ -154,7 +164,9 @@ func TestReadSaysWhatEachAssetIs(t *testing.T) {
 		},
 		{name: "a checksum file with a line that is none", content: digest + "  a\nsigned\n", read: true},
 		{name: "a JSON document that is none of them", content: `{"name":"widget","version":"1.0.0"}`, read: true},
-		{name: "a JSON array", content: `[` + dependency + `]`, read: true},
+		{name: "a JSON array", content: `[` + dependency + `]`},
+		{name: "a detached signature", content: "0E\x02\x21\x00"},
+		{name: "a minisign file", content: "untrusted comment: signature\nRUQ=\n"},
 		{name: "JSON that ends early", content: `{"spdxVersion":"SPDX-2.3"`, read: true},
 		{name: "a member below the top", content: `{"data":{"bomFormat":"CycloneDX","dsseEnvelope":{}}}`, read: true},
 		{name: "a marker in a value", content: `{"about":"\"spdxVersion\" openvex.dev/ns"}`, read: true},
@@ -162,6 +174,13 @@ func TestReadSaysWhatEachAssetIs(t *testing.T) {
 		{name: "a manifest of no classes", content: `{"schema":5,"entries":[]}`, read: true},
 		{name: "a manifest of no entries", content: `{"schema":5,"classes":[]}`, read: true},
 		{name: "a manifest of no schema", content: `{"classes":[],"entries":[]}`, read: true},
+		{name: "this module's own envelope", content: string(verdict), kind: shipped.SignedStatement},
+		{name: "an envelope with no bundle in it", content: `{"payloadType":"a","statement":""}`, read: true},
+		{name: "a bundle and no statement", content: `{"payloadType":"a","bundle":{}}`, read: true},
+		{name: "a statement of no type", content: `{"statement":"","bundle":{}}`, read: true},
+		{name: "a bundle that signs nothing", content: `{"verificationMaterial":{}}`, read: true},
+		{name: "an attestation with nothing to verify it by", content: `{"dsseEnvelope":{}}`, read: true},
+		{name: "a signature with nothing to verify it by", content: `{"messageSignature":{}}`, read: true},
 		{name: "an envelope of no payload", content: `{"payloadType":"a","signatures":[]}`, read: true},
 		{name: "an envelope of no signatures", content: `{"payloadType":"a","payload":""}`, read: true},
 		{name: "an envelope of no type", content: `{"payload":"","signatures":[]}`, read: true},
@@ -210,17 +229,19 @@ func TestReadKeepsWhatItCouldNotRead(t *testing.T) {
 
 	refused := errors.New("HTTP 403")
 	files := map[string][]byte{
-		"cut.json": []byte(`{"bomFormat":"CycloneDX"}`), "head": []byte("\x7fELF"), "hash": []byte("\x7fELF"),
+		"cut.json": []byte(`{"bomFormat":"CycloneDX"}`), "grown.json": []byte(`{"bomFormat":"CycloneDX"}`),
+		"head": []byte("\x7fELF"), "hash": []byte("\x7fELF"),
 		"last": []byte("\x7fELF last"), "torn.json": []byte(`{"bomFormat":"CycloneDX"}`),
 	}
 	f := &forge{
-		listing:  ghtest.Listing([]string{"cut.json", "head", "hash", "torn.json", "last"}, files),
+		listing:  ghtest.Listing([]string{"cut.json", "grown.json", "head", "hash", "torn.json", "last"}, files),
 		files:    files,
 		headErrs: map[string]error{"head": refused}, errs: map[string]error{"torn.json": refused},
 		digestErrs: map[string]error{"hash": refused},
 	}
 	f.listing[0].Size++
-	f.listing[2].SHA256 = ""
+	f.listing[1].Size--
+	f.listing[3].SHA256 = ""
 
 	got, err := shipped.Read(t.Context(), f, "acme", "widget", "v1.0.0")
 	if err != nil {
@@ -228,19 +249,46 @@ func TestReadKeepsWhatItCouldNotRead(t *testing.T) {
 	}
 
 	want := []shipped.Artifact{{Name: "last", SHA256: chain.SHA256Hex(files["last"])}}
-	if !slices.Equal(got.Artifacts, want) || len(got.Documents) != 0 || len(got.Unread) != 4 {
-		t.Fatalf("Read = %+v, want one artifact and four unread", got)
+	if !slices.Equal(got.Artifacts, want) || len(got.Documents) != 0 || len(got.Unread) != 5 {
+		t.Fatalf("Read = %+v, want one artifact and five unread", got)
 	}
 
-	if u := got.Unread[0]; u.Asset != f.listing[0] || u.Err == nil ||
-		u.Err.Error() != "the forge served 25 byte(s) of the 26 its listing states" {
-		t.Errorf("the cut document = %+v", u)
-	}
-
-	for i, u := range got.Unread[1:] {
-		if u.Asset != f.listing[i+1] || !errors.Is(u.Err, refused) {
-			t.Errorf("unread %d = %+v, want %+v and its own error", i+1, u, f.listing[i+1])
+	for i, want := range []string{
+		"the forge served 25 byte(s) of the 26 its listing states",
+		"the forge served 25 byte(s) of the 24 its listing states", "HTTP 403", "HTTP 403", "HTTP 403",
+	} {
+		if u := got.Unread[i]; u.Asset != f.listing[i] || u.Err == nil || u.Err.Error() != want {
+			t.Errorf("unread %d = %+v, want %+v and %q", i, u, f.listing[i], want)
 		}
+	}
+}
+
+// TestReadIsTheWholeRelease: every asset listed is in the answer, each
+// kind in the forge's own order, whatever stands before it.
+func TestReadIsTheWholeRelease(t *testing.T) {
+	t.Parallel()
+
+	names := []string{"z.json", "z.bin", "a.json", "a.bin"}
+	files := map[string][]byte{
+		"z.json": []byte(`{"bomFormat":"CycloneDX"}`), "z.bin": []byte("\x7fELF z"),
+		"a.json": []byte(`{"spdxVersion":"SPDX-2.3"}`), "a.bin": []byte("\x7fELF a"),
+	}
+	f := &forge{listing: ghtest.Listing(names, files), files: files}
+
+	got, err := shipped.Read(t.Context(), f, "acme", "widget", "v1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	artifacts := []shipped.Artifact{
+		{Name: "z.bin", SHA256: chain.SHA256Hex(files["z.bin"])}, {Name: "a.bin", SHA256: chain.SHA256Hex(files["a.bin"])},
+	}
+	if !slices.Equal(got.Artifacts, artifacts) || len(got.Unread) != 0 {
+		t.Errorf("Read = %+v, want the artifacts %+v and none unread", got, artifacts)
+	}
+
+	if d := got.Documents; len(d) != 2 || d[0].Asset.Name != "z.json" || d[1].Asset.Name != "a.json" {
+		t.Errorf("documents = %+v, want z.json and a.json", d)
 	}
 }
 
@@ -292,6 +340,7 @@ func TestOf(t *testing.T) {
 	r := &shipped.Release{Documents: []shipped.Document{
 		{Asset: gh.ReleaseAsset{Name: "b"}, Kind: shipped.Inventory},
 		{Asset: gh.ReleaseAsset{Name: "c"}, Kind: shipped.Bundle},
+		{Asset: gh.ReleaseAsset{Name: "d"}, Kind: shipped.TriageDecision},
 		{Asset: gh.ReleaseAsset{Name: "a"}, Kind: shipped.Inventory},
 	}}
 
@@ -310,7 +359,13 @@ func FuzzRead(f *testing.F) {
 		f.Fatal(err)
 	}
 
+	verdict, err := os.ReadFile("testdata/signed-statement-seed.jsonl")
+	if err != nil {
+		f.Fatal(err)
+	}
+
 	f.Add(recorded, true)
+	f.Add(verdict, true)
 	f.Add([]byte("\ufeff\n"+`{"spdxVersion":"SPDX-2.3"}`), true)
 	f.Add([]byte(digest+"  a\r\n"), true)
 	f.Add([]byte("\x7fELF"), false)

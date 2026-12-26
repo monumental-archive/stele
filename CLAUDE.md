@@ -220,6 +220,12 @@ copied into this repository.
   looks exactly like success. The failing-writer sweep in
   `internal/cli/clitest` is the pattern.
 
+- **A function that reads bytes this process did not write has a fuzz
+  target**, in its package, calling it directly and seeded from a
+  recorded real artifact. A refusal is an answer and only a panic is a
+  finding. The target arrives in the pull request that adds the
+  function.
+
 - **Each command is its own package under `internal/cli`.** What two
   commands share of the command line is in `internal/cli/command`,
   their shared wiring in a topic package beside it, and what reads or

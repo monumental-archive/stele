@@ -61,7 +61,7 @@ func TestVerifyReleaseWithNoDecision(t *testing.T) {
 
 	got := scriptedVerify(t, w.BV, w.Store).ran(t, []string{
 		"verify", "release", "--json",
-		"--policy", undecidedPolicy(t), "--trusted-root", clitest.NewInputs(t).Root,
+		"--policy", clitest.UndecidedPolicy(t), "--trusted-root", clitest.NewInputs(t).Root,
 		"--repo", "acme/widget", "--tag", clitest.ReleaseTag, "--subjects", w.Manifests(t).Subjects,
 		"--signer-digest", clitest.SignerPin, "--machinery-digest", clitest.MachineryPin,
 	})

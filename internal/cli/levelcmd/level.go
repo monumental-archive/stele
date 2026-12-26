@@ -27,7 +27,6 @@
 package levelcmd
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -50,6 +49,7 @@ import (
 	"github.com/monumental-archive/stele/internal/level"
 	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/population"
+	"github.com/monumental-archive/stele/internal/shipped"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/vexjoin"
 	"github.com/monumental-archive/stele/internal/workflow"
@@ -62,16 +62,6 @@ const (
 	defaultNotesRef = "refs/notes/commits"
 	defaultBranch   = "refs/heads/main"
 )
-
-// maxManifestProbes bounds the search for a release's checksum
-// manifest. The manifest is found by CONTENT — an asset whose lines
-// parse as sha256sum records — because a name is a convention and
-// this tool must not require one. The bound keeps that search from
-// downloading a whole release.
-const maxManifestProbes = 12
-
-// sha256HexRE is what a sha256sum record's first field looks like.
-var sha256HexRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // levelArgs is everything the three tracks read.
 type levelArgs struct {
@@ -636,13 +626,21 @@ func (la *levelArgs) buildOnRelease(
 	out *command.Latch,
 ) {
 	rel := la.releaseSubjects(ctx, forge, out)
-	if rel.missing != "" {
-		surface.Missing = append(surface.Missing, rel.missing)
+	if len(rel.missing) > 0 {
+		surface.Missing = append(surface.Missing, rel.missing...)
 
 		return
 	}
 
-	tag, subjects := rel.tag, rel.subjects
+	if rel.registryUnread != "" {
+		surface.Missing = append(surface.Missing, rel.registryUnread)
+
+		return
+	}
+
+	for _, d := range rel.contents.Documents {
+		out.Logf("level: %s is an evidence document, not a build subject", d.Asset.Name)
+	}
 
 	measurer, err := la.measurer(ctx, e)
 	if err != nil {
@@ -653,9 +651,9 @@ func (la *levelArgs) buildOnRelease(
 	}
 
 	files, registry := 0, 0
-	measured := make([]level.Subject, 0, len(subjects))
+	measured := make([]level.Subject, 0, len(rel.subjects))
 
-	for _, sub := range subjects {
+	for _, sub := range rel.subjects {
 		s := level.Subject{Name: sub.name}
 
 		bundles, err := forge.Attestations(ctx, la.owner, la.name, sub.digest)
@@ -677,33 +675,6 @@ func (la *levelArgs) buildOnRelease(
 		// detectors read it from there.
 		la.measureProvenance(measurer, &s, bundles, sub.digest, nil)
 
-		if !s.Verified && sub.listed {
-			// No BUILD PROVENANCE for this digest. Before calling that a
-			// breach, ask what the asset IS: a release ships evidence
-			// documents beside its artifacts, and a bundle cannot carry
-			// provenance about itself. The fetch is paid only for these
-			// anomalies, and the answer comes from the bytes rather than
-			// from a naming convention. A registry subject skips it:
-			// the release's own manifest typed it an artifact, and
-			// there is no asset to fetch; so does a file the release
-			// does not list, for the same reason.
-			evidenceDoc, err := la.evidenceDocument(ctx, forge, tag, sub.name)
-			if err != nil {
-				// Unverified artifact or evidence about the release:
-				// this run cannot say which, and only the first would
-				// refute.
-				surface.Missing = append(surface.Missing, unreadAsset(tag, sub.name, err))
-
-				continue
-			}
-
-			if evidenceDoc {
-				out.Logf("level: %s is an evidence document, not a build subject", sub.name)
-
-				continue
-			}
-		}
-
 		if sub.registry {
 			registry++
 		} else {
@@ -718,7 +689,7 @@ func (la *levelArgs) buildOnRelease(
 		// exists so a rung is never sealed across artifacts this run
 		// knowingly did not see (stele#252).
 		out.Logf("level: release %s: %d read(s) did not finish, so no artifact is judged",
-			tag, len(surface.Missing))
+			rel.tag, len(surface.Missing))
 
 		return
 	}
@@ -726,7 +697,7 @@ func (la *levelArgs) buildOnRelease(
 	ev.Subjects = append(ev.Subjects, measured...)
 
 	out.Logf("level: release %s: %d artifact(s) measured (%d file, %d registry)",
-		tag, files+registry, files, registry)
+		rel.tag, files+registry, files, registry)
 }
 
 // noTrustMaterial is the absence a surface reports when no trust root
@@ -769,49 +740,6 @@ func (la *levelArgs) measureProvenance(
 
 		return
 	}
-}
-
-// evidenceDocument reports whether a release asset is evidence ABOUT
-// the release rather than an artifact OF it — an attestation bundle,
-// an inventory, a triage decision, a digest manifest. Judged from the
-// bytes: every one of these formats names itself. A read error is
-// returned, never answered: "could not read it" and "it is an
-// artifact" are different facts, and only the second can refute.
-func (la *levelArgs) evidenceDocument(ctx context.Context, forge gh.Forge, tag, name string) (bool, error) {
-	raw, err := forge.Asset(ctx, la.owner, la.name, tag, name)
-	if err != nil {
-		return false, err
-	}
-
-	if len(parseDigestManifest(string(raw))) > 0 {
-		return true, nil
-	}
-
-	// Each format names itself. A release's evidence is JSON that
-	// declares what it is; its artifacts are the bytes a build
-	// produced. Recognising a format is not a naming convention — the
-	// marker is inside the document, so a producer may call the file
-	// anything.
-	for _, marker := range [][]byte{
-		[]byte(`"dsseEnvelope"`), []byte(`"payloadType"`), // an attestation bundle
-		[]byte(`"spdxVersion"`), []byte(`"bomFormat"`), // an inventory
-		[]byte("openvex.dev/ns"),                  // a triage decision
-		[]byte(`"classes"`), []byte(`"storeVsa"`), // an evidence manifest
-	} {
-		if bytes.Contains(raw, marker) {
-			return true, nil
-		}
-	}
-
-	return false, nil
-}
-
-// unreadAsset is the account a release surface owes for an asset it
-// had to read to tell an artifact from evidence about the release, and
-// could not.
-func unreadAsset(tag, name string, err error) string {
-	return fmt.Sprintf("release %s: asset %s could not be read, so whether it is an artifact or evidence"+
-		" about the release is unknown: %v", tag, name, err)
 }
 
 // declaredBuild is what a build's provenance declares about it: the
@@ -1093,92 +1021,44 @@ func (la *levelArgs) dependencyOnRelease(
 	out *command.Latch,
 ) {
 	rel := la.releaseSubjects(ctx, forge, out)
-	if rel.missing != "" {
-		surface.Missing = append(surface.Missing, rel.missing)
+	if len(rel.missing) > 0 {
+		surface.Missing = append(surface.Missing, rel.missing...)
 
 		return
 	}
 
-	tag, subjects, assets := rel.tag, rel.subjects, rel.assets
+	inventories := rel.contents.Of(shipped.Inventory)
 
-	search := la.inventories(ctx, forge, tag, assets, out)
-	invs := search.found
+	invs := make(map[string][]byte, len(inventories))
+	for _, d := range inventories {
+		invs[d.Asset.Name] = d.Content
+	}
+
+	names := make([]string, 0, len(rel.subjects))
+
+	for _, sub := range rel.subjects {
+		names = append(names, sub.name)
+	}
+
+	if len(inventories) == 0 {
+		out.Logf("level: release %s: none of its assets is an inventory", rel.tag)
+	}
 
 	// The draft asks that a producer inventory the dependencies of
 	// every version they RELEASE. A union document covering the whole
 	// release covers each of its artifacts; requiring one document per
 	// artifact was this tool inventing a publishing convention, and it
 	// refused a release that ships exactly one complete inventory.
-	covered := inventoryCovers(invs)
-
-	if !covered {
-		// With no covering inventory found, an asset this run could not
-		// read might have been it. A read error is never evidence that
-		// the release is uninventoried, so the surface is unreached.
-		for _, name := range slices.Sorted(maps.Keys(search.unread)) {
-			surface.Missing = append(surface.Missing, fmt.Sprintf(
-				"release %s: asset %s could not be read, so whether it is an inventory is unknown: %v",
-				tag, name, search.unread[name],
-			))
-		}
-
-		// A search the bound stopped is a look not finished: the
-		// inventory may be among the assets nobody read. The bound
-		// stays — it keeps the search from downloading a release of
-		// binaries — and the account tells a producer exactly why the
-		// release was not measured.
-		if search.stopped {
-			surface.Missing = append(surface.Missing, fmt.Sprintf(
-				"release %s: stopped looking for an inventory after %d of %d asset(s), so whether the"+
-					" release carries one is unknown", tag, maxManifestProbes, len(assets),
-			))
-		}
+	if inventoryCovers(invs) {
+		ev.Inventoried = append(ev.Inventoried, names...)
+	} else {
+		ev.Uninventoried = append(ev.Uninventoried, names...)
 	}
 
-	var inventoried, uninventoried []string
+	out.Logf("level: release %s: %d inventoried, %d not", rel.tag, len(ev.Inventoried), len(ev.Uninventoried))
 
-	for _, sub := range subjects {
-		// A registry subject is an artifact by the release's own
-		// typing; only a file can be evidence ABOUT the release, and
-		// only one the release lists can be read to ask.
-		if sub.listed {
-			evidenceDoc, err := la.evidenceDocument(ctx, forge, tag, sub.name)
-			if err != nil && !covered {
-				// Uninventoried or evidence about the release: this run
-				// cannot say which, and only the first would refute.
-				surface.Missing = append(surface.Missing, unreadAsset(tag, sub.name, err))
-
-				continue
-			}
-
-			if evidenceDoc {
-				continue // evidence about the release, not an artifact of it
-			}
-		}
-
-		if covered {
-			inventoried = append(inventoried, sub.name)
-
-			continue
-		}
-
-		uninventoried = append(uninventoried, sub.name)
-	}
-
-	if len(surface.Missing) > 0 {
-		// A partial population is not judged (stele#252).
-		out.Logf("level: release %s: %d asset read(s) failed, so no artifact is judged", tag, len(surface.Missing))
-
-		return
-	}
-
-	ev.Inventoried = append(ev.Inventoried, inventoried...)
-	ev.Uninventoried = append(ev.Uninventoried, uninventoried...)
-
-	out.Logf("level: release %s: %d inventoried, %d not", tag, len(ev.Inventoried), len(ev.Uninventoried))
-
-	la.gatherIngestion(ctx, e, ev, forge, tag, invs, out)
-	la.gatherTriage(ctx, e, ev, forge, tag, assets, invs, out)
+	la.gatherIngestion(ctx, e, ev, forge, rel.tag, invs, out)
+	scanAndJoin(ctx, e, ev, invs, publishedDecisions(rel.contents, out), "release "+rel.tag, out)
 	la.gatherSources(ev, invs)
 }
 
@@ -1232,22 +1112,10 @@ func (la *levelArgs) gatherIngestion(
 		tag, len(intervals), unresolved)
 }
 
-// gatherTriage scans the release's inventories for known
-// vulnerabilities and joins every finding against the triage decisions
-// the release publishes beside them. The draft asks that findings be
-// TRIAGED, not that a release be free of them, so a decided finding is
-// the requirement met.
-func (la *levelArgs) gatherTriage(
-	ctx context.Context, e *levelEnv,
-	ev *level.Evidence, forge gh.Forge, tag string, assets []string, invs map[string][]byte, out *command.Latch,
-) {
-	decisions := publishedDecisions(ctx, la, forge, tag, assets, out)
-
-	scanAndJoin(ctx, e, ev, invs, decisions, "release "+tag, out)
-}
-
-// scanAndJoin scans one surface's inventories and joins their findings
-// against that surface's published decisions.
+// scanAndJoin scans one surface's inventories for known vulnerabilities
+// and joins every finding against that surface's published triage
+// decisions. The draft asks that findings be TRIAGED, not that a publish
+// be free of them, so a decided finding is the requirement met.
 //
 // Shared by both surfaces on purpose. A release publishes its
 // inventory as an asset and a stream publishes it as an attestation
@@ -1309,8 +1177,6 @@ func (c *findingCount) join(report *osv.Report, decisions *vexjoin.Decisions) {
 }
 
 // publishedDecisions reads the triage decisions a release publishes.
-// Found by CONTENT — an OpenVEX document names its own context — so no
-// asset naming convention is required of a producer.
 //
 // Read as PUBLISHED documents (vexjoin.ParsePublished), never as source
 // decisions: a release's statement names the shipped artifact and
@@ -1320,18 +1186,13 @@ func (c *findingCount) join(report *osv.Report, decisions *vexjoin.Decisions) {
 // whichever product the statement names. A statement that cannot join
 // is logged by name and the read carries on: a stranger's document may
 // speak about things this join does not scan.
-func publishedDecisions(
-	ctx context.Context, la *levelArgs, forge gh.Forge, tag string, assets []string, out *command.Latch,
-) *vexjoin.Decisions {
+func publishedDecisions(contents *shipped.Release, out *command.Latch) *vexjoin.Decisions {
 	decisions := &vexjoin.Decisions{}
 
-	for _, name := range assets {
-		raw, err := forge.Asset(ctx, la.owner, la.name, tag, name)
-		if err != nil || !bytes.Contains(raw, []byte("openvex.dev/ns")) {
-			continue
-		}
+	for _, d := range contents.Of(shipped.TriageDecision) {
+		name := d.Asset.Name
 
-		unjoinable, perr := vexjoin.ParsePublished(decisions, raw, name)
+		unjoinable, perr := vexjoin.ParsePublished(decisions, d.Content, name)
 		if perr != nil {
 			out.Logf("level: triage document %s unreadable: %v", name, perr)
 
@@ -1566,90 +1427,6 @@ const (
 	upstreamDefault
 )
 
-// inventorySearch is what looking through a release's assets for its
-// dependency inventories came to.
-type inventorySearch struct {
-	// found is the inventories, by asset name.
-	found map[string][]byte
-	// unread is every probed asset that could not be read, with the
-	// error the forge gave: such an asset might have been the
-	// inventory, and only the caller knows whether that matters.
-	unread map[string]error
-	// stopped is whether the bound ended the search with none found: the
-	// assets past it were not looked at, which is not the same as
-	// holding nothing.
-	stopped bool
-}
-
-// inventories finds the release's dependency inventories BY CONTENT:
-// SPDX and CycloneDX documents name themselves inside their bytes, so
-// a producer may call the file anything — the same rule the digest
-// manifest and the triage documents already follow, because a filename
-// is a convention and a universal tool cannot require one.
-//
-// Name-hinted assets are probed first (they are almost always the
-// answer and always small); the rest are probed under a bound so this
-// search cannot download a whole release of binaries, and hitting the
-// bound is logged rather than silently read as absence.
-func (la *levelArgs) inventories(
-	ctx context.Context, forge gh.Forge, tag string, assets []string, out *command.Latch,
-) inventorySearch {
-	search := inventorySearch{found: map[string][]byte{}, unread: map[string]error{}}
-	ordered := hintedFirst(assets, "spdx", "cyclonedx", "sbom")
-	bound := min(len(ordered), maxManifestProbes)
-	rest := ordered[bound:]
-
-	la.probe(ctx, forge, tag, ordered[:bound], search)
-
-	if len(search.found) == 0 && len(rest) > 0 {
-		out.Logf("level: release %s: stopped looking for an inventory after %d asset(s)", tag, maxManifestProbes)
-
-		search.stopped = true
-
-		return search
-	}
-
-	la.probe(ctx, forge, tag, rest, search)
-
-	return search
-}
-
-// probe reads each of the assets named, and keeps in search every one
-// that is an inventory and every one that could not be read.
-func (la *levelArgs) probe(ctx context.Context, forge gh.Forge, tag string, names []string, search inventorySearch) {
-	for _, name := range names {
-		raw, err := forge.Asset(ctx, la.owner, la.name, tag, name)
-
-		switch {
-		case err != nil:
-			search.unread[name] = err
-		case bytes.Contains(raw, []byte(`"spdxVersion"`)), bytes.Contains(raw, []byte(`"bomFormat"`)):
-			search.found[name] = raw
-		}
-	}
-}
-
-// hintedFirst orders a probe by content: assets whose names carry one
-// of the hints first, each half in the release's own order. The hint
-// decides ORDER, never membership — a document named anything else is
-// still found by its bytes. Hints are lower case, and match any case.
-func hintedFirst(assets []string, hints ...string) []string {
-	var hinted, rest []string
-
-	for _, a := range assets {
-		lower := strings.ToLower(a)
-		if slices.ContainsFunc(hints, func(hint string) bool { return strings.Contains(lower, hint) }) {
-			hinted = append(hinted, a)
-
-			continue
-		}
-
-		rest = append(rest, a)
-	}
-
-	return append(hinted, rest...)
-}
-
 // inventoryPurls reads the package URLs the release's inventories name,
 // each once, in order.
 func inventoryPurls(invs map[string][]byte) []string {
@@ -1682,11 +1459,9 @@ func inventoryCovers(invs map[string][]byte) bool {
 	return false
 }
 
-// releaseSubject is one artifact a release says it published: a file
-// its digest manifest pins, or a registry subject its evidence
-// manifest names. The two are measured alike; only a file can turn out
-// to be an evidence document, because only a file has bytes beside the
-// release to read.
+// releaseSubject is one thing a release published that is no document
+// about it: an artifact among its assets, or a registry subject its
+// evidence manifest names. The two are measured alike.
 type releaseSubject struct {
 	// name is the asset's name, or for a registry subject the name its
 	// provenance attests joined to its digest — one image name may
@@ -1695,37 +1470,39 @@ type releaseSubject struct {
 	// digest is bare sha256 hex, the shape the store's door takes.
 	digest   string
 	registry bool
-	// listed is whether the release's asset listing holds this file.
-	// Only a listed asset can be read to ask whether it is evidence
-	// about the release; a file the digest manifest names and the
-	// release does not carry has nothing to read, so no read of it can
-	// fail.
-	listed bool
 }
 
-// releaseRead is what looking for a release to measure came to: its tag,
-// the assets it lists and the artifacts it published, or the absence to
-// report when there is no release to measure.
+// releaseRead is what looking for a release to measure came to: its tag
+// and what it published, or the absences to report when there is no
+// release to measure, or not all of one.
 type releaseRead struct {
 	tag      string
-	assets   []string
+	contents *shipped.Release
 	subjects []releaseSubject
-	missing  string
+	// registryUnread is the account of an evidence manifest that could
+	// not be read, and empty where every one was: what the release
+	// published outside its assets is then unknown.
+	registryUnread string
+	missing        []string
 }
 
 // releaseSubjects finds the release to measure and the artifacts it
 // published: the ONE place the level walk learns what a release
 // shipped, so the Build and Dependency legs cannot disagree about it.
-// The answer is the union of the files the digest manifest pins and
-// the registry subjects the release's own evidence manifest names —
-// the release's claim, read, never reconstructed from whatever
+// The answer is the union of the assets that are no document about the
+// release and the registry subjects the release's own evidence manifest
+// names — the release's claim, read, never reconstructed from whatever
 // provenance happens to exist.
 //
 // An absence is returned rather than only logged because a dependency
 // judgment now says which surfaces it looked at and what was missing on
 // each, and "no release" is one of four different facts here — never
-// published, unreadable, assets unreadable, or published with nothing
-// naming its artifacts.
+// published, unreadable, assets unreadable, or published with no
+// artifact.
+//
+// A release with an asset that could not be read is not judged on the
+// rest (stele#252): the asset may be an artifact, an inventory or a
+// triage decision, and no other document answers for all three.
 func (la *levelArgs) releaseSubjects(
 	ctx context.Context, forge gh.Forge, out *command.Latch,
 ) releaseRead {
@@ -1736,7 +1513,7 @@ func (la *levelArgs) releaseSubjects(
 		if err != nil {
 			out.Logf("level: releases unreadable: %v", err)
 
-			return releaseRead{missing: fmt.Sprintf("this repository's releases could not be listed: %v", err)}
+			return releaseRead{missing: []string{fmt.Sprintf("this repository's releases could not be listed: %v", err)}}
 		}
 
 		tag = newestRelease(tags)
@@ -1745,170 +1522,94 @@ func (la *levelArgs) releaseSubjects(
 	if tag == "" {
 		out.Logf("level: this repository has published no release this tool can order")
 
-		return releaseRead{missing: "this repository has published no release this tool can order"}
+		return releaseRead{missing: []string{"this repository has published no release this tool can order"}}
 	}
 
-	listed, err := forge.ReleaseAssets(ctx, la.owner, la.name, tag)
+	contents, err := shipped.Read(ctx, forge, la.owner, la.name, tag)
 	if err != nil {
 		out.Logf("level: release %s: assets unreadable: %v", tag, err)
 
-		return releaseRead{missing: fmt.Sprintf("release %s was found and its assets could not be listed: %v", tag, err)}
+		return releaseRead{missing: []string{
+			fmt.Sprintf("release %s was found and its assets could not be listed: %v", tag, err),
+		}}
 	}
 
-	assets := make([]string, 0, len(listed))
-	for _, a := range listed {
-		assets = append(assets, a.Name)
+	if len(contents.Unread) > 0 {
+		out.Logf("level: release %s: %d asset(s) could not be read, so no artifact is judged", tag, len(contents.Unread))
+
+		return releaseRead{missing: unreadAssets(tag, contents.Unread)}
 	}
 
-	files := la.findManifest(ctx, forge, tag, assets, out)
-	subjects := make([]releaseSubject, 0, len(files))
+	read := releaseRead{tag: tag, contents: contents}
 
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		subjects = append(subjects, releaseSubject{
-			name: name, digest: files[name], listed: slices.Contains(assets, name),
-		})
+	for _, a := range contents.Artifacts {
+		read.subjects = append(read.subjects, releaseSubject{name: a.Name, digest: a.SHA256})
 	}
 
-	subjects = append(subjects, la.registrySubjects(ctx, forge, tag, assets, out)...)
+	slices.SortFunc(read.subjects, func(a, b releaseSubject) int { return strings.Compare(a.name, b.name) })
 
-	if len(subjects) == 0 {
-		out.Logf("level: release %s: no asset lists artifact digests, so its artifacts cannot be located", tag)
+	read.nameRegistrySubjects(out)
 
-		return releaseRead{missing: fmt.Sprintf(
-			"release %s publishes no asset listing artifact digests, so its artifacts cannot be located", tag,
-		)}
+	if len(read.subjects) > 0 {
+		return read
 	}
 
-	return releaseRead{tag: tag, assets: assets, subjects: subjects}
+	if read.registryUnread != "" {
+		return releaseRead{missing: []string{read.registryUnread}}
+	}
+
+	missing := fmt.Sprintf("release %s publishes no artifact: every one of its %d asset(s) is evidence about it,"+
+		" and it names none outside them", tag, len(contents.Documents))
+	out.Logf("level: %s", missing)
+
+	return releaseRead{missing: []string{missing}}
 }
 
-// registrySubjects reads what the release published somewhere other
-// than its assets, from the release's own evidence manifest — found BY
-// CONTENT, as the digest manifest is, and read through
-// evidence.Manifest.RegistrySubjects, the reader the assert walk uses.
-//
-// A release with no evidence manifest, or one in a schema this build
-// does not read, contributes none, and the walk says so by name.
-// It does not read them back out of the bundles: the level judges the
-// newest release only, and an old format there is a release to
-// re-cut, not a history to excuse.
-//
-// A search that stopped at its bound without finding a manifest is not
-// "no manifest", and it is not a blind surface either: the evidence
-// manifest is one publisher family's format, a stranger's release
-// never carries one, and so on any release longer than the bound the
-// search always ends there. Its files are judged as before; the walk
-// says plainly that registry subjects, if any, are not counted
-// (stele#373).
-func (la *levelArgs) registrySubjects(
-	ctx context.Context, forge gh.Forge, tag string, assets []string, out *command.Latch,
-) []releaseSubject {
-	search := la.findEvidenceManifest(ctx, forge, tag, assets)
-	if search.stopped {
-		out.Logf("level: release %s: stopped looking for an evidence manifest after %d of %d asset(s);"+
-			" registry subjects, if the release names any, are not counted", tag, maxManifestProbes, len(assets))
-
-		return nil
+// unreadAssets is the account a release surface owes for each asset that
+// could not be asked what it is, in name order.
+func unreadAssets(tag string, unread []shipped.Unread) []string {
+	out := make([]string, 0, len(unread))
+	for _, u := range unread {
+		out = append(out, fmt.Sprintf("release %s: asset %s could not be read, so whether it is an artifact or"+
+			" evidence about the release is unknown: %v", tag, u.Asset.Name, u.Err))
 	}
 
-	if search.manifest == nil {
-		out.Logf("level: release %s names no registry subjects (no evidence manifest this build reads)", tag)
-
-		return nil
-	}
-
-	listed := search.manifest.RegistrySubjects()
-
-	subjects := make([]releaseSubject, 0, len(listed))
-	for _, a := range listed {
-		subjects = append(subjects, releaseSubject{
-			name: a.Name + "@sha256:" + a.SHA256, digest: a.SHA256, registry: true,
-		})
-	}
-
-	return subjects
-}
-
-// manifestSearch is what looking through a release's assets for its
-// evidence manifest came to.
-type manifestSearch struct {
-	// manifest is the one found, nil when none was.
-	manifest *evidence.Manifest
-	// stopped is whether the bound ended the search with none found.
-	stopped bool
-}
-
-// findEvidenceManifest locates the release's evidence manifest BY
-// CONTENT: an asset that parses as one. Assets whose names suggest a
-// manifest are probed first, and the probe is bounded so this search
-// cannot download a whole release of binaries.
-func (la *levelArgs) findEvidenceManifest(
-	ctx context.Context, forge gh.Forge, tag string, assets []string,
-) manifestSearch {
-	ordered := hintedFirst(assets, "manifest")
-	bound := min(len(ordered), maxManifestProbes)
-
-	for _, a := range ordered[:bound] {
-		raw, err := forge.Asset(ctx, la.owner, la.name, tag, a)
-		if err != nil {
-			continue
-		}
-
-		if doc, err := evidence.Parse(raw); err == nil {
-			return manifestSearch{manifest: doc}
-		}
-	}
-
-	return manifestSearch{stopped: len(ordered[bound:]) > 0} // the caller says what that means
-}
-
-// findManifest locates the release's digest manifest BY CONTENT: an
-// asset whose lines parse as sha256sum records. Names are conventions
-// and a universal tool cannot require one.
-func (la *levelArgs) findManifest(
-	ctx context.Context, forge gh.Forge, tag string, assets []string, out *command.Latch,
-) map[string]string {
-	bound := min(len(assets), maxManifestProbes)
-
-	for _, a := range assets[:bound] {
-		raw, err := forge.Asset(ctx, la.owner, la.name, tag, a)
-		if err != nil {
-			continue
-		}
-
-		if got := parseDigestManifest(string(raw)); len(got) > 0 {
-			return got
-		}
-	}
-
-	if len(assets[bound:]) > 0 {
-		out.Logf("level: release %s: stopped looking for a digest manifest after %d asset(s)", tag, maxManifestProbes)
-	}
-
-	return nil
-}
-
-// parseDigestManifest reads sha256sum records, returning name→digest.
-// A document with any non-conforming line is not a manifest: partial
-// parsing would invent a subject set.
-func parseDigestManifest(text string) map[string]string {
-	out := map[string]string{}
-
-	for raw := range strings.Lines(text) {
-		line := strings.TrimSpace(raw)
-		if line == "" {
-			continue
-		}
-
-		fields := strings.Fields(line)
-		if len(fields) != 2 || !sha256HexRE.MatchString(fields[0]) {
-			return nil
-		}
-
-		out[strings.TrimPrefix(fields[1], "*")] = fields[0]
-	}
+	slices.Sort(out)
 
 	return out
+}
+
+// nameRegistrySubjects adds what the release published somewhere other
+// than its assets, from its own evidence manifest, read through
+// evidence.Manifest.RegistrySubjects, the reader the assert walk uses.
+//
+// A release with no evidence manifest contributes none, and the walk
+// says so by name. One in a schema this build does not read leaves them
+// unknown. Neither is read back out of the bundles: the level judges the
+// newest release only, and an old format there is a release to re-cut,
+// not a history to excuse.
+func (r *releaseRead) nameRegistrySubjects(out *command.Latch) {
+	manifests := r.contents.Of(shipped.EvidenceManifest)
+	if len(manifests) == 0 {
+		out.Logf("level: release %s names no registry subjects (no evidence manifest this build reads)", r.tag)
+	}
+
+	for _, d := range manifests {
+		manifest, err := evidence.Parse(d.Content)
+		if err != nil {
+			r.registryUnread = fmt.Sprintf("release %s: the evidence manifest %s could not be read, so what the release"+
+				" published outside its assets is unknown: %v", r.tag, d.Asset.Name, err)
+			out.Logf("level: %s", r.registryUnread)
+
+			return
+		}
+
+		for _, a := range manifest.RegistrySubjects() {
+			r.subjects = append(r.subjects, releaseSubject{
+				name: a.Name + "@sha256:" + a.SHA256, digest: a.SHA256, registry: true,
+			})
+		}
+	}
 }
 
 // newestRelease picks the highest released version by semver, never

@@ -23,6 +23,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/claims"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/releaseinputs"
 	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gitrepo"
@@ -370,7 +371,8 @@ func parseEmitArgs(ctx context.Context, e *emitEnv, mode string, args []string) 
 	case emitVSA:
 		fs.StringVar(&ea.tag, "tag", "", "release tag (required)")
 		fs.StringVar(&ea.subjects, "subjects", "", "sha256sum manifest of release subjects (required)")
-		fs.StringVar(&ea.sboms, "sboms", "", "sha256sum manifest of the release's SBOM assets (required)")
+		fs.StringVar(&ea.sboms, "sboms", "", "sha256sum manifest of the release's SBOM assets (required where"+
+			" the policy declares trust.decision, unless --sbom-assets is given; refused where it declares none)")
 		fs.StringVar(&ea.inventories, "inventories", "", command.InventoriesUsage)
 		fs.StringVar(&ea.signerPin, "signer-digest", "", "commit digest the signer identity is pinned at (required)")
 		fs.StringVar(&ea.out, "out", "", "write the predicate here instead of stdout")
@@ -541,6 +543,19 @@ func (ea *emitArgs) loadVSA() error {
 		return err
 	}
 
+	if uerr := releaseinputs.RefuseUndecided(ea.p,
+		releaseinputs.DecisionInput{Flag: "--sboms", Value: ea.sboms, States: releaseinputs.DecisionCandidates},
+		releaseinputs.DecisionInput{
+			Flag: "--sbom-assets", Value: ea.vsaIn.sbomSuffix, States: releaseinputs.DecisionCandidates,
+		},
+		releaseinputs.DecisionInput{Flag: "--inventories", Value: ea.inventories, States: releaseinputs.DecisionPlan},
+		releaseinputs.DecisionInput{
+			Flag: "--inventory-plan", Value: ea.vsaIn.inventoryPlan, States: releaseinputs.DecisionPlan,
+		},
+	); uerr != nil {
+		return uerr
+	}
+
 	switch {
 	case ea.sboms != "" && ea.vsaIn.sbomSuffix != "":
 		return errors.New("--sboms and --sbom-assets are exclusive — the SBOM manifest is stated once")
@@ -549,7 +564,7 @@ func (ea *emitArgs) loadVSA() error {
 		if err != nil {
 			return err
 		}
-	case ea.vsaIn.sbomSuffix == "":
+	case ea.p.Trust.Decision != nil && ea.vsaIn.sbomSuffix == "":
 		return errors.New("--sboms is required unless --sbom-assets names the release's own SBOM assets")
 	}
 

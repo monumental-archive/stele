@@ -11,6 +11,7 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/trust"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // ignores is a command that does nothing.
@@ -19,13 +20,14 @@ func ignores(context.Context, int, []string) error { return nil }
 func TestScriptedStore(t *testing.T) {
 	t.Parallel()
 
-	got, err := clitest.ScriptedStore{}.Bundles(t.Context(), "acme/widget", "")
+	got, err := clitest.ScriptedStore{}.Bundles(t.Context(), "acme/widget", "", verify.AbsenceMayPass)
 	if err != nil || len(got) != 1 || got[0].URI != "https://store.example/a" || string(got[0].Bundle) != "{}" {
 		t.Errorf("Bundles = %+v, %v, want the one empty bundle", got, err)
 	}
 
 	torn := errors.New("torn")
-	if got, err := (clitest.ScriptedStore{Err: torn}).Bundles(t.Context(), "acme/widget", ""); !errors.Is(err, torn) ||
+	refusing := clitest.ScriptedStore{Err: torn}
+	if got, err := refusing.Bundles(t.Context(), "acme/widget", "", verify.AbsenceMayPass); !errors.Is(err, torn) ||
 		got != nil {
 		t.Errorf("Bundles = %+v, %v, want the scripted refusal", got, err)
 	}

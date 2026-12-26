@@ -1,9 +1,10 @@
 // Release verification: every attestation against the pinned signer
 // identity, all four of verifying-artifacts' comparisons, the coverage
 // the policy's declaration asks for, the tag's commit as the one source
-// revision, and the release decision — the checks whose outputs are the only legal inputs to a
-// build-track verdict. Re-derived from SLSA v1.2 verifying-artifacts
-// with the canon's verify-release.yml as oracle, never transliterated.
+// revision, and the release decision — the checks whose outputs are the
+// only legal inputs to a build-track verdict. Re-derived from SLSA v1.2
+// verifying-artifacts with the canon's verify-release.yml as oracle,
+// never transliterated.
 
 package verify
 
@@ -217,6 +218,19 @@ type Published struct {
 	Contents Contents
 	// SBOMs is read only where the policy declares trust.decision.
 	SBOMs SBOMs
+	// Carried is the provenance the release publishes as its own assets.
+	Carried Carried
+}
+
+// Carried is what a release carries of its own attestations, where its
+// assets were read to learn it. The specification names the release itself
+// first among the places provenance is published.
+type Carried struct {
+	// Bundles are the Sigstore bundles, each at its asset's address.
+	Bundles []StoredBundle
+	// Envelopes counts the attestations in no bundle, which the trust
+	// layer has no way to verify.
+	Envelopes int
 }
 
 // Release verifies one published release like a stranger: rel is what
@@ -302,10 +316,14 @@ func releaseProvenance(
 
 	prov := newProvenancePass(p, c, rel, pins)
 
+	if err := prov.carry(rel.Carried.Bundles, bv); err != nil {
+		return nil, nil, err
+	}
+
 	for _, s := range subjects {
-		bundles, err := store.Bundles(ctx, c.Slug(), s.SHA256)
+		bundles, err := prov.published(ctx, s, store)
 		if err != nil {
-			return nil, nil, fmt.Errorf("verify: %s: no attestation retrievable: %w", s.Name, err)
+			return nil, nil, err
 		}
 
 		if err := prov.subject(s, bundles, bv, log); err != nil {
@@ -355,8 +373,14 @@ type provenancePass struct {
 	refs     []string
 	manifest map[string]bool
 	covered  map[string]bool
-	seen     map[string]bool
-	opened   []Ref
+	// seen is each bundle opened, by its content.
+	seen map[string]bool
+	// carried are the release's own provenance bundles, by the digests
+	// their statements name, and envelopes the attestations it carries
+	// that no pass can verify.
+	carried   map[string][]StoredBundle
+	envelopes int
+	opened    []Ref
 }
 
 func newProvenancePass(p *policy.Policy, c Coords, rel *Published, pins Pins) *provenancePass {
@@ -371,6 +395,9 @@ func newProvenancePass(p *policy.Policy, c Coords, rel *Published, pins Pins) *p
 		manifest: map[string]bool{},
 		covered:  map[string]bool{},
 		seen:     map[string]bool{},
+
+		carried:   map[string][]StoredBundle{},
+		envelopes: rel.Carried.Envelopes,
 	}
 
 	for _, r := range p.Build.Refs {
@@ -417,46 +444,92 @@ func (pp *provenancePass) identity(stmt *intoto.Statement) (trust.Identity, erro
 	return trust.Identity{SAN: workflowSAN(pp.signer, ref), Issuer: *pp.p.Issuer}, nil
 }
 
-// subject verifies every provenance bundle the store holds for one
-// subject. Bundles already verified under another subject are
-// skipped by content digest, exactly once each.
-func (pp *provenancePass) subject(s Subject, bundles []StoredBundle, bv BundleVerifier, log Logf) error {
+// carry files the release's own provenance bundles under each digest
+// their statements name.
+func (pp *provenancePass) carry(bundles []StoredBundle, bv BundleVerifier) error {
 	for _, sb := range bundles {
-		stmtPeek, err := bv.Peek(sb.Bundle)
+		p, err := PeekBundle(sb, bv)
 		if err != nil {
-			return fmt.Errorf("verify: %s: unreadable bundle in the store: %w", s.Name, err)
+			return fmt.Errorf("verify: what the release carries: %w", err)
 		}
 
-		peek, err := intoto.Parse(stmtPeek)
-		if err != nil {
-			return fmt.Errorf("verify: %s: bundle payload is not a statement: %w", s.Name, err)
-		}
-
-		// Selection only: other predicate types over the same subject
-		// (the VSA itself, VEX) are claims, not the evidence this
-		// verification opens. Nothing peeked informs a verdict — the
-		// judged bytes below come from the verified payload.
-		if peek.PredicateType == nil || *peek.PredicateType != provenance.PredicateType {
+		if !p.IsProvenance() {
 			continue
 		}
 
-		bsha := sha256Hex(sb.Bundle)
-		if pp.seen[bsha] {
-			continue
-		}
-
-		if err := pp.verifyBundle(s, sb, peek, bsha, bv, log); err != nil {
-			return err
+		for _, digest := range p.Digests() {
+			pp.carried[digest] = append(pp.carried[digest], sb)
 		}
 	}
 
 	return nil
 }
 
+// published is every bundle over one subject, wherever it is published:
+// the store's, then the release's own. A store that holds nothing leaves
+// the release's to prove it; one that could not be read does not, since a
+// bundle nobody saw may be the one to refuse.
+func (pp *provenancePass) published(ctx context.Context, s Subject, store *StoreView) ([]StoredBundle, error) {
+	carried := pp.carried[s.SHA256]
+
+	// The store waits for an attestation just published. With the
+	// release's own in hand there is nothing to wait for.
+	read := store.Bundles
+	if len(carried) > 0 {
+		read = store.BundlesNow
+	}
+
+	stored, err := read(ctx, pp.c.Slug(), s.SHA256)
+
+	switch {
+	case err == nil, errors.Is(err, ErrNothingStored) && len(carried) > 0:
+		return slices.Concat(stored, carried), nil
+	case errors.Is(err, ErrNothingStored):
+		return nil, fmt.Errorf("verify: %s: no attestation retrievable: %w%s", s.Name, err, pp.unverifiable())
+	}
+
+	return nil, fmt.Errorf("verify: %s: no attestation retrievable: %w", s.Name, err)
+}
+
+// unverifiable ends a refusal for want of provenance where the release
+// carries attestations this build cannot read as such, so that nobody is
+// told to look for evidence that is there.
+func (pp *provenancePass) unverifiable() string {
+	if pp.envelopes == 0 {
+		return ""
+	}
+
+	return fmt.Sprintf(", and the release carries %d attestation(s) in a form this build does not verify", pp.envelopes)
+}
+
+// subject verifies every provenance bundle published for one subject.
+// Bundles already verified, under another subject or from another place,
+// are skipped by content, exactly once each.
+func (pp *provenancePass) subject(s Subject, bundles []StoredBundle, bv BundleVerifier, log Logf) error {
+	for _, sb := range bundles {
+		p, err := PeekBundle(sb, bv)
+		if err != nil {
+			return fmt.Errorf("verify: %s: %w", s.Name, err)
+		}
+
+		if !p.IsProvenance() || pp.seen[p.content] {
+			continue
+		}
+
+		if err := pp.verifyBundle(s, sb, p.stmt, bv, log); err != nil {
+			return err
+		}
+
+		pp.seen[p.content] = true
+	}
+
+	return nil
+}
+
 func (pp *provenancePass) verifyBundle(
-	s Subject, sb StoredBundle, peek *intoto.Statement, bsha string, bv BundleVerifier, log Logf,
+	s Subject, sb StoredBundle, claimed *intoto.Statement, bv BundleVerifier, log Logf,
 ) error {
-	signer, err := pp.identity(peek)
+	signer, err := pp.identity(claimed)
 	if err != nil {
 		return fmt.Errorf("verify: %s: %w", s.Name, err)
 	}
@@ -514,7 +587,7 @@ func (pp *provenancePass) verifyBundle(
 			s.Name, rev, pp.c.Tag, pp.commit)
 	}
 
-	pp.seen[bsha] = true
+	bsha := sha256Hex(sb.Bundle)
 	pp.opened = append(pp.opened, Ref{URI: sb.URI, SHA256: bsha})
 	log("verify: provenance %s verified (via %s)", bsha[:12], s.Name)
 
@@ -690,7 +763,7 @@ func (pp *provenancePass) close(subjects []Subject) error {
 		}
 
 		if !pp.covered[key] {
-			return fmt.Errorf("verify: %s: no verified provenance covers this subject", s.Name)
+			return fmt.Errorf("verify: %s: no verified provenance covers this subject%s", s.Name, pp.unverifiable())
 		}
 	}
 
