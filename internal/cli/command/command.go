@@ -9,9 +9,11 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -93,17 +95,14 @@ func (n *Node) Synopsis() string {
 		return entry(verbIndent, verbWidth, "stele "+n.Name, n.About)
 	}
 
-	var longest int
-	for _, name := range n.names() {
-		longest = max(longest, len(name))
-	}
+	longest := slices.MaxFunc(n.names(), func(a, b string) int { return cmp.Compare(len(a), len(b)) })
 
 	var block strings.Builder
 
 	block.WriteString(entry(verbIndent, verbWidth, "stele "+n.Name+" <"+n.Noun+">", n.About))
 
 	for _, sub := range n.Subs {
-		block.WriteString(entry(subIndent, longest+subGap, sub.Name, sub.About))
+		block.WriteString(entry(subIndent, len(longest)+subGap, sub.Name, sub.About))
 	}
 
 	block.WriteString("\n")

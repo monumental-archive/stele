@@ -379,8 +379,10 @@ func TestStoreAttestorTriesEveryPair(t *testing.T) {
 	candidates := []assert.Candidate{{Identity: "a"}, {Identity: "b"}}
 
 	for name, tt := range map[string]struct{ holds, want string }{
-		"the last of them": {holds: "2 under b"},
-		"none of them":     {want: "not 2 under b"},
+		"the last of them":                      {holds: "2 under b"},
+		"one a later candidate would not prove": {holds: "2 under a"},
+		"one a later bundle would not match":    {holds: "1 under b"},
+		"none of them":                          {want: "not 2 under b"},
 	} {
 		err := assert.NewStoreAttestor(two, pairBV{holds: tt.holds}, "").Verify(
 			t.Context(), "acme", "widget", "", candidates, "",

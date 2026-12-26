@@ -11,6 +11,7 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitfetch"
+	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/osv"
@@ -85,6 +86,18 @@ func TestLevelSourceSays(t *testing.T) {
 	source := func(extra ...string) []string { return append([]string{"source", "--repo", "acme/widget"}, extra...) }
 	swaps := []string{w.commit, "FOUNDED", w.commit[:12], "FOUNDED", tip[:12], "TIP"}
 
+	// What git says of a branch that is not there is git's to word.
+	const absent = "refs/heads/trunk"
+
+	hist, err := gitrepo.Open(t.Context(), w.repo.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, unlisted := hist.Revisions(t.Context(), absent, time.Time{})
+	_, unwalked := hist.Snapshot(t.Context(), absent, defaultNotesRef)
+	unread := []string{unlisted.Error(), "REVISIONS REFUSED", unwalked.Error(), "SNAPSHOT REFUSED"}
+
 	governed := &approvalsForge{parties: map[string]int{w.commit: 2}, missing: map[string]bool{tip: true}}
 	governed.rules = []byte(`[{"type": "non_fast_forward"},
 		{"type": "pull_request", "parameters": {"required_approving_review_count": 1}}]`)
@@ -106,7 +119,7 @@ func TestLevelSourceSays(t *testing.T) {
 		"source-no-trust":   {e: untrusted, args: source()},
 		"source-bare-ref":   {e: world(&levelForge{}), args: source("--ref", "main")},
 		"source-no-branch": {
-			e: world(&levelForge{}), args: source("--ref", "refs/heads/trunk"), swaps: []string{"\x1f", "|"},
+			e: world(&levelForge{}), args: source("--ref", absent), swaps: unread,
 		},
 		"source-no-subject":  {e: world(&levelForge{}), args: []string{"source"}},
 		"source-two-subject": {e: world(&levelForge{}), args: source("--org", "acme")},

@@ -546,12 +546,13 @@ func (r *inventoriesRun) write(name string, document *sbom.Document) error {
 	}
 
 	f, err := r.dst.Create(name)
-	if err == nil {
-		err = command.EncodeInto(f, func(w io.Writer) error { return jsonx.Encode(w, document) })
-	}
-
 	if err != nil {
 		return fmt.Errorf("derive inventories: --out-dir: %w", err)
+	}
+
+	//mutants:unreachable empty_block 108 {...} {} a file just created refuses a write only on a full or failing disk
+	if err := command.EncodeInto(f, func(w io.Writer) error { return jsonx.Encode(w, document) }); err != nil {
+		return fmt.Errorf("derive inventories: --out-dir: %s: %w", name, err)
 	}
 
 	return nil
