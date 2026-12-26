@@ -36,6 +36,7 @@ func PeekBundle(sb StoredBundle, p Peeker) (*PeekedBundle, error) {
 	}
 
 	content, err := jsonx.Marshal(value)
+	//mutants:unreachable empty_block 16 {...} {} what jsonx.Value decoded, jsonx.Marshal writes
 	if err != nil {
 		return nil, fmt.Errorf("unreadable bundle at %s: %w", sb.URI, err)
 	}

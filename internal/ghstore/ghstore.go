@@ -121,7 +121,7 @@ func (c *Client) Bundles(
 
 		// Only this answer ends the read early: a store that failed to
 		// answer is asked again.
-		if absence == verify.AbsenceIsAnswer && errors.Is(err, verify.ErrNothingStored) {
+		if bool(absence) && errors.Is(err, verify.ErrNothingStored) {
 			return nil, fmt.Errorf("ghstore: %s: %w", c.Base+path, err)
 		}
 

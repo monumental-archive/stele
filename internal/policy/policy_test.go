@@ -111,6 +111,8 @@ func TestLoadBuildRefs(t *testing.T) {
 	for refs, want := range map[string][]string{
 		`["refs/tags/{tag}"]`:                      {"refs/tags/v1.2.3"},
 		`["refs/heads/trunk"]`:                     {"refs/heads/trunk"},
+		`["refs/heads/{owner}"]`:                   {"refs/heads/acme"},
+		`["refs/tags/{version}"]`:                  {"refs/tags/1.2.3"},
 		`["refs/tags/{tag}", "refs/heads/{repo}"]`: {"refs/tags/v1.2.3", "refs/heads/widget"},
 	} {
 		p, err := policyfile.Load([]byte(mutate(t, tagBuilds, `"refs": `+refs)))
@@ -389,7 +391,8 @@ func TestLoadRefusals(t *testing.T) {
 		},
 		{
 			"build artifacts empty", tagBuilds, tagBuilds + `, "artifacts": []`,
-			"build.artifacts is empty — a build claiming no file of its release claims nothing",
+			"build.artifacts is empty — a build claiming no file of its release claims nothing; leave it out to claim every" +
+				" artifact the forge lists",
 		},
 		{
 			"a build artifact in a directory", tagBuilds, tagBuilds + `, "artifacts": ["dist/*"]`,

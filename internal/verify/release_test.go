@@ -299,6 +299,13 @@ func TestReleaseRefusals(t *testing.T) {
 			"no path@ref",
 		},
 		{
+			"builder.id names a workflow whose name begins with the signer's",
+			func(w *releaseWorld) {
+				dig(w.provStmt, "predicate", "runDetails", "builder")["id"] = "https://github.com/" + signerWF + "x@" + signerPin
+			},
+			"builder.id does not name the trusted signer",
+		},
+		{
 			"builder.id names a foreign builder",
 			func(w *releaseWorld) {
 				dig(w.provStmt, "predicate", "runDetails", "builder")["id"] = "https://github.com/mallory/b@x"
@@ -383,7 +390,7 @@ func TestReleaseRefusals(t *testing.T) {
 				w.provStmt["subject"] = append(asList(w.provStmt["subject"]),
 					map[string]any{"name": "odd", "digest": map[string]any{"gitCommit": srcRev}})
 			},
-			"no sha256 digest",
+			"verify: app.tar.gz: statement subject carries no sha256 digest",
 		},
 		{
 			"a subject no provenance covers",

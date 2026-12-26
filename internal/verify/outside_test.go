@@ -7,6 +7,7 @@ package verify_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -294,6 +295,15 @@ func TestReleaseHoldsTheBuildToTheDeclaredRefs(t *testing.T) {
 			},
 		},
 		{
+			name: "a signer in a repository whose name begins with this one's",
+			shape: func(_ *testing.T, w *outsideWorld) {
+				w.signer = "cli/cli-signer/.github/workflows/sign.yml"
+				at := "https://github.com/" + w.signer + "@" + pin
+				w.san, w.ext.BuildSignerDigest, w.pins.Signer = at, pin, pin
+				dig(w.stmt, "predicate", "runDetails", "builder")["id"] = at
+			},
+		},
+		{
 			name: "a signer in another repository, at a ref",
 			shape: func(_ *testing.T, w *outsideWorld) {
 				w.signer, w.san, w.pins.Signer = foreign, "https://github.com/"+foreign+"@refs/heads/trunk", pin
@@ -561,15 +571,40 @@ func TestReleaseCoverage(t *testing.T) {
 	}
 }
 
-// TestReleaseWithNoStanceIsStrict: a stance nobody set is not the lax one.
-func TestReleaseWithNoStanceIsStrict(t *testing.T) {
+// TestReleaseUnderNoKnownStanceIsStrict: only the lax stance, by its own
+// name, loosens anything.
+func TestReleaseUnderNoKnownStanceIsStrict(t *testing.T) {
 	t.Parallel()
 
-	w := builtOnTrunk(t)
+	for _, stance := range []verify.Coverage{"", "exact", "unheard-of"} {
+		w := builtOnTrunk(t)
 
-	_, err := w.verified(t, verify.Contents{Subjects: w.attested(t)[1:]})
-	if want := "verify: provenance covers a subject this release does not claim"; err == nil || err.Error() != want {
-		t.Errorf("Release = %v, want %q", err, want)
+		_, err := w.verified(t, verify.Contents{Subjects: w.attested(t)[1:], Coverage: stance})
+		if want := "verify: provenance covers a subject this release does not claim"; err == nil || err.Error() != want {
+			t.Errorf("Release under %q = %v, want %q", stance, err, want)
+		}
+
+		// Its files under other names than the statement's, too.
+		renamed := w.attested(t)
+		renamed[0].Name = "renamed.deb"
+
+		if _, err := w.verified(t, verify.Contents{Subjects: renamed, Coverage: stance}); err == nil {
+			t.Errorf("Release under %q took a file by its digest alone", stance)
+		}
+	}
+}
+
+// TestTheReportsWords: what a report states of a verdict's reach is read
+// by other programs, so the words are a promise.
+func TestTheReportsWords(t *testing.T) {
+	t.Parallel()
+
+	got := []string{
+		string(verify.CoverageExact), string(verify.CoverageListed), string(verify.OriginManifest),
+		string(verify.OriginListing), string(verify.OriginDeclared), string(verify.OriginGiven),
+	}
+	if want := []string{"exact", "listed", "manifest", "listing", "declared", "given"}; !slices.Equal(got, want) {
+		t.Errorf("the words are %q, want %q", got, want)
 	}
 }
 
@@ -697,6 +732,12 @@ func TestReleaseReadsProvenanceTheReleaseCarries(t *testing.T) {
 			want: subject + "no attestation retrievable: torn",
 		},
 		{
+			name:    "a store that could not be read, and nothing carried",
+			store:   func(verify.StoredBundle) ([]verify.StoredBundle, error) { return nil, fakeError("torn") },
+			carried: func(*testing.T, verify.StoredBundle) verify.Carried { return verify.Carried{} },
+			want:    subject + "no attestation retrievable: torn",
+		},
+		{
 			name:    "proof in bare envelopes alone",
 			store:   func(verify.StoredBundle) ([]verify.StoredBundle, error) { return nil, verify.ErrNothingStored },
 			carried: func(*testing.T, verify.StoredBundle) verify.Carried { return verify.Carried{Envelopes: 2} },
@@ -715,9 +756,9 @@ func TestReleaseReadsProvenanceTheReleaseCarries(t *testing.T) {
 				t.Helper()
 
 				// Another claim about the same files is no provenance.
-				other := (&fakeBundle{Stmt: mustJSON(t, map[string]any{
-					"_type": "https://in-toto.io/Statement/v1", "predicateType": "https://in-toto.io/attestation/release/v0.2",
-				})}).bytes(t)
+				stmt := recorded(t, "cli-v2.108.0-provenance.json")
+				stmt["predicateType"] = "https://in-toto.io/attestation/release/v0.2"
+				other := (&fakeBundle{Stmt: mustJSON(t, stmt)}).bytes(t)
 
 				return verify.Carried{Bundles: []verify.StoredBundle{{URI: own.URI, Bundle: other}}}
 			},
@@ -776,17 +817,33 @@ func TestReleaseReadsProvenanceTheReleaseCarries(t *testing.T) {
 // TestACarriedBundleIsNotWaitedFor: the store's wait is for an attestation
 // just published, and a subject whose proof the release carries has none to
 // wait for. A store that failed to answer is another matter, and is asked
-// again.
+// again; and a subject whose proof is nowhere yet is waited for.
 func TestACarriedBundleIsNotWaitedFor(t *testing.T) {
 	t.Parallel()
 
-	for name, answers := range map[string][]int{
-		"nothing stored":                       {http.StatusNotFound},
-		"a store that is down, then answering": {http.StatusServiceUnavailable, http.StatusNotFound},
-		"a throttle, then nothing stored":      {http.StatusTooManyRequests, http.StatusNotFound},
+	const (
+		absent = http.StatusNotFound
+		down   = http.StatusServiceUnavailable
+	)
+
+	for _, tt := range []struct {
+		name    string
+		answers []int
+		// bare is a release that carries nothing.
+		bare bool
+	}{
+		{name: "nothing stored", answers: []int{absent}},
+		{name: "a store that is down, then answering", answers: []int{down, absent}},
+		{name: "a throttle, then nothing stored", answers: []int{http.StatusTooManyRequests, absent}},
+		{
+			name: "nothing stored, and nothing carried", bare: true,
+			answers: slices.Repeat([]int{absent}, ghstore.DefaultAttempts),
+		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+
+			answers := tt.answers
 
 			var asked atomic.Int32
 
@@ -807,15 +864,19 @@ func TestACarriedBundleIsNotWaitedFor(t *testing.T) {
 			}
 
 			w := builtOnTrunk(t)
-			own := verify.StoredBundle{URI: "https://dl.example/provenance.json", Bundle: w.bundle(t).bytes(t)}
+
+			var own verify.Carried
+			if !tt.bare {
+				own = carrying(t, verify.StoredBundle{URI: "https://dl.example/provenance.json", Bundle: w.bundle(t).bytes(t)})
+			}
 
 			got, err := verify.Release(t.Context(), w.policy(t), w.coords, &verify.Published{
 				Commit:   w.commit,
 				Contents: verify.Contents{Subjects: w.attested(t)[:1], Coverage: verify.CoverageListed},
-				Carried:  carrying(t, own),
+				Carried:  own,
 			}, w.pins, verify.NewStoreView(store), fakeBV{}, discardLog)
-			if err != nil || len(got.InputAttestations()) != 1 {
-				t.Errorf("Release = %+v, %v, want the release proved by what it carries", got, err)
+			if tt.bare != errors.Is(err, verify.ErrNothingStored) || (got == nil) != tt.bare {
+				t.Errorf("Release = %+v, %v, want it proved by what it carries, or refused for want of it", got, err)
 			}
 
 			if int(asked.Load()) != len(answers) {

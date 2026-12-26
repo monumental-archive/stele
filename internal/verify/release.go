@@ -414,34 +414,37 @@ func newProvenancePass(p *policy.Policy, c Coords, rel *Published, pins Pins) *p
 	return pp
 }
 
-// identity is who one provenance statement must be signed by. A signer
-// in another repository is pinned at a commit. One in the repository
-// under verification runs at the ref the build ran at, which only the
-// statement says: read from the bytes as peeked, it chooses the identity
-// the certificate is then proven to carry, and read again from the
-// verified bytes it must choose the same one.
-func (pp *provenancePass) identity(stmt *intoto.Statement) (trust.Identity, error) {
-	ref := pp.pins.Signer
-
-	if pp.c.holds(pp.signer) {
-		pred, err := provenance.Parse(stmt.Predicate)
-		if err != nil {
-			return trust.Identity{}, fmt.Errorf("provenance predicate: %w", err)
-		}
-
-		if verr := pred.Validate(); verr != nil {
-			return trust.Identity{}, verr
-		}
-
-		wf, err := entryWorkflow(pred)
-		if err != nil {
-			return trust.Identity{}, err
-		}
-
-		ref = *wf.Ref
+// signerAt is who a build at one ref is signed by: a signer in the
+// repository under verification runs at that ref, and one in another
+// repository is pinned at a commit, whatever the ref.
+func (pp *provenancePass) signerAt(ref string) trust.Identity {
+	if !pp.c.holds(pp.signer) {
+		ref = pp.pins.Signer
 	}
 
-	return trust.Identity{SAN: workflowSAN(pp.signer, ref), Issuer: *pp.p.Issuer}, nil
+	return trust.Identity{SAN: workflowSAN(pp.signer, ref), Issuer: *pp.p.Issuer}
+}
+
+// identity is who one provenance statement must be signed by. Which ref
+// the build ran at only the statement says: read here from the bytes as
+// peeked, it chooses the identity the certificate is then proven to carry,
+// and checkWorkflowParam holds the verified bytes to it.
+func (pp *provenancePass) identity(claimed *intoto.Statement) (trust.Identity, error) {
+	pred, err := provenance.Parse(claimed.Predicate)
+	if err != nil {
+		return trust.Identity{}, fmt.Errorf("provenance predicate: %w", err)
+	}
+
+	if verr := pred.Validate(); verr != nil {
+		return trust.Identity{}, verr
+	}
+
+	wf, err := entryWorkflow(pred)
+	if err != nil {
+		return trust.Identity{}, err
+	}
+
+	return pp.signerAt(*wf.Ref), nil
 }
 
 // carry files the release's own provenance bundles under each digest
@@ -495,11 +498,13 @@ func (pp *provenancePass) published(ctx context.Context, s Subject, store *Store
 // carries attestations this build cannot read as such, so that nobody is
 // told to look for evidence that is there.
 func (pp *provenancePass) unverifiable() string {
-	if pp.envelopes == 0 {
-		return ""
+	if pp.envelopes > 0 {
+		return fmt.Sprintf(
+			", and the release carries %d attestation(s) in a form this build does not verify", pp.envelopes,
+		)
 	}
 
-	return fmt.Sprintf(", and the release carries %d attestation(s) in a form this build does not verify", pp.envelopes)
+	return ""
 }
 
 // subject verifies every provenance bundle published for one subject.
@@ -512,7 +517,11 @@ func (pp *provenancePass) subject(s Subject, bundles []StoredBundle, bv BundleVe
 			return fmt.Errorf("verify: %s: %w", s.Name, err)
 		}
 
-		if !p.IsProvenance() || pp.seen[p.content] {
+		if !p.IsProvenance() {
+			continue // another claim about the same subject
+		}
+
+		if pp.seen[p.content] {
 			continue
 		}
 
@@ -557,19 +566,12 @@ func (pp *provenancePass) verifyBundle(
 		return fmt.Errorf("verify: %s: verified payload is not provenance", s.Name)
 	}
 
-	switch stated, serr := pp.identity(stmt); {
-	case serr != nil:
-		return fmt.Errorf("verify: %s: %w", s.Name, serr)
-	case stated != signer:
-		return fmt.Errorf("verify: %s: the verified provenance was built at another ref than it was signed at", s.Name)
-	}
-
 	pred, perr := provenance.Parse(stmt.Predicate)
 	if perr != nil {
 		return fmt.Errorf("verify: %s: provenance predicate: %w", s.Name, perr)
 	}
 
-	if cerr := pp.checkPredicate(s, pred, verified); cerr != nil {
+	if cerr := pp.checkPredicate(s, pred, signer, verified); cerr != nil {
 		return cerr
 	}
 
@@ -647,7 +649,9 @@ func (pp *provenancePass) checkCertificate(s Subject, verified *trust.Verified) 
 // expectation the policy's, filled for the release, or the certificate's
 // that the same verification returned, because a stranger has no run
 // identity to inherit (docs/policy-schema.md, disagreement 2).
-func (pp *provenancePass) checkPredicate(s Subject, pred *provenance.Predicate, verified *trust.Verified) error {
+func (pp *provenancePass) checkPredicate(
+	s Subject, pred *provenance.Predicate, signer trust.Identity, verified *trust.Verified,
+) error {
 	if err := pred.Validate(); err != nil {
 		return fmt.Errorf("verify: %s: %w", s.Name, err)
 	}
@@ -681,7 +685,7 @@ func (pp *provenancePass) checkPredicate(s Subject, pred *provenance.Predicate, 
 		}
 	}
 
-	return pp.checkWorkflowParam(s, pred, verified)
+	return pp.checkWorkflowParam(s, pred, signer, verified)
 }
 
 // entryWorkflow reads the workflow a build was started from out of its
@@ -711,14 +715,20 @@ func entryWorkflow(pred *provenance.Predicate) (*externalWorkflow, error) {
 }
 
 // checkWorkflowParam asserts the workflow identity inside
-// externalParameters: the ref is one the policy declares releases are
-// built at, the repository is the release's, and ref and path are the
-// certificate's own build config — binding the provenance content to
-// the certificate that vouched for it.
-func (pp *provenancePass) checkWorkflowParam(s Subject, pred *provenance.Predicate, verified *trust.Verified) error {
+// externalParameters: the ref is the one the signer was chosen by and one
+// the policy declares releases are built at, the repository is the
+// release's, and ref and path are the certificate's own build config —
+// binding the provenance content to the certificate that vouched for it.
+func (pp *provenancePass) checkWorkflowParam(
+	s Subject, pred *provenance.Predicate, signer trust.Identity, verified *trust.Verified,
+) error {
 	wf, err := entryWorkflow(pred)
 	if err != nil {
 		return fmt.Errorf("verify: %s: %w", s.Name, err)
+	}
+
+	if signer != pp.signerAt(*wf.Ref) {
+		return fmt.Errorf("verify: %s: the verified provenance was built at another ref than it was signed at", s.Name)
 	}
 
 	if !slices.Contains(pp.refs, *wf.Ref) {
