@@ -30,7 +30,10 @@ type publishingForge struct {
 	// predicate is what the store's statements claim, provenance where it
 	// is empty.
 	predicate string
-	storeErr  error
+	// names is the file whose digest the store's statements name, where
+	// that is not the one they are stored under.
+	names    string
+	storeErr error
 	// listed is each release whose files were asked for.
 	listed []string
 }
@@ -54,6 +57,10 @@ func (f *publishingForge) Attestations(_ context.Context, _, _, digest string) (
 	predicate := f.predicate
 	if predicate == "" {
 		predicate = provenanceType
+	}
+
+	if f.names != "" {
+		digest = named(f.names).SHA256
 	}
 
 	return []jsonx.Raw{jsonx.Raw(statementBundle(predicate, digest))}, nil
@@ -214,6 +221,12 @@ func TestListedWalkFindings(t *testing.T) {
 
 		return f
 	}
+	misfiled := func() *publishingForge {
+		f := publishing()
+		f.names = "a.tar.gz"
+
+		return f
+	}
 	refused := func(change func(*fakeDeep)) *fakeDeep {
 		d := &fakeDeep{}
 		change(d)
@@ -246,6 +259,12 @@ func TestListedWalkFindings(t *testing.T) {
 			want: []string{
 				"provenance: no provenance is published for a.tar.gz (sha256:" + named("a.tar.gz").SHA256 +
 					"); b.tar.gz (sha256:" + named("b.tar.gz").SHA256 + ")",
+			},
+		},
+		{
+			name: "stored provenance over another digest", run: listedRun{forge: misfiled()},
+			want: []string{
+				"provenance: no provenance is published for b.tar.gz (sha256:" + named("b.tar.gz").SHA256 + ")",
 			},
 		},
 		{name: "a file the build does not claim", run: listedRun{forge: withScript(), claims: []string{"*.tar.gz"}}},
