@@ -53,8 +53,8 @@ func TestADebtFileIsRefusedInTheTargetsName(t *testing.T) {
 		args   []string
 	}{
 		{targetImageFacts, nil},
-		{targetEvidence, []string{"--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir}},
-		{targetBlastRadius, []string{"--org", "acme", "--policy", blast.policy, "--vex", blast.vex, "--snapshot", blast.dir}},
+		{targetEvidence, []string{"--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir}},
+		{targetBlastRadius, []string{"--org", "acme", "--policy", blast.Policy, "--vex", blast.vex, "--snapshot", blast.Dir}},
 		{targetPlans, []string{"--policy", plans.policy, "--classes", "wasm-npm"}},
 		{targetPermissions, []string{"--policy", checkout.policy, "--tree", checkout.root}},
 		{targetPublished, []string{
@@ -218,7 +218,7 @@ func TestAFetchDirectoryThatStaysIsSaid(t *testing.T) {
 	tagsWorld(t, e)
 
 	policy := tagsPolicy(t)
-	root := stageFile(t, filepath.Join(t.TempDir(), "root.json"), `{}`)
+	root := clitest.NewInputs(t).Root
 
 	// widget is fetched and judged; zone is not there to fetch.
 	withForge(e.Env, &listedForge{repos: []string{"widget", "zone"}})

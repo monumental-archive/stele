@@ -13,7 +13,7 @@ import (
 )
 
 // storeShaped answers as the forge's attestation stores answered for
-// the stele#402 measurement (internal/cli/testdata/base-images): an
+// the stele#402 measurement (internal/cli/verifycmd/testdata/base-images): an
 // image whose package is not a repository — lab-pg, published by
 // release-lab — is held by its publishing repository's store and by
 // the owner's, while the store named after the package does not exist,

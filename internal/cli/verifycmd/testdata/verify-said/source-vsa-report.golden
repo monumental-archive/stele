@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+{"target":"verify source-vsa","subject":"acme/widget@v1.2.3","verdict":"PASS","population":{"size":1,"source":"evidence","detail":"release tag"},"facts":[{"name":"trustedRoot","value":"file ROOT"},{"name":"trustedRootSha256","value":"e0bc7dff230ef5e936af89093301678fd3ee3100fb3d4a45431a04bfde1f7f3b"},{"name":"sourceRevision","value":"COMMIT"},{"name":"verifiedLevels","value":"SLSA_SOURCE_LEVEL_3 ORG_SOURCE_GATED"}]}
+--- stderr
+verify: link at COMMIT verified
+verify: chain acme/widget: 1 link(s) verified, ledger walk 1/1
+verify: source verdict acme/widget@v1.2.3: commit COMMIT, levels [SLSA_SOURCE_LEVEL_3 ORG_SOURCE_GATED]

@@ -1,0 +1,19 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "subject": [
+    {
+      "name": "app.spdx.json",
+      "digest": {
+        "sha256": "SBOM_SHA"
+      }
+    }
+  ],
+  "predicateType": "https://acme.example/attestations/release-decision/v1",
+  "predicate": {
+    "tag": "TAG",
+    "classes": ["oci-image"],
+    "conclusion": "OPEN",
+    "decidedAt": "2026-08-01T00:00:00Z",
+    "proofs": {}
+  }
+}

@@ -32,13 +32,13 @@ func auditPolicy(t *testing.T, doc string) *assert.Policy {
 // policyModes is every mode that reads the policy document.
 func policyModes() [][]string {
 	return [][]string{
-		{verbVerify, modeRelease},
-		{verbVerify, modeVSA},
-		{verbVerify, modeSourceVSA},
-		{verbVerify, modeChain},
-		{verbVerify, modeRepro},
-		{verbVerify, modeBase},
-		{verbVerify, modePolicy},
+		{"verify", "release"},
+		{"verify", "vsa"},
+		{"verify", "source-vsa"},
+		{"verify", "chain"},
+		{"verify", "repro"},
+		{"verify", "base"},
+		{"verify", "policy"},
 		{verbEmit, emitChain},
 		{verbEmit, emitChainAppend},
 		{verbEmit, emitVSA},
@@ -117,9 +117,11 @@ func TestVerbsRefuseAnUndeclaredSection(t *testing.T) {
 
 	dir := t.TempDir()
 	smallest := clitest.WritePolicy(t, "{"+clitest.MinimalMembers+"}")
-	root := stageFile(t, filepath.Join(dir, "root.json"), `{}`)
-	lines := stageFile(t, filepath.Join(dir, "lines"), subjectSHA+"  app.tar.gz\n")
-	links := filepath.Dir(stageFile(t, filepath.Join(dir, "links", "x"), ""))
+	links := filepath.Join(dir, "links")
+	clitest.WriteTree(t, links, map[string]string{"x": ""})
+
+	px := clitest.NewInputs(t)
+	root, lines := px.Root, px.Subjects
 	pin := strings.Repeat("a", 40)
 	repo := []string{"--repo", "acme/widget"}
 	trusted := append([]string{"--trusted-root", root}, repo...)
@@ -131,32 +133,6 @@ func TestVerbsRefuseAnUndeclaredSection(t *testing.T) {
 		args []string
 		want string
 	}{
-		{
-			[]string{verbVerify, modeRelease},
-			append([]string{"--subjects", lines, "--sboms", lines, "--signer-digest", pin}, release...),
-			"the policy declares no build section",
-		},
-		{
-			[]string{verbVerify, modeVSA},
-			append([]string{"--subjects", lines, "--signer-digest", pin}, release...),
-			"the policy declares no trust.verdict",
-		},
-		{
-			[]string{verbVerify, modeSourceVSA},
-			append([]string{"--git-dir", dir}, release...),
-			"the policy declares no evidence.sourceVerdictBundle",
-		},
-		{
-			[]string{verbVerify, modeChain},
-			append([]string{"--git-dir", dir}, trusted...),
-			"the policy declares no source section",
-		},
-		{
-			[]string{verbVerify, modeRepro},
-			append([]string{"--tag", "v1.0.0", "--released", lines, "--rebuilt", lines}, repo...),
-			"the policy declares no evidence section",
-		},
-		{[]string{verbVerify, modeBase}, []string{"--ref", "x"}, "declares no evidence.baseImages section"},
 		{
 			[]string{verbEmit, emitChain},
 			append([]string{"--git-dir", dir}, trusted...),

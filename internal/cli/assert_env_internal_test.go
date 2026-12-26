@@ -10,6 +10,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/ctlog"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gittest"
@@ -82,7 +83,7 @@ func (e *assertEnv) provesTags(tv assert.TagVerifier) {
 // reverifies hands the full-depth walk a scripted engine.
 func (e *assertEnv) reverifies(deep assert.DeepVerifier) {
 	e.newDeepVerifier = func(
-		vp *policy.Policy, tags assert.TagResolver, _ verify.BundleVerifier, _ sourceHistories,
+		vp *policy.Policy, tags assert.TagResolver, _ verify.BundleVerifier, _ sourcechain.Histories,
 	) (*assert.FullDepth, error) {
 		return assert.NewFullDepth(deep, tags, *vp.Trust.Verdict.VerifierWorkflow, *vp.Trust.Provenance.SignerWorkflow)
 	}

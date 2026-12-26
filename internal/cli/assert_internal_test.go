@@ -7,12 +7,10 @@ package cli
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +20,6 @@ import (
 	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
-	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/trust"
 )
@@ -106,7 +103,7 @@ func TestAssertImageFactsJSON(t *testing.T) {
 			t.Fatalf("Run = %d, want %d", code, command.ExitBlind)
 		}
 
-		doc := decodeReport(t, &stdout)
+		doc := clitest.DecodeReport(t, stdout.String())
 		if doc.Verdict == nil || *doc.Verdict != "CANNOT_JUDGE" {
 			t.Fatalf("verdict = %v, want CANNOT_JUDGE", doc.Verdict)
 		}
@@ -127,7 +124,7 @@ func TestAssertImageFactsJSON(t *testing.T) {
 			t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 		}
 
-		doc := decodeReport(t, &stdout)
+		doc := clitest.DecodeReport(t, stdout.String())
 		if doc.Verdict == nil || *doc.Verdict != "PASS" {
 			t.Fatalf("verdict = %v, want PASS", doc.Verdict)
 		}
@@ -221,70 +218,13 @@ func TestAssertOutputFailures(t *testing.T) {
 	})
 }
 
-// snapshotFiles is a replayable org on disk: the snapshot directory, and
-// the policy to judge it by.
-type snapshotFiles struct {
-	dir, policy string
-}
-
 // evidenceSnapshot writes a replayable snapshot of one conforming
 // release, plus the policy and debt files — the whole evidence walk
 // end to end with no live API.
-func evidenceSnapshot(t *testing.T) snapshotFiles {
+func evidenceSnapshot(t *testing.T) clitest.Snapshot {
 	t.Helper()
 
-	return evidenceSnapshotWith(t, nil)
-}
-
-// evidenceSnapshotWith stages the same world, letting a caller rewrite
-// the fixture files BEFORE they are written. A variant is built, never
-// patched afterwards: a fixture read back and rewritten is a second
-// derivation of the same document, and the two drift.
-func evidenceSnapshotWith(t *testing.T, rewrite func(files map[string]string)) snapshotFiles {
-	t.Helper()
-
-	dir := t.TempDir()
-	digest := strings.Repeat("5", 64)
-	stmt := `{"_type": "https://in-toto.io/Statement/v1",` +
-		`"subject": [{"name": "app", "digest": {"sha256": "` + digest + `"}}],` +
-		`"predicateType": "https://slsa.dev/verification_summary/v1", "predicate": {}}`
-	bundle := `{"dsseEnvelope": {"payload": "` + base64.StdEncoding.EncodeToString([]byte(stmt)) + `"}}`
-
-	files := map[string]string{
-		"snap/acme/repos.json":       `[{"name": "widget"}]`,
-		"snap/acme/widget/tags.json": `["v1.0.0"]`,
-		"snap/acme/widget/releases/v1.0.0/assets.json": `["evidence-manifest.json", "app.spdx.json", ` +
-			`"checksums.txt", "attestations-image.intoto.jsonl"]`,
-		"snap/acme/widget/releases/v1.0.0/assets/evidence-manifest.json": `{"schema": ` +
-			strconv.Itoa(evidence.Schema) + `, "classes": ["oci-image"], "storeVsa": true, ` +
-			`"machineryVersion": "9.9.9", "entries": [` +
-			`{"name": "app.tar.gz", "sha256": "` + digest + `", "type": "build-subject", ` +
-			`"class": "oci-image", "target": "linux-amd64"}]}`,
-		"snap/acme/widget/releases/v1.0.0/assets/attestations-image.intoto.jsonl": bundle,
-		"snap/acme/widget/attestations/" + digest + ".json":                       `[` + bundle + `]`,
-		"policy.json": `{` + clitest.MinimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", ` +
-			`"checksums": "checksums.txt", "umbrellaBundle": "attestations.intoto.jsonl", ` +
-			`"manifestAsset": "evidence-manifest.json", ` +
-			`"publish": {"stubPath": ".github/workflows/publish.yml", "stubUses": "acme/canon/"}, ` +
-			`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}}`,
-	}
-
-	if rewrite != nil {
-		rewrite(files)
-	}
-
-	for path, content := range files {
-		full := filepath.Join(dir, path)
-		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
-			t.Fatal(err)
-		}
-
-		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	return snapshotFiles{dir: filepath.Join(dir, "snap"), policy: filepath.Join(dir, "policy.json")}
+	return clitest.EvidenceSnapshot(t, nil)
 }
 
 // TestAssertEvidenceSnapshotEndToEnd replays a captured snapshot
@@ -296,13 +236,13 @@ func TestAssertEvidenceSnapshotEndToEnd(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	code := e.run(t.Context(), []string{
-		"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir, "--json",
+		"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir, "--json",
 	}, &stdout, &stderr)
 	if code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 	if doc.Verdict == nil || *doc.Verdict != "PASS" {
 		t.Fatalf("verdict = %v, want PASS", doc.Verdict)
 	}
@@ -344,17 +284,17 @@ func TestAssertPopulationReconciliation(t *testing.T) {
 			e := newAssertEnv(clitest.NewEnv(t))
 			snap := evidenceSnapshot(t)
 
-			if err := os.WriteFile(snap.policy, fmt.Appendf(nil, base, tc.pop), 0o600); err != nil {
+			if err := os.WriteFile(snap.Policy, fmt.Appendf(nil, base, tc.pop), 0o600); err != nil {
 				t.Fatal(err)
 			}
 
 			var stdout, stderr bytes.Buffer
 
 			code := e.run(t.Context(), []string{
-				"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir, "--json",
+				"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir, "--json",
 			}, &stdout, &stderr)
 
-			doc := decodeReport(t, &stdout)
+			doc := clitest.DecodeReport(t, stdout.String())
 
 			if tc.want == "" {
 				if code != command.ExitOK || doc.Verdict == nil || *doc.Verdict != "PASS" {
@@ -380,11 +320,11 @@ func TestAssertEvidenceUsageRefusals(t *testing.T) {
 	snap := evidenceSnapshot(t)
 
 	rows := [][]string{
-		{"assert", "evidence", "--policy", snap.policy},
+		{"assert", "evidence", "--policy", snap.Policy},
 		{"assert", "evidence", "--org", "acme"},
-		{"assert", "evidence", "--org", "acme", "--repo", "acme/widget", "--policy", snap.policy},
-		{"assert", "evidence", "--repo", "solo", "--policy", snap.policy},
-		{"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir, "--capture", snap.dir},
+		{"assert", "evidence", "--org", "acme", "--repo", "acme/widget", "--policy", snap.Policy},
+		{"assert", "evidence", "--repo", "solo", "--policy", snap.Policy},
+		{"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir, "--capture", snap.Dir},
 		{"assert", "evidence", "--org", "acme", "--policy", "/no/such/policy.json"},
 	}
 
@@ -409,7 +349,7 @@ func TestAssertEvidenceUsageRefusals(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := e.run(t.Context(), []string{
-			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir, "--debt", debt,
+			"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir, "--debt", debt,
 		}, &stdout, &stderr)
 		if code != command.ExitUsage {
 			t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
@@ -420,7 +360,7 @@ func TestAssertEvidenceUsageRefusals(t *testing.T) {
 // blastFiles is a replayable org and the decisions made about it: the
 // snapshot, its policy, and the VEX directory.
 type blastFiles struct {
-	snapshotFiles
+	clitest.Snapshot
 
 	vex string
 }
@@ -465,8 +405,8 @@ func blastSnapshot(t *testing.T) blastFiles {
 	}
 
 	return blastFiles{
-		dir:    filepath.Join(dir, "snap"),
-		policy: filepath.Join(dir, "policy.json"),
+		Dir:    filepath.Join(dir, "snap"),
+		Policy: filepath.Join(dir, "policy.json"),
 		vex:    filepath.Join(dir, "vex"),
 	}
 }
@@ -486,14 +426,14 @@ func TestAssertBlastRadiusEndToEnd(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	code := e.run(t.Context(), []string{
-		"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex,
-		"--snapshot", blast.dir, "--json",
+		"assert", "blast-radius", "--org", "acme", "--policy", blast.Policy, "--vex", blast.vex,
+		"--snapshot", blast.Dir, "--json",
 	}, &stdout, &stderr)
 	if code != command.ExitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
 	}
 
-	doc := decodeReport(t, &stdout)
+	doc := clitest.DecodeReport(t, stdout.String())
 	if doc.Verdict == nil || *doc.Verdict != "PASS" {
 		t.Fatalf("verdict = %v, want PASS", doc.Verdict)
 	}
@@ -503,12 +443,12 @@ func TestAssertBlastRadiusUsageRefusals(t *testing.T) {
 	blast := blastSnapshot(t)
 
 	rows := [][]string{
-		{"assert", "blast-radius", "--policy", blast.policy, "--vex", blast.vex},
+		{"assert", "blast-radius", "--policy", blast.Policy, "--vex", blast.vex},
 		{"assert", "blast-radius", "--org", "acme", "--vex", blast.vex},
-		{"assert", "blast-radius", "--org", "acme", "--policy", blast.policy},
+		{"assert", "blast-radius", "--org", "acme", "--policy", blast.Policy},
 		{
-			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", blast.vex,
-			"--snapshot", blast.dir, "--capture", blast.dir,
+			"assert", "blast-radius", "--org", "acme", "--policy", blast.Policy, "--vex", blast.vex,
+			"--snapshot", blast.Dir, "--capture", blast.Dir,
 		},
 	}
 
@@ -533,7 +473,7 @@ func TestAssertBlastRadiusUsageRefusals(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := e.run(t.Context(), []string{
-			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy, "--vex", bad, "--snapshot", blast.dir,
+			"assert", "blast-radius", "--org", "acme", "--policy", blast.Policy, "--vex", bad, "--snapshot", blast.Dir,
 		}, &stdout, &stderr)
 		if code != command.ExitUsage {
 			t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
@@ -549,8 +489,8 @@ func TestAssertBlastRadiusUsageRefusals(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := e.run(t.Context(), []string{
-			"assert", "blast-radius", "--org", "acme", "--policy", blast.policy,
-			"--vex", filepath.Join(t.TempDir(), "no-such-dir"), "--snapshot", blast.dir,
+			"assert", "blast-radius", "--org", "acme", "--policy", blast.Policy,
+			"--vex", filepath.Join(t.TempDir(), "no-such-dir"), "--snapshot", blast.Dir,
 		}, &stdout, &stderr)
 		if code != command.ExitRefused {
 			t.Fatalf("Run = %d, want %d — nothing decided must gate", code, command.ExitRefused)
@@ -592,10 +532,10 @@ const okStatement = `{"predicateType": "https://acme.example/approval/v1"}`
 
 // storeSnapshot writes a snapshot plus a policy declaring the store
 // halves, so the CLI's trusted-root and pin-file guards are reachable.
-func storeSnapshot(t *testing.T) snapshotFiles {
+func storeSnapshot(t *testing.T) clitest.Snapshot {
 	t.Helper()
 
-	snap := evidenceSnapshot(t).dir
+	snap := evidenceSnapshot(t).Dir
 	dir := filepath.Dir(snap)
 	policy := filepath.Join(dir, "store-policy.json")
 
@@ -613,7 +553,7 @@ func storeSnapshot(t *testing.T) snapshotFiles {
 		t.Fatal(err)
 	}
 
-	return snapshotFiles{dir: snap, policy: policy}
+	return clitest.Snapshot{Dir: snap, Policy: policy}
 }
 
 // TestStoreHalvesDeclared: a scope or the continuous leg owes the walk
@@ -660,7 +600,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := e.run(t.Context(), []string{
-			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
+			"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir,
 		}, &stdout, &stderr)
 		if code != command.ExitUsage {
 			t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
@@ -679,7 +619,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := e.run(t.Context(), []string{
-			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
+			"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir,
 			"--trusted-root", "/no/such/root.json",
 		}, &stdout, &stderr)
 		if code != command.ExitUsage {
@@ -701,7 +641,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := e.run(t.Context(), []string{
-			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
+			"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir,
 			"--trusted-root", root, "--json",
 		}, &stdout, &stderr)
 		if code != command.ExitUsage {
@@ -718,7 +658,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := e.run(t.Context(), []string{
-			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
+			"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir,
 			"--trusted-root", "/no/such/root.json", "--depth", "bottomless",
 		}, &stdout, &stderr)
 		if code != command.ExitUsage || !strings.Contains(stderr.String(), "bottomless") {
@@ -747,7 +687,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 
 		// The snapshot's store must hold a bundle for the pin — the
 		// scripted verifier accepts any bytes it is handed.
-		attDir := filepath.Join(snap.dir, "acme", ".github", "attestations")
+		attDir := filepath.Join(snap.Dir, "acme", ".github", "attestations")
 		if err := os.MkdirAll(attDir, 0o750); err != nil {
 			t.Fatal(err)
 		}
@@ -761,7 +701,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		code := e.run(t.Context(), []string{
-			"assert", "evidence", "--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir,
+			"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir,
 			"--trusted-root", root, "--base-pins", "org-pins=" + pins, "--json",
 		}, &stdout, &stderr)
 		if code != command.ExitOK {
@@ -987,7 +927,7 @@ func TestAssertTagsJSONAndWalkFailure(t *testing.T) {
 			t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 		}
 
-		doc := decodeReport(t, &stdout)
+		doc := clitest.DecodeReport(t, stdout.String())
 		if doc.Verdict == nil || *doc.Verdict != "PASS" {
 			t.Fatalf("verdict = %v, want PASS", doc.Verdict)
 		}

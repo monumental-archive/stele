@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitrepo"
@@ -15,7 +16,7 @@ type emitEnv struct {
 	*command.Env
 
 	// openSourceGit opens the clone a source verdict is held against.
-	openSourceGit func(ctx context.Context, dir string) (sourceGit, error)
+	openSourceGit func(ctx context.Context, dir string) (sourcechain.Git, error)
 	// newSigner builds the signer of what emit renders; it stages the
 	// bytes in workDir.
 	newSigner func(workDir string) emit.Signer
@@ -43,8 +44,8 @@ func newEmitEnv(base *command.Env) *emitEnv {
 	return &emitEnv{
 		Env: base,
 
-		openSourceGit: func(ctx context.Context, dir string) (sourceGit, error) {
-			return openWalkRepo(ctx, dir)
+		openSourceGit: func(ctx context.Context, dir string) (sourcechain.Git, error) {
+			return sourcechain.Open(ctx, dir)
 		},
 		newSigner: func(workDir string) emit.Signer { return cosignSigner{dir: workDir} },
 		openEmitGit: func(
@@ -60,6 +61,6 @@ func newEmitEnv(base *command.Env) *emitEnv {
 		resolveCommit: func(ctx context.Context, owner, repo, ref string) (string, bool, error) {
 			return gh.New(base.ForgeToken()).CommitSHA(ctx, owner, repo, ref)
 		},
-		verifyTagSignature: verifyTagSignature,
+		verifyTagSignature: sourcechain.VerifyTagSignature,
 	}
 }

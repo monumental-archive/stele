@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+{"target":"verify repro","subject":"acme/lab@v0.26.0","verdict":"PASS","population":{"size":1,"source":"evidence","detail":"released build subjects under rebuild"},"facts":[{"name":"rebuiltArtifacts","value":"1"},{"name":"subjectTyping","value":"policy"},{"name":"classScope","value":"whole-release"}]}
+--- stderr
+verify: repro: lab-linux.tar.gz reproduced

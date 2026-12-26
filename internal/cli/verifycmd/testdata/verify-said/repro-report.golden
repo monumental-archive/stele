@@ -1,0 +1,6 @@
+exit 1
+--- stdout
+{"target":"verify repro","subject":"acme/lab@v0.26.0","verdict":"FAIL","population":{"size":3,"source":"evidence","detail":"released build subjects under rebuild"},"facts":[{"name":"rebuiltArtifacts","value":"3"},{"name":"subjectTyping","value":"manifest"},{"name":"classScope","value":"whole-release"}],"findings":[{"subject":"lab-mac.tar.gz","assertion":"repro/diverged","expected":"2222222222222222222222222222222222222222222222222222222222222222","actual":"1111111111111111111111111111111111111111111111111111111111111111","detail":"the rebuild did not reproduce the release"}]}
+--- stderr
+verify: repro: lab-linux.tar.gz reproduced
+verify: repro: lab.image reproduced

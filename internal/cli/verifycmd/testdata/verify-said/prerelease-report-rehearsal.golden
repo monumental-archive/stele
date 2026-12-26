@@ -1,0 +1,5 @@
+exit 1
+--- stdout
+{"target":"verify repro","subject":"acme/widget@v1.0.0","verdict":"FAIL","population":{"size":1,"source":"evidence","detail":"first-build subjects under rebuild"},"facts":[{"name":"form","value":"pre-release"},{"name":"classesCompared","value":"go-binary"},{"name":"judgedArtifacts","value":"1"},{"name":"rehearsalNotCompared","value":"oci-image"}],"findings":[{"subject":"w.tar.gz","assertion":"repro/diverged","expected":"1111111111111111111111111111111111111111111111111111111111111111","actual":"2222222222222222222222222222222222222222222222222222222222222222","detail":"the rebuild did not reproduce the first build"}]}
+--- stderr
+repro: rehearsal: oci-image pushed nothing, not compared

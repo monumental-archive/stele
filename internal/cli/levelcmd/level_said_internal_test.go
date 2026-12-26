@@ -57,6 +57,10 @@ func (e *levelEnv) fetches(t *testing.T, name string, r *gittest.Repo) {
 	}
 }
 
+// ledgerSigner is the identity clitest.Policy declares for the links of
+// acme/widget.
+const ledgerSigner = "https://github.com/acme/widget/.github/workflows/source-attest.yml@refs/heads/main"
+
 // signedMeasurer proves every half of every link, all signed by one
 // identity.
 type signedMeasurer struct{ scriptedVerifier }
@@ -78,16 +82,16 @@ func (e *levelEnv) proves(bv verify.BundleVerifier) *levelEnv {
 func TestLevelSourceSays(t *testing.T) {
 	t.Parallel()
 
-	widget := gittest.New(t)
+	widget := clitest.NewSourceRepo(t)
 	founded := widget.Commit("feat: the first")
-	foundLedger(t, widget, founded, "ORG_SOURCE_GATED")
+	widget.Link(clitest.Policy, founded)
 	tip := widget.Commit("fix: the second")
 
 	// reviewed records the control the forge's rules corroborate, so its
 	// review history is not read; unlinked has no ledger.
-	reviewed, unlinked := gittest.New(t), gittest.New(t)
+	reviewed, unlinked := clitest.NewSourceRepo(t), gittest.New(t)
 	reviewedAt := reviewed.Commit("feat: the first")
-	foundLedger(t, reviewed, reviewedAt, "ORG_SOURCE_TWO_PARTY_REVIEW")
+	reviewed.Link(clitest.Policy, reviewedAt, "ORG_SOURCE_TWO_PARTY_REVIEW")
 	unlinked.Commit("feat: the first")
 
 	over := func(r *gittest.Repo, f gh.Forge) *levelEnv {
@@ -96,7 +100,7 @@ func TestLevelSourceSays(t *testing.T) {
 
 		return e
 	}
-	world := func(f gh.Forge) *levelEnv { return over(widget, f) }
+	world := func(f gh.Forge) *levelEnv { return over(widget.Repo, f) }
 	source := func(extra ...string) []string { return append([]string{"source", "--repo", "acme/widget"}, extra...) }
 	swaps := []string{founded, "FOUNDED", founded[:12], "FOUNDED", tip[:12], "TIP"}
 
@@ -129,7 +133,7 @@ func TestLevelSourceSays(t *testing.T) {
 			e: world(governed).proves(signedMeasurer{}), args: source("--shield", shield), swaps: swaps,
 		},
 		"source-settled": {
-			e: over(reviewed, governed).proves(signedMeasurer{}), args: source(),
+			e: over(reviewed.Repo, governed).proves(signedMeasurer{}), args: source(),
 			swaps: []string{reviewedAt[:12], "FOUNDED"},
 		},
 		"source-no-chain":   {e: over(unlinked, &levelForge{}), args: source()},

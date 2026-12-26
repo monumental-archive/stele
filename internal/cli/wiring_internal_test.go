@@ -1,9 +1,6 @@
 // The production wiring itself: the constructors every other test
-// replaces, plus the adapters between this layer and the trust
-// boundary. Nothing here is a stand-in — the trusted roots and
-// bundles are upstream's own signed material, and the git repository
-// is a real one — because a constructor proven only through its fake
-// proves the fake.
+// replaces. The git repository is a real one, because a constructor
+// proven only through its fake proves the fake.
 
 package cli
 
@@ -15,26 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sigstore/sigstore-go/pkg/testing/data"
-
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/gitrepo"
-	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/standin"
 )
-
-// upstreamRoot marshals one of upstream's trusted roots back to the
-// JSON the verifier is built from.
-func upstreamRoot(t *testing.T, name string) []byte {
-	t.Helper()
-
-	out, err := data.TrustedRoot(t, name).MarshalJSON()
-	if err != nil {
-		t.Fatalf("marshalling %s: %v", name, err)
-	}
-
-	return out
-}
 
 // gitWorld builds a real one-commit repository — the git boundary is
 // what the openers open, and a fake git here would leave them
@@ -76,35 +57,6 @@ func gitWorld(t *testing.T) string {
 	git("commit", "-q", "-m", "one")
 
 	return dir
-}
-
-// TestTheHistoryOpenerReadsARealRepository: it opens a real clone
-// and refuses a directory that is not one — the walk's first input is
-// the checkout, and "no history" must be a refusal rather than an
-// empty walk that reports coverage over nothing.
-func TestTheHistoryOpenerReadsARealRepository(t *testing.T) {
-	t.Parallel()
-
-	dir := gitWorld(t)
-	protected := func(name string) *policy.ProtectedBranch {
-		notesRef := "refs/notes/commits"
-
-		return &policy.ProtectedBranch{Name: &name, NotesRef: &notesRef}
-	}
-
-	if _, err := openCloneHistory(t.Context(), dir, protected("main")); err != nil {
-		t.Errorf("openCloneHistory over a real clone = %v", err)
-	}
-
-	if h, err := openCloneHistory(t.Context(), dir, protected("absent")); err == nil || h != nil {
-		t.Errorf("openCloneHistory at a ref the clone does not have = %v, %v", h, err)
-	}
-
-	notARepo := t.TempDir()
-
-	if _, err := openCloneHistory(t.Context(), notARepo, protected("main")); err == nil {
-		t.Error("openCloneHistory accepted a directory that is not a clone")
-	}
 }
 
 // fakeCosign plants a stand-in cosign onto PATH (internal/standin: the

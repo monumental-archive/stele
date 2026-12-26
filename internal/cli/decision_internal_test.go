@@ -25,7 +25,7 @@ type decisionRun struct {
 func newDecisionRun(t *testing.T) decisionRun {
 	t.Helper()
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 	dir := t.TempDir()
 	cov := filepath.Join(dir, "covered")
 
@@ -38,7 +38,7 @@ func newDecisionRun(t *testing.T) decisionRun {
 	}
 
 	return decisionRun{
-		policy: px.policy, covered: cov,
+		policy: px.Policy, covered: cov,
 		predicate: filepath.Join(dir, "predicate.json"), subjects: filepath.Join(dir, "subjects.sha256"),
 	}
 }

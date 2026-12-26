@@ -24,9 +24,11 @@ import (
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -224,7 +226,7 @@ func dirFlags(dir string) []string {
 func (w *splitWorld) chainArgs(where []string, rev string, extra ...string) []string {
 	return append(append([]string{
 		"emit", "chain",
-		"--policy", w.px.policy, "--trusted-root", w.px.root,
+		"--policy", w.px.Policy, "--trusted-root", w.px.Root,
 		"--repo", "acme/widget",
 		"--ref", "refs/heads/main",
 		"--rev", rev, "--claims", w.px.claims,
@@ -257,7 +259,7 @@ func (w *splitWorld) sign(t *testing.T, where []string, rev string, extra ...str
 func (w *splitWorld) appendArgs(where []string, dir string) []string {
 	return append([]string{
 		"emit", "chain-append",
-		"--policy", w.px.policy, "--trusted-root", w.px.root,
+		"--policy", w.px.Policy, "--trusted-root", w.px.Root,
 		"--repo", "acme/widget", "--ref", "refs/heads/main",
 		"--links", dir,
 	}, where...)
@@ -270,31 +272,49 @@ func (w *splitWorld) appendRun(t *testing.T, where []string, dir string) clitest
 	return w.env.ran(t, w.appendArgs(where, dir))
 }
 
-// walk proves the remote's chain the way `stele verify chain` does.
+// walk proves the chain of the remote's main the way `stele verify chain`
+// does.
 func (w *splitWorld) walk(t *testing.T, remote string) {
 	t.Helper()
 
-	p := loadTestPolicy(t)
+	w.walkOf(t, clone(t, remote), "refs/heads/main")
+}
 
-	main, err := p.Source.Branch("refs/heads/main")
+// walkOf is walk over one protected branch of the repository at dir. It
+// returns how many links it proved.
+func (w *splitWorld) walkOf(t *testing.T, dir, ref string) int {
+	t.Helper()
+
+	doc, err := policyfile.Load([]byte(clitest.MustRead(t, w.px.Policy)))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	r, err := gitrepo.Open(t.Context(), clone(t, remote))
+	p := doc.Verify()
+
+	branch, err := p.Source.Branch(ref)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	h, err := walkRepo{Repo: r}.HistoryAt(t.Context(), main, main.Ref())
+	r, err := sourcechain.Open(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h, err := r.HistoryAt(t.Context(), branch, branch.Ref())
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	repo := verify.Repository{Owner: "acme", Name: "widget"}
-	if _, err := verify.Chain(p, repo, main, h, digestBV{}, func(string, ...any) {}); err != nil {
-		t.Fatalf("verify.Chain over the published ledger = %v", err)
+
+	verdict, err := verify.Chain(p, repo, branch, h, digestBV{}, func(string, ...any) {})
+	if err != nil {
+		t.Fatalf("verify.Chain over the published ledger of %s = %v", ref, err)
 	}
+
+	return verdict.Links()
 }
 
 // linkNames lists the files a signing half wrote.
@@ -371,7 +391,7 @@ func TestEmitChainForASecondBranch(t *testing.T) {
       {"name": "stable", "notesRef": "`+stableRef+`", "targetLevel": "SLSA_SOURCE_LEVEL_3",
        "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
          {"name": "ORG_SOURCE_GATED", "since": "2020-01-01T00:00:00Z"}]}]},`, 1)
-	w.px.policy = clitest.WritePolicy(t, doc)
+	w.px.Policy = clitest.WritePolicy(t, doc)
 
 	one := splitGit(t, w.seed, "rev-parse", "HEAD")
 	remote := w.remote(t)
@@ -418,20 +438,9 @@ func TestEmitChainForASecondBranch(t *testing.T) {
 	w.publish(t, remote)
 	w.mustChain(t, cloneFlags(remote), two)
 
-	for ref, want := range map[string]string{"refs/heads/main": "2", stable: "4"} {
-		var stdout, stderr bytes.Buffer
-
-		code := newVerifyEnv(w.env.Env).run(t.Context(), []string{
-			"verify", "chain", "--json",
-			"--policy", w.px.policy, "--trusted-root", w.px.root,
-			"--repo", "acme/widget", "--git-dir", remote, "--ref", ref,
-		}, &stdout, &stderr)
-		if code != command.ExitOK {
-			t.Fatalf("verify chain --ref %s = %d: %s", ref, code, stderr.String())
-		}
-
-		if got := factOf(decodeReport(t, &stdout), "links"); got != want {
-			t.Errorf("verify chain --ref %s: links = %s, want %s", ref, got, want)
+	for ref, want := range map[string]int{"refs/heads/main": 2, stable: 4} {
+		if got := w.walkOf(t, remote, ref); got != want {
+			t.Errorf("the chain of %s has %d link(s), want %d", ref, got, want)
 		}
 	}
 }
@@ -721,14 +730,14 @@ func TestEmitChainSplitUsageRefusals(t *testing.T) {
 	chainCmd := func(extra ...string) []string {
 		return append([]string{
 			"emit", "chain", "--repo", "acme/widget",
-			"--policy", px.policy, "--trusted-root", px.root, "--git-dir", "x", "--committer", splitCommitter,
+			"--policy", px.Policy, "--trusted-root", px.Root, "--git-dir", "x", "--committer", splitCommitter,
 			"--claims", px.claims,
 		}, extra...)
 	}
 
 	appendArgs := func(extra ...string) []string {
 		return append([]string{
-			"emit", "chain-append", "--repo", "acme/widget", "--policy", px.policy, "--trusted-root", px.root,
+			"emit", "chain-append", "--repo", "acme/widget", "--policy", px.Policy, "--trusted-root", px.Root,
 		}, extra...)
 	}
 
@@ -800,7 +809,7 @@ func TestEmitCommitterRefusals(t *testing.T) {
 			for _, where := range []string{"--clone", "--git-dir"} {
 				t.Run(tt.name+"/"+mode+" "+where, func(t *testing.T) {
 					got := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{}).ran(t, append([]string{
-						verbEmit, mode, "--repo", "acme/widget", "--policy", px.policy, "--trusted-root", px.root,
+						verbEmit, mode, "--repo", "acme/widget", "--policy", px.Policy, "--trusted-root", px.Root,
 						where, t.TempDir(),
 					}, tt.committer...))
 
@@ -952,7 +961,7 @@ func TestEmitChainSplitRefusals(t *testing.T) {
 				t.Helper()
 
 				return []string{
-					"emit", "chain-append", "--repo", "acme/widget", "--policy", px.policy, "--trusted-root", px.root,
+					"emit", "chain-append", "--repo", "acme/widget", "--policy", px.Policy, "--trusted-root", px.Root,
 					"--clone", filepath.Join(t.TempDir(), "absent"), "--committer", splitCommitter, "--links", t.TempDir(),
 				}
 			},
@@ -986,7 +995,7 @@ func TestEmitChainSplitRefusals(t *testing.T) {
 func TestEmitChainAppendStagingDirectory(t *testing.T) {
 	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{})
 
-	px := files(t)
+	px := clitest.NewInputs(t)
 	links := t.TempDir()
 
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "absent"))
@@ -994,7 +1003,7 @@ func TestEmitChainAppendStagingDirectory(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	code := e.run(t.Context(), []string{
-		"emit", "chain-append", "--repo", "acme/widget", "--policy", px.policy, "--trusted-root", px.root,
+		"emit", "chain-append", "--repo", "acme/widget", "--policy", px.Policy, "--trusted-root", px.Root,
 		"--git-dir", "x", "--committer", splitCommitter, "--links", links,
 	}, &stdout, &stderr)
 	if code != command.ExitRefused || !strings.Contains(stderr.String(), "staging directory") {

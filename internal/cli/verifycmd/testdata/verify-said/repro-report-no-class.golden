@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+stele verify repro: released: this release declared no class "go-binary" — it shipped zig-binary, oci-image
