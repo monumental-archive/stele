@@ -81,6 +81,10 @@ type Want struct {
 	// branch the remote does not have is not fetched; a read of it then
 	// refuses, as a read of any absent ref does.
 	Branches []string
+	// DefaultBranch fetches the branch the remote's own HEAD names,
+	// commits-only: the repository's primary branch, which no convention
+	// here has to guess.
+	DefaultBranch bool
 	// Heads fetches every branch, commits-only — for a walk whose
 	// policy names no branch but whose ledger annotates them.
 	Heads bool
@@ -110,6 +114,9 @@ type Fetched struct {
 	// FilterIgnored reports that the remote ignored the commits-only
 	// filter: the objects are correct, the download was larger.
 	FilterIgnored bool
+	// DefaultBranch is the fully qualified branch the remote's HEAD
+	// names, "" when it names none or the want did not ask.
+	DefaultBranch string
 	dir           string
 }
 
@@ -245,7 +252,7 @@ func (f *Fetcher) sleep(ctx context.Context, d time.Duration) error {
 // there.
 func validate(want Want) error {
 	for _, b := range want.Branches {
-		if !strings.HasPrefix(b, "refs/heads/") || strings.ContainsAny(b, "*: ") {
+		if !strings.HasPrefix(b, headRefs) || strings.ContainsAny(b, "*: ") {
 			return fmt.Errorf("gitfetch: %q is not a fully qualified branch ref", b)
 		}
 	}
@@ -256,7 +263,7 @@ func validate(want Want) error {
 		}
 	}
 
-	if len(want.Branches) == 0 && !want.Heads && !want.Tags {
+	if len(want.Branches) == 0 && !want.DefaultBranch && !want.Heads && !want.Tags {
 		return errors.New("gitfetch: the want names no branch and no tag — nothing to fetch history for")
 	}
 
@@ -283,14 +290,18 @@ func (f *Fetcher) fill(ctx context.Context, dir, remote, token string, want Want
 
 	env := gitrepo.AuthEnv(remote, token)
 
-	present, err := f.present(ctx, dir, remote, env, want)
+	has, err := f.advertised(ctx, dir, remote, env, want)
 	if err != nil {
 		return nil, err
 	}
 
-	fetched := &Fetched{dir: dir}
+	fetched := &Fetched{DefaultBranch: has.head, dir: dir}
 
-	if specs := commitSpecs(want, present); len(specs) > 0 {
+	if has.head != "" {
+		want.Branches = append(slices.Clone(want.Branches), has.head)
+	}
+
+	if specs := commitSpecs(want, has.refs); len(specs) > 0 {
 		args := []string{"-C", dir, "fetch", "-q", "--no-tags", "--filter=tree:0"}
 		if want.Shallow {
 			args = append(args, "--depth=1")
@@ -304,7 +315,7 @@ func (f *Fetcher) fill(ctx context.Context, dir, remote, token string, want Want
 		fetched.FilterIgnored = filterIgnoredRE.Match(out.stderr)
 	}
 
-	if specs := noteSpecs(want, present); len(specs) > 0 {
+	if specs := noteSpecs(want, has.refs); len(specs) > 0 {
 		args := []string{"-C", dir, "fetch", "-q", "--no-tags", "--no-filter", remoteName}
 
 		out, ferr := f.network(ctx, env, remote, append(args, specs...)...)
@@ -323,38 +334,75 @@ func (f *Fetcher) fill(ctx context.Context, dir, remote, token string, want Want
 	return fetched, nil
 }
 
-// present asks the remote which of the exact refs the want names it
+// headRef is the name a remote's own HEAD is advertised under.
+const headRef = "HEAD"
+
+// advertised asks the remote which of the exact refs the want names it
 // has — one round trip, so an absent branch or ledger is an answer
 // rather than a failed fetch. A want for tags asks the same round trip
 // whether the remote has ANY tag (stele#446): git refuses a shallow
 // fetch whose tag glob matches nothing, so "no tags" must be learned
-// here as an answer, not discovered as a refused fetch.
-func (f *Fetcher) present(ctx context.Context, dir, remote string, env []string, want Want) (map[string]bool, error) {
+// here as an answer, not discovered as a refused fetch. A want for the
+// default branch asks it which branch HEAD names.
+func (f *Fetcher) advertised(
+	ctx context.Context, dir, remote string, env []string, want Want,
+) (advertisement, error) {
 	exact := slices.Concat(want.Branches, want.NotesRefs)
 
 	if want.Tags {
 		exact = append(exact, tagRefs+"*")
 	}
 
-	present := map[string]bool{}
-	if len(exact) == 0 {
-		return present, nil
+	if want.DefaultBranch {
+		exact = append(exact, headRef)
 	}
 
-	args := []string{"-C", dir, "ls-remote", "--refs", remoteName}
+	if len(exact) == 0 {
+		return advertisement{}, nil
+	}
+
+	args := []string{"-C", dir, "ls-remote", "--symref", remoteName}
 
 	out, err := f.network(ctx, env, remote, append(args, exact...)...)
 	if err != nil {
-		return nil, err
+		return advertisement{}, err
 	}
 
-	for line := range strings.Lines(string(out.stdout)) {
-		if _, ref, found := strings.Cut(strings.TrimSpace(line), "\t"); found {
-			present[ref] = true
+	return readAdvertisement(string(out.stdout)), nil
+}
+
+// advertisement is what a remote said it has.
+type advertisement struct {
+	// refs are the refs it named, by full name.
+	refs map[string]bool
+	// head is the branch its HEAD names, "" when it names none: a
+	// detached HEAD, one that names no branch, or a repository with no
+	// commit, which advertises no HEAD.
+	head string
+}
+
+// readAdvertisement reads what `git ls-remote --symref` prints: a line
+// per ref, its object and its name, and before a symbolic one a line
+// that says what it points at.
+func readAdvertisement(listing string) advertisement {
+	has := advertisement{refs: map[string]bool{}}
+
+	for line := range strings.Lines(listing) {
+		value, ref, found := strings.Cut(strings.TrimSpace(line), "\t")
+		if !found {
+			continue
+		}
+
+		target, symbolic := strings.CutPrefix(value, "ref: ")
+		if !symbolic {
+			has.refs[ref] = true
+		} else if ref == headRef && strings.HasPrefix(target, headRefs) {
+			// A HEAD that is advertised resolves, so its branch is there.
+			has.head, has.refs[target] = target, true
 		}
 	}
 
-	return present, nil
+	return has
 }
 
 // commitSpecs are the refspecs fetched commits-only.
@@ -368,7 +416,7 @@ func commitSpecs(want Want, present map[string]bool) []string {
 	}
 
 	if want.Heads {
-		specs = append(specs, "+refs/heads/*:refs/heads/*")
+		specs = append(specs, "+"+headRefs+"*:"+headRefs+"*")
 	}
 
 	// Only when the remote advertised a tag: a tagless remote is a
@@ -395,6 +443,9 @@ func noteSpecs(want Want, present map[string]bool) []string {
 
 // tagRefs is the namespace git keeps tags under.
 const tagRefs = "refs/tags/"
+
+// headRefs is the namespace git keeps branches under.
+const headRefs = "refs/heads/"
 
 // anyTag reports whether the remote advertised at least one tag ref.
 func anyTag(present map[string]bool) bool {

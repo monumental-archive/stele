@@ -1,12 +1,16 @@
 # The level verb: what the evidence supports
 
 ```text
+stele level --repo acme/widget
 stele level source --repo acme/widget
 stele level build --org acme
 stele level dependency --repo acme/widget
 ```
 
-One flag, and it names the subject. No policy file, no trusted root,
+One flag, and it names the subject. With no track named, `--repo`
+judges build, source and dependency in that order and exits as the
+worst of the three: 1 if one failed, else 4 if one could not be judged,
+else 0. No policy file, no trusted root,
 no evidence-layout declaration. stele needs `git` and fetches the
 history it reads itself — it makes no checkout, downloads no source and
 leaves nothing behind — so there is still nothing to set up. Point it
@@ -127,10 +131,34 @@ there the report seals `CANNOT_JUDGE`, because a level-zero answer must
 mean "measured, and no level holds", never "nobody could look".
 
 A refuted requirement above the level is **not a finding** — with no
-declaration in sight, nothing has diverged. It is the boundary
-explanation, recorded in the facts with the specification's own words.
-Findings are reserved for a declared level the evidence disagrees
-with.
+question asked, nothing has diverged. It is the boundary explanation,
+recorded in the facts with the specification's own words. A level is a
+finding only against a minimum the caller asked for.
+
+### Holding a run to a minimum
+
+`--at-least 3` holds every track a run judges to level 3, and
+`--at-least build=3` holds one. The flag repeats, and a track given two
+is held to the higher. For a track with a minimum:
+
+| what the evidence says | verdict | what the report adds |
+| --- | --- | --- |
+| the level reached is the minimum or higher | `PASS` | nothing |
+| a rung at or below the minimum is refuted | `FAIL` | one `at-least` finding: the level asked, and the level reached |
+| none is refuted, and one is undetermined | `CANNOT_JUDGE` | an `atLeastUnseen` fact: the rung, and why it was not seen |
+
+Every such report also carries an `atLeast` fact saying what was asked.
+Blind is never "below", and reaching more than was asked is no
+divergence, because a level is an at-least claim.
+
+The minimum is applied to a measurement that is already over, so it can
+add a finding or a could-not-judge and can never move the `level` fact.
+Nothing is stored: a minimum lasts for the one run that was given it. A
+minimum above the track's top level, below 1, or for a track the run
+does not judge is refused, and so is one beside `--out-dir` or
+`--published`: a published cell is a measurement, and carries no
+question. The draft track takes a minimum like any other, and its
+finding says the track is a draft.
 
 ## What the certificate proves
 
@@ -180,6 +208,15 @@ What the platform assessment establishes is trust in the *platform*.
 What the certificate establishes is that this artifact was built by it,
 in the configuration the assessment covers. Those are different
 questions and only the second is this verb's.
+
+## Which branch is measured
+
+The source track measures the branch the repository's own `HEAD` names,
+which git states in the fetch the history comes from; no name is
+assumed. The report's subject says which it was:
+`acme/widget@refs/heads/trunk`. `--ref` measures another. A repository
+named with `--repo` whose `HEAD` names no branch is refused, asking for
+`--ref`.
 
 ## The source chain proves more than it contains
 
@@ -534,6 +571,13 @@ The report carries the computed level, the ladder, and — for every
 requirement — what was found and why, quoting the specification's words
 where a requirement was not established. A level that does not hold
 says which requirement failed.
+
+A run without `--json` prints the same: the level and the ladder on one
+line, then a line for each requirement above that level that did not
+hold, with its determination, the reason, and the specification's
+sentence. A track at its top prints the one line. With `--json` and no
+track named, stdout is one report a line, a track each, and those
+reasons are in their facts.
 
 `--shield <path>` writes a shields.io endpoint document from the same
 seal as the report, so no copy of the level exists that could drift

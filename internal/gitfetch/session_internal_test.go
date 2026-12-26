@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/gittest"
 )
 
 // countedSession is a session, how many times it has fetched, and the
@@ -277,4 +278,94 @@ func TestGitHubRemote(t *testing.T) {
 	if got := GitHubRemote("https://github.com")("acme", "widget"); got != "https://github.com/acme/widget.git" {
 		t.Fatalf("GitHubRemote = %s", got)
 	}
+}
+
+// TestDefaultBranch: the branch a remote's HEAD names, fetched with its
+// history; none where HEAD names none; and no answer from a session that
+// did not ask.
+func TestDefaultBranch(t *testing.T) {
+	t.Parallel()
+
+	own := gittest.New(t)
+	tip := own.Commit("feat: one")
+	own.Git("branch", "-m", "main", "trunk")
+	own.Git("branch", "main")
+
+	detached := gittest.New(t)
+	detached.Commit("feat: one")
+	detached.Git("checkout", "-q", "--detach")
+
+	// A HEAD that points outside the branches names none either.
+	elsewhere := gittest.New(t)
+	elsewhere.Commit("feat: one")
+	elsewhere.Git("update-ref", "refs/other/line", "HEAD")
+	elsewhere.Git("symbolic-ref", "HEAD", "refs/other/line")
+
+	remotes := map[string]string{
+		"own": own.URL(), "detached": detached.URL(), "empty": gittest.New(t).URL(), "elsewhere": elsewhere.URL(),
+		"gone": "file:///nowhere",
+	}
+
+	s := &Session{
+		Remote: func(_, repo string) string { return remotes[repo] },
+		Want:   Want{DefaultBranch: true, NotesRefs: []string{notesRef}},
+	}
+	defer func() { _ = s.Close() }() //nolint:errcheck // the answers are under test
+
+	for repo, want := range map[string]string{
+		"own": "refs/heads/trunk", "detached": "", "empty": "", "elsewhere": "",
+	} {
+		if got, named, err := s.DefaultBranch(t.Context(), "acme", repo); err != nil || got != want || named != (want != "") {
+			t.Errorf("%s: DefaultBranch = %q, %v, %v, want %q", repo, got, named, err, want)
+		}
+	}
+
+	r, err := s.Repo(t.Context(), "acme", "own")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, terr := r.Tip(t.Context(), "refs/heads/trunk"); terr != nil || got != tip {
+		t.Errorf("Tip(trunk) = %q, %v, want %s", got, terr, tip)
+	}
+
+	if _, terr := r.Tip(t.Context(), "refs/heads/main"); terr == nil {
+		t.Error("a branch nobody asked for was fetched")
+	}
+
+	if got, named, gerr := s.DefaultBranch(t.Context(), "acme", "gone"); !errors.Is(gerr, ErrFetch) || got != "" || named {
+		t.Errorf("DefaultBranch of a remote that is not there = %q, %v, %v", got, named, gerr)
+	}
+
+	unasked := &Session{Want: Want{Tags: true}}
+	if _, _, uerr := unasked.DefaultBranch(t.Context(), "acme", "own"); uerr == nil ||
+		uerr.Error() != "gitfetch: the walk asked for the default branch, but this session did not" {
+		t.Errorf("a session that did not ask answered %v", uerr)
+	}
+}
+
+// FuzzReadAdvertisement: whatever a remote lists, the branch read from it
+// is a branch it listed as its HEAD, and one of the refs it has.
+func FuzzReadAdvertisement(f *testing.F) {
+	for _, seed := range []string{
+		"ref: refs/heads/trunk\tHEAD\nabc\tHEAD\nabc\trefs/heads/trunk\n",
+		"abc\tHEAD\n",
+		"ref: refs/other/line\tHEAD\nabc\tHEAD\n",
+		"ref: refs/heads/main\trefs/remotes/origin/HEAD\n",
+		"warning: no tab here\n",
+	} {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, listing string) {
+		has := readAdvertisement(listing)
+		if has.head == "" {
+			return
+		}
+
+		if !has.refs[has.head] || !strings.HasPrefix(has.head, "refs/heads/") ||
+			!strings.Contains(listing, "ref: "+has.head+"\t"+headRef) {
+			t.Errorf("read %q from %q, with %v", has.head, listing, has.refs)
+		}
+	})
 }

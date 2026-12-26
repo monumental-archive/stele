@@ -3,5 +3,8 @@ exit 0
 level: registry.example.test/atelier/loom:rolling: 1 artifact measured, the index 111111111111
 level: measured 1 of atelier's repositories
 level: build atelier: BUILD SLSA_BUILD_LEVEL_1 [1:HELD 2:UNDETERMINED 3:UNDETERMINED]
+level: atelier/loom: build/hosted: level 2 UNDETERMINED: the certificate for registry.example.test/atelier/loom@sha256:1111111111111111111111111111111111111111111111111111111111111111 carries no runner-environment claim — the specification requires: All build steps ran using a hosted build platform on shared or dedicated infrastructure, not on an individual's workstation.
+level: atelier/loom: build/isolated: level 3 UNDETERMINED: the certificate for registry.example.test/atelier/loom@sha256:1111111111111111111111111111111111111111111111111111111111111111 carries no runner-environment claim — the specification requires: The build platform ensured that the build steps ran in an isolated environment, free of unintended external influence: builds cannot influence one another, and an ephemeral build environment is provisioned for each build.
+level: atelier/loom: build/unforgeable: level 3 UNDETERMINED: the certificate for registry.example.test/atelier/loom@sha256:1111111111111111111111111111111111111111111111111111111111111111 does not name the workflow that held the signing capability, so the boundary cannot be located — the specification requires: Provenance MUST be strongly resistant to forgery by tenants: secret material used for authenticating the provenance MUST NOT be accessible to the environment running the user-defined build steps.
 level: PASS
 --- stderr

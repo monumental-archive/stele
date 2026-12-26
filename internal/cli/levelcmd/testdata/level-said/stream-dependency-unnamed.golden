@@ -4,5 +4,8 @@ level: registry.example.test/atelier/loom:rolling: 111111111111: 1 artifact dige
 level: registry.example.test/atelier/loom:rolling: 1 advisory finding(s), 0 carrying a published decision
 level: measured 1 of atelier's repositories
 level: dependency atelier: DEPENDENCY SLSA_DEPENDENCY_LEVEL_1 [1:HELD 2:REFUTED 3:REFUTED 4:UNDETERMINED]
+level: atelier/loom: dependency/triaged: level 2 REFUTED: 1 of 1 advisory finding(s) carry no published triage decision — the specification requires: An organization MUST triage all known vulnerabilities and either remediate the vulnerability, or not remediate in the given release.
+level: atelier/loom: dependency/producer-controlled: level 3 REFUTED: 1 resolved dependency source(s) are upstream rather than producer-controlled: [the default cargo registry] — the specification requires: The build process MUST consume all third-party build dependencies only from artifact producer-controlled locations, instead of directly from upstream.
+level: atelier/loom: dependency/secure-ingestion: level 4 UNDETERMINED: no dependency's publication time was resolved, so the interval between a version appearing upstream and this producer taking it is unknown — the specification requires: An organization MUST consume dependencies that have been determined to have acceptable risk, enforcing a secure ingestion policy over third-party build dependencies.
 level: PASS
 --- stderr

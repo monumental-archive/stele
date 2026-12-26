@@ -100,6 +100,28 @@ func (s *Session) Repo(ctx context.Context, owner, repo string) (*gitrepo.Repo, 
 	return f.Repo, nil
 }
 
+// DefaultBranch is the fully qualified branch one repository's own HEAD
+// names, found false when it names none. A session whose want did not
+// ask for it refuses, because it never learned the answer.
+//
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (s *Session) DefaultBranch(ctx context.Context, owner, repo string) (string, bool, error) {
+	if !s.Want.DefaultBranch {
+		return "", false, errors.New("gitfetch: the walk asked for the default branch, but this session did not")
+	}
+
+	if _, err := s.Repo(ctx, owner, repo); err != nil {
+		return "", false, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	branch := s.repos[owner+"/"+repo].DefaultBranch
+
+	return branch, branch != "", nil
+}
+
 // IgnoredFilter reports whether one fetched repository's remote
 // ignored the commits-only filter — false for a repository this walk
 // has not fetched.

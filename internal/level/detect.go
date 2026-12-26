@@ -149,7 +149,10 @@ func (s PublishSurface) Reached() bool { return len(s.Missing) == 0 }
 // into a pass — the difference between looking and not looking is the
 // whole point of the tri-state.
 type Evidence struct {
-	Owner, Repo, Ref string
+	Owner, Repo string
+	// Ref is the branch the source track measured, "" for a track that
+	// measures none and where which one was not learned.
+	Ref string
 
 	// Measured is the source chain as the measurement walk found it,
 	// nil when the walk did not complete. NoChain distinguishes
@@ -351,7 +354,12 @@ func Detected(t Track) int {
 func Assess(t Track, ev *Evidence) *Assessment {
 	lad := NewLadder(t)
 
-	var reasons []report.Fact
+	var (
+		reasons    []report.Fact
+		shortfalls []Shortfall
+	)
+
+	repo := ev.Owner + "/" + ev.Repo
 
 	for lvl := 1; lvl <= t.ceiling; lvl++ {
 		reqs := RequirementsAt(t, lvl)
@@ -368,8 +376,8 @@ func Assess(t Track, ev *Evidence) *Assessment {
 		// diverged: the refutation is the boundary explanation — why
 		// the next rung does not hold — and it belongs in the facts,
 		// carrying the specification's words, which a reader is owed
-		// wherever a level is not established. Findings are reserved
-		// for a declared level the evidence disagrees with (Seal).
+		// wherever a level is not established. A level becomes a
+		// finding only against a minimum the caller asked for (AtLeast).
 		for _, o := range outcomes {
 			class := string(o.out.Determination)
 			if o.out.Attested {
@@ -378,10 +386,16 @@ func Assess(t Track, ev *Evidence) *Assessment {
 
 			value := class + ": " + o.out.Reason
 			if o.out.Determination == Refuted {
-				value += " — the specification requires: " + o.text
+				value += " — the specification requires: " + o.req.Text
 			}
 
-			reasons = append(reasons, report.Fact{Name: o.id, Value: value})
+			reasons = append(reasons, report.Fact{Name: o.req.ID, Value: value})
+
+			if o.out.Determination != Held {
+				shortfalls = append(shortfalls, Shortfall{
+					Subject: repo, Requirement: o.req, Determination: o.out.Determination, Reason: o.out.Reason,
+				})
+			}
 		}
 
 		switch held {
@@ -394,16 +408,13 @@ func Assess(t Track, ev *Evidence) *Assessment {
 		}
 	}
 
-	// A level is an at-least claim, so blindness above an established
-	// rung does not unseat the answer: "level 2, and level 3 was not
-	// visible" determines level 2. The measurement is undetermined only
-	// when sight was lost before ANY rung held — there the honest
-	// answer is no answer, because a level-zero verdict would read as
-	// "measured and found nothing" when nobody could look.
-	scalar, blind := lad.Scalar()
+	subject := repo
+	if ev.Ref != "" {
+		subject += "@" + ev.Ref
+	}
 
-	in := &Inputs{
-		Subject:          ev.Owner + "/" + ev.Repo,
+	return Seal(t, lad, &Inputs{
+		Subject:          subject,
 		InScope:          1,
 		Determined:       1,
 		PopulationDetail: "repository with a determinable ladder",
@@ -411,20 +422,14 @@ func Assess(t Track, ev *Evidence) *Assessment {
 		ExtraFacts: append(append(reasons,
 			report.Fact{Name: "requirementCoverage", Value: fmt.Sprintf("%d/%d", Detected(t), len(Requirements(t)))}),
 			fetchFacts(ev)...),
-	}
-
-	if blind && scalar == 0 {
-		in.Determined = 0
-	}
-
-	return Seal(t, lad, in)
+		shortfalls: shortfalls,
+	})
 }
 
 // levelOutcome pairs one requirement with what a detector found.
 type levelOutcome struct {
-	id   string
-	text string
-	out  Outcome
+	req Requirement
+	out Outcome
 }
 
 // judgeLevel runs every detector for one level and folds the results.
@@ -441,14 +446,14 @@ func judgeLevel(reqs []Requirement, ev *Evidence) (Determination, []levelOutcome
 			got = d.Detect(ev)
 		}
 
-		out = append(out, levelOutcome{id: r.ID, text: r.Text, out: got})
+		out = append(out, levelOutcome{req: r, out: got})
 
 		if severity(got.Determination) > severity(fold) {
 			fold = got.Determination
 		}
 	}
 
-	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
+	sort.Slice(out, func(i, j int) bool { return out[i].req.ID < out[j].req.ID })
 
 	return fold, out
 }
@@ -462,15 +467,15 @@ func summarise(outcomes []levelOutcome) string {
 	for _, o := range outcomes {
 		switch o.out.Determination {
 		case Held:
-			held = append(held, o.id)
+			held = append(held, o.req.ID)
 
 			if o.out.Attested {
 				attested++
 			}
 		case Refuted:
-			refuted = append(refuted, o.id)
+			refuted = append(refuted, o.req.ID)
 		case Undetermined, Unclaimed:
-			unevaluated = append(unevaluated, o.id)
+			unevaluated = append(unevaluated, o.req.ID)
 		}
 	}
 
@@ -566,6 +571,7 @@ func AssessPopulation(t Track, members []*Evidence, unlooked []string, now time.
 		findings   []report.Finding
 		facts      []report.Fact
 		determined int
+		shortfalls []Shortfall
 		weakest    string
 		lowest     = -1
 	)
@@ -580,9 +586,10 @@ func AssessPopulation(t Track, members []*Evidence, unlooked []string, now time.
 
 	for _, ev := range members {
 		one := Assess(t, ev)
-		subject := ev.Owner + "/" + ev.Repo
+		repo := ev.Owner + "/" + ev.Repo
 
-		facts = append(facts, report.Fact{Name: "member:" + subject, Value: one.Level()})
+		facts = append(facts, report.Fact{Name: "member:" + repo, Value: one.Level()})
+		shortfalls = append(shortfalls, one.in.shortfalls...)
 		findings = append(findings, one.Report().Findings()...)
 
 		if one.Report().Verdict() != report.VerdictCannotJudge {
@@ -595,8 +602,8 @@ func AssessPopulation(t Track, members []*Evidence, unlooked []string, now time.
 			}
 		}
 
-		if n, ok := parseLevel(t, one.Level()); ok && (lowest < 0 || n < lowest) {
-			lowest, weakest = n, subject
+		if n := one.Supports(); lowest < 0 || n < lowest {
+			lowest, weakest = n, repo
 		}
 	}
 
@@ -613,6 +620,7 @@ func AssessPopulation(t Track, members []*Evidence, unlooked []string, now time.
 		Findings:         findings,
 		ExtraFacts:       append(append(facts, unexercisedFacts(unlooked)...), fetchFacts(members...)...),
 		Now:              now,
+		shortfalls:       shortfalls,
 	})
 }
 
