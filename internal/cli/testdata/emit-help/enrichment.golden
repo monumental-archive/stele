@@ -1,0 +1,29 @@
+Usage of stele emit enrichment:
+  -file value
+        <name>=<tree>:<path>: claim one file, from the policy or the source tree, repeatable
+  -machinery-digest string
+        the commit the policy tree is pinned at — the claim's policy pin (required)
+  -out string
+        write the predicate here instead of stdout
+  -policy string
+        path to the committed policy document: build.enrichment says which names a claim must and may carry (required)
+  -policy-repo string
+        owner/repo the policy tree is (required)
+  -policy-tree string
+        the checkout the policy is read from (required)
+  -repo string
+        owner/repo whose release this is (required)
+  -rows value
+        <name>=<tree>:<path>: claim rows of one TOML table file, repeatable
+  -rows-file value
+        <name>=<claimed name>: claim the rows' file itself beside them
+  -rows-keys value
+        <name>=<key>,...: the rows the build consumed; empty claims none, and not the file either
+  -rows-prefix value
+        <name>=<prefix>: what each row's value is claimed under
+  -rows-tables value
+        <name>=<table>,...: the tables a --rows source reads
+  -source-revision string
+        the attested source revision — the commit the release was built from (required)
+  -tag string
+        the release tag (required)

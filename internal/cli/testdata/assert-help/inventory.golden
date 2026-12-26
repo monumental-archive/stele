@@ -1,0 +1,3 @@
+Usage of stele assert inventory:
+  -json
+        emit the verdict as one JSON report document on stdout (progress moves to stderr)

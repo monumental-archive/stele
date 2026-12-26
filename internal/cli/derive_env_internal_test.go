@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
@@ -125,4 +126,10 @@ func TestTheDeriveOpenersReadRealRepositories(t *testing.T) {
 			t.Errorf("%s accepted a directory git does not recognise", name)
 		}
 	}
+}
+
+func TestDeriveHelp(t *testing.T) {
+	t.Parallel()
+
+	clitest.Help(t, newDeriveEnv(clitest.NewEnv(t)).over, filepath.Join("testdata", "derive-help"))
 }

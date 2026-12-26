@@ -3,10 +3,13 @@ package cli_test
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli"
+	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
 var errSink = errors.New("sink closed")
@@ -84,5 +87,32 @@ func TestRunOutputFailure(t *testing.T) {
 				t.Fatalf("Run(%v) = %d, %q; want 3 and %q", tt.args, got, stderr.String(), tt.said)
 			}
 		})
+	}
+}
+
+// TestTheBareCommandsAnswerWhole: `stele help` prints the whole surface,
+// held to its golden, and `stele version` is one line.
+func TestTheBareCommandsAnswerWhole(t *testing.T) {
+	t.Parallel()
+
+	want, err := os.ReadFile(filepath.Join("testdata", "synopsis.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+
+	cli.Run([]string{"help"}, &stdout, &stderr)
+
+	if stdout.String() != string(want) {
+		t.Errorf("help =\n%s\nwant\n%s", stdout.String(), want)
+	}
+
+	stdout.Reset()
+
+	cli.Run([]string{"version"}, &stdout, &stderr)
+
+	if stdout.String() != "stele "+command.Version()+"\n" {
+		t.Errorf("version = %q", stdout.String())
 	}
 }

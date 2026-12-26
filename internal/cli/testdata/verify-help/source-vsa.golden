@@ -1,0 +1,21 @@
+Usage of stele verify source-vsa:
+  -git-dir string
+        local clone with the protected branches, their notes refs and the tag fetched (required)
+  -json
+        emit the verdict as one JSON report document on stdout (progress moves to stderr)
+  -machinery-digest string
+        commit digest the verdict identity is pinned at (required)
+  -no-retry
+        fail fast on store reads instead of waiting out publication propagation (auditing history)
+  -policy string
+        path to the committed policy document (required)
+  -repo string
+        owner/repo under verification (required)
+  -tag string
+        release tag (required)
+  -trusted-root string
+        path to a Sigstore trusted-root document — the offline path; absent resolves one through TUF
+  -tuf-mirror string
+        base URL of the TUF instance, declared with --tuf-root (absent: the Sigstore public-good instance)
+  -tuf-root string
+        path to the pinned initial TUF root, declared with --tuf-mirror (absent: the anchor pinned in this binary)

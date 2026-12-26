@@ -1,0 +1,23 @@
+Usage of stele emit chain-append:
+  -clone string
+        clone URL: the engine materializes its own scratch repository and fetches the branch under attestation and the ledger this policy names for it. Omitted, --git-dir must already exist and nothing networks before the push
+  -committer Name <email>
+        Name <email> that authors and commits every note this run writes (required): it lands in a permanent ledger, so none is taken from a git config, the environment or the machine
+  -git-dir string
+        local clone with the branch and its notes ref fetched (required without --clone; refused with it)
+  -links emit chain --no-append
+        directory of signed links from emit chain --no-append (required); each is verified before it is appended
+  -policy string
+        path to the committed policy document (required)
+  -ref string
+        fully qualified protected branch ref (default "refs/heads/main")
+  -remote string
+        remote the branch's notes ref is fetched from and pushed to (default "origin")
+  -repo string
+        owner/repo being attested (required)
+  -trusted-root string
+        path to a Sigstore trusted-root document — the offline path; absent resolves one through TUF
+  -tuf-mirror string
+        base URL of the TUF instance, declared with --tuf-root (absent: the Sigstore public-good instance)
+  -tuf-root string
+        path to the pinned initial TUF root, declared with --tuf-mirror (absent: the anchor pinned in this binary)

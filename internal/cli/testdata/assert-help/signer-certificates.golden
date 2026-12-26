@@ -1,0 +1,23 @@
+Usage of stele assert signer-certificates:
+  -budget duration
+        how long the run may read; it stops at its last done chunk when this ends (default 20m0s)
+  -checkpoint string
+        the checkpoint file this run resumes from and rewrites after every done chunk (required)
+  -debt string
+        path to the committed debt file (defaults to the policy's debtFile)
+  -json
+        emit the verdict as one JSON report document on stdout (progress moves to stderr)
+  -org string
+        organisation whose population ran the signings (this or --repo)
+  -policy string
+        path to the committed policy document (required)
+  -repo string
+        owner/name — the single-repository population (this or --org)
+  -start-at value
+        found a new checkpoint at this tree size — refused when the checkpoint file exists
+  -trusted-root string
+        path to a Sigstore trusted-root document — the offline path; absent resolves one through TUF
+  -tuf-mirror string
+        base URL of the TUF instance, declared with --tuf-root (absent: the Sigstore public-good instance)
+  -tuf-root string
+        path to the pinned initial TUF root, declared with --tuf-mirror (absent: the anchor pinned in this binary)

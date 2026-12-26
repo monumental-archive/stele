@@ -1,0 +1,39 @@
+Usage of stele emit chain:
+  -actor string
+        login of the actor who triggered the run (required)
+  -actor-id string
+        id of the actor who triggered the run (required)
+  -claims string
+        path to the claims stage's payload JSON (required)
+  -clone string
+        clone URL: the engine materializes its own scratch repository and fetches the branch under attestation and the ledger this policy names for it. Omitted, --git-dir must already exist and nothing networks before the push
+  -committer Name <email>
+        Name <email> that authors and commits every note this run writes (required): it lands in a permanent ledger, so none is taken from a git config, the environment or the machine
+  -genesis
+        found the chain: refused when any link already exists on the walked history
+  -git-dir string
+        local clone with the branch and its notes ref fetched (required without --clone; refused with it)
+  -machinery-digest string
+        commit digest the policy tree is pinned at — the VSA's policy.digest (required)
+  -no-append emit chain-append
+        sign and self-verify, write the links to --out and stop: nothing is written to the ledger or pushed, and no push grant is needed; emit chain-append appends them
+  -out string
+        with --no-append: the directory the signed links are written to
+  -policy string
+        path to the committed policy document (required)
+  -policy-uri string
+        URI where a stranger reads the policy at that pin (required)
+  -ref string
+        fully qualified protected branch ref (default "refs/heads/main")
+  -remote string
+        remote the branch's notes ref is fetched from and pushed to (default "origin")
+  -repo string
+        owner/repo being attested (required)
+  -rev string
+        the pushed revision (required)
+  -trusted-root string
+        path to a Sigstore trusted-root document — the offline path; absent resolves one through TUF
+  -tuf-mirror string
+        base URL of the TUF instance, declared with --tuf-root (absent: the Sigstore public-good instance)
+  -tuf-root string
+        path to the pinned initial TUF root, declared with --tuf-mirror (absent: the anchor pinned in this binary)

@@ -1,0 +1,21 @@
+Usage of stele level:
+  -notes-ref string
+        fully qualified notes ref carrying the source chain (default "refs/notes/commits")
+  -org string
+        organisation whose repositories to measure (this or --repo)
+  -out-dir string
+        publish every cell here as <repo>/<track>.report.json and <repo>/<track>.shield.json
+  -policy string
+        path to the committed policy document, whose declared population scopes the board (membership only: no declaration reaches a verdict)
+  -published string
+        the board as published: --out-dir (which must be empty) is seeded from it, measured over, and compared with it, every differing cell a finding
+  -ref string
+        fully qualified branch ref to measure (default "refs/heads/main")
+  -repo string
+        owner/repo whose own cells to publish, enumerating nothing (this or --org)
+  -trusted-root string
+        path to a Sigstore trusted-root document — the offline path; absent resolves one through TUF
+  -tuf-mirror string
+        base URL of the TUF instance, declared with --tuf-root (absent: the Sigstore public-good instance)
+  -tuf-root string
+        path to the pinned initial TUF root, declared with --tuf-mirror (absent: the anchor pinned in this binary)

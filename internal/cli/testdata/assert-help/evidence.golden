@@ -1,0 +1,25 @@
+Usage of stele assert evidence:
+  -base-pins value
+        override one pin-file scope's committed file: <scope>=<path>, repeatable (each scope defaults to its own baseImages.scopes[].pinFile)
+  -capture string
+        record every live answer into this directory while walking
+  -debt string
+        path to the committed debt file (defaults to the policy's debtFile)
+  -depth string
+        presence (default) or full — full re-verifies every covered release through the verify engine (#4) (default "presence")
+  -json
+        emit the verdict as one JSON report document on stdout (progress moves to stderr)
+  -org string
+        organisation whose releases are walked (this or --repo)
+  -policy string
+        path to the committed policy document (required)
+  -repo string
+        owner/name whose releases are walked — the single-repository population (this or --org)
+  -snapshot string
+        replay a captured snapshot directory instead of the live API
+  -trusted-root string
+        path to a Sigstore trusted-root document — the offline path; absent resolves one through TUF
+  -tuf-mirror string
+        base URL of the TUF instance, declared with --tuf-root (absent: the Sigstore public-good instance)
+  -tuf-root string
+        path to the pinned initial TUF root, declared with --tuf-mirror (absent: the anchor pinned in this binary)

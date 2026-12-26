@@ -1,0 +1,21 @@
+Usage of stele derive facts:
+  -archetype string
+        versioned or continuous; a continuous release has no version surface (required)
+  -description string
+        editorial description; defaults to the forge's, omitted when there is none
+  -git-dir string
+        the RELEASED checkout, whose commit dates the release (required)
+  -no-description
+        omit the description annotation without asking the forge — the honest spelling for a release with none, and the only one an air-gapped run can make
+  -repo string
+        owner/name being released (required)
+  -rev string
+        the revision being released (default "HEAD")
+  -server-url string
+        the forge these facts name, e.g. https://github.com (required). Not defaulted: the source URL ships in a signed annotation, and a tool that guessed the host would be asserting where the code came from. The licence and description fallbacks read the same forge's API
+  -title string
+        editorial title; defaults to the repository's own name
+  -tree string
+        tree whose manifest declares the licence and repository; defaults to --git-dir
+  -version string
+        the version being released; required for versioned, refused for continuous

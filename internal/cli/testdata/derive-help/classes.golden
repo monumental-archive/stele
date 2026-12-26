@@ -1,0 +1,7 @@
+Usage of stele derive classes:
+  -classes string
+        the requested classes, comma-separated (required)
+  -given value
+        a request input an expansion turns on, as name=value; repeatable, and an empty value is not given
+  -policy string
+        path to the committed policy document, whose evidence.classes is the vocabulary (required)

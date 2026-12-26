@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -114,93 +113,6 @@ func TestDeriveCmdUsage(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestDeriveHelp holds what the verb says of itself: the synopsis of its
-// modes, and the flags of each mode this file declares, whose defaults
-// are conventions a caller that passes none relies on. A text changed on
-// purpose is changed in its golden under testdata/derive-help too.
-func TestDeriveHelp(t *testing.T) {
-	t.Parallel()
-
-	golden := func(name string) string {
-		return readFile(t, filepath.Join("testdata", "derive-help", name+".golden"))
-	}
-
-	if got, want := deriveCommand(newDeriveTestEnv(t)).Synopsis(), golden("synopsis"); got != want {
-		t.Errorf("synopsis =\n%s\nwant\n%s", got, want)
-	}
-
-	for _, mode := range []string{deriveVersion, deriveNotes, deriveBump, deriveReleasePlan, deriveCommit} {
-		var stdout, stderr bytes.Buffer
-
-		if code := runDeriveIn(t, newDeriveTestEnv(t), []string{mode, "-h"}, &stdout, &stderr); code != command.ExitOK {
-			t.Fatalf("derive %s -h = %d, want %d (stderr: %s)", mode, code, command.ExitOK, stderr.String())
-		}
-
-		// The flag package indents with a tab, which no text file of this
-		// tree holds.
-		got := strings.ReplaceAll(stdout.String(), "\t", "    ")
-		if want := golden(mode); got != want {
-			t.Errorf("derive %s -h =\n%s\nwant\n%s", mode, got, want)
-		}
-	}
-}
-
-// TestVerbHelp holds what the other verbs say of themselves the same
-// way: a synopsis, or one mode's flags, each in its golden under
-// testdata/verb-help.
-func TestVerbHelp(t *testing.T) {
-	t.Parallel()
-
-	for _, tt := range []struct {
-		golden string
-		says   func(t *testing.T) string
-	}{
-		{"assert", func(t *testing.T) string {
-			t.Helper()
-
-			return assertCommand(newAssertEnv(clitest.NewEnv(t))).Synopsis()
-		}},
-		{"verify", func(t *testing.T) string {
-			t.Helper()
-
-			return verifyCommand(newVerifyEnv(clitest.NewEnv(t))).Synopsis()
-		}},
-		{"emit-manifest", func(t *testing.T) string {
-			t.Helper()
-
-			return modeHelp(t, verbEmit, emitManifest)
-		}},
-		{"verify-repro", func(t *testing.T) string {
-			t.Helper()
-
-			return modeHelp(t, verbVerify, modeRepro)
-		}},
-	} {
-		t.Run(tt.golden, func(t *testing.T) {
-			t.Parallel()
-
-			want := readFile(t, filepath.Join("testdata", "verb-help", tt.golden+".golden"))
-			if got := tt.says(t); got != want {
-				t.Errorf("help =\n%s\nwant\n%s", got, want)
-			}
-		})
-	}
-}
-
-// modeHelp is what one mode prints of its flags, with the flag package's
-// tabs as spaces: no text file of this tree holds one.
-func modeHelp(t *testing.T, verb, mode string) string {
-	t.Helper()
-
-	var stdout, stderr bytes.Buffer
-
-	if code := runTree(t, clitest.NewEnv(t), []string{verb, mode, "-h"}, &stdout, &stderr); code != command.ExitOK {
-		t.Fatalf("%s %s -h = %d, want %d (stderr: %s)", verb, mode, code, command.ExitOK, stderr.String())
-	}
-
-	return strings.ReplaceAll(stdout.String(), "\t", "    ")
 }
 
 // rangeHistory keeps the range it was asked for.

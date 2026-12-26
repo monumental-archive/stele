@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"path/filepath"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
@@ -83,4 +84,10 @@ func TestNewAssertEnvReadsTheLiveLog(t *testing.T) {
 	if _, ok := e.newLogClock().(ctlog.WallClock); !ok {
 		t.Errorf("newLogClock = %T, want the wall clock", e.newLogClock())
 	}
+}
+
+func TestAssertHelp(t *testing.T) {
+	t.Parallel()
+
+	clitest.Help(t, newAssertEnv(clitest.NewEnv(t)).over, filepath.Join("testdata", "assert-help"))
 }

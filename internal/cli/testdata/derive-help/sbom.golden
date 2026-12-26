@@ -1,0 +1,29 @@
+Usage of stele derive sbom:
+  -all-features
+        the artifact was built with every feature on
+  -artifact string
+        display name for the derived artifact (with --cargo-package or --npm-dir); the purl keeps the package's real identity. Required when one package builds several artifacts — feature variants share a package name, and two inventories claiming to describe one artifact refuse at the union
+  -cargo-package string
+        derive from this Cargo package's own resolved closure rather than from binaries — the inventory of one artifact, not of the workspace that built it
+  -created string
+        the artifact's own instant, RFC 3339, never a clock reading (with --cargo-package or --union)
+  -expect-revision string
+        the commit being released (full hex); refused unless every binary is stamped with it — a binary built from another tree carries another tree's inventory
+  -expect-version string
+        version the pipeline believes it is releasing; refused unless the binaries agree. A bare number is read as its v-prefixed tag
+  -features string
+        comma-separated cargo features the artifact was built with. One crate built once per feature set ships SEPARATE artifacts whose dependency graphs differ; resolving them alike would assert they are identical
+  -no-default-features
+        the artifact was built with default features off
+  -npm-dir string
+        derive from the npm package rooted at this directory: its production closure, resolved from the lockfile alone — nothing is installed to answer
+  -out string
+        file to write the SPDX document to; empty prints to stdout
+  -target string
+        target triple the artifact was built for; empty resolves without platform filtering
+  -tree string
+        workspace root to resolve in (with --cargo-package)
+  -union string
+        comma-separated per-artifact documents to aggregate into the release view; the view is folded from them, never derived a second time
+  -union-name string
+        the release the aggregated view describes (with --union)

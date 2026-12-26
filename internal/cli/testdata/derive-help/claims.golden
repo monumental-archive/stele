@@ -1,0 +1,17 @@
+Usage of stele derive claims:
+  -branch string
+        branch the claims are derived for (required)
+  -canon-digest string
+        the ref naming that tree, recorded in gated evidence
+  -canon-root string
+        reviewed org tree a gated claim rests on; required when the table declares gatedTask properties
+  -capture string
+        record every live answer into this directory while reading
+  -out string
+        file to write the claims payload to; empty prints to stdout
+  -policy string
+        path to the committed policy document, whose source.claims declares the control table (required)
+  -repo string
+        owner/name whose enforcement state is read (required)
+  -snapshot string
+        replay a captured snapshot directory instead of the live API

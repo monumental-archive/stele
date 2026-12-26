@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"io"
+	"path/filepath"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
@@ -43,4 +44,10 @@ func TestNewLevelEnvResolvesThroughTheRegistries(t *testing.T) {
 	if !ok || resolver.GoProxy != "https://proxy.golang.org" {
 		t.Errorf("newPkgTime = %+v, want the registry client over the Go proxy", resolver)
 	}
+}
+
+func TestLevelHelp(t *testing.T) {
+	t.Parallel()
+
+	clitest.Help(t, newLevelEnv(clitest.NewEnv(t)).over, filepath.Join("testdata", "level-help"))
 }

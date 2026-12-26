@@ -138,3 +138,9 @@ func TestNewEmitTestEnvReachesNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestEmitHelp(t *testing.T) {
+	t.Parallel()
+
+	clitest.Help(t, newEmitEnv(clitest.NewEnv(t)).over, filepath.Join("testdata", "emit-help"))
+}

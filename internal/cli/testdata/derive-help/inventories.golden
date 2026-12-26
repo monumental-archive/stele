@@ -1,0 +1,25 @@
+Usage of stele derive inventories:
+  -binaries-dir string
+        the shipped binaries, when the release ships only binaries that carry their own inventory
+  -classes string
+        comma-separated classes whose build legs ran (required)
+  -created string
+        the released commit's instant, RFC 3339 (required)
+  -evidence-classes string
+        comma-separated classes the release's evidence declares, which the plans are judged for (required when plans are given)
+  -expect-revision string
+        the released commit every shipped binary must be stamped with (with --binaries-dir)
+  -name string
+        the release view's base name; empty is the repository's name
+  -out-dir string
+        where every document is written (required)
+  -policy string
+        path to the committed policy document: the plans' judgment and the documents' names (required)
+  -repo string
+        owner/repo being released (required)
+  -tree string
+        the released tree: cargo resolves in it, git says what it tracks (default ".")
+  -variants string
+        comma-separated variants the release builds (Postgres majors, for one); every class of the variants kind must cover each
+  -version string
+        the version being released, with no v prefix (required)

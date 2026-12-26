@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/chain"
@@ -60,4 +61,10 @@ func (e *verifyEnv) walks(src verify.HistorySource) {
 	e.openHistory = func(ctx context.Context, _ string, b *policy.ProtectedBranch) (*chain.History, error) {
 		return src.HistoryAt(ctx, b, b.Ref())
 	}
+}
+
+func TestVerifyHelp(t *testing.T) {
+	t.Parallel()
+
+	clitest.Help(t, newVerifyEnv(clitest.NewEnv(t)).over, filepath.Join("testdata", "verify-help"))
 }

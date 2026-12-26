@@ -1,0 +1,17 @@
+Usage of stele derive vex-subjects:
+  -decision value
+        path to a *.openvex.json decision whose affected releases are derived; repeatable, at least one — each is planned on its own, and one refused never hides the rest
+  -org string
+        organisation whose releases are walked (this or --repo)
+  -out string
+        file to write the document to; empty prints to stdout
+  -policy string
+        path to the committed policy document (required)
+  -repo string
+        owner/name whose releases are walked — the single-repository population (this or --org)
+  -snapshot string
+        replay a captured snapshot directory instead of the live API
+  -store string
+        owner/name whose attestation store holds the signed decisions — the repository the signer persists them in (with --unsigned-only)
+  -unsigned-only
+        omit every decision the attestation store already holds; a store that cannot be read is exit 4 for that decision, never read as signed or unsigned (needs --store)

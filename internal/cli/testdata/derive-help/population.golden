@@ -1,0 +1,11 @@
+Usage of stele derive population:
+  -org string
+        organisation whose population is printed (this or --repo)
+  -out string
+        file to write the document to; empty prints to stdout
+  -policy string
+        path to the committed policy document (required)
+  -repo string
+        owner/name to ask about: is it a member, and do --tracks equal its declared tracks (this or --org)
+  -tracks string
+        whitespace- or comma-separated tracks the caller states for --repo
