@@ -15,10 +15,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gitrepo"
 	"github.com/monumental-archive/stele/internal/level"
@@ -124,7 +124,7 @@ func runDerivePopulation(ctx context.Context, e *env, pa *populationArgs) error 
 	} else if pol.Tags != nil {
 		// The org form says which members carry a release tag; the
 		// single-repository question does not ask it.
-		if err := markReleaseTags(ctx, e, &doc, *pol.Tags.TagPattern); err != nil {
+		if err := markReleaseTags(ctx, e, &doc, pol.Assert().ReleaseTags()); err != nil {
 			return err
 		}
 	}
@@ -133,18 +133,12 @@ func runDerivePopulation(ctx context.Context, e *env, pa *populationArgs) error 
 }
 
 // markReleaseTags reads each member's tag refs through the session the
-// tag audit reads through, and marks the members carrying a tag the
-// policy's tags.tagPattern selects — the audit's own definition of a
-// release tag, so the two cannot disagree about which repositories have
-// released. A member whose tags cannot be read is CANNOT_JUDGE for the
-// run, named, never "carries none".
-func markReleaseTags(ctx context.Context, e *env, doc *population.Document, pattern string) error {
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		// Validated at policy load; reaching here is a loader defect.
-		return asUsage(fmt.Errorf("derive population: tags.tagPattern: %w", err))
-	}
-
+// tag audit reads through, and marks the members carrying a release
+// tag. What one is, the audits' own definition says, so the two cannot
+// disagree about which repositories have released. A member whose tags
+// cannot be read is CANNOT_JUDGE for the run, named, never "carries
+// none".
+func markReleaseTags(ctx context.Context, e *env, doc *population.Document, releases assert.ReleaseTags) error {
 	log := &latch{w: e.stderr}
 
 	// Not shallow: git refuses a --depth fetch whose tag glob matches
@@ -165,7 +159,7 @@ func markReleaseTags(ctx context.Context, e *env, doc *population.Document, patt
 				"whether it has released is unknown, not no: %w", doc.Owner, m.Repo, err))
 		}
 
-		carries := slices.ContainsFunc(refs, func(r gitrepo.TagRef) bool { return re.MatchString(r.Name) })
+		carries := slices.ContainsFunc(refs, func(r gitrepo.TagRef) bool { return releases.Selects(r.Name) })
 		m.ReleaseTags = &carries
 	}
 

@@ -1,9 +1,8 @@
 // The blast-radius walk: which published releases ship an affected
-// package? The SBOM of every release from its repository's declared
-// start on (ReleaseStarts) is scanned and every finding joined
-// against the committed VEX decisions by the exact (advisory,
-// package, version) triple. The report model carries the bash's
-// whole taxonomy as types: a VEX decision is a DECLARED exception
+// package? The SBOM of every release the policy judges (ReleaseTags)
+// is scanned and every finding joined against the committed VEX
+// decisions by the exact (advisory, package, version) triple. The
+// report model carries the bash's whole taxonomy as types: a VEX decision is a DECLARED exception
 // (its origin is the reviewed statement file), the unfixed
 // base-layer background is a DERIVED exception (its remediation is
 // the rebuild cadence, not a per-CVE judgment — but an OS finding
@@ -69,7 +68,7 @@ type BlastRadiusPolicy struct {
 	// cannot see. Optional, but an org with any history should pin one.
 	Canary *CanaryPolicy `json:"canary,omitempty"`
 	// Supported declares which releases the org still answers for.
-	// Absent, every published release does and every finding gates —
+	// Absent, every judged release does and every finding gates —
 	// the walk's original reading. SupportedLatestRelease is the
 	// roll-forward policy: only each repository's newest stable
 	// release receives fixes, so a finding on an older one is answered
@@ -257,7 +256,8 @@ func BlastRadius(
 		Org: org, SBOMSuffix: *ev.SBOMSuffix, Forge: forge, Scanner: scanner,
 	}
 
-	if err := walk.Releases(ctx, repos, pol.ReleasesFrom.Judged, w.inventory); err != nil {
+	judged := pol.ReleaseTags().Published("assert: blast-radius", log)
+	if err := walk.Releases(ctx, repos, judged, w.inventory); err != nil {
 		return nil, err
 	}
 

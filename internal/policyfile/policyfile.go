@@ -178,16 +178,25 @@ func (d *Document) validateSourceVerdict() error {
 	return nil
 }
 
-// validateCanary holds the blast-radius canary to its repository's
-// start. The walk that must reproduce the canary reads judged releases
-// only, so a canary before the start is one no scan can ever find.
+// validateCanary holds the blast-radius canary to the judged releases.
+// The walk that must reproduce it reads no others, so a canary whose tag
+// is no release tag, or is before its repository's start, is one no scan
+// can ever find.
 func (d *Document) validateCanary() error {
 	if d.BlastRadius == nil || d.BlastRadius.Canary == nil {
 		return nil
 	}
 
 	repo, tag := *d.BlastRadius.Canary.Repo, *d.BlastRadius.Canary.Tag
-	if !d.ReleasesFrom.Judged(repo, tag) {
+	releases := d.Assert().ReleaseTags()
+
+	if !releases.Selects(tag) {
+		return fmt.Errorf("blastRadius.canary names %s %s, which tags.tagPattern %q does not select — "+
+			"a release outside the pattern is never scanned, so the canary could never be found",
+			repo, tag, *d.Tags.TagPattern)
+	}
+
+	if !releases.Judged(repo, tag) {
 		return fmt.Errorf("blastRadius.canary names %s %s, which is before the repository's start: "+
 			"releasesFrom[%s] is %s — a release before its start is never scanned, so the canary could never be found",
 			repo, tag, repo, d.ReleasesFrom[repo])

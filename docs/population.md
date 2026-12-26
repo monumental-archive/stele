@@ -74,11 +74,11 @@ version number: its version is the version of the stele that wrote it
     roster's own `visibility` is a declaration about coverage, not
     this fact.
   - `releaseTags` says whether the repository carries a tag the
-    policy's `tags.tagPattern` selects. That is the definition
-    `assert tags` reads, through the same git reader (every tag,
-    commits-only, no tree). It is absent when the policy declares no
-    `tags` section, and on the `--repo` form, which fetches nothing.
-    It is never `false` for "could not see".
+    policy's `tags.tagPattern` selects. That is the definition every
+    walk over releases reads, and the tags come through the git reader
+    `assert tags` uses (every tag, commits-only, no tree). It is absent
+    when the policy declares no `tags` section, and on the `--repo`
+    form, which fetches nothing. It is never `false` for "could not see".
 - `reconciliation` — always three lists, possibly empty, so an absent
   key is never read as agreement.
   - `undeclared`: listed repositories the declaration does not

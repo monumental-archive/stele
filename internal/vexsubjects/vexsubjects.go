@@ -78,8 +78,8 @@ type Deriver struct {
 	SBOMSuffix string
 	Checksums  string
 	Triage     *triage.Policy
-	// Judged is the policy's declared start: a release before it is
-	// reached by no decision.
+	// Judged is the policy's choice of the releases it still answers
+	// for: one it leaves out is reached by no decision.
 	Judged  sbomwalk.Judged
 	Forge   gh.Forge
 	Scanner osv.Scanner

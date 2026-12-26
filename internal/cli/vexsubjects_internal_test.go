@@ -285,6 +285,47 @@ func TestDeriveVEXSubjectsReachingNothing(t *testing.T) {
 	}
 }
 
+// TestDeriveVEXSubjectsOutsideThePattern (stele#677): a published
+// release whose tag is no release tag is reached by no decision, and the
+// run says how many it left out. The same snapshot with no pattern
+// declared is TestDeriveVEXSubjectsEndToEnd.
+func TestDeriveVEXSubjectsOutsideThePattern(t *testing.T) {
+	snap := vexSubjectsSnapshot(t)
+	e := newTestEnv(t)
+	withScanner(e, cliScanner{out: vexSubjectsScan})
+
+	policy, err := os.ReadFile(snap.policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bounded := strings.Replace(string(policy), `"evidence": {`, `"tags": {"tagPattern": "^pkg-v[0-9]", `+
+		`"taggerName": "mint[bot]", "identityPattern": "^https://github\\.com/acme/", `+
+		`"proofFloor": {"floor": "certificate-transparency"}}, "evidence": {`, 1)
+	if err := os.WriteFile(snap.policy, []byte(bounded), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+
+	code := runIn(t, e, []string{
+		"derive", "vex-subjects", "--org", "acme", "--policy", snap.policy,
+		"--decision", snap.decision, "--snapshot", snap.dir,
+	}, &stdout, &stderr)
+	if code != exitRefused {
+		t.Fatalf("Run = %d, want %d; stderr: %s", code, exitRefused, stderr.String())
+	}
+
+	const counted = "derive: vex-subjects: widget: 1 published release(s) outside tags.tagPattern, not judged"
+	if !strings.Contains(stderr.String(), counted) {
+		t.Errorf("stderr = %q, want %q", stderr.String(), counted)
+	}
+
+	if !strings.Contains(stderr.String(), "no published release ships a package") {
+		t.Errorf("stderr = %q, want the bound-to-nothing refusal", stderr.String())
+	}
+}
+
 // TestDeriveVEXSubjectsWriteFailures sweeps every write the mode
 // makes: a derivation that failed to say what it found must not exit
 // clean.

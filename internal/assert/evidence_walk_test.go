@@ -272,6 +272,87 @@ func startingAt(tag string) string {
 	return strings.Replace(testPolicyJSON, `"evidence": {`, `"releasesFrom": {"widget": "`+tag+`"}, "evidence": {`, 1)
 }
 
+// selectingVersions is a policy document with a tags section added,
+// whose pattern selects version tags alone.
+func selectingVersions(doc string) string {
+	return strings.Replace(doc, `"evidence": {`, `"tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
+    "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"}},
+  "evidence": {`, 1)
+}
+
+// logged collects a walk's progress lines about releases outside the
+// pattern.
+type logged struct{ outside []string }
+
+func (l *logged) logf(format string, args ...any) {
+	if line := fmt.Sprintf(format, args...); strings.Contains(line, "outside tags.tagPattern") {
+		l.outside = append(l.outside, line)
+	}
+}
+
+// TestEvidenceOutsideThePattern (stele#677): a published release whose
+// tag is no release tag is never read and yields nothing but its count,
+// and the same release under a policy that declares no pattern yields
+// its finding.
+func TestEvidenceOutsideThePattern(t *testing.T) {
+	t.Parallel()
+
+	const pkg = "widget@pkg-v1.0.0"
+
+	for _, tt := range []struct {
+		name, policy string
+		published    []string
+		reads        int
+		want, log    []string
+	}{
+		{
+			name: "outside it", policy: selectingVersions(testPolicyJSON),
+			published: []string{"pkg-v1.0.0", "v1.0.0"},
+			log:       []string{"assert: evidence: widget: 1 published release(s) outside tags.tagPattern, not judged"},
+		},
+		{
+			name: "none outside it", policy: selectingVersions(testPolicyJSON),
+			published: []string{"v1.0.0"},
+			log:       []string{"assert: evidence: widget: 0 published release(s) outside tags.tagPattern, not judged"},
+		},
+		{
+			name: "no pattern declared", policy: testPolicyJSON,
+			published: []string{"pkg-v1.0.0", "v1.0.0"}, reads: 1,
+			want: []string{
+				pkg + " evidence-manifest.json: the evidence manifest is absent — nothing says what this release shipped",
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := completeRelease()
+			f.tags["widget"] = tt.published
+			f.assets[pkg] = []string{"pkg-v1.0.0.tar.gz"}
+
+			var log logged
+
+			rep, err := assert.Evidence(t.Context(), mustPolicy(t, tt.policy), orgPop(t, f, nil), f, &fakeAttestor{},
+				report.NewJournal(), nil, nil, log.logf)
+			if err != nil {
+				t.Fatalf("Evidence = %v", err)
+			}
+
+			if got := said(rep); !slices.Equal(got, tt.want) {
+				t.Errorf("findings = %q, want %q", got, tt.want)
+			}
+
+			if got := reads(f.listReads, pkg); got != tt.reads {
+				t.Errorf("the release's assets were listed %d times, want %d", got, tt.reads)
+			}
+
+			if !slices.Equal(log.outside, tt.log) {
+				t.Errorf("logged %q, want %q", log.outside, tt.log)
+			}
+		})
+	}
+}
+
 // TestEvidenceBeforeTheStart (stele#677): a release before its
 // repository's start is never read and yields nothing, and the same
 // release under a policy that declares no start yields its finding.
@@ -321,8 +402,9 @@ func TestEvidenceBeforeTheStart(t *testing.T) {
 	}
 }
 
-// TestEvidenceLogsWhatItJudged: each release, and why a declared source
-// verdict is not owed. A policy that declares none is not told so of
+// TestEvidenceLogsWhatItJudged: how many releases a declared pattern
+// left out, each release, and why a declared source verdict is not owed.
+// A policy that declares none is not told so of
 // every release.
 func TestEvidenceLogsWhatItJudged(t *testing.T) {
 	t.Parallel()
@@ -335,6 +417,7 @@ func TestEvidenceLogsWhatItJudged(t *testing.T) {
 	}{
 		{"no source verdict declared", testPolicyJSON, []string{judged}},
 		{"a repository declared unsigned", sourcePolicyJSON(`, "unsigned": ["widget"]`), []string{
+			"assert: evidence: widget: 0 published release(s) outside tags.tagPattern, not judged",
 			judged,
 			"assert: evidence: widget@v1.0.0 owes no source verdict — tags.unsigned names widget, whose release" +
 				" tags carry no signature",
