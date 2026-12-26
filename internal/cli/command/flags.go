@@ -18,7 +18,7 @@ import (
 // ONE reader for the format, shared with every other leg that takes
 // one: two parsers of one format drift into a writer whose output the
 // reader refuses. What says which manifest it is, and the flag that
-// Named it.
+// named it.
 func DigestManifest(what, path string) ([]verify.Subject, error) {
 	raw, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 	if err != nil {
