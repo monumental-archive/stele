@@ -1,18 +1,21 @@
 package intoto_test
 
 import (
-	"os"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/intoto"
+	"github.com/monumental-archive/stele/internal/testfile"
 )
 
 const (
 	sha256Hex = "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
 	commitHex = "e1ad2dde9fd24fc521b4b37453dac052e655212b"
 )
+
+// recorded is monumental-archive-db's index, as its build attested it.
+const recorded = "../cli/levelcmd/testdata/monumental-archive-db-latest/index.provenance.json"
 
 const valid = `{
   "_type": "https://in-toto.io/Statement/v1",
@@ -128,13 +131,7 @@ func TestUnknownAlgorithmPasses(t *testing.T) {
 func TestParseIgnoresAnUnrecognisedField(t *testing.T) {
 	t.Parallel()
 
-	// monumental-archive-db's index, as its build attested it.
-	recorded, err := os.ReadFile("../cli/levelcmd/testdata/monumental-archive-db-latest/index.provenance.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	doc := string(recorded)
+	doc := string(testfile.Read(t, recorded))
 
 	want := decode(t, doc)
 	if err := want.Validate(); err != nil {
