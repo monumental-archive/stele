@@ -67,6 +67,25 @@ func TestPlantedStandInActsItsSpec(t *testing.T) {
 	}
 }
 
+// TestTheBinaryItselfIsNoStandIn: planting makes a stand-in of the
+// symlink alone, so the test binary started as itself runs its suite.
+// Go's fuzz engine starts each of its workers so.
+func TestTheBinaryItselfIsNoStandIn(t *testing.T) {
+	t.Parallel()
+
+	standin.Plant(t, "tool", &standin.Spec{})
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := exec.CommandContext(t.Context(), exe, "-test.run=^$").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "PASS") {
+		t.Fatalf("the test binary, started as itself = %v: %s, want its suite to pass", err, out)
+	}
+}
+
 // TestBareNameResolvesThroughPATH: a runner with no explicit path
 // starts the tool by bare name, so os.Args[0] carries no directory and
 // the stand-in must find its data the way the exec layer found it.
@@ -189,7 +208,7 @@ func TestACallsEnvironmentIsRecorded(t *testing.T) {
 	t.Parallel()
 
 	dir := standin.Plant(t, "tool", &standin.Spec{})
-	added := []string{standin.Env + "=1", "FIRST=two\nlines", "SECOND="}
+	added := []string{"FIRST=two\nlines", "SECOND="}
 
 	cmd := exec.CommandContext(t.Context(), filepath.Join(dir, "tool"), "push", "a b")
 	cmd.Env = append(os.Environ(), added...)
