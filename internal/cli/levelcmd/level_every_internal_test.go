@@ -336,9 +336,9 @@ func TestLevelMeasuresTheRemotesOwnBranch(t *testing.T) {
 	}
 }
 
-// TestLevelMeasuresTheRemotesOwnBranchInEachCell: two repositories of one board,
+// TestEachBoardCellMeasuresItsOwnBranch: two repositories of one board,
 // each on the branch it calls its own.
-func TestLevelMeasuresTheRemotesOwnBranchInEachCell(t *testing.T) {
+func TestEachBoardCellMeasuresItsOwnBranch(t *testing.T) {
 	t.Parallel()
 
 	gadget := gittest.New(t)
@@ -366,11 +366,11 @@ func TestLevelMeasuresTheRemotesOwnBranchInEachCell(t *testing.T) {
 	}
 }
 
-// TestLevelMeasuresTheRemotesOwnBranchOrGoesOn: a repository that names no
+// TestAPopulationOutlivesAMemberWithNoBranch: a repository that names no
 // branch, as an empty one does, is one member's history unread. The run
 // goes on, over a fold and over a board, and only a run that names that
 // one repository is refused.
-func TestLevelMeasuresTheRemotesOwnBranchOrGoesOn(t *testing.T) {
+func TestAPopulationOutlivesAMemberWithNoBranch(t *testing.T) {
 	t.Parallel()
 
 	const unread = "level: acme/empty: history unreadable: the remote's HEAD names no branch" +
