@@ -43,6 +43,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/klauspost/compress/snappy"
+
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/workflow"
 )
@@ -769,14 +771,24 @@ func (c *Client) FileAt(ctx context.Context, owner, repo, path, ref string) ([]b
 }
 
 type attestationsResponse struct {
-	Attestations []struct {
-		Bundle jsonx.Raw `json:"bundle"`
-	} `json:"attestations"`
+	Attestations []listedAttestation `json:"attestations"`
 }
 
-// Attestation is one stored attestation bundle and the page that
-// served it — the URL a reader can name when it cites where the
-// evidence was found.
+// listedAttestation is one entry of a listing page. The forge states
+// the bundle itself, the address it can be read from, or both, and
+// nothing says which it will choose (stele#763).
+type listedAttestation struct {
+	Bundle    *jsonx.Raw `json:"bundle"`
+	BundleURL *string    `json:"bundle_url"`
+
+	// page is the listing page that held the entry.
+	page string
+}
+
+// Attestation is one stored attestation bundle and the listing page
+// that named it — the URL a reader can name when it cites where the
+// evidence was found. A bundle served by its address still cites the
+// page: that address expires, and the page can be asked again.
 type Attestation struct {
 	Bundle jsonx.Raw
 	Page   string
@@ -854,6 +866,11 @@ func (c *Client) DependencyGraphSBOM(ctx context.Context, owner, repo string) ([
 // page was read as its first hundred — a verdict on page two read as
 // absent, a decision held on page two read as unsigned.
 //
+// Each entry's bundle is returned whichever way the forge serves it
+// (stele#763): inline, or at an address, which bundleAt reads once the
+// listing is whole. An entry whose bundle cannot be read fails the
+// read; it is never an absent attestation.
+//
 // The walk is paged's, rule for rule: the forge's rel="next" is
 // followed exactly as written (the attestation listing's is a cursor
 // on another path form, so it could not be rebuilt if one tried), a
@@ -869,7 +886,7 @@ func (c *Client) AttestationPages(ctx context.Context, path string) ([]Attestati
 		return nil, false, fmt.Errorf("gh: %s: the path carries its own query; the walk owns the query string", path)
 	}
 
-	var out []Attestation
+	var listed []listedAttestation
 
 	found, err := c.walk(ctx, path, path+"?per_page=100", func(page int, target string, body []byte) error {
 		decoded, derr := jsonx.DecodeForeign[attestationsResponse](body)
@@ -878,13 +895,33 @@ func (c *Client) AttestationPages(ctx context.Context, path string) ([]Attestati
 		}
 
 		for _, a := range decoded.Attestations {
-			out = append(out, Attestation{Bundle: a.Bundle, Page: target})
+			if a.Bundle == nil && a.BundleURL == nil {
+				return fmt.Errorf("gh: %s: page %d: an attestation carries neither a bundle nor an address for one", path, page)
+			}
+
+			a.page = target
+			listed = append(listed, a)
 		}
 
 		return nil
 	})
 	if err != nil || !found {
 		return nil, found, err
+	}
+
+	out := make([]Attestation, 0, len(listed))
+
+	for _, a := range listed {
+		if a.Bundle == nil {
+			bundle, berr := c.bundleAt(ctx, path, *a.BundleURL)
+			if berr != nil {
+				return nil, true, berr
+			}
+
+			a.Bundle = &bundle
+		}
+
+		out = append(out, Attestation{Bundle: *a.Bundle, Page: a.page})
 	}
 
 	return out, true, nil
@@ -1068,6 +1105,76 @@ func (c *Client) RawURL(owner, repo, rev, path string) string {
 
 	return fmt.Sprintf("%s/%s/%s/raw/%s/%s", c.Download, url.PathEscape(owner), url.PathEscape(repo),
 		url.PathEscape(rev), escapePath(path))
+}
+
+// bundleAt reads one bundle from the address the listing at path gave
+// for it: a signed link on a host that is not the forge. So the request
+// carries neither the credential nor the API's headers, and no status
+// that host answers is a fact about the subject or the credential: none
+// is an absence, and none is ErrForbidden.
+//
+// One attempt. The link expires, so a host that failed is asked again
+// through a new listing, never through the same address. The address
+// is in no refusal, because whoever holds it can read the bundle.
+func (c *Client) bundleAt(ctx context.Context, path, address string) (jsonx.Raw, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, http.NoBody)
+	if err != nil || req.URL.Scheme != "https" {
+		return nil, fmt.Errorf("gh: %s: the bundle address is not https", path)
+	}
+
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		// What the client returns is always a *url.Error, which spells
+		// the address around the cause.
+		return nil, fmt.Errorf("gh: %s: the bundle address: %w", path, errors.Unwrap(err))
+	}
+	defer resp.Body.Close() //nolint:errcheck // a read-only body close has nothing to report
+
+	if resp.StatusCode != http.StatusOK {
+		refusal := fmt.Sprintf("gh: %s: the bundle address answered HTTP %d", path, resp.StatusCode)
+
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError {
+			return nil, transientRefusal(refusal, RetryAfter(resp.Header))
+		}
+
+		return nil, errors.New(refusal)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil {
+		return nil, fmt.Errorf("gh: %s: the bundle address: read: %w", path, err)
+	}
+
+	if len(body) > maxBody {
+		return nil, fmt.Errorf("gh: %s: the bundle address answered more than %d bytes", path, maxBody)
+	}
+
+	bundle, err := unsnap(body)
+	if err != nil {
+		return nil, fmt.Errorf("gh: %s: the bundle at the address %w", path, err)
+	}
+
+	return bundle, nil
+}
+
+// unsnap decodes one snappy block. The length the block declares is
+// what decoding allocates, so it is held to maxBody first.
+func unsnap(block []byte) ([]byte, error) {
+	size, err := snappy.DecodedLen(block)
+	if err != nil {
+		return nil, fmt.Errorf("is not snappy-encoded: %w", err)
+	}
+
+	if size > maxBody {
+		return nil, fmt.Errorf("declares %d bytes, more than %d", size, maxBody)
+	}
+
+	decoded, err := snappy.Decode(nil, block)
+	if err != nil {
+		return nil, fmt.Errorf("is not snappy-encoded: %w", err)
+	}
+
+	return decoded, nil
 }
 
 type contentsResponse struct {

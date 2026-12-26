@@ -1,0 +1,254 @@
+// An attestation the forge serves by address (stele#763): the listing
+// states `"bundle": null` and a signed link on another host, and the
+// bundle there is a snappy block. Read as the entry's bundle, the null
+// was an attestation nobody could open, and a repository whose
+// provenance exists measured as one that has none.
+
+package gh_test
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/klauspost/compress/snappy"
+
+	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/jsonx"
+)
+
+const (
+	linkedDir  = "testdata/store-by-link"
+	storePath  = "/repos/acme/widget/attestations/sha256:" + attestedDigest
+	linkSecret = "sig=a-signature"
+	linkPath   = "/signed-link"
+	bodyBound  = 64 << 20
+)
+
+func mustReadFile(tb testing.TB, name string) []byte {
+	tb.Helper()
+
+	b, err := os.ReadFile(name)
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	return b
+}
+
+// linkedStore is a forge whose listing holds one entry, and the host
+// the entry's address is on. entry is written with ADDRESS where the
+// address goes, and answer serves it.
+func linkedStore(t *testing.T, entry string, answer http.HandlerFunc) *gh.Client {
+	t.Helper()
+
+	var srv *httptest.Server
+
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == linkPath {
+			answer(w, r)
+
+			return
+		}
+
+		listing := `{"attestations": [` + entry + `]}`
+		writeBody(w, []byte(strings.ReplaceAll(listing, "ADDRESS", srv.URL+linkPath+"?"+linkSecret)))
+	}))
+	t.Cleanup(srv.Close)
+
+	return &gh.Client{Base: srv.URL, Token: "tok", HTTP: srv.Client(), Sleep: noWait, Attempts: 1}
+}
+
+// linked is linkedStore for an entry the forge serves by address.
+func linked(answer http.HandlerFunc) func(t *testing.T) *gh.Client {
+	return func(t *testing.T) *gh.Client {
+		t.Helper()
+
+		return linkedStore(t, `{"bundle": null, "bundle_url": "ADDRESS"}`, answer)
+	}
+}
+
+// unasked fails the test if the address is requested.
+func unasked(t *testing.T) http.HandlerFunc {
+	t.Helper()
+
+	return func(http.ResponseWriter, *http.Request) { t.Error("the address was requested") }
+}
+
+func TestAttestationPagesReadsABundleByItsLink(t *testing.T) {
+	t.Parallel()
+
+	bodies := http.FileServer(http.Dir(linkedDir))
+	listing := mustReadFile(t, linkedDir+"/listing.json")
+
+	var srv *httptest.Server
+
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == storePath {
+			if got := r.Header.Get("Authorization"); got != "Bearer tok" {
+				t.Errorf("the listing was asked with Authorization %q, want the credential", got)
+			}
+
+			writeBody(w, bytes.ReplaceAll(listing, []byte(`"bundle_url": "`), []byte(`"bundle_url": "`+srv.URL)))
+
+			return
+		}
+
+		for _, name := range []string{"Authorization", "Accept", "X-Github-Api-Version"} {
+			if got := r.Header.Values(name); got != nil {
+				t.Errorf("the address was asked with %s %q", name, got)
+			}
+		}
+
+		bodies.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	c := &gh.Client{Base: srv.URL, Token: "tok", HTTP: srv.Client(), Sleep: noWait}
+
+	got, found, err := c.AttestationPages(t.Context(), storePath)
+	if err != nil || !found || len(got) != 4 {
+		t.Fatalf("AttestationPages = %d bundle(s), %t, %v, want the four listed", len(got), found, err)
+	}
+
+	for i, a := range got {
+		bundle, err := jsonx.DecodeForeign[struct {
+			MediaType string `json:"mediaType"`
+		}](a.Bundle)
+		if err != nil || bundle.MediaType != "application/vnd.dev.sigstore.bundle.v0.3+json" {
+			t.Errorf("bundle %d = %+v, %v, want a Sigstore bundle", i+1, bundle, err)
+		}
+
+		want, err := snappy.Decode(nil, mustReadFile(t, linkedDir+"/bundle-"+strconv.Itoa(i+1)+".snappy.bin"))
+		if err != nil || !bytes.Equal(a.Bundle, want) {
+			t.Errorf("bundle %d is not the one its own address served (%v)", i+1, err)
+		}
+
+		if a.Page != srv.URL+storePath+"?per_page=100" {
+			t.Errorf("bundle %d cites %s, want the listing page", i+1, a.Page)
+		}
+	}
+}
+
+// An entry with both is read from the listing alone.
+func TestAttestationPagesPrefersTheInlineBundle(t *testing.T) {
+	t.Parallel()
+
+	c := linkedStore(t, `{"bundle": {"id": "inline"}, "bundle_url": "ADDRESS"}`, unasked(t))
+
+	got, found, err := c.AttestationPages(t.Context(), storePath)
+	if err != nil || !found || len(got) != 1 || string(got[0].Bundle) != `{"id": "inline"}` {
+		t.Errorf("AttestationPages = %v, %t, %v, want the inline bundle", got, found, err)
+	}
+}
+
+// The wait the address's host names reaches the ladder that reads the
+// listing again, and one read asks the address once.
+func TestAttestationPagesCarriesTheWaitTheAddressNamed(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		var asked atomic.Int32
+
+		c := linked(func(w http.ResponseWriter, _ *http.Request) {
+			asked.Add(1)
+			w.Header().Set("Retry-After", "7")
+			w.WriteHeader(status)
+		})(t)
+
+		_, _, err := c.AttestationPages(t.Context(), storePath)
+		if wait := gh.RetryWait(err, time.Hour); !gh.Retryable(err) || wait != 7*time.Second {
+			t.Errorf("HTTP %d = %v with a wait of %v, want a transient error and 7s", status, err, wait)
+		}
+
+		if asked.Load() != 1 {
+			t.Errorf("HTTP %d: the address was asked %d times, want once", status, asked.Load())
+		}
+	}
+}
+
+// linkTransport is the forge and the address's host with no network:
+// the credential goes to the first and never to the second.
+type linkTransport struct {
+	listing, body []byte
+	status        int
+	retryAfter    string
+}
+
+func (l linkTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	answer := &http.Response{StatusCode: l.status, Header: http.Header{"Retry-After": {l.retryAfter}}, Request: r}
+
+	body := l.body
+	if r.Header.Get("Authorization") == "Bearer tok" {
+		answer.StatusCode, body = http.StatusOK, l.listing
+	}
+
+	answer.Body = io.NopCloser(bytes.NewReader(body))
+
+	return answer, nil
+}
+
+// FuzzAttestationPagesByLink varies what the two hosts state: the
+// listing, and the status, the wait and the body at an address. An
+// answer holds one bundle for each entry, the listing's own or the one
+// the address served, and no status there reads as the credential's
+// refusal.
+func FuzzAttestationPagesByLink(f *testing.F) {
+	const byLink = `{"attestations": [{"bundle": null, "bundle_url": "https://bundles.example/1?sig=x"}]}`
+
+	f.Add([]byte(byLink), http.StatusOK, "", []byte(`{"mediaType": "a"}`), true)
+	f.Add([]byte(byLink), http.StatusOK, "", []byte(`{"mediaType": "a"}`), false)
+	f.Add([]byte(byLink), http.StatusForbidden, "60", []byte{}, false)
+	f.Add([]byte(byLink), http.StatusBadGateway, "60", []byte{}, false)
+	f.Add([]byte(`{"attestations": [{"bundle": {"a": 1}, "bundle_url": "https://bundles.example/1"}, {}]}`),
+		http.StatusOK, "", []byte{}, true)
+	f.Add([]byte(`{"attestations": [{"bundle_url": "http://bundles.example/1"}]}`), http.StatusOK, "", []byte{}, true)
+
+	f.Fuzz(func(t *testing.T, listing []byte, status int, retryAfter string, body []byte, encoded bool) {
+		served := body
+		if encoded {
+			served = snappy.Encode(nil, body)
+		}
+
+		c := &gh.Client{
+			Base: "https://forge.example", Token: "tok", Sleep: noWait, Attempts: 1,
+			HTTP: &http.Client{Transport: linkTransport{
+				listing: listing, body: served, status: status, retryAfter: retryAfter,
+			}},
+		}
+
+		got, _, err := c.AttestationPages(t.Context(), storePath)
+		if err != nil {
+			if got != nil || strings.Contains(err.Error(), gh.ErrForbidden.Error()) {
+				t.Fatalf("AttestationPages = %v, %v", got, err)
+			}
+
+			return
+		}
+
+		entries, err := jsonx.DecodeForeign[struct {
+			Attestations []map[string]jsonx.Raw `json:"attestations"`
+		}](listing)
+		if err != nil || len(got) != len(entries.Attestations) {
+			t.Fatalf("%d bundle(s) from %s (%v)", len(got), listing, err)
+		}
+
+		for i, entry := range entries.Attestations {
+			inline, stated := entry["bundle"]
+			if stated && string(inline) != "null" {
+				if !bytes.Equal(got[i].Bundle, inline) {
+					t.Errorf("entry %d = %s, want its inline bundle %s", i, got[i].Bundle, inline)
+				}
+			} else if status != http.StatusOK || encoded && !bytes.Equal(got[i].Bundle, body) {
+				t.Errorf("entry %d = %q from HTTP %d, want the bundle served, %q", i, got[i].Bundle, status, body)
+			}
+		}
+	})
+}

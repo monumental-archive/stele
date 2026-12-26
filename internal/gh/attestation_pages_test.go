@@ -8,6 +8,9 @@
 package gh_test
 
 import (
+	"bytes"
+	"encoding/binary"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -135,6 +138,9 @@ func TestAttestationPagesRefusals(t *testing.T) {
 		client func(t *testing.T) *gh.Client
 		path   string
 		want   string
+		// found is whether the listing was read whole before the refusal,
+		// and retryable whether the read may be run again.
+		found, retryable bool
 	}{
 		{
 			name: "a next link off the API's origin",
@@ -160,7 +166,8 @@ func TestAttestationPagesRefusals(t *testing.T) {
 
 				return c
 			},
-			want: "HTTP 500",
+			want:      "HTTP 500",
+			retryable: true,
 		},
 		{
 			name: "a second page that answers 404",
@@ -209,6 +216,110 @@ func TestAttestationPagesRefusals(t *testing.T) {
 			path: "/repos/acme/widget/attestations/sha256:" + attestedDigest + "?per_page=10",
 			want: "the path carries its own query; the walk owns the query string",
 		},
+		{
+			name: "an entry with neither a bundle nor an address",
+			client: func(t *testing.T) *gh.Client {
+				t.Helper()
+
+				return linkedStore(t, `{"bundle": {}}, {"bundle": null, "bundle_url": null}`, unasked(t))
+			},
+			want: "gh: " + storePath + ": page 1: an attestation carries neither a bundle nor an address for one",
+		},
+		{
+			name: "an address that is not https",
+			client: func(t *testing.T) *gh.Client {
+				t.Helper()
+
+				srv := httptest.NewServer(unasked(t))
+				t.Cleanup(srv.Close)
+
+				return linkedStore(t, `{"bundle_url": "`+srv.URL+`"}`, unasked(t))
+			},
+			want:  "gh: " + storePath + ": the bundle address is not https",
+			found: true,
+		},
+		{
+			name: "an address that is no URL",
+			client: func(t *testing.T) *gh.Client {
+				t.Helper()
+
+				return linkedStore(t, `{"bundle_url": "https://%zz"}`, unasked(t))
+			},
+			want:  "gh: " + storePath + ": the bundle address is not https",
+			found: true,
+		},
+		{
+			name:      "an address answering 500",
+			client:    linked(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }),
+			want:      "gh: " + storePath + ": the bundle address answered HTTP 500",
+			found:     true,
+			retryable: true,
+		},
+		{
+			name:   "an address answering 403",
+			client: linked(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }),
+			want:   "gh: " + storePath + ": the bundle address answered HTTP 403",
+			found:  true,
+		},
+		{
+			name:   "an address answering 404",
+			client: linked(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }),
+			want:   "gh: " + storePath + ": the bundle address answered HTTP 404",
+			found:  true,
+		},
+		{
+			name:   "an address whose host hangs up",
+			client: linked(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }),
+			want:   "gh: " + storePath + ": the bundle address: EOF",
+			found:  true,
+		},
+		{
+			name: "an address whose body is cut short",
+			client: linked(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "2")
+				writeBody(w, []byte("{"))
+			}),
+			want:  "gh: " + storePath + ": the bundle address: read: unexpected EOF",
+			found: true,
+		},
+		{
+			name:   "a body over the bound",
+			client: linked(func(w http.ResponseWriter, _ *http.Request) { writeBody(w, make([]byte, bodyBound+1)) }),
+			want:   "gh: " + storePath + ": the bundle address answered more than 67108864 bytes",
+			found:  true,
+		},
+		{
+			// An all-ones body declares no length a block can.
+			name: "a body at the bound that is not a snappy block",
+			client: linked(func(w http.ResponseWriter, _ *http.Request) {
+				writeBody(w, bytes.Repeat([]byte{0xff}, bodyBound))
+			}),
+			want:  "gh: " + storePath + ": the bundle at the address is not snappy-encoded",
+			found: true,
+		},
+		{
+			name:   "a body that is plain JSON",
+			client: linked(func(w http.ResponseWriter, _ *http.Request) { writeBody(w, []byte(`{"mediaType": "a"}`)) }),
+			want:   "gh: " + storePath + ": the bundle at the address is not snappy-encoded",
+			found:  true,
+		},
+		{
+			name: "a block declaring a length over the bound",
+			client: linked(func(w http.ResponseWriter, _ *http.Request) {
+				writeBody(w, binary.AppendUvarint(nil, bodyBound+1))
+			}),
+			want:  "gh: " + storePath + ": the bundle at the address declares 67108865 bytes, more than 67108864",
+			found: true,
+		},
+		{
+			// The bound itself is allowed, so what refuses is the decoder.
+			name: "a block declaring the bound and holding nothing",
+			client: linked(func(w http.ResponseWriter, _ *http.Request) {
+				writeBody(w, binary.AppendUvarint(nil, bodyBound))
+			}),
+			want:  "gh: " + storePath + ": the bundle at the address is not snappy-encoded",
+			found: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -224,8 +335,21 @@ func TestAttestationPagesRefusals(t *testing.T) {
 			}
 
 			// A partial store is never returned as the store.
-			if found || got != nil {
-				t.Errorf("a refused read answered %d bundle(s), %v", len(got), found)
+			if found != tc.found || got != nil {
+				t.Errorf("a refused read answered %d bundle(s), %v, want none, %v", len(got), found, tc.found)
+			}
+
+			if gh.Retryable(err) != tc.retryable {
+				t.Errorf("Retryable(%v) = %v, want %v", err, !tc.retryable, tc.retryable)
+			}
+
+			if errors.Is(err, gh.ErrForbidden) {
+				t.Errorf("%v names the credential, which nothing here refused", err)
+			}
+
+			// Whoever holds the address can read the bundle.
+			if strings.Contains(err.Error(), linkSecret) {
+				t.Errorf("%v prints the signed address", err)
 			}
 		})
 	}
