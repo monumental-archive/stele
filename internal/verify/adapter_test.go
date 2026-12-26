@@ -266,22 +266,17 @@ func upstreamRoot(t *testing.T, name string) []byte {
 	return out
 }
 
-// TestTrustAdapterAttestation proves a recorded attestation on each of
-// the three paths that take one: under the exact identity its
-// certificate carries, under the workflow that signed it, and under
-// none, which reports the identity. The attestation is the org's own,
-// for the image named by the digest
-// (../cli/verifycmd/testdata/base-images/SOURCE.md).
-func TestTrustAdapterAttestation(t *testing.T) {
-	t.Parallel()
+// recordedDigest is the image recordedProvenance is about.
+const recordedDigest = "af094a76642c8a52b04952baa2796d3d8f65eb9cf5ac97def1bd1a7edaa5ab5d"
 
-	const (
-		digest   = "af094a76642c8a52b04952baa2796d3d8f65eb9cf5ac97def1bd1a7edaa5ab5d"
-		workflow = "https://github.com/monumental-archive/signer/.github/workflows/sign.yml"
-		issuer   = "https://token.actions.githubusercontent.com"
+// recordedProvenance is one real attestation as the store holds it: the
+// org's own (../cli/verifycmd/testdata/base-images/SOURCE.md).
+func recordedProvenance(t *testing.T) jsonx.Raw {
+	t.Helper()
+
+	raw, err := os.ReadFile(
+		"../cli/verifycmd/testdata/base-images/monumental-archive/attestations/" + recordedDigest + ".json",
 	)
-
-	raw, err := os.ReadFile("../cli/verifycmd/testdata/base-images/monumental-archive/attestations/" + digest + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +286,22 @@ func TestTrustAdapterAttestation(t *testing.T) {
 		t.Fatalf("the capture holds %v, %v, want the one bundle", stored, err)
 	}
 
-	bundle := (*stored)[0]
+	return (*stored)[0]
+}
+
+// TestTrustAdapterAttestation proves a recorded attestation on each of
+// the three paths that take one: under the exact identity its
+// certificate carries, under the workflow that signed it, and under
+// none, which reports the identity.
+func TestTrustAdapterAttestation(t *testing.T) {
+	t.Parallel()
+
+	const (
+		workflow = "https://github.com/monumental-archive/signer/.github/workflows/sign.yml"
+		issuer   = "https://token.actions.githubusercontent.com"
+	)
+
+	bundle, digest := recordedProvenance(t), recordedDigest
 
 	bv, err := verify.LoadTrustAdapter(upstreamRoot(t, "public-good.json"))
 	if err != nil {
