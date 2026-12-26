@@ -14,6 +14,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [0.32.0](https://github.com/monumental-archive/stele/compare/v0.31.1...v0.32.0) - 2026-12-26
+
+### Breaking
+
+- **cli:** a board cell this run could not judge is replaced by what the run measured, grey where that is nothing, where the earlier level was kept. ([#755](https://github.com/monumental-archive/stele/pull/755))
+
+### Changed
+
+- **cli:** give what two commands share its own package ([#728](https://github.com/monumental-archive/stele/pull/728))
+- **cli:** give verify and the source history packages ([#749](https://github.com/monumental-archive/stele/pull/749))
+- **cli:** give derive and release inputs their own packages ([#748](https://github.com/monumental-archive/stele/pull/748))
+- **cli:** give the level command its own package ([#747](https://github.com/monumental-archive/stele/pull/747))
+- **cli:** give the assert command its own package ([#756](https://github.com/monumental-archive/stele/pull/756))
+- **cli:** give the emit command its own package ([#758](https://github.com/monumental-archive/stele/pull/758))
+
+### Fixed
+
+- **cli:** read each digest of a stream once ([#752](https://github.com/monumental-archive/stele/pull/752))
+- **cli:** judge a dependency scan only once it was read whole ([#751](https://github.com/monumental-archive/stele/pull/751))
+- **cli:** publish what each run measured and nothing older ([#755](https://github.com/monumental-archive/stele/pull/755))
+
 ## [0.31.1](https://github.com/monumental-archive/stele/compare/v0.31.0...v0.31.1) - 2026-12-26
 
 ### Fixed
