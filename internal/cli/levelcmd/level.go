@@ -178,14 +178,8 @@ func (la *levelArgs) judge(ctx context.Context, e *levelEnv, name string, tracks
 		la.git = e.NewGitSession(sourceWant(la.ref, la.notesRef), out.Logf)
 		defer command.CloseSession(la.git, e.Stderr)
 
-		if err := la.git.Check(ctx); err != nil {
-			return command.UsageOf(name, err)
-		}
-
-		if la.org == "" {
-			if err := la.resolveRef(ctx); errors.Is(err, errNoBranch) {
-				return command.UsageOf(name, err)
-			}
+		if err := la.settle(ctx, name); err != nil {
+			return err
 		}
 	}
 
@@ -207,6 +201,26 @@ func (la *levelArgs) judge(ctx context.Context, e *levelEnv, name string, tracks
 	}
 
 	return command.Worst(failures...)
+}
+
+// settle refuses, as name, a run that cannot read history on this
+// machine, and one over a single repository that does not say which branch
+// is its own. A remote that could not be asked is no refusal: its history
+// is unreadable, which the measurement says.
+func (la *levelArgs) settle(ctx context.Context, name string) error {
+	if err := la.git.Check(ctx); err != nil {
+		return command.UsageOf(name, err)
+	}
+
+	if la.org != "" {
+		return nil
+	}
+
+	if err := la.resolveRef(ctx); errors.Is(err, errNoBranch) {
+		return command.UsageOf(name, err)
+	}
+
+	return nil
 }
 
 // judgeTrack measures one track and prints it.

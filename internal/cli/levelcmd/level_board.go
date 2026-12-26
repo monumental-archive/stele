@@ -141,12 +141,14 @@ func (opts *boardArgs) board(ctx context.Context, e *levelEnv) error {
 	defer command.CloseSession(git, e.Stderr)
 
 	if p.hasSource() {
-		if err := git.Check(ctx); err != nil {
-			return command.UsageOf(boardName, err)
-		}
+		// Before anything is published. Over an organisation a member that
+		// names no branch is one whose history cannot be read, and its cell
+		// says so: a --ref there would be every member's.
+		la := opts.repository()
+		la.org, la.git = opts.org, git
 
-		if err := opts.namesBranch(ctx, git); err != nil {
-			return err
+		if refused := la.settle(ctx, boardName); refused != nil {
+			return refused
 		}
 	}
 
@@ -167,25 +169,6 @@ func (opts *boardArgs) board(ctx context.Context, e *levelEnv) error {
 	}
 
 	return boardVerdict(lowered, drift)
-}
-
-// namesBranch refuses a run over one repository that does not say which
-// branch is its own, before anything is published. Over an organisation
-// such a member is one whose history cannot be read, and its cell says
-// so: a --ref there would be every member's.
-func (opts *boardArgs) namesBranch(ctx context.Context, git *gitfetch.Session) error {
-	if opts.repo == "" {
-		return nil
-	}
-
-	la := opts.repository()
-	la.git = git
-
-	if err := la.resolveRef(ctx); errors.Is(err, errNoBranch) {
-		return command.UsageOf(boardName, err)
-	}
-
-	return nil
 }
 
 // seed fills --out-dir from the published board, when the run was given
