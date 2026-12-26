@@ -54,8 +54,10 @@ func iiifRelease(t *testing.T) map[string][]byte {
 	inventory := []byte(`{"spdxVersion":"SPDX-2.3","packages":[{"externalRefs":[` +
 		`{"referenceLocator":"pkg:cargo/axum@0.8.4"}]}]}`)
 
+	bundle := []byte(`{"verificationMaterial":{},"dsseEnvelope":{"payload":"e30="}}` + "\n")
+
 	return map[string][]byte{
-		"attestations.intoto.jsonl":              []byte(`{"dsseEnvelope":{"payload":"e30="}}` + "\n"),
+		"attestations.intoto.jsonl":              bundle,
 		"checksums.txt":                          read("checksums.txt"),
 		"evidence-manifest.json":                 read("evidence-manifest.json.published"),
 		"iiif-server-0.2.4-image.spdx.json":      inventory,

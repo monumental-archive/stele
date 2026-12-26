@@ -589,7 +589,7 @@ func TestEvidenceDocumentsAreNotBuildSubjects(t *testing.T) {
 		content string
 		subject bool
 	}{
-		{name: "an attestation bundle", content: `{"dsseEnvelope":{"payload":"e30="}}`},
+		{name: "an attestation bundle", content: `{"verificationMaterial":{},"dsseEnvelope":{"payload":"e30="}}`},
 		{name: "an inventory", content: `{"spdxVersion":"SPDX-2.3","packages":[]}`},
 		{name: "a cyclonedx inventory", content: `{"bomFormat":"CycloneDX"}`},
 		{name: "a triage decision", content: `{"@context":"https://openvex.dev/ns/v0.2.0"}`},

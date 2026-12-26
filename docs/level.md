@@ -277,13 +277,15 @@ could is downloaded whole. It is a document when it says so itself:
 | a digest manifest | every line is a `sha256sum` record |
 | an inventory | a top-level `spdxVersion` or `bomFormat` |
 | an evidence manifest | top-level `schema`, `classes` and `entries` |
-| an attestation bundle | a top-level `dsseEnvelope`, in the file or in its first line |
+| a Sigstore bundle | top-level `verificationMaterial` with `dsseEnvelope` or `messageSignature`, in the file or in its first line |
 | an attestation envelope | top-level `payloadType`, `payload` and `signatures`, likewise |
 | a triage decision | an `@context` in the OpenVEX namespace |
 
 Its name, its suffix and the content type its uploader gave it decide
-nothing. Everything else is an artifact, under the digest the forge
-states for it, or the digest of its bytes where the forge states none.
+nothing. Everything else is an artifact, a detached signature that is
+not JSON included: nothing in its bytes says what it is. An artifact is
+known by the digest the forge states for it, or by the digest of its
+bytes where the forge states none.
 A checksum file is evidence about the release and does not decide what
 its artifacts are, so a release that publishes none is measured like
 any other.

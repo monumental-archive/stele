@@ -102,7 +102,8 @@ func TestReadSaysWhatEachAssetIs(t *testing.T) {
 	const (
 		mark       = "\ufeff"
 		dependency = `{"spdxVersion":"SPDX-2.3","packages":[]}`
-		bundle     = `{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","dsseEnvelope":{}}`
+		bundle     = `{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json",` +
+			`"verificationMaterial":{},"dsseEnvelope":{}}`
 	)
 
 	// The first record's name runs past the bytes that are read first.
@@ -124,6 +125,10 @@ func TestReadSaysWhatEachAssetIs(t *testing.T) {
 		{name: "a CycloneDX document", content: `{"bomFormat":"CycloneDX"}`, kind: shipped.Inventory},
 		{name: "one indented over lines", content: "{\n  \"bomFormat\": \"CycloneDX\"\n}\n", kind: shipped.Inventory},
 		{name: "a bundle", content: bundle, kind: shipped.Bundle},
+		{
+			name: "a bundle that signs a file", content: `{"verificationMaterial":{},"messageSignature":{}}`,
+			kind: shipped.Bundle,
+		},
 		{name: "a JSON-lines file of bundles", content: bundle + "\n" + bundle + "\n", kind: shipped.Bundle},
 		{name: "one opening with a blank line", content: "\n" + bundle + "\n" + bundle, kind: shipped.Bundle},
 		{name: "a bare DSSE envelope", content: string(recorded), kind: shipped.Envelope},
@@ -154,7 +159,9 @@ func TestReadSaysWhatEachAssetIs(t *testing.T) {
 		},
 		{name: "a checksum file with a line that is none", content: digest + "  a\nsigned\n", read: true},
 		{name: "a JSON document that is none of them", content: `{"name":"widget","version":"1.0.0"}`, read: true},
-		{name: "a JSON array", content: `[` + dependency + `]`, read: true},
+		{name: "a JSON array", content: `[` + dependency + `]`},
+		{name: "a detached signature", content: "0E\x02\x21\x00"},
+		{name: "a minisign file", content: "untrusted comment: signature\nRUQ=\n"},
 		{name: "JSON that ends early", content: `{"spdxVersion":"SPDX-2.3"`, read: true},
 		{name: "a member below the top", content: `{"data":{"bomFormat":"CycloneDX","dsseEnvelope":{}}}`, read: true},
 		{name: "a marker in a value", content: `{"about":"\"spdxVersion\" openvex.dev/ns"}`, read: true},
@@ -162,6 +169,9 @@ func TestReadSaysWhatEachAssetIs(t *testing.T) {
 		{name: "a manifest of no classes", content: `{"schema":5,"entries":[]}`, read: true},
 		{name: "a manifest of no entries", content: `{"schema":5,"classes":[]}`, read: true},
 		{name: "a manifest of no schema", content: `{"classes":[],"entries":[]}`, read: true},
+		{name: "a bundle that signs nothing", content: `{"verificationMaterial":{}}`, read: true},
+		{name: "an attestation with nothing to verify it by", content: `{"dsseEnvelope":{}}`, read: true},
+		{name: "a signature with nothing to verify it by", content: `{"messageSignature":{}}`, read: true},
 		{name: "an envelope of no payload", content: `{"payloadType":"a","signatures":[]}`, read: true},
 		{name: "an envelope of no signatures", content: `{"payloadType":"a","payload":""}`, read: true},
 		{name: "an envelope of no type", content: `{"payload":"","signatures":[]}`, read: true},
