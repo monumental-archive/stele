@@ -105,7 +105,6 @@ func refusal(err error) error {
 // within places a refusal in the document, and says nothing where the
 // place is the whole document.
 func within(place jsontext.Pointer) string {
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if place == "" {
 		return ""
 	}

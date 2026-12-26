@@ -76,7 +76,6 @@ type call struct {
 
 // find walks the tree to the command args name.
 func find(args []string) (*call, error) {
-	//mutants:equivalent conditional_binary 5 == <= no length is negative
 	if len(args) == 0 {
 		return nil, asUsage(errors.New(strings.TrimSuffix(synopsisText(), "\n")))
 	}
@@ -85,7 +84,6 @@ func find(args []string) (*call, error) {
 	path := node.name
 
 	for node.run == nil {
-		//mutants:equivalent conditional_binary 6 == <= no length is negative
 		if len(args) == 0 {
 			return nil, asUsage(errors.New(node.missing(path)))
 		}

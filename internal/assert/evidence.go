@@ -87,7 +87,6 @@ func Evidence(
 
 	facts := append(append([]report.Fact{}, runFacts...),
 		report.Fact{Name: "releasesChecked", Value: strconv.Itoa(w.checked)})
-	//mutants:equivalent conditional_binary 5 > != a length is never below zero
 	if len(w.legacy) > 0 {
 		facts = append(facts, report.Fact{Name: "legacyReleases", Value: strings.Join(w.legacy, " ")})
 	}
@@ -412,7 +411,6 @@ func (w *evidenceWalk) storeVerdicts(ctx context.Context, rel *ReleaseView, bund
 		}
 	}
 
-	//mutants:equivalent conditional_binary 5 == <= a length is never below zero
 	if len(w.vsaFindings(subject)) == 0 {
 		return nil
 	}
@@ -447,7 +445,6 @@ func (w *evidenceWalk) storeVerdicts(ctx context.Context, rel *ReleaseView, bund
 // policy field exists.
 func (w *evidenceWalk) burnedBy(failed []string) (string, bool) {
 	for _, name := range failed {
-		//mutants:equivalent conditional_binary 6 == <= a length is never below zero
 		if len(w.pol.PublishWorkflows) == 0 {
 			return name, true
 		}
@@ -531,7 +528,6 @@ func eachStatement(raw []byte, visit func(line int, stmt *stmtSubjects) error) e
 	lines := 0
 
 	for line := range strings.SplitSeq(string(raw), "\n") {
-		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if strings.TrimSpace(line) == "" {
 			continue
 		}

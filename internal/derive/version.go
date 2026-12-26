@@ -133,7 +133,6 @@ func ReadNamespace(prefix string, tags []string) Namespace {
 
 	for _, tag := range tags {
 		rest, found := strings.CutPrefix(tag, prefix)
-		//mutants:equivalent conditional_binary 16 == <= no string sorts before the empty one
 		if !found || rest == "" || rest[0] < '0' || rest[0] > '9' {
 			continue
 		}
@@ -264,7 +263,6 @@ func NewRules(minor, silent []string, zeroMajorBumpsMinor bool) (Rules, error) {
 		into  map[string]bool
 	}{{minor, rules.minor}, {silent, rules.silent}} {
 		for _, typ := range group.types {
-			//mutants:equivalent conditional_binary 7 == <= no string sorts before the empty one
 			if typ == "" {
 				return Rules{}, errors.New("derive: an empty commit type cannot vote")
 			}
@@ -349,7 +347,6 @@ func (r Rules) Decide(base *semver.Version, commits []convcommit.Commit, records
 	// the choice. It is also the one input where the library's IncPatch
 	// means "promote" rather than "increment", so refusing it keeps that
 	// ambiguity out of reach rather than resolved by accident.
-	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if base.Prerelease() != "" {
 		return Decision{}, fmt.Errorf("derive: base %s is a prerelease; promote or pin it before deciding a bump", base)
 	}
@@ -371,7 +368,6 @@ func (r Rules) Decide(base *semver.Version, commits []convcommit.Commit, records
 	// The 0.x rule, applied once to the decided bump: below 1.0.0 the
 	// major is not yet a compatibility promise, so a break raises the
 	// minor instead of declaring 1.0.0 by accident.
-	//mutants:equivalent conditional_binary 30 == <= a major version is never negative
 	//mutants:equivalent conditional_binary 51 == >= no bump is larger than a major
 	if r.zeroMajorBumpsMinor && base.Major() == 0 && applied == BumpMajor {
 		applied = BumpMinor

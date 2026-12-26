@@ -41,13 +41,12 @@ type Measurer interface {
 // Measured is what the measurement walk found: the chain as it exists,
 // with no expectation applied. Constructor: MeasureChain, alone.
 type Measured struct {
-	links     int
-	genesis   bool
-	tip       *TipFacts
-	signers   []string
-	holes     []string
-	predicate string
-	lapse     string
+	links   int
+	genesis bool
+	tip     *TipFacts
+	signers []string
+	holes   []string
+	lapse   string
 }
 
 // Links reports how many links the walk proved.
@@ -95,10 +94,6 @@ func (m *Measured) Holes() []string {
 // then ran clean is not permanently diminished: it is continuous since
 // the restart, and this is the date that says since when.
 func (m *Measured) LastLapse() string { return m.lapse }
-
-// PredicateType is the provenance predicate type the links carry,
-// recorded rather than required.
-func (m *Measured) PredicateType() string { return m.predicate }
 
 // MeasureChain walks a history's source chain from its start to
 // genesis, proving every link and asserting nothing.
@@ -209,13 +204,10 @@ func measureLink(
 		return nil, false, fmt.Errorf("verify: link at %s: %w", rev, err)
 	}
 
-	out.predicate = *provStmt.PredicateType
-
 	facts := &TipFacts{
 		revision:   rev,
 		properties: map[string]bool{},
 		repaired:   pred.Repaired != nil,
-		vsaLevels:  vsaPred.VerifiedLevels,
 	}
 
 	if pred.CommitTime != nil {

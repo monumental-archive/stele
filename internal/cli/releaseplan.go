@@ -193,13 +193,10 @@ type changelogEdit struct {
 }
 
 // named reports whether this edit names a splice at all.
-//
-//mutants:equivalent conditional_binary 46 != > no string sorts before the empty one
 func (e changelogEdit) named() bool { return e.path != "" }
 
 // planSplice computes the plan's changelog edit and writes nothing.
 func planSplice(da *deriveArgs, plan *release.Plan) (changelogEdit, error) {
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if da.notes.changelog == "" || !plan.Release {
 		return changelogEdit{}, nil
 	}
@@ -226,10 +223,8 @@ func preparePlan(
 	ctx context.Context, da *deriveArgs, d *derived, set *manifest.Set,
 	plan *release.Plan, edit changelogEdit, out *latch,
 ) error {
-	//mutants:equivalent conditional_binary 5 > != a length is never negative
 	if len(set.Sites) > 0 {
 		date := da.notes.date
-		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if date == "" {
 			var err error
 			if date, err = d.date(ctx); err != nil {

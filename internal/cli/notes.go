@@ -40,7 +40,6 @@ func parseGroups(s string) (map[string]string, error) {
 
 	for pair := range strings.SplitSeq(s, ",") {
 		pair = strings.TrimSpace(pair)
-		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if pair == "" {
 			continue
 		}
@@ -84,7 +83,6 @@ func runDeriveNotes(ctx context.Context, e *env, da *deriveArgs, out *latch) err
 		return err
 	}
 
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if da.notes.changelog == "" {
 		out.logf("%s", strings.TrimRight(section, "\n"))
 
@@ -129,7 +127,6 @@ func renderNotes(ctx context.Context, da *deriveArgs, d *derived) (string, error
 	}
 
 	date := na.date
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if date == "" {
 		// The ref's own committer date, never a wall clock: a renderer
 		// that reads the time renders a different document every run, and
@@ -202,7 +199,6 @@ func spliced(path, section, version, tag string) ([]byte, error) {
 	// A file with no preamble gets none invented for it: writing the
 	// separator unconditionally would start an adopted empty changelog
 	// with two blank lines, which is what first-line lint rules refuse.
-	//mutants:equivalent conditional_binary 51 != > no string sorts before the empty one
 	if before := strings.TrimRight(at.before, "\n"); before != "" {
 		b.WriteString(before)
 		b.WriteString("\n\n")
