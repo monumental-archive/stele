@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+level: main: forge rules: restrictive=true force-push-blocked=true required-approvals=1
+verify: measured link at FOUNDED
+level: measured 1 link(s), signed by [https://github.com/acme/widget/.github/workflows/source-attest.yml@refs/heads/main]
+level: source acme/widget: SOURCE SLSA_SOURCE_LEVEL_4 [1:HELD 2:HELD 3:HELD 4:HELD]
+level: PASS
+--- stderr

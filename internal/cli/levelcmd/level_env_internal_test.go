@@ -1,15 +1,21 @@
-package cli
+package levelcmd
 
 import (
 	"context"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/pkgtime"
+	"github.com/monumental-archive/stele/internal/standin"
 )
+
+// TestMain lets the binary serve as its own stand-in scanner
+// (internal/standin).
+func TestMain(m *testing.M) { os.Exit(standin.Main(m)) }
 
 // over declares the command over e, with base for what every command is
 // handed.

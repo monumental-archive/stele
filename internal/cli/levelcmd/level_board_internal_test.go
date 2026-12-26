@@ -1,7 +1,7 @@
 // The board form end to end: what publishes, what does not, and what
 // a run that could not judge is allowed to erase.
 
-package cli
+package levelcmd
 
 import (
 	"bytes"

@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+{"target":"level build","subject":"acme/widget","verdict":"PASS","population":{"size":1,"expected":1,"source":"declared","detail":"repository with a determinable ladder"},"facts":[{"name":"level","value":"SLSA_BUILD_LEVEL_3"},{"name":"specStatus","value":"approved"},{"name":"ladder","value":"1:HELD 2:HELD 3:HELD"},{"name":"sealedAt","value":"1970-01-01T00:00:00Z"},{"name":"build/provenance-distributed","value":"HELD: provenance for all 2 artifact(s) was retrievable from the store a consumer queries"},{"name":"build/provenance-exists","value":"HELD: all 2 published artifact(s) carry provenance identifying them by digest"},{"name":"build/hosted","value":"HELD: every artifact built on a hosted runner, per the platform's own certificate claim"},{"name":"build/provenance-authentic","value":"HELD: every artifact's provenance signature verified against the trust root"},{"name":"build/external-parameters-complete","value":"HELD: every artifact's externalParameters fall inside its buildType's published schema"},{"name":"build/isolated","value":"HELD: every artifact ran in an environment the platform provisions per build and destroys after it, per the platform's own certificate claim"},{"name":"build/unforgeable","value":"HELD: the workflow holding the signing capability executes no caller-controlled step, so signing material is unreachable from the build's own steps"},{"name":"requirementCoverage","value":"7/7"}]}
+--- stderr
+level: release v1.0.0 names no registry subjects (no evidence manifest this build reads)
+level: widget.spdx.json is an evidence document, not a build subject
+level: release v1.0.0: 2 artifact(s) measured (2 file, 0 registry)
+level: build acme/widget: BUILD SLSA_BUILD_LEVEL_3 [1:HELD 2:HELD 3:HELD]

@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+level: this forge cannot serve branch rules, so recorded controls have no corroboration
+level: this forge cannot serve review history
+level: source acme/widget: SOURCE SLSA_SOURCE_LEVEL_0 [1:REFUTED 2:UNDETERMINED 3:UNDETERMINED 4:UNDETERMINED]
+level: PASS
+--- stderr

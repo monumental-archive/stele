@@ -63,8 +63,8 @@ func policyModes() [][]string {
 		{"derive", "inventory-plan"},
 		{"derive", "vex"},
 		{"derive", "vex-subjects"},
-		{verbLevel, "build"},
-		{verbLevel},
+		{"level", "build"},
+		{"level"},
 	}
 }
 

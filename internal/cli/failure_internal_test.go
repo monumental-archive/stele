@@ -466,7 +466,6 @@ func TestFailedOutputWriteSaysWhy(t *testing.T) {
 		name, flag string
 		args       []string
 	}{
-		{"level's shield", "--shield", []string{"level", "source", "--repo", "acme/widget"}},
 		{"the judged plan set", "--out", []string{
 			"assert", "plans", "--policy", plans.policy, "--classes", "wasm-npm",
 		}},
@@ -480,8 +479,8 @@ func TestFailedOutputWriteSaysWhy(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			measured, judged := levelWorld(t, &levelForge{}, nil), newAssertEnv(clitest.NewEnv(t))
-			liveStores().serve(judged)
+			e := newAssertEnv(clitest.NewEnv(t))
+			liveStores().serve(e)
 
 			args := append(slices.Clone(tt.args), tt.flag, path)
 			if tt.args[1] == targetPlans {
@@ -490,12 +489,7 @@ func TestFailedOutputWriteSaysWhy(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			run := judged.run
-			if args[0] == verbLevel {
-				run = measured.run
-			}
-
-			code := run(t.Context(), args, &stdout, &stderr)
+			code := e.run(t.Context(), args, &stdout, &stderr)
 			want := tt.flag + ": open " + path + ": no such file or directory\n"
 
 			if code != command.ExitIO || stderr.String() != want {

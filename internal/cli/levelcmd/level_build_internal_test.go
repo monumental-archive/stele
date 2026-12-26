@@ -8,7 +8,7 @@
 // inventory and a release decision and nothing else. The fixture is
 // that publish's shape, not an imitation of one.
 
-package cli
+package levelcmd
 
 import (
 	"bytes"
@@ -293,7 +293,7 @@ func TestBuildOverAStream(t *testing.T) {
 			}
 
 			la := &levelArgs{
-				track: trackBuild, owner: "monumental-archive", name: "monumental-archive-db",
+				track: level.TrackBuild, owner: "monumental-archive", name: "monumental-archive-db",
 				repo: "monumental-archive/monumental-archive-db", surfaces: []population.Surface{surface},
 			}
 
@@ -325,7 +325,7 @@ func TestBuildNeverAnswersOneSurfaceWithAnother(t *testing.T) {
 
 	release := population.SurfaceRelease
 	la := &levelArgs{
-		track: trackBuild, owner: "monumental-archive", name: "monumental-archive-db",
+		track: level.TrackBuild, owner: "monumental-archive", name: "monumental-archive-db",
 		repo:     "monumental-archive/monumental-archive-db",
 		surfaces: []population.Surface{{Kind: &release}, dbSurface()},
 	}
@@ -385,7 +385,7 @@ func TestBuildReleaseSurfaceReportsItsAbsence(t *testing.T) {
 				e.withoutTrust()
 			}
 
-			la := &levelArgs{track: trackBuild, owner: "acme", name: "widget", repo: "acme/widget"}
+			la := &levelArgs{track: level.TrackBuild, owner: "acme", name: "widget"}
 
 			doc := buildReport(t, e, la, tt.forge).doc
 

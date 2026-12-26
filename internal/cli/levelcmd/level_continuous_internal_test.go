@@ -11,7 +11,7 @@
 // else's signature — because those are the states a live proof cannot
 // stage and the ones a stream spends its first weeks in.
 
-package cli
+package levelcmd
 
 import (
 	"bytes"
@@ -122,15 +122,17 @@ func bare(digest string) string { return strings.TrimPrefix(digest, "sha256:") }
 // scriptedMeasurer proves exactly the bundles it was given, and
 // reports the identity each was signed under. A bundle it does not
 // know does not verify — which is the honest stand-in for a signature
-// that fails, and the branch that must never become evidence.
+// that fails, and the branch that must never become evidence. Neither
+// does one asked about by anything but bare sha256 hex, the shape the
+// live verifier takes.
 type scriptedMeasurer struct {
 	verify.BundleVerifier
 
 	proven map[string]*trust.Verified
 }
 
-func (m scriptedMeasurer) MeasureAttestation(raw []byte, _ string) (*trust.Verified, error) {
-	if v, ok := m.proven[string(raw)]; ok {
+func (m scriptedMeasurer) MeasureAttestation(raw []byte, digest string) (*trust.Verified, error) {
+	if v, ok := m.proven[string(raw)]; ok && sha256HexRE.MatchString(digest) {
 		return v, nil
 	}
 
@@ -149,16 +151,6 @@ func signedBy(name, statement string) (jsonx.Raw, *trust.Verified) {
 	return jsonx.Raw(name), &trust.Verified{SAN: streamSAN, Payload: []byte(statement)}
 }
 
-// streamScanner reports one finding against the stream's own package,
-// so a decision over it can be joined.
-type streamScanner struct{}
-
-func (streamScanner) Scan(context.Context, []byte) (*osv.Report, error) {
-	return osv.ReadReport([]byte(`{"results":[{"packages":[{` +
-		`"package":{"name":"loom-core","version":"0.1.0","ecosystem":"cargo"},` +
-		`"vulnerabilities":[{"id":"GHSA-loom"}]}]}]}`))
-}
-
 // streamEnv is levelEnv with the continuous leg pointed at a scripted
 // registry, store and verifier.
 func streamEnv(t *testing.T, forge gh.Forge, reader clitest.ScriptedOCI, proven map[string]*trust.Verified) *levelEnv {
@@ -167,7 +159,7 @@ func streamEnv(t *testing.T, forge gh.Forge, reader clitest.ScriptedOCI, proven 
 	e := levelWorld(t, forge, nil)
 
 	e.NewOCIReader = func() oci.Reader { return reader }
-	e.NewScanner = func() osv.Scanner { return streamScanner{} }
+	clitest.WithScanner(e.Env, clitest.ScriptedScanner{Report: loomReport})
 	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) {
 		return scriptedMeasurer{proven: proven}, nil
 	}
@@ -181,6 +173,15 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 	invBundle, invVerified := signedBy("inventory", spdxStatement)
 	vexBundle, vexVerified := signedBy("decision", vexStatement)
 
+	const noInventory = "no attestation over the published digest 111111111111 or its 2 artifact digest(s) carries a" +
+		" dependency inventory (an SPDX or CycloneDX document)"
+
+	noneMine := fmt.Sprintf(
+		"2 attestation(s) were held over these digests and none verifies under the declared signer %q", streamSigner,
+	)
+
+	_, unparsed := jsonx.DecodeForeign[struct{}]([]byte("not a manifest"))
+
 	for _, tc := range []struct {
 		name string
 		// reader is the registry this run reads.
@@ -189,8 +190,8 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 		bundles map[string][]jsonx.Raw
 		attErr  error
 		proven  map[string]*trust.Verified
-		// want are clauses the surface's account must carry; none is
-		// the assertion that the surface was reached whole.
+		// want is the surface's whole account; none is the assertion that
+		// it was reached whole.
 		want []string
 		// inventoried is how many artifacts came out inventoried.
 		inventoried int
@@ -198,7 +199,9 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 		{
 			name:   "the registry cannot be asked what the tag names",
 			reader: clitest.ScriptedOCI{ResolveErr: errors.New("registry unreachable")},
-			want:   []string{"the registry could not be asked what " + streamRegistry + ":" + streamTag + " names"},
+			want: []string{
+				"the registry could not be asked what " + streamRegistry + ":" + streamTag + " names: registry unreachable",
+			},
 		},
 		{
 			name:   "the rolling tag names nothing yet",
@@ -208,21 +211,34 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 		{
 			name:   "the manifest the tag names cannot be read",
 			reader: clitest.ScriptedOCI{Resolved: indexDigest, IndexErr: errors.New("manifest unreachable")},
-			want:   []string{"that manifest could not be read"},
+			want:   []string{streamTag + " names " + indexDigest + " and that manifest could not be read: manifest unreachable"},
 		},
 		{
 			name:   "the manifest the tag names is not readable JSON",
 			reader: clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: "not a manifest"},
-			want:   []string{"that manifest could not be parsed"},
+			want: []string{
+				streamTag + " names " + indexDigest + " and that manifest could not be parsed:" +
+					" the manifest is not readable JSON: " + unparsed.Error(),
+			},
 		},
 		{
 			name:    "a published index whose store holds nothing at all",
 			reader:  clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 			bundles: map[string][]jsonx.Raw{},
 			want: []string{
-				"carries a dependency inventory (an SPDX or CycloneDX document)",
+				noInventory,
 				"2 of the 2 artifact digest(s) the publish names carry no attestation at all",
 			},
+		},
+		{
+			name:    "one artifact with no attestation beside one with its inventory",
+			reader:  clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
+			bundles: map[string][]jsonx.Raw{bare(amdDigest): {invBundle}},
+			proven:  map[string]*trust.Verified{"inventory": invVerified},
+			want: []string{
+				"1 of the 2 artifact digest(s) the publish names carry no attestation at all",
+			},
+			inventoried: 2,
 		},
 		{
 			name:    "the store itself refuses",
@@ -230,7 +246,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 			attErr:  errors.New("store unreachable"),
 			bundles: map[string][]jsonx.Raw{},
 			want: []string{
-				"carries a dependency inventory (an SPDX or CycloneDX document)",
+				noInventory,
 			},
 		},
 		{
@@ -242,8 +258,8 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 			},
 			proven: map[string]*trust.Verified{},
 			want: []string{
-				"carries a dependency inventory (an SPDX or CycloneDX document)",
-				"none verifies under the declared signer",
+				noInventory,
+				noneMine,
 			},
 		},
 		{
@@ -257,8 +273,18 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 				"stranger": {SAN: "https://forge.example.test/someone-else/flows/sign.yml@abc", Payload: []byte(spdxStatement)},
 			},
 			want: []string{
-				"carries a dependency inventory (an SPDX or CycloneDX document)",
-				"2 attestation(s) were held over these digests and none verifies under the declared signer",
+				noInventory,
+				noneMine,
+			},
+		},
+		{
+			name:    "one attestation, under somebody else's identity",
+			reader:  clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
+			bundles: map[string][]jsonx.Raw{bare(indexDigest): {jsonx.Raw("forged")}},
+			want: []string{
+				noInventory,
+				"2 of the 2 artifact digest(s) the publish names carry no attestation at all",
+				strings.Replace(noneMine, "2 ", "1 ", 1),
 			},
 		},
 		{
@@ -273,7 +299,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 				"provenance": {SAN: streamSAN, Payload: []byte(provenanceStatementDoc)},
 			},
 			want: []string{
-				"carries a dependency inventory (an SPDX or CycloneDX document)",
+				noInventory,
 			},
 		},
 		{
@@ -287,7 +313,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 			proven: map[string]*trust.Verified{
 				"empty": {SAN: streamSAN, Payload: []byte(predicatelessStatement)},
 			},
-			want: []string{"carries a dependency inventory (an SPDX or CycloneDX document)"},
+			want: []string{noInventory},
 		},
 		{
 			name:   "an inventory but no decision document is a whole publish",
@@ -335,16 +361,14 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 
 			ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 			surface := level.PublishSurface{Name: streamSurface().Name()}
-			la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
+			la := &levelArgs{track: level.TrackDependency, owner: "atelier", name: "loom"}
 
 			la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, command.NewLatch(&bytes.Buffer{}))
 
 			account := strings.Join(surface.Missing, " | ")
 
-			for _, want := range tc.want {
-				if !strings.Contains(account, want) {
-					t.Errorf("the account does not carry %q:\n%s", want, account)
-				}
+			if !slices.Equal(surface.Missing, tc.want) {
+				t.Errorf("the account is\n%s\nwant\n%s", account, strings.Join(tc.want, " | "))
 			}
 
 			// A decision document is never an absence of the publish
@@ -353,12 +377,14 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 				t.Errorf("the account names a missing decision document as an absence:\n%s", account)
 			}
 
-			if len(tc.want) == 0 && len(surface.Missing) > 0 {
-				t.Errorf("a whole publish still reported absences:\n%s", account)
-			}
-
 			if got := len(ev.Inventoried); got != tc.inventoried {
 				t.Errorf("%d artifact(s) inventoried, want %d (%v)", got, tc.inventoried, ev.Inventoried)
+			}
+
+			// What this run found no inventory for was not seen to have
+			// none.
+			if ev.Uninventoried != nil {
+				t.Errorf("uninventoried = %v, want none said to be", ev.Uninventoried)
 			}
 		})
 	}
@@ -386,7 +412,7 @@ func TestContinuousSurfaceYieldsALevel(t *testing.T) {
 
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	la := &levelArgs{
-		track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom",
+		track: level.TrackDependency, owner: "atelier", name: "loom",
 		surfaces: []population.Surface{streamSurface()},
 	}
 
@@ -434,7 +460,7 @@ func TestContinuousInventoryCoveringNothing(t *testing.T) {
 
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	surface := level.PublishSurface{}
-	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
+	la := &levelArgs{track: level.TrackDependency, owner: "atelier", name: "loom"}
 
 	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, command.NewLatch(&bytes.Buffer{}))
 
@@ -461,7 +487,7 @@ func TestContinuousSingleManifest(t *testing.T) {
 
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	surface := level.PublishSurface{}
-	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
+	la := &levelArgs{track: level.TrackDependency, owner: "atelier", name: "loom"}
 
 	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, command.NewLatch(&bytes.Buffer{}))
 
@@ -573,7 +599,7 @@ func TestContinuousUnusableSigner(t *testing.T) {
 
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	surface := level.PublishSurface{}
-	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
+	la := &levelArgs{track: level.TrackDependency, owner: "atelier", name: "loom"}
 
 	la.dependencyOnContinuous(t.Context(), e, ev, &surface, s, forge, command.NewLatch(&bytes.Buffer{}))
 
@@ -593,7 +619,7 @@ func TestContinuousWithoutTrustMaterial(t *testing.T) {
 
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	surface := level.PublishSurface{}
-	la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
+	la := &levelArgs{track: level.TrackDependency, owner: "atelier", name: "loom"}
 
 	la.dependencyOnContinuous(t.Context(), e, ev, &surface, streamSurface(), forge, command.NewLatch(&bytes.Buffer{}))
 
@@ -649,7 +675,7 @@ func TestSurfaceSetShapes(t *testing.T) {
 			e := streamEnv(t, forge, clitest.ScriptedOCI{}, nil)
 
 			ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
-			la := &levelArgs{track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom"}
+			la := &levelArgs{track: level.TrackDependency, owner: "atelier", name: "loom"}
 
 			if tc.declared {
 				la.surfaces = tc.surfaces
@@ -699,7 +725,7 @@ func TestNoFallbackBetweenSurfaces(t *testing.T) {
 	kind := population.SurfaceRelease
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	la := &levelArgs{
-		track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom",
+		track: level.TrackDependency, owner: "atelier", name: "loom",
 		surfaces: []population.Surface{{Kind: &kind}, streamSurface()},
 	}
 
@@ -791,18 +817,6 @@ func TestStrangerDeclaresItsOwnSurface(t *testing.T) {
 	}
 }
 
-// cleanStreamScanner is what osv-scanner prints for an inventory it
-// finds nothing in: an empty result set, beside the config block the
-// real binary always emits. The JSON shape is the scanner's own, so
-// the decode the gather runs is the one a clean live publish meets.
-type cleanStreamScanner struct{}
-
-func (cleanStreamScanner) Scan(context.Context, []byte) (*osv.Report, error) {
-	return osv.ReadReport(
-		[]byte(`{"results":[],"experimental_config":{"licenses":{"summary":false,"allowlist":null}}}`),
-	)
-}
-
 // oneFindingScanner reports the stream's advisory in the first
 // inventory it is handed and nothing in the rest: one finding across
 // the publish, the smallest set a decision could be owed for.
@@ -811,10 +825,10 @@ type oneFindingScanner struct{ calls *int }
 func (s oneFindingScanner) Scan(ctx context.Context, sbom []byte) (*osv.Report, error) {
 	*s.calls++
 	if *s.calls > 1 {
-		return cleanStreamScanner{}.Scan(ctx, sbom)
+		return clitest.ScriptedScanner{Report: cleanReport}.Scan(ctx, sbom)
 	}
 
-	return streamScanner{}.Scan(ctx, sbom)
+	return clitest.ScriptedScanner{Report: loomReport}.Scan(ctx, sbom)
 }
 
 // TestContinuousPublishWithoutDecisionDocument is stele#362: a stream
@@ -836,7 +850,7 @@ func TestContinuousPublishWithoutDecisionDocument(t *testing.T) {
 	}{
 		{
 			name:    "a clean scan with no document reads as triaged",
-			scanner: cleanStreamScanner{},
+			scanner: clitest.ScriptedScanner{Report: cleanReport},
 			want: map[string]string{
 				"dependency/inventory": "HELD: a published inventory covers all 2 published artifact(s)",
 				"dependency/triaged":   "HELD: the scan identified no known vulnerability in the publish's inventories",
@@ -866,11 +880,11 @@ func TestContinuousPublishWithoutDecisionDocument(t *testing.T) {
 				clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 				map[string]*trust.Verified{"inventory": invVerified})
 
-			e.NewScanner = func() osv.Scanner { return tc.scanner }
+			clitest.WithScanner(e.Env, tc.scanner)
 
 			ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 			la := &levelArgs{
-				track: trackDependency, owner: "atelier", name: "loom", repo: "atelier/loom",
+				track: level.TrackDependency, owner: "atelier", name: "loom",
 				surfaces: []population.Surface{streamSurface()},
 			}
 

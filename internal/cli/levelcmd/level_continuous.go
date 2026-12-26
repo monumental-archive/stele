@@ -29,7 +29,7 @@
 // The absences are named one clause each because they are cleared one
 // at a time, and the reason should narrow as they are.
 
-package cli
+package levelcmd
 
 import (
 	"bytes"
@@ -242,11 +242,12 @@ type stored struct {
 	// decided counts the decision documents that reached that join.
 	decided int
 	// bundles is how many attestations the store held at all, and mine
-	// how many of them verified under the declared signer. The pair
+	// whether any of them verified under the declared signer. The pair
 	// separates "the publisher attests nothing here" from "somebody
 	// else's identity is signing these bytes", which are different
 	// things to go and fix.
-	bundles, mine int
+	bundles int
+	mine    bool
 	// bare are the artifact digests the store held nothing for.
 	bare []string
 }
@@ -317,12 +318,9 @@ func (h *stored) keep(
 		return // somebody else's signature over these bytes: not this surface's evidence
 	}
 
-	h.mine++
+	h.mine = true
 
-	predicate, ok := attestationPredicate(verified.Payload)
-	if !ok {
-		return
-	}
+	predicate := attestationPredicate(verified.Payload)
 
 	switch {
 	case bytes.Contains(predicate, []byte(`"spdxVersion"`)), bytes.Contains(predicate, []byte(`"bomFormat"`)):
@@ -377,7 +375,9 @@ func (h *stored) absences(identity string, pub publish) []string {
 		))
 	}
 
-	if h.bundles > 0 && h.mine == 0 {
+	//mutants:equivalent logical_binary 5 && == a bundle of the signer's own is a bundle
+	//mutants:equivalent conditional_binary 16 > != bundles are counted up from none
+	if !h.mine && h.bundles > 0 {
 		out = append(out, fmt.Sprintf(
 			"%d attestation(s) were held over these digests and none verifies under the declared signer %q",
 			h.bundles, identity,
@@ -394,28 +394,22 @@ func (h *stored) absences(identity string, pub publish) []string {
 // attested over a digest is an in-toto statement whose predicate IS
 // the inventory, and handing the whole statement to a scanner or a
 // decision parser would give each of them a document in a shape it
-// does not read.
-func attestationPredicate(statement []byte) (jsonx.Raw, bool) {
+// does not read. A payload that is no statement is about nothing, and
+// neither is a statement with no predicate.
+func attestationPredicate(statement []byte) jsonx.Raw {
 	stmt, err := jsonx.DecodeForeign[struct {
 		Predicate jsonx.Raw `json:"predicate"`
 	}](statement)
-	if err != nil || len(stmt.Predicate) == 0 {
-		return nil, false
+	if err != nil {
+		return nil
 	}
 
-	return stmt.Predicate, true
+	return stmt.Predicate
 }
 
 // shortDigest renders a digest for a human-facing line.
 func shortDigest(d string) string {
-	const shown = 12
-
-	trimmed := strings.TrimPrefix(d, "sha256:")
-	if len(trimmed) <= shown {
-		return trimmed
-	}
-
-	return trimmed[:shown]
+	return fmt.Sprintf("%.12s", strings.TrimPrefix(d, "sha256:"))
 }
 
 // buildOnContinuous gathers the build track over one continuous-digest

@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+level: registry.example.test/atelier/loom:rolling: 1 artifact measured, the index 111111111111
+level: measured 1 of atelier's repositories
+level: build atelier: BUILD SLSA_BUILD_LEVEL_1 [1:HELD 2:UNDETERMINED 3:UNDETERMINED]
+level: PASS
+--- stderr

@@ -51,8 +51,9 @@ func NewSourceRepo(tb testing.TB) *SourceRepo {
 
 // Link signs a link on a commit of main, under the source identity the
 // policy document declares, and one on each commit its last link left
-// without. The first link founds the chain at the commit it is on.
-func (r *SourceRepo) Link(doc, rev string) {
+// without. The first link founds the chain at the commit it is on. Each
+// records ORG_SOURCE_GATED, and the properties given beside it.
+func (r *SourceRepo) Link(doc, rev string, properties ...string) {
 	r.tb.Helper()
 
 	what := "linking " + rev
@@ -61,7 +62,12 @@ func (r *SourceRepo) Link(doc, rev string) {
 
 	p := d.Verify()
 	san := p.Source.Identity.For("acme", "widget")
-	readAt, property := statedAt, "ORG_SOURCE_GATED"
+	readAt := statedAt
+
+	var controls []chain.Control
+	for _, property := range append([]string{"ORG_SOURCE_GATED"}, properties...) {
+		controls = append(controls, chain.Control{Property: &property, Evidence: jsonx.Raw(`[{"rule": "live"}]`)})
+	}
 
 	_, err = emit.ChainLinks(r.tb.Context(), p, &emit.ChainInputs{
 		Owner: "acme", Repo: "widget", Ref: "refs/heads/main", Rev: rev, Genesis: !r.founded,
@@ -69,7 +75,7 @@ func (r *SourceRepo) Link(doc, rev string) {
 		ActorLogin:  "octocat", ActorID: "583231", MachineryRef: MachineryPin, PolicyURI: statedURI,
 		Claims: &claims.Payload{
 			RulesReadAt: &readAt, RulesetsUpdatedAt: &[]int64{},
-			Controls: &[]chain.Control{{Property: &property, Evidence: jsonx.Raw(`[{"rule": "live"}]`)}},
+			Controls: &controls,
 		},
 	}, r.git(what, p.Source), signer{bv: r.BV, san: san}, r.BV, time.Now, r.tb.Logf)
 	r.requires(what, err)

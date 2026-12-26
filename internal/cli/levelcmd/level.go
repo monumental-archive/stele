@@ -1,4 +1,5 @@
-// The level verb: point it at a repository and it answers.
+// Package levelcmd is the level verb: point it at a repository and it
+// answers.
 //
 // One required flag, and it names the subject: --repo owner/name. No
 // clone, no policy, no trusted root, no evidence-layout declaration.
@@ -23,8 +24,7 @@
 // it to internal/level, and prints what came back. If a fetch fails,
 // the corresponding evidence is simply absent, and the judge reports
 // the requirement as unevaluated rather than as met.
-
-package cli
+package levelcmd
 
 import (
 	"bytes"
@@ -35,7 +35,6 @@ import (
 	"maps"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -54,13 +53,6 @@ import (
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/vexjoin"
 	"github.com/monumental-archive/stele/internal/workflow"
-)
-
-// The three tracks.
-const (
-	trackBuild      = "build"
-	trackSource     = "source"
-	trackDependency = "dependency"
 )
 
 // Defaults that make the verb answer with no configuration. Each is
@@ -83,7 +75,7 @@ var sha256HexRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // levelArgs is everything the three tracks read.
 type levelArgs struct {
-	track       string
+	track       level.Track
 	repo        string
 	org         string
 	ref         string
@@ -104,18 +96,22 @@ type levelArgs struct {
 	git *gitfetch.Session
 }
 
+// Command declares `stele level` over what the binary hands every
+// command.
+func Command(base *command.Env) *command.Node { return levelCommand(newLevelEnv(base)) }
+
 // levelCommand declares `stele level <track>`. A leading flag is the
 // BOARD form: every track at once, published as files under --out-dir.
 // A track argument is the single cell.
 func levelCommand(e *levelEnv) *command.Node {
-	cell := func(track, about string) *command.Node {
-		return command.Leaf(e, track, func(ctx context.Context, e *levelEnv, args []string) error {
+	cell := func(track level.Track, about string) *command.Node {
+		return command.Leaf(e, track.Key(), func(ctx context.Context, e *levelEnv, args []string) error {
 			return levelTrack(ctx, e, track, args)
 		}, about)
 	}
 
 	return &command.Node{
-		Name: verbLevel, Noun: "track", About: `what the evidence supports, per track, from
+		Name: "level", Noun: "track", About: `what the evidence supports, per track, from
 SLSA's own requirements; exit 0 pass, 1 fail,
 4 could-not-judge. Takes --repo or --org: no
 clone, no trusted root, and the only policy
@@ -129,13 +125,13 @@ level already proven:`,
 		Flags: command.Bind(e, levelBoard),
 		Also:  "or --org with --out-dir <dir> to publish every track as its own document",
 		Subs: []*command.Node{
-			cell(trackBuild, `provenance, its authenticity, and the platform's own
+			cell(level.TrackBuild, `provenance, its authenticity, and the platform's own
 certificate claims about the runner and the workflow
 that held the signing capability`),
-			cell(trackSource, `the source chain measured with no expected identity:
+			cell(level.TrackSource, `the source chain measured with no expected identity:
 the summary attestation, continuity, history, the
 controls each link records, and two-party review`),
-			cell(trackDependency, `the DRAFT dependency track (not part of SLSA v1.2,
+			cell(level.TrackDependency, `the DRAFT dependency track (not part of SLSA v1.2,
 and marked draft in every output): an inventory per
 shipped artifact, findings triaged, and where the
 build fetched its dependencies from`),
@@ -144,7 +140,7 @@ build fetched its dependencies from`),
 }
 
 // levelTrack measures one track.
-func levelTrack(ctx context.Context, e *levelEnv, track string, args []string) error {
+func levelTrack(ctx context.Context, e *levelEnv, track level.Track, args []string) error {
 	la, err := parseLevelArgs(e, track, args)
 	if err != nil {
 		return err
@@ -152,7 +148,7 @@ func levelTrack(ctx context.Context, e *levelEnv, track string, args []string) e
 
 	out := e.Progress(la.jsonOut)
 
-	if la.track == trackSource {
+	if la.track == level.TrackSource {
 		la.git = e.NewGitSession(la.sourceWant(), out.Logf)
 		if err := la.git.Check(ctx); err != nil {
 			return command.UsageOf(levelName(track), err)
@@ -173,7 +169,7 @@ func levelTrack(ctx context.Context, e *levelEnv, track string, args []string) e
 	}
 
 	out.Logf("level: %s %s: %s %s [%s]",
-		la.track, subject, assessment.Track().Name(), assessment.Level(), assessment.Ladder())
+		la.track.Key(), subject, assessment.Track().Name(), assessment.Level(), assessment.Ladder())
 
 	if out.Err != nil {
 		return command.AsOutput(out.Err)
@@ -191,11 +187,11 @@ func levelTrack(ctx context.Context, e *levelEnv, track string, args []string) e
 }
 
 // levelName is one track's command name, which its refusals say.
-func levelName(track string) string { return boardName + " " + track }
+func levelName(track level.Track) string { return boardName + " " + track.Key() }
 
 // parseLevelArgs parses flags. Only --repo is required, and it names
 // what to look at rather than what to expect.
-func parseLevelArgs(e *levelEnv, track string, args []string) (*levelArgs, error) {
+func parseLevelArgs(e *levelEnv, track level.Track, args []string) (*levelArgs, error) {
 	la := &levelArgs{track: track}
 
 	fs := flag.NewFlagSet(levelName(track), flag.ContinueOnError)
@@ -235,14 +231,24 @@ func parseLevelArgs(e *levelEnv, track string, args []string) (*levelArgs, error
 		return nil, command.UsageOf(fs.Name(), errors.New("--repo or --org is required"))
 	}
 
-	owner, name, ok := strings.Cut(la.repo, "/")
-	if !ok || owner == "" || name == "" {
-		return nil, command.UsageOf(fs.Name(), errors.New("--repo must be owner/repo"))
+	repo, err := repoFlag(la.repo)
+	if err != nil {
+		return nil, command.UsageOf(fs.Name(), err)
 	}
 
-	la.owner, la.name = owner, name
+	la.owner, la.name = repo.Owner, repo.Name
 
 	return la, nil
+}
+
+// repoFlag reads the repository --repo names.
+func repoFlag(value string) (verify.Repository, error) {
+	owner, name, _ := strings.Cut(value, "/")
+	if owner == "" || name == "" {
+		return verify.Repository{}, errors.New("--repo must be owner/repo")
+	}
+
+	return verify.Repository{Owner: owner, Name: name}, nil
 }
 
 // assessOrg measures every repository in the organisation's
@@ -266,7 +272,7 @@ func (la *levelArgs) assessOrg(ctx context.Context, e *levelEnv, out *command.La
 		// Sealed rather than measured: a run that does not know who it
 		// was asking about has measured nobody, and the report says so
 		// with the cause in it rather than only on this log.
-		return level.Unenumerated(la.trackValue(), la.org, err, e.Clock())
+		return level.Unenumerated(la.track, la.org, err, e.Clock())
 	}
 
 	members := make([]*level.Evidence, 0, len(pop.members))
@@ -274,7 +280,6 @@ func (la *levelArgs) assessOrg(ctx context.Context, e *levelEnv, out *command.La
 	for _, name := range pop.members {
 		member := *la
 		member.name = name
-		member.repo = la.org + "/" + name
 		member.surfaces = pop.set.Surfaces(name)
 
 		members = append(members, member.gather(ctx, e, forge, out))
@@ -286,7 +291,7 @@ func (la *levelArgs) assessOrg(ctx context.Context, e *levelEnv, out *command.La
 		out.Logf("level: %s: not looked at — outside the declared enumeration coverage", name)
 	}
 
-	return level.AssessPopulation(la.trackValue(), members, pop.unlooked, e.Clock())
+	return level.AssessPopulation(la.track, members, pop.unlooked, e.Clock())
 }
 
 // enumerated is one run's population: the members to measure, the
@@ -338,12 +343,12 @@ func (la *levelArgs) members(ctx context.Context, forge gh.Forge) (*enumerated, 
 		return nil, err
 	}
 
-	members, err := pop.Members(la.trackValue())
+	members, err := pop.Members(la.track)
 	if err != nil {
 		return nil, err
 	}
 
-	unlooked := pop.UnexercisedMembers(la.trackValue())
+	unlooked := pop.UnexercisedMembers(la.track)
 	for i, name := range unlooked {
 		// Spelled as the members are, because they end up in one
 		// document: a subject named two ways in one report is two
@@ -365,7 +370,7 @@ func (la *levelArgs) assess(ctx context.Context, e *levelEnv, out *command.Latch
 		return la.assessOrg(ctx, e, out)
 	}
 
-	return level.Assess(la.trackValue(), la.gather(ctx, e, e.NewForge(), out))
+	return level.Assess(la.track, la.gather(ctx, e, e.NewForge(), out))
 }
 
 // gather fetches one repository's evidence for the selected track.
@@ -375,26 +380,15 @@ func (la *levelArgs) gather(ctx context.Context, e *levelEnv, forge gh.Forge, ou
 	}
 
 	switch la.track {
-	case trackSource:
+	case level.TrackSource:
 		la.gatherSource(ctx, e, ev, forge, out)
-	case trackBuild:
+	case level.TrackBuild:
 		la.gatherBuild(ctx, e, ev, forge, out)
-	case trackDependency:
+	case level.TrackDependency:
 		la.gatherDependency(ctx, e, ev, forge, out)
 	}
 
 	return ev
-}
-
-func (la *levelArgs) trackValue() level.Track {
-	switch la.track {
-	case trackBuild:
-		return level.TrackBuild
-	case trackDependency:
-		return level.TrackDependency
-	default:
-		return level.TrackSource
-	}
 }
 
 // gatherSource reads the branch and its chain from the history it
@@ -858,13 +852,11 @@ func provenanceShape(statement []byte) (declaredBuild, bool) {
 
 	var unrecognised []string
 
-	for key := range def.ExternalParameters {
+	for _, key := range slices.Sorted(maps.Keys(def.ExternalParameters)) {
 		if !slices.Contains(known, key) {
 			unrecognised = append(unrecognised, key)
 		}
 	}
-
-	sort.Strings(unrecognised)
 
 	return declaredBuild{buildType: *def.BuildType, unrecognised: unrecognised}, true
 }
@@ -917,7 +909,11 @@ func capabilityBoundary(
 
 	for i := range subjects {
 		w := signingWorkflow{uri: subjects[i].Cert.BuildSignerURI, digest: subjects[i].Cert.BuildSignerDigest}
-		if _, done := read[w]; done || w.uri == "" || w.digest == "" {
+		if w.digest == "" {
+			continue // the judge refuses it unasked, and there is no commit to read at
+		}
+
+		if _, done := read[w]; done {
 			continue
 		}
 
@@ -966,38 +962,35 @@ func (w signingWorkflow) runsTenantCode(ctx context.Context, forge gh.Forge) (bo
 // splitWorkflowURI reads the workflow a signing identity names: the
 // reference a job's `uses:` carries, behind the forge's address.
 func splitWorkflowURI(uri string) (workflow.Ref, bool) {
-	rest := uri
-	if i := strings.Index(rest, "://"); i >= 0 {
-		rest = rest[i+3:]
+	if _, address, ok := strings.Cut(uri, "://"); ok {
+		uri = address
 	}
 
-	rest, version, _ := strings.Cut(rest, "@")
-	if i := strings.Index(rest, "/"); i >= 0 {
-		rest = rest[i+1:] // drop the host
-	}
+	address, version, _ := strings.Cut(uri, "@")
+	_, named, _ := strings.Cut(address, "/") // drop the host
+	owner, rest, _ := strings.Cut(named, "/")
+	repo, path, _ := strings.Cut(rest, "/")
 
-	const ownerRepoPath = 3
-
-	parts := strings.SplitN(rest, "/", ownerRepoPath)
-	if len(parts) < ownerRepoPath || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+	if owner == "" || repo == "" || path == "" {
 		return workflow.Ref{}, false
 	}
 
-	return workflow.Ref{Owner: parts[0], Repo: parts[1], Path: parts[2], Version: version}, true
+	return workflow.Ref{Owner: owner, Repo: repo, Path: path, Version: version}, true
 }
 
 // callerValueRE finds an expansion of a value the caller supplies.
 var callerValueRE = regexp.MustCompile(`\$\{\{[^}]*\b(?:inputs|github\.event)\.`)
 
 // workflowSteps is the part of a workflow this check reads: what each
-// step runs, and what it resolves an action from.
+// step runs, and what it resolves an action from. A field is read from
+// the key of its own name in lower case, which is how yaml spells one.
 type workflowSteps struct {
 	Jobs map[string]struct {
 		Steps []struct {
-			Run  string `yaml:"run"`
-			Uses string `yaml:"uses"`
-		} `yaml:"steps"`
-	} `yaml:"jobs"`
+			Run  string
+			Uses string
+		}
+	}
 }
 
 // runsTenantCode reports whether a workflow executes anything the
@@ -1134,10 +1127,10 @@ func (la *levelArgs) dependencyOnRelease(
 		// stays — it keeps the search from downloading a release of
 		// binaries — and the account tells a producer exactly why the
 		// release was not measured.
-		if search.stoppedAfter > 0 {
+		if search.stopped {
 			surface.Missing = append(surface.Missing, fmt.Sprintf(
 				"release %s: stopped looking for an inventory after %d of %d asset(s), so whether the"+
-					" release carries one is unknown", tag, search.stoppedAfter, len(assets),
+					" release carries one is unknown", tag, maxManifestProbes, len(assets),
 			))
 		}
 	}
@@ -1212,14 +1205,14 @@ func (la *levelArgs) gatherIngestion(
 
 	intervals := make(map[string]time.Duration, len(purls))
 	unresolved := 0
-	own := strings.ToLower(la.owner + "/" + la.name)
+	own := moduleOf(la.owner, la.name)
 
 	for _, purl := range purls {
 		// The inventory names the artifact's own module alongside what
 		// it depends on. A producer does not ingest its own code, and
 		// its publication time is the release's own, so counting it
 		// would put every quarantine floor at zero.
-		if mentionsModule(purl, own) {
+		if own.MatchString(purl) {
 			continue
 		}
 
@@ -1364,17 +1357,10 @@ func logUnjoinable(unjoinable []vexjoin.Unjoinable, out *command.Latch) {
 // from. An inventory records each package's download location, and a
 // location the producer serves is one the producer controls.
 func (la *levelArgs) gatherSources(ev *level.Evidence, invs map[string][]byte) {
-	sources := map[string]bool{}
-	unrecognised := map[string]bool{}
-	own := strings.ToLower(la.owner + "/" + la.name)
+	own := moduleOf(la.owner, la.name)
 
 	for _, raw := range invs {
-		doc, derr := jsonx.DecodeForeign[inventoryPackages](raw)
-		if derr != nil {
-			continue
-		}
-
-		for _, pkg := range doc.Packages {
+		for _, pkg := range packagesOf(raw) {
 			// A package URL answers this on its own. The purl
 			// specification says an absent repository_url qualifier
 			// means the ecosystem's DEFAULT public registry — so a bare
@@ -1401,48 +1387,38 @@ func (la *levelArgs) gatherSources(ev *level.Evidence, invs map[string][]byte) {
 				continue
 			}
 
-			switch owns := producerControls(where, la.owner); owns {
+			// Added to, never replaced. A repository publishing on two
+			// surfaces fetched its dependencies from wherever both of
+			// them record. Who controls a location is read off the
+			// location, so two surfaces that record one agree about it.
+			if ev.DependencySources == nil {
+				ev.DependencySources = map[string]bool{}
+			}
+
+			switch producerControls(where, la.owner) {
 			case ownedByProducer:
-				sources[where] = true
+				ev.DependencySources[where] = true
 			case upstreamDefault:
-				sources[where] = false
+				ev.DependencySources[where] = false
 			case unknownHost:
-				unrecognised[where] = true
+				ev.UnrecognisedSources = append(ev.UnrecognisedSources, where)
 			}
 		}
 	}
 
-	for where := range unrecognised {
-		if !slices.Contains(ev.UnrecognisedSources, where) {
-			ev.UnrecognisedSources = append(ev.UnrecognisedSources, where)
-		}
+	slices.Sort(ev.UnrecognisedSources)
+	ev.UnrecognisedSources = slices.Compact(ev.UnrecognisedSources)
+}
+
+// packagesOf reads the packages an inventory records, and none of a
+// document that does not read as one.
+func packagesOf(inventory []byte) []inventoryPackage {
+	doc, err := jsonx.DecodeForeign[inventoryPackages](inventory)
+	if err != nil {
+		return nil
 	}
 
-	sort.Strings(ev.UnrecognisedSources)
-
-	if len(sources) == 0 && len(unrecognised) == 0 {
-		return
-	}
-
-	// Merged, never replaced. A repository publishing on two surfaces
-	// fetched its dependencies from wherever both of them record, and a
-	// second surface that overwrote the first would answer this
-	// requirement from whichever gather happened to run last.
-	if ev.DependencySources == nil {
-		ev.DependencySources = map[string]bool{}
-	}
-
-	for where, producerOwned := range sources {
-		// A location either surface records as upstream is upstream:
-		// this map's true means "the producer controls it", and one
-		// publish taking a dependency from upstream is not undone by
-		// another taking it from a mirror.
-		if was, seen := ev.DependencySources[where]; seen && !was {
-			continue
-		}
-
-		ev.DependencySources[where] = producerOwned
-	}
+	return doc.Packages
 }
 
 // inventoryPackages is the part of an inventory this check reads: each
@@ -1468,8 +1444,8 @@ type inventoryPackage struct {
 // inventory records nothing that says.
 func (p inventoryPackage) source() string {
 	for _, ref := range p.ExternalRefs {
-		purl := ref.ReferenceLocator
-		if !strings.HasPrefix(purl, "pkg:") {
+		purl, ok := strings.CutPrefix(ref.ReferenceLocator, "pkg:")
+		if !ok {
 			continue
 		}
 
@@ -1483,27 +1459,28 @@ func (p inventoryPackage) source() string {
 
 		// No qualifier: the ecosystem's default public registry, named
 		// by the purl's type so a report says which one.
-		if ecosystem, _, ok := strings.Cut(strings.TrimPrefix(purl, "pkg:"), "/"); ok && ecosystem != "" {
+		if ecosystem, _, ok := strings.Cut(purl, "/"); ok && ecosystem != "" {
 			return "the default " + ecosystem + " registry"
 		}
 	}
 
-	if loc := p.DownloadLocation; loc != "" && loc != "NOASSERTION" && loc != "NONE" && loc != "git+." {
-		return loc
+	switch p.DownloadLocation {
+	case "NOASSERTION", "NONE", "git+.":
+		return ""
+	default:
+		return p.DownloadLocation
 	}
-
-	return ""
 }
 
 // namesModule reports whether this package IS the artifact rather than
 // one of its dependencies.
-func (p inventoryPackage) namesModule(own string) bool {
-	if mentionsModule(p.Name, own) {
+func (p inventoryPackage) namesModule(own *regexp.Regexp) bool {
+	if own.MatchString(p.Name) {
 		return true
 	}
 
 	for _, ref := range p.ExternalRefs {
-		if mentionsModule(ref.ReferenceLocator, own) {
+		if own.MatchString(ref.ReferenceLocator) {
 			return true
 		}
 	}
@@ -1511,32 +1488,14 @@ func (p inventoryPackage) namesModule(own string) bool {
 	return false
 }
 
-// mentionsModule reports whether s names the owner/repo module as a
-// whole path element — bounded on both sides, so that a dependency
-// whose name merely EXTENDS the module's ("acme/widget-utils") is
-// never mistaken for the module itself, while its own subpaths and
-// versions ("acme/widget/v2", "acme/widget@v1") still match.
-func mentionsModule(s, own string) bool {
-	lower := strings.ToLower(s)
-
-	for i := 0; ; {
-		j := strings.Index(lower[i:], own)
-		if j < 0 {
-			return false
-		}
-
-		j += i
-
-		before := j == 0 || lower[j-1] == '/' || lower[j-1] == ':'
-		end := j + len(own)
-		after := end == len(lower) || strings.ContainsRune("@/?#", rune(lower[end]))
-
-		if before && after {
-			return true
-		}
-
-		i = j + 1
-	}
+// moduleOf matches a name or a locator that names the owner/repo module
+// as whole path elements, in whatever case — bounded on both sides, so
+// that a dependency whose name merely EXTENDS the module's
+// ("acme/widget-utils") is never mistaken for the module itself, while
+// its own subpaths and versions ("acme/widget/v2", "acme/widget@v1")
+// still match.
+func moduleOf(owner, name string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|[/:])` + regexp.QuoteMeta(owner+"/"+name) + `(?:[@/?#]|$)`)
 }
 
 // forgeHost is the one host this adapter can place namespaces on. On
@@ -1588,8 +1547,8 @@ type hostPath struct {
 // splitLocation breaks a download location into host and path,
 // tolerating an absent scheme and a VCS prefix like git+https.
 func splitLocation(location string) hostPath {
-	if i := strings.Index(location, "://"); i >= 0 {
-		location = location[i+3:]
+	if _, address, ok := strings.Cut(location, "://"); ok {
+		location = address
 	}
 
 	host, path, _ := strings.Cut(location, "/")
@@ -1616,11 +1575,10 @@ type inventorySearch struct {
 	// error the forge gave: such an asset might have been the
 	// inventory, and only the caller knows whether that matters.
 	unread map[string]error
-	// stoppedAfter is how many assets were probed when the bound
-	// stopped the search having found none, zero when it finished: the
-	// assets past the bound were not looked at, which is not the same
-	// as holding nothing.
-	stoppedAfter int
+	// stopped is whether the bound ended the search with none found: the
+	// assets past it were not looked at, which is not the same as
+	// holding nothing.
+	stopped bool
 }
 
 // inventories finds the release's dependency inventories BY CONTENT:
@@ -1637,32 +1595,38 @@ func (la *levelArgs) inventories(
 	ctx context.Context, forge gh.Forge, tag string, assets []string, out *command.Latch,
 ) inventorySearch {
 	search := inventorySearch{found: map[string][]byte{}, unread: map[string]error{}}
-	probes := 0
+	ordered := hintedFirst(assets, "spdx", "cyclonedx", "sbom")
+	bound := min(len(ordered), maxManifestProbes)
+	rest := ordered[bound:]
 
-	for _, name := range hintedFirst(assets, "spdx", "cyclonedx", "sbom") {
-		if probes >= maxManifestProbes && len(search.found) == 0 {
-			out.Logf("level: release %s: stopped looking for an inventory after %d asset(s)", tag, probes)
+	la.probe(ctx, forge, tag, ordered[:bound], search)
 
-			search.stoppedAfter = probes
+	if len(search.found) == 0 && len(rest) > 0 {
+		out.Logf("level: release %s: stopped looking for an inventory after %d asset(s)", tag, maxManifestProbes)
 
-			return search
-		}
+		search.stopped = true
 
-		probes++
+		return search
+	}
 
+	la.probe(ctx, forge, tag, rest, search)
+
+	return search
+}
+
+// probe reads each of the assets named, and keeps in search every one
+// that is an inventory and every one that could not be read.
+func (la *levelArgs) probe(ctx context.Context, forge gh.Forge, tag string, names []string, search inventorySearch) {
+	for _, name := range names {
 		raw, err := forge.Asset(ctx, la.owner, la.name, tag, name)
-		if err != nil {
+
+		switch {
+		case err != nil:
 			search.unread[name] = err
-
-			continue
-		}
-
-		if bytes.Contains(raw, []byte(`"spdxVersion"`)) || bytes.Contains(raw, []byte(`"bomFormat"`)) {
+		case bytes.Contains(raw, []byte(`"spdxVersion"`)), bytes.Contains(raw, []byte(`"bomFormat"`)):
 			search.found[name] = raw
 		}
 	}
-
-	return search
 }
 
 // hintedFirst orders a probe by content: assets whose names carry one
@@ -1686,24 +1650,19 @@ func hintedFirst(assets []string, hints ...string) []string {
 	return append(hinted, rest...)
 }
 
-// inventoryPurls reads the package URLs the release's inventories name.
+// inventoryPurls reads the package URLs the release's inventories name,
+// each once, in order.
 func inventoryPurls(invs map[string][]byte) []string {
-	seen := map[string]bool{}
-
-	var purls []string
+	named := map[string]bool{}
 
 	for _, raw := range invs {
+		//mutants:equivalent boundary_value 59 1 2 any negative count asks for every match
 		for _, purl := range purlRE.FindAllString(string(raw), -1) {
-			if !seen[purl] {
-				seen[purl] = true
-				purls = append(purls, purl)
-			}
+			named[purl] = true
 		}
 	}
 
-	sort.Strings(purls)
-
-	return purls
+	return slices.Sorted(maps.Keys(named))
 }
 
 // purlRE finds package URLs in an inventory, whatever document format
@@ -1840,9 +1799,9 @@ func (la *levelArgs) registrySubjects(
 	ctx context.Context, forge gh.Forge, tag string, assets []string, out *command.Latch,
 ) []releaseSubject {
 	search := la.findEvidenceManifest(ctx, forge, tag, assets)
-	if search.stoppedAfter > 0 {
+	if search.stopped {
 		out.Logf("level: release %s: stopped looking for an evidence manifest after %d of %d asset(s);"+
-			" registry subjects, if the release names any, are not counted", tag, search.stoppedAfter, len(assets))
+			" registry subjects, if the release names any, are not counted", tag, maxManifestProbes, len(assets))
 
 		return nil
 	}
@@ -1870,9 +1829,8 @@ func (la *levelArgs) registrySubjects(
 type manifestSearch struct {
 	// manifest is the one found, nil when none was.
 	manifest *evidence.Manifest
-	// stoppedAfter is how many assets were probed when the bound
-	// stopped the search, zero when it finished.
-	stoppedAfter int
+	// stopped is whether the bound ended the search with none found.
+	stopped bool
 }
 
 // findEvidenceManifest locates the release's evidence manifest BY
@@ -1882,15 +1840,10 @@ type manifestSearch struct {
 func (la *levelArgs) findEvidenceManifest(
 	ctx context.Context, forge gh.Forge, tag string, assets []string,
 ) manifestSearch {
-	probes := 0
+	ordered := hintedFirst(assets, "manifest")
+	bound := min(len(ordered), maxManifestProbes)
 
-	for _, a := range hintedFirst(assets, "manifest") {
-		if probes >= maxManifestProbes {
-			return manifestSearch{stoppedAfter: probes} // the caller says what that means
-		}
-
-		probes++
-
+	for _, a := range ordered[:bound] {
 		raw, err := forge.Asset(ctx, la.owner, la.name, tag, a)
 		if err != nil {
 			continue
@@ -1901,7 +1854,7 @@ func (la *levelArgs) findEvidenceManifest(
 		}
 	}
 
-	return manifestSearch{}
+	return manifestSearch{stopped: len(ordered[bound:]) > 0} // the caller says what that means
 }
 
 // findManifest locates the release's digest manifest BY CONTENT: an
@@ -1910,17 +1863,9 @@ func (la *levelArgs) findEvidenceManifest(
 func (la *levelArgs) findManifest(
 	ctx context.Context, forge gh.Forge, tag string, assets []string, out *command.Latch,
 ) map[string]string {
-	probes := 0
+	bound := min(len(assets), maxManifestProbes)
 
-	for _, a := range assets {
-		if probes >= maxManifestProbes {
-			out.Logf("level: release %s: stopped looking for a digest manifest after %d asset(s)", tag, probes)
-
-			break
-		}
-
-		probes++
-
+	for _, a := range assets[:bound] {
 		raw, err := forge.Asset(ctx, la.owner, la.name, tag, a)
 		if err != nil {
 			continue
@@ -1929,6 +1874,10 @@ func (la *levelArgs) findManifest(
 		if got := parseDigestManifest(string(raw)); len(got) > 0 {
 			return got
 		}
+	}
+
+	if len(assets[bound:]) > 0 {
+		out.Logf("level: release %s: stopped looking for a digest manifest after %d asset(s)", tag, maxManifestProbes)
 	}
 
 	return nil
@@ -1966,7 +1915,7 @@ func newestRelease(tags []string) string {
 	)
 
 	for _, t := range tags {
-		v, err := semver.NewVersion(strings.TrimPrefix(t, "v"))
+		v, err := semver.NewVersion(t)
 		if err != nil {
 			continue
 		}

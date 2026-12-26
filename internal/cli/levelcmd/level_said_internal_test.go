@@ -1,12 +1,16 @@
-package cli
+package levelcmd
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/gh"
@@ -15,6 +19,7 @@ import (
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/osv"
+	"github.com/monumental-archive/stele/internal/pkgtime"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -52,12 +57,16 @@ func (e *levelEnv) fetches(t *testing.T, name string, r *gittest.Repo) {
 	}
 }
 
+// ledgerSigner is the identity clitest.Policy declares for the links of
+// acme/widget.
+const ledgerSigner = "https://github.com/acme/widget/.github/workflows/source-attest.yml@refs/heads/main"
+
 // signedMeasurer proves every half of every link, all signed by one
 // identity.
 type signedMeasurer struct{ scriptedVerifier }
 
 func (signedMeasurer) MeasureBlob([]byte, string) (*trust.Verified, error) {
-	return &trust.Verified{SAN: srcLinkSAN}, nil
+	return &trust.Verified{SAN: ledgerSigner}, nil
 }
 
 // proves scripts the boundary the run measures through.
@@ -73,23 +82,32 @@ func (e *levelEnv) proves(bv verify.BundleVerifier) *levelEnv {
 func TestLevelSourceSays(t *testing.T) {
 	t.Parallel()
 
-	w := newSourceWorld(t)
-	w.build(t)
-	tip := w.repo.Commit("fix: the second")
+	widget := clitest.NewSourceRepo(t)
+	founded := widget.Commit("feat: the first")
+	widget.Link(clitest.Policy, founded)
+	tip := widget.Commit("fix: the second")
 
-	world := func(f gh.Forge) *levelEnv {
+	// reviewed records the control the forge's rules corroborate, so its
+	// review history is not read; unlinked has no ledger.
+	reviewed, unlinked := clitest.NewSourceRepo(t), gittest.New(t)
+	reviewedAt := reviewed.Commit("feat: the first")
+	reviewed.Link(clitest.Policy, reviewedAt, "ORG_SOURCE_TWO_PARTY_REVIEW")
+	unlinked.Commit("feat: the first")
+
+	over := func(r *gittest.Repo, f gh.Forge) *levelEnv {
 		e := levelWorld(t, f, nil)
-		e.fetches(t, "acme/widget", w.repo)
+		e.fetches(t, "acme/widget", r)
 
 		return e
 	}
+	world := func(f gh.Forge) *levelEnv { return over(widget.Repo, f) }
 	source := func(extra ...string) []string { return append([]string{"source", "--repo", "acme/widget"}, extra...) }
-	swaps := []string{w.commit, "FOUNDED", w.commit[:12], "FOUNDED", tip[:12], "TIP"}
+	swaps := []string{founded, "FOUNDED", founded[:12], "FOUNDED", tip[:12], "TIP"}
 
 	// What git says of a branch that is not there is git's to word.
 	const absent = "refs/heads/trunk"
 
-	hist, err := gitrepo.Open(t.Context(), w.repo.Dir)
+	hist, err := gitrepo.Open(t.Context(), widget.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +116,7 @@ func TestLevelSourceSays(t *testing.T) {
 	_, unwalked := hist.Snapshot(t.Context(), absent, defaultNotesRef)
 	unread := []string{unlisted.Error(), "REVISIONS REFUSED", unwalked.Error(), "SNAPSHOT REFUSED"}
 
-	governed := &approvalsForge{parties: map[string]int{w.commit: 2}, missing: map[string]bool{tip: true}}
+	governed := &approvalsForge{parties: map[string]int{founded: 2}, missing: map[string]bool{tip: true}}
 	governed.rules = []byte(`[{"type": "non_fast_forward"},
 		{"type": "pull_request", "parameters": {"required_approving_review_count": 1}}]`)
 
@@ -114,6 +132,11 @@ func TestLevelSourceSays(t *testing.T) {
 		"source": {
 			e: world(governed).proves(signedMeasurer{}), args: source("--shield", shield), swaps: swaps,
 		},
+		"source-settled": {
+			e: over(reviewed.Repo, governed).proves(signedMeasurer{}), args: source(),
+			swaps: []string{reviewedAt[:12], "FOUNDED"},
+		},
+		"source-no-chain":   {e: over(unlinked, &levelForge{}), args: source()},
 		"source-unproven":   {e: world(refusing), args: source(), swaps: swaps},
 		"source-ungoverned": {e: world(&levelForge{}), args: source(), swaps: swaps},
 		"source-no-trust":   {e: untrusted, args: source()},
@@ -177,6 +200,14 @@ func (*unlistedAssets) ReleaseAssets(context.Context, string, string, string) ([
 	return nil, errors.New("HTTP 502")
 }
 
+// signedRelease is a release whose signing workflow the forge serves.
+type signedRelease struct{ *unreadForge }
+
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (*signedRelease) FileAt(context.Context, string, string, string, string) ([]byte, bool, error) {
+	return []byte("jobs:\n  sign:\n    steps:\n      - run: sign\n"), true, nil
+}
+
 // failingScanner reads no inventory.
 type failingScanner struct{}
 
@@ -193,6 +224,15 @@ func TestLevelReleaseSays(t *testing.T) {
 
 	proven := map[string]*trust.Verified{
 		"release provenance": {SAN: dbSAN, Payload: []byte(provenanceFor(t, "sha256:"+linuxDigest))},
+		"a verdict":          {SAN: dbSAN, Payload: []byte(`{"predicateType":"https://slsa.dev/verification_summary/v1"}`)},
+		"signed provenance": {
+			SAN: dbSAN, Payload: []byte(provenanceFor(t, "sha256:"+linuxDigest)),
+			Extensions: certificate.Extensions{
+				BuildSignerURI:    "https://github.com/acme/signer/.github/workflows/sign.yml@refs/heads/main",
+				BuildSignerDigest: strings.Repeat("b", 40),
+				RunnerEnvironment: "github-hosted",
+			},
+		},
 	}
 	inventory := []byte(`{"spdxVersion":"SPDX-2.3","packages":[{"externalRefs":[` +
 		`{"referenceLocator":"` + purl + `"},{"referenceLocator":"pkg:golang/example.com/unknown@v1.0.0"}]}]}`)
@@ -216,7 +256,9 @@ func TestLevelReleaseSays(t *testing.T) {
 
 	throttled, unread := release(), release()
 	throttled.attErrs = map[string]error{darwinDigest: errors.New("HTTP 403")}
-	unread.assetErrs = map[string]error{"widget.spdx.json": errors.New("HTTP 403")}
+	unread.assetErrs = map[string]error{
+		"widget.spdx.json": errors.New("HTTP 403"), "widget_linux": errors.New("HTTP 403"),
+	}
 
 	unlisted := &unlistedAssets{}
 	unlisted.tags = []string{"v1.0.0"}
@@ -226,35 +268,101 @@ func TestLevelReleaseSays(t *testing.T) {
 		crowded.assets = append(crowded.assets, fmt.Sprintf("part-%02d.bin", i))
 	}
 
+	// One artifact's provenance lies behind two bundles that are not it:
+	// one that does not verify, and one that proves something else. The
+	// other's asset cannot be read, and proven provenance is not asked for
+	// the asset.
+	signed := release()
+	signed.bundles = map[string][]jsonx.Raw{
+		linuxDigest:  {jsonx.Raw("forged"), jsonx.Raw("a verdict"), jsonx.Raw("signed provenance")},
+		darwinDigest: {jsonx.Raw("signed provenance")},
+	}
+	signed.assetErrs = map[string]error{"widget_darwin": errors.New("HTTP 403")}
+
+	torn := release()
+	torn.assetErrs = map[string]error{"widget_darwin": errors.New("HTTP 403"), "widget.spdx.json": errors.New("HTTP 403")}
+
+	// The packages of one inventory, in the order they are asked about:
+	// the release's own, one whose registry fails, one no registry serves
+	// and one that is dated.
+	ingested := release()
+	ingested.files["widget.spdx.json"] = []byte(`{"spdxVersion":"SPDX-2.3","packages":[{"externalRefs":[` +
+		`{"referenceLocator":"pkg:golang/a/acme/widget@v1"},{"referenceLocator":"pkg:golang/b@v1"},` +
+		`{"referenceLocator":"pkg:golang/c@v1"},{"referenceLocator":"pkg:golang/d@v1"}]}]}`)
+	dated := world(ingested)
+	dated.newPkgTime = func() pkgtime.Resolver {
+		return scriptedPkgTime{
+			when: map[string]time.Time{"pkg:golang/d@v1": time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+			torn: map[string]bool{"pkg:golang/b@v1": true},
+		}
+	}
+
+	unnamed := release()
+	unnamed.files["widget.spdx.json"] = []byte(`{"spdxVersion":"SPDX-2.3","packages":[]}`)
+
 	untrusted, unscanned := world(release()), world(release())
 	untrusted.withoutTrust()
-	unscanned.NewScanner = func() osv.Scanner { return failingScanner{} }
+	clitest.WithScanner(unscanned.Env, failingScanner{})
 
 	build, dependency := []string{"build", "--repo", "acme/widget"}, []string{"dependency", "--repo", "acme/widget"}
 
 	holdLevelSays(t, map[string]levelSays{
-		"build":                    {e: world(release()), args: build},
+		"build": {e: world(release()), args: build},
+		"build-signed": {
+			e: world(&signedRelease{unreadForge: signed}), args: append(slices.Clone(build), "--json"),
+		},
+		"build-asset-unread":       {e: world(torn), args: append(slices.Clone(build), "--json")},
 		"build-store-unread":       {e: world(throttled), args: build},
 		"build-no-trust":           {e: untrusted, args: build},
 		"build-assets-unlisted":    {e: world(unlisted), args: build},
 		"build-crowded":            {e: world(crowded), args: build},
 		"dependency":               {e: world(release()), args: dependency},
+		"dependency-ingestion":     {e: dated, args: dependency},
+		"dependency-no-package":    {e: world(unnamed), args: dependency},
 		"dependency-uninventoried": {e: world(unreadRelease(t, false)), args: dependency},
-		"dependency-unread":        {e: world(unread), args: dependency},
+		"dependency-unread":        {e: world(unread), args: append(slices.Clone(dependency), "--json")},
 		"dependency-unscanned":     {e: unscanned, args: dependency},
 	})
 }
 
-// TestLevelOrgSays: how many of an organisation were measured, and a
-// listing that would not say who they are.
+// askedForge serves no release, and says whose it was asked for.
+type askedForge struct{ levelForge }
+
+func (*askedForge) ReleaseTags(_ context.Context, owner, repo string) ([]string, error) {
+	return nil, fmt.Errorf("no releases of %s/%s", owner, repo)
+}
+
+// TestLevelOrgSays: how many of an organisation were measured, each
+// repository asked for by its own name, a listing that would not say who
+// they are, and the members a declaration leaves out of a track or out of
+// sight.
 func TestLevelOrgSays(t *testing.T) {
 	t.Parallel()
 
 	args := []string{"build", "--org", "acme"}
+	asked := &askedForge{levelForge{repos: []string{"widget"}}}
+	bearsNone := boardPolicy(t, `"population": {"repositories": [
+	  {"repo": "widget", "tracks": ["dependency"], "reason": "publishes no build of its own"}
+	]},`)
+	partly := boardPolicy(t, `"population": {
+	  "coverage": {"visibility": ["public"]},
+	  "repositories": [
+	    {"repo": "widget", "tracks": ["build"], "reason": "one cell"},
+	    {"repo": "vault", "visibility": "private", "tracks": ["build"], "reason": "one cell"}
+	  ]
+	},`)
 
 	holdLevelSays(t, map[string]levelSays{
 		"org":          {e: levelWorld(t, &levelForge{repos: []string{"widget", "gadget"}}, nil), args: args},
 		"org-unlisted": {e: levelWorld(t, &levelForge{listErr: errors.New("HTTP 502")}, nil), args: args},
+		"org-unread":   {e: levelWorld(t, asked, nil), args: args},
+		"org-bears-none": {
+			e:    levelWorld(t, &levelForge{repos: []string{"widget"}}, nil),
+			args: append(slices.Clone(args), "--policy", bearsNone),
+		},
+		"board-org": {
+			e: levelWorld(t, asked, nil), args: []string{"--org", "acme", "--policy", partly, "--out-dir", t.TempDir()},
+		},
 	})
 }
 
@@ -268,6 +376,7 @@ func TestLevelStreamSays(t *testing.T) {
 	vexBundle, vexVerified := signedBy("decision", vexStatement)
 	brokenBundle, brokenVerified := signedBy("broken", brokenVEXStatement)
 	provBundle, provVerified := signedBy("provenance", provenanceFor(t, indexDigest))
+	tornBundle, tornVerified := signedBy("no statement", "{{{")
 
 	whole := clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex}
 	world := func(reader clitest.ScriptedOCI, index ...jsonx.Raw) (*levelEnv, *storeForgeStream) {
@@ -278,6 +387,7 @@ func TestLevelStreamSays(t *testing.T) {
 
 		return streamEnv(t, f, reader, map[string]*trust.Verified{
 			"inventory": invVerified, "decision": vexVerified, "broken": brokenVerified, "provenance": provVerified,
+			"no statement": tornVerified,
 		}), f
 	}
 
@@ -292,10 +402,28 @@ func TestLevelStreamSays(t *testing.T) {
 	throttled, store := world(whole)
 	store.attErr = errors.New("store unreachable")
 
+	// Neither bundle over the index says anything of a dependency.
+	beside, _ := world(whole, provBundle, tornBundle)
+
+	single, _ := world(clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: `{}`}, provBundle)
+	unproven, _ := world(clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: `{}`})
+	unnamed, _ := world(clitest.ScriptedOCI{
+		Resolved: indexDigest, IndexJSON: `{"manifests":[{},{"digest":""},{"digest":"` + amdDigest + `"}]}`,
+	})
+
+	partial := &unreadForge{attErrs: map[string]error{bare(armDigest): errors.New("store unreachable")}}
+	partial.repos = []string{"loom"}
+	partly := streamEnv(t, partial, whole, nil)
+
 	over := func(track string) []string { return []string{track, "--org", "atelier", "--policy", policy} }
 
 	holdLevelSays(t, map[string]levelSays{
 		"stream-dependency":              {e: decided, args: over("dependency")},
+		"stream-dependency-beside":       {e: beside, args: over("dependency")},
+		"stream-dependency-unnamed":      {e: unnamed, args: over("dependency")},
+		"stream-build-single":            {e: single, args: over("build")},
+		"stream-build-single-unproven":   {e: unproven, args: over("build")},
+		"stream-build-partly":            {e: partly, args: over("build")},
 		"stream-dependency-broken":       {e: undecided, args: over("dependency")},
 		"stream-dependency-unresolved":   {e: unresolved, args: over("dependency")},
 		"stream-dependency-unread":       {e: unread, args: over("dependency")},

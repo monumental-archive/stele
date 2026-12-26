@@ -1,0 +1,8 @@
+exit 4
+--- stdout
+level: attestations of 333333333333 unreadable: store unreachable
+level: measured 1 of atelier's repositories
+level: build atelier: BUILD SLSA_BUILD_LEVEL_0 [1:UNDETERMINED 2:UNDETERMINED 3:UNDETERMINED]
+level: CANNOT_JUDGE
+--- stderr
+stele level: the run could not see enough to judge

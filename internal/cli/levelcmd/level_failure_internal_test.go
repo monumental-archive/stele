@@ -2,7 +2,7 @@
 // level and publishes none, an output that cannot be written says why,
 // and each refusal past the flags has its code and its words.
 
-package cli
+package levelcmd
 
 import (
 	"bytes"
@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/board"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
@@ -243,20 +244,24 @@ func TestBoardVerdict(t *testing.T) {
 	)
 
 	for _, tt := range []struct {
-		name          string
-		kept, drifted int
-		want          int
-		stderr        string
+		name   string
+		stood  []board.Cell
+		drift  []board.Drift
+		want   int
+		stderr string
 	}{
 		{name: "neither", want: command.ExitOK},
-		{name: "drift", drifted: 2, want: command.ExitRefused, stderr: drift},
-		{name: "a kept cell", kept: 1, want: command.ExitBlind, stderr: stood},
-		{name: "both", kept: 1, drifted: 2, want: command.ExitBlind, stderr: drift + stood},
+		{name: "drift", drift: make([]board.Drift, 2), want: command.ExitRefused, stderr: drift},
+		{name: "a kept cell", stood: make([]board.Cell, 1), want: command.ExitBlind, stderr: stood},
+		{
+			name: "both", stood: make([]board.Cell, 1), drift: make([]board.Drift, 2),
+			want: command.ExitBlind, stderr: drift + stood,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := clitest.Ended(t.Context(), boardVerdict(tt.kept, tt.drifted))
+			got := clitest.Ended(t.Context(), boardVerdict(tt.stood, tt.drift))
 			if got.Code != tt.want || got.Stderr != tt.stderr {
 				t.Fatalf("exit = %d, stderr %q, want %d and %q", got.Code, got.Stderr, tt.want, tt.stderr)
 			}
@@ -461,6 +466,11 @@ func TestTheSignersAreReadBeforeTheJudgment(t *testing.T) {
 			name: "a signer after a certificate with none", signers: []signingWorkflow{noURI, clean},
 			read: 1, reason: unlocated,
 		},
+		{
+			name: "a signer after a certificate with no commit", signers: []signingWorkflow{noDigest, clean},
+			read: 1, reason: unlocated,
+		},
+		{name: "a signer after two artifacts of another", signers: []signingWorkflow{clean, clean, gone}, asked: 3, read: 2},
 		{name: "a surface that was not seen", signers: []signingWorkflow{clean}, unseen: true, read: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -523,8 +533,8 @@ func TestASignerNoSubjectCarriedIsNotCleared(t *testing.T) {
 
 	boundary := capabilityBoundary(t.Context(), &fileForge{}, nil)
 
-	_, err := boundary("https://github.com/acme/signer/sign.yml", "1")
-	if err == nil || err.Error() != "no artifact's certificate names it, so it was never read" {
-		t.Errorf("a workflow this run never read answered %v", err)
+	tenant, err := boundary("https://github.com/acme/signer/sign.yml", "1")
+	if tenant || err == nil || err.Error() != "no artifact's certificate names it, so it was never read" {
+		t.Errorf("a workflow this run never read answered %v, %v", tenant, err)
 	}
 }

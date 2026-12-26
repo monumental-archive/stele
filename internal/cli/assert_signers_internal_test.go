@@ -351,7 +351,7 @@ func signerEnv(t *testing.T, l *signerLog, sf assert.SignerForge, sfErr error) *
 
 	e := newAssertEnv(clitest.NewEnv(t))
 	e.readsLog(l)
-	withForge(e.Env, &levelForge{repos: []string{".github", "signer"}})
+	withForge(e.Env, &listedForge{repos: []string{".github", "signer"}})
 	e.newSignerForge = func(gh.Forge, *gitfetch.Session) (assert.SignerForge, string, error) {
 		return sf, "https://github.com", sfErr
 	}
@@ -619,7 +619,7 @@ func TestAssertSignerCertificatesCannotStart(t *testing.T) {
 	t.Run("a population the listing contradicts", func(t *testing.T) {
 		l := newSignerLog(t, signerFillers(10))
 		e := signerEnv(t, l, &signerForgeStub{}, nil)
-		withForge(e.Env, &levelForge{repos: []string{".github"}})
+		withForge(e.Env, &listedForge{repos: []string{".github"}})
 
 		var out, errs bytes.Buffer
 
@@ -784,7 +784,7 @@ func TestLiveSignerForge(t *testing.T) {
 
 	signerForge := newAssertEnv(clitest.NewEnv(t)).newSignerForge
 
-	if _, _, ferr := signerForge(&levelForge{}, git); ferr == nil ||
+	if _, _, ferr := signerForge(&listedForge{}, git); ferr == nil ||
 		ferr.Error() != "this forge cannot read workflow runs" {
 		t.Errorf("a forge that is not the live client: err = %v", ferr)
 	}

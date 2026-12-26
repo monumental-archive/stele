@@ -2,7 +2,7 @@
 // scanner is a stand-in started as the real one is, so what it prints is
 // read the way the real one's report is.
 
-package cli
+package levelcmd
 
 import (
 	"path/filepath"
@@ -19,8 +19,11 @@ import (
 	"github.com/monumental-archive/stele/internal/trust"
 )
 
+// What osv-scanner prints for an inventory it finds nothing in, beside the
+// config block it always emits, and for one that holds the stream's own
+// package, so a decision over it can be joined.
 const (
-	cleanReport = `{"results":[]}`
+	cleanReport = `{"results":[],"experimental_config":{"licenses":{"summary":false,"allowlist":null}}}`
 	loomReport  = `{"results":[{"packages":[{"package":{"name":"loom-core","version":"0.1.0","ecosystem":"cargo"},` +
 		`"vulnerabilities":[{"id":"GHSA-loom"}]}]}]}`
 )
@@ -83,7 +86,7 @@ func scannedSurfaces(t *testing.T, release, stream string) twoScans {
 	kind := population.SurfaceRelease
 	ev := &level.Evidence{Owner: "atelier", Repo: "loom"}
 	la := &levelArgs{
-		track: trackDependency, owner: "atelier", name: "loom",
+		track: level.TrackDependency, owner: "atelier", name: "loom",
 		surfaces: []population.Surface{{Kind: &kind}, streamSurface()},
 	}
 
@@ -113,7 +116,7 @@ func TestLevelDependencyUnreadReportIsUnevaluated(t *testing.T) {
 		e := levelWorld(t, &release, nil)
 		e.prints(t, printed)
 
-		ev := (&levelArgs{track: trackDependency, owner: "acme", name: "widget"}).
+		ev := (&levelArgs{track: level.TrackDependency, owner: "acme", name: "widget"}).
 			gather(t.Context(), e, &release, command.NewLatch(&strings.Builder{}))
 		assessed := level.Assess(level.TrackDependency, ev)
 		facts := sealedFacts(t, assessed)

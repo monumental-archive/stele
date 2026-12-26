@@ -4,7 +4,7 @@
 // carry statements this join cannot read — which are named, never
 // silently dropped, and never stop the read.
 
-package cli
+package levelcmd
 
 import (
 	"bytes"

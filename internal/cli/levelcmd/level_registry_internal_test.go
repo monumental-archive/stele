@@ -16,7 +16,7 @@
 // its digest, and TestFixtureIsThePublishedBytes holds it to the pin
 // the release's own checksums.txt carries.
 
-package cli
+package levelcmd
 
 import (
 	"bytes"

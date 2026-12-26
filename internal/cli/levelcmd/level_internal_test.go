@@ -1,4 +1,4 @@
-package cli
+package levelcmd
 
 import (
 	"bytes"
@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +17,6 @@ import (
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/level"
-	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/pkgtime"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -84,22 +84,25 @@ func (f *levelForge) Attestations(_ context.Context, _, _, _ string) ([]jsonx.Ra
 // scriptedPkgTime answers publication times without a network.
 type scriptedPkgTime struct {
 	when map[string]time.Time
+	// torn are the packages whose registry fails.
+	torn map[string]bool
 }
 
 func (s scriptedPkgTime) Published(_ context.Context, purl string) (time.Time, bool, error) {
+	if s.torn[purl] {
+		return time.Time{}, false, errors.New("registry torn")
+	}
+
 	got, ok := s.when[purl]
 
 	return got, ok, nil
 }
 
-// scriptedScanner reports one finding against the inventory's package.
-type scriptedScanner struct{}
-
-func (scriptedScanner) Scan(context.Context, []byte) (*osv.Report, error) {
-	return osv.ReadReport([]byte(`{"results":[{"packages":[{` +
-		`"package":{"name":"example.com/dep","version":"v1.0.0"},` +
-		`"vulnerabilities":[{"id":"GHSA-xxxx"}]}]}]}`))
-}
+// oneFinding is a scan that found one advisory against the inventory's
+// package.
+const oneFinding = `{"results":[{"packages":[{` +
+	`"package":{"name":"example.com/dep","version":"v1.0.0"},` +
+	`"vulnerabilities":[{"id":"GHSA-xxxx"}]}]}]}`
 
 // scriptedVerifier stands in for the cryptographic boundary: it proves
 // nothing, so a subject reads as carrying no provenance. That is the
@@ -127,7 +130,7 @@ func levelWorld(t *testing.T, f gh.Forge, times map[string]time.Time) *levelEnv 
 	e.NewForge = func() gh.Forge { return f }
 	e.Clock = func() time.Time { return time.Unix(0, 0).UTC() }
 	e.newPkgTime = func() pkgtime.Resolver { return scriptedPkgTime{when: times} }
-	e.NewScanner = func() osv.Scanner { return scriptedScanner{} }
+	clitest.WithScanner(e.Env, clitest.ScriptedScanner{Report: oneFinding})
 	e.ResolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return []byte("{}"), nil }
 	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return scriptedVerifier{}, nil }
 
@@ -139,31 +142,91 @@ func (e *levelEnv) withoutTrust() {
 	e.ResolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return nil, errors.New("no root") }
 }
 
-// TestLevelUsage covers the dispatch guards: a verb that cannot tell
-// which track or which subject it was asked about must say so rather
-// than measure something.
+// TestLevelUsage covers the dispatch guards, on both forms of the verb:
+// one that cannot tell which track or which subject it was asked about
+// must say so rather than measure something.
 func TestLevelUsage(t *testing.T) {
+	t.Parallel()
+
+	const (
+		slug = "--repo must be owner/repo"
+		two  = "--repo and --org name two different populations — choose one"
+	)
+
 	for _, tt := range []struct {
 		name string
 		args []string
-		want int
+		want string
 	}{
-		{name: "no track", args: []string{"level"}, want: command.ExitUsage},
-		{name: "unknown track", args: []string{"level", "provenance"}, want: command.ExitUsage},
-		{name: "no subject", args: []string{"level", "source"}, want: command.ExitUsage},
-		{name: "malformed repo", args: []string{"level", "source", "--repo", "widget"}, want: command.ExitUsage},
 		{
-			name: "two populations",
-			args: []string{"level", "source", "--repo", "acme/widget", "--org", "acme"},
-			want: command.ExitUsage,
+			name: "no track",
+			want: "stele level: a track is required: build, source or dependency\n" +
+				"stele level: or --org with --out-dir <dir> to publish every track as its own document",
 		},
-		{name: "unknown flag", args: []string{"level", "source", "--policy", "p.json"}, want: command.ExitUsage},
+		{
+			name: "unknown track", args: []string{"provenance"},
+			want: `stele level: unknown track "provenance" (build, source, dependency)`,
+		},
+		{
+			name: "no subject", args: []string{"source"},
+			want: "stele level source: --repo or --org is required",
+		},
+		{name: "a repo with no owner", args: []string{"source", "--repo", "widget"}, want: "stele level source: " + slug},
+		{name: "an empty owner", args: []string{"source", "--repo", "/widget"}, want: "stele level source: " + slug},
+		{name: "an empty name", args: []string{"source", "--repo", "acme/"}, want: "stele level source: " + slug},
+		{name: "neither half", args: []string{"source", "--repo", "/"}, want: "stele level source: " + slug},
+		{
+			name: "two populations", args: []string{"source", "--repo", "acme/widget", "--org", "acme"},
+			want: "stele level source: " + two,
+		},
+		{
+			name: "a declared population over one repository",
+			args: []string{"build", "--repo", "acme/widget", "--policy", "any.json"},
+			want: "stele level build: --policy declares a population and --repo already is one" +
+				" — the declaration cannot apply",
+		},
+		{
+			name: "an unknown flag", args: []string{"source", "--repo", "acme/widget", "--out-dir", "board"},
+			want: "stele level source: flag provided but not defined: -out-dir",
+		},
+		{
+			name: "a board of nobody's", args: []string{"--out-dir", "board"},
+			want: "stele level: --out-dir publishes a board, so --org or --repo is required",
+		},
+		{
+			name: "a board of two populations", args: []string{"--org", "acme", "--repo", "acme/widget", "--out-dir", "board"},
+			want: "stele level: " + two,
+		},
+		{
+			name: "a board with nowhere to go", args: []string{"--org", "acme"},
+			want: "stele level: a track is required: build, source or dependency\n" +
+				"stele level: or --out-dir <dir> to publish every track as its own document",
+		},
+		{
+			name: "a board of a repo with no owner", args: []string{"--repo", "widget", "--out-dir", "board"},
+			want: "stele level: " + slug,
+		},
+		{
+			name: "a board compared with itself",
+			args: []string{"--org", "acme", "--out-dir", "board", "--published", "./board/"},
+			want: "stele level: --published and --out-dir are one directory — a board compared with itself never drifts",
+		},
+		{
+			name: "an unknown flag of the board's", args: []string{"--org", "acme", "--out-dir", "board", "--tag", "v1.0.0"},
+			want: "stele level: flag provided but not defined: -tag",
+		},
 	} {
-		var stdout, stderr bytes.Buffer
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		if got := newLevelEnv(clitest.NewEnv(t)).run(t.Context(), tt.args, &stdout, &stderr); got != tt.want {
-			t.Errorf("%s: Run = %d, want %d\nstderr: %s", tt.name, got, tt.want, stderr.String())
-		}
+			e := newLevelEnv(clitest.NewEnv(t))
+
+			got := clitest.RanIn(t.Context(), e.Env, e.over, append([]string{"level"}, tt.args...))
+			if got.Code != command.ExitUsage || got.Stdout != "" || got.Stderr != tt.want+"\n" {
+				t.Errorf("exit = %d, stdout %q, stderr %q, want %d and %q",
+					got.Code, got.Stdout, got.Stderr, command.ExitUsage, tt.want+"\n")
+			}
+		})
 	}
 }
 
@@ -402,16 +465,18 @@ func TestLevelShieldWritesBesideTheReport(t *testing.T) {
 // what it was asked for must not report success.
 func TestLevelShieldRefusesAnUnwritablePath(t *testing.T) {
 	e := levelWorld(t, &levelForge{}, nil)
+	path := filepath.Join(t.TempDir(), "no-such-dir", "shield.json")
 
 	var stdout, stderr bytes.Buffer
 
 	code := e.run(t.Context(), []string{
 		"level", "source", "--repo", "acme/widget",
-		"--shield", filepath.Join(t.TempDir(), "no-such-dir", "shield.json"),
+		"--shield", path,
 	}, &stdout, &stderr)
 
-	if code != command.ExitIO {
-		t.Errorf("Run = %d, want %d — an unwritable shield is an output failure", code, command.ExitIO)
+	want := "--shield: open " + path + ": no such file or directory\n"
+	if code != command.ExitIO || stderr.String() != want {
+		t.Errorf("Run = %d, stderr %q, want %d and %q", code, stderr.String(), command.ExitIO, want)
 	}
 }
 
@@ -626,6 +691,12 @@ func TestSplitWorkflowURI(t *testing.T) {
 			ok: true,
 		},
 		{uri: "https://github.com/acme@refs/heads/main"},
+		{uri: "https://github.com/acme/signer@refs/heads/main"},
+		{uri: "https://github.com//signer/.github/workflows/sign.yml@refs/heads/main"},
+		{uri: "https://github.com/acme//.github/workflows/sign.yml@refs/heads/main"},
+		{uri: "https://github.com/acme/signer/@refs/heads/main"},
+		{uri: "https://github.com///sign.yml@refs/heads/main"},
+		{uri: "https://github.com//signer@refs/heads/main"},
 		{uri: "not a uri"},
 		{uri: ""},
 	} {
@@ -672,6 +743,12 @@ func TestRunsTenantCode(t *testing.T) {
 			tenant:   true,
 		},
 		{
+			// No platform runs such a step, and nothing here clears it.
+			name:     "a step that runs one caller value and uses another is",
+			workflow: "jobs:\n  sign:\n    steps:\n      - run: ${{ inputs.a }}\n        uses: ${{ inputs.b }}\n",
+			tenant:   true,
+		},
+		{
 			name:     "a pinned action and a literal script is not",
 			workflow: "jobs:\n  sign:\n    steps:\n      - uses: actions/checkout@v4\n      - run: make sign\n",
 		},
@@ -706,9 +783,21 @@ func TestProvenanceShape(t *testing.T) {
 		{
 			name: "provenance whose parameters match its buildType",
 			statement: `{"predicateType":"https://slsa.dev/provenance/v1","predicate":{"buildDefinition":{` +
-				`"buildType":"` + workflowType + `","externalParameters":{"workflow":{},"inputs":{}}}}}`,
+				`"buildType":"` + workflowType + `","externalParameters":{"workflow":{},"inputs":{},"vars":{}}}}}`,
 			buildType: workflowType, isProvenance: true,
 		},
+		{
+			name: "parameters outside the published schema are named in order",
+			statement: `{"predicateType":"https://slsa.dev/provenance/v1","predicate":{"buildDefinition":{` +
+				`"buildType":"` + workflowType + `","externalParameters":{"d":0,"b":0,"workflow":{},"a":0,"c":0}}}}`,
+			buildType: workflowType, unrecognised: []string{"a", "b", "c", "d"}, isProvenance: true,
+		},
+		{
+			name:         "provenance carrying no predicate declares nothing",
+			statement:    `{"predicateType":"https://slsa.dev/provenance/v1"}`,
+			isProvenance: true,
+		},
+		{name: "a statement naming no predicate type", statement: `{"predicate":{}}`},
 		{
 			name: "a parameter outside the published schema",
 			statement: `{"predicateType":"https://slsa.dev/provenance/v1","predicate":{"buildDefinition":{` +
@@ -748,7 +837,7 @@ func TestProvenanceShape(t *testing.T) {
 				tt.name, build.buildType, build.unrecognised, isProvenance, tt.buildType, tt.isProvenance)
 		}
 
-		if len(build.unrecognised) != len(tt.unrecognised) {
+		if !slices.Equal(build.unrecognised, tt.unrecognised) {
 			t.Errorf("%s: unrecognised = %v, want %v", tt.name, build.unrecognised, tt.unrecognised)
 		}
 	}
@@ -761,11 +850,11 @@ func TestCapabilityBoundaryReads(t *testing.T) {
 	t.Parallel()
 
 	for _, tt := range []struct {
-		name    string
-		uri     string
-		files   map[string][]byte
-		wantErr bool
-		tenant  bool
+		name   string
+		uri    string
+		files  map[string][]byte
+		err    string
+		tenant bool
 	}{
 		{
 			name:  "a clean signer clears the boundary",
@@ -781,15 +870,20 @@ func TestCapabilityBoundaryReads(t *testing.T) {
 			tenant: true,
 		},
 		{
-			name:    "an identity that names no workflow",
-			uri:     "https://github.com/acme@refs/heads/main",
-			wantErr: true,
+			name: "an identity that names no workflow",
+			uri:  "https://github.com/acme@refs/heads/main",
+			err:  `the signing identity "https://github.com/acme@refs/heads/main" does not name a workflow`,
 		},
 		{
-			name:    "a workflow the forge does not serve",
-			uri:     "https://github.com/acme/signer/.github/workflows/sign.yml@refs/heads/main",
-			files:   map[string][]byte{},
-			wantErr: true,
+			name:  "a workflow the forge does not serve",
+			uri:   "https://github.com/acme/signer/.github/workflows/sign.yml@refs/heads/main",
+			files: map[string][]byte{},
+			err:   "acme/signer carries no .github/workflows/sign.yml at 111111111111",
+		},
+		{
+			name: "a forge that cannot be read",
+			uri:  "https://github.com/acme/signer/.github/workflows/sign.yml@refs/heads/main",
+			err:  "the forge is unreachable",
 		},
 	} {
 		const digest = "1111111111111111111111111111111111111111"
@@ -800,12 +894,14 @@ func TestCapabilityBoundaryReads(t *testing.T) {
 		boundary := capabilityBoundary(t.Context(), &fileForge{files: tt.files}, []level.Subject{signed})
 
 		tenant, err := boundary(tt.uri, digest)
-		if (err != nil) != tt.wantErr {
-			t.Errorf("%s: err = %v, want error = %v", tt.name, err, tt.wantErr)
+
+		var said string
+		if err != nil {
+			said = err.Error()
 		}
 
-		if err == nil && tenant != tt.tenant {
-			t.Errorf("%s: tenant code = %v, want %v", tt.name, tenant, tt.tenant)
+		if tenant != tt.tenant || said != tt.err {
+			t.Errorf("%s: tenant code = %v, %q, want %v, %q", tt.name, tenant, said, tt.tenant, tt.err)
 		}
 	}
 }

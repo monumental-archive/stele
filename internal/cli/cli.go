@@ -16,6 +16,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/cli/derivecmd"
+	"github.com/monumental-archive/stele/internal/cli/levelcmd"
 	"github.com/monumental-archive/stele/internal/cli/verifycmd"
 )
 
@@ -23,7 +24,6 @@ import (
 const (
 	verbEmit   = "emit"
 	verbAssert = "assert"
-	verbLevel  = "level"
 )
 
 // The bare commands. cmdVersion reports the binary's own build version —
@@ -64,7 +64,7 @@ func tree(e *command.Env) *command.Node {
 		verifycmd.Command(e),
 		derivecmd.Command(e),
 		assertCommand(newAssertEnv(e)),
-		levelCommand(newLevelEnv(e)),
+		levelcmd.Command(e),
 		emitCommand(newEmitEnv(e)),
 	}
 

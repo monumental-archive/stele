@@ -1,4 +1,4 @@
-package cli
+package levelcmd
 
 import (
 	"github.com/monumental-archive/stele/internal/cli/command"

@@ -77,6 +77,38 @@ func TestSourceRepoIsLinked(t *testing.T) {
 	}
 }
 
+// TestSourceRepoRecordsTheControlsGiven: a link records the control every
+// link does, and each its test names beside it.
+func TestSourceRepoRecordsTheControlsGiven(t *testing.T) {
+	t.Parallel()
+
+	r := clitest.NewSourceRepo(t)
+	r.Link(clitest.Policy, r.Commit("one"), "ORG_SOURCE_TWO_PARTY_REVIEW")
+
+	p := declared(t)
+	main := &p.Source.ProtectedBranches[0]
+
+	h, err := opened(t, r).HistoryAt(t.Context(), main, main.Ref())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := verify.Chain(p, verify.Repository{Owner: "acme", Name: "widget"}, main, h, r.BV, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tip, ok := got.Tip()
+	if !ok {
+		t.Fatal("the chain has no tip")
+	}
+
+	want := []string{"ORG_SOURCE_GATED", "ORG_SOURCE_TWO_PARTY_REVIEW"}
+	if recorded := slices.Sorted(slices.Values(tip.Properties())); !slices.Equal(recorded, want) {
+		t.Errorf("the link records %q, want %q", recorded, want)
+	}
+}
+
 // TestSourceRepoPublishesAVerdict: the envelope is one a stranger's read
 // accepts at the tag's commit.
 func TestSourceRepoPublishesAVerdict(t *testing.T) {

@@ -286,7 +286,7 @@ func TestAssertTagsUnsignedOnly(t *testing.T) {
 			t.Parallel()
 
 			e := newAssertEnv(clitest.NewEnv(t))
-			withForge(e.Env, &levelForge{repos: []string{"widget", "site"}})
+			withForge(e.Env, &listedForge{repos: []string{"widget", "site"}})
 			tagsWorld(t, e)
 
 			e.ResolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) {
