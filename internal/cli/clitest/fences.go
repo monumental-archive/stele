@@ -24,17 +24,42 @@ func readFence(line string) (fence, bool) {
 	return fence{held: found[1], marks: found[2], info: strings.TrimSpace(found[3])}, true
 }
 
+// Block is one fenced block: what its info string says after the tag it
+// was asked for by, "" where that is all of it, and its content.
+type Block struct{ Rest, Body string }
+
 // Fences is the content of every fenced block of the Markdown document
-// at path whose info string is info, whole, in the document's order. A
-// block inside a list item or a quote is read as its reader sees it,
-// without what holds it. A document that holds none refuses, so a test
-// over them cannot pass by reading nothing, and so does one with a block
-// that never ends, whose text would be read as nobody means it.
+// at path whose whole info string is info, as Tagged reads them.
 func Fences(tb testing.TB, path, info string) []string {
 	tb.Helper()
 
+	var fences []string
+
+	for _, block := range Tagged(tb, path, info) {
+		if block.Rest == "" {
+			fences = append(fences, block.Body)
+		}
+	}
+
+	if fences == nil {
+		tb.Fatalf("%s holds no ```%s fence", path, info)
+	}
+
+	return fences
+}
+
+// Tagged is every fenced block of the Markdown document at path whose
+// info string is tag, alone or with more after it, whole, in the
+// document's order. A block inside a list item or a quote is read as its
+// reader sees it, without what holds it. A document that holds none
+// refuses, so a test over them cannot pass by reading nothing, and so
+// does one with a block that never ends, whose text would be read as
+// nobody means it.
+func Tagged(tb testing.TB, path, tag string) []Block {
+	tb.Helper()
+
 	var (
-		fences []string
+		blocks []Block
 		open   fence
 		text   strings.Builder
 	)
@@ -48,8 +73,8 @@ func Fences(tb testing.TB, path, info string) []string {
 		case !inside:
 			open, inside = at, found
 		case found && strings.HasPrefix(at.marks, open.marks) && at.info == "":
-			if open.info == info {
-				fences = append(fences, text.String())
+			if rest, tagged := open.after(tag); tagged {
+				blocks = append(blocks, Block{Rest: rest, Body: text.String()})
 			}
 
 			inside = false
@@ -63,11 +88,20 @@ func Fences(tb testing.TB, path, info string) []string {
 	switch {
 	case inside:
 		tb.Fatalf("%s holds a %s%s block that never ends", path, open.marks, open.info)
-	case fences == nil:
-		tb.Fatalf("%s holds no ```%s fence", path, info)
+	case blocks == nil:
+		tb.Fatalf("%s holds no ```%s fence", path, tag)
 	}
 
-	return fences
+	return blocks
+}
+
+// after is what the info string says after tag, and false where it does
+// not begin with it as words of its own.
+func (f fence) after(tag string) (string, bool) {
+	rest, found := strings.CutPrefix(f.info, tag)
+	said := strings.TrimLeft(rest, " \t")
+
+	return said, found && (rest == "" || said != rest)
 }
 
 // within is a line of a block without what holds the block, which is
