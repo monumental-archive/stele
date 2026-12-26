@@ -748,14 +748,13 @@ func (c *Client) AssetSHA256(ctx context.Context, owner, repo, tag string, asset
 		h := sha256.New()
 
 		n, err := io.Copy(h, io.LimitReader(body, asset.Size+1))
-
-		switch {
-		case err != nil:
+		if err != nil {
 			return nil, err //nolint:wrapcheck // download names the asset and the read
-		case n < asset.Size:
-			return nil, fmt.Errorf("the host served %d byte(s) of the %d the listing states", n, asset.Size)
-		case n > asset.Size:
-			return nil, fmt.Errorf("the host served more than the %d byte(s) the listing states", asset.Size)
+		}
+
+		// One byte past the size is enough to know the body is longer.
+		if n != asset.Size {
+			return nil, fmt.Errorf("%d byte(s) arrived where the listing states %d", n, asset.Size)
 		}
 
 		return h.Sum(nil), nil

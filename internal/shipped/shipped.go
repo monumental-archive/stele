@@ -106,15 +106,15 @@ func Read(ctx context.Context, forge gh.AssetReader, owner, repo, tag string) (*
 	var out Release
 
 	for _, asset := range assets {
-		doc, found, err := document(ctx, forge, owner, repo, tag, asset)
+		content, err := candidateText(ctx, forge, owner, repo, tag, asset)
 		if err != nil {
 			out.Unread = append(out.Unread, Unread{Asset: asset, Err: err})
 
 			continue
 		}
 
-		if found {
-			out.Documents = append(out.Documents, doc)
+		if kind := kindOf(content); kind != "" {
+			out.Documents = append(out.Documents, Document{Asset: asset, Kind: kind, Content: content})
 
 			continue
 		}
@@ -148,32 +148,31 @@ func Digest(ctx context.Context, forge gh.AssetReader, owner, repo, tag string, 
 // this long.
 const headSize = 512
 
-// document is the asset as the document it says it is; found is false
-// for an asset that is none.
-func document(
+// candidateText is the text of an asset that could be a document, read
+// whole, and none for one its first bytes show to be an artifact.
+func candidateText(
 	ctx context.Context, forge gh.AssetReader, owner, repo, tag string, asset gh.ReleaseAsset,
-) (Document, bool, error) {
+) ([]byte, error) {
 	head, err := forge.AssetHead(ctx, owner, repo, tag, asset.Name, headSize)
-	if err != nil || !candidate(head) {
-		return Document{}, false, err
+	if err != nil {
+		return nil, err
+	}
+
+	if !candidate(head) {
+		return nil, nil
 	}
 
 	raw, err := forge.Asset(ctx, owner, repo, tag, asset.Name)
 	if err != nil {
-		return Document{}, false, err
+		return nil, err
 	}
 
 	// Part of a document is not a file that is no document.
 	if int64(len(raw)) != asset.Size {
-		return Document{}, false, fmt.Errorf(
-			"the forge served %d byte(s) of the %d its listing states", len(raw), asset.Size,
-		)
+		return nil, fmt.Errorf("the forge served %d byte(s) of the %d its listing states", len(raw), asset.Size)
 	}
 
-	content := text(raw)
-	kind, found := kindOf(content)
-
-	return Document{Asset: asset, Kind: kind, Content: content}, found, nil
+	return text(raw), nil
 }
 
 // text is what a file holds after the byte-order mark some editors open
@@ -227,15 +226,15 @@ func (m members) has(names ...string) bool {
 	return true
 }
 
-// kindOf is what a document says it is; false is a file that is none of
-// them.
-func kindOf(content []byte) (Kind, bool) {
+// kindOf is what a file says it is, and empty for one that says it is no
+// document: an artifact.
+func kindOf(content []byte) Kind {
 	if isDigestManifest(content) {
-		return DigestManifest, true
+		return DigestManifest
 	}
 
 	if isSignedStatement(content) {
-		return SignedStatement, true
+		return SignedStatement
 	}
 
 	if whole, err := jsonx.DecodeForeign[members](content); err == nil {
@@ -248,21 +247,21 @@ func kindOf(content []byte) (Kind, bool) {
 
 	first, err := jsonx.DecodeForeign[members](line)
 	if err != nil {
-		return "", false
+		return ""
 	}
 
 	return signed(*first)
 }
 
 // declared is what one JSON object says it is by its members.
-func declared(doc members) (Kind, bool) {
+func declared(doc members) Kind {
 	switch {
 	case doc.has("spdxVersion"), doc.has("bomFormat"):
-		return Inventory, true
+		return Inventory
 	case doc.has("schema", "classes", "entries"):
-		return EvidenceManifest, true
+		return EvidenceManifest
 	case isOpenVEX(doc["@context"]):
-		return TriageDecision, true
+		return TriageDecision
 	}
 
 	return signed(doc)
@@ -279,13 +278,13 @@ func isOpenVEX(declared jsonx.Raw) bool {
 }
 
 // signed is which form of signature one JSON object is.
-func signed(doc members) (Kind, bool) {
+func signed(doc members) Kind {
 	switch {
 	case doc.has("verificationMaterial", "dsseEnvelope"), doc.has("verificationMaterial", "messageSignature"):
-		return Bundle, true
+		return Bundle
 	case doc.has("payloadType", "payload", "signatures"):
-		return Envelope, true
+		return Envelope
 	}
 
-	return "", false
+	return ""
 }
