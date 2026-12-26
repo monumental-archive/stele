@@ -14,6 +14,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [0.31.0](https://github.com/monumental-archive/stele/compare/v0.30.0...v0.31.0) - 2026-12-26
+
+### Breaking
+
+- **assert:** a policy must delete the five `evidence` keys ending in `FromVersion`, `assetPrefixes[].owedFrom`, `legacyVsaBundles`, `trust.verdict.legacyVerdicts`, `tags.epochs`, and `from` and `before` in `tags.proofFloor`. It declares `releasesFrom` for a repository whose older releases do not carry everything it asks, and names a repository that signs no tags in `tags.unsigned`. An evidence manifest in a schema other than 5 is refused, and so is a `blastRadius.canary` before its repository's start. `--machinery-version` is gone from `emit source-vsa`, `emit vsa`, `assert plans` and `derive inventories`. ([#686](https://github.com/monumental-archive/stele/pull/686))
+- **emit:** `emit chain` and `emit chain-append` refuse a run without `--committer "Name <email>"`, with `--git-dir` too. ([#683](https://github.com/monumental-archive/stele/pull/683))
+- **policy:** a policy file must delete its top-level `schema` key, which is now refused as an unknown key, and nothing else in it changes. The report, the release plan and the population document no longer carry `schema`, so a reader of one must not ask for it. ([#681](https://github.com/monumental-archive/stele/pull/681))
+
+### Added
+
+- **assert:** a policy declares one start per repository in `releasesFrom`, the first release that is judged. A release from there on owes everything the policy declares. ([#686](https://github.com/monumental-archive/stele/pull/686))
+- **policy:** the policy, the report, the release plan and the population document carry no version number. A key that this stele does not have is refused by its name. ([#681](https://github.com/monumental-archive/stele/pull/681))
+
+### Fixed
+
+- ignore a field a specification's format does not name ([#682](https://github.com/monumental-archive/stele/pull/682))
+- **emit:** require the committer of every ledger write ([#683](https://github.com/monumental-archive/stele/pull/683))
+
+### Testing
+
+- delete the mutation records the new gomu cannot match ([#687](https://github.com/monumental-archive/stele/pull/687))
+- commit the fuzz search's inputs worth replaying ([#688](https://github.com/monumental-archive/stele/pull/688))
+- **policyfile:** seed the unknown key and drop the found input ([#689](https://github.com/monumental-archive/stele/pull/689))
+
 ## [0.30.0](https://github.com/monumental-archive/stele/compare/v0.29.0...v0.30.0) - 2026-12-25
 
 ### Breaking
