@@ -543,11 +543,14 @@ func TestReleaseStoreAndBundleFailures(t *testing.T) {
 
 		w := newReleaseWorld()
 		w.build(t)
-		w.store.bundles[w.appSHA] = []verify.StoredBundle{{URI: "u", Bundle: []byte("not a bundle")}}
 
-		_, err := w.release(t)
-		if err == nil || !strings.Contains(err.Error(), "unreadable bundle") {
-			t.Errorf("Release error = %v, want the unreadable-bundle refusal", err)
+		for _, unread := range [][]byte{[]byte("not a bundle"), (&fakeBundle{Broken: true}).bytes(t)} {
+			w.store.bundles[w.appSHA] = []verify.StoredBundle{{URI: "u", Bundle: unread}}
+
+			_, err := w.release(t)
+			if err == nil || !strings.HasPrefix(err.Error(), "verify: app.tar.gz: unreadable bundle at u: ") {
+				t.Errorf("Release error = %v, want the unreadable-bundle refusal", err)
+			}
 		}
 	})
 

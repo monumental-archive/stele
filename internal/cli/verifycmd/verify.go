@@ -18,6 +18,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/releaseinputs"
 	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/policy"
@@ -67,6 +68,7 @@ type verifyArgs struct {
 	coords        verify.Coords
 	commit        string
 	contents      verify.Contents
+	carried       verify.Carried
 	sbomList      []verify.Subject
 	inventoryList []verify.Subject
 	bv            verify.BundleVerifier
@@ -956,15 +958,11 @@ func (va *verifyArgs) loadSubjects() error {
 // the policy declares no decision, nothing reads either, and a flag that
 // states one is refused.
 func (va *verifyArgs) loadSBOMs() error {
-	if va.p.Trust.Decision == nil {
-		switch {
-		case va.sboms != "":
-			return errors.New("--sboms names the decision's candidates, and the policy declares no trust.decision")
-		case va.inventories != "":
-			return errors.New("--inventories names the decision's plan, and the policy declares no trust.decision")
-		}
-
-		return nil
+	if err := releaseinputs.RefuseUndecided(va.p,
+		releaseinputs.DecisionInput{Flag: "--sboms", Value: va.sboms, States: releaseinputs.DecisionCandidates},
+		releaseinputs.DecisionInput{Flag: "--inventories", Value: va.inventories, States: releaseinputs.DecisionPlan},
+	); err != nil {
+		return err
 	}
 
 	if va.sboms != "" {
@@ -1012,7 +1010,8 @@ func runRelease(ctx context.Context, e *verifyEnv, va *verifyArgs, out *command.
 	}
 
 	verdict, err := verify.Release(ctx, va.p, va.coords, &verify.Published{
-		Commit: va.commit, Contents: va.contents, SBOMs: verify.SBOMs{Assets: va.sbomList, Planned: va.inventoryList},
+		Commit: va.commit, Contents: va.contents, Carried: va.carried,
+		SBOMs: verify.SBOMs{Assets: va.sbomList, Planned: va.inventoryList},
 	}, va.pins(), verify.NewStoreView(e.NewStore(va.noRetry)), va.bv, out.Logf)
 	if err != nil {
 		return nil, err

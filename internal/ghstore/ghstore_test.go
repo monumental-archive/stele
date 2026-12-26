@@ -13,6 +13,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/ghstore"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 const digest = "1111111111111111111111111111111111111111111111111111111111111111"
@@ -180,6 +181,41 @@ func TestPropagationSignalIsUnchanged(t *testing.T) {
 
 	if errors.Is(err, gh.ErrForbidden) {
 		t.Error("a 404 typed as a refusal — the propagation signal is not one")
+	}
+}
+
+// TestAnEmptyStoreIsAnAnswer: a store that holds nothing says so by type,
+// whether it lists nothing or answers 404, and one that could not be read
+// does not: a caller with evidence of its own goes on from the first alone.
+func TestAnEmptyStoreIsAnAnswer(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		status int
+		body   string
+		empty  bool
+	}{
+		{"a listing of nothing", http.StatusOK, `{"attestations": []}`, true},
+		{"a digest not listed", http.StatusNotFound, `{}`, true},
+		{"a store that is down", http.StatusServiceUnavailable, `{}`, false},
+		{"a store this run may not read", http.StatusForbidden, `{}`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				//nolint:errcheck // test server write
+				w.Write([]byte(tt.body))
+			})
+			c.Attempts = 1
+
+			if _, err := c.Bundles(t.Context(), "acme/widget", digest); err == nil ||
+				errors.Is(err, verify.ErrNothingStored) != tt.empty {
+				t.Errorf("Bundles = %v, want an empty store named as one: %v", err, tt.empty)
+			}
+		})
 	}
 }
 

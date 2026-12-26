@@ -36,10 +36,10 @@ Must-be-present fields are pointers in the decode type and nil is
 refused — absent and zero never conflate.
 
 Templates are substituted verbatim, nothing else interpolated, and
-which placeholders a field takes follows from what it names. The three
-that describe a release, `build.refs`, `build.resourceUri` and
-`build.sourceRepository`, take `{owner}`, `{repo}`, `{tag}` and
-`{version}`. The three that describe a source chain
+which placeholders a field takes follows from what it names. The four
+that describe a release, `build.refs`, `build.artifacts`,
+`build.resourceUri` and `build.sourceRepository`, take `{owner}`,
+`{repo}`, `{tag}` and `{version}`. The three that describe a source chain
 (`source.identity`, `source.legacyIdentity.identity`,
 `source.resourceUri`) and the workflow identities take `{owner}` and
 `{repo}` only. A placeholder a field does not take is refused at
@@ -160,6 +160,8 @@ is about ABSENT sections. A declared obligation that another part of the
 same file makes impossible is a malformed policy, not a missing one, and
 the honest place to say so is where the document is read:
 
+- `build.artifacts` declared beside `evidence`: the one narrows what the
+  forge lists, and the other says what a release holds without it.
 - `build.enrichment` declared while `trust.verdict` is absent: the
   enrichment verifies under the verdict identity, so no evidence
   whatsoever could meet it.
@@ -346,6 +348,35 @@ revision must be the commit the release tag points at.
 Refused at load, by name: the key absent, an empty list, an entry that is
 no whole ref under `refs/heads/` or `refs/tags/`, a wildcard, a
 placeholder outside the vocabulary, and the same entry twice.
+
+### `build.artifacts` (optional)
+
+Which of a release's files its build claims: a non-empty list of
+asset-name patterns, each a template over the release's names (the
+vocabulary of `build.refs`) and then a pattern in the form Go's
+`path.Match` reads. It is for a release that states no manifest, whose
+contents are what the forge lists: a project that attests its archives and
+publishes install scripts beside them writes `["{repo}-{tag}-*"]`. Absent,
+the claim is every artifact the forge lists, so one published with no
+provenance is refused by name.
+
+A file is an artifact unless it says in its own content that it is a
+document about the release: a checksum file, an inventory, an attestation,
+a triage decision or an evidence manifest. What a file is called decides
+nothing there, and here it decides only what the build claims.
+
+- An artifact an entry names is a subject, held to verified provenance by
+  its digest: swapped for other bytes, it is refused by name.
+- An artifact no entry names is not judged, and the verdict's closing
+  line counts it.
+- An entry that names no artifact refuses the run. A pattern that names
+  nothing must not read as a release with nothing to verify.
+- A list the caller gives (`--subjects`) is used as given, and this key is
+  not applied to it.
+
+Refused at load, by name: an empty list, an entry holding a `/`, an entry
+that is no pattern, a placeholder outside the vocabulary, the same entry
+twice, and the key beside an [`evidence`](#the-evidence-section) section.
 
 ### `build.sourceRepository`
 

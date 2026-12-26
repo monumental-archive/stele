@@ -42,7 +42,7 @@ func TestVerifyInputRefusals(t *testing.T) {
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}
 
-	undecided := append(slices.Clone(base), "--policy", undecidedPolicy(t))
+	undecided := append(slices.Clone(base), "--policy", clitest.UndecidedPolicy(t))
 
 	cases := []struct {
 		name    string
@@ -120,24 +120,6 @@ func TestVerifyInputRefusals(t *testing.T) {
 			t.Fatalf("Run = %d, stderr: %s", code, stderr.String())
 		}
 	})
-}
-
-// undecidedPolicy is the test policy with no release decision declared.
-func undecidedPolicy(t *testing.T) string {
-	t.Helper()
-
-	const decision = `,
-    "decision": {
-      "signerWorkflow": "acme/canon/.github/workflows/publish.yml",
-      "predicateType": "https://acme.example/attestations/release-decision/v1",
-      "requiredConclusion": "OPEN"
-    }`
-
-	if strings.Count(clitest.Policy, decision) != 1 {
-		t.Fatal("the test policy does not declare the decision this removes")
-	}
-
-	return clitest.WritePolicy(t, strings.Replace(clitest.Policy, decision, "", 1))
 }
 
 // TestVerifyWalkRefusalSealsTheBranchPopulation: a refused walk still
