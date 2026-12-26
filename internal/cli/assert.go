@@ -246,7 +246,10 @@ func (r *assertRun) readThrough(recording *recordFlags) error {
 }
 
 // close closes the recording the run read through, if it read one.
+//
+//mutants:equivalent empty_block 29 {...} {} exit closes it too
 func (r *assertRun) close() {
+	//mutants:equivalent empty_block 24 {...} {} exit closes it too
 	if r.recording != nil {
 		command.CloseSession(r.recording, r.e.Stderr)
 	}

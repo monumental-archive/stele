@@ -114,9 +114,13 @@ func permissionsCheckout(t *testing.T, caller string) checkoutFiles {
 		}
 	}
 
-	// A non-workflow file beside the workflows: the platform ignores it
-	// and so must the walk, or every org's template metadata becomes a
-	// refusal.
+	// A directory and a non-workflow file beside the workflows: the
+	// platform ignores both and so must the walk, or every org's template
+	// metadata becomes a refusal.
+	if err := os.Mkdir(filepath.Join(wf, "icons"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := os.WriteFile(filepath.Join(wf, "notes.md"), []byte("not a workflow\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -129,6 +129,12 @@ func TestAnAssertInputIsRefusedBeforeTheWalk(t *testing.T) {
 			args: []string{"plans", "--classes", "a", "--policy", bare},
 			want: "the policy declares no evidence section",
 		},
+		{name: "evidence, no policy", args: []string{"evidence", "--org", "acme"}, want: "--policy is required"},
+		{
+			name: "blast-radius, no policy", args: []string{"blast-radius", "--org", "acme", "--vex", t.TempDir()},
+			want: "--policy is required",
+		},
+		{name: "tags, no policy", args: []string{"tags", "--org", "acme"}, want: "--policy is required"},
 		{name: "evidence at full depth, no git", set: noGit, args: deep.args[1:], want: noGitSaid},
 		{name: "evidence at full depth, no verifier", set: noVerifier, args: deep.args[1:], want: "no verifier"},
 		{
