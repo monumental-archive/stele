@@ -67,6 +67,13 @@ func TestStoreAttestor(t *testing.T) {
 			"", "",
 		},
 		{
+			"a bundle signed at one of two expected pins passes",
+			heldStore{bundles: one},
+			attestorBV{payload: okStatement, pin: pin},
+			[]string{pin, strings.Repeat("b", 40)},
+			"", "",
+		},
+		{
 			"a bundle signed at an unexpected pin refuses",
 			heldStore{bundles: one},
 			attestorBV{payload: okStatement, pin: "b"},

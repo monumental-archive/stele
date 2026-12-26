@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,8 +53,9 @@ func TestVerifyReproSaysWhatItCompared(t *testing.T) {
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0", "--released", built.released,
 		"--rebuilt", built.rebuilt, "--policy", reproPolicy(t), "--class", "go-binary",
 	}
-	rehearsed := append(newBuilds(t, "go-binary,oci-image").
-		manifests(t, "go-binary", preDigestA+"  w.tar.gz\n", preDigestB+"  w.tar.gz\n").args, "--rehearsal")
+	rehearsed := newBuilds(t, "go-binary,oci-image").
+		manifests(t, "go-binary", preDigestA+"  w.tar.gz\n", preDigestB+"  w.tar.gz\n").args
+	rehearsed = append(rehearsed, "--rehearsal")
 
 	for name, args := range map[string][]string{"repro-unmet-class": unmet, "repro-rehearsal": rehearsed} {
 		t.Run(name, func(t *testing.T) {
@@ -82,7 +84,7 @@ func TestVerifyReproNamesTheManifestItCouldNotRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			clitest.Said(t, newVerifyEnv(clitest.NewEnv(t)).ran(t, append(coords[:len(coords):len(coords)], args...)),
+			clitest.Said(t, newVerifyEnv(clitest.NewEnv(t)).ran(t, append(slices.Clip(coords), args...)),
 				verifySaid(name))
 		})
 	}
