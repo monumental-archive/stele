@@ -2,13 +2,13 @@ package ctlog_test
 
 import (
 	"encoding/base64"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/ctlog"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/testfile"
 )
 
 // capturedDir holds the two real certificates the reconciliation tests
@@ -27,23 +27,25 @@ type capturedEntries struct {
 func capturedLeaf(t *testing.T, index string) []byte {
 	t.Helper()
 
-	b, err := os.ReadFile(filepath.Join(capturedDir, "ct-"+index+".json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	return leafOf(t, testfile.Read(t, filepath.Join(capturedDir, "ct-"+index+".json")))
+}
 
-	got, err := jsonx.DecodeBytes[capturedEntries](b)
+// leafOf is the leaf of a captured get-entries answer holding one entry.
+func leafOf(tb testing.TB, answer []byte) []byte {
+	tb.Helper()
+
+	got, err := jsonx.DecodeBytes[capturedEntries](answer)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 
 	if len(got.Entries) != 1 {
-		t.Fatalf("the capture holds %d entries, want 1", len(got.Entries))
+		tb.Fatalf("the capture holds %d entries, want 1", len(got.Entries))
 	}
 
 	leaf, err := base64.StdEncoding.DecodeString(got.Entries[0].LeafInput)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 
 	return leaf
