@@ -205,7 +205,6 @@ func Assemble(in *Inputs) (*Plan, error) {
 	version := in.Next.String()
 	tag := in.TagPrefix + version
 
-	//mutants:equivalent conditional_binary 44 > != a length is never negative
 	if refusals := in.refusals(version, tag); len(refusals) > 0 {
 		return &Plan{Release: false, Refusals: refusals, Records: in.Records}, nil
 	}
@@ -249,7 +248,6 @@ func (in *Inputs) refusals(version, tag string) []Refusal {
 	// Which mirrors forbid the release is judged where mirrors are
 	// defined; this only words it. With no release to have moved from,
 	// the one thing mirrors can show is that they disagree.
-	//mutants:equivalent conditional_binary 5 > != a length is never negative
 	if len(in.MirrorDrift) > 0 {
 		why := "before any release in this namespace, and they do not agree with each other"
 		if in.Base != nil {
@@ -276,7 +274,6 @@ func (in *Inputs) commit(version string) (*Commit, error) {
 	seen := map[string]bool{}
 
 	for _, path := range named {
-		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if path == "" || seen[path] {
 			continue
 		}

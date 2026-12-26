@@ -363,7 +363,6 @@ func (e *env) lines(run func(out *latch) error) error {
 // production. When the document has a file of its own, progress keeps
 // stdout.
 func (e *env) document(docPath string, run func(doc io.Writer, log *latch) error) error {
-	//mutants:equivalent conditional_binary 20 == <= no string sorts before the empty one
 	out := e.progress(docPath == "")
 
 	return out.outcome(run(e.stdout, out))
@@ -479,7 +478,6 @@ func registerBumpFlags(fs *flag.FlagSet, da *deriveArgs) {
 // check refuses a run that does not state its inputs, or states two
 // that contradict each other.
 func (da *deriveArgs) check() error {
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if da.gitDir == "" {
 		return errors.New("--git-dir is required")
 	}
@@ -490,13 +488,10 @@ func (da *deriveArgs) check() error {
 
 	// A break a record shows is printed whether or not a commit names it,
 	// so where notes are rendered there has to be somewhere to print it.
-	//mutants:equivalent conditional_binary 24 > != no length is negative
-	//mutants:equivalent conditional_binary 47 == <= no string sorts before the empty one
 	if da.notes != nil && len(da.records) > 0 && da.notes.breaking == "" {
 		return errors.New("--compat-record needs a --breaking-group: a break it measures prints under that heading")
 	}
 
-	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if da.repo != "" && !strings.Contains(da.repo, "/") {
 		return errors.New("--repo must be owner/name")
 	}
@@ -530,7 +525,6 @@ func splitTypes(s string) []string {
 	var out []string
 
 	for part := range strings.SplitSeq(s, ",") {
-		//mutants:equivalent conditional_binary 36 != > no string sorts before the empty one
 		if t := strings.TrimSpace(part); t != "" {
 			out = append(out, t)
 		}
@@ -599,7 +593,6 @@ func deriveRelease(ctx context.Context, e *env, da *deriveArgs, out *latch) (*de
 
 	out.logf("base %s, %d commit(s) in range", start, len(commits))
 
-	//mutants:equivalent conditional_binary 5 != > no string sorts before the empty one
 	if da.releaseAs != "" {
 		if decision, err = declare(ctx, da, history, decision, out); err != nil {
 			return nil, err
@@ -682,7 +675,6 @@ func resolvePrevious(
 ) (*derive.Previous, error) {
 	previous := derive.PreviousOf(base)
 
-	//mutants:equivalent conditional_binary 25 == <= no string sorts before the empty one
 	if !previous.Exists || da.repo == "" {
 		return &previous, nil
 	}
@@ -782,7 +774,7 @@ func reportVersion(prefix string, d *derived, previous *derive.Previous, out *la
 
 	for _, m := range input {
 		encoded, err := jsonx.Marshal(m.value)
-		//mutants:unreachable branch_condition 3 err\s!=\snil false jsonx.Marshal cannot fail on strings, ints and bools
+		//mutants:unreachable empty_block 17 {...} {} jsonx.Marshal cannot fail on strings, ints and bools
 		if err != nil {
 			return fmt.Errorf("derive version: %w", err)
 		}

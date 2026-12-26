@@ -157,13 +157,13 @@ func Plant(tb testing.TB, name string, s *Spec) string {
 // this test binary, and marks the environment its children inherit.
 func plant(dir, name string, s *Spec) error {
 	exe, err := os.Executable()
-	//mutants:unreachable branch_condition 2 err\s!=\snil false os.Executable names any running binary
+	//mutants:unreachable empty_block 16 {...} {} os.Executable names any running binary
 	if err != nil {
 		return fmt.Errorf("finding this test binary: %w", err)
 	}
 
 	spec, err := jsonx.Marshal(s)
-	//mutants:unreachable branch_condition 2 err\s!=\snil false jsonx.Marshal cannot fail on strings and ints
+	//mutants:unreachable empty_block 16 {...} {} jsonx.Marshal cannot fail on strings and ints
 	if err != nil {
 		return fmt.Errorf("encoding the spec: %w", err)
 	}
@@ -181,7 +181,7 @@ func plant(dir, name string, s *Spec) error {
 	}
 
 	//mutants:equivalent string_literal 27 "" "mutated" the variable is read for its presence, never its value
-	//mutants:unreachable branch_condition 2 err\s!=\snil false os.Setenv cannot fail on these constants
+	//mutants:unreachable empty_block 43 {...} {} os.Setenv cannot fail on these constants
 	if err := os.Setenv(Env, ""); err != nil {
 		return fmt.Errorf("marking the environment: %w", err)
 	}
@@ -275,7 +275,6 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (*Answer, err
 		return nil, fmt.Errorf("recording argv: %w", err)
 	}
 
-	//mutants:equivalent conditional_binary 5 != > no string orders before "", so > "" is != ""
 	if spec.Marker != "" {
 		if err := os.WriteFile(spec.Marker, nil, ownerRW); err != nil {
 			return nil, fmt.Errorf("dropping the marker: %w", err)
@@ -284,7 +283,6 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (*Answer, err
 
 	answer := spec.choose(args)
 
-	//mutants:equivalent conditional_binary 5 != > no string orders before "", so > "" is != ""
 	if answer.PassOn != "" {
 		return nil, passOn(answer.PassOn, args)
 	}
@@ -296,7 +294,6 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (*Answer, err
 		return nil, fmt.Errorf("replaying stdout and stderr: %w", err)
 	}
 
-	//mutants:equivalent conditional_binary 5 != > no string orders before "", so > "" is != ""
 	if spec.WriteAfter != "" {
 		if err := writeAfter(args, spec.WriteAfter, spec.Write); err != nil {
 			return nil, err
@@ -309,7 +306,6 @@ func actIn(root *os.Root, args []string, stdout, stderr io.Writer) (*Answer, err
 // record appends one call to the stand-in's record. Encode writes the
 // line whole, so calls made at the same time each keep their own.
 func record(root *os.Root, call Call) error {
-	//mutants:equivalent bitwise_binary 37 | ^ the two flags share no bit, so ^ is |
 	f, err := root.OpenFile(fileCalls, os.O_APPEND|os.O_WRONLY, ownerRW)
 	if err != nil {
 		return fmt.Errorf("opening the record: %w", err)

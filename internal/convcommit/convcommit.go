@@ -136,7 +136,6 @@ func parseHeader(header string) (Commit, error) {
 	}
 
 	description = OneLine(description)
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if description == "" {
 		return Commit{}, fmt.Errorf("%w: no description after the type", ErrNotConventional)
 	}
@@ -179,7 +178,6 @@ func splitTypeScope(prefix string) (typeScope, error) {
 		}
 
 		ts = typeScope{typ: prefix[:open], scope: OneLine(prefix[open+1 : len(prefix)-1])}
-		//mutants:equivalent conditional_binary 6 == <= no string sorts before the empty one
 		if ts.scope == "" {
 			return typeScope{}, fmt.Errorf("%w: scope is empty", ErrNotConventional)
 		}
@@ -189,7 +187,6 @@ func splitTypeScope(prefix string) (typeScope, error) {
 		}
 	}
 
-	//mutants:equivalent conditional_binary 5 == <= no string sorts before the empty one
 	if ts.typ == "" {
 		return typeScope{}, fmt.Errorf("%w: no type", ErrNotConventional)
 	}
@@ -235,7 +232,6 @@ func parseFooters(lines []string) []Footer {
 			text = token[2] + line[len(token[0]):]
 		}
 
-		//mutants:equivalent conditional_binary 11 != > no string sorts before the empty one
 		said := strings.TrimSpace(text) != ""
 
 		// A trailer opens its paragraph whether or not its own line says
