@@ -134,7 +134,7 @@ var ErrEmpty = errors.New("nothing to verify — an empty proof is not a proof")
 // must never be mistaken for proof. The caller refuses an empty one
 // first, as it refuses an empty proof (ErrEmpty).
 func Rehearse(files []File, images []Image, log func(format string, args ...any)) []sha256sum.Record {
-	lines := make([]sha256sum.Record, 0, len(files)+len(images))
+	var lines []sha256sum.Record
 
 	for _, f := range files {
 		lines = append(lines, sha256sum.Record{SHA256: f.SHA256, Name: f.Name})

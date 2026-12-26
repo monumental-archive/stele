@@ -194,10 +194,15 @@ func TestLevelBuildReadsAnOrganisationsRelease(t *testing.T) {
 		f.files[name] = []byte("\x1f\x8b\x08 " + target)
 	}
 
-	measuresRelease(t, levelWorld(t, f, nil), "build").holds(t,
+	got := measuresRelease(t, levelWorld(t, f, nil), "build")
+	got.holds(t,
 		`"build/provenance-exists","value":"REFUTED: 5 of 5 published artifact(s) carry no provenance identifying them: `+
 			`[darwin-amd64.tar.gz darwin-arm64.tar.gz linux-amd64.tar.gz linux-arm64.tar.gz `+iiifImage+`]`,
 		"level: source-verdict.json is an evidence document, not a build subject",
 		"level: release v0.2.4: 5 artifact(s) measured (4 file, 1 registry)",
 	)
+
+	if strings.Contains(got.log, "names no registry subjects") {
+		t.Errorf("a release whose manifest was read is said to name no registry subject:\n%s", got.log)
+	}
 }
