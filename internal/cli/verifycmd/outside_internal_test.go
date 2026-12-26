@@ -42,6 +42,9 @@ func (listingForge) AssetHead(context.Context, string, string, string, string, i
 // docs/adoption.md tells one repository to commit verifies jdx/mise
 // v2026.12.16, a release of a project that knows nothing of stele, over
 // its recorded listing and provenance statement.
+//
+// The recorded forge opens no asset, so the release's two documents count
+// as artifacts here, and how many files were not judged is not asserted.
 func TestTheGuidesPolicyVerifiesARecordedOutsideRelease(t *testing.T) {
 	t.Parallel()
 
