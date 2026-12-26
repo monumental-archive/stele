@@ -121,13 +121,15 @@ type env struct {
 	// bytes in workDir.
 	newSigner func(workDir string) emit.Signer
 	// openEmitGit opens the clone a chain is emitted from; its ledger is
-	// fetched from and pushed to remote.
-	openEmitGit func(ctx context.Context, dir, notesRef, remote, token string) (emit.Git, error)
+	// fetched from and pushed to remote, and its notes written by author.
+	openEmitGit func(
+		ctx context.Context, dir, notesRef, remote, token string, author gitrepo.Author,
+	) (emit.Git, error)
 	// cloneEmitGit prepares that clone in dir. Apart from openEmitGit
 	// because it is the one that networks, and a run that does not ask
 	// for it does not.
 	cloneEmitGit func(
-		ctx context.Context, dir, notesRef, remote, token, branch, name, email string,
+		ctx context.Context, dir, notesRef, remote, token, branch string, author gitrepo.Author,
 	) (emit.Git, error)
 	// resolveCommit is the forge's answer to which commit a ref names.
 	resolveCommit func(ctx context.Context, owner, repo, ref string) (string, bool, error)
@@ -191,13 +193,15 @@ func newEnv(stdout, stderr io.Writer) *env {
 		newNpmResolver:     func() npm.Resolver { return npm.Runner{} },
 
 		newSigner: func(workDir string) emit.Signer { return cosignSigner{dir: workDir} },
-		openEmitGit: func(ctx context.Context, dir, notesRef, remote, token string) (emit.Git, error) {
-			return openEmitGit(ctx, dir, notesRef, remote, token)
+		openEmitGit: func(
+			ctx context.Context, dir, notesRef, remote, token string, author gitrepo.Author,
+		) (emit.Git, error) {
+			return openEmitGit(ctx, dir, notesRef, remote, token, author)
 		},
 		cloneEmitGit: func(
-			ctx context.Context, dir, notesRef, remote, token, branch, name, email string,
+			ctx context.Context, dir, notesRef, remote, token, branch string, author gitrepo.Author,
 		) (emit.Git, error) {
-			return cloneEmitGit(ctx, dir, notesRef, remote, token, branch, name, email)
+			return cloneEmitGit(ctx, dir, notesRef, remote, token, branch, author)
 		},
 		resolveCommit: func(ctx context.Context, owner, repo, ref string) (string, bool, error) {
 			return gh.New(forgeToken()).CommitSHA(ctx, owner, repo, ref)

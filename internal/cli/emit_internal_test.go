@@ -121,7 +121,7 @@ func chainArgs(px chainFiles) []string {
 	return []string{
 		"emit", "chain",
 		"--policy", px.policy, "--trusted-root", px.root,
-		"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam",
+		"--repo", "acme/widget", "--git-dir", "ignored-by-the-seam", "--committer", splitCommitter,
 		"--rev", emitRev, "--claims", px.claims,
 		"--actor", "octocat", "--actor-id", "583231",
 		"--machinery-digest", strings.Repeat("b", 40),
@@ -262,7 +262,7 @@ func TestEmitUsageRefusals(t *testing.T) {
 			"claims missing",
 			[]string{
 				"emit", "chain", "--repo", "acme/widget",
-				"--policy", px.policy, "--trusted-root", px.root, "--git-dir", "x",
+				"--policy", px.policy, "--trusted-root", px.root, "--git-dir", "x", "--committer", splitCommitter,
 			},
 			"--claims is required",
 		},
@@ -270,7 +270,7 @@ func TestEmitUsageRefusals(t *testing.T) {
 			"claims unreadable",
 			[]string{
 				"emit", "chain", "--repo", "acme/widget",
-				"--policy", px.policy, "--trusted-root", px.root, "--git-dir", "x",
+				"--policy", px.policy, "--trusted-root", px.root, "--git-dir", "x", "--committer", splitCommitter,
 				"--claims", "/nonexistent",
 			},
 			"nonexistent",
@@ -279,7 +279,7 @@ func TestEmitUsageRefusals(t *testing.T) {
 			"claims malformed",
 			[]string{
 				"emit", "chain", "--repo", "acme/widget",
-				"--policy", px.policy, "--trusted-root", px.root, "--git-dir", "x",
+				"--policy", px.policy, "--trusted-root", px.root, "--git-dir", "x", "--committer", splitCommitter,
 				"--claims", px.policy,
 			},
 			"claims payload",
@@ -401,7 +401,7 @@ func TestEmitGitWrapper(t *testing.T) {
 
 	run("remote", "add", "origin", remote)
 
-	g, err := openEmitGit(t.Context(), dir, "refs/notes/commits", "origin", "")
+	g, err := openEmitGit(t.Context(), dir, "refs/notes/commits", "origin", "", splitAuthor())
 	if err != nil {
 		t.Fatalf("openEmitGit = %v", err)
 	}
@@ -414,7 +414,7 @@ func TestEmitGitWrapper(t *testing.T) {
 		t.Errorf("FetchNotes = %v", err)
 	}
 
-	if _, err := openEmitGit(t.Context(), t.TempDir(), "refs/notes/commits", "origin", ""); err == nil {
+	if _, err := openEmitGit(t.Context(), t.TempDir(), "refs/notes/commits", "origin", "", splitAuthor()); err == nil {
 		t.Error("openEmitGit accepted a directory git does not recognise")
 	}
 }
@@ -470,8 +470,9 @@ func TestCosignCheckRefusesWithoutBinary(t *testing.T) {
 }
 
 // TestEmitGitPreflightAdapters drives the two preflight adapters over
-// a real repository: the committer probe answers, and a repo with no
-// notes ref refuses the push proof.
+// a real repository that names no identity: the probe is asked about the
+// author the run was given, and a repo with no notes ref refuses the
+// push proof.
 func TestEmitGitPreflightAdapters(t *testing.T) {
 	t.Parallel()
 
@@ -479,6 +480,7 @@ func TestEmitGitPreflightAdapters(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"init", "-q"},
+		{"config", "user.useConfigOnly", "true"},
 		{"-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "seed"},
 	} {
 		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
@@ -488,15 +490,13 @@ func TestEmitGitPreflightAdapters(t *testing.T) {
 		}
 	}
 
-	g, err := openEmitGit(t.Context(), dir, "refs/notes/commits", "origin", "")
+	g, err := openEmitGit(t.Context(), dir, "refs/notes/commits", "origin", "", splitAuthor())
 	if err != nil {
 		t.Fatalf("openEmitGit = %v", err)
 	}
 
-	if err := g.CommitterIdent(t.Context()); err == nil {
-		// A hermetic repo may lack identity; either answer exercises
-		// the adapter — the assertion is on the push proof below.
-		t.Log("committer identity present")
+	if err := g.CommitterIdent(t.Context()); err != nil {
+		t.Errorf("CommitterIdent = %v, want the author given accepted", err)
 	}
 
 	if err := g.DryRunPushNotes(t.Context(), "0000000000000000000000000000000000000000"); err == nil {
@@ -525,26 +525,27 @@ func policyNamingNotesRef(ref string) *policy.Policy {
 // is the failure this makes unspellable.
 func TestEmitClonePreparesTheRefsThePolicyNames(t *testing.T) {
 	var got struct {
-		dir, notesRef, remote, branch, name, email string
-		called                                     bool
+		dir, notesRef, remote, branch string
+		author                        gitrepo.Author
+		called                        bool
 	}
 
 	e := newTestEnv(t)
 	e.cloneEmitGit = func(
-		_ context.Context, dir, notesRef, remote, _, branch, name, email string,
+		_ context.Context, dir, notesRef, remote, _, branch string, author gitrepo.Author,
 	) (emit.Git, error) {
 		got.dir, got.notesRef, got.remote = dir, notesRef, remote
-		got.branch, got.name, got.email = branch, name, email
+		got.branch, got.author = branch, author
 		got.called = true
 
 		return nil, errors.New("stop here: the wiring is what this row proves")
 	}
 
 	ea := &emitArgs{
-		clone:     "https://example.test/acme/widget.git",
-		ref:       "refs/heads/main",
-		committer: "source-attest <attest@example.test>",
-		p:         policyNamingNotesRef("refs/notes/ledger"),
+		clone:  "https://example.test/acme/widget.git",
+		ref:    "refs/heads/main",
+		author: splitAuthor(),
+		p:      policyNamingNotesRef("refs/notes/ledger"),
 	}
 
 	work := t.TempDir()
@@ -571,8 +572,8 @@ func TestEmitClonePreparesTheRefsThePolicyNames(t *testing.T) {
 		t.Errorf("clone = %q into %q, want the engine-owned scratch under %q", got.remote, got.dir, work)
 	}
 
-	if got.name != "source-attest" || got.email != "attest@example.test" {
-		t.Errorf("committer = %q <%q>", got.name, got.email)
+	if got.author != splitAuthor() {
+		t.Errorf("author = %+v, want the one the run was given", got.author)
 	}
 }
 
@@ -582,14 +583,16 @@ func TestEmitClonePreparesTheRefsThePolicyNames(t *testing.T) {
 func TestEmitWithoutCloneDoesNotNetwork(t *testing.T) {
 	cloned := false
 	e := newTestEnv(t)
-	e.cloneEmitGit = func(context.Context, string, string, string, string, string, string, string) (emit.Git, error) {
+	e.cloneEmitGit = func(
+		context.Context, string, string, string, string, string, gitrepo.Author,
+	) (emit.Git, error) {
 		cloned = true
 
 		return nil, errors.New("must not be called")
 	}
 
 	opened := false
-	e.openEmitGit = func(context.Context, string, string, string, string) (emit.Git, error) {
+	e.openEmitGit = func(context.Context, string, string, string, string, gitrepo.Author) (emit.Git, error) {
 		opened = true
 
 		return nil, errors.New("stop here")
@@ -617,28 +620,13 @@ func TestEmitCloneRefusals(t *testing.T) {
 	}{
 		{
 			name: "a clone with no branch to fetch",
-			args: emitArgs{clone: "u", committer: "n <e>"},
+			args: emitArgs{clone: "u"},
 			want: `emit: policy: "" is not a protected branch — source.protectedBranches declares refs/heads/main`,
 		},
 		{
 			name: "an existing tree and a branch nothing protects",
 			args: emitArgs{gitDir: "/existing", ref: "refs/heads/next"},
 			want: `emit: policy: "refs/heads/next" is not a protected branch`,
-		},
-		{
-			name: "a committer that is not Name <email>",
-			args: emitArgs{clone: "u", ref: "refs/heads/main", committer: "nobody"},
-			want: "is not `Name <email>`",
-		},
-		{
-			name: "a committer naming no author",
-			args: emitArgs{clone: "u", ref: "refs/heads/main", committer: " <e>"},
-			want: "names no author",
-		},
-		{
-			name: "a clone with no committer at all",
-			args: emitArgs{clone: "u", ref: "refs/heads/main"},
-			want: "is not `Name <email>`",
 		},
 	}
 
@@ -718,7 +706,7 @@ func TestEmitChainClonesForReal(t *testing.T) {
 		"--policy", px.policy, "--trusted-root", px.root,
 		"--repo", "acme/widget",
 		"--clone", remoteDir,
-		"--committer", "source-attest <attest@example.test>",
+		"--committer", splitCommitter,
 		"--ref", "refs/heads/main",
 		"--rev", tip, "--claims", px.claims,
 		"--actor", "octocat", "--actor-id", "583231",

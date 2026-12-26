@@ -161,20 +161,20 @@ func (r *Repo) CommitTime(ctx context.Context, rev string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// CommitterIdent proves a usable committer identity exists in the
-// repository's local config — the storage contract chain links are
-// committed under. Named refusal, not a bare exit 128 downstream.
-func (r *Repo) CommitterIdent(ctx context.Context) error {
-	if _, err := r.git(ctx, "var", "GIT_COMMITTER_IDENT"); err != nil {
-		return fmt.Errorf("gitrepo: no usable committer identity in the repository config: %w", err)
+// CommitterIdent proves git will write a ledger commit as the author
+// given: it refuses some names, one made only of characters it strips
+// among them, and that must be known before anything is signed
+// (.github#236).
+func (r *Repo) CommitterIdent(ctx context.Context, author Author) error {
+	if _, err := r.run(ctx, author.env(), nil, "var", "GIT_COMMITTER_IDENT"); err != nil {
+		return fmt.Errorf("gitrepo: git will not write as %q <%s>: %w", author.Name, author.Email, err)
 	}
 
 	return nil
 }
 
 // Clone prepares a scratch repository at dir and fetches the branch
-// under attestation and the ledger the policy names, from remote,
-// under the committer identity given.
+// under attestation and the ledger the policy names, from remote.
 //
 // This exists so the refs a run needs are derived from the POLICY
 // that names them rather than restated by whoever prepared the tree.
@@ -192,23 +192,15 @@ func (r *Repo) CommitterIdent(ctx context.Context) error {
 // data the engine judges, never a fetch failure. One fetch refspec
 // over both refs hard-fails genesis on every fresh repository.
 //
-// The identity is a parameter for the same reason it is not a
-// default. Every note this run writes lands in a world-readable
-// ledger permanently, so who authored it is a decision, and a
-// scratch tree has no ambient identity to inherit.
+// The scratch repository holds no identity: a write is told its Author.
 //
 // Networking is never implicit: this is the one entry point that
 // reaches a remote, and a run that does not call it does not network.
-func Clone(ctx context.Context, dir, remote, token, name, email, branch, notesRef string) (*Repo, error) {
+func Clone(ctx context.Context, dir, remote, token, branch, notesRef string) (*Repo, error) {
 	switch {
 	//mutants:equivalent conditional_binary 7 == <= no string sorts before the empty one
 	case remote == "":
 		return nil, errors.New("gitrepo: a remote is required to clone")
-	//mutants:equivalent conditional_binary 7 == <= no string sorts before the empty one
-	//mutants:equivalent conditional_binary 21 == <= no string sorts before the empty one
-	case name == "" || email == "":
-		return nil, errors.New("gitrepo: a committer name and email are required — every note this writes" +
-			" carries its author into a permanent ledger")
 	case !strings.HasPrefix(branch, "refs/"):
 		return nil, fmt.Errorf("gitrepo: branch %q is not fully qualified", branch)
 	case !strings.HasPrefix(notesRef, "refs/"):
@@ -234,12 +226,6 @@ func Clone(ctx context.Context, dir, remote, token, name, email, branch, notesRe
 	r := &Repo{dir: dir}
 	if _, err := r.git(ctx, "init", "-q", "--bare", dir); err != nil {
 		return nil, fmt.Errorf("gitrepo: init %s: %w", dir, err)
-	}
-
-	for _, cfg := range []struct{ key, value string }{{"user.name", name}, {"user.email", email}} {
-		if _, err := r.git(ctx, "config", cfg.key, cfg.value); err != nil {
-			return nil, fmt.Errorf("gitrepo: config %s: %w", cfg.key, err)
-		}
 	}
 
 	// Forced refspecs: the scratch tree is disposable, so a fetch that
@@ -301,9 +287,7 @@ func (r *Repo) git(ctx context.Context, args ...string) ([]byte, error) {
 	return r.run(ctx, nil, nil, args...)
 }
 
-// gitIn is git with bytes on stdin — how note content reaches
-// `notes add -F -` without ever transiting a string variable that
-// could normalise it.
+// gitIn is git with bytes on stdin.
 func (r *Repo) gitIn(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 	return r.run(ctx, nil, bytes.NewReader(stdin), args...)
 }

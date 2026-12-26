@@ -6,10 +6,29 @@
 package gitrepo
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
 )
+
+// Author is who writes a note. Every note lands in a ledger the world
+// reads, for good, so whoever writes one is told who writes it: nothing
+// here takes a name or an address from a config, an environment or a
+// machine.
+type Author struct {
+	Name  string
+	Email string
+}
+
+// env is the author as the environment of the one git command that
+// writes as them, which outranks every config. The dates stay git's own.
+func (a Author) env() []string {
+	return []string{
+		"GIT_AUTHOR_NAME=" + a.Name, "GIT_AUTHOR_EMAIL=" + a.Email,
+		"GIT_COMMITTER_NAME=" + a.Name, "GIT_COMMITTER_EMAIL=" + a.Email,
+	}
+}
 
 // Ledger is one notes ref of one repository. Everything it reads,
 // writes, fetches and pushes is that ref. Constructor: Repo.Ledger.
@@ -62,15 +81,13 @@ func (l *Ledger) Note(ctx context.Context, rev string) ([]byte, error) {
 }
 
 // AddNote writes note bytes as rev's note, replacing any existing
-// one. The bytes STORED are whatever git keeps (`notes add` applies
+// one, in a ledger commit whose author and committer are the author
+// given. The bytes STORED are whatever git keeps (`notes add` applies
 // stripspace: a trailing newline is normalised on) — which is exactly
 // why callers must never hash what they passed in here, only what
-// Note reads back out of the object store (.github#434 rule 2). The
-// committer identity comes from the repository's local config: who
-// signs the ledger commit is the caller's storage contract, not this
-// package's.
-func (l *Ledger) AddNote(ctx context.Context, rev string, note []byte) error {
-	if _, err := l.repo.gitIn(ctx, note, "notes", "--ref", l.ref, "add", "-f", "-F", "-", rev); err != nil {
+// Note reads back out of the object store (.github#434 rule 2).
+func (l *Ledger) AddNote(ctx context.Context, author Author, rev string, note []byte) error {
+	if err := l.add(ctx, author, rev, note); err != nil {
 		return fmt.Errorf("gitrepo: notes add %s: %w", rev, err)
 	}
 
@@ -80,18 +97,17 @@ func (l *Ledger) AddNote(ctx context.Context, rev string, note []byte) error {
 // DryRunPushNotes proves the notes push CAN land before anything
 // irreversible happens (the #236 contract): a dry-run of an unchanged
 // ref is "Everything up-to-date" and proves nothing, so a throwaway
-// note is added first (exercising the committer identity on the exact
-// code path AddNote uses), the advanced ref is dry-run pushed
+// note is added first (as the author given, on the exact code path
+// AddNote uses), the advanced ref is dry-run pushed
 // (exercising auth and fast-forward server-side), and the ref is
 // restored. --dry-run never updates the remote.
-func (l *Ledger) DryRunPushNotes(ctx context.Context, remote, token, rev string) error {
+func (l *Ledger) DryRunPushNotes(ctx context.Context, author Author, remote, token, rev string) error {
 	orig, err := l.repo.git(ctx, "rev-parse", l.ref)
 	if err != nil {
 		return fmt.Errorf("gitrepo: %s is absent — nothing to prove a push against: %w", l.ref, err)
 	}
 
-	if _, err := l.repo.gitIn(ctx, []byte("stele preflight — never pushed"),
-		"notes", "--ref", l.ref, "add", "-f", "-F", "-", rev); err != nil {
+	if err := l.add(ctx, author, rev, []byte("stele preflight — never pushed")); err != nil {
 		return fmt.Errorf("gitrepo: could not annotate %s for the push proof: %w", rev, err)
 	}
 
@@ -130,4 +146,12 @@ func (l *Ledger) PushNotes(ctx context.Context, remote, token string) error {
 	}
 
 	return nil
+}
+
+// add is the one write of a note.
+func (l *Ledger) add(ctx context.Context, author Author, rev string, note []byte) error {
+	_, err := l.repo.run(ctx, author.env(), bytes.NewReader(note),
+		"notes", "--ref", l.ref, "add", "-f", "-F", "-", rev)
+
+	return err
 }
