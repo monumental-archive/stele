@@ -24,7 +24,7 @@ const plansTestPolicy = `{
     "classes": {
       "wasm-npm": {
         "bundles": ["attestations-npm.intoto.jsonl"],
-        "assetPrefixes": [{ "prefix": "sbom-npm-", "owedFrom": "1.42.0", "planned": true }]
+        "assetPrefixes": [{ "prefix": "sbom-npm-", "planned": true }]
       }
     }
   }
@@ -78,7 +78,7 @@ func TestAssertPlansExitCodes(t *testing.T) {
 
 			code := runIn(t, e, []string{
 				"assert", "plans", "--policy", plans.policy,
-				"--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan,
+				"--classes", "wasm-npm", plans.plan,
 			}, &stdout, &stderr)
 			if code != tt.want {
 				t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, tt.want, stdout.String(), stderr.String())
@@ -99,35 +99,35 @@ func TestAssertPlansUsageRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"policy is required", []string{"--classes", "wasm-npm", "--machinery-version", "1.43.0"}, "--policy is required"},
+		{"policy is required", []string{"--classes", "wasm-npm"}, "--policy is required"},
 		{
 			"classes are required",
-			[]string{"--policy", plans.policy, "--machinery-version", "1.43.0"},
+			[]string{"--policy", plans.policy},
 			"--classes is required",
 		},
 		{
 			"a comma is not a class list",
-			[]string{"--policy", plans.policy, "--classes", ",", "--machinery-version", "1.43.0"},
+			[]string{"--policy", plans.policy, "--classes", ","},
 			"--classes is required",
 		},
 		{
-			"the machinery version is required",
-			[]string{"--policy", plans.policy, "--classes", "wasm-npm"},
-			"--machinery-version is required",
+			"the machinery version selects nothing, so it is no flag",
+			[]string{"--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "v1.0.0"},
+			"flag provided but not defined: -machinery-version",
 		},
 		{
 			"an unreadable policy refuses",
-			[]string{"--policy", plans.policy + ".gone", "--classes", "wasm-npm", "--machinery-version", "1.43.0"},
+			[]string{"--policy", plans.policy + ".gone", "--classes", "wasm-npm"},
 			"no such file",
 		},
 		{
 			"a malformed policy refuses",
-			[]string{"--policy", plans.plan, "--classes", "wasm-npm", "--machinery-version", "1.43.0"},
+			[]string{"--policy", plans.plan, "--classes", "wasm-npm"},
 			"policy",
 		},
 		{
 			"an unreadable plan refuses as usage, not as a defective leg",
-			[]string{"--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan + ".gone"},
+			[]string{"--policy", plans.policy, "--classes", "wasm-npm", plans.plan + ".gone"},
 			"no such file",
 		},
 	}
@@ -160,7 +160,7 @@ func TestAssertPlansJSON(t *testing.T) {
 
 	code := runIn(t, e, []string{
 		"assert", "plans", "--json", "--policy", plans.policy,
-		"--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan,
+		"--classes", "wasm-npm", plans.plan,
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitOK, stderr.String())
@@ -186,7 +186,7 @@ func TestAssertPlansOutSet(t *testing.T) {
 
 	code := runIn(t, e, []string{
 		"assert", "plans", "--json", "--policy", plans.policy, "--out", setPath,
-		"--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan,
+		"--classes", "wasm-npm", plans.plan,
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitOK, stderr.String())
@@ -222,7 +222,7 @@ func TestAssertPlansOutRefusedVerdict(t *testing.T) {
 
 	code := runIn(t, e, []string{
 		"assert", "plans", "--policy", plans.policy, "--out", setPath,
-		"--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan,
+		"--classes", "wasm-npm", plans.plan,
 	}, &stdout, &stderr)
 	if code != exitRefused {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitRefused, stderr.String())
@@ -263,7 +263,7 @@ func TestAssertPlansOutWriteFailure(t *testing.T) {
 
 			code := runIn(t, e, []string{
 				"assert", "plans", "--policy", plans.policy, "--out", tt.path,
-				"--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan,
+				"--classes", "wasm-npm", plans.plan,
 			}, &stdout, &stderr)
 			if code != exitIO {
 				t.Fatalf("Run = %d, want %d — an unwritable set is an output failure", code, exitIO)

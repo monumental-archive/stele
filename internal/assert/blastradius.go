@@ -1,5 +1,6 @@
 // The blast-radius walk: which published releases ship an affected
-// package? Every release's SBOM is scanned and every finding joined
+// package? The SBOM of every release from its repository's declared
+// start on (ReleaseStarts) is scanned and every finding joined
 // against the committed VEX decisions by the exact (advisory,
 // package, version) triple. The report model carries the bash's
 // whole taxonomy as types: a VEX decision is a DECLARED exception
@@ -256,7 +257,7 @@ func BlastRadius(
 		Org: org, SBOMSuffix: *ev.SBOMSuffix, Forge: forge, Scanner: scanner,
 	}
 
-	if err := walk.Releases(ctx, repos, w.inventory); err != nil {
+	if err := walk.Releases(ctx, repos, pol.ReleasesFrom.Judged, w.inventory); err != nil {
 		return nil, err
 	}
 
@@ -332,8 +333,8 @@ func (s *scannedInventory) subject() string { return s.repo + "@" + s.tag }
 
 // inventory answers for one thing the shared walk found — the
 // blast-radius reading of it. A release with no inventory is recorded
-// rather than failed: pre-standup releases predate the obligation,
-// and the evidence walk owns the completeness question. A defect the
+// rather than failed: the evidence walk owns the completeness
+// question. A defect the
 // walk DID reach is a finding: bytes nothing attests, or a scan that
 // read nothing, must never pass for a clean release.
 func (w *blastWalk) inventory(inv *sbomwalk.Inventory) error {

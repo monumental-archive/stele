@@ -597,7 +597,7 @@ func interruptedSourceVerdict(t *testing.T, interrupt context.CancelFunc) interr
 	signed := 0
 	w.env.signs(interruptingSigner{Signer: registeringSigner{bv: w.bv}, interrupt: interrupt, signed: &signed})
 
-	args, run := w.sourceArgs(t, sourcePolicy(t, true, signingEpochs))
+	args, run := w.sourceArgs(t, sourcePolicy(t, true))
 
 	return interruptedEmit{e: w.env, args: args, held: unwritten(run.source)}
 }
@@ -739,7 +739,7 @@ func TestAnAssertThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 		args []string
 	}{
 		{"evidence", []string{"--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir}},
-		{"plans", []string{"--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan}},
+		{"plans", []string{"--policy", plans.policy, "--classes", "wasm-npm", plans.plan}},
 		{"permissions", []string{"--policy", checkout.policy, "--tree", checkout.root, "--callers", checkout.root}},
 		{"inventory", []string{plans.plan}},
 		{"published", []string{"--policy", pub.policy, "--repo", "acme/widget", "--subjects", pub.subjects, "--rehearsal"}},
@@ -770,7 +770,7 @@ func TestFailedOutputWriteSaysWhy(t *testing.T) {
 	}{
 		{"level's shield", "--shield", []string{"level", "source", "--repo", "acme/widget"}},
 		{"the judged plan set", "--out", []string{
-			"assert", "plans", "--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0",
+			"assert", "plans", "--policy", plans.policy, "--classes", "wasm-npm",
 		}},
 		{"the proven manifest", "--out", []string{
 			"assert", "published", "--policy", pub.policy, "--repo", "acme/widget", "--subjects", pub.subjects,

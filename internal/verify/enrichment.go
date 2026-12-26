@@ -27,10 +27,8 @@ import (
 )
 
 // EnrichmentDemand is what one release's artifacts owe their
-// enrichment claims. nil means the obligation is not owed at all
-// (pre-epoch history), so "not owed" and "owed nothing extra" cannot
-// be confused — the absent-vs-zero discipline the decode types already
-// keep, applied to the seam itself.
+// enrichment claims on top of the policy's universal required set. Its
+// zero value adds nothing to that set.
 type EnrichmentDemand struct {
 	// ByArtifact maps a subject's asset NAME to the names that
 	// subject's class owes on top of the policy's universal
@@ -46,24 +44,13 @@ type EnrichmentDemand struct {
 	ByArtifact map[string][]string
 }
 
-// forArtifact reports what one subject owes beyond the universal set.
-// A nil demand owes nothing extra, which keeps the three states of the
-// seam readable at the one place that reads them.
-func (d *EnrichmentDemand) forArtifact(name string) []string {
-	if d == nil {
-		return nil
-	}
-
-	return d.ByArtifact[name]
-}
-
 // validateDemand refuses extras against an undeclared obligation before
 // any subject is judged: a class demands what no obligation covers. That
 // is a defect in the POLICY, not a fact about the release — so it is a
 // refusal of the run, distinct in text from any unmet obligation. That
 // the names sit inside the declared closed set is the document's rule,
 // held where it loads (internal/policyfile) and nowhere else.
-func validateDemand(e *policy.Enrichment, demand *EnrichmentDemand) error {
+func validateDemand(e *policy.Enrichment, demand EnrichmentDemand) error {
 	if names := demand.demanded(); e == nil && len(names) > 0 {
 		return fmt.Errorf(
 			"verify: the demand requires enrichment names %v but the policy declares no build.enrichment — "+
@@ -76,11 +63,7 @@ func validateDemand(e *policy.Enrichment, demand *EnrichmentDemand) error {
 
 // demanded is every name the demand asks of any artifact, sorted and
 // deduplicated, so the refusal text does not depend on map order.
-func (d *EnrichmentDemand) demanded() []string {
-	if d == nil {
-		return nil
-	}
-
+func (d EnrichmentDemand) demanded() []string {
 	var names []string
 
 	for _, owed := range d.ByArtifact {

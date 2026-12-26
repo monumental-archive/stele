@@ -46,7 +46,7 @@ func said(rep *report.Report) []string {
 // twoClasses is a release of two classes shipping both their bundles.
 func twoClasses() *fakeForge {
 	f := completeRelease()
-	f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset([]string{"oci-image", "rust-crate"}, true)
+	f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset("oci-image", "rust-crate")
 	f.assets["widget@v1.0.0"] = append(f.assets["widget@v1.0.0"], cratesBundle)
 	f.assetBytes["widget@v1.0.0"][cratesBundle] = bundleOver(subjectDigest)
 
@@ -71,7 +71,7 @@ func TestEvidenceNamesEveryDefect(t *testing.T) {
 			name: "a release that ships nothing it owes",
 			forge: func() *fakeForge {
 				f := completeRelease()
-				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset([]string{"pgrx-extension"}, true)
+				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset("pgrx-extension")
 				f.assets["widget@v1.0.0"] = []string{"evidence-manifest.json"}
 
 				return f
@@ -87,7 +87,7 @@ func TestEvidenceNamesEveryDefect(t *testing.T) {
 			name: "a class the policy does not define, before one it does",
 			forge: func() *fakeForge {
 				f := completeRelease()
-				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset([]string{"mystery", "pgrx-extension"}, true)
+				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset("mystery", "pgrx-extension")
 
 				return f
 			},
@@ -223,7 +223,7 @@ func TestEvidenceAsksRunHistoryOfABareReleaseAlone(t *testing.T) {
 	}
 
 	f.assetBytes["widget@v2.0.0"] = map[string]string{
-		"evidence-manifest.json":          manifestAsset([]string{"oci-image"}, true),
+		"evidence-manifest.json":          manifestAsset("oci-image"),
 		"attestations-image.intoto.jsonl": bundleOver(secondDigest),
 	}
 	f.failedRuns = map[string][]string{"widget@v2.0.0": {"publish"}}
@@ -243,56 +243,101 @@ func TestEvidenceAsksRunHistoryOfABareReleaseAlone(t *testing.T) {
 	}
 }
 
-// TestEvidenceReportStatesItsCoverage: the report names the walk, what
-// it counted, and each release that predates its machinery.
+// TestEvidenceReportStatesItsCoverage: the report names the walk and
+// what it counted. A release before its repository's start is no part of
+// either.
 func TestEvidenceReportStatesItsCoverage(t *testing.T) {
 	t.Parallel()
 
-	const checked = `{"name":"releasesChecked","value":"1"}`
+	f := completeRelease()
+	f.tags["widget"] = append(f.tags["widget"], "v0.0.1", "v0.0.2")
 
-	for legacy, facts := range map[string]string{
-		"":              checked,
-		"v0.0.1":        checked + `,{"name":"legacyReleases","value":"widget@v0.0.1"}`,
-		"v0.0.1 v0.0.2": checked + `,{"name":"legacyReleases","value":"widget@v0.0.1 widget@v0.0.2"}`,
+	doc := encoded(t, runEvidenceWith(t, f, nil, startingAt("v1.0.0")))
+
+	for _, want := range []string{
+		`"target":"assert evidence"`,
+		`"population":{"size":1,"source":"listing",` +
+			`"detail":"releases from each repository's start, rolling images and base pins"}`,
+		`"facts":[{"name":"releasesChecked","value":"1"}]`,
 	} {
-		t.Run("legacy releases "+legacy, func(t *testing.T) {
+		if !strings.Contains(doc, want) {
+			t.Errorf("the report lacks %s:\n%s", want, doc)
+		}
+	}
+}
+
+// startingAt is the fixture policy with widget's first judged release
+// declared.
+func startingAt(tag string) string {
+	return strings.Replace(testPolicyJSON, `"evidence": {`, `"releasesFrom": {"widget": "`+tag+`"}, "evidence": {`, 1)
+}
+
+// TestEvidenceBeforeTheStart (stele#677): a release before its
+// repository's start is never read and yields nothing, and the same
+// release under a policy that declares no start yields its finding.
+func TestEvidenceBeforeTheStart(t *testing.T) {
+	t.Parallel()
+
+	const (
+		old  = "widget@v0.9.0"
+		none = "evidence-manifest.json: the evidence manifest is absent — nothing says what this release shipped"
+	)
+
+	for _, tt := range []struct {
+		name, policy string
+		reads        int
+		want         []string
+	}{
+		{"a start after it", startingAt("v1.0.0"), 0, nil},
+		{"a start at it", startingAt("v0.9.0"), 1, []string{old + " " + none}},
+		{"no start declared", testPolicyJSON, 1, []string{old + " " + none}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			f := completeRelease()
-			f.tags["widget"] = append(f.tags["widget"], strings.Fields(legacy)...)
+			f.tags["widget"] = []string{"v0.9.0", "v1.0.0"}
+			f.assets[old] = []string{"widget-v0.9.0.tar.gz"}
 
-			doc := encoded(t, runEvidence(t, f, nil))
+			rep := runEvidenceWith(t, f, nil, tt.policy)
+			if got := said(rep); !slices.Equal(got, tt.want) {
+				t.Errorf("findings = %q, want %q", got, tt.want)
+			}
 
-			for _, want := range []string{
-				`"target":"assert evidence"`,
-				`"population":{"size":1,"source":"listing","detail":"subjects with a declared evidence contract"}`,
-				`"facts":[` + facts + `]`,
-			} {
-				if !strings.Contains(doc, want) {
-					t.Errorf("the report lacks %s:\n%s", want, doc)
-				}
+			if got := reads(f.listReads, old); got != tt.reads {
+				t.Errorf("the release's assets were listed %d times, want %d", got, tt.reads)
+			}
+
+			// The listing is in no promised order, so an excluded release
+			// never ends the walk over the ones after it.
+			if got := reads(f.listReads, "widget@v1.0.0"); got != 1 {
+				t.Errorf("the judged release's assets were listed %d times, want 1", got)
+			}
+
+			if strings.Contains(encoded(t, rep), old) != (tt.reads == 1) {
+				t.Errorf("the report names the release exactly when it is judged:\n%s", encoded(t, rep))
 			}
 		})
 	}
 }
 
-// TestEvidenceLogsWhatItJudged: each release and where its contract was
-// read, and why a declared source verdict is not owed. A policy that
-// declares none is not told so of every release.
+// TestEvidenceLogsWhatItJudged: each release, and why a declared source
+// verdict is not owed. A policy that declares none is not told so of
+// every release.
 func TestEvidenceLogsWhatItJudged(t *testing.T) {
 	t.Parallel()
 
-	const judged = "assert: evidence: widget@v1.0.0 (manifest evidence-manifest.json)"
+	const judged = "assert: evidence: widget@v1.0.0"
 
 	for _, tc := range []struct {
 		name, policy string
 		want         []string
 	}{
 		{"no source verdict declared", testPolicyJSON, []string{judged}},
-		{"a release before the source verdict's epoch", sourcePolicyJSON("10.0.0", `{"widget": "v0.1.0"}`), []string{
+		{"a repository declared unsigned", sourcePolicyJSON(`, "unsigned": ["widget"]`), []string{
 			judged,
-			"assert: evidence: widget@v1.0.0 owes no source verdict — machinery 9.9.9 predates" +
-				" evidence.sourceVerdictFromVersion 10.0.0",
+			"assert: evidence: widget@v1.0.0 owes no source verdict — tags.unsigned names widget, whose release" +
+				" tags carry no signature",
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -302,7 +347,7 @@ func TestEvidenceLogsWhatItJudged(t *testing.T) {
 
 			pol, f := mustPolicy(t, tc.policy), completeRelease()
 
-			_, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, manifestOnly(pol), &fakeAttestor{},
+			_, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, &fakeAttestor{},
 				report.NewJournal(), nil, nil,
 				func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) })
 			if err != nil {

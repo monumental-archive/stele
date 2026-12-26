@@ -32,7 +32,6 @@ const testPolicyJSON = `{
     "checksums": "checksums.txt",
     "umbrellaBundle": "attestations.intoto.jsonl",
     "manifestAsset": "evidence-manifest.json",
-    "storeVsaFromVersion": "1.13.0",
     "evidenceSuffixes": [".openvex.json"],
     "publish": {
       "stubPath": ".github/workflows/publish.yml",
@@ -40,10 +39,7 @@ const testPolicyJSON = `{
       "selfStubPath": ".github/workflows/self-publish.yml"
     },
     "classes": {
-      "rust-crate": {
-        "bundles": ["attestations-crates.intoto.jsonl"],
-        "legacyVsaBundles": ["attestations-vsa-crates.intoto.jsonl"]
-      },
+      "rust-crate": {"bundles": ["attestations-crates.intoto.jsonl"]},
       "oci-image": {"bundles": ["attestations-image.intoto.jsonl"]},
       "pgrx-extension": {
         "bundles": ["attestations-extensions.intoto.jsonl"],
@@ -80,9 +76,7 @@ func bundleJSONL(predicateType string) string {
 // typing the format requires (stele#156), so a manifest a test builds
 // is one the writer could have written: an artifact names the class
 // that built it and the target that produced it, a document names
-// neither. Both are passed rather than defaulted, because a fixture
-// at an OLDER schema must carry neither, and a helper that stamped
-// them anyway would build documents that lie about their own format.
+// neither.
 func manifestEntry(name, entryType, class, target string) string {
 	return manifestEntryPinned(name, entryType, class, target, strings.Repeat("a", 64))
 }
@@ -111,14 +105,9 @@ func manifestEntryPinned(name, entryType, class, target, digest string) string {
 // finding exists to report (stele#206), not the fixture's baseline.
 // It pins the same bytes for it too, for the same reason: a healthy
 // release's two documents agree by digest (stele#219).
-func manifestAsset(classes []string, storeVSA bool) string {
-	sv := "false"
-	if storeVSA {
-		sv = "true"
-	}
-
+func manifestAsset(classes ...string) string {
 	return `{"schema": ` + strconv.Itoa(evidence.Schema) + `, "classes": ["` + strings.Join(classes, `", "`) +
-		`"], "storeVsa": ` + sv + `, "machineryVersion": "9.9.9", "entries": [` +
+		`"], "storeVsa": true, "machineryVersion": "9.9.9", "entries": [` +
 		manifestEntryPinned("widget-v1.0.0.tar.gz", "build-subject", classes[0], "linux-amd64",
 			subjectDigest) + `]}`
 }
@@ -322,7 +311,7 @@ func completeRelease() *fakeForge {
 		},
 		assetBytes: map[string]map[string]string{
 			"widget@v1.0.0": {
-				"evidence-manifest.json":          manifestAsset([]string{"oci-image"}, true),
+				"evidence-manifest.json":          manifestAsset("oci-image"),
 				"attestations-image.intoto.jsonl": bundle,
 			},
 		},
@@ -362,18 +351,13 @@ func runEvidence(t *testing.T, f *fakeForge, debt []report.Exception) *report.Re
 
 func runEvidenceWith(t *testing.T, f *fakeForge, debt []report.Exception, policyJSON string) *report.Report {
 	t.Helper()
-	t.Helper()
 
 	pol, err := loadPolicy(policyJSON)
 	if err != nil {
 		t.Fatalf("policy: %v", err)
 	}
-	src := assert.Sources{
-		assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"},
-		assert.WorkflowSource{Policy: pol.Evidence},
-	}
 
-	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, &fakeAttestor{},
 		report.NewJournal(debt...), nil, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence: %v", err)
@@ -400,6 +384,13 @@ func TestEvidenceDefects(t *testing.T) {
 		assertion string
 	}{
 		{
+			"a missing evidence manifest reddens",
+			func(f *fakeForge) {
+				f.assets["widget@v1.0.0"] = drop(f.assets["widget@v1.0.0"], "evidence-manifest.json")
+			},
+			"evidence-manifest.json",
+		},
+		{
 			"a missing SBOM asset reddens",
 			func(f *fakeForge) {
 				f.assets["widget@v1.0.0"] = drop(f.assets["widget@v1.0.0"], "app.spdx.json")
@@ -423,7 +414,7 @@ func TestEvidenceDefects(t *testing.T) {
 		{
 			"a contract class the policy does not define reddens",
 			func(f *fakeForge) {
-				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset([]string{"mystery"}, true)
+				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset("mystery")
 			},
 			"class:mystery",
 		},
@@ -539,9 +530,8 @@ func TestEvidenceBurnedIsNarrow(t *testing.T) {
 
 	pol := loadTestPolicy(t)
 	pol.Evidence.PublishWorkflows = []string{"publish", "self-publish"}
-	src4 := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	rep4, err := assert.Evidence(t.Context(), pol, orgPop(t, f4, nil), f4, src4, &fakeAttestor{},
+	rep4, err := assert.Evidence(t.Context(), pol, orgPop(t, f4, nil), f4, &fakeAttestor{},
 		report.NewJournal(), nil, nil,
 		func(string, ...any) {})
 	if err != nil {
@@ -556,9 +546,8 @@ func TestEvidenceBurnedIsNarrow(t *testing.T) {
 	f5 := completeRelease()
 	f5.store = nil
 	f5.failedRuns = map[string][]string{"widget@v1.0.0": {"scorecard", "publish"}}
-	src5 := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	rep5, err := assert.Evidence(t.Context(), pol, orgPop(t, f5, nil), f5, src5, &fakeAttestor{},
+	rep5, err := assert.Evidence(t.Context(), pol, orgPop(t, f5, nil), f5, &fakeAttestor{},
 		report.NewJournal(), nil, nil,
 		func(string, ...any) {})
 	if err != nil {
@@ -578,32 +567,6 @@ func TestEvidenceBurnedIsNarrow(t *testing.T) {
 	}
 }
 
-func TestEvidenceLegacyAndPopulation(t *testing.T) {
-	t.Parallel()
-
-	// A release no source speaks for is legacy: recorded, not failed —
-	// but an org of ONLY legacy releases has judged nothing.
-	f := &fakeForge{
-		repos:  []string{"widget"},
-		tags:   map[string][]string{"widget": {"v0.0.1"}},
-		assets: map[string][]string{"widget@v0.0.1": {"whatever.tar.gz"}},
-	}
-
-	rep := runEvidence(t, f, nil)
-	if rep.Verdict() != report.VerdictCannotJudge {
-		t.Fatalf("verdict = %s, want CANNOT_JUDGE for an all-legacy walk", rep.Verdict())
-	}
-
-	// One conforming release beside the legacy one judges fine.
-	f2 := completeRelease()
-	f2.tags["widget"] = append(f2.tags["widget"], "v0.0.1")
-	f2.assets["widget@v0.0.1"] = []string{"whatever.tar.gz"}
-
-	if rep := runEvidence(t, f2, nil); rep.Verdict() != report.VerdictPass {
-		t.Fatalf("verdict = %s, want PASS with the legacy release recorded", rep.Verdict())
-	}
-}
-
 func TestEvidenceUmbrellaBundle(t *testing.T) {
 	t.Parallel()
 
@@ -619,22 +582,6 @@ func TestEvidenceUmbrellaBundle(t *testing.T) {
 	}
 }
 
-func TestEvidenceLegacyVSABundlesPreEpoch(t *testing.T) {
-	t.Parallel()
-
-	f := completeRelease()
-	f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset([]string{"rust-crate"}, false)
-	f.assets["widget@v1.0.0"] = []string{
-		"evidence-manifest.json", "app.spdx.json", "checksums.txt",
-		"attestations-crates.intoto.jsonl",
-	}
-
-	rep := runEvidence(t, f, nil)
-	if rep.Verdict() != report.VerdictFail {
-		t.Fatalf("verdict = %s, want FAIL — pre-epoch releases owe their VSA bundle as an asset", rep.Verdict())
-	}
-}
-
 // TestEvidenceSingleRepoPopulation proves the single-repository
 // population (#79): the same walk over exactly one owner/name, no org
 // listing consulted, the report subject the repo itself.
@@ -645,12 +592,8 @@ func TestEvidenceSingleRepoPopulation(t *testing.T) {
 	f.reposErr = errors.New("the listing must not be consulted for a single-repo population")
 
 	pol := loadTestPolicy(t)
-	src := assert.Sources{
-		assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"},
-		assert.WorkflowSource{Policy: pol.Evidence},
-	}
 
-	rep, err := assert.Evidence(t.Context(), pol, repoPop(t, "acme/widget"), f, src,
+	rep, err := assert.Evidence(t.Context(), pol, repoPop(t, "acme/widget"), f,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence: %v", err)
@@ -671,7 +614,6 @@ func TestEvidenceOutsideItsTrack(t *testing.T) {
 
 	pol := loadTestPolicy(t)
 	f := completeRelease()
-	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 	silent := func(string, ...any) {}
 
 	sourceOnly := &population.Declaration{Repositories: []population.Entry{
@@ -690,7 +632,7 @@ func TestEvidenceOutsideItsTrack(t *testing.T) {
 		"organisation": orgPop(t, f, sourceOnly),
 		"repository":   set,
 	} {
-		_, err := assert.Evidence(t.Context(), pol, pop, f, src, &fakeAttestor{}, report.NewJournal(), nil, nil, silent)
+		_, err := assert.Evidence(t.Context(), pol, pop, f, &fakeAttestor{}, report.NewJournal(), nil, nil, silent)
 		if err == nil || !strings.Contains(err.Error(), "outside the build track") {
 			t.Fatalf("%s scope: error = %v, want the track contradiction", name, err)
 		}
@@ -703,7 +645,7 @@ func TestEvidencePrefixAssets(t *testing.T) {
 	t.Parallel()
 
 	f := completeRelease()
-	f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset([]string{"pgrx-extension"}, true)
+	f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset("pgrx-extension")
 	f.assets["widget@v1.0.0"] = []string{
 		"evidence-manifest.json", "app.spdx.json", "checksums.txt",
 		"attestations-extensions.intoto.jsonl", "attestations-extimg-pg16.intoto.jsonl",
@@ -721,60 +663,4 @@ func TestEvidencePrefixAssets(t *testing.T) {
 	if rep.Verdict() != report.VerdictFail {
 		t.Fatalf("verdict = %s, want FAIL for the missing prefix asset", rep.Verdict())
 	}
-}
-
-// TestEvidencePrefixEpoch pins the per-obligation epoch (stele#128):
-// a class asset the machinery only began publishing at some release
-// is owed from that release inclusive, and history before it stays
-// green — the same measured-at-cutover shape as enrichmentFromVersion.
-// The fixture manifest declares machinery version 9.9.9.
-func TestEvidencePrefixEpoch(t *testing.T) {
-	t.Parallel()
-
-	// The release ships everything EXCEPT the prefix asset.
-	fixture := func() *fakeForge {
-		f := completeRelease()
-		f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset([]string{"pgrx-extension"}, true)
-		f.assets["widget@v1.0.0"] = []string{
-			"evidence-manifest.json", "app.spdx.json", "checksums.txt",
-			"attestations-extensions.intoto.jsonl",
-		}
-		image := f.assetBytes["widget@v1.0.0"]["attestations-image.intoto.jsonl"]
-		f.assetBytes["widget@v1.0.0"]["attestations-extensions.intoto.jsonl"] = image
-
-		return f
-	}
-
-	withEpoch := func(epoch string) string {
-		return strings.Replace(testPolicyJSON,
-			`"assetPrefixes": [{"prefix": "attestations-extimg-pg"}]`,
-			`"assetPrefixes": [{"prefix": "attestations-extimg-pg", "owedFrom": "`+epoch+`"}]`, 1)
-	}
-
-	t.Run("a release before the epoch does not owe the asset", func(t *testing.T) {
-		t.Parallel()
-
-		rep := runEvidenceWith(t, fixture(), nil, withEpoch("10.0.0"))
-		if rep.Verdict() != report.VerdictPass {
-			t.Fatalf("verdict = %s, want PASS for pre-epoch history\nfindings: %+v", rep.Verdict(), rep.Findings())
-		}
-	})
-
-	t.Run("the epoch itself owes (inclusive)", func(t *testing.T) {
-		t.Parallel()
-
-		rep := runEvidenceWith(t, fixture(), nil, withEpoch("9.9.9"))
-		if rep.Verdict() != report.VerdictFail {
-			t.Fatalf("verdict = %s, want FAIL from the epoch inclusive", rep.Verdict())
-		}
-	})
-
-	t.Run("absent owedFrom is always owed", func(t *testing.T) {
-		t.Parallel()
-
-		rep := runEvidenceWith(t, fixture(), nil, testPolicyJSON)
-		if rep.Verdict() != report.VerdictFail {
-			t.Fatalf("verdict = %s, want FAIL with no epoch declared", rep.Verdict())
-		}
-	})
 }

@@ -200,7 +200,7 @@ func (v *SourceVSAVerdict) Levels() []string { return slices.Clone(v.levels) }
 // ledger holds on the commit whose halves are the verdict's
 // inputAttestations: a commit may carry a link in several ledgers, and
 // what another branch attests about it is no part of this verdict.
-// Epoch-free: whether a release OWES one is the corpus walk's question.
+// Whether a release OWES one is the corpus walk's question.
 func SourceVSA(
 	ctx context.Context, p *policy.Policy, c Coords, pins Pins, commit string, chains *ProtectedChains,
 	envelope []byte, bv BundleVerifier,
@@ -217,7 +217,7 @@ func SourceVSA(
 		return nil, errors.New("verify: machinery digest is not a 40-hex commit")
 	}
 
-	stmt, err := openSourceVerdict(c, sourceVerdictRoot(p, c, pins), envelope, bv)
+	stmt, err := openSourceVerdict(c, verdictIdentity(p, c, pins), envelope, bv)
 	if err != nil {
 		return nil, err
 	}
@@ -262,21 +262,6 @@ func attestedHalves(pred *vsa.Predicate) []Ref {
 	}
 
 	return halves
-}
-
-// sourceVerdictRoot is the identity a source verdict verifies under:
-// the CURRENT verifier at the machinery pin. Never the legacy lookup —
-// grandfathered verdicts predate this mechanism, so none of them is a
-// source verdict, and a source verdict signed by a legacy root is not
-// one this tool ever emitted.
-func sourceVerdictRoot(p *policy.Policy, c Coords, pins Pins) verdictRoot {
-	workflow := p.Trust.Verdict.VerifierWorkflow.For(c.Owner, c.Repo)
-
-	return verdictRoot{
-		id:  trust.Identity{SAN: workflowSAN(workflow, identityRef(workflow, c, pins.Machinery)), Issuer: *p.Issuer},
-		pin: pins.Machinery,
-		uri: serverURL + "/" + workflow,
-	}
 }
 
 // openSourceVerdict decodes the envelope, proves its bundle over PAE
@@ -362,7 +347,7 @@ func judgeSourcePredicate(p *policy.Policy, c Coords, pins Pins, pred *vsa.Predi
 		return fmt.Errorf("verify: source verdict for %s: %w", c.Tag, err)
 	}
 
-	root := sourceVerdictRoot(p, c, pins)
+	root := verdictIdentity(p, c, pins)
 	if *pred.Verifier.ID != root.uri {
 		return fmt.Errorf("verify: source verdict for %s: verifier.id %q is not the signing identity %q",
 			c.Tag, *pred.Verifier.ID, root.uri)

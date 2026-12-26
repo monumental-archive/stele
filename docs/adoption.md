@@ -282,11 +282,10 @@ Stated honestly rather than discovered:
 ## What you can skip
 
 - **All of `assert`**, until you have a corpus worth auditing.
-- **The store-resident halves** (verdicts in the attestation store):
-  the policy's epoch fields exist so an org with pre-mechanism
-  history can mark where obligations began. **Absent means always
-  owed** — which is exactly correct for a fresh repository with no
-  history to excuse.
+- **`releasesFrom`**, if you have no releases from before you adopted
+  this. Absent, every release is judged, which is exactly right for a
+  repository with no history. One that has history declares one tag: the
+  first release that carries everything the policy asks.
 - **`trust.verdict` and `trust.decision`**, until something of yours
   emits VSAs or release decisions for something else of yours to
   check.

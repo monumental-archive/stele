@@ -162,12 +162,16 @@ func twoReleases() *fakeForge {
 	}
 }
 
+// every judges every release.
+func every(_, _ string) bool { return true }
+
 func deriverOver(f *fakeForge) *vexsubjects.Deriver {
 	return &vexsubjects.Deriver{
 		Org:        "acme",
 		SBOMSuffix: ".spdx.json",
 		Checksums:  "checksums.txt",
 		Triage:     &triage.Policy{BaseEcosystems: []string{"debian", "alpine"}},
+		Judged:     every,
 		Forge:      f,
 		Scanner:    scanner{f: f},
 	}
@@ -207,6 +211,20 @@ func TestAffected(t *testing.T) {
 
 	if doc.Decision != "security/vex/"+advisory+".openvex.json" {
 		t.Errorf("decision = %q, want the document it was derived for", doc.Decision)
+	}
+}
+
+// TestAffectedReachesNoReleaseThatIsNotJudged: a release before its
+// repository's start is reached by no decision, whatever it ships.
+func TestAffectedReachesNoReleaseThatIsNotJudged(t *testing.T) {
+	t.Parallel()
+
+	d := deriverOver(twoReleases())
+	d.Judged = func(repo, tag string) bool { return repo == "widget" && tag != "v1.0.0" }
+
+	doc, err := d.Affected(t.Context(), []string{"widget"}, decided(t, decisionDoc(pkgVer)), "d.openvex.json")
+	if doc != nil || err == nil || !strings.Contains(err.Error(), "no published release ships a package") {
+		t.Fatalf("Affected = %+v, %v, want nothing reached", doc, err)
 	}
 }
 

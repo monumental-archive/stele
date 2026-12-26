@@ -192,6 +192,7 @@ func planVEXSubjects(ctx context.Context, e *env, va *vexSubjectsArgs, out *latc
 		SBOMSuffix: *ev.SBOMSuffix,
 		Checksums:  *ev.Checksums,
 		Triage:     &triage.Policy{BaseEcosystems: pol.BlastRadius.OSEcosystems},
+		Judged:     pol.ReleasesFrom.Judged,
 		Forge:      forge,
 		Scanner:    e.newScanner(),
 		Log:        out.logf,

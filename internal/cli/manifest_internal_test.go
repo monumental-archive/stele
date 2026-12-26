@@ -37,7 +37,6 @@ const manifestPolicyJSON = `{
     "checksums": "checksums.txt",
     "umbrellaBundle": "attestations.intoto.jsonl",
     "manifestAsset": "evidence-manifest.json",
-    "storeVsaFromVersion": "1.13.0",
     "evidenceSuffixes": [".openvex.json"],
     "classes": {
       "go-binary": {"bundles": ["attestations-go-binaries.intoto.jsonl"]},
@@ -205,6 +204,19 @@ func TestEmitManifestWritesTheDeclaredContract(t *testing.T) {
 	}
 }
 
+// TestEmitManifestRefusesReleaseAssetVerdicts: the writer states no
+// layout the reader refuses, so none is written.
+func TestEmitManifestRefusesReleaseAssetVerdicts(t *testing.T) {
+	t.Parallel()
+
+	args := setFlag(theRelease(t).args("go-binary", "--leg-lines", goBinaryLines(t)), "--store-vsa", "false")
+
+	run := emitWants(t, args, exitRefused)
+	if run.stdout != "" || !strings.Contains(run.stderr, "emit manifest: evidence: storeVsa is false") {
+		t.Errorf("stdout %q, stderr %q, want the layout refused and no document", run.stdout, run.stderr)
+	}
+}
+
 func TestEmitManifestUsage(t *testing.T) {
 	t.Parallel()
 
@@ -224,7 +236,7 @@ func TestEmitManifestUsage(t *testing.T) {
 		}, `--store-vsa "store" is not true or false`},
 		{"no machinery tree", func(_ *testing.T, r releaseFixture) []string {
 			return dropFlag(r.args("go-binary"), "--machinery-tree")
-		}, "--machinery-tree is required"},
+		}, "--machinery-tree is required — the manifest states the machinery version that published the release"},
 		{"no asset directory", func(_ *testing.T, r releaseFixture) []string {
 			return dropFlag(r.args("go-binary"), "--assets-dir")
 		}, "--assets-dir is required"},
@@ -533,13 +545,10 @@ func TestEmitManifestTypesTheSourceVerdictEvidence(t *testing.T) {
 		"source-verdict.json":    "envelope\n",
 	}, map[string]string{goBundle: "bundle\n"})
 
-	declared := strings.Replace(manifestPolicyJSON, `"storeVsaFromVersion": "1.13.0",`,
-		`"storeVsaFromVersion": "1.13.0", "sourceVerdictFromVersion": "1.40.0", `+
-			`"sourceVerdictBundle": "source-verdict.json",`, 1)
-	declared = strings.Replace(declared, `"evidence": {`, `"tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
-    "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
-    "epochs": {"widget": "v0.1.0"}},
-  "evidence": {`, 1)
+	declared := strings.Replace(manifestPolicyJSON, `"evidence": {`,
+		`"tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
+    "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"}},
+  "evidence": {"sourceVerdictBundle": "source-verdict.json",`, 1)
 
 	if err := os.WriteFile(r.policy, []byte(declared), 0o600); err != nil {
 		t.Fatal(err)

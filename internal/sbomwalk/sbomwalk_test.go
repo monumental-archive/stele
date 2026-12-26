@@ -8,6 +8,7 @@ package sbomwalk_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,6 +111,44 @@ func oneRelease() *fakeForge {
 	}
 }
 
+// every judges every release.
+func every(_, _ string) bool { return true }
+
+// TestWalkReadsOnlyWhatIsJudged: a release that is not judged is never
+// read, whatever stands after it in the listing.
+func TestWalkReadsOnlyWhatIsJudged(t *testing.T) {
+	t.Parallel()
+
+	f := oneRelease()
+	f.tags["widget"] = []string{"v0.9.0", "v1.0.0", "v0.8.0"}
+
+	w := &sbomwalk.Walk{Org: "acme", SBOMSuffix: ".spdx.json", Forge: f, Scanner: fakeScanner{out: `{"results":[]}`}}
+
+	var visited, asked []string
+
+	judged := func(repo, tag string) bool {
+		asked = append(asked, repo+"@"+tag)
+
+		return tag == "v1.0.0"
+	}
+
+	if err := w.Releases(t.Context(), []string{"widget"}, judged, func(inv *sbomwalk.Inventory) error {
+		visited = append(visited, inv.Subject())
+
+		return nil
+	}); err != nil {
+		t.Fatalf("Releases = %v", err)
+	}
+
+	if !slices.Equal(visited, []string{"widget@v1.0.0"}) {
+		t.Errorf("visited %v, want the judged release alone", visited)
+	}
+
+	if !slices.Equal(asked, []string{"widget@v0.9.0", "widget@v1.0.0", "widget@v0.8.0"}) {
+		t.Errorf("asked about %v, want every listed release", asked)
+	}
+}
+
 func TestWalkScansEveryInventory(t *testing.T) {
 	t.Parallel()
 
@@ -122,7 +161,7 @@ func TestWalkScansEveryInventory(t *testing.T) {
 
 	w := &sbomwalk.Walk{Org: "acme", SBOMSuffix: ".spdx.json", Forge: f, Scanner: fakeScanner{out: `{"results":[]}`}}
 
-	if err := w.Releases(t.Context(), []string{"widget"}, func(inv *sbomwalk.Inventory) error {
+	if err := w.Releases(t.Context(), []string{"widget"}, every, func(inv *sbomwalk.Inventory) error {
 		seen = append(seen, *inv)
 
 		return nil
@@ -207,7 +246,7 @@ func TestWalkDefects(t *testing.T) {
 
 			w := &sbomwalk.Walk{Org: "acme", SBOMSuffix: ".spdx.json", Forge: f, Scanner: scanner}
 
-			if err := w.Releases(t.Context(), []string{"widget"}, func(inv *sbomwalk.Inventory) error {
+			if err := w.Releases(t.Context(), []string{"widget"}, every, func(inv *sbomwalk.Inventory) error {
 				seen = append(seen, *inv)
 
 				return nil
@@ -259,7 +298,7 @@ func TestWalkTornReads(t *testing.T) {
 
 			w := &sbomwalk.Walk{Org: "acme", SBOMSuffix: ".spdx.json", Forge: f, Scanner: fakeScanner{out: "{}"}}
 
-			err := w.Releases(t.Context(), []string{"widget"}, func(*sbomwalk.Inventory) error { return nil })
+			err := w.Releases(t.Context(), []string{"widget"}, every, func(*sbomwalk.Inventory) error { return nil })
 			if err == nil {
 				t.Fatal("a torn read walked clean")
 			}
@@ -282,7 +321,7 @@ func TestWalkScannerFailure(t *testing.T) {
 		Scanner: fakeScanner{err: errors.New("the scanner died")},
 	}
 
-	err := w.Releases(t.Context(), []string{"widget"}, func(*sbomwalk.Inventory) error { return nil })
+	err := w.Releases(t.Context(), []string{"widget"}, every, func(*sbomwalk.Inventory) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "scanning app.spdx.json") {
 		t.Fatalf("error = %v, want the scan failure named", err)
 	}
@@ -302,7 +341,7 @@ func TestWalkVisitorStops(t *testing.T) {
 
 	visits := 0
 
-	err := w.Releases(t.Context(), []string{"widget"}, func(*sbomwalk.Inventory) error {
+	err := w.Releases(t.Context(), []string{"widget"}, every, func(*sbomwalk.Inventory) error {
 		visits++
 
 		return stop
@@ -324,7 +363,7 @@ func TestWalkWithoutSuffix(t *testing.T) {
 
 	w := &sbomwalk.Walk{Org: "acme", Forge: oneRelease(), Scanner: fakeScanner{out: "{}"}}
 
-	err := w.Releases(t.Context(), []string{"widget"}, func(*sbomwalk.Inventory) error { return nil })
+	err := w.Releases(t.Context(), []string{"widget"}, every, func(*sbomwalk.Inventory) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "no SBOM suffix declared") {
 		t.Fatalf("error = %v, want the undeclared-suffix refusal", err)
 	}

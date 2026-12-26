@@ -5,19 +5,7 @@
       "signerWorkflow": "monumental-archive/signer/.github/workflows/sign.yml"
     },
     "verdict": {
-      "verifierWorkflow": "monumental-archive/.github/.github/workflows/verify-release.yml",
-      "legacyVerdicts": [
-        {
-          "repository": "monumental-archive/.github",
-          "tag": "v1.13.0",
-          "signerWorkflow": "monumental-archive/signer/.github/workflows/sign.yml"
-        },
-        {
-          "repository": "monumental-archive/release-lab",
-          "tag": "v0.20.1",
-          "signerWorkflow": "monumental-archive/signer/.github/workflows/sign.yml"
-        }
-      ]
+      "verifierWorkflow": "monumental-archive/.github/.github/workflows/verify-release.yml"
     },
     "decision": {
       "signerWorkflow": "monumental-archive/.github/.github/workflows/publish.yml",
@@ -95,12 +83,10 @@
     "checksums": "checksums.txt",
     "umbrellaBundle": "attestations.intoto.jsonl",
     "manifestAsset": "evidence-manifest.json",
-    "storeVsaFromVersion": "1.13.0",
     "publishWorkflows": ["publish", "self-publish"],
     "classes": {
       "rust-crate": {
-        "bundles": ["attestations-crates.intoto.jsonl"],
-        "legacyVsaBundles": ["attestations-vsa-crates.intoto.jsonl"]
+        "bundles": ["attestations-crates.intoto.jsonl"]
       },
       "oci-image": {
         "bundles": ["attestations-image.intoto.jsonl"]
@@ -115,8 +101,7 @@
         "bundles": ["attestations-source.intoto.jsonl"]
       },
       "wasm-npm": {
-        "bundles": ["attestations-npm.intoto.jsonl"],
-        "legacyVsaBundles": ["attestations-vsa-npm.intoto.jsonl"]
+        "bundles": ["attestations-npm.intoto.jsonl"]
       },
       "pgrx-extension": {
         "bundles": ["attestations-extensions.intoto.jsonl"],

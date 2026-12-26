@@ -66,7 +66,7 @@ func (w *vsaWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
 
 	return verify.VSA(
 		t.Context(),
-		loadPolicy(t), coords, w.subjects, pins, w.store.view(), fakeBV{}, discardLog, &verify.EnrichmentDemand{},
+		loadPolicy(t), coords, w.subjects, pins, w.store.view(), fakeBV{}, discardLog, verify.EnrichmentDemand{},
 	)
 }
 
@@ -131,7 +131,7 @@ func TestVSALevelsAreWhatEverySubjectClaims(t *testing.T) {
 			}
 
 			verdict, err := verify.VSA(t.Context(), loadPolicy(t), coords, subjects, pins, store.view(), fakeBV{}, discardLog,
-				&verify.EnrichmentDemand{})
+				verify.EnrichmentDemand{})
 			if err != nil {
 				t.Fatalf("VSA = %v", err)
 			}
@@ -143,49 +143,24 @@ func TestVSALevelsAreWhatEverySubjectClaims(t *testing.T) {
 	}
 }
 
-// TestVSALegacyRoot pins the enumerated exception path: a release
-// the policy grandfathers verifies under its NAMED legacy signer,
-// and only under it — the current root refuses that bundle.
-func TestVSALegacyRoot(t *testing.T) {
+// TestVSASignedByTheProvenanceSigner: a verdict verifies under the
+// declared verifier alone. One the build signer signed is refused, even
+// where its predicate names the verifier.
+func TestVSASignedByTheProvenanceSigner(t *testing.T) {
 	t.Parallel()
 
-	legacy := verify.Coords{Owner: "acme", Repo: "relic", Tag: "v0.1.0"}
-
 	w := newVSAWorld()
-	// Signed by the legacy signer, but claiming the org verifier as
-	// verifier.id — the real shape of the grandfathered epoch (the
-	// signer signed on the verifier's behalf and the predicate named
-	// the verifier throughout; proven on .github v1.13.0 and
-	// release-lab v0.20.1 in shadow).
-	w.san = "https://github.com/" + signerWF + "@" + signerPin
-	dig(w.stmt, "predicate")["resourceUri"] = "pkg:github/acme/relic@v0.1.0"
 
 	bundle := (&fakeBundle{
-		Stmt: mustJSON(t, w.stmt), SAN: w.san, Issuer: issuer, Digests: []string{w.appSHA},
-		Ext: certificate.Extensions{BuildSignerDigest: signerPin},
+		Stmt: mustJSON(t, w.stmt), SAN: "https://github.com/" + signerWF + "@" + signerPin, Issuer: issuer,
+		Digests: []string{w.appSHA}, Ext: certificate.Extensions{BuildSignerDigest: signerPin},
 	}).bytes(t)
-	store := fakeStore{bundles: map[string][]verify.StoredBundle{
-		w.appSHA: {{URI: "u", Bundle: bundle}},
-	}}
+	store := fakeStore{bundles: map[string][]verify.StoredBundle{w.appSHA: {{URI: "u", Bundle: bundle}}}}
 
-	if _, err := verify.VSA(t.Context(), loadPolicy(t), legacy, w.subjects, pins, store.view(), fakeBV{}, discardLog,
-		&verify.EnrichmentDemand{}); err != nil {
-		t.Errorf("VSA under the enumerated legacy root = %v, want acceptance", err)
-	}
-
-	// The same bundle for a NON-enumerated release must refuse: a
-	// try-each fallback would have accepted it.
-	other := verify.Coords{Owner: "acme", Repo: "relic", Tag: "v0.2.0"}
-	dig(w.stmt, "predicate")["resourceUri"] = "pkg:github/acme/relic@v0.2.0"
-	bundle = (&fakeBundle{
-		Stmt: mustJSON(t, w.stmt), SAN: w.san, Issuer: issuer, Digests: []string{w.appSHA},
-		Ext: certificate.Extensions{BuildSignerDigest: signerPin},
-	}).bytes(t)
-	store.bundles[w.appSHA] = []verify.StoredBundle{{URI: "u", Bundle: bundle}}
-
-	if _, err := verify.VSA(t.Context(), loadPolicy(t), other, w.subjects, pins, store.view(), fakeBV{}, discardLog,
-		&verify.EnrichmentDemand{}); err == nil {
-		t.Error("VSA accepted a legacy-signed verdict for a release the policy does not enumerate")
+	_, err := verify.VSA(t.Context(), loadPolicy(t), coords, w.subjects, pins, store.view(), fakeBV{}, discardLog,
+		verify.EnrichmentDemand{})
+	if err == nil || !strings.Contains(err.Error(), "verdict bundle refused") {
+		t.Errorf("VSA = %v, want the build signer's verdict refused", err)
 	}
 }
 

@@ -162,7 +162,7 @@ func TestSubjectsEmptyListing(t *testing.T) {
 // rather than measured short.
 //
 // These targets seal a population sized by what they measured — the
-// subjects a release published, the tags an epoch covers, the workflow
+// subjects a release published, the tags its start admits, the workflow
 // files a tree holds — so a shorter subject list arrives with nowhere
 // to say it was shorter, and a walk that measured eight of nine would
 // publish as a walk over eight. Refusing is what the reconciliation

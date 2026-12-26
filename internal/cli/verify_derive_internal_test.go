@@ -216,7 +216,7 @@ type recordingDeep struct {
 }
 
 func (r *recordingDeep) Release(
-	_ context.Context, _ verify.Coords, s []verify.Subject, sb verify.SBOMs, p verify.Pins, _ *verify.StoreView, _ bool,
+	_ context.Context, _ verify.Coords, s []verify.Subject, sb verify.SBOMs, p verify.Pins, _ *verify.StoreView,
 ) error {
 	r.subjects, r.sboms, r.pins = s, sb, p
 	r.calls++

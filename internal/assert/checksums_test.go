@@ -1,8 +1,8 @@
 // The checksum cross-check (stele#219): a release's two pinning
 // documents describe the same bytes, or the walk says so. Every guard
 // branch is here, because the ways this check must stay SILENT — a
-// name only one document carries, a manifest that cannot pin, a
-// checksum manifest that would not read — are exactly the ways a
+// name only one document carries, a checksum manifest that would not
+// read — are exactly the ways a
 // cross-check turns into a second source of noise over sound
 // releases.
 
@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/report"
 )
@@ -22,11 +21,8 @@ import (
 // disagreement itself.
 const otherDigest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
-// pinningManifest renders a current-schema manifest over the given
-// entry JSON — the fixture's control over what the evidence manifest
-// pins. Current, not pinned to a number: the cross-check is a
-// present-tense obligation, and a fixture one schema behind would
-// exercise the epoch's history path instead of the check under test.
+// pinningManifest renders a manifest over the given entry JSON — the
+// fixture's control over what the evidence manifest pins.
 func pinningManifest(entries ...string) string {
 	return `{"schema": ` + strconv.Itoa(evidence.Schema) + `, "classes": ["oci-image"], "storeVsa": true,` +
 		` "machineryVersion": "9.9.9", "entries": [` + strings.Join(entries, ", ") + `]}`
@@ -158,73 +154,6 @@ func TestChecksumAgreementJudged(t *testing.T) {
 
 	if doc := encoded(t, rep); !strings.Contains(doc, "staleExceptions") {
 		t.Fatalf("the cross-check was not recorded on a release that pins its assets:\n%s", doc)
-	}
-}
-
-// TestChecksumAgreementNotOwed is the epoch floor and the missing
-// document: a source that cannot pin at all is a NARROWING — stated
-// out loud, and never recorded as a check, because an obligation the
-// release could never meet would sit in the journal forever and any
-// exception against it would read as stale from the day it was
-// written.
-func TestChecksumAgreementNotOwed(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name    string
-		arrange func(*fakeForge)
-		src     func(*assert.Policy) assert.ContractSource
-	}{
-		{
-			name: "a manifest whose schema carries no entries",
-			arrange: func(f *fakeForge) {
-				const entryless = `{"schema": 1, "classes": ["oci-image"], "storeVsa": true,` +
-					` "machineryVersion": "9.9.9"}`
-
-				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = entryless
-			},
-			src: func(pol *assert.Policy) assert.ContractSource {
-				return assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}
-			},
-		},
-		{
-			name: "a release no manifest speaks for",
-			arrange: func(f *fakeForge) {
-				stub := "jobs:\n  publish:\n    with:\n      classes: oci-image\n" +
-					"    uses: acme/canon/.github/workflows/publish.yml@" + machineryPin40 + " # v1.2.3\n"
-
-				f.files["widget:v1.0.0:.github/workflows/publish.yml"] = stub
-			},
-			src: func(pol *assert.Policy) assert.ContractSource {
-				return assert.WorkflowSource{Policy: pol.Evidence}
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			pol := enrichedDeepPolicy(t)
-			f := deepForge()
-			tt.arrange(f)
-
-			run := runDeepSource(t, f, pol, tt.src(pol),
-				report.Declared("widget@v1.0.0", "manifest:checksums", "debt.txt:1"))
-			rep, said := run.rep, run.said
-
-			if got := findingsFor(rep, "manifest:checksums"); len(got) != 0 {
-				t.Fatalf("manifest:checksums findings = %+v, want none from a source that cannot pin", got)
-			}
-
-			if !strings.Contains(said, "the checksum cross-check is not asked") {
-				t.Fatalf("the walk did not state the narrowing:\n%s", said)
-			}
-
-			if doc := encoded(t, rep); strings.Contains(doc, "staleExceptions") {
-				t.Fatalf("a cross-check nobody could perform read as watched:\n%s", doc)
-			}
-		})
 	}
 }
 

@@ -1,8 +1,7 @@
 // VSA verification: the consumer's read of a published verdict,
 // implementing the VSA spec's seven-step procedure against the
 // policy's expectations. The verdict identity is the org's second
-// root of trust; releases the policy grandfathers verify under their
-// enumerated legacy root, never under whichever root happens to work.
+// root of trust.
 
 package verify
 
@@ -51,10 +50,10 @@ func (v *VSAVerdict) SourceRevision() string { return v.sourceRevision }
 // the level another subject claims.
 //
 // demand carries what this release's artifacts owe their enrichment
-// claims (three states, documented on EnrichmentDemand).
+// claims beyond the universal set.
 func VSA(
 	ctx context.Context, p *policy.Policy, c Coords, subjects []Subject, pins Pins,
-	store *StoreView, bv BundleVerifier, log Logf, demand *EnrichmentDemand,
+	store *StoreView, bv BundleVerifier, log Logf, demand EnrichmentDemand,
 ) (*VSAVerdict, error) {
 	switch {
 	case p.Trust.Verdict == nil:
@@ -166,40 +165,22 @@ func oneEnrichmentRevision(revisions map[string]bool) (string, error) {
 	)
 }
 
-// verdictIdentity resolves which root of trust this release's
-// verdict verifies under: the current verifier, or — for a release
-// the policy enumerates as grandfathered history — its named legacy
-// signer. A release absent from the list verifies under the current
-// root or refuses, loudly; try-each is unrepresentable.
+// verdictIdentity is the root of trust a repository's verdicts verify
+// under, the one over a release's subjects and the one for its tag
+// alike: the declared verifier at the machinery pin.
 func verdictIdentity(p *policy.Policy, c Coords, pins Pins) verdictRoot {
-	workflow, pin := p.Trust.Verdict.VerifierWorkflow.For(c.Owner, c.Repo), pins.Machinery
+	workflow := p.Trust.Verdict.VerifierWorkflow.For(c.Owner, c.Repo)
 
-	for _, lv := range p.Trust.Verdict.LegacyVerdicts {
-		if *lv.Repository == c.Slug() && *lv.Tag == c.Tag {
-			workflow, pin = lv.SignerWorkflow.For(c.Owner, c.Repo), pins.Signer
-
-			break
-		}
-	}
-
-	// The claimed verifier is the org verifier in BOTH epochs: the
-	// grandfathered verdicts were signed by the org signer on the
-	// verifier's behalf, and their predicates already named
-	// verify-release as verifier.id. Only the signing identity and
-	// its pin switch on the legacy lookup — shadow mode on the real
-	// pre-v1.14.0 releases (.github v1.13.0, release-lab v0.20.1) is
-	// the proof of this shape.
 	return verdictRoot{
-		id:  trust.Identity{SAN: workflowSAN(workflow, identityRef(workflow, c, pin)), Issuer: *p.Issuer},
-		pin: pin,
-		uri: serverURL + "/" + p.Trust.Verdict.VerifierWorkflow.For(c.Owner, c.Repo),
+		id:  trust.Identity{SAN: workflowSAN(workflow, identityRef(workflow, c, pins.Machinery)), Issuer: *p.Issuer},
+		pin: pins.Machinery,
+		uri: serverURL + "/" + workflow,
 	}
 }
 
 // verdictRoot pairs the trust identity a verdict must verify under,
-// the commit pin its certificate must carry, and the verifier URI
-// its predicate must claim — the first two switch together on the
-// legacy lookup, the claim never does.
+// the commit pin its certificate must carry, and the verifier URI its
+// predicate must claim.
 type verdictRoot struct {
 	id  trust.Identity
 	pin string
@@ -216,7 +197,7 @@ type verdictRoot struct {
 // provenance pass already takes over the same bundles.
 func vsaForSubject(
 	ctx context.Context, p *policy.Policy, c Coords, s Subject, root verdictRoot, resource string,
-	store *StoreView, bv BundleVerifier, demand *EnrichmentDemand,
+	store *StoreView, bv BundleVerifier, demand EnrichmentDemand,
 ) ([]string, *enrichment.Predicate, error) {
 	bundles, err := store.Bundles(ctx, c.Slug(), s.SHA256)
 	if err != nil {
@@ -226,7 +207,7 @@ func vsaForSubject(
 	// Selection only, from peeked bytes: nothing read here informs a
 	// verdict — the judged bytes come from the verified payload.
 	enrichType := ""
-	if demand != nil && p.Build.Enrichment != nil {
+	if p.Build.Enrichment != nil {
 		enrichType = *p.Build.Enrichment.PredicateType
 	}
 
@@ -263,7 +244,7 @@ func vsaForSubject(
 		return levels, nil, nil
 	}
 
-	pred, err := judgeEnrichment(p, c, s, enriched, root, resource, demand.forArtifact(s.Name), bv)
+	pred, err := judgeEnrichment(p, c, s, enriched, root, resource, demand.ByArtifact[s.Name], bv)
 	if err != nil {
 		return nil, nil, err
 	}

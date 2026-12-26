@@ -47,10 +47,7 @@ const policyJSON = `{
   "trust": {
     "provenance": {"signerWorkflow": "` + signerWF + `"},
     "verdict": {
-      "verifierWorkflow": "` + verifierWF + `",
-      "legacyVerdicts": [
-        {"repository": "acme/relic", "tag": "v0.1.0", "signerWorkflow": "` + signerWF + `"}
-      ]
+      "verifierWorkflow": "` + verifierWF + `"
     },
     "decision": {
       "signerWorkflow": "` + publishWF + `",

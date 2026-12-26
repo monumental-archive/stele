@@ -1,0 +1,21 @@
+Usage of stele emit manifest:
+  -assets-dir string
+        directory of every asset this release publishes beside the manifest (required) — hashed here, each entry pinned and typed; a manifest cannot pin itself
+  -bundles-dir string
+        directory of the release's attestation bundles (required): each subdirectory holds one bundle and is the name it is placed under, or one flat file is the policy's umbrella bundle
+  -classes string
+        comma-separated evidence classes this release ships (required)
+  -leg-lines <target> <sha256>  <name>
+        one class's build subject lines as its legs emitted them, <target> <sha256>  <name>, as `<class>=<file>`, repeatable once per class — the split only the publisher holds, and the answer a rebuild scopes its population by. Every build subject must be claimed by one leg
+  -machinery-tree string
+        the publish machinery's tree (required) — its version mirror states the machinery version
+  -out string
+        file to write the manifest to; empty prints to stdout
+  -policy string
+        path to the committed policy document, whose evidence vocabulary types each asset (required) — which names mark a document ABOUT the release is a declared org fact, never this tool's knowledge
+  -registry-lines <target> <sha256>  <name>
+        one class's registry subject lines, <target> <sha256>  <name>, as `<class>=<file>`, repeatable once per class — what a leg published somewhere other than the release's assets; none may also be an asset
+  -rehearsal
+        the run is a rehearsal: a release with no bundle is reported, not refused
+  -store-vsa string
+        true: the release's verdicts live in the attestation store (required; a layout is declared, never defaulted, and false is refused)

@@ -9,20 +9,13 @@
 // published green, and the walk found the hole after the fact.
 //
 // The judgment is bidirectional, because that defect reads two ways —
-// an owed planned prefix no plan satisfies is a release that will red
-// on the walk, and a plan document its class's declared vocabulary
-// does not claim is a misnamed obligation-bearer or an undeclared
-// obligation. The two directions ask two DIFFERENT questions
-// (stele#143): whether an obligation is owed is a time question,
-// judged through the one owedFrom semantics the evidence walk reads;
-// whether a document is in a class's vocabulary is a naming question,
-// judged against every prefix the class declares with no epoch in
-// sight. Conflating them was the #143 defect — a pre-epoch release
-// emitting a perfectly correct plan was refused as an orphan because
-// nothing was owed YET. Each plan entry names its class, so both
-// questions are answered against the one class that emitted the plan,
-// never against an epoch-filtered union where class A's plan can
-// satisfy class B's obligation by prefix coincidence.
+// a planned prefix no plan satisfies is a release that will red on the
+// walk, and a plan document its class's declared vocabulary does not
+// claim is a misnamed obligation-bearer or an undeclared obligation.
+// Each plan entry names its class, so both questions are answered
+// against the one class that emitted the plan, never against a union
+// where class A's plan can satisfy class B's obligation by prefix
+// coincidence.
 
 package assert
 
@@ -109,7 +102,7 @@ type PlanFile struct {
 // second collapse of its own; two derivations of one set agree until
 // the day they do not.
 func Plans(
-	pol *Policy, classes []string, machineryVersion string, files []PlanFile, j *report.Journal, log Logf,
+	pol *Policy, classes []string, files []PlanFile, j *report.Journal, log Logf,
 ) *report.Report {
 	entries := parsePlans(j, files)
 
@@ -133,7 +126,7 @@ func Plans(
 			continue
 		}
 
-		owed := cp.owedPlannedPrefixes(machineryVersion)
+		owed := cp.plannedPrefixes()
 		for _, prefix := range owed {
 			if c := j.Check(class, assertPlanned); !classPlansPrefix(entries, class, prefix) {
 				c.DivergedFrom(prefix, "", fmt.Sprintf(
@@ -342,16 +335,13 @@ func classPlansPrefix(entries []PlanEntry, class, prefix string) bool {
 }
 
 // vocabularyChecks judges every plan entry against its own class's
-// declared vocabulary — the naming question, with no epoch in sight
-// (stele#143): whether a document is one a class could ever owe has
-// nothing to do with when the obligation comes online, so a pre-epoch
-// release emitting a correct plan is silent here by construction.
+// declared vocabulary (stele#143).
 //
 //   - a plan naming a class this release does not declare is drift: a
 //     leg ran for a class the release did not;
 //   - a plan whose document no prefix its class DECLARES as planned
-//     claims — at any epoch — is a misnamed obligation-bearer or an
-//     undeclared obligation (.github#544's shape);
+//     claims is a misnamed obligation-bearer or an undeclared
+//     obligation (.github#544's shape);
 //   - a class declaring no planned prefixes has declared no
 //     vocabulary, so there is nothing to step outside of: absent, not
 //     refused.

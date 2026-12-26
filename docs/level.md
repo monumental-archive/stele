@@ -260,7 +260,7 @@ read anywhere in that chain.
 Both the build and dependency legs ask one question of a release —
 what did it publish — and get one answer: the files its digest
 manifest pins, together with the registry subjects its own evidence
-manifest names (`type: registry-subject`, schema 5 onward). Both
+manifest names (`type: registry-subject`). Both
 documents are found by content, never by name. A registry subject is
 measured like a file: its digest's attestations are fetched and the
 build provenance among them is measured, and on the dependency leg it
@@ -269,7 +269,7 @@ turn out to be an evidence document; a registry subject is an
 artifact by the release's own typing.
 
 The release's claim is read, never reconstructed. A release with no
-evidence manifest, or one whose schema predates registry entries,
+evidence manifest, or one in a schema this build does not read,
 contributes no registry subject and the walk says so by name; it is
 not answered out of whatever provenance bundles exist, which could
 only say that the proofs that exist are sound. The walk logs the

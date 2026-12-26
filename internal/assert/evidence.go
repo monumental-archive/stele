@@ -1,17 +1,16 @@
 // The evidence walk: nothing ships unattested. For every non-draft
-// release of every repository in the population, the classes the
-// release DECLARED (its contract) resolve through the policy into
-// required assets, and — where the contract says verdicts are
-// store-resident — every subject the attached bundles cover must
-// carry a VSA in the attestation store: a verdict over exactly what
-// the evidence covers, with no second derivation of the subject set.
+// release of every repository in the population, from the repository's
+// declared start on (ReleaseStarts), the classes the release DECLARED
+// (its contract) resolve through the policy into required assets, and
+// every subject the attached bundles cover must carry a VSA in the
+// attestation store: a verdict over exactly what the evidence covers,
+// with no second derivation of the subject set.
 //
-// The three report-not-fail categories are typed, not interchangeable
-// (the report package's exception law): legacy releases (no contract
-// at the tag) owe nothing and are recorded as a fact; debt is a
-// human-declared exception parsed from a committed file; burned is
-// DERIVED here from run history and only ever excuses vsa findings —
-// a verdict missing from a release that published cleanly stays red.
+// The two report-not-fail categories are typed, not interchangeable
+// (the report package's exception law): debt is a human-declared
+// exception parsed from a committed file; burned is DERIVED here from
+// run history and only ever excuses vsa findings — a verdict missing
+// from a release that published cleanly stays red.
 
 package assert
 
@@ -43,7 +42,7 @@ var hex64OnlyRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // — the trust material it held, which the walk cannot know and the
 // document must record.
 func Evidence(
-	ctx context.Context, pol *Policy, pop *population.Set, forge gh.Forge, src ContractSource, att Attestor,
+	ctx context.Context, pol *Policy, pop *population.Set, forge gh.Forge, att Attestor,
 	j *report.Journal, pinFiles map[string][]byte, full *FullDepth, log Logf, runFacts ...report.Fact,
 ) (*report.Report, error) {
 	e, err := pol.EvidenceSection()
@@ -57,8 +56,9 @@ func Evidence(
 	}
 
 	w := &evidenceWalk{
-		pol: e, tags: pol.Tags, signer: pol.ProvenanceSigner, org: pop.Owner(), subject: pop.Subject(),
-		forge: forge, src: src, attestor: att, full: full, j: j, log: log,
+		pol: e, tags: pol.Tags, starts: pol.ReleasesFrom, signer: pol.ProvenanceSigner,
+		org: pop.Owner(), subject: pop.Subject(),
+		forge: forge, attestor: att, full: full, j: j, log: log,
 	}
 
 	if full != nil {
@@ -87,25 +87,23 @@ func Evidence(
 
 	facts := append(append([]report.Fact{}, runFacts...),
 		report.Fact{Name: "releasesChecked", Value: strconv.Itoa(w.checked)})
-	if len(w.legacy) > 0 {
-		facts = append(facts, report.Fact{Name: "legacyReleases", Value: strings.Join(w.legacy, " ")})
-	}
 
-	covered := report.PopulationFromListing(w.checked, "subjects with a declared evidence contract")
+	covered := report.PopulationFromListing(w.checked,
+		"releases from each repository's start, rolling images and base pins")
 
 	return report.Seal("assert evidence", w.subject, covered, j,
 		report.NoCanary(), report.NoJudgedSet(), facts...), nil
 }
 
 type evidenceWalk struct {
-	pol  *EvidencePolicy
-	tags *TagsPolicy
+	pol    *EvidencePolicy
+	tags   *TagsPolicy
+	starts ReleaseStarts
 	// signer is the provenance signer a rolling image is held to.
 	signer   *placeholder.Repository
 	org      string
 	subject  string
 	forge    gh.Forge
-	src      ContractSource
 	attestor Attestor
 	full     *FullDepth
 	// roots are full depth's pin roots with this policy's release
@@ -114,7 +112,6 @@ type evidenceWalk struct {
 	j       *report.Journal
 	log     Logf
 	checked int
-	legacy  []string
 }
 
 func (w *evidenceWalk) repo(ctx context.Context, repo string) error {
@@ -124,6 +121,10 @@ func (w *evidenceWalk) repo(ctx context.Context, repo string) error {
 	}
 
 	for _, tag := range tags {
+		if !w.starts.Judged(repo, tag) {
+			continue
+		}
+
 		if err := w.release(ctx, repo, tag); err != nil {
 			return err
 		}
@@ -136,41 +137,36 @@ func (w *evidenceWalk) release(ctx context.Context, repo, tag string) error {
 	rel := NewReleaseView(w.forge, w.org, repo, tag)
 	subject := rel.subject()
 
-	contract, ok, err := w.src.Contract(ctx, rel)
-	if err != nil {
-		return err
-	}
-
-	if !ok {
-		// No source speaks for this release: it predates the
-		// machinery, and the obligation starts when the machinery
-		// does. Recorded, never failed — and never excusable by hand:
-		// this category is derived from the tag's own tree.
-		w.legacy = append(w.legacy, subject)
-
-		return nil
-	}
-
 	assets, err := rel.Assets(ctx)
 	if err != nil {
 		return fmt.Errorf("assert: assets of %s: %w", rel, err)
 	}
 
-	w.checked++
-	w.log("assert: evidence: %s (%s)", subject, contract.Origin)
-
-	have := map[string]bool{}
+	have := make(map[string]bool, len(assets))
 	for _, a := range assets {
 		have[a] = true
 	}
 
-	bundles := w.requiredAssets(subject, contract, assets, have)
-	sourceVerdict := w.sourceVerdictPresent(rel, contract, have)
+	w.checked++
 
-	if contract.StoreVSA {
-		if err := w.storeVerdicts(ctx, rel, rel.classBundles(ctx, bundles)); err != nil {
-			return err
-		}
+	if c := w.check(subject, *w.pol.ManifestAsset); !have[*w.pol.ManifestAsset] {
+		c.Diverged("the evidence manifest is absent — nothing says what this release shipped")
+
+		return nil
+	}
+
+	contract, err := w.pol.Contract(ctx, rel)
+	if err != nil {
+		return err
+	}
+
+	w.log("assert: evidence: %s", subject)
+
+	bundles := w.requiredAssets(subject, contract, assets, have)
+	sourceVerdict := w.sourceVerdictPresent(rel, have)
+
+	if err := w.storeVerdicts(ctx, rel, rel.classBundles(ctx, bundles)); err != nil {
+		return err
 	}
 
 	if w.full != nil {
@@ -186,26 +182,24 @@ func (w *evidenceWalk) release(ctx context.Context, repo, tag string) error {
 
 // sourceVerdictPresent judges the source-verdict obligation at
 // presence depth (stele#391) and reports whether the asset is there
-// to be verified. Owed only where both answers say so: the machinery
-// version is at or past the epoch, and the tags section says this
-// repository signs this tag — a tag nobody signed cannot be bound by
-// a verdict, so a repository declared unsigned, or a tag before its
-// repository's signing epoch, owes none.
-func (w *evidenceWalk) sourceVerdictPresent(rel *ReleaseView, contract *Contract, have map[string]bool) bool {
+// to be verified. A repository that signs no tags owes none: a tag
+// nobody signed cannot be bound by a verdict.
+func (w *evidenceWalk) sourceVerdictPresent(rel *ReleaseView, have map[string]bool) bool {
 	subject := rel.subject()
 
-	if duty := SourceVerdictOwed(w.pol, w.tags, rel.at.Repo, rel.at.Tag, contract.MachineryVersion); !duty.Owed {
-		if w.pol.SourceVerdictFromVersion != nil {
-			w.log("assert: evidence: %s owes no source verdict — %s", subject, duty.Why)
-		}
+	if w.pol.SourceVerdictBundle == nil {
+		return false
+	}
+
+	if duty := SourceVerdictOwed(w.pol, w.tags, rel.at.Repo); !duty.Owed {
+		w.log("assert: evidence: %s owes no source verdict — %s", subject, duty.Why)
 
 		return false
 	}
 
 	asset := *w.pol.SourceVerdictBundle
 	if c := w.check(subject, asset); !have[asset] {
-		c.Diverged("the source verdict for the tag is absent — owed from machinery " +
-			*w.pol.SourceVerdictFromVersion)
+		c.Diverged("the source verdict for the tag is absent")
 
 		return false
 	}
@@ -279,8 +273,8 @@ func (w *evidenceWalk) requiredAssets(
 			c.Diverged("the contract names a class the policy does not define")
 		}
 
-		for _, prefix := range cp.owedPrefixes(contract.MachineryVersion) {
-			if c := w.check(subject, prefix); !anyPrefix(assets, prefix) {
+		for _, ob := range cp.AssetPrefixes {
+			if c := w.check(subject, *ob.Prefix); !anyPrefix(assets, *ob.Prefix) {
 				c.Diverged("no asset carries the required prefix")
 			}
 		}
@@ -299,19 +293,13 @@ func (w *evidenceWalk) requiredAssets(
 }
 
 // owedBundles names the class bundles the contract owes, in class
-// order: each declared class's bundles, and its legacy verdict bundles
-// where verdicts predate the store. A class the policy does not define
-// owes nothing here — the walk records it as its own finding.
+// order. A class the policy does not define owes nothing here — the
+// walk records it as its own finding.
 func (e *EvidencePolicy) owedBundles(contract *Contract) []string {
 	var required []string
 
 	for _, class := range contract.Classes {
-		cp := e.Classes[class]
-		required = append(required, cp.Bundles...)
-
-		if !contract.StoreVSA {
-			required = append(required, cp.LegacyVSABundles...)
-		}
+		required = append(required, e.Classes[class].Bundles...)
 	}
 
 	return required

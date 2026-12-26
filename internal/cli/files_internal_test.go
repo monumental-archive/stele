@@ -407,7 +407,7 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 			"--debt",
 			[]string{
 				"assert", "plans", "--policy", plans.policy, "--classes", "wasm-npm",
-				"--machinery-version", "1.43.0", "--debt", filepath.Dir(plans.policy), plans.plan,
+				"--debt", filepath.Dir(plans.policy), plans.plan,
 			},
 			"reading the debt file (--debt, or the policy's debtFile): read ",
 		},
@@ -415,7 +415,7 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 			"a build leg's plan",
 			[]string{
 				"assert", "plans", "--policy", plans.policy, "--classes", "wasm-npm",
-				"--machinery-version", "1.43.0", gone,
+				gone,
 			},
 			"reading a build leg's plan: open ",
 		},

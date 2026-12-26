@@ -641,7 +641,6 @@ const strangerStreamPolicy = `{
   "evidence": {
     "sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
     "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
-    "storeVsaFromVersion": "1.0.0",
     "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}
   }
 }`

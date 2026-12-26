@@ -310,7 +310,7 @@ func TestVSAInputRefusals(t *testing.T) {
 		p.Build = nil
 
 		if _, err := verify.VSA(t.Context(), p, coords, []verify.Subject{{Name: "a", SHA256: strings.Repeat("a", 64)}},
-			pins, fakeStore{}.view(), fakeBV{}, discardLog, &verify.EnrichmentDemand{}); err == nil ||
+			pins, fakeStore{}.view(), fakeBV{}, discardLog, verify.EnrichmentDemand{}); err == nil ||
 			!strings.Contains(err.Error(), "no build section") {
 			t.Fatalf("VSA = %v, want the missing-build refusal", err)
 		}
@@ -320,7 +320,7 @@ func TestVSAInputRefusals(t *testing.T) {
 		t.Parallel()
 
 		if _, err := verify.VSA(t.Context(), loadPolicy(t), coords, nil, pins,
-			fakeStore{}.view(), fakeBV{}, discardLog, &verify.EnrichmentDemand{}); err == nil {
+			fakeStore{}.view(), fakeBV{}, discardLog, verify.EnrichmentDemand{}); err == nil {
 			t.Fatal("VSA verified an empty subject list")
 		}
 	})
@@ -400,7 +400,7 @@ func TestVSADegradedStore(t *testing.T) {
 			t.Parallel()
 
 			_, err := verify.VSA(t.Context(), loadPolicy(t), coords, subjects, pins, tc.store.view(), fakeBV{}, discardLog,
-				&verify.EnrichmentDemand{})
+				verify.EnrichmentDemand{})
 			if err == nil {
 				t.Fatalf("VSA accepted a degraded store, want %q", tc.want)
 			}

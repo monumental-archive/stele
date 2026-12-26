@@ -335,8 +335,7 @@ func TestDerivePopulationWritesWhereAsked(t *testing.T) {
 // popTagsSection declares the tag obligation: release tags are the
 // ones tags.tagPattern selects.
 const popTagsSection = `"tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
-    "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
-    "epochs": {"canon": "v0.1.0"}},`
+    "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"}},`
 
 // popTagWorld serves the three members as real repositories: canon
 // tagged v1.0.0, lab tagged only "nightly" (no release tag), signer

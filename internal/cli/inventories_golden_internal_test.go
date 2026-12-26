@@ -37,8 +37,10 @@ type goldenInputs struct {
 	Name            string `json:"name"`
 	Classes         string `json:"classes"`
 	EvidenceClasses string `json:"evidenceClasses"`
-	Machinery       string `json:"machineryVersion"`
-	Variants        string `json:"variants"`
+	// MachineryVersion records what the release ran; nothing derived
+	// reads it.
+	MachineryVersion string `json:"machineryVersion"`
+	Variants         string `json:"variants"`
 	// Run names the publish run the plans were downloaded from.
 	Run string `json:"run"`
 }
@@ -123,7 +125,7 @@ func goldenSet(t *testing.T, dir string) {
 		"inventories", "--policy", filepath.Join(dir, "policy.json"),
 		"--classes", in.Classes, "--repo", in.Repo, "--version", in.Version, "--created", in.Created,
 		"--name", in.Name, "--tree", dir, "--out-dir", out, "--variants", in.Variants,
-		"--evidence-classes", in.EvidenceClasses, "--machinery-version", in.Machinery,
+		"--evidence-classes", in.EvidenceClasses,
 	}
 
 	var stdout, stderr bytes.Buffer

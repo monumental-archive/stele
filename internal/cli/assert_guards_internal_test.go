@@ -57,7 +57,7 @@ func TestADebtFileIsRefusedInTheTargetsName(t *testing.T) {
 		{targetImageFacts, nil},
 		{targetEvidence, []string{"--org", "acme", "--policy", snap.policy, "--snapshot", snap.dir}},
 		{targetBlastRadius, []string{"--org", "acme", "--policy", blast.policy, "--vex", blast.vex, "--snapshot", blast.dir}},
-		{targetPlans, []string{"--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0"}},
+		{targetPlans, []string{"--policy", plans.policy, "--classes", "wasm-npm"}},
 		{targetPermissions, []string{"--policy", checkout.policy, "--tree", checkout.root}},
 		{targetPublished, []string{
 			"--policy", pub.policy, "--repo", "acme/widget", "--subjects", pub.subjects, "--package", ".tgz=@acme/widget@1.0.0",
@@ -127,7 +127,7 @@ func TestAnAssertInputIsRefusedBeforeTheWalk(t *testing.T) {
 		},
 		{
 			name: "plans, no evidence section",
-			args: []string{"plans", "--classes", "a", "--machinery-version", "1.0.0", "--policy", bare},
+			args: []string{"plans", "--classes", "a", "--policy", bare},
 			want: "the policy declares no evidence section",
 		},
 		{name: "evidence at full depth, no git", set: noGit, args: deep.args[1:], want: noGitSaid},
@@ -245,7 +245,7 @@ func TestAFetchDirectoryThatStaysIsSaid(t *testing.T) {
 	e := newTestEnv(t)
 	tagsWorld(t, e)
 
-	policy := tagsPolicyFrom(t, `{"widget": "v0.1.0", "zone": "v0.1.0"}`)
+	policy := tagsPolicy(t)
 	root := stageFile(t, filepath.Join(t.TempDir(), "root.json"), `{}`)
 
 	// widget is fetched and judged; zone is not there to fetch.

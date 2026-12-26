@@ -273,8 +273,7 @@ named, and a build with none to judge exits 0`},
 			{name: modePolicy, run: loadPolicyDoc, about: `one committed policy document against this engine's own
 loader, offline and reaching nothing: exit 0 if it
 loads, else the loader's refusal verbatim. The drift
-guard for a pinned binary — the engine is asked, never
-an epoch re-derived beside it`},
+guard for a pinned binary: the engine itself is asked`},
 		},
 	}
 }
@@ -339,7 +338,7 @@ type reproArgs struct {
 // canon's audit did in thirty lines of workflow bash. Now the engine
 // reads which entries are build subjects: from the manifest's own
 // typing where it carries one, and from the org's declared vocabulary
-// where a legacy or foreign manifest does not.
+// where a plain sha256sum manifest does not.
 //
 // A rebuild that covers ONE class says so with --class (stele#185).
 // Judging the whole release against a single class's rebuild reported
@@ -384,7 +383,7 @@ func parseReproArgs(e *env, args []string) (*reproArgs, error) {
 	fs.StringVar(&ra.tag, "tag", "", "release tag under rebuild (required)")
 	fs.StringVar(&ra.released, "released", "",
 		"the RELEASED manifest, whole (required) — a typed evidence manifest, whose build-subject "+
-			"entries are the population, or a legacy sha256sum manifest classified through --policy")
+			"entries are the population, or a sha256sum manifest classified through --policy")
 	fs.StringVar(&ra.rebuilt, "rebuilt", "", "sha256sum manifest of the REBUILT artifacts (required)")
 	ra.policy.register(fs, ", whose evidence vocabulary types an UNTYPED released manifest; unused, and not "+
 		"read, when the manifest carries its own typing. In the pre-release form (--classes) it is "+
@@ -632,11 +631,9 @@ const scopeWholeRelease = "whole-release"
 // looking like a scoped one.
 //
 // The vocabulary is closed at one entry: a released manifest either
-// carries the class answer or it does not, and which KIND of manifest
-// could not answer — one below the schema that types it, or one with
-// no typing at all — is already the subjectTyping fact beside it. A
-// second spelling of that here would be the same two-facts-one-name
-// defect one field over.
+// carries the class answer or it does not, and the one that does not is
+// the one with no typing at all, which the subjectTyping fact beside it
+// already says.
 const unmetNoClassAnswer = "no-class-answer"
 
 // reproScope is what the caller asked to have judged: the class its
@@ -646,23 +643,6 @@ const unmetNoClassAnswer = "no-class-answer"
 type reproScope struct {
 	class   string
 	targets []string
-}
-
-// reproTyping is what the released manifest could ANSWER for this
-// run. Both answers are read from the document's own schema doors,
-// never inferred from the data it carries: "no artifact carries this
-// target" and "this document has no target field" are different
-// facts, and a run that conflated them would report a stale matrix
-// value and an old release identically.
-type reproTyping struct {
-	// source names which typing drew the build subjects, reported as
-	// a fact: typingManifest or typingPolicy.
-	source string
-	// classScoped: the class the caller asked for was honoured.
-	classScoped bool
-	// targetsTyped: this document says which target produced each
-	// artifact.
-	targetsTyped bool
 }
 
 // reproPopulation is the released set a rebuild is judged against and
@@ -686,10 +666,6 @@ type reproPopulation struct {
 	// — is what the seal's coverage rests on: the run judges what was
 	// declared to be under test.
 	declared *population.TargetSet
-	// targetsTyped carries the released manifest's own answer to
-	// whether it types targets at all, which is the CAUSE a reader
-	// needs when a declared target could not be placed.
-	targetsTyped bool
 }
 
 // comparison renders the judged population as the subjects the
@@ -738,12 +714,13 @@ func (p *reproPopulation) unmetSaid(class string) string {
 }
 
 // untypedCause says WHY a declared target could not be placed, and
-// the two causes are opposite: a release published before targets
-// were typed cannot answer for any target, while a release that types
-// them and does not carry this one was never built for it. The first
-// is fixed by the publisher, the second by the caller's matrix.
+// the two causes are opposite: a manifest with no typing cannot answer
+// for any target, while one that types them and does not carry this one
+// was never built for it. The first is fixed by the publisher, the
+// second by the caller's matrix.
 func (p *reproPopulation) untypedCause() string {
-	if !p.targetsTyped {
+	//mutants:equivalent conditional_binary 5 != > the one other typing sorts after it
+	if p.typing != typingManifest {
 		return "the released manifest types no targets, so no declared target can be placed in it"
 	}
 
@@ -860,7 +837,7 @@ func reproSubjects(path string, policyAt *policyFlag, scope reproScope) (*reproP
 	// narrowing asked for here is neither honoured nor refused, it is
 	// unanswerable, and the verdict says exactly that. Nothing narrows,
 	// so what it published and what is under test are one set.
-	return newReproPopulation(subjects, subjects, scope, reproTyping{source: typingPolicy})
+	return newReproPopulation(subjects, subjects, scope, typingPolicy)
 }
 
 // reproFromManifest draws the population from a typed evidence
@@ -883,15 +860,12 @@ func reproFromManifest(raw []byte, scope reproScope) (*reproPopulation, error) {
 
 	released := doc.Subjects()
 	typed := released
-	typing := reproTyping{source: typingManifest, targetsTyped: doc.Targets()}
 
 	if scope.class != "" {
-		if of, ok := doc.SubjectsOf(scope.class); ok {
-			typed, typing.classScoped = of, true
-		}
+		typed = doc.SubjectsOf(scope.class)
 	}
 
-	return newReproPopulation(asArtifacts(released), asArtifacts(typed), scope, typing)
+	return newReproPopulation(asArtifacts(released), asArtifacts(typed), scope, typingManifest)
 }
 
 // asArtifacts renders manifest assets for the population door — the
@@ -919,19 +893,19 @@ func asArtifacts(assets []evidence.Asset) []population.Artifact {
 // targets are resolved against the class's artifacts — class ∩
 // declared targets, which is the set the caller said was under test.
 func newReproPopulation(
-	released, scoped []population.Artifact, scope reproScope, typing reproTyping,
+	released, scoped []population.Artifact, scope reproScope, typing string,
 ) (*reproPopulation, error) {
 	p := &reproPopulation{
-		artifacts:    scoped,
-		release:      released,
-		typing:       typing.source,
-		scope:        scopeWholeRelease,
-		targetsTyped: typing.targetsTyped,
+		artifacts: scoped,
+		release:   released,
+		typing:    typing,
+		scope:     scopeWholeRelease,
 	}
 
 	switch {
 	case scope.class == "":
-	case typing.classScoped:
+	//mutants:equivalent conditional_binary 7 == <= the one other typing sorts after it
+	case typing == typingManifest:
 		p.scope = scope.class
 	default:
 		p.unmet = unmetNoClassAnswer
@@ -1243,11 +1217,11 @@ func runVerify(ctx context.Context, e *env, va *verifyArgs, out *latch) (*verify
 			facts: []report.Fact{{Name: factSourceRevision, Value: verdict.SourceRevision()}},
 		}, nil
 	case modeVSA:
-		// The empty demand, never nil: a stranger has no evidence
-		// classes, and gets the whole universal obligation.
+		// The empty demand: a stranger has no evidence classes, and
+		// gets the whole universal obligation.
 		verdict, err := verify.VSA(
 			ctx, va.p, va.coords, va.subjectList, pins, verify.NewStoreView(e.newStore(va.noRetry)), va.bv, out.logf,
-			&verify.EnrichmentDemand{},
+			verify.EnrichmentDemand{},
 		)
 		if err != nil {
 			return nil, err

@@ -72,17 +72,11 @@ func mustName(t *testing.T, rep *report.Report, subject, assertion, detail strin
 
 // walkEvidence runs the evidence walk over one fixture at presence
 // depth.
-func walkEvidence(t *testing.T, pol *assert.Policy, f *fakeForge, src assert.Sources) (*report.Report, error) {
+func walkEvidence(t *testing.T, pol *assert.Policy, f *fakeForge) (*report.Report, error) {
 	t.Helper()
 
-	return assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
+	return assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
-}
-
-// manifestOnly is the contract read through the release's manifest
-// alone.
-func manifestOnly(pol *assert.Policy) assert.Sources {
-	return assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 }
 
 // TestEvidenceForgeTears walks every read the evidence walk makes.
@@ -122,7 +116,7 @@ func TestEvidenceForgeTears(t *testing.T) {
 				f := tc.fixture()
 				f.torn = map[string]error{tc.read: errTorn}
 
-				_, err := walkEvidence(t, pol, f, manifestOnly(pol))
+				_, err := walkEvidence(t, pol, f)
 				mustTear(t, err)
 			})
 
@@ -130,69 +124,8 @@ func TestEvidenceForgeTears(t *testing.T) {
 				t.Parallel()
 
 				f := tc.fixture()
-				rep, err := walkEvidence(t, pol, f, manifestOnly(pol))
+				rep, err := walkEvidence(t, pol, f)
 				mustJudge(t, rep, err, tc.want)
-			})
-		})
-	}
-}
-
-// fallsThrough is a release the manifest source cannot speak for —
-// no manifest asset is listed — so the workflow source behind it is
-// asked, and its publish workflow declares the class the release
-// shipped (the shape stele#343's legacy-contract rows use).
-func fallsThrough() *fakeForge {
-	f := completeRelease()
-	noManifest(f)
-	f.files = map[string]string{
-		"widget:v1.0.0:.github/workflows/publish.yml": "jobs:\n  publish:\n" +
-			"    with:\n      classes: oci-image\n",
-	}
-
-	return f
-}
-
-// TestEvidenceContractSourceTears: the contract is read through two
-// stacked sources, and either one tearing is a refusal — a contract
-// that could not be read is not an absent contract.
-func TestEvidenceContractSourceTears(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		read    string
-		fixture func() *fakeForge
-	}{
-		// The manifest leg's two reads: its listing, then the manifest
-		// asset itself, which decodes when it is not torn.
-		{"ReleaseAssets", completeRelease},
-		{"Asset", completeRelease},
-		// The workflow leg is reached only when the manifest leg finds
-		// nothing, where it reads the publish workflow at the tag.
-		{"FileAt", fallsThrough},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.read, func(t *testing.T) {
-			t.Parallel()
-
-			pol := loadTestPolicy(t)
-
-			t.Run("torn", func(t *testing.T) {
-				t.Parallel()
-
-				f := tc.fixture()
-				f.torn = map[string]error{tc.read: errTorn}
-
-				_, err := walkEvidence(t, pol, f, bothSources(pol))
-				mustTear(t, err)
-			})
-
-			t.Run("untorn", func(t *testing.T) {
-				t.Parallel()
-
-				f := tc.fixture()
-				rep, err := walkEvidence(t, pol, f, bothSources(pol))
-				mustJudge(t, rep, err, report.VerdictPass)
 			})
 		})
 	}
@@ -401,7 +334,7 @@ func TestContinuousHalfTears(t *testing.T) {
 			f := continuousForge()
 			tc.plant(f)
 
-			_, err := walkEvidence(t, pol, f, manifestOnly(pol))
+			_, err := walkEvidence(t, pol, f)
 			mustTear(t, err)
 
 			if !strings.Contains(err.Error(), tc.want) {
@@ -414,7 +347,7 @@ func TestContinuousHalfTears(t *testing.T) {
 		t.Parallel()
 
 		f := continuousForge()
-		rep, err := walkEvidence(t, pol, f, manifestOnly(pol))
+		rep, err := walkEvidence(t, pol, f)
 		mustJudge(t, rep, err, report.VerdictPass)
 	})
 }
@@ -436,9 +369,8 @@ func TestSignerPinPatternWithoutACaptureGroup(t *testing.T) {
 	}
 
 	f := continuousForge()
-	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence = %v", err)
@@ -620,15 +552,14 @@ func TestSubjectDigestsSeenOnce(t *testing.T) {
 	f := completeRelease()
 	bundle := f.assetBytes["widget@v1.0.0"]["attestations-image.intoto.jsonl"]
 
-	f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset([]string{"oci-image", "rust-crate"}, true)
+	f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset("oci-image", "rust-crate")
 	f.assets["widget@v1.0.0"] = append(f.assets["widget@v1.0.0"], "attestations-crates.intoto.jsonl")
 	f.assetBytes["widget@v1.0.0"]["attestations-crates.intoto.jsonl"] = bundle
 
 	pol := loadTestPolicy(t)
-	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 	att := &fakeAttestor{}
 
-	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, att,
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, att,
 		report.NewJournal(), nil, nil,
 		func(string, ...any) {})
 	if err != nil {
@@ -650,147 +581,13 @@ func TestContractManifestThatIsNotOne(t *testing.T) {
 	f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = "not json"
 
 	pol := loadTestPolicy(t)
-	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	_, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src, &fakeAttestor{},
+	_, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, &fakeAttestor{},
 		report.NewJournal(), nil, nil,
 		func(string, ...any) {})
 	if err == nil || !strings.Contains(err.Error(), "manifest of") {
 		t.Fatalf("Evidence = %v, want the manifest refusal", err)
 	}
-}
-
-// TestWorkflowContractSource walks the pre-manifest contract source:
-// the caller's publish workflow at the tag, the reusable's caller stub
-// when that workflow is itself reusable, and the two ways it declares
-// nothing.
-func TestWorkflowContractSource(t *testing.T) {
-	t.Parallel()
-
-	const (
-		publish     = "widget:v1.0.0:.github/workflows/publish.yml"
-		selfPublish = "widget:v1.0.0:.github/workflows/self-publish.yml"
-		declares    = "jobs:\n  publish:\n    with:\n      classes: oci-image\n"
-		reusable    = "on:\n  workflow_call:\n"
-	)
-
-	walk := func(t *testing.T, files map[string]string, errs map[string]error) (*report.Report, error) {
-		t.Helper()
-
-		pol := loadTestPolicy(t)
-		f := completeRelease()
-		// No manifest asset: the workflow source is the only one.
-		noManifest(f)
-		f.files = files
-		f.fileAtErr = errs
-
-		return walkEvidence(t, pol, f, assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}})
-	}
-
-	// Each tear sits on the one file that declares the contract, so
-	// the same tree untorn is a release the walk judges and passes.
-	tears := []struct {
-		name  string
-		files map[string]string
-		torn  string
-	}{
-		{
-			name:  "the publish workflow is unreadable",
-			files: map[string]string{publish: declares},
-			torn:  publish,
-		},
-		{
-			name:  "a reusable workflow's caller stub is unreadable",
-			files: map[string]string{publish: reusable, selfPublish: declares},
-			torn:  selfPublish,
-		},
-	}
-
-	for _, tc := range tears {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			t.Run("torn", func(t *testing.T) {
-				t.Parallel()
-
-				_, err := walk(t, tc.files, map[string]error{tc.torn: errTorn})
-				mustTear(t, err)
-			})
-
-			t.Run("untorn", func(t *testing.T) {
-				t.Parallel()
-
-				rep, err := walk(t, tc.files, nil)
-				mustJudge(t, rep, err, report.VerdictPass)
-			})
-		})
-	}
-
-	nothing := []struct {
-		name  string
-		files map[string]string
-	}{
-		{
-			name:  "a reusable workflow with no caller stub declares nothing",
-			files: map[string]string{publish: reusable},
-		},
-		{
-			name:  "a classes line that names no class declares nothing",
-			files: map[string]string{publish: "jobs:\n  publish:\n    with:\n      classes: \"\"\n"},
-		},
-	}
-
-	for _, tc := range nothing {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			if _, err := walk(t, tc.files, nil); err != nil {
-				t.Fatalf("Evidence = %v, want a release owing nothing", err)
-			}
-		})
-	}
-}
-
-// TestReleaseAssetsTearAfterTheContract: a contract that needs no
-// asset listing leaves the walk the first to ask for it, and a tear
-// there is a refusal even though the contract itself was readable.
-func TestReleaseAssetsTearAfterTheContract(t *testing.T) {
-	t.Parallel()
-
-	pol := loadTestPolicy(t)
-
-	// The workflow source alone, so the first listing the walk makes
-	// is its own, after the contract.
-	fixture := func() (*fakeForge, assert.Sources) {
-		f := completeRelease()
-		f.files = map[string]string{
-			"widget:v1.0.0:.github/workflows/publish.yml": "jobs:\n  publish:\n    with:\n      classes: oci-image\n",
-		}
-
-		return f, assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}}
-	}
-
-	t.Run("torn", func(t *testing.T) {
-		t.Parallel()
-
-		f, src := fixture()
-		f.torn = map[string]error{"ReleaseAssets": errTorn}
-
-		_, err := walkEvidence(t, pol, f, src)
-		mustTear(t, err)
-
-		if !strings.Contains(err.Error(), "assets of") {
-			t.Fatalf("Evidence = %v, want the asset-listing refusal", err)
-		}
-	})
-
-	t.Run("untorn", func(t *testing.T) {
-		t.Parallel()
-
-		f, src := fixture()
-		rep, err := walkEvidence(t, pol, f, src)
-		mustJudge(t, rep, err, report.VerdictPass)
-	})
 }
 
 // TestScannerReportThatIsNotOne: the scanner's JSON is foreign bytes,
@@ -823,7 +620,7 @@ func TestSelfSignedPinsTear(t *testing.T) {
 
 		pol := loadTestPolicy(t)
 
-		rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, manifestOnly(pol), &fakeAttestor{},
+		rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, &fakeAttestor{},
 			report.NewJournal(), nil, full,
 			func(string, ...any) {})
 		if err != nil {
@@ -874,9 +671,8 @@ func TestSignerPinPatternThatDoesNotCompile(t *testing.T) {
 	pol.Evidence.Continuous.SignerPinPattern = &broken
 
 	f := continuousForge()
-	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
 
-	_, err = assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
+	_, err = assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
 	if err == nil || !strings.Contains(err.Error(), "signer pin pattern") {
 		t.Fatalf("Evidence = %v, want the pattern refusal", err)
@@ -897,9 +693,7 @@ func TestShortDigestSurvivesWhole(t *testing.T) {
 	f := continuousForge()
 	f.pkgDigest = map[string]string{"widget": "sha256:abc"}
 
-	src := assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
-
-	if _, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
+	if _, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f,
 		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {}); err != nil {
 		t.Fatalf("Evidence = %v", err)
 	}
@@ -937,90 +731,5 @@ func TestPolicyStructuralRefusals(t *testing.T) {
 				t.Fatalf("Load = %v, want it to name %q", err, tc.want)
 			}
 		})
-	}
-}
-
-// TestEpochsAgainstAnUnreadableMachineryVersion: the two obligation
-// epochs compare a release's machinery version against a declared
-// start. A version that does not parse cannot PROVE the pre-epoch
-// exemption, so both fail toward the stricter obligation — the
-// exemption is earned, never assumed.
-func TestEpochsAgainstAnUnreadableMachineryVersion(t *testing.T) {
-	t.Parallel()
-
-	// The workflow contract source reads the machinery version from the
-	// pin comment, falling back to the tag: a tag that is not a version
-	// is what reaches the epoch comparison unparsable.
-	withDecision := strings.Replace(testPolicyJSON,
-		`"storeVsaFromVersion": "1.13.0",`,
-		`"storeVsaFromVersion": "1.13.0", "decisionFromVersion": "1.23.1",`, 1)
-
-	pol, err := loadPolicy(withDecision)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	f := completeRelease()
-	f.tags = map[string][]string{"widget": {"release-candidate"}}
-	f.assets = map[string][]string{"widget@release-candidate": {"app.spdx.json", "checksums.txt"}}
-	f.files = map[string]string{
-		"widget:release-candidate:.github/workflows/publish.yml": "jobs:\n  publish:\n" +
-			"    with:\n      classes: oci-image\n",
-	}
-
-	src := assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}}
-
-	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
-		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
-	if err != nil {
-		t.Fatalf("Evidence = %v", err)
-	}
-
-	// The strict reading is what produces findings at all: an exempted
-	// release would owe nothing and pass.
-	if rep.Verdict() == report.VerdictPass {
-		t.Fatal("an unreadable machinery version was treated as pre-epoch — the exemption must be earned")
-	}
-}
-
-// TestNoEpochMeansAlways: with no epoch declared every release owes the
-// obligation, which is the only safe default — a missing declaration
-// must not read as a blanket exemption.
-func TestNoEpochMeansAlways(t *testing.T) {
-	t.Parallel()
-
-	noEpoch := strings.Replace(testPolicyJSON, `"storeVsaFromVersion": "1.13.0",`, ``, 1)
-
-	pol, err := loadPolicy(noEpoch)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	f := completeRelease()
-	f.assets["widget@v1.0.0"] = drop(f.assets["widget@v1.0.0"], "evidence-manifest.json")
-	f.files = map[string]string{
-		"widget:v1.0.0:.github/workflows/publish.yml": "jobs:\n  publish:\n" +
-			"    with:\n      classes: oci-image\n",
-	}
-	f.store = map[string][]string{} // no verdict in the store
-
-	src := assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}}
-
-	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, src,
-		&fakeAttestor{}, report.NewJournal(), nil, nil, func(string, ...any) {})
-	if err != nil {
-		t.Fatalf("Evidence = %v", err)
-	}
-
-	var named bool
-
-	for _, fd := range rep.Findings() {
-		if strings.Contains(fd.Assertion, "vsa:") {
-			named = true
-		}
-	}
-
-	if !named {
-		t.Fatalf("findings = %+v, want the store-verdict obligation owed", rep.Findings())
 	}
 }

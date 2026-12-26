@@ -19,7 +19,6 @@ func classPolicy(t *testing.T, classes string) (*assert.Policy, error) {
   "evidence": {
     "sbomSuffix": ".spdx.json", "checksums": "SHA256SUMS",
     "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
-    "storeVsaFromVersion": "1.0.0",
     "classes": ` + classes + `
   }
 }`)

@@ -72,19 +72,9 @@ type ProvenanceTrust struct {
 	SignerWorkflow *placeholder.Repository `json:"signerWorkflow"`
 }
 
-// VerdictTrust is the identity VSAs verify against, plus the closed
-// list of grandfathered releases signed under an earlier root.
+// VerdictTrust is the identity VSAs verify against.
 type VerdictTrust struct {
 	VerifierWorkflow *placeholder.Repository `json:"verifierWorkflow"`
-	LegacyVerdicts   []LegacyVerdict         `json:"legacyVerdicts"`
-}
-
-// LegacyVerdict grandfathers one release whose verdict predates the
-// current root. The set is closed history: enumerated, never derived.
-type LegacyVerdict struct {
-	Repository     *string                 `json:"repository"`
-	Tag            *string                 `json:"tag"`
-	SignerWorkflow *placeholder.Repository `json:"signerWorkflow"`
 }
 
 // DecisionTrust is the release-decision gate.
@@ -429,26 +419,7 @@ func (p *Policy) validateVerdict() error {
 		return nil
 	}
 
-	if err := workflowField("trust.verdict.verifierWorkflow", p.Trust.Verdict.VerifierWorkflow); err != nil {
-		return err
-	}
-
-	for i, lv := range p.Trust.Verdict.LegacyVerdicts {
-		if lv.Repository == nil || !repoRE.MatchString(*lv.Repository) {
-			return fmt.Errorf("trust.verdict.legacyVerdicts[%d].repository must be owner/repo", i)
-		}
-
-		if blank(lv.Tag) {
-			return fmt.Errorf("trust.verdict.legacyVerdicts[%d].tag is absent or empty", i)
-		}
-
-		field := fmt.Sprintf("trust.verdict.legacyVerdicts[%d].signerWorkflow", i)
-		if err := workflowField(field, lv.SignerWorkflow); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return workflowField("trust.verdict.verifierWorkflow", p.Trust.Verdict.VerifierWorkflow)
 }
 
 // validateDecision validates the OPTIONAL decision section — a

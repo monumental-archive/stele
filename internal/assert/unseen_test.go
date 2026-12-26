@@ -80,9 +80,6 @@ type storeWalk struct {
 	attestor *fakeAttestor
 	pins     map[string][]byte
 	deep     *fakeDeep
-	// contract is where the contract is read from; the manifest alone
-	// when empty.
-	contract assert.Sources
 	// selfSigned runs the deep leg under a templated signer identity:
 	// pins come from the tag's own commit, the one deep read of it.
 	selfSigned bool
@@ -108,12 +105,7 @@ func (s storeWalk) run(t *testing.T, j *report.Journal) (*report.Report, error) 
 		full = fd
 	}
 
-	src := s.contract
-	if len(src) == 0 {
-		src = manifestOnly(s.policy)
-	}
-
-	return assert.Evidence(t.Context(), s.policy, orgPop(t, s.forge, nil), s.forge, src, s.attestor,
+	return assert.Evidence(t.Context(), s.policy, orgPop(t, s.forge, nil), s.forge, s.attestor,
 		j, s.pins, full, func(string, ...any) {})
 }
 
@@ -145,9 +137,6 @@ type storeSite struct {
 	owes []string
 }
 
-// The two full-depth class-bundle rows run on a release that predates
-// store verdicts: the presence leg asks nothing of its bundles, so the
-// deep leg is the first to meet the refusal.
 func storeSites() []storeSite {
 	basePins := pinsFor([]byte("images = [\n  \"docker.io/library/debian:trixie@" + baseDigest + "\",\n]\n"))
 
@@ -255,35 +244,6 @@ func storeSites() []storeSite {
 			},
 			says:  []string{"store verdicts", "widget@v1.0.0", imageBundle},
 			reads: "widget@v1.0.0's " + imageBundle,
-		},
-		{
-			name: "the full-depth class-bundle read, against a manifest that names registry subjects",
-			walk: func(t *testing.T, refusal error) storeWalk {
-				t.Helper()
-
-				f := deepForge()
-				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset([]string{"oci-image"}, false)
-				f.assetErr = map[string]error{"widget@v1.0.0/" + imageBundle: refusal}
-
-				return storeWalk{policy: loadTestPolicy(t), forge: f, attestor: &fakeAttestor{}, deep: &fakeDeep{}}
-			},
-			says:  []string{"deep release check", "widget@v1.0.0", imageBundle},
-			reads: "widget@v1.0.0's class bundles",
-		},
-		{
-			name: "the full-depth class-bundle read, against a manifest that predates registry subjects",
-			walk: func(t *testing.T, refusal error) storeWalk {
-				t.Helper()
-
-				f := deepForge()
-				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = strings.Replace(classlessManifest(),
-					`"storeVsa": true`, `"storeVsa": false`, 1)
-				f.assetErr = map[string]error{"widget@v1.0.0/" + imageBundle: refusal}
-
-				return storeWalk{policy: enrichedDeepPolicy(t), forge: f, attestor: &fakeAttestor{}, deep: &fakeDeep{}}
-			},
-			says:  []string{"deep release check", "widget@v1.0.0", imageBundle},
-			reads: "widget@v1.0.0's class bundles",
 		},
 		{
 			name: "the full-depth machinery publish-workflow read",
@@ -397,20 +357,6 @@ func TestCompletedStoreRefusalStillDiverges(t *testing.T) {
 // imageBundle is the fixture release's one class bundle asset.
 const imageBundle = "attestations-image.intoto.jsonl"
 
-// noManifest takes the contract manifest off the release, so the
-// manifest source does not speak for it and the legacy workflow
-// adapter behind it is asked.
-func noManifest(f *fakeForge) {
-	f.assets["widget@v1.0.0"] = slices.DeleteFunc(f.assets["widget@v1.0.0"],
-		func(a string) bool { return a == "evidence-manifest.json" })
-}
-
-// bothSources is the shipped composition: the manifest, then the legacy
-// adapter behind it.
-func bothSources(pol *assert.Policy) assert.Sources {
-	return append(manifestOnly(pol), assert.WorkflowSource{Policy: pol.Evidence})
-}
-
 // returningSites are the walk's forge reads that never had a FAIL
 // path: any error they meet ends the walk. They sit in the forbidden
 // table beside storeSites so that table covers every forge read the
@@ -443,9 +389,9 @@ func returningSites() []storeSite {
 			says: []string{"releases of acme/widget"},
 		},
 		{
-			name: "the contract manifest's asset listing",
+			name: "the release's asset listing",
 			walk: release(torn("ReleaseAssets")),
-			says: []string{"contract of acme/widget@v1.0.0"},
+			says: []string{"assets of acme/widget@v1.0.0"},
 		},
 		{
 			name: "the contract manifest's asset read",
@@ -453,61 +399,6 @@ func returningSites() []storeSite {
 				f.assetErr = map[string]error{"widget@v1.0.0/evidence-manifest.json": refusal}
 			}),
 			says: []string{"manifest of acme/widget@v1.0.0"},
-		},
-		{
-			name: "the walk's own asset listing",
-			walk: func(t *testing.T, refusal error) storeWalk {
-				t.Helper()
-
-				f := completeRelease()
-				f.torn = map[string]error{"ReleaseAssets": refusal}
-				f.files = map[string]string{
-					"widget:v1.0.0:.github/workflows/publish.yml": "jobs:\n  publish:\n    with:\n      classes: oci-image\n",
-				}
-
-				// The workflow is the contract, so the walk is the first
-				// to ask for the listing.
-				pol := loadTestPolicy(t)
-
-				return storeWalk{
-					policy: pol, forge: f, attestor: &fakeAttestor{},
-					contract: assert.Sources{assert.WorkflowSource{Policy: pol.Evidence}},
-				}
-			},
-			says: []string{"assets of acme/widget@v1.0.0"},
-		},
-		{
-			name: "the legacy workflow contract's publish-workflow read",
-			walk: func(t *testing.T, refusal error) storeWalk {
-				t.Helper()
-
-				f := completeRelease()
-				noManifest(f)
-				file("widget:v1.0.0:.github/workflows/publish.yml")(f, refusal)
-
-				pol := loadTestPolicy(t)
-
-				return storeWalk{policy: pol, forge: f, attestor: &fakeAttestor{}, contract: bothSources(pol)}
-			},
-			says: []string{"workflow contract of acme/widget@v1.0.0"},
-		},
-		{
-			name: "the legacy workflow contract's self-publish read",
-			walk: func(t *testing.T, refusal error) storeWalk {
-				t.Helper()
-
-				f := completeRelease()
-				noManifest(f)
-				f.files = map[string]string{
-					"widget:v1.0.0:.github/workflows/publish.yml": "on:\n  workflow_call:\njobs: {}\n",
-				}
-				file("widget:v1.0.0:.github/workflows/self-publish.yml")(f, refusal)
-
-				pol := loadTestPolicy(t)
-
-				return storeWalk{policy: pol, forge: f, attestor: &fakeAttestor{}, contract: bothSources(pol)}
-			},
-			says: []string{"workflow contract of acme/widget@v1.0.0"},
 		},
 		{
 			name: "the presence leg's store read",

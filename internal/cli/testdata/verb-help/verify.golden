@@ -1,0 +1,27 @@
+  stele verify <mode>    verify published evidence, and the documents
+                         that judge it; modes:
+    release     every attestation of one release against the pinned
+                signer identity, the four verifying-artifacts
+                comparisons, subject coverage, the release decision
+    vsa         the published verdict, as the spec's consumer procedure
+    source-vsa  a release tag's source verdict, read from the release
+                asset the policy names and held against the
+                tag's commit and that commit's chain link as they stand
+    chain       the source chain: coverage tip→genesis and the ledger
+    repro       the reproducibility rebuild: the release's checksum
+                manifest against the rebuild's, over the class and
+                targets the rebuild declares it covered, one typed
+                finding per artifact that failed to reproduce; with
+                --classes, the pre-release form: the first build
+                against the rebuild, class by class
+    base        every base a build is about to instantiate, under the
+                one declaration in the policy that claims it: a
+                first-party base's provenance at the ref its tag
+                implies, an official image's published provenance held
+                to its declared source; a reference nothing claims is
+                named, and a build with none to judge exits 0
+    policy      one committed policy document against this engine's own
+                loader, offline and reaching nothing: exit 0 if it
+                loads, else the loader's refusal verbatim. The drift
+                guard for a pinned binary: the engine itself is asked
+

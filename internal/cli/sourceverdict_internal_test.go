@@ -202,30 +202,20 @@ func (s registeringSigner) Sign(_ context.Context, payload []byte) ([]byte, erro
 }
 
 // sourcePolicy writes the world's policy: the test document, declaring
-// the tag obligation, the source-verdict epoch when owed, and the epoch
-// line.
-func sourcePolicy(t *testing.T, owed bool, epochs string) string {
+// the tag obligation with the given repositories unsigned, and naming
+// the source verdict's asset when one is owed.
+func sourcePolicy(t *testing.T, owed bool, unsigned ...string) string {
 	t.Helper()
 
-	// The floor rises for widget from v1.0.0 — the tag under test owes
-	// the heavier one — wherever widget signs at all; a raise for a
-	// repository the epochs leave unsigned is a policy the loader
-	// refuses, so those worlds declare the plain floor.
-	floor := `"proofFloor": {"floor": "certificate-transparency"}, `
-	if epochs == signingEpochs {
-		floor = `"proofFloor": {"floor": "observer-timestamp", "from": {"widget": "v1.0.0"}, ` +
-			`"before": "certificate-transparency"}, `
-	}
-
-	epoch := ""
+	asset := ""
 	if owed {
-		epoch = `"sourceVerdictFromVersion": "1.70.0", "sourceVerdictBundle": "source-verdict.json", `
+		asset = `"sourceVerdictBundle": "source-verdict.json", `
 	}
 
-	return writePolicy(t, withSections(t, testPolicy, evidenceDeclaring(epoch)+`, `+
+	return writePolicy(t, withSections(t, testPolicy, evidenceDeclaring(asset)+`, `+
 		`"tags": {"tagPattern": "^v[0-9]", "taggerName": "`+srcMinter+`", `+
-		`"identityPattern": "^https://github\\.com/acme/", `+floor+
-		`"epochs": `+epochs+`}`))
+		`"identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "observer-timestamp"}, `+
+		`"unsigned": `+string(mustMarshal(t, append([]string{}, unsigned...)))+`}`))
 }
 
 // evidenceDeclaring is an evidence section over one class, with the
@@ -235,12 +225,6 @@ func evidenceDeclaring(members string) string {
 		`"umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json", ` +
 		`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}}`
 }
-
-const signingEpochs = `{"widget": "v0.1.0"}`
-
-// srcMachinery is the release machinery the world's release runs: at
-// the policy's source-verdict epoch (1.70.0), so the verdict is owed.
-const srcMachinery = "1.70.0"
 
 // sourceRun is one emit invocation with its outputs.
 type sourceRun struct {
@@ -286,7 +270,6 @@ func (w *sourceWorld) sourceArgs(t *testing.T, policyPath string) ([]string, sou
 		"--machinery-digest", strings.Repeat("b", 40),
 		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 		"--git-dir", w.repo.Dir, "--out", run.source,
-		"--machinery-version", srcMachinery,
 	}, run
 }
 
@@ -316,7 +299,7 @@ func (w *sourceWorld) vsaArgs(t *testing.T, policyPath, sourceVerdict string) ([
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
 		"--out", run.predicate,
-		"--git-dir", w.repo.Dir, "--machinery-version", srcMachinery,
+		"--git-dir", w.repo.Dir,
 	}
 
 	if sourceVerdict != "" {
@@ -343,14 +326,14 @@ func taglessPolicy(t *testing.T) string {
 // mode writes the envelope from a clone with a signed tag and a chain
 // link, against a store that refuses every read — it reads no release,
 // no store and no registry. The envelope is the one a consumer's read
-// accepts, and the tag was judged at the floor the policy owes it.
+// accepts, and the tag was judged at the declared floor.
 func TestEmitSourceVSAWritesTheEnvelopeWithoutARelease(t *testing.T) {
 	w := newSourceWorld(t)
 	w.build(t)
 	w.script(t, scriptedStore{err: errors.New("the store was read — this mode reads none")},
 		registeringSigner{bv: w.bv}, nil)
 
-	run := w.emitSource(t, sourcePolicy(t, true, signingEpochs))
+	run := w.emitSource(t, sourcePolicy(t, true))
 	if run.code != exitOK {
 		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", run.code, run.stdout, run.stderr)
 	}
@@ -362,7 +345,7 @@ func TestEmitSourceVSAWritesTheEnvelopeWithoutARelease(t *testing.T) {
 
 	if w.lastFloor != trust.TagFloorObserverTimestamp ||
 		w.lastIdentity.Issuer != "https://token.actions.githubusercontent.com" {
-		t.Errorf("tag judged at floor %q under %+v — want the raised floor and the declared identity",
+		t.Errorf("tag judged at floor %q under %+v — want the declared floor and identity",
 			w.lastFloor, w.lastIdentity)
 	}
 
@@ -394,7 +377,6 @@ func TestEmitSourceVSARefusals(t *testing.T) {
 		name   string
 		setup  func(t *testing.T, w *sourceWorld)
 		policy func(t *testing.T) string
-		epochs string
 		tagger string
 		// unsigned lays the tag without a signature block.
 		unsigned bool
@@ -408,11 +390,16 @@ func TestEmitSourceVSARefusals(t *testing.T) {
 			name: "no tags section", policy: taglessPolicy, code: exitUsage,
 			want: "the policy declares no tags section — a source verdict binds a signed tag",
 		},
-		{name: "no epoch", policy: func(t *testing.T) string {
+		{name: "no asset named", policy: func(t *testing.T) string {
 			t.Helper()
 
-			return sourcePolicy(t, false, signingEpochs)
-		}, code: exitUsage, want: "declares no evidence.sourceVerdictFromVersion — nobody owes a source verdict"},
+			return sourcePolicy(t, false)
+		}, code: exitUsage, want: "declares no evidence.sourceVerdictBundle — nobody owes a source verdict"},
+		{name: "no evidence section", policy: func(t *testing.T) string {
+			t.Helper()
+
+			return withoutSection(t, sourcePolicy(t, false), "evidence")
+		}, code: exitUsage, want: "declares no evidence.sourceVerdictBundle — nobody owes a source verdict"},
 		{name: "a lightweight tag", setup: func(t *testing.T, w *sourceWorld) {
 			t.Helper()
 			w.repo.Lightweight(relTag, w.commit)
@@ -431,26 +418,13 @@ func TestEmitSourceVSARefusals(t *testing.T) {
 		},
 		{name: "the tag is not fetched", tagger: "-", code: exitRefused, want: "tag " + relTag + " is not in the clone"},
 		{
-			name: "no signing epoch for the repository", epochs: `{"gadget": "v0.1.0"}`, code: exitUsage,
-			want: "acme/widget@" + relTag + " owes no source verdict: the tags section owes no signature on widget@" +
-				relTag,
-		},
-		{
-			name: "a repository declared unsigned", epochs: `{"widget": "pending"}`, code: exitUsage,
-			want: "owes no source verdict: the tags section owes no signature on widget@" + relTag,
-		},
-		{
-			name: "a tag before its repository's signing epoch", epochs: `{"widget": "v2.0.0"}`, code: exitUsage,
-			want: "owes no source verdict: the tags section owes no signature on widget@" + relTag,
-		},
-		{
-			name: "machinery before the source-verdict epoch", extra: []string{"--machinery-version", "1.69.9"},
-			code: exitUsage,
-			want: "owes no source verdict: machinery 1.69.9 predates evidence.sourceVerdictFromVersion 1.70.0",
-		},
-		{
-			name: "no machinery version", extra: []string{"--machinery-version", ""}, code: exitUsage,
-			want: "--machinery-version is required: the policy declares evidence.sourceVerdictFromVersion",
+			name: "a repository declared unsigned", policy: func(t *testing.T) string {
+				t.Helper()
+
+				return sourcePolicy(t, true, "widget")
+			}, code: exitUsage,
+			want: "acme/widget@" + relTag + " owes no source verdict: tags.unsigned names widget, whose release tags" +
+				" carry no signature",
 		},
 		{name: "an unsigned tag", unsigned: true, code: exitRefused, want: "tag " + relTag + " is unsigned"},
 		{
@@ -485,6 +459,11 @@ func TestEmitSourceVSARefusals(t *testing.T) {
 		{name: "no clone", extra: []string{"--git-dir", ""}, code: exitUsage, want: "--git-dir is required"},
 		{name: "no output", extra: []string{"--out", ""}, code: exitUsage, want: "--out is required"},
 		{
+			name: "the machinery version selects nothing, so it is no flag", code: exitUsage,
+			extra: []string{"--machinery-version", "v1.0.0"},
+			want:  "flag provided but not defined: -machinery-version",
+		},
+		{
 			name: "an unreadable policy", extra: []string{"--policy", "/nonexistent"}, code: exitUsage,
 			want: "reading the policy (--policy):",
 		},
@@ -517,12 +496,7 @@ func TestEmitSourceVSARefusals(t *testing.T) {
 
 			w.script(t, w.store, signer, tt.tagErr)
 
-			epochs := tt.epochs
-			if epochs == "" {
-				epochs = signingEpochs
-			}
-
-			policyPath := sourcePolicy(t, true, epochs)
+			policyPath := sourcePolicy(t, true)
 			if tt.policy != nil {
 				policyPath = tt.policy(t)
 			}
@@ -576,7 +550,7 @@ func TestEmitSourceVSANoSourceSection(t *testing.T) {
 	w := newSourceWorld(t)
 	w.build(t)
 
-	run := w.emitSource(t, withoutSection(t, sourcePolicy(t, true, signingEpochs), "source"))
+	run := w.emitSource(t, withoutSection(t, sourcePolicy(t, true), "source"))
 	if run.code != exitUsage || !strings.Contains(run.stderr, "the policy declares no source section") {
 		t.Fatalf("Run = %d, stderr %q", run.code, run.stderr)
 	}
@@ -587,7 +561,7 @@ func TestEmitSourceVSANoSourceSection(t *testing.T) {
 func (w *sourceWorld) publishSource(t *testing.T) string {
 	t.Helper()
 
-	run := w.emitSource(t, sourcePolicy(t, true, signingEpochs))
+	run := w.emitSource(t, sourcePolicy(t, true))
 	if run.code != exitOK {
 		t.Fatalf("emit source-vsa = %d: %s", run.code, run.stderr)
 	}
@@ -608,7 +582,7 @@ func TestEmitVSARequiresThePublishedSourceVerdict(t *testing.T) {
 		w := newSourceWorld(t)
 		w.build(t)
 
-		run := w.emitVSA(t, sourcePolicy(t, true, signingEpochs), "")
+		run := w.emitVSA(t, sourcePolicy(t, true), "")
 		if run.code != exitUsage || !strings.Contains(run.stderr, "--source-verdict is required") {
 			t.Fatalf("Run = %d, stderr %q", run.code, run.stderr)
 		}
@@ -622,7 +596,7 @@ func TestEmitVSARequiresThePublishedSourceVerdict(t *testing.T) {
 		w := newSourceWorld(t)
 		w.build(t)
 
-		run := w.emitVSA(t, sourcePolicy(t, true, signingEpochs), w.publishSource(t))
+		run := w.emitVSA(t, sourcePolicy(t, true), w.publishSource(t))
 		if run.code != exitOK || !written(run.predicate) {
 			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", run.code, run.stdout, run.stderr)
 		}
@@ -644,7 +618,7 @@ func TestEmitVSARequiresThePublishedSourceVerdict(t *testing.T) {
 		prov := w.bv.byRaw[`{"prepared": "provenance"}`]
 		prov.stmt = bytes.ReplaceAll(prov.stmt, []byte(w.commit), []byte(other))
 
-		run := w.emitVSA(t, sourcePolicy(t, true, signingEpochs), env)
+		run := w.emitVSA(t, sourcePolicy(t, true), env)
 		want := "the published source verdict binds " + relTag + " to commit " + w.commit +
 			", but the release was built from " + other
 		if run.code != exitRefused || !strings.Contains(run.stderr, want) {
@@ -670,18 +644,13 @@ func notOwedIsUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cases := []struct {
-		policy string
-		extra  []string
-	}{
-		{policy: writePolicy(t, testPolicy)},
-		{policy: sourcePolicy(t, false, signingEpochs)},
-		// Declared, but this release's machinery predates the epoch.
-		{policy: sourcePolicy(t, true, signingEpochs), extra: []string{"--machinery-version", "1.0.0"}},
-	}
-
-	for _, c := range cases {
-		run := w.emitVSA(t, c.policy, "", c.extra...)
+	for _, declared := range []string{
+		writePolicy(t, testPolicy),
+		sourcePolicy(t, false),
+		// Declared, but this repository signs no tags.
+		sourcePolicy(t, true, "widget"),
+	} {
+		run := w.emitVSA(t, declared, "")
 		if run.code != exitOK {
 			t.Fatalf("Run = %d, stderr %q", run.code, run.stderr)
 		}
@@ -692,7 +661,7 @@ func notOwedIsUnchanged(t *testing.T) {
 		}
 
 		if !bytes.Equal(got, want) {
-			t.Fatalf("predicate (policy %q) drifted from %s:\n%s", c.policy, goldenPredicate, got)
+			t.Fatalf("predicate (policy %q) drifted from %s:\n%s", declared, goldenPredicate, got)
 		}
 	}
 }
@@ -703,12 +672,12 @@ func TestEmitVSASourceVerdictRefusals(t *testing.T) {
 	notOwed := func(t *testing.T) string {
 		t.Helper()
 
-		return sourcePolicy(t, false, signingEpochs)
+		return sourcePolicy(t, false)
 	}
 	owed := func(t *testing.T) string {
 		t.Helper()
 
-		return sourcePolicy(t, true, signingEpochs)
+		return sourcePolicy(t, true)
 	}
 
 	garbage := filepath.Join(t.TempDir(), "garbage.json")
@@ -727,18 +696,15 @@ func TestEmitVSASourceVerdictRefusals(t *testing.T) {
 		{
 			"an envelope nobody owes", notOwed, garbage, nil, exitUsage,
 			"--source-verdict was given, but this release owes no source verdict: the policy declares no " +
-				"evidence.sourceVerdictFromVersion",
+				"evidence.sourceVerdictBundle",
 		},
 		{
-			"an envelope for machinery before the epoch", owed, garbage,
-			[]string{"--machinery-version", "1.0.0"},
-			exitUsage, "this release owes no source verdict: machinery 1.0.0 predates",
-		},
-		{
-			"owed without a machinery version", owed, garbage,
-			[]string{"--machinery-version", ""},
-			exitUsage,
-			"--machinery-version is required",
+			"an envelope for a repository declared unsigned", func(t *testing.T) string {
+				t.Helper()
+
+				return sourcePolicy(t, true, "widget")
+			}, garbage, nil, exitUsage,
+			"this release owes no source verdict: tags.unsigned names widget",
 		},
 		{
 			"an envelope under a policy with no evidence section", nil, garbage, nil, exitUsage,
@@ -751,6 +717,12 @@ func TestEmitVSASourceVerdictRefusals(t *testing.T) {
 		{
 			"an envelope that does not verify", owed, garbage, nil, exitRefused,
 			"the published source verdict does not verify",
+		},
+		{
+			"the machinery version selects nothing, so it is no flag", owed, garbage,
+			[]string{"--machinery-version", "v1.0.0"},
+			exitUsage,
+			"flag provided but not defined: -machinery-version",
 		},
 		{"owed without a clone", owed, garbage, []string{"--git-dir", ""}, exitUsage, "--git-dir is required"},
 		{
@@ -790,7 +762,7 @@ func TestEmitVSAOwedUnderASourcelessPolicy(t *testing.T) {
 	w := newSourceWorld(t)
 	w.build(t)
 
-	run := w.emitVSA(t, withoutSection(t, sourcePolicy(t, true, signingEpochs), "source"), "x")
+	run := w.emitVSA(t, withoutSection(t, sourcePolicy(t, true), "source"), "x")
 	if run.code != exitUsage || !strings.Contains(run.stderr, "declares no source section") {
 		t.Fatalf("Run = %d, stderr %q", run.code, run.stderr)
 	}
@@ -862,7 +834,7 @@ func (f assetForge) Asset(_ context.Context, _, repo, tag, name string) ([]byte,
 func (w *sourceWorld) publishedVerdict(t *testing.T, tags ...string) string {
 	t.Helper()
 
-	policyPath := sourcePolicy(t, true, signingEpochs)
+	policyPath := sourcePolicy(t, true)
 
 	env, err := os.ReadFile(w.publishSource(t))
 	if err != nil {
@@ -934,7 +906,7 @@ func TestVerifySourceVSARefusals(t *testing.T) {
 	// subject matches, the tag it names does not.
 	w.repo.Annotated("v1.2.4", w.commit, srcMinter, true)
 
-	bare := sourcePolicy(t, false, signingEpochs)
+	bare := sourcePolicy(t, false)
 	notAPolicy := writePolicy(t, `{}`)
 
 	tests := []struct {
@@ -1154,7 +1126,7 @@ func TestEngineVerifierSourceVSAWalksTheChainOnce(t *testing.T) {
 			envelopes := map[string][]byte{}
 
 			for _, tag := range []string{relTag, nextTag} {
-				run := w.emitSource(t, sourcePolicy(t, true, signingEpochs), "--tag", tag)
+				run := w.emitSource(t, sourcePolicy(t, true), "--tag", tag)
 				if run.code != exitOK {
 					t.Fatalf("emit source-vsa %s = %d: %s", tag, run.code, run.stderr)
 				}
@@ -1244,14 +1216,14 @@ func (w *sourceWorld) emitSourcePinned(t *testing.T, pin func(tree string) []str
 	t.Helper()
 
 	px := files(t)
-	policyPath := sourcePolicy(t, true, signingEpochs)
+	policyPath := sourcePolicy(t, true)
 	run := sourceRun{source: filepath.Join(t.TempDir(), "source.json")}
 
 	args := append([]string{
 		"emit", "source-vsa",
 		"--policy", policyPath, "--trusted-root", px.root,
 		"--repo", "acme/widget", "--tag", relTag,
-		"--git-dir", w.repo.Dir, "--out", run.source, "--machinery-version", srcMachinery,
+		"--git-dir", w.repo.Dir, "--out", run.source,
 	}, pin(filepath.Dir(policyPath))...)
 
 	return w.run(t, append(args, extra...), run)

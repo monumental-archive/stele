@@ -59,13 +59,13 @@ func TestLoadFullDepthHappyPath(t *testing.T) {
 type passDeep struct{}
 
 func (passDeep) Release(context.Context,
-	verify.Coords, []verify.Subject, verify.SBOMs, verify.Pins, *verify.StoreView, bool,
+	verify.Coords, []verify.Subject, verify.SBOMs, verify.Pins, *verify.StoreView,
 ) error {
 	return nil
 }
 
 func (passDeep) VSA(context.Context,
-	verify.Coords, []verify.Subject, verify.Pins, *verify.StoreView, *verify.EnrichmentDemand,
+	verify.Coords, []verify.Subject, verify.Pins, *verify.StoreView, verify.EnrichmentDemand,
 ) error {
 	return nil
 }
@@ -150,35 +150,6 @@ func stageDeep(t *testing.T, rewrite func(files map[string]string)) deepFiles {
 	}}
 }
 
-// narrowDeepSnapshot is deepSnapshot with the release's manifest rolled
-// back to the pre-class-split schema and the policy giving its class an
-// enrichment name — the shape whose class-specific obligation the walk
-// must excuse, loudly (stele#206). The schema epoch moves past the
-// fixture's machinery version so the old manifest reads as the history
-// it is instead of refusing.
-func narrowDeepSnapshot(t *testing.T, e *env) []string {
-	t.Helper()
-
-	classless := `{"schema": 2, "classes": ["oci-image"], "storeVsa": true, "machineryVersion": "9.9.9",` +
-		` "entries": [{"name": "app.tar.gz", "sha256": "` + strings.Repeat("5", 64) +
-		`", "type": "build-subject"}]}`
-
-	return deepSnapshot(t, e, func(files map[string]string) {
-		files["snap/acme/widget/releases/v1.0.0/assets/evidence-manifest.json"] = classless
-
-		narrowed := strings.Replace(files["policy.json"],
-			`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}`,
-			`"manifestSchemaFromVersion": "10.0.0", `+
-				`"classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"], `+
-				`"enrichment": ["base-images"]}}`, 1)
-		if narrowed == files["policy.json"] {
-			t.Fatal("the fixture policy changed shape — the narrowing rewrite matched nothing")
-		}
-
-		files["policy.json"] = narrowed
-	})
-}
-
 // TestAssertEvidenceFullDepth drives the whole CLI at --depth full
 // over a replayed forge, with the engine scripted to pass — the flag
 // path, the trust-authority load and the walk's deep branch in one
@@ -197,36 +168,20 @@ func TestAssertEvidenceFullDepth(t *testing.T) {
 	}
 }
 
-// TestAssertEvidenceExcusalIsWritten holds the excusal to the output
-// contract every other line of this walk keeps (stele#206): it is
-// STATED, and it is stated through the stream whose failure the verb
-// reports. A narrowing written down a side channel would survive a
-// failing writer, which is exactly how a silent excusal gets built by
-// accident.
-func TestAssertEvidenceExcusalIsWritten(t *testing.T) {
-	t.Run("the narrowing is stated, naming the artifact and what it excused", func(t *testing.T) {
-		e := newTestEnv(t)
-		var stdout, stderr bytes.Buffer
+// TestAssertEvidenceFullDepthOwingNoSourceVerdict: a policy that names no
+// source verdict asset needs no history to read one against, so it needs
+// no source section either.
+func TestAssertEvidenceFullDepthOwingNoSourceVerdict(t *testing.T) {
+	e := newTestEnv(t)
+	args := deepSnapshot(t, e, nil)
 
-		code := runIn(t, e, narrowDeepSnapshot(t, e), &stdout, &stderr)
-		if code != exitOK {
-			t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
-		}
+	i := slices.Index(args, "--policy") + 1
+	args[i] = withoutSection(t, args[i], "source")
 
-		want := "app.tar.gz: class unknowable under schema 2 — excused: base-images"
-		if got := stdout.String() + stderr.String(); !strings.Contains(got, want) {
-			t.Fatalf("output does not state the narrowing:\n%s\nwant substring %q", got, want)
-		}
-	})
-
-	t.Run("a writer that fails while stating it fails the run", func(t *testing.T) {
-		e := newTestEnv(t)
-		var stderr bytes.Buffer
-
-		if code := runIn(t, e, narrowDeepSnapshot(t, e), failWriterI{}, &stderr); code != exitIO {
-			t.Fatalf("Run = %d, want %d — the excusal must ride the reported stream", code, exitIO)
-		}
-	})
+	var stdout, stderr bytes.Buffer
+	if code := runIn(t, e, args, &stdout, &stderr); code != exitOK {
+		t.Fatalf("Run = %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
+	}
 }
 
 // TestEngineVerifierFailsClosed pins the delegation: the engine's own
@@ -240,20 +195,12 @@ func TestEngineVerifierFailsClosed(t *testing.T) {
 	c := verify.Coords{Owner: "acme", Repo: "widget", Tag: "v1.0.0"}
 	pins := verify.Pins{Machinery: strings.Repeat("a", 40), Signer: strings.Repeat("b", 40)}
 
-	if rerr := ev.Release(t.Context(), c, nil, verify.SBOMs{}, pins, store, true); rerr == nil {
+	if rerr := ev.Release(t.Context(), c, nil, verify.SBOMs{}, pins, store); rerr == nil {
 		t.Fatal("Release verified an empty subject list")
 	}
 
-	if verr := ev.VSA(t.Context(), c, nil, pins, store, &verify.EnrichmentDemand{}); verr == nil {
+	if verr := ev.VSA(t.Context(), c, nil, pins, store, verify.EnrichmentDemand{}); verr == nil {
 		t.Fatal("VSA verified an empty subject list")
-	}
-
-	if verr := ev.VSA(t.Context(), c, nil, pins, store, nil); verr == nil {
-		t.Fatal("verdict-only VSA verified an empty subject list")
-	}
-
-	if perr := ev.Release(t.Context(), c, nil, verify.SBOMs{}, pins, store, false); perr == nil {
-		t.Fatal("provenance-only Release verified an empty subject list")
 	}
 }
 

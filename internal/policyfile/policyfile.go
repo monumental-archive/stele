@@ -50,6 +50,7 @@ type Document struct {
 	Permissions        *assert.PermissionsPolicy        `json:"permissions,omitempty"`
 	SignerCertificates *assert.SignerCertificatesPolicy `json:"signerCertificates,omitempty"`
 	Population         *population.Declaration          `json:"population,omitempty"`
+	ReleasesFrom       assert.ReleaseStarts             `json:"releasesFrom,omitempty"`
 	BlastRadius        *assert.BlastRadiusPolicy        `json:"blastRadius,omitempty"`
 	DebtFile           *string                          `json:"debtFile,omitempty"`
 }
@@ -85,7 +86,8 @@ func (d *Document) Verify() *policy.Policy {
 func (d *Document) Assert() *assert.Policy {
 	return &assert.Policy{
 		Issuer: d.Issuer, ProvenanceSigner: d.Trust.Provenance.SignerWorkflow,
-		DebtFile: d.DebtFile, Population: d.Population, Evidence: d.Evidence, BlastRadius: d.BlastRadius,
+		DebtFile: d.DebtFile, Population: d.Population, ReleasesFrom: d.ReleasesFrom,
+		Evidence: d.Evidence, BlastRadius: d.BlastRadius,
 		Tags: d.Tags, Chains: d.Chains, Permissions: d.Permissions,
 		SignerCertificates: d.SignerCertificates, Published: d.Published,
 	}
@@ -115,6 +117,10 @@ func (d *Document) validate() error {
 	}
 
 	if err := d.validateSourceVerdict(); err != nil {
+		return err
+	}
+
+	if err := d.validateCanary(); err != nil {
 		return err
 	}
 
@@ -158,15 +164,33 @@ func (d *Document) validateClassEnrichment() error {
 	return nil
 }
 
-// validateSourceVerdict holds the source-verdict epoch to the tags
-// section. A source verdict binds a SIGNED tag to its commit: owing one
-// while declaring no tag obligation is an obligation nothing can ever
-// meet, and the evidence walk would red every release past the epoch
-// for a reason the policy wrote itself.
+// validateSourceVerdict holds the source verdict to the tags section. A
+// source verdict binds a SIGNED tag to its commit: owing one while
+// declaring no tag obligation is an obligation nothing can ever meet,
+// and the evidence walk would red every release for a reason the policy
+// wrote itself.
 func (d *Document) validateSourceVerdict() error {
-	if d.Evidence != nil && d.Evidence.SourceVerdictFromVersion != nil && d.Tags == nil {
-		return errors.New("evidence.sourceVerdictFromVersion is declared but the policy declares no tags section — " +
+	if d.Evidence != nil && d.Evidence.SourceVerdictBundle != nil && d.Tags == nil {
+		return errors.New("evidence.sourceVerdictBundle is declared but the policy declares no tags section — " +
 			"a source verdict binds a signed tag, and this policy owes none")
+	}
+
+	return nil
+}
+
+// validateCanary holds the blast-radius canary to its repository's
+// start. The walk that must reproduce the canary reads judged releases
+// only, so a canary before the start is one no scan can ever find.
+func (d *Document) validateCanary() error {
+	if d.BlastRadius == nil || d.BlastRadius.Canary == nil {
+		return nil
+	}
+
+	repo, tag := *d.BlastRadius.Canary.Repo, *d.BlastRadius.Canary.Tag
+	if !d.ReleasesFrom.Judged(repo, tag) {
+		return fmt.Errorf("blastRadius.canary names %s %s, which is before the repository's start: "+
+			"releasesFrom[%s] is %s — a release before its start is never scanned, so the canary could never be found",
+			repo, tag, repo, d.ReleasesFrom[repo])
 	}
 
 	return nil

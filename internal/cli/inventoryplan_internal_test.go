@@ -36,14 +36,14 @@ const inventoryPlanPolicy = `{
     "classes": {
       "rust-crate": {
         "bundles": ["attestations-crates.intoto.jsonl"],
-        "assetPrefixes": [{"prefix": "sbom-cargo-", "owedFrom": "1.42.0", "planned": true}],
+        "assetPrefixes": [{"prefix": "sbom-cargo-", "planned": true}],
         "inventory": {"kind": "crates", "artifactSuffix": "-crate"}
       },
       "pgrx-extension": {
         "bundles": ["attestations-extensions.intoto.jsonl"],
         "assetPrefixes": [
           {"prefix": "attestations-extimg-pg"},
-          {"prefix": "sbom-pgrx-", "owedFrom": "1.42.0", "planned": true}
+          {"prefix": "sbom-pgrx-", "planned": true}
         ],
         "inventory": {"kind": "variants", "artifact": "{package}-pg{variant}", "features": ["pg{variant}"],
           "noDefaultFeatures": true}
@@ -282,7 +282,7 @@ func TestDeriveInventoryPlanRefusals(t *testing.T) {
 			args: []string{
 				"inventory-plan", "--class", "rust-crate",
 				"--policy", writeInventoryPlanPolicy(t, strings.Replace(inventoryPlanPolicy,
-					`[{"prefix": "sbom-cargo-", "owedFrom": "1.42.0", "planned": true}]`,
+					`[{"prefix": "sbom-cargo-", "planned": true}]`,
 					`[{"prefix": "sbom-cargo-", "planned": true}, {"prefix": "sbom-crates-", "planned": true}]`, 1)),
 			},
 			code: exitRefused,

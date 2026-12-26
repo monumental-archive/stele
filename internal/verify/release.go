@@ -136,11 +136,7 @@ type decisionPredicate struct {
 //
 // Planned empty declares a release with no plan, and the
 // whole-release invariant applies: exactly one SBOM asset carries the
-// decision. That is every release published before per-artifact
-// inventories existed — grandfathered history proving what it CAN
-// prove, with the epoch that decides which releases plan their
-// inventories being policy data, exactly as the decision obligation
-// itself is.
+// decision.
 type SBOMs struct {
 	// Assets is every SBOM asset on the release — the decision
 	// candidates, a separate list from the build subjects because a
@@ -169,7 +165,7 @@ func Release(
 	// policy asks of it — the provenance half whole, nothing invented
 	// beyond it. Deterministic on the policy, never a try-each.
 	if p.Trust.Decision == nil {
-		return ReleaseProvenance(ctx, p, c, subjects, pins, store, bv, log)
+		return provenanceOnly(ctx, p, c, subjects, pins, store, bv, log)
 	}
 
 	if err := validateSBOMs(sboms); err != nil {
@@ -195,21 +191,13 @@ func Release(
 	return verdict, nil
 }
 
-// ReleaseProvenance is the provenance half of Release alone: every
-// subject covered by verified provenance under the pinned identities,
-// with no release decision demanded. It exists for corpus
-// re-verification over releases that predate the decision mechanism
-// (stele#4) — grandfathered history verifies what it CAN prove, and
-// the epoch that decides which releases owe a decision is policy
-// data, never a try-each.
-func ReleaseProvenance(
+// provenanceOnly is Release where the policy declares no release
+// decision: every subject covered by verified provenance under the
+// pinned identities.
+func provenanceOnly(
 	ctx context.Context, p *policy.Policy, c Coords, subjects []Subject, pins Pins,
 	store *StoreView, bv BundleVerifier, log Logf,
 ) (*ReleaseVerdict, error) {
-	if p.Build == nil {
-		return nil, errors.New("verify: the policy declares no build section — release verification needs one")
-	}
-
 	verdict, prov, err := releaseProvenance(ctx, p, c, subjects, pins, store, bv, log)
 	if err != nil {
 		return nil, err

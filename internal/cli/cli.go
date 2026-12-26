@@ -127,8 +127,8 @@ takes --policy --subjects|--inventories --vex --released [--out --id
 --registry-subjects-out]; derive inventory-plan takes --class --policy
 [--dir --version | --crate-dir --variant] [--out]; derive inventories
 takes --policy --classes --repo --version --created --out-dir
-[--evidence-classes --machinery-version --name --tree --binaries-dir
---expect-revision --variants] [<plan>...]; derive population takes --policy
+[--evidence-classes --name --tree --binaries-dir --expect-revision
+--variants] [<plan>...]; derive population takes --policy
 --org|--repo [--tracks --out]; derive classes takes --policy --classes
 [--given name=value...]; derive commit takes --message-file
 [--minor-types --silent-types]; the other
@@ -186,11 +186,11 @@ chain-append takes --policy --repo --git-dir|--clone --committer
 --links [--ref --remote] and no --machinery-digest or --policy-uri, and
 verifies, appends and pushes those links holding no signing identity;
 emit vsa adds --tag --subjects --sboms --signer-digest
-[--out --git-dir --source-verdict --machinery-version];
-emit source-vsa takes --tag --git-dir --out
---machinery-version; both vsa modes take --policy-ref --policy-repo
---policy-tree in place of --machinery-digest --policy-uri, the ref
-resolved to its commit through one implementation; emit manifest takes --classes --store-vsa
+[--out --git-dir --source-verdict];
+emit source-vsa takes --tag --git-dir --out; both vsa modes take
+--policy-ref --policy-repo --policy-tree in place of
+--machinery-digest --policy-uri, the ref resolved to its commit
+through one implementation; emit manifest takes --classes --store-vsa
 --machinery-tree --assets-dir --bundles-dir --policy
 [--leg-lines --registry-lines --rehearsal --out]
 and none of the above; emit decision takes --policy --classes --proof

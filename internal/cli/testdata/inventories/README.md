@@ -9,7 +9,7 @@ shipped.
 | path | content |
 | --- | --- |
 | `inputs.json` | the publish run's facts: `repo`, `version`, `created`, `name`, `classes`, `evidenceClasses`, `machineryVersion`, `variants`, and `run`, the run the plans came from |
-| `policy.json` | the canon's `slsa/policy.json` at the release's pinned canon, carrying each class's `inventory` declaration, without the `schema` number a policy no longer has (stele#674) |
+| `policy.json` | the canon's `slsa/policy.json` at the release's pinned canon, carrying each class's `inventory` declaration, less the keys a policy no longer has: its `schema` number (stele#674) and every key that said when one mechanism began (stele#677) |
 | `plans/<leg>/plan.json[.golden]` | the plan artifacts, as `gh run download <run> -p 'sbom-plan-*'` lays them out (a capture keeps them byte for byte as `.golden`) |
 | `cargo/index.json` | a list of `{flags, file}`: each closure selection's cargo flags (`""`, `"--features pg16 --no-default-features"`) and the file holding its metadata |
 | `cargo/<file>` | `cargo metadata --format-version 1 --locked <flags>` in the released tree, per selection (a capture keeps it byte for byte as `.json.golden`; biome would refuse a recording past 1 MiB anyway) |
@@ -35,4 +35,7 @@ shipped.
   The run's URL goes into `inputs.json`. The policy is the
   canon's at the run's pin, without its `schema` number, and with
   `canon-inventory.json` adding the inventory declarations the canon
-  swap commits.
+  swap commits. The keys stele#677 removed were deleted from the
+  captured set by hand, and `capture.sh` deletes none of them: a run
+  whose canon pin still declares one is refused by the key's name when
+  the set is loaded. Capture one from a pin that declares starts.

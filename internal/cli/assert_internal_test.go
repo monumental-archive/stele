@@ -1083,20 +1083,13 @@ func tagsWorld(t *testing.T, e *env) string {
 
 // tagsPolicy writes the tag-audit policy: the test document, which
 // protects main, declaring the tag obligation.
-func tagsPolicy(t *testing.T) string {
-	t.Helper()
-
-	return tagsPolicyFrom(t, `{"widget": "v0.1.0"}`)
-}
-
-// tagsPolicyFrom is that policy with the signing epochs given.
-func tagsPolicyFrom(t *testing.T, epochs string) string {
+func tagsPolicy(t *testing.T, unsigned ...string) string {
 	t.Helper()
 
 	return writePolicy(t, withSections(t, testPolicy, evidenceDeclaring("")+`, `+
 		`"tags": {"tagPattern": "^v[0-9]", "taggerName": "release-mint[bot]", `+
 		`"identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"}, `+
-		`"epochs": `+epochs+`}`))
+		`"unsigned": `+string(mustMarshal(t, append([]string{}, unsigned...)))+`}`))
 }
 
 // scriptedTagVerifier accepts every signature — the trust boundary is
@@ -1196,7 +1189,7 @@ func TestAssertTagsUsageRefusals(t *testing.T) {
 		{"assert", "tags", "--org", "acme", "--repo", "acme/widget", "--policy", policy},
 		{"assert", "tags", "--repo", "solo", "--policy", policy},
 		{"assert", "tags", "--repo", "acme/widget"},
-		// Signing epochs declared: the run goes looking for trust
+		// Signatures owed: the run goes looking for trust
 		// material rather than skipping the audit — no local document
 		// takes the TUF origin, which the package fence refuses.
 		{"assert", "tags", "--repo", "acme/widget", "--policy", policy},

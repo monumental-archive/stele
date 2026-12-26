@@ -355,14 +355,8 @@ func (e *engineVerifier) SourceVSA(ctx context.Context, c verify.Coords, envelop
 
 func (e *engineVerifier) Release(
 	ctx context.Context, c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
-	store *verify.StoreView, decision bool,
+	store *verify.StoreView,
 ) error {
-	if !decision {
-		_, err := verify.ReleaseProvenance(ctx, e.vp, c, subjects, pins, store, e.bv, func(string, ...any) {})
-
-		return err
-	}
-
 	_, err := verify.Release(ctx, e.vp, c, subjects, sboms, pins, store, e.bv, func(string, ...any) {})
 
 	return err
@@ -370,7 +364,7 @@ func (e *engineVerifier) Release(
 
 func (e *engineVerifier) VSA(
 	ctx context.Context, c verify.Coords, subjects []verify.Subject, pins verify.Pins,
-	store *verify.StoreView, demand *verify.EnrichmentDemand,
+	store *verify.StoreView, demand verify.EnrichmentDemand,
 ) error {
 	_, err := verify.VSA(ctx, e.vp, c, subjects, pins, store, e.bv, func(string, ...any) {}, demand)
 

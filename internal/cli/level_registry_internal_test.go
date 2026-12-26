@@ -189,11 +189,11 @@ func TestRealManifestNamesTheImage(t *testing.T) {
 func TestRegistrySubjectGuards(t *testing.T) {
 	const (
 		fileDigest = "5555555555555555555555555555555555555555555555555555555555555555"
-		noRegistry = "level: release v1.0.0 names no registry subjects (no manifest, or one that predates them)"
+		noRegistry = "level: release v1.0.0 names no registry subjects (no evidence manifest this build reads)"
 	)
 
-	// The real manifest moved back to schema 4: the format before a
-	// release could name a registry subject, carrying no such entry.
+	// The real manifest moved back to schema 4: the format before this
+	// one, which this build does not read.
 	published := iiifRelease(t)["evidence-manifest.json"]
 	schema4 := bytes.Replace(published, []byte(`"schema":5`), []byte(`"schema":4`), 1)
 	schema4 = bytes.Replace(schema4, []byte(`,{"name":"ghcr.io/monumental-archive/iiif-server",`+
@@ -241,7 +241,7 @@ func TestRegistrySubjectGuards(t *testing.T) {
 			report: "carry no provenance identifying them: [widget]",
 		},
 		{
-			name:   "a manifest that predates registry subjects",
+			name:   "a manifest in an older schema",
 			assets: []string{"checksums.txt", "evidence-manifest.json", "widget"},
 			files: map[string][]byte{
 				"checksums.txt": checksums, "evidence-manifest.json": schema4, "widget": artifact,

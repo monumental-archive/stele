@@ -129,8 +129,8 @@ stele that wrote it ([docs/versioning.md](versioning.md)).
 
 - `unexercisedExceptions` — declared excuses this run did not look for.
   Not a retirement candidate and not an error: a single-repository run
-  answers only for that repository, and a check an epoch exempts was
-  never asked. `declared` only, for the same reason: both buckets
+  answers only for that repository, and a release before its start was
+  never asked anything. `declared` only, for the same reason: both buckets
   address the human holding the committed file.
 
 - `judged` — the collapsed, validated input set the run judged, in the

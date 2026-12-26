@@ -78,9 +78,12 @@ type Deriver struct {
 	SBOMSuffix string
 	Checksums  string
 	Triage     *triage.Policy
-	Forge      gh.Forge
-	Scanner    osv.Scanner
-	Log        Logf
+	// Judged is the policy's declared start: a release before it is
+	// reached by no decision.
+	Judged  sbomwalk.Judged
+	Forge   gh.Forge
+	Scanner osv.Scanner
+	Log     Logf
 }
 
 // Affected derives the document for one decision file's decisions
@@ -107,7 +110,7 @@ func (d *Deriver) Affected(
 	w := &sbomwalk.Walk{Org: d.Org, SBOMSuffix: d.SBOMSuffix, Forge: d.Forge, Scanner: d.Scanner}
 	a := &affected{d: d, decisions: decisions, byRelease: map[string]map[string]bool{}}
 
-	if err := w.Releases(ctx, repos, a.inventory); err != nil {
+	if err := w.Releases(ctx, repos, d.Judged, a.inventory); err != nil {
 		return nil, err
 	}
 

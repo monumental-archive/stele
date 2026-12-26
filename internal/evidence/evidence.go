@@ -7,16 +7,11 @@
 // and two definitions of that drift into a writer whose output the
 // reader refuses (the .github#434 law: share the definition, never
 // share the derivation). What each leg DOES with the document stays
-// its own: the writer renders declared facts, the reader derives
-// obligations from them through the policy epochs, and neither can
-// see the other's half.
+// its own: the writer renders declared facts, the reader holds the
+// release to what the policy asks of them, and neither can see the
+// other's half.
 //
-// Every field is required from the first byte (stele#114): the
-// obligations are derived from machineryVersion through the policy
-// epochs, so a manifest that omits it cannot answer the epochs and
-// would excuse obligations silently. Nothing emitted the manifest
-// before this writer existed, which is why the fields were free to
-// require.
+// Every field is required from the first byte (stele#114).
 //
 // The manifest also TYPES what the release published (stele#156),
 // says which class BUILT each artifact (stele#185) and which TARGET
@@ -49,33 +44,11 @@ import (
 // (stele#223), and to 5 when a release could name what it published to
 // a registry (stele#329).
 //
-// A manifest below this number is HISTORY, and history is admitted by
-// a declared epoch or not at all: the reader answers what that
-// manifest's own schema promised and nothing more, and whether a
-// release of its vintage may still speak that schema is the policy's
-// `manifestSchemaFromVersion` to say (internal/assert). Absent an
-// epoch, only the current schema is admitted — which is the correct
-// default for an adopter with no history to excuse.
+// It is the one shape this build reads (stele#677). A release whose
+// manifest carries another number is refused by that number, and one
+// published before the shape moved is before its repository's declared
+// start: the policy's releasesFrom, read in internal/assert.
 const Schema = 5
-
-// The schema each part of the document arrived at. firstSchema is the
-// oldest shape this reader can answer for at all: below it there is no
-// document to read, because the format did not exist.
-const (
-	firstSchema = 1
-	// entriesFrom: the schema from which a manifest lists what the
-	// release published.
-	entriesFrom = 2
-	// classFrom: the schema from which each artifact names the class
-	// that built it.
-	classFrom = 3
-	// targetFrom: the schema from which each artifact names the build
-	// target that produced it.
-	targetFrom = 4
-	// registryFrom: the schema from which a manifest can name an
-	// artifact the release published somewhere other than its assets.
-	registryFrom = 5
-)
 
 // The entry types — what a released asset IS. The two carry opposite
 // obligations, which is the whole reason the distinction is worth a
@@ -123,8 +96,7 @@ var sha256RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // machinery version that published the release, what it published,
 // what each asset is, which class and target built it, and what it
 // published somewhere other than its own assets — never
-// obligations; those are always derived by the reader through the
-// policy epochs.
+// obligations; those are the policy's.
 type Manifest struct {
 	Schema           *int     `json:"schema"`
 	Classes          []string `json:"classes"`
@@ -210,14 +182,6 @@ func NewEvidence(name, sha256 string) Entry {
 
 // Asset is one entry read back as values — the shape a walk consumes
 // once Validate has proven every field present.
-//
-// Target is empty where the manifest's schema carries no target
-// answer at all. Whether that is the case is Targets()' single
-// spelling of the question, and a consumer must ask it rather than
-// read the empty string as a fact about the artifact: "this release
-// predates target typing" and "this artifact has no target" would
-// otherwise be one value, and the second of them is a state a
-// schema-4 manifest cannot contain.
 type Asset struct {
 	Name   string
 	SHA256 string
@@ -225,8 +189,7 @@ type Asset struct {
 }
 
 // New builds a valid manifest or refuses — the only constructor, so
-// an invalid manifest exists nowhere on the writing side. It always
-// writes the CURRENT schema: history is read, never written.
+// an invalid manifest exists nowhere on the writing side.
 func New(classes []string, storeVSA bool, machineryVersion string, entries []Entry) (*Manifest, error) {
 	schema := Schema
 	m := &Manifest{
@@ -244,15 +207,6 @@ func New(classes []string, storeVSA bool, machineryVersion string, entries []Ent
 	return m, nil
 }
 
-// Current reports whether this manifest speaks the schema this build
-// writes. A manifest that does not is readable for exactly what its
-// own schema promised — nothing is decoded two ways — and whether a
-// release of its vintage may still speak it is the epoch's question,
-// which lives in the policy the caller holds and not here.
-func (m *Manifest) Current() bool {
-	return m.Schema != nil && *m.Schema == Schema
-}
-
 // Subjects lists the entries typed as build subjects, in the order
 // the manifest carries them — the population a reproducibility walk
 // judges. READ from the manifest's own typing: a walk that re-derived
@@ -261,104 +215,45 @@ func (m *Manifest) Subjects() []Asset {
 	return m.subjects(nil)
 }
 
-// Registers reports whether this manifest's schema can name what the
-// release published outside its assets — the ONE spelling of that
-// question, for the reason Attributes is. A walk asks it to tell "this
-// release published nothing to a registry" apart from "this document
-// could not say": only the second may send a walk to another source.
-func (m *Manifest) Registers() bool {
-	return m.Schema != nil && *m.Schema >= registryFrom
-}
-
 // RegistrySubjects lists the artifacts the release published
 // somewhere other than its assets, in the order the manifest carries
-// them. ok=false means this manifest's schema cannot name one (below
-// 5) — "no answer", which a caller must never read as "none".
-func (m *Manifest) RegistrySubjects() ([]Asset, bool) {
-	if !m.Registers() {
-		return nil, false
-	}
-
-	return m.typed(TypeRegistrySubject, nil), true
-}
-
-// Attributes reports whether this manifest's schema says which class
-// built each artifact. It is the ONE spelling of that question: a
-// second reading of the same schema number would let two callers
-// disagree about whether a document attributes, which is the class of
-// defect the shared-definition law exists to remove.
-func (m *Manifest) Attributes() bool {
-	return m.Schema != nil && *m.Schema >= classFrom
-}
-
-// Targets reports whether this manifest's schema says which target
-// produced each artifact — Attributes' sibling, one grain finer, and
-// the ONE spelling of that question for the same reason.
-//
-// A walk asks it to tell "no artifact carries this target" apart from
-// "this document cannot say": the first is a declaration naming a
-// target the release did not build, the second is a release published
-// before targets were typed, and a caller that read them as one fact
-// would report a stale matrix value and an old release identically.
-func (m *Manifest) Targets() bool {
-	return m.Schema != nil && *m.Schema >= targetFrom
+// them.
+func (m *Manifest) RegistrySubjects() []Asset {
+	return m.typed(TypeRegistrySubject, nil)
 }
 
 // SubjectsOf narrows Subjects to the artifacts ONE class built — the
-// population a per-class rebuild is judged against. ok=false means
-// this manifest carries no class answer (a schema below 3), and the
-// caller must SAY so rather than silently narrow or widen a
-// population it cannot scope: an empty result and "no answer" are
-// different facts, and conflating them is how a rebuild nobody ran
-// reads as a rebuild that found nothing.
-func (m *Manifest) SubjectsOf(class string) ([]Asset, bool) {
-	if !m.Attributes() {
-		return nil, false
-	}
-
-	return m.subjects(&class), true
+// population a per-class rebuild is judged against.
+func (m *Manifest) SubjectsOf(class string) []Asset {
+	return m.subjects(&class)
 }
 
 // ArtifactClasses maps each artifact's name — an asset's or a registry
-// subject's — to the class that built it. ok=false means this manifest's schema cannot
-// attribute at all (below 3) — the same "no answer" SubjectsOf keeps,
-// and for the same reason: a consumer that read an empty map as "no
-// artifact owes anything class-specific" would excuse obligations a
-// class-attributed manifest does state.
+// subject's — to the class that built it.
 //
 // The key is the NAME. Validate has proven an asset's name unique, and
 // that registry subjects sharing one — a repository published at
 // several digests — share their class, so the map has one answer per
 // name; digests are not unique by construction, because two
 // identically built artifacts share one.
-func (m *Manifest) ArtifactClasses() (map[string]string, bool) {
-	if !m.Attributes() {
-		return nil, false
-	}
-
+func (m *Manifest) ArtifactClasses() map[string]string {
 	out := make(map[string]string, len(m.Entries))
 
 	for i := range m.Entries {
-		e := &m.Entries[i]
-		if e.Name == nil || e.Type == nil || *e.Type == TypeEvidence || e.Class == nil {
-			continue
+		if e := &m.Entries[i]; *e.Type != TypeEvidence {
+			out[*e.Name] = *e.Class
 		}
-
-		out[*e.Name] = *e.Class
 	}
 
-	return out, true
+	return out
 }
 
 // Pins maps every ASSET entry's name to the bytes it pins — the
 // manifest's whole half of the release's asset pinning, documents
 // included and registry subjects not, because a registry subject is
-// not an asset and no checksum manifest can name it,
-// so a cross-check against the release's checksum manifest asks about
-// everything both documents name (stele#219). ok=false means this
-// manifest's schema carries no entries at all (below 2), which is
-// "cannot pin", a different fact from "pins nothing" — only the first
-// may excuse the cross-check.
+// not an asset and no checksum manifest can name it, so a cross-check
+// against the release's checksum manifest asks about everything both
+// documents name (stele#219).
 //
 // The key is the asset NAME for the same reason ArtifactClasses uses
 // it: Validate has proven names unique across entries, while digests
@@ -366,23 +261,17 @@ func (m *Manifest) ArtifactClasses() (map[string]string, bool) {
 // artifacts share one. Keying by digest would collide exactly those
 // two artifacts into one answer, which is the failure this
 // cross-check exists to detect rather than commit.
-func (m *Manifest) Pins() (map[string]string, bool) {
-	if m.Schema == nil || *m.Schema < entriesFrom {
-		return nil, false
-	}
-
+func (m *Manifest) Pins() map[string]string {
 	out := make(map[string]string, len(m.Entries))
 
 	for i := range m.Entries {
-		e := &m.Entries[i]
-		if e.Name == nil || e.SHA256 == nil || e.Type == nil || *e.Type == TypeRegistrySubject {
-			continue
+		//mutants:equivalent conditional_binary 26 != < every other type sorts before it
+		if e := &m.Entries[i]; *e.Type != TypeRegistrySubject {
+			out[*e.Name] = *e.SHA256
 		}
-
-		out[*e.Name] = *e.SHA256
 	}
 
-	return out, true
+	return out
 }
 
 // Declares reports whether the release named this class among the
@@ -396,23 +285,14 @@ func (m *Manifest) Declares(class string) bool {
 // Validate holds the shared shape rules. Both legs call it: the
 // writer before rendering, the reader after decoding, so what leaves
 // one is what the other admits — by construction, not by review.
-//
-// It validates against the manifest's OWN declared schema, because
-// that is what the document promised when it shipped. This is not a
-// dual-version reader: every field is decoded exactly one way, and
-// what a schema number selects is which fields are PROMISED, never
-// how any of them is read. A manifest carrying a field its schema
-// does not promise is refused as loudly as one missing a field its
-// schema does — a document that lies about its own format is worse
-// than one that is merely old.
 func (m *Manifest) Validate() error {
-	if m.Schema == nil || m.StoreVSA == nil || m.MachineryVersion == nil || len(m.Classes) == 0 {
-		return errors.New("evidence: schema, classes, storeVsa and machineryVersion are all required")
+	if m.StoreVSA == nil || m.MachineryVersion == nil || len(m.Classes) == 0 {
+		return errors.New("evidence: classes, storeVsa and machineryVersion are all required")
 	}
 
-	if *m.Schema < firstSchema || *m.Schema > Schema {
-		return fmt.Errorf("evidence: schema %d is not a manifest schema this build reads (%d through %d)",
-			*m.Schema, firstSchema, Schema)
+	if !*m.StoreVSA {
+		return errors.New("evidence: storeVsa is false — a release's verdicts are read from the attestation" +
+			" store, and one that publishes them as assets is not a shape this build reads")
 	}
 
 	seen := make(map[string]bool, len(m.Classes))
@@ -430,26 +310,19 @@ func (m *Manifest) Validate() error {
 	}
 
 	if _, err := semver.NewVersion(*m.MachineryVersion); err != nil {
-		return fmt.Errorf("evidence: machineryVersion %q: %w — a declaration that cannot answer the policy"+
-			" epochs excuses nothing silently", *m.MachineryVersion, err)
+		return fmt.Errorf("evidence: machineryVersion %q: %w", *m.MachineryVersion, err)
 	}
 
 	return m.validateEntries(seen)
 }
 
-// Parse decodes and validates one manifest at whatever schema it
-// declares — the reader's entry, and the writer's own post-render
-// check: what the writer verifies is the rendered bytes read back
-// through this same seam, never its own bookkeeping.
-//
-// The schema number is READ, never judged against the present: which
-// schemas a release may still speak is a question about WHEN it was
-// published, the epoch answers it, and the epoch is policy. A caller
-// holding one asks Current(); a caller holding none is reading a
-// document it did not fetch through the org's contract and takes the
-// manifest for what it says it is.
+// Parse decodes and validates one manifest — the reader's entry, and
+// the writer's own post-render check: what the writer verifies is the
+// rendered bytes read back through this same seam, never its own
+// bookkeeping. A manifest in another schema is refused by its number,
+// before a field this build does not know can refuse it first.
 func Parse(raw []byte) (*Manifest, error) {
-	m, err := jsonx.DecodeBytes[Manifest](raw)
+	m, err := jsonx.DecodeVersioned[Manifest](raw, Schema)
 	if err != nil {
 		return nil, fmt.Errorf("evidence: %w", err)
 	}
@@ -477,51 +350,30 @@ func (m *Manifest) subjects(class *string) []Asset {
 	return m.typed(TypeBuildSubject, class)
 }
 
-// typed is the one entry filter: every entry of one type, narrowed to
-// a class where one is given.
+// typed is the one filter over artifacts: every entry of one artifact
+// type, narrowed to a class where one is given.
 func (m *Manifest) typed(entryType string, class *string) []Asset {
 	var out []Asset
 
 	for i := range m.Entries {
 		e := &m.Entries[i]
-		if e.Name == nil || e.SHA256 == nil || e.Type == nil || *e.Type != entryType {
+		if *e.Type != entryType || class != nil && *e.Class != *class {
 			continue
 		}
 
-		if class != nil && (e.Class == nil || *e.Class != *class) {
-			continue
-		}
-
-		a := Asset{Name: *e.Name, SHA256: *e.SHA256}
-		if e.Target != nil {
-			a.Target = *e.Target
-		}
-
-		out = append(out, a)
+		out = append(out, Asset{Name: *e.Name, SHA256: *e.SHA256, Target: *e.Target})
 	}
 
 	return out
 }
 
-// validateEntries holds the typing rules, against what this
-// manifest's own schema promised. Every entry names an asset, pins
-// its bytes, says what it is, and — from schema 3 — says which
-// declared class built it and — from schema 4 — which target it was
-// built for; a manifest carrying an entry that fails any of those is
-// refused whole, because the failure mode this typing exists to
-// prevent is precisely an asset landing in a population it does not
-// belong to.
+// validateEntries holds the typing rules. Every entry names an asset,
+// pins its bytes and says what it is, and an artifact says which
+// declared class built it and which target it was built for; a manifest
+// carrying an entry that fails any of those is refused whole, because
+// the failure mode this typing exists to prevent is precisely an asset
+// landing in a population it does not belong to.
 func (m *Manifest) validateEntries(declared map[string]bool) error {
-	if *m.Schema < entriesFrom {
-		if len(m.Entries) != 0 {
-			return fmt.Errorf("evidence: schema %d carries no entries, and this manifest has %d — a"+
-				" document that lies about its own format reads worse than an old one",
-				*m.Schema, len(m.Entries))
-		}
-
-		return nil
-	}
-
 	if len(m.Entries) == 0 {
 		return errors.New("evidence: entries is required — a manifest that lists nothing says nothing about" +
 			" what the release published")
@@ -621,16 +473,13 @@ func (m *Manifest) validateEntry(i int, e *Entry, declared map[string]bool) erro
 	case *e.Type != TypeBuildSubject && *e.Type != TypeEvidence && *e.Type != TypeRegistrySubject:
 		return fmt.Errorf("evidence: entries[%d] (%s): type %q is none of %q, %q and %q — the vocabulary is"+
 			" closed on purpose", i, *e.Name, *e.Type, TypeBuildSubject, TypeEvidence, TypeRegistrySubject)
-	case *e.Type == TypeRegistrySubject && !m.Registers():
-		return fmt.Errorf("evidence: entries[%d] (%s) is a %s, which schema %d does not have — a document"+
-			" that lies about its own format reads worse than an old one", i, *e.Name, TypeRegistrySubject, *m.Schema)
 	}
 
 	if err := m.validateEntryClass(i, e, declared); err != nil {
 		return err
 	}
 
-	return m.validateEntryTarget(i, e)
+	return validateEntryTarget(i, e)
 }
 
 // validateEntryClass holds the class rules. A class is owed by an
@@ -640,16 +489,6 @@ func (m *Manifest) validateEntry(i int, e *Entry, declared map[string]bool) erro
 // an entry claiming a class the release did not ship is incoherent
 // about its own document, and the check needs no policy to make it.
 func (m *Manifest) validateEntryClass(i int, e *Entry, declared map[string]bool) error {
-	if *m.Schema < classFrom {
-		if e.Class != nil {
-			return fmt.Errorf("evidence: entries[%d] (%s) carries a class, which schema %d does not have"+
-				" — a document that lies about its own format reads worse than an old one",
-				i, *e.Name, *m.Schema)
-		}
-
-		return nil
-	}
-
 	if *e.Type == TypeEvidence {
 		if e.Class != nil {
 			return fmt.Errorf("evidence: entries[%d] (%s) is %s and carries class %q — a document ABOUT the"+
@@ -673,9 +512,8 @@ func (m *Manifest) validateEntryClass(i int, e *Entry, declared map[string]bool)
 }
 
 // validateEntryTarget holds the target rules: the class rules one
-// grain finer, deliberately the same shape — owed by an artifact,
-// refused on a document, and refused outright by a schema that never
-// had the field.
+// grain finer, deliberately the same shape — owed by an artifact and
+// refused on a document.
 //
 // There is no declared list to check the name against, and inventing
 // one would be this tool holding an opinion about the publisher's
@@ -684,17 +522,7 @@ func (m *Manifest) validateEntryClass(i int, e *Entry, declared map[string]bool)
 // nobody wrote down falls out of every target-scoped rebuild in
 // silence — the same defect as an unattributed artifact one field
 // over.
-func (m *Manifest) validateEntryTarget(i int, e *Entry) error {
-	if *m.Schema < targetFrom {
-		if e.Target != nil {
-			return fmt.Errorf("evidence: entries[%d] (%s) carries a target, which schema %d does not have"+
-				" — a document that lies about its own format reads worse than an old one",
-				i, *e.Name, *m.Schema)
-		}
-
-		return nil
-	}
-
+func validateEntryTarget(i int, e *Entry) error {
 	if *e.Type == TypeEvidence {
 		if e.Target != nil {
 			return fmt.Errorf("evidence: entries[%d] (%s) is %s and carries target %q — a document ABOUT the"+

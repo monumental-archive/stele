@@ -113,15 +113,13 @@ written. A chain note is mutable and unattested, so a number moving
 means re-emitting the ledger. **A published manifest cannot be
 re-emitted at all**: it is an immutable release asset, pinned by digest
 in the release's checksum manifest and attested under the signer's
-identity at release time. So the manifest's number is carried by a
-declared epoch instead — the policy's `manifestSchemaFromVersion` names
-the machinery version from which a release owes the current schema,
-below which an older manifest is read for exactly what its own schema
-promised (stele#185). That is still not a dual-version reader: every
-field is decoded one way, and the number selects which fields were
-PROMISED, never how any of them is read. The reader refuses a manifest
-carrying a field its schema never had as loudly as one missing a field
-its schema owed.
+identity at release time. So the number selects nothing: the reader
+implements the one schema it writes and refuses any other by its number.
+A release in another shape is before its repository's declared start,
+the policy's
+[`releasesFrom`](policy-schema.md#releasesfrom), and a change of shape
+moves each start to the first release published in the new one
+(stele#677).
 
 ## Predicate type URIs
 
@@ -159,14 +157,17 @@ namespace and spelling are the adopter's, only the number is fixed.
 versioned by their owners. They are never bumped here, whatever their
 field sets do.
 
-## Obligations rhyme: when an obligation begins
+## When an obligation begins
 
 A declared obligation needs an answer to "from when" for the same
-reason a format needs a version: the corpus contains history from
-before the mechanism existed. That question is tracked separately as
-stele#109 — the direction there is that a new declared obligation
-ships with its epoch field required, so "declared but unanswerable
-over history" is unrepresentable. It also conditions predicate-URI
-bumps: a bumped URI makes pre-bump attestations unfindable (one
-predicate type per obligation, no dual reader), so the bump is free
-only where the pre-bump releases carry an epoch exemption anyway.
+reason a stored format needs a number: releases exist from before it.
+There is one answer for all of them. A repository declares its first
+judged release ([`releasesFrom`](policy-schema.md#releasesfrom)), and
+every release from there owes everything the policy declares. An
+organisation that adds an obligation moves the starts to the first
+releases that carry it.
+
+It also conditions predicate-URI bumps: a bumped URI makes pre-bump
+attestations unfindable (one predicate type per obligation, no dual
+reader), so a bump moves the starts to the first releases signed under
+the new URI.

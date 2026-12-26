@@ -33,12 +33,12 @@ const inventoriesPolicy = `{
     "classes": {
       "rust-crate": {
         "bundles": ["attestations-crates.intoto.jsonl"],
-        "assetPrefixes": [{"prefix": "sbom-cargo-", "owedFrom": "1.0.0", "planned": true}],
+        "assetPrefixes": [{"prefix": "sbom-cargo-", "planned": true}],
         "inventory": {"kind": "crates", "artifactSuffix": "-crate"}
       },
       "pgrx-extension": {
         "bundles": ["attestations-extensions.intoto.jsonl"],
-        "assetPrefixes": [{"prefix": "sbom-pgrx-", "owedFrom": "1.0.0", "planned": true}],
+        "assetPrefixes": [{"prefix": "sbom-pgrx-", "planned": true}],
         "inventory": {"kind": "variants", "artifact": "{package}-pg{variant}", "features": ["pg{variant}"],
           "noDefaultFeatures": true}
       },
@@ -140,7 +140,7 @@ func inventoriesArgsFor(t *testing.T, classes, outDir string, extra ...string) [
 
 // withPlans adds the judgment's inputs and the plan files.
 func withPlans(evidence string, plans []string) []string {
-	return append([]string{"--evidence-classes", evidence, "--machinery-version", "1.2.0"}, plans...)
+	return append([]string{"--evidence-classes", evidence}, plans...)
 }
 
 // TestDeriveInventoriesFromPlans: the judged set derives one document
@@ -565,9 +565,23 @@ func TestDeriveInventoriesUsage(t *testing.T) {
 			"plans without their judgment's inputs",
 			base("", "plan.json"),
 			exitUsage,
-			"--evidence-classes and --machinery-version are required to judge the plans",
+			"--evidence-classes is required to judge the plans",
 		},
 		{"an unknown flag", base("", "--nope"), exitUsage, "flag provided but not defined: -nope"},
+		{
+			"the machinery version selects nothing, so it is no flag",
+			base("", "--machinery-version", "v1.0.0"),
+			exitUsage,
+			"flag provided but not defined: -machinery-version",
+		},
+		{
+			// The judgment's classes alone are no usage error: the run
+			// goes on to read its policy.
+			"evidence classes with no plan to judge",
+			append(base("--policy", "--evidence-classes", "rust-crate"), "--policy", notAPolicy),
+			exitRefused,
+			"derive inventories: " + notAPolicy + ":",
+		},
 		{
 			"a policy that does not load",
 			append(base("--policy"), "--policy", notAPolicy),

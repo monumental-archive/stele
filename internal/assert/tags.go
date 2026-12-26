@@ -5,14 +5,14 @@
 // consulted — it cannot judge gitsign's x509-in-the-PGP-slot and
 // reports every signed tag unsigned (measured).
 //
-// THE DECLARED EPOCH IS THE POPULATION, and the only selector
-// (stele#208). A tag before its repository's epoch is an EXCLUSION:
-// the organisation has said it owes nothing there, so it produces
-// nothing — no check, no finding, no count. Every tag from the epoch
-// onward is a member, and a member is judged or is loudly
-// unjudgeable; it is never silently absent. `pending` — declared
-// unsigned — puts every release tag in the population and asks none
-// of them for a signature.
+// THE DECLARED START IS THE POPULATION, and the only selector
+// (stele#208, stele#677). A tag before its repository's start is an
+// EXCLUSION: the organisation has said nothing before it is judged, so
+// it produces nothing — no check, no finding. Every tag from the start
+// onward is a member, and a member is judged or is loudly unjudgeable;
+// it is never silently absent. A repository named in tags.unsigned has
+// its tags judged like any other, and none of them is asked for a
+// signature.
 //
 // A ledger's founded genesis bounds ONE obligation, never the
 // population (the stele#208 defect: a derived bound doing a
@@ -44,11 +44,8 @@ import (
 	"maps"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/Masterminds/semver/v3"
 
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gitrepo"
@@ -63,12 +60,6 @@ import (
 type TagVerifier interface {
 	// Verify proves the signature over the payload to at least the
 	// given floor and returns the proof it reached.
-	//
-	// The floor is per TAG, not per run (stele#186): a mint gains the
-	// capability to prove more partway through a repository's history,
-	// and the tags before that point are not defective. A run-wide
-	// floor could only be the lowest any tag can meet, which is a
-	// floor nothing rises above.
 	Verify(ctx context.Context, payload, signature []byte, floor string) (TagProof, error)
 }
 
@@ -89,7 +80,6 @@ type TagProof struct {
 // The tag audit's assertions: one per obligation, so an exception can
 // name the single check it excuses.
 const (
-	assertTagEpoch     = "tag:epoch"
 	assertTagAnnotated = "tag:annotated"
 	assertTagTagger    = "tag:tagger"
 	assertTagSignature = "tag:signature"
@@ -117,8 +107,8 @@ func Tags(
 	}
 
 	w := &tagsWalk{
-		pol: tp, org: pop.Owner(), git: git, tv: tv, branches: branches, j: j, log: log,
-		tagRE: regexp.MustCompile(*tp.TagPattern), floors: map[string]int{},
+		pol: tp, starts: pol.ReleasesFrom, org: pop.Owner(), git: git, tv: tv, branches: branches, j: j, log: log,
+		tagRE: regexp.MustCompile(*tp.TagPattern),
 	}
 
 	for _, repo := range repos {
@@ -130,47 +120,26 @@ func Tags(
 	facts := append(append(append(append([]report.Fact{}, runFacts...), w.reconciliation()...),
 		w.unreachable...), fetchFacts(git)...)
 
-	// A raised floor is only proven by a run that PROVED tags on both
-	// sides of it, so the run reports how many it proved at each —
-	// sorted, so the fact does not depend on map order. Refused tags
-	// are absent by construction: the counter moves after a verdict,
-	// and a tag that did not verify proves no regime.
-	if tp.ProofFloor.Raised() {
-		names := make([]string, 0, len(w.floors))
-		for floor := range w.floors {
-			names = append(names, floor)
-		}
-
-		sort.Strings(names)
-
-		for _, floor := range names {
-			facts = append(facts, report.Fact{
-				Name: "tagsProvenAt:" + floor, Value: strconv.Itoa(w.floors[floor]),
-			})
-		}
-	}
-
 	// The population is what the DECLARATION holds, never what the walk
 	// managed to judge: a member the ledger could not answer for is
 	// covered by this run and says so, and counting only the judged
 	// would hide exactly the narrowing stele#208 found. Excluded tags
 	// are absent from it by construction — an exclusion produces no
 	// count.
-	pop2 := report.PopulationFromListing(w.total().members(), "release tags from the declared signing epochs")
+	pop2 := report.PopulationFromListing(w.total().members(), "release tags from each repository's start")
 
 	return report.Seal("assert tags", pop.Subject(), pop2, j,
 		report.NoCanary(), report.NoJudgedSet(), facts...), nil
 }
 
 // tagCount is one repository's reconciliation of the forge listing
-// against the declaration: what was listed, what the epoch excluded,
+// against the declaration: what was listed, what the start excluded,
 // and what the walk was able to say about the rest. Every member
 // lands in exactly one of judged and unjudgeable, so the four numbers
 // close — `listed = excluded + judged + unjudgeable` — and a run that
 // silently dropped members could not balance.
 type tagCount struct {
 	repo        string
-	epoch       string
 	listed      int
 	excluded    int
 	judged      int
@@ -188,6 +157,7 @@ const factsPerRepo = 4
 
 type tagsWalk struct {
 	pol      *TagsPolicy
+	starts   ReleaseStarts
 	org      string
 	git      GitReader
 	tv       TagVerifier
@@ -195,15 +165,9 @@ type tagsWalk struct {
 	j        *report.Journal
 	log      Logf
 	tagRE    *regexp.Regexp
-	// counts holds one reconciliation per repository whose epoch the
-	// policy declares, in walk order. A repository with no declared
-	// epoch has no population to reconcile — its finding is the whole
-	// account of it.
+	// counts holds one reconciliation per repository that releases
+	// tags, in walk order.
 	counts []tagCount
-	// floors counts the tags PROVEN at each declared floor — the fact
-	// that says which regimes a run actually covered, rather than
-	// which the policy declared.
-	floors map[string]int
 	// unreachable is one fact per repository whose ledger the walk
 	// read: how many of its links no branch and no tag reaches
 	// (stele#408) — counted on every run, zero included, so a ledger
@@ -244,7 +208,7 @@ func (w *tagsWalk) reconciliation() []report.Fact {
 	}
 
 	t := w.total()
-	w.log("assert: tags: %d tag(s) listed, %d excluded before a declared epoch, "+
+	w.log("assert: tags: %d tag(s) listed, %d excluded before a declared start (releasesFrom), "+
 		"%d in population: %d judged, %d unjudgeable",
 		t.listed, t.excluded, t.members(), t.judged, t.unjudgeable)
 
@@ -269,39 +233,30 @@ func (w *tagsWalk) repo(ctx context.Context, repo string) error {
 		return nil
 	}
 
-	epoch, declared := w.pol.Epochs[repo]
-	if c := w.j.Check(w.org+"/"+repo, assertTagEpoch); !declared {
-		c.Diverged("the repository releases tags but the policy declares no signing epoch for it")
-		w.log("assert: tags: %s: %d tag(s) listed, no declared signing epoch: "+
-			"none of them can be placed in a population", repo, len(listed))
-
-		return nil
-	}
-
-	count, err := w.split(ctx, repo, epoch, listed)
+	count, err := w.split(ctx, repo, listed)
 	if err != nil {
 		return err
 	}
 
 	w.counts = append(w.counts, count)
 	w.log("assert: tags: %s: %d tag(s) listed, %d excluded %s, %d in population: %d judged, %d unjudgeable",
-		count.repo, count.listed, count.excluded, epochClause(count.epoch),
+		count.repo, count.listed, count.excluded, w.starts.clause(repo),
 		count.members(), count.judged, count.unjudgeable)
 
 	return nil
 }
 
-// split divides one repository's listing at its declared epoch and
+// split divides one repository's listing at its declared start and
 // judges the population half. The ledger is read only when there is a
-// member to judge — a repository whose whole listing predates its
-// epoch owes nothing and is asked nothing.
-func (w *tagsWalk) split(ctx context.Context, repo, epoch string, listed []gitrepo.TagRef) (tagCount, error) {
-	count := tagCount{repo: repo, epoch: epoch, listed: len(listed)}
+// member to judge — a repository whose whole listing is before its
+// start owes nothing and is asked nothing.
+func (w *tagsWalk) split(ctx context.Context, repo string, listed []gitrepo.TagRef) (tagCount, error) {
+	count := tagCount{repo: repo, listed: len(listed)}
 
 	admitted := make([]gitrepo.TagRef, 0, len(listed))
 
 	for _, ref := range listed {
-		if inPopulation(ref.Name, epoch) {
+		if w.starts.Judged(repo, ref.Name) {
 			admitted = append(admitted, ref)
 
 			continue
@@ -320,7 +275,7 @@ func (w *tagsWalk) split(ctx context.Context, repo, epoch string, listed []gitre
 	}
 
 	for _, ref := range admitted {
-		judged, terr := w.tag(ctx, repo, ref, epoch, horizon)
+		judged, terr := w.tag(ctx, repo, ref, horizon)
 		if terr != nil {
 			return count, terr
 		}
@@ -470,7 +425,7 @@ func (w *tagsWalk) witnesses(ctx context.Context, repo, subject, target string, 
 // obligation it owes reached a verdict. False is the loud case, never
 // the quiet one: the tag is named, counted and excused, never dropped.
 func (w *tagsWalk) tag(
-	ctx context.Context, repo string, ref gitrepo.TagRef, epoch string, h chainHorizon,
+	ctx context.Context, repo string, ref gitrepo.TagRef, h chainHorizon,
 ) (bool, error) {
 	subject := repo + "@" + ref.Name
 
@@ -492,13 +447,10 @@ func (w *tagsWalk) tag(
 		c.Diverged(fmt.Sprintf("tagger %q is not the minting identity %q", obj.Tagger, *w.pol.TaggerName))
 	}
 
-	// Membership and the signing obligation come from ONE reading of
-	// the epoch: every member owes a signature unless its repository
-	// declared it has not begun signing, so "inside the population" and
-	// "owes a signature" cannot drift apart (they did, and the drift is
-	// stele#208).
-	if epoch != EpochPending {
-		w.signature(ctx, subject, obj, w.pol.ProofFloor.FloorFor(repo, ref.Name))
+	// Every member owes a signature unless its repository declared it
+	// has not begun signing.
+	if w.pol.Signs(repo) {
+		w.signature(ctx, subject, obj)
 	}
 
 	judged, err := w.link(ctx, repo, subject, target, h)
@@ -560,12 +512,12 @@ func (w *tagsWalk) resolveTarget(
 }
 
 // signature judges the signing obligation on one annotated tag,
-// against the floor that tag owes.
-func (w *tagsWalk) signature(ctx context.Context, subject string, obj *gitrepo.TagObject, floor string) {
+// against the declared floor.
+func (w *tagsWalk) signature(ctx context.Context, subject string, obj *gitrepo.TagObject) {
 	c := w.j.Check(subject, assertTagSignature)
 
 	if len(obj.Signature) == 0 {
-		c.Diverged("unsigned tag inside the declared signing epoch")
+		c.Diverged("unsigned tag — tags.unsigned does not name its repository")
 
 		return
 	}
@@ -575,6 +527,8 @@ func (w *tagsWalk) signature(ctx context.Context, subject string, obj *gitrepo.T
 	// signing time and the identity, and a prefix that picks one of
 	// them misreports the others (stele#167, where a clock
 	// disagreement surfaced as an untrusted chain).
+	floor := *w.pol.ProofFloor.Floor
+
 	proof, err := w.tv.Verify(ctx, obj.Payload, obj.Signature, floor)
 	if err != nil {
 		c.Diverged("signature refused: " + err.Error())
@@ -582,51 +536,7 @@ func (w *tagsWalk) signature(ctx context.Context, subject string, obj *gitrepo.T
 		return
 	}
 
-	w.floors[floor]++
-
 	// The floor is logged beside the depth because they are different
-	// facts: what was owed, and what was proven. A run that reports
-	// only the depth cannot be read as evidence that the raised floor
-	// bound anything.
+	// facts: what was owed, and what was proven.
 	w.log("assert: tags: %s signature %s (floor %s) observed %s", subject, proof.Depth, floor, proof.Observed)
-}
-
-// inPopulation reports whether one tag is a member of the population
-// the organisation declared: from its repository's signing epoch
-// onward, or every release tag of a repository that has declared it
-// has not begun signing at all.
-//
-// `pending` admits the whole listing on purpose. It says a repository
-// signs no tags YET, which is a statement about one obligation — the
-// tagger role and the chain link are owed whatever the mint has begun
-// doing, and reading `pending` as an empty population would make a
-// declaration of scope silently remove a repository from sight.
-func inPopulation(tag, epoch string) bool {
-	return epoch == EpochPending || tagAtOrAfter(tag, epoch)
-}
-
-// epochClause names the declaration an exclusion count came from. The
-// reconciliation is unreadable without it: zero excluded means "the
-// epoch is the first tag" and "no epoch bounds this listing at all",
-// and those are different claims about the same number.
-func epochClause(epoch string) string {
-	if epoch == EpochPending {
-		return "before an epoch (none declared: pending)"
-	}
-
-	return "before epoch " + epoch
-}
-
-// tagAtOrAfter reports whether the tag sits at or after the epoch
-// tag in version order. An unparsable version fails toward the
-// stricter obligation — it owes a signature.
-func tagAtOrAfter(tag, epoch string) bool {
-	tv, terr := semver.NewVersion(strings.TrimPrefix(tag, "v"))
-	ev, eerr := semver.NewVersion(strings.TrimPrefix(epoch, "v"))
-
-	if terr != nil || eerr != nil {
-		return true
-	}
-
-	return !tv.LessThan(ev)
 }

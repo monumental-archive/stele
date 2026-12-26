@@ -102,15 +102,6 @@ func registerSourceVerdictFlags(fs *flag.FlagSet, ea *emitArgs) {
 	fs.StringVar(&ea.sourceVerdictIn, "source-verdict", "",
 		"the source verdict envelope the release published, from `emit source-vsa`, read and held against the "+
 			"release's own commit (required when the policy owes one for the tag)")
-	registerMachineryVersion(fs, ea)
-}
-
-// registerMachineryVersion is the one spelling of the input "owed" is
-// read against, on both modes.
-func registerMachineryVersion(fs *flag.FlagSet, ea *emitArgs) {
-	fs.StringVar(&ea.machineryVersion, "machinery-version", "",
-		"the version of the release machinery this release runs — what evidence.sourceVerdictFromVersion is "+
-			"read against (required when the policy declares it)")
 }
 
 // registerEmitSourceVSAFlags is `emit source-vsa`'s surface: the tag, the
@@ -120,7 +111,6 @@ func registerEmitSourceVSAFlags(fs *flag.FlagSet, ea *emitArgs) {
 	fs.StringVar(&ea.gitDir, "git-dir", "",
 		"local clone with the protected branches, their notes refs and the tag fetched (required)")
 	fs.StringVar(&ea.out, "out", "", "write the signed source verdict envelope here (required)")
-	registerMachineryVersion(fs, ea)
 }
 
 // loadSourceVerdict decides, for `emit vsa`, whether the policy owes a
@@ -129,11 +119,7 @@ func registerEmitSourceVSAFlags(fs *flag.FlagSet, ea *emitArgs) {
 // nothing is read and the flag is refused: an envelope nobody owes is
 // a caller that misread its policy.
 func (ea *emitArgs) loadSourceVerdict() error {
-	duty, err := ea.sourceVerdictOwed()
-	if err != nil {
-		return err
-	}
-
+	duty := ea.sourceVerdictOwed()
 	if !duty.Owed {
 		if ea.sourceVerdictIn != "" {
 			return fmt.Errorf("--source-verdict was given, but this release owes no source verdict: %s", duty.Why)
@@ -185,17 +171,12 @@ func (ea *emitArgs) loadSourceVSA() error {
 	case ap.Tags == nil:
 		return errors.New("the policy declares no tags section — a source verdict binds a signed " +
 			"tag, and this policy owes none")
-	case ap.Evidence == nil || ap.Evidence.SourceVerdictFromVersion == nil:
-		return errors.New("the policy declares no evidence.sourceVerdictFromVersion — " +
+	case ap.Evidence == nil || ap.Evidence.SourceVerdictBundle == nil:
+		return errors.New("the policy declares no evidence.sourceVerdictBundle — " +
 			"nobody owes a source verdict")
 	}
 
-	duty, err := ea.sourceVerdictOwed()
-	if err != nil {
-		return err
-	}
-
-	if !duty.Owed {
+	if duty := ea.sourceVerdictOwed(); !duty.Owed {
 		return fmt.Errorf("%s@%s owes no source verdict: %s", ea.coords.Slug(), ea.tag, duty.Why)
 	}
 
@@ -205,23 +186,13 @@ func (ea *emitArgs) loadSourceVSA() error {
 }
 
 // sourceVerdictOwed asks the one predicate the evidence walk asks
-// (assert.SourceVerdictOwed) for this release's tag. A policy that
-// declares the epoch cannot be answered without the machinery version
-// it is read against, so its absence is refused by name; one that
-// declares none owes nothing and needs no version.
-func (ea *emitArgs) sourceVerdictOwed() (assert.SourceVerdictDuty, error) {
-	ap := ea.declared
-
-	if ap.Evidence == nil {
-		return assert.SourceVerdictDuty{Why: "the policy declares no evidence section"}, nil
+// (assert.SourceVerdictOwed) for this release's repository.
+func (ea *emitArgs) sourceVerdictOwed() assert.SourceVerdictDuty {
+	if ea.declared.Evidence == nil {
+		return assert.SourceVerdictDuty{Why: "the policy declares no evidence section"}
 	}
 
-	if ap.Evidence.SourceVerdictFromVersion != nil && ea.machineryVersion == "" {
-		return assert.SourceVerdictDuty{}, errors.New("--machinery-version is required: the policy declares " +
-			"evidence.sourceVerdictFromVersion, which is read against the release machinery's version")
-	}
-
-	return assert.SourceVerdictOwed(ap.Evidence, ap.Tags, ea.coords.Repo, ea.coords.Tag, ea.machineryVersion), nil
+	return assert.SourceVerdictOwed(ea.declared.Evidence, ea.declared.Tags, ea.coords.Repo)
 }
 
 // runEmitSourceVSA produces the source verdict for one tag and writes
@@ -322,7 +293,7 @@ func (ea *emitArgs) sourceVerdict(
 
 // releaseTag reads the release tag out of the clone and proves it
 // under the tags policy: annotated, minted by the declared tagger,
-// signed, and verified at the floor the policy owes for this tag.
+// signed, and verified at the floor the policy declares.
 // Returns the commit the tag points at and the signature's verdict.
 func (ea *emitArgs) releaseTag(ctx context.Context, e *env, g sourceTags) (string, *trust.TagVerdict, error) {
 	tag := ea.coords.Tag
@@ -347,7 +318,7 @@ func (ea *emitArgs) releaseTag(ctx context.Context, e *env, g sourceTags) (strin
 		return "", nil, fmt.Errorf("emit: source verdict: %w", err)
 	}
 
-	floor := trust.TagFloor(ea.tags.ProofFloor.FloorFor(ea.coords.Repo, tag))
+	floor := trust.TagFloor(*ea.tags.ProofFloor.Floor)
 
 	proof, err := e.verifyTagSignature(ctx, ea.rootJSON, obj.Payload, obj.Signature, id, floor)
 	if err != nil {

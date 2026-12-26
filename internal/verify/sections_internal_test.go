@@ -39,12 +39,7 @@ func TestEngineRefusesUndeclaredSections(t *testing.T) {
 		t.Errorf("Release without build = %v, want the section refusal", err)
 	}
 
-	if _, err := ReleaseProvenance(t.Context(), p, c, subjects, pins, nil, nil, silent); err == nil ||
-		!strings.Contains(err.Error(), "no build section") {
-		t.Errorf("ReleaseProvenance without build = %v, want the section refusal", err)
-	}
-
-	if _, err := VSA(t.Context(), p, c, subjects, pins, nil, nil, silent, nil); err == nil ||
+	if _, err := VSA(t.Context(), p, c, subjects, pins, nil, nil, silent, EnrichmentDemand{}); err == nil ||
 		!strings.Contains(err.Error(), "no trust.verdict") {
 		t.Errorf("VSA without verdict = %v, want the section refusal", err)
 	}

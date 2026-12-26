@@ -1,6 +1,6 @@
-// The tag audit's table (stele#83): every obligation class — epoch
-// declaration, annotation, tagger role, signing epoch, chain link —
-// and the derived legacy bound, each broken one fact at a time.
+// The tag audit's table (stele#83): every obligation class — annotation,
+// tagger role, signature, chain link — the declared start and the
+// ledger's horizon, each broken one fact at a time.
 
 package assert_test
 
@@ -30,7 +30,6 @@ const tagsPolicyJSON = `{
     "checksums": "checksums.txt",
     "umbrellaBundle": "attestations.intoto.jsonl",
     "manifestAsset": "evidence-manifest.json",
-    "storeVsaFromVersion": "1.13.0",
     "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}
   },
   "tags": {
@@ -38,8 +37,9 @@ const tagsPolicyJSON = `{
     "taggerName": "release-mint[bot]",
     "identityPattern": "^https://github\\.com/acme/",
     "proofFloor": {"floor": "certificate-transparency"},
-    "epochs": {"widget": "v1.1.0", "gadget": "pending"}
-  }
+    "unsigned": ["gadget"]
+  },
+  "releasesFrom": {"widget": "v1.1.0"}
 }`
 
 func loadTagsPolicy(t *testing.T) *assert.Policy {
@@ -154,37 +154,26 @@ func (f *fakeTags) Reachable(_ context.Context, _, _, rev string) (bool, error) 
 func (f *fakeTags) tear(read string) error { return f.torn[read] }
 
 // fakeTagVerifier scripts the trust seam, recording the floor each
-// tag was judged against — the fact stele#186's boundary is proven
-// by, since a floor that binds nowhere looks exactly like one that
-// binds everywhere.
+// tag was judged against.
 type fakeTagVerifier struct {
 	err    error
 	called int
 	floors []string
-	// refuseFloor refuses exactly one floor — the shape a mint that
-	// stopped embedding its receipts takes: every signature still
-	// verifies, and only the raised obligation is unmet.
-	refuseFloor string
 }
 
 func (v *fakeTagVerifier) Verify(_ context.Context, _, _ []byte, floor string) (assert.TagProof, error) {
 	v.called++
 	v.floors = append(v.floors, floor)
 
-	err := v.err
-	if v.refuseFloor != "" && floor == v.refuseFloor {
-		err = errors.New("the tag signature carries no transparency-log entry and no signed timestamp")
-	}
-
 	return assert.TagProof{
 		SAN:      "https://github.com/acme/widget/x",
 		Depth:    floor,
 		Observed: "2026-08-19T13:49:19Z (certificate-transparency test-log)",
-	}, err
+	}, v.err
 }
 
-// conformantTags scripts one repo, widget, with a signed post-epoch
-// tag on a linked revision.
+// conformantTags scripts one repo, widget, with a signed tag at its
+// start on a linked revision.
 func conformantTags() *fakeTags {
 	return &fakeTags{
 		refs: map[string][]gitrepo.TagRef{
@@ -206,55 +195,6 @@ func conformantTags() *fakeTags {
 	}
 }
 
-// The raised-floor policy (stele#186): widget's mint gained the
-// capability at v1.3.0, so from there the floor is the observer
-// stance and before it certificate transparency. gadget is declared
-// unsigned and never appears in `from`.
-const raisedFloorPolicyJSON = `{
-  "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
-  "issuer": "https://token.example.com",
-  "evidence": {
-    "sbomSuffix": ".spdx.json",
-    "checksums": "checksums.txt",
-    "umbrellaBundle": "attestations.intoto.jsonl",
-    "manifestAsset": "evidence-manifest.json",
-    "storeVsaFromVersion": "1.13.0",
-    "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}
-  },
-  "tags": {
-    "tagPattern": "^v[0-9]",
-    "taggerName": "release-mint[bot]",
-    "identityPattern": "^https://github\\.com/acme/",
-    "proofFloor": {
-      "floor": "observer-timestamp",
-      "from": {"widget": "v1.3.0"},
-      "before": "certificate-transparency"
-    },
-    "epochs": {"widget": "v1.1.0", "gadget": "pending"}
-  }
-}`
-
-// spanningTags scripts widget across the raise: two tags below the
-// boundary, the boundary tag itself, and one above it. All four are
-// signed, annotated and linked — the ONLY thing that differs across
-// them is what they owe.
-func spanningTags() *fakeTags {
-	refs := []gitrepo.TagRef{}
-	objects := map[string]*gitrepo.TagObject{}
-
-	for i, name := range []string{"v1.1.0", "v1.2.0", "v1.3.0", "v1.4.0"} {
-		sha := fmt.Sprintf("00000000000000000000000000000000000000d%d", i)
-		refs = append(refs, gitrepo.TagRef{Name: name, ObjectSHA: sha, Annotated: true})
-		objects[sha] = signedTagObject(linkedRev)
-	}
-
-	f := conformantTags()
-	f.refs = map[string][]gitrepo.TagRef{"widget": refs}
-	f.objects = objects
-
-	return f
-}
-
 // preGenesisTags scripts widget's one member on a target the ledger's
 // founded genesis does not reach: conformant in every other way, so
 // what the walk says about it is about the horizon alone.
@@ -267,7 +207,7 @@ func preGenesisTags() *fakeTags {
 }
 
 // mixedTags scripts one tag in each disposition the reconciliation
-// counts: below the epoch (excluded), on a linked revision (judged),
+// counts: before the start (excluded), on a linked revision (judged),
 // and on a target the genesis does not reach (unjudgeable).
 func mixedTags() *fakeTags {
 	f := preGenesisTags()
@@ -289,99 +229,6 @@ func unfoundedTags() *fakeTags {
 	f.notes["widget"] = []chain.Noted{{Rev: preGenesisRev, Note: []byte(`{"seed": true}`)}}
 
 	return f
-}
-
-func runTagsPolicy(t *testing.T, policyJSON string, f *fakeTags, tv assert.TagVerifier) *report.Report {
-	t.Helper()
-
-	pol, err := loadPolicy(policyJSON)
-	if err != nil {
-		t.Fatalf("policy: %v", err)
-	}
-
-	rep, rerr := assert.Tags(t.Context(), pol, repoPop(t, "acme/widget"), f, tv, withStable,
-		report.NewJournal(), func(string, ...any) {})
-	if rerr != nil {
-		t.Fatalf("Tags: %v", rerr)
-	}
-
-	return rep
-}
-
-// TestTagsRaisedFloorBoundary: the floor rises at a named tag and
-// nowhere else. Every tag below the boundary owes what the mint could
-// prove then; the boundary tag and everything above owe the raised
-// obligation. This is the whole of stele#186 in one assertion — a
-// floor raised globally instead would redden the tags below it, which
-// are not defective.
-func TestTagsRaisedFloorBoundary(t *testing.T) {
-	t.Parallel()
-
-	tv := &fakeTagVerifier{}
-
-	rep := runTagsPolicy(t, raisedFloorPolicyJSON, spanningTags(), tv)
-	if rep.Verdict() != report.VerdictPass {
-		t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
-	}
-
-	want := []string{
-		"certificate-transparency", // v1.1.0 — the signing epoch, before the raise
-		"certificate-transparency", // v1.2.0 — the last tag below the boundary
-		"observer-timestamp",       // v1.3.0 — the boundary tag itself owes the raise
-		"observer-timestamp",       // v1.4.0 — and everything after it
-	}
-
-	if !slices.Equal(tv.floors, want) {
-		t.Fatalf("floors = %v, want %v", tv.floors, want)
-	}
-}
-
-// TestTagsRaisedFloorRefusesAMintThatReverted: the obligation the
-// declaration creates. A tag at or after the boundary whose mint
-// dropped its receipts refuses — which is what makes a silent revert
-// of the mint visible, and is the reason the floor is declared at all
-// rather than left implied by what the tags happen to carry.
-func TestTagsRaisedFloorRefusesAMintThatReverted(t *testing.T) {
-	t.Parallel()
-
-	tv := &fakeTagVerifier{refuseFloor: "observer-timestamp"}
-
-	rep := runTagsPolicy(t, raisedFloorPolicyJSON, spanningTags(), tv)
-	if rep.Verdict() == report.VerdictPass {
-		t.Fatal("a post-boundary tag with no receipt passed")
-	}
-
-	subjects := map[string]bool{}
-
-	for _, f := range rep.Findings() {
-		subjects[f.Subject] = true
-	}
-
-	for _, tag := range []string{"widget@v1.3.0", "widget@v1.4.0"} {
-		if !subjects[tag] {
-			t.Errorf("no finding for %s — the raised floor bound nothing there", tag)
-		}
-	}
-
-	for _, tag := range []string{"widget@v1.1.0", "widget@v1.2.0"} {
-		if subjects[tag] {
-			t.Errorf("finding for %s — a tag below the boundary owes the raise it predates", tag)
-		}
-	}
-}
-
-// TestTagsRaisedFloorReportsBothRegimes: a run that judged only one
-// side of a boundary has not proven the boundary, so the report
-// carries the count at each floor. Without it a policy whose `from`
-// names a tag nobody minted reads exactly like one that binds.
-func TestTagsRaisedFloorReportsBothRegimes(t *testing.T) {
-	t.Parallel()
-
-	facts := tagFacts(t, runTagsPolicy(t, raisedFloorPolicyJSON, spanningTags(), &fakeTagVerifier{}))
-
-	if facts["tagsProvenAt:certificate-transparency"] != "2" || facts["tagsProvenAt:observer-timestamp"] != "2" {
-		t.Fatalf("floor facts = %+v, want two tags judged at each floor", facts)
-	}
 }
 
 // tagFacts reads a sealed report's facts the way a consumer does —
@@ -407,48 +254,6 @@ func tagFacts(t *testing.T, rep *report.Report) map[string]string {
 	}
 
 	return facts
-}
-
-// TestTagsUnraisedFloorReportsNoRegimes: an org whose floor never
-// rose declares no boundary, so the run states no split — a fact
-// naming a regime that does not exist is noise that reads as
-// evidence.
-func TestTagsUnraisedFloorReportsNoRegimes(t *testing.T) {
-	t.Parallel()
-
-	for name := range tagFacts(t, runTags(t, conformantTags(), &fakeTagVerifier{})) {
-		if strings.HasPrefix(name, "tagsProvenAt:") {
-			t.Fatalf("fact %s on a policy that declares no boundary", name)
-		}
-	}
-}
-
-// TestTagsUnraisedRepositoryStaysBelow: a repository absent from a
-// declared `from` has not raised its floor, and every one of its tags
-// owes what came before — the correct reading for a rollout partway
-// through a population, and the one that keeps a partial switch from
-// reddening the repositories that have not switched.
-func TestTagsUnraisedRepositoryStaysBelow(t *testing.T) {
-	t.Parallel()
-
-	unraised := strings.Replace(raisedFloorPolicyJSON,
-		`"from": {"widget": "v1.3.0"}`, `"from": {"gadget": "v2.0.0"}`, 1)
-	unraised = strings.Replace(unraised,
-		`"epochs": {"widget": "v1.1.0", "gadget": "pending"}`,
-		`"epochs": {"widget": "v1.1.0", "gadget": "v2.0.0"}`, 1)
-
-	tv := &fakeTagVerifier{}
-
-	rep := runTagsPolicy(t, unraised, spanningTags(), tv)
-	if rep.Verdict() != report.VerdictPass {
-		t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
-	}
-
-	for i, floor := range tv.floors {
-		if floor != "certificate-transparency" {
-			t.Fatalf("tag %d judged at %q — widget declares no raise", i, floor)
-		}
-	}
 }
 
 func runTags(t *testing.T, f *fakeTags, tv assert.TagVerifier) *report.Report {
@@ -508,9 +313,9 @@ func TestTagsReconciliation(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"widget: 3 tag(s) listed, 1 excluded before epoch v1.1.0, 2 in population: 1 judged, 1 unjudgeable",
+		"widget: 3 tag(s) listed, 1 excluded before its start v1.1.0, 2 in population: 1 judged, 1 unjudgeable",
 		"widget@v1.2.0: tag:link unjudgeable — the ledger's founded genesis " + genesisRev,
-		"3 tag(s) listed, 1 excluded before a declared epoch, 2 in population: 1 judged, 1 unjudgeable",
+		"3 tag(s) listed, 1 excluded before a declared start (releasesFrom), 2 in population: 1 judged, 1 unjudgeable",
 	} {
 		if !slices.ContainsFunc(run.lines, func(l string) bool { return strings.Contains(l, want) }) {
 			t.Errorf("no line carries %q — the run said:\n%s", want, strings.Join(run.lines, "\n"))
@@ -624,14 +429,11 @@ func TestTagsConformantPasses(t *testing.T) {
 	}
 
 	if tv.called != 1 {
-		t.Fatalf("verifier calls = %d, want 1 — the post-epoch tag owes exactly one verification", tv.called)
+		t.Fatalf("verifier calls = %d, want 1 — the judged tag owes exactly one verification", tv.called)
 	}
 
-	// A policy declaring no `from` at all binds its floor everywhere —
-	// the third of the three readings of that key, beside a repository
-	// the map names and one it does not.
 	if !slices.Equal(tv.floors, []string{"certificate-transparency"}) {
-		t.Fatalf("floors = %v, want the declared floor binding with no boundary declared", tv.floors)
+		t.Fatalf("floors = %v, want the declared floor", tv.floors)
 	}
 }
 
@@ -656,9 +458,9 @@ func TestTagsDefects(t *testing.T) {
 			"not the minting identity",
 		},
 		{
-			"an unsigned post-epoch tag reddens",
+			"an unsigned tag reddens",
 			func(f *fakeTags, _ *fakeTagVerifier) { f.objects[tagObjSHA].Signature = nil },
-			"unsigned tag",
+			"unsigned tag — tags.unsigned does not name its repository",
 		},
 		{
 			"a refusing signature reddens",
@@ -704,7 +506,7 @@ func TestTagsDefects(t *testing.T) {
 }
 
 // TestTagsPopulationBounds walks the two bounds and the difference
-// between them (stele#208). The DECLARED epoch bounds the population:
+// between them (stele#208). The DECLARED start bounds the population:
 // below it a tag produces nothing at all. The ledger's horizon bounds
 // one obligation: beyond it the link cannot be judged, and everything
 // else the tag owes still is.
@@ -736,12 +538,12 @@ func TestTagsPopulationBounds(t *testing.T) {
 
 		rep := runTags(t, f, &fakeTagVerifier{})
 		if rep.Verdict() != report.VerdictFail {
-			t.Fatalf("verdict = %s — the epoch declares this tag signed, and the ledger's reach"+
+			t.Fatalf("verdict = %s — the policy declares this tag signed, and the ledger's reach"+
 				" says nothing about that obligation", rep.Verdict())
 		}
 	})
 
-	t.Run("a pre-epoch tag is excluded: no check, no count, no line", func(t *testing.T) {
+	t.Run("a tag before the start is excluded: no check, no finding", func(t *testing.T) {
 		t.Parallel()
 
 		f := conformantTags()
@@ -762,10 +564,37 @@ func TestTagsPopulationBounds(t *testing.T) {
 				tv.called, rep.Findings())
 		}
 
+		const covered = `"detail":"release tags from each repository's start"`
+		if doc := encoded(t, rep); !strings.Contains(doc, covered) {
+			t.Fatalf("the report lacks %s:\n%s", covered, doc)
+		}
+
 		facts := tagFacts(t, rep)
 		if facts["tagsListed:widget"] != "1" || facts["tagsExcluded:widget"] != "1" ||
 			facts["tagsJudged:widget"] != "0" || facts["tagsUnjudgeable:widget"] != "0" {
 			t.Fatalf("facts = %+v, want the tag listed and excluded, judged by nothing", facts)
+		}
+	})
+
+	t.Run("the same tag with no start declared yields its finding", func(t *testing.T) {
+		t.Parallel()
+
+		f := conformantTags()
+		f.refs["widget"] = []gitrepo.TagRef{{Name: "v1.0.0", ObjectSHA: tagObjSHA, Annotated: true}}
+		f.objects[tagObjSHA].Signature = nil
+
+		pol := loadTagsPolicy(t)
+		pol.ReleasesFrom = nil
+
+		rep, err := assert.Tags(t.Context(), pol, repoPop(t, "acme/widget"), f, &fakeTagVerifier{}, mainOnly,
+			report.NewJournal(), func(string, ...any) {})
+		if err != nil {
+			t.Fatalf("Tags: %v", err)
+		}
+
+		want := []string{"widget@v1.0.0 tag:signature: unsigned tag — tags.unsigned does not name its repository"}
+		if got := said(rep); !slices.Equal(got, want) {
+			t.Fatalf("findings = %q, want %q", got, want)
 		}
 	})
 }
@@ -773,7 +602,7 @@ func TestTagsPopulationBounds(t *testing.T) {
 func TestTagsBounds(t *testing.T) {
 	t.Parallel()
 
-	t.Run("a pending epoch owes no signatures at all", func(t *testing.T) {
+	t.Run("a repository declared unsigned owes no signatures at all", func(t *testing.T) {
 		t.Parallel()
 
 		f := conformantTags()
@@ -790,11 +619,11 @@ func TestTagsBounds(t *testing.T) {
 		}
 
 		if rep.Verdict() != report.VerdictPass || tv.called != 0 {
-			t.Fatalf("verdict = %s, verifier calls = %d — pending means declared-unsigned",
+			t.Fatalf("verdict = %s, verifier calls = %d — the repository is declared unsigned",
 				rep.Verdict(), tv.called)
 		}
 
-		// And `pending` excludes nothing: a repository that has not begun
+		// And the declaration excludes nothing: a repository that has not begun
 		// signing is still wholly in the population, so its tagger and
 		// chain obligations stay in sight.
 		facts := tagFacts(t, rep)
@@ -803,23 +632,34 @@ func TestTagsBounds(t *testing.T) {
 		}
 	})
 
-	t.Run("a releasing repo without an epoch line cannot be judged", func(t *testing.T) {
+	t.Run("a repository with no start is judged from its first tag, and none is excluded", func(t *testing.T) {
 		t.Parallel()
 
 		f := conformantTags()
-		f.refs["mystery"] = f.refs["widget"]
+		f.refs["mystery"] = []gitrepo.TagRef{
+			{Name: "v0.0.1", ObjectSHA: tagObjSHA2, Annotated: true}, {Name: "v1.1.0", ObjectSHA: tagObjSHA, Annotated: true},
+		}
+		f.objects[tagObjSHA2] = signedTagObject(linkedRev)
+		f.objects[tagObjSHA2].Signature = nil
+		f.notes["mystery"] = f.notes["widget"]
 
-		rep, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/mystery"),
-			f, &fakeTagVerifier{}, mainOnly, report.NewJournal(), func(string, ...any) {})
+		var lines []string
+
+		rep, err := assert.Tags(t.Context(), loadTagsPolicy(t), repoPop(t, "acme/mystery"), f, &fakeTagVerifier{}, mainOnly,
+			report.NewJournal(), func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) })
 		if err != nil {
 			t.Fatalf("Tags: %v", err)
 		}
 
-		// Zero tags were judged and the absence is a finding: the seal
-		// speaks CANNOT_JUDGE — an undeclared population member is
-		// unchecked, never clean and never a confident FAIL.
-		if rep.Verdict() != report.VerdictCannotJudge {
-			t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
+		want := []string{"mystery@v0.0.1 tag:signature: unsigned tag — tags.unsigned does not name its repository"}
+		if got := said(rep); !slices.Equal(got, want) {
+			t.Fatalf("findings = %q, want %q", got, want)
+		}
+
+		const counted = "assert: tags: mystery: 2 tag(s) listed, 0 excluded (releasesFrom declares no start)," +
+			" 2 in population: 2 judged, 0 unjudgeable"
+		if !slices.Contains(lines, counted) {
+			t.Errorf("no line is %q — the run said:\n%s", counted, strings.Join(lines, "\n"))
 		}
 	})
 
@@ -849,8 +689,8 @@ func TestTagsBounds(t *testing.T) {
 
 // TestTagsWalkEdges covers the remaining guard branches: an
 // unreadable tag object, a broken chain read, an unparsable tag
-// version (strict toward the obligation), and an epochless repo with
-// no matching tags at all.
+// version (strict toward the obligation), and a repo with no matching
+// tags at all.
 func TestTagsWalkEdges(t *testing.T) {
 	t.Parallel()
 
@@ -924,7 +764,7 @@ func TestTagsWalkEdges(t *testing.T) {
 }
 
 // TestTagsDebtExcusesOneCheck is #147's subject: a defect on an
-// immutable tag inside the signed epoch is writable-down. The line
+// immutable tag is writable-down. The line
 // excuses THAT check on THAT tag — the tag stays defective forever,
 // recorded rather than healed — and nothing else it might have.
 func TestTagsDebtExcusesOneCheck(t *testing.T) {
@@ -995,9 +835,8 @@ func TestTagsDebtExcusesOneCheck(t *testing.T) {
 
 // A line whose check the walk PERFORMED and found clean is stale — a
 // retirement candidate. A line whose check the walk never performed
-// (the epoch exempts a pre-epoch tag from signing) is unexercised:
-// this run looked at that tag and never asked the question, so it has
-// nothing to say about the excuse. Calling that one stale would
+// (the tag is before its repository's start) is unexercised: this run
+// never asked the question, so it has nothing to say about the excuse. Calling that one stale would
 // retire an excuse on evidence nobody gathered.
 func TestTagsDebtStalenessFollowsWhatWasChecked(t *testing.T) {
 	t.Parallel()
@@ -1025,11 +864,11 @@ func TestTagsDebtStalenessFollowsWhatWasChecked(t *testing.T) {
 	doc := encodeReport(t, rep)
 
 	if len(doc.Stale) != 1 || doc.Stale[0].Origin != "debt.txt:1" {
-		t.Fatalf("staleExceptions = %+v, want the post-epoch line whose check ran clean", doc.Stale)
+		t.Fatalf("staleExceptions = %+v, want the line whose check ran clean", doc.Stale)
 	}
 
 	if len(doc.Unexercised) != 1 || doc.Unexercised[0].Origin != "debt.txt:2" {
-		t.Fatalf("unexercisedExceptions = %+v, want the pre-epoch line nobody could answer", doc.Unexercised)
+		t.Fatalf("unexercisedExceptions = %+v, want the line before the start nobody could answer", doc.Unexercised)
 	}
 }
 

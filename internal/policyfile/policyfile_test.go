@@ -62,7 +62,7 @@ const (
 	tagsMember = `"tags": {
     "tagPattern": "^v[0-9]", "taggerName": "mint[bot]", "identityPattern": "^https://github\\.com/acme/",
     "proofFloor": {"floor": "certificate-transparency"},
-    "epochs": {"widget": "v1.0.0"}
+    "unsigned": ["gadget"]
   }`
 	publishedMember = `"published": {"registries": [
     {"extension": ".crate", "url": "https://static.example/{name}/{name}-{version}.crate", "coordinate": "file"}
@@ -73,9 +73,10 @@ const (
     "log": "https://ct.example/2026",
     "signers": [{"workflow": "acme/signer/.github/workflows/sign.yml", "callers": ["acme/canon"]}]
   }`
-	populationMember  = `"population": {"repositories": [{"repo": "widget"}]}`
-	blastRadiusMember = `"blastRadius": {"osEcosystems": ["debian"]}`
-	debtFileMember    = `"debtFile": "security/debt.txt"`
+	populationMember   = `"population": {"repositories": [{"repo": "widget"}]}`
+	releasesFromMember = `"releasesFrom": {"widget": "v1.0.0"}`
+	blastRadiusMember  = `"blastRadius": {"osEcosystems": ["debian"]}`
+	debtFileMember     = `"debtFile": "security/debt.txt"`
 )
 
 // evidenceMember is an evidence section over one class, with the given
@@ -91,6 +92,13 @@ func evidenceMember(section, class string) string {
 // rootsMember is a map trusting one attester to the given levels.
 func rootsMember(levels string) string {
 	return `"slsaRootsOfTrust": [{"attesterId": "https://github.com/acme/signer", "maxLevels": [` + levels + `]}]`
+}
+
+// canaryMember is a blast-radius section whose canary is widget's
+// release at tag; releasesFromMember starts widget at v1.0.0.
+func canaryMember(tag string) string {
+	return `"blastRadius": {"osEcosystems": ["debian"], ` +
+		`"canary": {"repo": "widget", "tag": "` + tag + `", "advisory": "GHSA-1"}}`
 }
 
 // document composes the members into a document.
@@ -124,7 +132,8 @@ func TestLoadMinimal(t *testing.T) {
 	}
 
 	if a.Evidence != nil || a.Published != nil || a.Tags != nil || a.Chains != nil || a.Permissions != nil ||
-		a.SignerCertificates != nil || a.Population != nil || a.BlastRadius != nil || a.DebtFile != nil {
+		a.SignerCertificates != nil || a.Population != nil || a.ReleasesFrom != nil || a.BlastRadius != nil ||
+		a.DebtFile != nil {
 		t.Errorf("Assert() = %+v, want no section", a)
 	}
 }
@@ -138,10 +147,10 @@ func TestLoadUnion(t *testing.T) {
 	d, err := policyfile.Load(document(
 		issuerMember, verdictMember, enrichedBuildMember, sourceMember,
 		rootsMember(`"SLSA_BUILD_LEVEL_3", "SLSA_SOURCE_LEVEL_3"`),
-		evidenceMember(`"sourceVerdictFromVersion": "1.0.0", "sourceVerdictBundle": "source.json",`,
+		evidenceMember(`"sourceVerdictBundle": "source.json",`,
 			`"enrichment": ["base-images"], `),
 		publishedMember, tagsMember, chainsMember, permissionsMember, signersMember, populationMember,
-		blastRadiusMember, debtFileMember,
+		releasesFromMember, blastRadiusMember, debtFileMember,
 	))
 	if err != nil {
 		t.Fatalf("Load of a document declaring every section = %v", err)
@@ -163,6 +172,7 @@ func TestLoadUnion(t *testing.T) {
 		"permissions":        a.Permissions != nil && a.Permissions == d.Permissions,
 		"signerCertificates": a.SignerCertificates != nil && a.SignerCertificates == d.SignerCertificates,
 		"population":         a.Population != nil && a.Population == d.Population,
+		"releasesFrom":       a.ReleasesFrom["widget"] == "v1.0.0",
 		"blastRadius":        a.BlastRadius != nil && a.BlastRadius == d.BlastRadius,
 		"debtFile":           a.DebtFile != nil && a.DebtFile == d.DebtFile,
 	} {
@@ -208,6 +218,11 @@ func TestLoadRefusals(t *testing.T) {
 			"policy: permissions.callerDirs is absent or empty — a join with no callers judges nothing",
 		},
 		{
+			"a start that is no version",
+			document(issuerMember, trustMember, `"releasesFrom": {"widget": "v1.0.0", "gadget": "pending"}`),
+			`policy: releasesFrom[gadget] "pending" is not a release version: invalid semantic version`,
+		},
+		{
 			"an enrichment obligation with no identity to prove it under",
 			document(issuerMember, trustMember, enrichedBuildMember),
 			"policy: build.enrichment is declared but trust.verdict is not — " +
@@ -230,10 +245,17 @@ func TestLoadRefusals(t *testing.T) {
 		{
 			"a source verdict owed with no tag to bind",
 			document(issuerMember, trustMember, evidenceMember(
-				`"sourceVerdictFromVersion": "1.0.0", "sourceVerdictBundle": "source.json",`, "",
+				`"sourceVerdictBundle": "source.json",`, "",
 			)),
-			"policy: evidence.sourceVerdictFromVersion is declared but the policy declares no tags section — " +
+			"policy: evidence.sourceVerdictBundle is declared but the policy declares no tags section — " +
 				"a source verdict binds a signed tag, and this policy owes none",
+		},
+		{
+			"a canary before its repository's start",
+			document(issuerMember, trustMember, releasesFromMember, canaryMember("v0.9.0")),
+			"policy: blastRadius.canary names widget v0.9.0, which is before the repository's start: " +
+				"releasesFrom[widget] is v1.0.0 — a release before its start is never scanned, " +
+				"so the canary could never be found",
 		},
 		{
 			"a build target no declared attester reaches",
@@ -271,6 +293,54 @@ func TestLoadRefusals(t *testing.T) {
 	}
 }
 
+// TestLoadRefusesAKeyStartsReplaced (stele#677): each key that said when
+// one mechanism began is refused by its own name. None is read, and none
+// is discarded in silence.
+func TestLoadRefusesAKeyStartsReplaced(t *testing.T) {
+	t.Parallel()
+
+	inTags := func(member string) string { return strings.Replace(tagsMember, `"tags": {`, `"tags": {`+member+`,`, 1) }
+	inFloor := func(member string) string {
+		return strings.Replace(tagsMember, `"proofFloor": {`, `"proofFloor": {`+member+`,`, 1)
+	}
+	inEvidence := func(member string) string { return evidenceMember(member+`,`, "") }
+	inClass := func(member string) string { return evidenceMember("", member+`,`) }
+
+	for _, tt := range []struct{ key, member, within string }{
+		{"storeVsaFromVersion", inEvidence(`"storeVsaFromVersion": "1.0.0"`), "/evidence"},
+		{"decisionFromVersion", inEvidence(`"decisionFromVersion": "1.0.0"`), "/evidence"},
+		{"enrichmentFromVersion", inEvidence(`"enrichmentFromVersion": "1.0.0"`), "/evidence"},
+		{"manifestSchemaFromVersion", inEvidence(`"manifestSchemaFromVersion": "1.0.0"`), "/evidence"},
+		{"sourceVerdictFromVersion", inEvidence(`"sourceVerdictFromVersion": "1.0.0"`), "/evidence"},
+		{"legacyVsaBundles", inClass(`"legacyVsaBundles": ["old.jsonl"]`), "/evidence/classes/oci-image"},
+		{
+			"owedFrom", inClass(`"assetPrefixes": [{"prefix": "sbom-", "owedFrom": "1.0.0"}]`),
+			"/evidence/classes/oci-image/assetPrefixes/0",
+		},
+		{
+			"legacyVerdicts", strings.Replace(verdictMember, `"verdict": {`, `"verdict": {"legacyVerdicts": [],`, 1),
+			"/trust/verdict",
+		},
+		{"epochs", inTags(`"epochs": {"widget": "v1.0.0"}`), "/tags"},
+		{"from", inFloor(`"from": {"widget": "v1.0.0"}`), "/tags/proofFloor"},
+		{"before", inFloor(`"before": "certificate-transparency"`), "/tags/proofFloor"},
+	} {
+		t.Run(tt.key, func(t *testing.T) {
+			t.Parallel()
+
+			members := []string{issuerMember, tt.member}
+			if !strings.HasPrefix(tt.member, `"trust"`) {
+				members = append(members, trustMember)
+			}
+
+			want := `policy: jsonx: decode: unknown object member name "` + tt.key + `" within "` + tt.within + `"`
+			if _, err := policyfile.Load(document(members...)); err == nil || err.Error() != want {
+				t.Fatalf("Load = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
 // TestSpanningRulesAskOnlyDeclaredSections: a rule over two sections
 // has nothing to contradict while one of them is absent, so each half
 // loads alone.
@@ -289,6 +359,11 @@ func TestSpanningRulesAskOnlyDeclaredSections(t *testing.T) {
 			"class enrichment names with no build.enrichment",
 			document(issuerMember, trustMember, buildMember, evidenceMember("", `"enrichment": ["compiler"], `)),
 		},
+		{
+			"a canary at its repository's start",
+			document(issuerMember, trustMember, releasesFromMember, canaryMember("v1.0.0")),
+		},
+		{"a canary with no start declared", document(issuerMember, trustMember, canaryMember("v0.9.0"))},
 		{"targets with no roots of trust", document(issuerMember, trustMember, buildMember, sourceMember)},
 		{
 			// The adopter who publishes binaries and makes no source
