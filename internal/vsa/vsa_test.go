@@ -1,13 +1,13 @@
 package vsa_test
 
 import (
-	"os"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/intoto"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/testfile"
 	"github.com/monumental-archive/stele/internal/vsa"
 )
 
@@ -164,14 +164,11 @@ func TestValidateMinimal(t *testing.T) {
 
 // recorded is the summary among the attestations the store held for a
 // release image, 2026-11-17 (../cli/verifycmd/testdata/base-images/SOURCE.md).
-func recorded(t *testing.T) string {
-	t.Helper()
+func recorded(tb testing.TB) []byte {
+	tb.Helper()
 
-	raw, err := os.ReadFile("../cli/verifycmd/testdata/base-images/monumental-archive/attestations/" +
+	raw := testfile.Read(tb, "../cli/verifycmd/testdata/base-images/monumental-archive/attestations/"+
 		"ca2d60b355aeaf2837e96cdb5b7595cf09398260c864e08bcf39c91f79f76384.json")
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	bundles, err := jsonx.DecodeForeign[[]struct {
 		Envelope struct {
@@ -179,23 +176,23 @@ func recorded(t *testing.T) string {
 		} `json:"dsseEnvelope"`
 	}](raw)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 
 	for _, b := range *bundles {
 		stmt, err := intoto.Parse(b.Envelope.Payload)
 		if err != nil {
-			t.Fatal(err)
+			tb.Fatal(err)
 		}
 
 		if *stmt.PredicateType == vsa.PredicateType {
-			return string(stmt.Predicate)
+			return stmt.Predicate
 		}
 	}
 
-	t.Fatal("the recording holds no verification summary")
+	tb.Fatal("the recording holds no verification summary")
 
-	return ""
+	return nil
 }
 
 // TestParseIgnoresAnUnrecognisedField: a recorded summary parses the
@@ -203,7 +200,7 @@ func recorded(t *testing.T) string {
 func TestParseIgnoresAnUnrecognisedField(t *testing.T) {
 	t.Parallel()
 
-	doc := recorded(t)
+	doc := string(recorded(t))
 
 	want := decode(t, doc)
 	if err := want.Validate(); err != nil {
