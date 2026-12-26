@@ -120,17 +120,14 @@ func (b Board) Publish(c Cell, a *level.Assessment) (Outcome, error) {
 // for want of sight. A judgment that established nothing says less than
 // any that did, a level of zero and a shield nobody can read included.
 // One with a level is held against what the evidence it found allows: the
-// level the cell held, or the one below the first that a contradicts.
+// level the cell held, or the one below the first that a contradicts. A
+// shield that names no level held none that this one could be below.
 func lowered(held *level.Shield, a *level.Assessment) bool {
 	if !a.Shield().Measured() {
 		return held.Measured()
 	}
 
-	allowed, ok := held.Level()
-	if !ok {
-		return false
-	}
-
+	allowed, _ := held.Level()
 	if n, contradicted := a.Contradicted(); contradicted {
 		allowed = min(allowed, n-1)
 	}
@@ -215,6 +212,7 @@ func (b Board) prior(c Cell) (level.Shield, bool, error) {
 	case errors.Is(err, os.ErrNotExist):
 		return level.Shield{}, false, nil
 	case err != nil:
+		//mutants:equivalent return_bool_literal 3 false true the zero shield beside an error lowers no level
 		return level.Shield{}, false, fmt.Errorf("board: reading %s: %w", c, err)
 	}
 
@@ -224,13 +222,11 @@ func (b Board) prior(c Cell) (level.Shield, bool, error) {
 // readShield reads an opened shield and closes it. One that does not
 // read is the zero shield.
 func readShield(f *os.File) level.Shield {
-	raw, err := io.ReadAll(f)
-	if errors.Join(err, f.Close()) != nil {
-		return level.Shield{}
-	}
+	raw, unread := io.ReadAll(f)
+	unclosed := f.Close()
 
-	shield, err := level.DecodeShield(raw)
-	if err != nil {
+	shield, undecoded := level.DecodeShield(raw)
+	if errors.Join(unread, unclosed, undecoded) != nil {
 		return level.Shield{}
 	}
 

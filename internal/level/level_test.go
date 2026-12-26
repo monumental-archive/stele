@@ -567,6 +567,7 @@ func TestShieldLevel(t *testing.T) {
 		{"unmeasured (draft)", 0, false},
 		{"Lunch", 0, false},
 		{"3", 0, false},
+		{"L99999999999999999999", 0, false},
 		{"", 0, false},
 	} {
 		if got, ok := (level.Shield{Message: tt.message}).Level(); got != tt.want || ok != tt.ok {

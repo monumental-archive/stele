@@ -541,8 +541,8 @@ func shieldFor(t Track, established bool, scalar int) Shield {
 func (s Shield) Measured() bool { return s.Color != colorBlind }
 
 // Level is the level this shield carries, read back from the message
-// shieldFor wrote, and false where the message is no level: the grey
-// shield's, or one this package did not write.
+// shieldFor wrote, and none, which is zero, where the message is no
+// level: the grey shield's, or one this package did not write.
 func (s Shield) Level() (int, bool) {
 	number, ok := strings.CutPrefix(strings.TrimSuffix(s.Message, draftMark), levelMark)
 	if !ok {
@@ -550,8 +550,11 @@ func (s Shield) Level() (int, bool) {
 	}
 
 	n, err := strconv.Atoi(number)
+	if err != nil {
+		return 0, false
+	}
 
-	return n, err == nil
+	return n, true
 }
 
 // DecodeShield reads back a shield this package wrote.

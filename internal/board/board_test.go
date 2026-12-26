@@ -335,9 +335,28 @@ func TestPublishRefusesAnUnopenablePrior(t *testing.T) {
 	//nolint:errcheck // restored so TempDir can clean up
 	t.Cleanup(func() { _ = os.Chmod(shield, 0o600) })
 
-	_, err := b.Publish(c, blind(t, c.Track))
-	if err == nil || !strings.Contains(err.Error(), c.String()) {
-		t.Fatalf("Publish = %v, want a refusal naming the cell it could not read", err)
+	got, err := b.Publish(c, blind(t, c.Track))
+	if err == nil || !strings.Contains(err.Error(), c.String()) || got != "" {
+		t.Fatalf("Publish = %q, %v, want a refusal naming the cell it could not read", got, err)
+	}
+
+	// A run that measured has a level to put there, whatever it was.
+	if got, err := b.Publish(c, measured(t, c.Track)); err != nil || got != board.Published {
+		t.Fatalf("Publish = %q, %v, want the measurement published", got, err)
+	}
+}
+
+// TestOutcomeWords: what a run prints of each cell, which is how its
+// reader tells them apart.
+func TestOutcomeWords(t *testing.T) {
+	t.Parallel()
+
+	for got, want := range map[board.Outcome]string{
+		board.Published: "published", board.Unmeasured: "unmeasured", board.Lowered: "lowered", board.Removed: "removed",
+	} {
+		if string(got) != want {
+			t.Errorf("an outcome reads %q, want %q", got, want)
+		}
 	}
 }
 
