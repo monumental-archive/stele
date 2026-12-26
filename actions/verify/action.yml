@@ -56,10 +56,12 @@ inputs:
     required: false
     default: ${{ github.token }}
 outputs:
-  verdict:
+  status:
     description: >-
-      The last line stele printed
-    value: ${{ steps.verify.outputs.verdict }}
+      stele's exit status: 0 verified, 1 refused, 2 invoked wrong, 3
+      its output could not be written, 4 it could not see enough to
+      judge. Empty where stele never ran
+    value: ${{ steps.verify.outputs.status }}
 runs:
   using: composite
   steps:
@@ -124,16 +126,11 @@ runs:
       run: |
         set -euo pipefail
         PATH="${RUNNER_TEMP}/stele-verify:${PATH}"
-        said="${RUNNER_TEMP}/stele-verify/said.txt"
         status=0
+        echo '~~~text' >> "${GITHUB_STEP_SUMMARY}"
         stele verify "${MODE}" --policy "${POLICY}" --repo "${REPOSITORY}" --tag "${TAG}" \
-          ${SUBJECTS:+--subjects "${SUBJECTS}"} 2>&1 | tee "${said}" || status=$?
-        {
-          echo '~~~text'
-          cat "${said}"
-          echo '~~~'
-        } >> "${GITHUB_STEP_SUMMARY}"
-        verdict=$(tail -n 1 "${said}")
-        echo "verdict=${verdict}" >> "${GITHUB_OUTPUT}"
+          ${SUBJECTS:+--subjects "${SUBJECTS}"} 2>&1 | tee -a "${GITHUB_STEP_SUMMARY}" || status=$?
+        echo '~~~' >> "${GITHUB_STEP_SUMMARY}"
+        echo "status=${status}" >> "${GITHUB_OUTPUT}"
         exit "${status}"
 ...

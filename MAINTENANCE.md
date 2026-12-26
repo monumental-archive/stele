@@ -124,14 +124,14 @@ humans go to stderr precisely so they are not part of this promise.
 
 `actions/verify` is used from other repositories' workflows, so its
 input and output names, and which inputs are required, are promised as
-flags are. Its exit status and its words are those of the
-`stele verify` it runs.
+flags are. It exits with the status of the `stele verify` it runs, and
+its words are stele's.
 
 | Name | Is |
 | --- | --- |
 | `repository`, `tag`, `mode`, `policy-path` | required inputs |
 | `policy-repository` with `policy-ref`, `subjects`, `token` | optional inputs |
-| `verdict` | the output: the last line stele printed |
+| `status` | the output: stele's exit status, one of the codes above |
 
 ## The schemas this tool consumes
 
