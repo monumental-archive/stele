@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 )
 
 // The five exit codes, all printed by `stele help` and enumerated in
@@ -68,6 +69,28 @@ func AsOutput(err error) error { return outputError{classedError{err}} }
 // ErrReported is the failure a sealed report already states. The report
 // is the check's own finding, so nothing is written beside it.
 var ErrReported = errors.New("the report states the verdict")
+
+// Worst is the failure of a run that judged several subjects apart, nil
+// when none failed: an output that was not written, else a judgment that
+// found divergence, else one that could not see. Divergence comes before
+// blindness here because each subject has a report of its own, so what
+// one could not see takes nothing from what another found.
+func Worst(failures ...error) error {
+	order := []int{ExitOK, ExitBlind, ExitRefused, ExitUsage, ExitIO}
+	worst, at := error(nil), 0
+
+	for _, err := range failures {
+		if err == nil {
+			continue
+		}
+
+		if rank := slices.Index(order, exitCode(err)); rank > at {
+			worst, at = err, rank
+		}
+	}
+
+	return worst
+}
 
 // Interrupted is the failure of a run whose context has ended, nil
 // while it has not. Such a run is blind: whatever it had read, it was
