@@ -2,8 +2,9 @@
 
 Two releases of projects outside this organisation, read 2026-12-26 for
 monumental-archive/stele#765: the SLSA provenance statement stored over
-each one's files, and what the forge lists of the second. They are facts about another party's build and hold no authored work, so they
-stay under this repository's own annotation.
+each one's files, and what the forge lists of the second. They are facts
+about another party's build and hold no authored work, so they stay
+under this repository's own annotation.
 
 - `cli-v2.108.0-provenance.json`: the statement of the provenance
   attestation GitHub stores for cli/cli `v2.108.0`, run 49898843460,

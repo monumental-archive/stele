@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
@@ -89,7 +90,10 @@ func claiming(t *testing.T, entries ...string) *policy.Build {
 func TestListedRelease(t *testing.T) {
 	t.Parallel()
 
-	const inventory = `{"spdxVersion": "SPDX-2.3"}`
+	const (
+		inventory = `{"spdxVersion": "SPDX-2.3"}`
+		signed    = `{"verificationMaterial": {}, "messageSignature": {}}`
+	)
 
 	torn := errors.New("torn")
 	release := func() *listingForge {
@@ -132,6 +136,26 @@ func TestListedRelease(t *testing.T) {
 			want: "asset sbom.json of acme/widget@v1.0.0 could not be read: torn",
 		},
 		{
+			name: "a file of bundles cut short", spoil: func(f *listingForge) {
+				*f = *listing(map[string][]byte{"cut.jsonl": []byte(signed + "\n{")}, "cut.jsonl")
+			},
+			want: "what acme/widget@v1.0.0 carries: reading the bundles of asset cut.jsonl: jsonx: decode stream: value 2: ",
+		},
+		{
+			name: "a line that is no bundle", spoil: func(f *listingForge) {
+				*f = *listing(map[string][]byte{"odd.jsonl": []byte(signed + "\n[]")}, "odd.jsonl")
+			},
+			want: "what acme/widget@v1.0.0 carries: reading the bundles of asset odd.jsonl: jsonx: ",
+		},
+		{
+			name: "a file of envelopes cut short", spoil: func(f *listingForge) {
+				*f = *listing(map[string][]byte{
+					"cut.jsonl": []byte(`{"payloadType": "t", "payload": "p", "signatures": []}` + "\n{"),
+				}, "cut.jsonl")
+			},
+			want: "what acme/widget@v1.0.0 carries: reading the envelopes of asset cut.jsonl: jsonx: decode stream: value 2: ",
+		},
+		{
 			name: "an entry that names nothing", spoil: func(*listingForge) {}, build: []string{"c-*"},
 			want: "build.artifacts entry c-* names no asset of acme/widget@v1.0.0",
 		},
@@ -145,10 +169,66 @@ func TestListedRelease(t *testing.T) {
 			in, err := assert.ListedRelease(
 				t.Context(), assert.NewReleaseView(f, "acme", "widget", "v1.0.0"), claiming(t, tt.build...),
 			)
-			if in != nil || err == nil || err.Error() != tt.want {
+			if in != nil || err == nil || !strings.HasPrefix(err.Error(), tt.want) {
 				t.Errorf("ListedRelease = %+v, %v, want %q", in, err, tt.want)
 			}
 		})
+	}
+}
+
+// TestListedReleaseCarriesItsAttestations: every bundle a release carries
+// of a statement is told apart and cited by its asset's address, one a
+// line in a JSON-lines file; a file's signature is no attestation, and an
+// attestation in no bundle is counted.
+func TestListedReleaseCarriesItsAttestations(t *testing.T) {
+	t.Parallel()
+
+	const envelope = `{"payloadType": "t", "payload": "p", "signatures": []}`
+
+	// A bundle over one payload, and one over a file's own bytes.
+	over := func(payloadType, payload string) string {
+		return `{"verificationMaterial": {}, "dsseEnvelope": {"payloadType": "` + payloadType + `", "payload": "` + payload +
+			`"}}`
+	}
+	attests := func(payload string) string { return over("application/vnd.in-toto+json", payload) }
+
+	const signs = `{"verificationMaterial": {}, "messageSignature": {}}`
+
+	f := listing(map[string][]byte{
+		"two.jsonl":  []byte(attests("1") + "\n" + attests("2") + "\n"),
+		"one.json":   []byte(attests("3")),
+		"sig.json":   []byte(signs),
+		"mixed":      []byte(signs + "\n" + over("text/plain", "4") + "\n" + attests("5")),
+		"bare.jsonl": []byte(envelope + "\n" + envelope + "\n"),
+		"bare.json":  []byte(envelope),
+		// A source verdict, in this module's own envelope: no build
+		// provenance, and none this build cannot verify.
+		"verdict.json": []byte(`{"payloadType": "t", "statement": "s", "bundle": {}}`),
+	}, "a.tar.gz", "two.jsonl", "one.json", "sig.json", "mixed", "bare.jsonl", "bare.json", "verdict.json")
+	for i := range f.listing {
+		f.listing[i].URL = "https://dl.example/" + f.listing[i].Name
+	}
+
+	in, err := assert.ListedRelease(t.Context(), assert.NewReleaseView(f, "acme", "widget", "v1.0.0"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got []string
+	for _, b := range in.Carried.Bundles {
+		got = append(got, b.URI+" "+string(b.Bundle))
+	}
+
+	want := []string{
+		"https://dl.example/two.jsonl " + attests("1"), "https://dl.example/two.jsonl " + attests("2"),
+		"https://dl.example/one.json " + attests("3"), "https://dl.example/mixed " + attests("5"),
+	}
+	if !slices.Equal(got, want) || in.Carried.Envelopes != 3 {
+		t.Errorf("carried %q and %d envelope(s), want %q and 3", got, in.Carried.Envelopes, want)
+	}
+
+	if !slices.Equal(in.Contents.Subjects, []verify.Subject{named("a.tar.gz")}) {
+		t.Errorf("subjects = %v, want the artifact alone", in.Contents.Subjects)
 	}
 }
 

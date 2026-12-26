@@ -1,6 +1,8 @@
 exit 4
 --- stdout
 level: release v1.0.0 names no registry subjects (no evidence manifest this build reads)
+level: checksums.txt is an evidence document, not a build subject
+level: widget.spdx.json is an evidence document, not a build subject
 level: no trust material could be resolved: no root
 level: build acme/widget: BUILD SLSA_BUILD_LEVEL_0 [1:UNDETERMINED 2:UNDETERMINED 3:UNDETERMINED]
 level: acme/widget: build/provenance-distributed: level 1 UNDETERMINED: 1 of the 1 surface(s) this repository publishes on yielded no publish this run could see, so whatever they publish has not been asked for provenance — release: no trust material could be resolved, so nothing the store holds could be proven — the specification requires: The producer MUST distribute provenance to artifact consumers.

@@ -311,7 +311,7 @@ func TestAffectedRefusals(t *testing.T) {
 		},
 		{
 			"an affected release whose manifest pins nothing",
-			func(f *fakeForge) { f.bytes["widget@v1.0.0/checksums.txt"] = "\n# nothing here\n" },
+			func(f *fakeForge) { f.bytes["widget@v1.0.0/checksums.txt"] = "\n\r\n" },
 			nil, "pins nothing",
 		},
 		{
@@ -352,6 +352,29 @@ func TestAffectedRefusals(t *testing.T) {
 				t.Errorf("error = %q, want it to name %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// TestAffectedRefusesAManifestThatIsNotAChecksumFile: a line that is no
+// record would become a subject nothing pins, or a file left out of the
+// claim in silence.
+func TestAffectedRefusesAManifestThatIsNotAChecksumFile(t *testing.T) {
+	t.Parallel()
+
+	for manifest, line := range map[string]string{
+		"notadigest  name\n": "line 1",
+		strings.Repeat("a", 64) + "  widget.tar.gz\n# signed\n": "line 2",
+	} {
+		f := twoReleases()
+		f.bytes["widget@v1.0.0/checksums.txt"] = manifest
+
+		got, err := deriverOver(f).
+			Affected(t.Context(), []string{"widget"}, decided(t, decisionDoc(pkgVer)), "security/vex/d.openvex.json")
+
+		want := "vexsubjects: widget@v1.0.0: checksums.txt is not a checksum file: " + line + " is not a sha256sum record"
+		if got != nil || err == nil || err.Error() != want {
+			t.Errorf("over %q: Affected = %+v, %v, want %q", manifest, got, err, want)
+		}
 	}
 }
 

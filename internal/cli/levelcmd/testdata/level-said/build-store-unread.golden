@@ -1,6 +1,7 @@
 exit 4
 --- stdout
 level: release v1.0.0 names no registry subjects (no evidence manifest this build reads)
+level: checksums.txt is an evidence document, not a build subject
 level: widget.spdx.json is an evidence document, not a build subject
 level: attestations of 777777777777 unreadable: HTTP 403
 level: release v1.0.0: 1 read(s) did not finish, so no artifact is judged

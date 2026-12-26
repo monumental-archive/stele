@@ -114,7 +114,7 @@ func (c *Client) Bundles(ctx context.Context, slug, sha256Hex string) ([]verify.
 		}
 
 		if err == nil {
-			err = errors.New("the store holds no attestations for this digest")
+			err = verify.ErrNothingStored
 		}
 
 		lastErr = err
@@ -125,7 +125,7 @@ func (c *Client) Bundles(ctx context.Context, slug, sha256Hex string) ([]verify.
 
 // errNotYet is the first page answering 404: the propagation signal a
 // just-published attestation gives, which the ladder waits on.
-var errNotYet = errors.New("HTTP 404: the store does not list this digest yet")
+var errNotYet = fmt.Errorf("HTTP 404: %w", verify.ErrNothingStored)
 
 // read walks every page of the listing once. A first page that answers
 // 404 is an empty store — the propagation signal the ladder waits on —

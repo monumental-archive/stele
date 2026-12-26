@@ -25,11 +25,11 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/sbomwalk"
+	"github.com/monumental-archive/stele/internal/sha256sum"
 	"github.com/monumental-archive/stele/internal/triage"
 	"github.com/monumental-archive/stele/internal/vexjoin"
 )
@@ -202,24 +202,19 @@ func (d *Deriver) subjects(ctx context.Context, r Release) ([]Subject, error) {
 			r.Subject(), d.Checksums, err)
 	}
 
-	var out []Subject
-
-	// "<digest>  <name>", the sha256sum record every manifest in the
-	// org is written and read as; anything else on the line is not one.
-	const manifestFields = 2
-
-	for line := range strings.SplitSeq(string(raw), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != manifestFields {
-			continue
-		}
-
-		out = append(out, Subject{Name: fields[1], SHA256: fields[0]})
+	records, err := sha256sum.Parse(string(raw))
+	if err != nil {
+		return nil, fmt.Errorf("vexsubjects: %s: %s is not a checksum file: %w", r.Subject(), d.Checksums, err)
 	}
 
-	if len(out) == 0 {
+	if len(records) == 0 {
 		return nil, fmt.Errorf("vexsubjects: %s: %s pins nothing — a claim bound to an empty manifest is"+
 			" bound to nothing", r.Subject(), d.Checksums)
+	}
+
+	out := make([]Subject, 0, len(records))
+	for _, record := range records {
+		out = append(out, Subject{Name: record.Name, SHA256: record.SHA256})
 	}
 
 	return out, nil

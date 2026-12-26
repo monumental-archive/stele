@@ -7,11 +7,9 @@ import (
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// ParseSubjects reads a sha256sum manifest: "<64 hex>  <name>" per
-// line, the exact format the build writes and the signer attests —
-// through the one record reader (ParseFiles), so every
-// manifest input is held to 64 lowercase hex and a whitespace-free
-// name, as the shell it replaced held its records.
+// ParseSubjects reads a checksum file, the format the build writes and
+// the signer attests, through ParseFiles, so every manifest input is
+// held to a digest and a name with no white space in it.
 func ParseSubjects(text string) ([]verify.Subject, error) {
 	files, err := ParseFiles(text)
 	if err != nil {

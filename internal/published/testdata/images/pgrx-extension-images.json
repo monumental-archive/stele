@@ -1,0 +1,32 @@
+[
+  {
+    "pg": "15",
+    "image": "ghcr.io/monumental-archive/lab-pg",
+    "tag": "0.29.3-pg15-artifact",
+    "digest": "sha256:d37f85fffb42c31d89636fa4c80e399b85d0081f3591d81c3bdbd3e83a97668e"
+  },
+  {
+    "pg": "16",
+    "image": "ghcr.io/monumental-archive/lab-pg",
+    "tag": "0.29.3-pg16-artifact",
+    "digest": "sha256:cab1f4b2bf34732f1c5faaf2ce37b685f6bb5fc5269dd9555476440494613949"
+  },
+  {
+    "pg": "17",
+    "image": "ghcr.io/monumental-archive/lab-pg",
+    "tag": "0.29.3-pg17-artifact",
+    "digest": "sha256:ba206b32678f1e01437e3f4aaa6d584f7c0704ee95d580bea635f41defef47e7"
+  },
+  {
+    "pg": "18",
+    "image": "ghcr.io/monumental-archive/lab-pg",
+    "tag": "0.29.3-pg18-artifact",
+    "digest": "sha256:8348d76fad9f3f49548a369fb2845b319ade9b14bb9bbe0bba8c9c6729b65da5"
+  },
+  {
+    "pg": "19",
+    "image": "ghcr.io/monumental-archive/lab-pg",
+    "tag": "0.29.3-pg19-artifact",
+    "digest": "sha256:53889047b79eac2778cb85add3a7d0e8c6cefaadbd249f63996599a7cca9562b"
+  }
+]

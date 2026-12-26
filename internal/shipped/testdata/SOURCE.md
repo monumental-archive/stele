@@ -1,4 +1,4 @@
-# Source of this capture
+# Source of these captures
 
 `envelope-line-seed.jsonl` is the asset
 `slsa-verifier-linux-amd64.intoto.jsonl` of slsa-framework/slsa-verifier
@@ -9,3 +9,7 @@ newline is added after them here, which the line format admits.
 
 It is a signed statement about another party's build, and stays under
 this repository's own annotation.
+
+`signed-statement-seed.jsonl` is the asset `source-verdict.json` of
+monumental-archive/stele `v0.32.0`, byte for byte as downloaded
+2026-12-26: one line, sha256 `662009bf…683e4b`.

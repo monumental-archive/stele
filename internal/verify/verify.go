@@ -113,6 +113,11 @@ type Store interface {
 	Bundles(ctx context.Context, slug, sha256Hex string) ([]StoredBundle, error)
 }
 
+// ErrNothingStored is a store's answer that it holds no attestation for a
+// digest: an answer, where every other refusal is a read that was not
+// made. A store that reports the absence as an error wraps this one.
+var ErrNothingStored = errors.New("the store holds no attestations for this digest")
+
 // BundleVerifier is the cryptographic boundary, interface-shaped so
 // the engine's guards are table-testable. Attestation proves a DSSE
 // bundle and returns the signed statement bytes; Blob proves a

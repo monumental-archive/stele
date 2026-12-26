@@ -12,6 +12,7 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh/ghtest"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // listedRelease records a forge that lists these files of the release
@@ -52,24 +53,27 @@ func worldFiles(w *clitest.ReleaseWorld, script bool) map[string][]byte {
 	return files
 }
 
-// releaseArgs is `verify release` for the release world under a policy
-// that declares no decision, with extra flags after it.
-func releaseArgs(t *testing.T, policyAt string, extra ...string) []string {
+// releaseArgs is `verify release` for the release world under the policy
+// given, its pins stated.
+func releaseArgs(t *testing.T, policyAt string) []string {
 	t.Helper()
 
-	return append([]string{
+	return []string{
 		"verify", "release", "--policy", policyAt, "--trusted-root", clitest.NewInputs(t).Root,
 		"--repo", "acme/widget", "--tag", clitest.ReleaseTag,
 		"--signer-digest", clitest.SignerPin, "--machinery-digest", clitest.MachineryPin,
-	}, extra...)
+	}
 }
 
-// claimingPolicy is undecidedPolicy with build.artifacts beside it.
+// undecided is the policy of a release no decision covers.
+func undecided(t *testing.T) string { t.Helper(); return clitest.UndecidedPolicy(t) }
+
+// claimingPolicy is the undecided policy with build.artifacts beside it.
 func claimingPolicy(t *testing.T, artifacts string) string {
 	t.Helper()
 
-	return clitest.WritePolicy(t, strings.Replace(clitest.MustRead(t, undecidedPolicy(t)),
-		`"refs": `, `"artifacts": `+artifacts+`, "refs": `, 1))
+	return clitest.WritePolicy(t, strings.Replace(clitest.MustRead(t, clitest.UndecidedPolicy(t)),
+		`"refs":`, `"artifacts": `+artifacts+`, "refs":`, 1))
 }
 
 // TestVerifyReleaseReadsAReleaseWithNoManifest: a policy that says nothing
@@ -89,7 +93,7 @@ func TestVerifyReleaseReadsAReleaseWithNoManifest(t *testing.T) {
 		size     int
 	}{
 		{
-			name: "every artifact the forge lists", policy: undecidedPolicy,
+			name: "every artifact the forge lists", policy: undecided,
 			closing: "2 subject(s), every artifact the forge lists\n", subjects: "listing", size: 2,
 		},
 		{
@@ -129,6 +133,53 @@ func TestVerifyReleaseReadsAReleaseWithNoManifest(t *testing.T) {
 	}
 }
 
+// TestVerifyReleaseHoldsAManifestExactly: a policy that says how a release
+// states its contents has the release's own manifest read, and nothing
+// listed.
+func TestVerifyReleaseHoldsAManifestExactly(t *testing.T) {
+	const signer = "https://github.com/acme/signer/.github/workflows/sign.yml@" + clitest.RecordedSigner
+
+	staged := stageDerived(t, fixedTags{sha: clitest.ReleaseRev}, nil)
+	doc := clitest.PolicyObject(t, clitest.MustRead(t, staged.policy))
+	doc["trust"] = clitest.PolicyObject(t, clitest.MustRead(t, undecided(t)))["trust"]
+
+	raw := []byte(`{"prepared": "the recorded release's"}`)
+	bv := clitest.NewReleaseWorld().BV
+	prov := *bv.ByRaw[`{"prepared": "provenance"}`]
+	prov.Raw, prov.SAN, prov.Digests = raw, signer, map[string]bool{clitest.RecordedSHA: true}
+	prov.Extensions.BuildSignerDigest = clitest.RecordedSigner
+	prov.Extensions.BuildConfigURI = strings.ReplaceAll(prov.Extensions.BuildConfigURI, clitest.ReleaseTag, "v1.0.0")
+
+	stmt := clitest.PolicyObject(t, strings.NewReplacer(clitest.ReleaseTag, "v1.0.0", clitest.SignerPin,
+		clitest.RecordedSigner).Replace(string(prov.Statement)))
+	stmt["subject"] = []any{
+		map[string]any{"name": "app.tar.gz", "digest": map[string]any{"sha256": clitest.RecordedSHA}},
+	}
+	prov.Statement = clitest.MustMarshal(t, stmt)
+	bv.ByRaw[string(raw)] = &prov
+
+	e := staged.env(t, bv)
+	e.NewStore = func(bool) verify.Store {
+		return clitest.MapStore{clitest.RecordedSHA: {{URI: "https://store.example/prov", Bundle: raw}}}
+	}
+
+	args := []string{
+		"verify", "release", "--policy", clitest.WritePolicy(t, string(clitest.MustMarshal(t, doc))),
+		"--trusted-root", staged.root, "--repo", "acme/widget", "--tag", "v1.0.0",
+	}
+
+	got := e.ran(t, args)
+	if got.Code != command.ExitOK ||
+		!strings.HasSuffix(got.Stdout, "opened over 1 subject(s), the release's manifest exactly\n") {
+		t.Fatalf("%+v, want the manifest's one subject, exactly", got)
+	}
+
+	rep := clitest.DecodeReport(t, e.ran(t, append(args, "--json")).Stdout)
+	if factOf(rep, "coverage") != "exact" || factOf(rep, "subjects") != "manifest" {
+		t.Errorf("coverage %q, subjects %q, want exact and manifest", factOf(rep, "coverage"), factOf(rep, "subjects"))
+	}
+}
+
 // TestVerifyReleaseWithNoManifestRefusals: a list the forge could not give
 // whole, and a claim that names nothing, are no list to verify.
 func TestVerifyReleaseWithNoManifestRefusals(t *testing.T) {
@@ -140,11 +191,11 @@ func TestVerifyReleaseWithNoManifestRefusals(t *testing.T) {
 		want   string
 	}{
 		{
-			name: "an asset that cannot be read", policy: undecidedPolicy, lose: "app.tar.gz",
+			name: "an asset that cannot be read", policy: undecided, lose: "app.tar.gz",
 			want: "verify: asset app.tar.gz of acme/widget@v1.2.3 could not be read: ",
 		},
 		{
-			name: "an artifact nothing attests", policy: undecidedPolicy, script: true,
+			name: "an artifact nothing attests", policy: undecided, script: true,
 			want: "verify: install.sh: no verified provenance covers this subject\n",
 		},
 		{
@@ -163,6 +214,57 @@ func TestVerifyReleaseWithNoManifestRefusals(t *testing.T) {
 				t.Errorf("%+v, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestVerifyReleaseOverNoArtifact: a release that holds documents alone,
+// or nothing, is refused for that and never passed over nothing.
+func TestVerifyReleaseOverNoArtifact(t *testing.T) {
+	for name, files := range map[string]map[string][]byte{
+		"no asset": {}, "documents alone": {"sbom.json": []byte(`{"spdxVersion": "SPDX-2.3"}`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := clitest.NewReleaseWorld()
+			e := scriptedVerify(t, w.BV, w.Store)
+			listedRelease(t, e, files, "")
+
+			const want = "verify: acme/widget@v1.2.3 lists no artifact, so there is nothing to verify\n"
+			if got := e.ran(t, releaseArgs(t, undecided(t))); got.Code != command.ExitRefused || got.Stderr != want {
+				t.Errorf("%+v, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestVerifyReleaseReadsTheBundleItCarries: a store that holds nothing
+// leaves the release's own provenance to prove it, and a caller who gave
+// the subjects had no listing read, so nothing is found there.
+func TestVerifyReleaseReadsTheBundleItCarries(t *testing.T) {
+	w := clitest.NewReleaseWorld()
+
+	// The bundle as a release carries it: a document by its own members,
+	// and the one the world's verifier accepts.
+	carried := []byte(`{"verificationMaterial": {}, "dsseEnvelope": {"payloadType": "application/vnd.in-toto+json"}}`)
+	prov := *w.BV.ByRaw[`{"prepared": "provenance"}`]
+	prov.Raw = carried
+	w.BV.ByRaw[string(carried)] = &prov
+
+	files := worldFiles(w, false)
+	files["provenance.json"] = carried
+
+	e := scriptedVerify(t, w.BV, clitest.ScriptedStore{Err: verify.ErrNothingStored})
+	listedRelease(t, e, files, "")
+
+	args := releaseArgs(t, undecided(t))
+	if got := e.ran(t, args); got.Code != command.ExitOK ||
+		!strings.HasSuffix(got.Stdout, "over 2 subject(s), every artifact the forge lists\n") {
+		t.Errorf("%+v, want the release proved by what it carries", got)
+	}
+
+	want := "no attestation retrievable: the store holds no attestations for this digest\n"
+	if got := e.ran(t, append(args, "--subjects", w.Manifests(t).Subjects)); got.Code != command.ExitRefused ||
+		!strings.HasSuffix(got.Stderr, want) {
+		t.Errorf("%+v, want %q", got, want)
 	}
 }
 

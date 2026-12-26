@@ -98,16 +98,6 @@ func TestChecksumAgreement(t *testing.T) {
 				)
 			},
 		},
-		{
-			// A line that pins nothing is not part of the checksum
-			// manifest's claim, and reading one as a digest would
-			// manufacture a disagreement out of commentary.
-			name: "lines that pin nothing raise no disagreement",
-			arrange: func(f *fakeForge) {
-				f.assetBytes["widget@v1.0.0"]["checksums.txt"] += "not a manifest line\n" +
-					strings.ToUpper(otherDigest) + "  widget-v1.0.0.tar.gz\n"
-			},
-		},
 	}
 
 	for _, tt := range tests {
@@ -163,16 +153,41 @@ func TestChecksumAgreementJudged(t *testing.T) {
 func TestChecksumAgreementUnreadable(t *testing.T) {
 	t.Parallel()
 
-	f := deepForge()
-	delete(f.assetBytes["widget@v1.0.0"], "checksums.txt")
+	for _, tt := range []struct {
+		name    string
+		arrange func(assets map[string]string)
+		want    string
+	}{
+		{
+			name:    "no manifest to read",
+			arrange: func(assets map[string]string) { delete(assets, "checksums.txt") },
+			want:    "the checksum manifest is unreadable: no such asset",
+		},
+		{
+			// A damaged line is not one nobody wrote: skipped, the file
+			// it pinned would go unjudged in silence.
+			name: "a manifest holding one line that is no record",
+			arrange: func(assets map[string]string) {
+				assets["checksums.txt"] = "\n" + otherDigest + "  other\n" + strings.ToUpper(otherDigest) + "  damaged\n"
+			},
+			want: "checksums.txt is not a checksum file: line 2 is not a sha256sum record",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	rep := runDeepDemand(t, f, &fakeDeep{}, enrichedDeepPolicy(t)).rep
+			f := deepForge()
+			tt.arrange(f.assetBytes["widget@v1.0.0"])
 
-	if got := findingsFor(rep, "manifest:checksums"); len(got) != 0 {
-		t.Fatalf("manifest:checksums findings = %+v, want none where the document would not read", got)
-	}
+			rep := runDeepDemand(t, f, &fakeDeep{}, enrichedDeepPolicy(t)).rep
 
-	if got := findingsFor(rep, "deep"); len(got) != 1 {
-		t.Fatalf("deep findings = %+v, want the one cause reported once", got)
+			if got := findingsFor(rep, "manifest:checksums"); len(got) != 0 {
+				t.Fatalf("manifest:checksums findings = %+v, want none where the document would not read", got)
+			}
+
+			if got := findingsFor(rep, "deep"); len(got) != 1 || got[0].Detail != tt.want {
+				t.Fatalf("deep findings = %+v, want the one cause reported once: %q", got, tt.want)
+			}
+		})
 	}
 }

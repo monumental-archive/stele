@@ -50,7 +50,7 @@ func TestEmitRefusesAnUndeclaredSection(t *testing.T) {
 		},
 		{
 			emitVSA,
-			append([]string{"--subjects", lines, "--sboms", lines, "--signer-digest", pin, "--git-dir", tagged.Dir}, emitted...),
+			append([]string{"--subjects", lines, "--signer-digest", pin, "--git-dir", tagged.Dir}, emitted...),
 			"the policy declares no build section",
 		},
 		{

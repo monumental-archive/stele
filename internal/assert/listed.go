@@ -10,14 +10,17 @@ import (
 	"fmt"
 	"path"
 
+	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/shipped"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // ListedRelease reads what one release holds from the forge's listing: the
-// artifacts the build claims, and the release's inventory documents, which
-// are the candidates of a release decision where the policy declares one.
+// artifacts the build claims, the attestations the release carries, and
+// its inventory documents, which are the candidates of a release decision
+// where the policy declares one.
 // Nothing states a plan of them, so the inputs name none. An asset that
 // could not be read refuses by name, wrapping the forge's own refusal: a
 // list without it would be a shorter claim than the release's.
@@ -41,12 +44,61 @@ func ListedRelease(ctx context.Context, rel *ReleaseView, build *policy.Build) (
 	out := &ReleaseInputs{Contents: *contents}
 
 	for _, doc := range held.Of(shipped.Inventory) {
-		sum, err := shipped.Digest(ctx, rel.forge, rel.at.Owner, rel.at.Repo, rel.at.Tag, doc.Asset)
-		if err != nil {
-			return nil, fmt.Errorf("asset %s of %s could not be read: %w", doc.Asset.Name, rel, err)
+		sum, derr := shipped.Digest(ctx, rel.forge, rel.at.Owner, rel.at.Repo, rel.at.Tag, doc.Asset)
+		if derr != nil {
+			return nil, fmt.Errorf("asset %s of %s could not be read: %w", doc.Asset.Name, rel, derr)
 		}
 
 		out.SBOMs.Assets = append(out.SBOMs.Assets, verify.Subject{Name: doc.Asset.Name, SHA256: sum})
+	}
+
+	own, err := carried(held)
+	if err != nil {
+		return nil, fmt.Errorf("what %s carries: %w", rel, err)
+	}
+
+	out.Carried = own
+
+	return out, nil
+}
+
+// carried is what the release carries of its own attestations. A bundle
+// that signs a file's bytes, or anything else that is no in-toto
+// statement, attests nothing and is left out.
+func carried(held *shipped.Release) (verify.Carried, error) {
+	type bundle struct {
+		Envelope struct {
+			PayloadType string `json:"payloadType"`
+		} `json:"dsseEnvelope"`
+	}
+
+	var out verify.Carried
+
+	for _, doc := range held.Of(shipped.Bundle) {
+		bundles, err := jsonx.DecodeForeignStream[jsonx.Raw](doc.Content)
+		if err != nil {
+			return verify.Carried{}, fmt.Errorf("reading the bundles of asset %s: %w", doc.Asset.Name, err)
+		}
+
+		for _, raw := range bundles {
+			b, err := jsonx.DecodeForeign[bundle](raw)
+			if err != nil {
+				return verify.Carried{}, fmt.Errorf("reading the bundles of asset %s: %w", doc.Asset.Name, err)
+			}
+
+			if b.Envelope.PayloadType == chain.StatementType {
+				out.Bundles = append(out.Bundles, verify.StoredBundle{URI: doc.Asset.URL, Bundle: raw})
+			}
+		}
+	}
+
+	for _, doc := range held.Of(shipped.Envelope) {
+		envelopes, err := jsonx.DecodeForeignStream[jsonx.Raw](doc.Content)
+		if err != nil {
+			return verify.Carried{}, fmt.Errorf("reading the envelopes of asset %s: %w", doc.Asset.Name, err)
+		}
+
+		out.Envelopes += len(envelopes)
 	}
 
 	return out, nil

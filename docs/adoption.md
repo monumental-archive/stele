@@ -206,7 +206,7 @@ of its verdict. Your workflow signs that predicate:
 
 ```sh
 stele emit vsa --policy policy.json --repo you/yours --tag v1.0.0 \
-  --git-dir . --subjects subjects.txt --sboms sboms.txt \
+  --git-dir . --subjects subjects.txt \
   --signer-digest "$GITHUB_SHA" --machinery-digest "$GITHUB_SHA" \
   --policy-uri "https://github.com/you/yours/blob/$GITHUB_SHA/policy.json" \
   --out vsa.json

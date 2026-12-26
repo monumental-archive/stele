@@ -216,31 +216,49 @@ type tornReader struct{ err error }
 func (r tornReader) Read([]byte) (int, error) { return 0, r.err }
 
 // TestAStreamIsGivenTimeForItsSize: one call's time bounds a document,
-// and a body known to be long is given a second more for each MiB.
+// and a body known to be long is given a second more for each MiB. A
+// client with no limit is given none, however long the body.
 func TestAStreamIsGivenTimeForItsSize(t *testing.T) {
 	t.Parallel()
 
-	for size, want := range map[int64]time.Duration{
-		0: time.Minute, 1<<20 - 1: time.Minute, 1 << 20: 61 * time.Second, 1 << 30: 1084 * time.Second,
+	for _, tt := range []struct {
+		name string
+		own  time.Duration
+		size int64
+		// want is the time the request was given, and zero for no limit.
+		want time.Duration
+	}{
+		{name: "an empty body", own: time.Minute, want: time.Minute},
+		{name: "a body short of a MiB", own: time.Minute, size: 1<<20 - 1, want: time.Minute},
+		{name: "a body of one MiB", own: time.Minute, size: 1 << 20, want: 61 * time.Second},
+		{name: "a body of a GiB", own: time.Minute, size: 1 << 30, want: 1084 * time.Second},
+		{name: "a body of a GiB and no limit", size: 1 << 30},
+		{name: "the shortest limit there is", own: 1, size: 1 << 20, want: time.Second + 1},
 	} {
-		synctest.Test(t, func(t *testing.T) {
-			var given time.Duration
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-			c := &gh.Client{Sleep: noWait, HTTP: &http.Client{
-				Timeout: time.Minute,
-				Transport: roundTrip(func(r *http.Request) *http.Response {
-					if deadline, bounded := r.Context().Deadline(); bounded {
-						given = time.Until(deadline)
-					}
+			synctest.Test(t, func(t *testing.T) {
+				var given time.Duration
 
-					return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: http.NoBody, Request: r}
-				}),
-			}}
+				c := &gh.Client{Sleep: noWait, HTTP: &http.Client{
+					Timeout: tt.own,
+					Transport: roundTrip(func(r *http.Request) *http.Response {
+						if deadline, limited := r.Context().Deadline(); limited {
+							given = time.Until(deadline)
+						}
 
-			_, err := c.AssetSHA256(t.Context(), "acme", "widget", "v1.0.0", gh.ReleaseAsset{Name: "app.bin", Size: size})
-			if err == nil || given != want || c.HTTP.Timeout != time.Minute {
-				t.Errorf("%d byte(s) were given %v (%v), want %v and the client's own time kept", size, given, err, want)
-			}
+						return &http.Response{
+							StatusCode: http.StatusNotFound, Header: http.Header{}, Body: http.NoBody, Request: r,
+						}
+					}),
+				}}
+
+				_, err := c.AssetSHA256(t.Context(), "acme", "widget", "v1.0.0", gh.ReleaseAsset{Name: "app.bin", Size: tt.size})
+				if err == nil || given != tt.want || c.HTTP.Timeout != tt.own {
+					t.Errorf("given %v (%v), want %v and the client's own time kept", given, err, tt.want)
+				}
+			})
 		})
 	}
 }

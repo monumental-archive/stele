@@ -145,7 +145,7 @@ func TestAdoptionGuideCommandsRun(t *testing.T) {
 		"policy.json": string(clitest.MustMarshal(t, policy)),
 		"claims.json": `{"rulesReadAt": "2026-01-01T00:00:00Z", "rulesetsUpdatedAt": [], "controls": []}`,
 
-		"subjects.txt": line, "sboms.txt": "",
+		"subjects.txt": line,
 
 		"CITATION.cff":    "cff-version: 1.2.0\nversion: 1.0.0\ndate-released: 2026-01-01\n",
 		"dist/app.tar.gz": artifact,

@@ -24,7 +24,7 @@ Usage of stele emit vsa:
   -sbom-assets string
         read the release's own assets ending in this suffix as the SBOM manifest (instead of --sboms)
   -sboms string
-        sha256sum manifest of the release's SBOM assets (required)
+        sha256sum manifest of the release's SBOM assets (required where the policy declares trust.decision, unless --sbom-assets is given; refused where it declares none)
   -signer-digest string
         commit digest the signer identity is pinned at (required)
   -signer-workflows string

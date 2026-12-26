@@ -102,6 +102,48 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 	})
 }
 
+// TestEmitVSAWithNoDecision: a policy that declares no decision asks for
+// none of its inputs, and refuses each one it is given.
+func TestEmitVSAWithNoDecision(t *testing.T) {
+	w := clitest.NewReleaseWorld()
+	e := scriptedEmit(t, w.BV, w.Store)
+	e.tagsRelease()
+
+	manifests, undecided := w.Manifests(t), clitest.UndecidedPolicy(t)
+	args := func(policyAt string, extra ...string) []string {
+		return append([]string{
+			"emit", "vsa", "--policy", policyAt, "--trusted-root", clitest.NewInputs(t).Root,
+			"--repo", "acme/widget", "--tag", clitest.ReleaseTag, "--git-dir", "the-seam-names-it",
+			"--subjects", manifests.Subjects,
+			"--signer-digest", clitest.SignerPin, "--machinery-digest", clitest.MachineryPin,
+			"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
+		}, extra...)
+	}
+
+	if got := e.ran(t, args(undecided)); got.Code != command.ExitOK ||
+		!strings.Contains(got.Stdout, `"verificationResult":"PASSED"`) {
+		t.Errorf("%+v, want the verdict over the provenance alone", got)
+	}
+
+	const undeclared = ", and the policy declares no trust.decision\n"
+
+	for _, tt := range []struct{ policy, flag, value, want string }{
+		{undecided, "--sboms", manifests.SBOMs, "--sboms names the decision's candidates" + undeclared},
+		{undecided, "--sbom-assets", ".spdx.json", "--sbom-assets names the decision's candidates" + undeclared},
+		{undecided, "--inventories", manifests.SBOMs, "--inventories names the decision's plan" + undeclared},
+		{undecided, "--inventory-plan", `["app.spdx.json"]`, "--inventory-plan names the decision's plan" + undeclared},
+		{
+			clitest.WritePolicy(t, clitest.Policy), "--out", "unwritten",
+			"--sboms is required unless --sbom-assets names the release's own SBOM assets\n",
+		},
+	} {
+		if got := e.ran(t, args(tt.policy, tt.flag, tt.value)); got.Code != command.ExitUsage ||
+			got.Stderr != "stele emit vsa: "+tt.want {
+			t.Errorf("%s: %+v, want %q", tt.flag, got, tt.want)
+		}
+	}
+}
+
 // TestEmitVSAWithAPlan pins the same input on the verb that renders
 // the verdict: `emit vsa` runs the identical engine, so the plan
 // reaches it through the identical flag — one description, one
