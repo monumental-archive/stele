@@ -467,11 +467,18 @@ func (da *deriveArgs) check() error {
 		return errors.New("--compat-record needs a --breaking-group: a break it measures prints under that heading")
 	}
 
-	if da.repo != "" && !strings.Contains(da.repo, "/") {
+	if malformedRepo(da.repo) {
 		return errors.New("--repo must be owner/name")
 	}
 
 	return nil
+}
+
+// malformedRepo reports whether an optional --repo was given and is not
+// owner/name.
+func malformedRepo(repo string) bool {
+	//mutants:equivalent logical_binary 9 && == an empty value holds no slash
+	return repo != "" && !strings.Contains(repo, "/")
 }
 
 // voteFlags is which commit types raise the minor and which release

@@ -47,8 +47,7 @@ type factsHistory interface {
 
 // factsArgs is everything `derive facts` reads.
 type factsArgs struct {
-	archetype     string
-	version       string
+	archetype     imagefacts.Archetype
 	repo          string
 	serverURL     string
 	gitDir        string
@@ -63,10 +62,12 @@ type factsArgs struct {
 func parseFactsArgs(e *deriveEnv, args []string) (*factsArgs, error) {
 	fa := &factsArgs{}
 
+	var archetype, version string
+
 	flags := flag.NewFlagSet("stele derive facts", flag.ContinueOnError)
-	flags.StringVar(&fa.archetype, "archetype", "",
+	flags.StringVar(&archetype, "archetype", "",
 		"versioned or continuous; a continuous release has no version surface (required)")
-	flags.StringVar(&fa.version, "version", "",
+	flags.StringVar(&version, "version", "",
 		"the version being released; required for versioned, refused for continuous")
 	flags.StringVar(&fa.repo, "repo", "", "owner/name being released (required)")
 	flags.StringVar(&fa.serverURL, "server-url", "",
@@ -89,6 +90,11 @@ func parseFactsArgs(e *deriveEnv, args []string) (*factsArgs, error) {
 		return nil, err
 	}
 
+	var err error
+	if fa.archetype, err = archetypeOf(archetype, version); err != nil {
+		return nil, command.UsageOf(flags.Name(), err)
+	}
+
 	if err := fa.check(); err != nil {
 		return nil, command.UsageOf(flags.Name(), err)
 	}
@@ -104,12 +110,6 @@ func parseFactsArgs(e *deriveEnv, args []string) (*factsArgs, error) {
 // that contradict each other.
 func (fa *factsArgs) check() error {
 	switch {
-	case fa.archetype != archetypeVersioned && fa.archetype != archetypeContinuous:
-		return errors.New("--archetype must be versioned or continuous")
-	case fa.archetype == archetypeVersioned && fa.version == "":
-		return errors.New("--version is required for a versioned release")
-	case fa.archetype == archetypeContinuous && fa.version != "":
-		return errors.New("a continuous release has no version surface; --version must not be given")
 	case fa.repo == "":
 		return errors.New("--repo is required")
 	case !strings.Contains(fa.repo, "/"):
@@ -163,6 +163,7 @@ func runDeriveFacts(ctx context.Context, e *deriveEnv, fa *factsArgs, out *comma
 	}
 
 	editorial := imagefacts.Editorial{Title: fa.title, Description: fa.description}
+	//mutants:equivalent logical_binary 5 && == a description beside --no-description is refused by check
 	if editorial.Description == "" && !fa.noDescription {
 		editorial.Description, err = e.newMetaClient(fa.serverURL).Description(ctx, owner, repo)
 		if err != nil {
@@ -170,7 +171,7 @@ func runDeriveFacts(ctx context.Context, e *deriveEnv, fa *factsArgs, out *comma
 		}
 	}
 
-	facts, err := imagefacts.Resolve(archetypeOf(fa), prov, editorial)
+	facts, err := imagefacts.Resolve(fa.archetype, prov, editorial)
 	if err != nil {
 		return err
 	}
@@ -182,12 +183,23 @@ func runDeriveFacts(ctx context.Context, e *deriveEnv, fa *factsArgs, out *comma
 // two types, so the version travels with the archetype that has one.
 //
 //nolint:ireturn // the sealed archetype is the point
-func archetypeOf(fa *factsArgs) imagefacts.Archetype {
-	if fa.archetype == archetypeVersioned {
-		return imagefacts.Versioned{Version: fa.version}
+func archetypeOf(name, version string) (imagefacts.Archetype, error) {
+	switch name {
+	case archetypeVersioned:
+		if version == "" {
+			return nil, errors.New("--version is required for a versioned release")
+		}
+
+		return imagefacts.Versioned{Version: version}, nil
+	case archetypeContinuous:
+		if version != "" {
+			return nil, errors.New("a continuous release has no version surface; --version must not be given")
+		}
+
+		return imagefacts.Continuous{}, nil
 	}
 
-	return imagefacts.Continuous{}
+	return nil, errors.New("--archetype must be versioned or continuous")
 }
 
 // releaseInstant reads the released commit's own time. Taken from the
@@ -215,6 +227,7 @@ func readDeclarations(fa *factsArgs, prov *imagefacts.Provenance, out *command.L
 	}
 
 	repository, ok, err := manifest.CargoPackageField(fa.tree, "repository")
+	//mutants:unreachable empty_block 16 {...} {} declaredLicence has just read the same manifest
 	if err != nil {
 		return err
 	}
@@ -297,12 +310,9 @@ func licenceFromForge(
 // key=value shape `derive version` established.
 func reportFacts(facts *imagefacts.Facts, out *command.Latch) error {
 	encoded, err := jsonx.Marshal(facts.Map())
+	//mutants:unreachable empty_block 16 {...} {} jsonx.Marshal cannot fail on a map of strings
 	if err != nil {
 		return fmt.Errorf("derive facts: %w", err)
-	}
-
-	if len(encoded) == 0 {
-		return errors.New("derive facts: the fact set rendered nothing")
 	}
 
 	out.Logf("facts=%s", encoded)

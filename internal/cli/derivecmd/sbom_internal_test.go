@@ -633,3 +633,50 @@ func TestDeriveSBOMArtifactDisplayName(t *testing.T) {
 		}
 	}
 }
+
+// TestDeriveSBOMSaysWhyItRefuses: a binary that will not read, and one
+// built from a later tag than the one being cut.
+func TestDeriveSBOMSaysWhyItRefuses(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		args []string
+		want string
+	}{
+		"an unreadable binary": {[]string{"missing"}, "derive sbom: missing: not a go binary"},
+		"a later version": {
+			[]string{"--expect-version", "0.1.0", "bin"},
+			"derive sbom: the binaries are github.com/monumental-archive/stele@v0.3.0 but the release believes it is" +
+				" cutting v0.1.0 — the build did not check out the tag it is publishing",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			e := newDeriveTestEnv(t)
+			withBinaries(e, map[string]*debug.BuildInfo{"bin": releaseInfo("linux", "amd64")}, errors.New("not a go binary"))
+
+			want := clitest.Ran{Code: command.ExitRefused, Stderr: tt.want + "\n"}
+			if got := e.ran(t, append([]string{"derive", "sbom"}, tt.args...)); got != want {
+				t.Errorf("%+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// TestDeriveSBOMReadsTheSourceItWasNamed: a path beside --cargo-package
+// is not read.
+func TestDeriveSBOMReadsTheSourceItWasNamed(t *testing.T) {
+	t.Parallel()
+
+	e := newDeriveTestEnv(t)
+	withResolver(e, &stubResolver{metadata: cargoMetadata})
+	withBinaries(e, nil, errors.New("not a go binary"))
+
+	got := e.ran(t, []string{
+		"derive", "sbom", "--cargo-package", "lab-cli", "--tree", "/w", "--created", created, "bin",
+	})
+	if got.Code != command.ExitOK || !strings.Contains(got.Stdout, `"name":"lab-cli@0.1.0"`) {
+		t.Errorf("%+v, want the crate's inventory", got)
+	}
+}

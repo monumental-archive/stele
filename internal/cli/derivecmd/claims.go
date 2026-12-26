@@ -189,6 +189,7 @@ func runDeriveClaims(ctx context.Context, e *deriveEnv, ca *claimsArgs, doc io.W
 	// The producing side validates what the consuming side will
 	// validate, with the same code. A payload that would be refused at
 	// the emitter must not leave here looking like an answer.
+	//mutants:unreachable empty_block 43 {...} {} Derive sets every field Validate asks for
 	if err := payload.Validate(); err != nil {
 		return err
 	}

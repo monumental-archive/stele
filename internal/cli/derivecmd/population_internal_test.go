@@ -245,7 +245,8 @@ func TestDerivePopulationOneRepository(t *testing.T) {
 		{"no declaration: the default predicate admits it", undeclared, "acme/canon", "build", command.ExitOK, ""},
 		{
 			"not a member", declared, "acme/stranger", "build", command.ExitRefused,
-			"acme/stranger is not in the declared population",
+			"derive population: acme/stranger is not in the declared population — the organisation has not said it bears" +
+				" evidence, and a repository nobody declared is asked nothing\n",
 		},
 		{"no tracks stated", declared, "acme/signer", "", command.ExitRefused, "no tracks stated"},
 		{
@@ -502,4 +503,55 @@ func TestDerivePopulationStreamGuards(t *testing.T) {
 			"derive", "population", "--policy", popPolicy(t, popTagsSection+popRoster), "--org", "acme",
 		})
 	})
+}
+
+// TestDerivePopulationOutsideTheCoverage: a member the listing was never
+// going to show is not an empty answer, alone or beside one it shows.
+func TestDerivePopulationOutsideTheCoverage(t *testing.T) {
+	t.Parallel()
+
+	policy := popPolicy(t, `"population": {"coverage": {"visibility": ["public"]}, "repositories": [
+    {"repo": "canon", "visibility": "public"}, {"repo": "vault", "visibility": "private"}]},`)
+	hidden := popPolicy(t, `"population": {"coverage": {"visibility": ["public"]}, "repositories": [
+    {"repo": "vault", "visibility": "private"}]},`)
+
+	for _, tt := range []struct {
+		name, policy string
+		listed       []gh.Repo
+		members      int
+	}{
+		{"one of two", policy, []gh.Repo{{Name: "canon", Visibility: "public"}}, 1},
+		{"the only one", hidden, nil, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			run := derivePop(t, popEnv(t, &popForge{repos: tt.listed}), "--policy", tt.policy, "--org", "acme")
+			if run.code != command.ExitOK {
+				t.Fatalf("%+v, want exit %d", run, command.ExitOK)
+			}
+
+			doc := decodePop(t, run.stdout)
+			if len(doc.Members) != tt.members || !slices.Equal(doc.Reconciliation.Unexercised, []string{"vault"}) {
+				t.Errorf("document = %+v, want %d member(s) and vault unexercised", doc, tt.members)
+			}
+		})
+	}
+}
+
+// TestStatedTracks: each separator parts two names, and nothing else
+// does.
+func TestStatedTracks(t *testing.T) {
+	t.Parallel()
+
+	for _, sep := range []string{",", " ", "\t", "\n", ", \t\n"} {
+		if got, err := statedTracks("source" + sep + "build"); err != nil || !slices.Equal(got, []string{"build", "source"}) {
+			t.Errorf("statedTracks parted by %q = %q, %v", sep, got, err)
+		}
+	}
+
+	const want = `the stated track "source+build" is no track this release judges`
+	if got, err := statedTracks("source+build"); got != nil || err == nil || err.Error() != want {
+		t.Errorf("statedTracks = %q, %v, want %q", got, err, want)
+	}
 }

@@ -32,24 +32,13 @@ const deriveVEXSubjects = "vex-subjects"
 // flags: a second spelling of an org fact is a second source of it.
 type vexSubjectsArgs struct {
 	policy       command.PolicyFlag
-	decisions    pathList
+	decisions    command.LineFlag
 	org          string
 	repo         string
 	snapshotDir  string
 	out          string
 	unsignedOnly bool
 	store        string
-}
-
-// pathList collects a repeatable path flag, in order.
-type pathList []string
-
-func (p *pathList) String() string { return strings.Join(*p, " ") }
-
-func (p *pathList) Set(v string) error {
-	*p = append(*p, v)
-
-	return nil
 }
 
 // parseVEXSubjectsArgs parses and validates the flags.
@@ -94,13 +83,15 @@ func (va *vexSubjectsArgs) check() error {
 		return errors.New("--decision is required")
 	case va.unsignedOnly && !strings.Contains(va.store, "/"):
 		return errors.New("--unsigned-only needs --store owner/name: the store it asks is named, never assumed")
+	//mutants:equivalent logical_binary 7 && == --unsigned-only with no store is refused above
 	case !va.unsignedOnly && va.store != "":
 		return errors.New("--store is read only with --unsigned-only")
 	case va.org == "" && va.repo == "":
 		return errors.New("--org or --repo is required")
+	//mutants:equivalent logical_binary 7 && == a run naming neither is refused above
 	case va.org != "" && va.repo != "":
 		return errors.New("--org and --repo are exclusive: one population, named once")
-	case va.repo != "" && !strings.Contains(va.repo, "/"):
+	case malformedRepo(va.repo):
 		return errors.New("--repo must be owner/name")
 	}
 

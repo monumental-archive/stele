@@ -70,9 +70,10 @@ func (pa *populationArgs) check() error {
 		return errors.New("--policy is required")
 	case pa.org == "" && pa.repo == "":
 		return errors.New("--org or --repo is required")
+	//mutants:equivalent logical_binary 7 && == a run naming neither is refused above
 	case pa.org != "" && pa.repo != "":
 		return errors.New("--org and --repo are exclusive: one population, named once")
-	case pa.repo != "" && !strings.Contains(pa.repo, "/"):
+	case malformedRepo(pa.repo):
 		return errors.New("--repo must be owner/name")
 	case pa.org != "" && pa.tracks != "":
 		return errors.New("--tracks is stated for one repository: it goes with --repo")
@@ -176,6 +177,7 @@ func markReleaseTags(ctx context.Context, e *deriveEnv, doc *population.Document
 func askMembership(pa *populationArgs, set *population.Set, declared bool) error {
 	_, name, _ := strings.Cut(pa.repo, "/")
 
+	//mutants:equivalent logical_binary 5 && == a policy with no population declares no set
 	if declared && !set.Declared() {
 		return fmt.Errorf("%s is not in the declared population — the organisation has not said it bears evidence,"+
 			" and a repository nobody declared is asked nothing", pa.repo)
@@ -199,7 +201,7 @@ func askMembership(pa *populationArgs, set *population.Set, declared bool) error
 // statedTracks reads the caller's tracks into spec order, refusing
 // none, an unknown name, or the same name twice.
 func statedTracks(spec string) ([]string, error) {
-	fields := strings.FieldsFunc(spec, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' })
+	fields := strings.FieldsFunc(spec, func(r rune) bool { return strings.ContainsRune(", \t\n", r) })
 	if len(fields) == 0 {
 		return nil, errors.New("no tracks stated — a caller that names no track has asked nothing to be judged")
 	}

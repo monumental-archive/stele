@@ -113,31 +113,32 @@ func runDeriveSBOM(ctx context.Context, e *deriveEnv, sa *sbomArgs, doc io.Write
 		}
 	}
 
-	switch {
-	case sources > 1:
+	switch sources {
+	case 0:
+		return runDeriveBinarySBOM(e, sa, doc, out)
+	case 1:
+	default:
 		return errors.New("derive sbom: --cargo-package, --npm-dir and --union are exclusive:" +
 			" one artifact, one source")
-	case sources == 1:
-		// Every one of these stamps --created into an attested document,
-		// so a spelling the format does not admit is refused here rather
-		// than published for every later consumer to choke on.
-		if sa.created != "" {
-			if _, err := time.Parse(time.RFC3339, sa.created); err != nil {
-				return fmt.Errorf("derive sbom: --created %q is not RFC 3339: %w", sa.created, err)
-			}
-		}
-
-		switch {
-		case sa.cargoRoot != "":
-			return runDeriveCargoSBOM(ctx, e, sa, doc, out)
-		case sa.npmDir != "":
-			return runDeriveNpmSBOM(ctx, e, sa, doc, out)
-		}
-
-		return runDeriveUnion(sa, doc, out)
 	}
 
-	return runDeriveBinarySBOM(e, sa, doc, out)
+	// Every one of these stamps --created into an attested document, so
+	// a spelling the format does not admit is refused here rather than
+	// published for every later consumer to choke on.
+	if sa.created != "" {
+		if _, err := time.Parse(time.RFC3339, sa.created); err != nil {
+			return fmt.Errorf("derive sbom: --created %q is not RFC 3339: %w", sa.created, err)
+		}
+	}
+
+	switch {
+	case sa.cargoRoot != "":
+		return runDeriveCargoSBOM(ctx, e, sa, doc, out)
+	case sa.npmDir != "":
+		return runDeriveNpmSBOM(ctx, e, sa, doc, out)
+	}
+
+	return runDeriveUnion(sa, doc, out)
 }
 
 // writeInventory admits an inventory this tool derived before a byte
@@ -158,7 +159,7 @@ var releasedCommitRE = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 // runDeriveBinarySBOM reads every leg, unions the platform legs, and
 // writes the document where asked.
 func runDeriveBinarySBOM(e *deriveEnv, sa *sbomArgs, doc io.Writer, out *command.Latch) error {
-	document, legs, err := binaryDocument(e, sa)
+	document, err := binaryDocument(e, sa)
 	if err != nil {
 		return err
 	}
@@ -169,7 +170,8 @@ func runDeriveBinarySBOM(e *deriveEnv, sa *sbomArgs, doc io.Writer, out *command
 		return err
 	}
 
-	out.Logf("%s@%s: %d packages, %d platform(s)", root.Name, root.VersionInfo, len(document.Packages), legs)
+	out.Logf("%s@%s: %d packages, %d platform(s)", root.Name, root.VersionInfo, len(document.Packages),
+		len(sa.binaries))
 
 	return nil
 }
@@ -178,15 +180,14 @@ func runDeriveBinarySBOM(e *deriveEnv, sa *sbomArgs, doc io.Writer, out *command
 // document, checking the stamp against the released commit and the
 // version against the release's belief when the caller states them —
 // the one derivation `derive sbom` and `derive inventories` both run
-// over shipped binaries. It returns the document and how many legs
-// it read.
-func binaryDocument(e *deriveEnv, sa *sbomArgs) (*sbom.Document, int, error) {
+// over shipped binaries.
+func binaryDocument(e *deriveEnv, sa *sbomArgs) (*sbom.Document, error) {
 	bins := make([]sbom.Binary, 0, len(sa.binaries))
 
 	for _, path := range sa.binaries {
 		info, err := e.readBinary(path)
 		if err != nil {
-			return nil, 0, fmt.Errorf("derive sbom: %s: %w", path, err)
+			return nil, fmt.Errorf("derive sbom: %s: %w", path, err)
 		}
 
 		bins = append(bins, sbom.Binary{Name: path, Info: info})
@@ -194,17 +195,17 @@ func binaryDocument(e *deriveEnv, sa *sbomArgs) (*sbom.Document, int, error) {
 
 	if sa.expectRevision != "" {
 		if !releasedCommitRE.MatchString(sa.expectRevision) {
-			return nil, 0, fmt.Errorf("derive sbom: --expect-revision %q is not a full commit identifier", sa.expectRevision)
+			return nil, fmt.Errorf("derive sbom: --expect-revision %q is not a full commit identifier", sa.expectRevision)
 		}
 
 		if err := sbom.RequireRevision(bins, sa.expectRevision); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 	}
 
 	document, err := sbom.Derive(bins, creator())
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 
 	root := document.Packages[0]
@@ -213,18 +214,14 @@ func binaryDocument(e *deriveEnv, sa *sbomArgs) (*sbom.Document, int, error) {
 	// from the artifact, and the pipeline's belief is only allowed to
 	// agree or to stop the release.
 	if sa.expectVersion != "" {
-		want := sa.expectVersion
-		if want[0] != 'v' {
-			want = "v" + want
-		}
-
+		want := "v" + strings.TrimPrefix(sa.expectVersion, "v")
 		if root.VersionInfo != want {
-			return nil, 0, fmt.Errorf("derive sbom: the binaries are %s@%s but the release believes it is cutting %s — "+
+			return nil, fmt.Errorf("derive sbom: the binaries are %s@%s but the release believes it is cutting %s — "+
 				"the build did not check out the tag it is publishing", root.Name, root.VersionInfo, want)
 		}
 	}
 
-	return document, len(bins), nil
+	return document, nil
 }
 
 // creator names this binary in a document's creator field, by the
@@ -313,6 +310,7 @@ func runDeriveNpmSBOM(ctx context.Context, e *deriveEnv, sa *sbomArgs, doc io.Wr
 
 	document, err := sbom.FromPackages(sa.created, creator(),
 		displayAs(sbom.NpmPackage(closure.Root.Name, closure.Root.Version), sa.artifact), deps)
+	//mutants:unreachable empty_block 16 {...} {} ReadClosure names and versions the root, and --created is required above
 	if err != nil {
 		return err
 	}

@@ -11,13 +11,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cargo"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gittest"
@@ -671,5 +674,243 @@ func TestTrackedManifestsReadsARealIndex(t *testing.T) {
 
 	if got, err := e.trackedManifests(t.Context(), t.TempDir()); err == nil {
 		t.Fatalf("trackedManifests = %v over a directory that is no repository", got)
+	}
+}
+
+// TestDeriveInventoriesJudgesItsInputs: the refusals a second class, a
+// second plan or a document already there brings, held whole.
+func TestDeriveInventoriesJudgesItsInputs(t *testing.T) {
+	t.Parallel()
+
+	const (
+		extPlan   = `{"class": "pgrx-extension", "doc": "sbom-pgrx-%s", %s "params": {"cargoPackage": "pg_edtf"}}`
+		uncovered = "derive inventories: --variants names %s but no pgrx-extension inventory covers it"
+		versioned = `{"packages": [
+  {"id": "edtf 0.4.2 (path+file:///w/edtf)", "name": "edtf", "version": "0.4.2", "source": ""},
+  {"id": "ghost (registry+x)", "name": "ghost", "version": "", "source": "registry+x"}],
+ "resolve": {"nodes": [
+  {"id": "edtf 0.4.2 (path+file:///w/edtf)", "deps": [{"pkg": "ghost (registry+x)", "dep_kinds": [{"kind": ""}]}]},
+  {"id": "ghost (registry+x)", "deps": []}]}}`
+	)
+
+	bins := t.TempDir()
+	write(t, filepath.Join(bins, "stele"), "")
+
+	named := func(doc, artifact string) string {
+		return fmt.Sprintf(extPlan, doc, `"artifact": "`+artifact+`",`)
+	}
+	planned := func(classes string, plans ...string) []string {
+		return append([]string{classes}, withPlans(classes, planFiles(t, plans...))...)
+	}
+	taken := func(name string) func(*deriveEnv, string) {
+		return func(_ *deriveEnv, out string) { write(t, filepath.Join(out, name, "taken"), "") }
+	}
+
+	for _, tt := range []struct {
+		name string
+		// args is the classes, then what follows the release's own flags.
+		args []string
+		arm  func(e *deriveEnv, out string)
+		want string
+	}{
+		{
+			name: "two carrying classes beside two planning ones",
+			args: []string{"go-binary,firmware,rust-crate,pgrx-extension"},
+			want: "derive inventories: go-binary,firmware cannot yet ship beside rust-crate,pgrx-extension: the" +
+				" inventory would omit the binaries' packages (.github#784)",
+		},
+		{
+			name: "a plan beside the binaries",
+			args: append([]string{"go-binary", "--binaries-dir", bins}, withPlans("go-binary", planFiles(t, cratePlan))...),
+			want: "derive inventories: a build leg emitted an inventory plan while the shipped binaries would speak for" +
+				" the whole release — the two describe different artifact sets; declare the classes that own the plan, or" +
+				" drop the planning leg",
+		},
+		{
+			name: "a binary that will not read",
+			args: []string{"go-binary", "--binaries-dir", bins},
+			arm:  func(e *deriveEnv, _ string) { withBinaries(e, nil, errors.New("not a go binary")) },
+			want: "derive sbom: " + filepath.Join(bins, "stele") + ": not a go binary",
+		},
+		{
+			name: "the binaries' document already there",
+			args: []string{"go-binary", "--binaries-dir", bins},
+			arm: func(e *deriveEnv, out string) {
+				withBinaries(e, map[string]*debug.BuildInfo{
+					filepath.Join(bins, "stele"): releaseInfo("linux", "amd64"),
+				}, nil)
+				taken("edtf-0.3.0.spdx.json")(e, out)
+			},
+			want: "derive inventories: --out-dir: openat edtf-0.3.0.spdx.json: is a directory",
+		},
+		{
+			name: "a planned document already there", args: planned("rust-crate", cratePlan),
+			arm:  taken("sbom-cargo-edtf-crate-0.3.0.spdx.json"),
+			want: "derive inventories: --out-dir: openat sbom-cargo-edtf-crate-0.3.0.spdx.json: is a directory",
+		},
+		{
+			name: "the release view already there", args: planned("rust-crate", cratePlan),
+			arm:  taken("edtf-0.3.0.spdx.json"),
+			want: "derive inventories: --out-dir: openat edtf-0.3.0.spdx.json: is a directory",
+		},
+		{
+			name: "two documents of one artifact",
+			args: planned("pgrx-extension", "["+fmt.Sprintf(extPlan, "a", "")+","+fmt.Sprintf(extPlan, "b", "")+"]"),
+			want: "sbom: two documents describe pg_edtf — one artifact, one inventory",
+		},
+		{
+			name: "a closure holding a package with no version", args: planned("rust-crate", cratePlan),
+			arm: func(e *deriveEnv, _ string) { withResolver(e, &stubResolver{metadata: versioned}) },
+			want: "sbom: edtf-crate@0.4.2 has 2 PURLs, 1 versionless (pkg:cargo/ghost@) — a versionless PURL is invisible" +
+				" to every scanner, so an inventory carrying one gates on a set it cannot see",
+		},
+		{
+			name: "a package named empty",
+			args: planned("rust-crate", `[{"class": "rust-crate", "doc": "sbom-cargo-a", "params": {"cargoPackage": ""}}]`),
+			want: "derive inventories: sbom-cargo-a: params.cargoPackage is absent — the closure has no root",
+		},
+		{
+			name: "two plans that do not pass", args: append([]string{"rust-crate"},
+				withPlans("lua-module,pgrx-extension", planFiles(t, "[]"))...),
+			want: "derive inventories: the plans did not pass judgment (FAIL): lua-module: planned-obligation: no plan of this" +
+				` class names a document under "inv-lua-" — the release would publish and then red on the evidence walk;` +
+				` pgrx-extension: planned-obligation: no plan of this class names a document under "sbom-pgrx-" — the` +
+				" release would publish and then red on the evidence walk",
+		},
+		{
+			name: "variants no class of the release has",
+			args: append(planned("rust-crate", cratePlan)[:1], append([]string{"--variants", "16,17"},
+				planned("rust-crate", cratePlan)[1:]...)...),
+			want: "derive inventories: --variants names 16,17, but no class the release ran declares the variants kind",
+		},
+		{
+			name: "a variant older than the one planned",
+			args: append([]string{"pgrx-extension", "--variants", "15"}, planned("pgrx-extension", extPlan16)[1:]...),
+			want: fmt.Sprintf(uncovered, "15"),
+		},
+		{
+			name: "a plan that names no artifact",
+			args: append([]string{"pgrx-extension", "--variants", "16"},
+				planned("pgrx-extension", "["+fmt.Sprintf(extPlan, "a", "")+"]")[1:]...),
+			want: fmt.Sprintf(uncovered, "16"),
+		},
+		{
+			name: "a variant only another class's plan names",
+			args: append([]string{"rust-crate,pgrx-extension", "--variants", "16"},
+				planned("rust-crate,pgrx-extension", extPlan17, `[{"class": "rust-crate", "doc": "sbom-cargo-a",`+
+					` "artifact": "pg_edtf-pg16", "params": {"cargoPackage": "pg_edtf"}},`+
+					` {"class": "rust-crate", "doc": "sbom-cargo-b", "params": {"cargoPackage": "edtf"}}]`)[1:]...),
+			want: fmt.Sprintf(uncovered, "16"),
+		},
+		{
+			name: "a variant only a class sorting before names",
+			args: append([]string{"lua-module,pgrx-extension", "--variants", "16"},
+				planned("lua-module,pgrx-extension", "["+named("b", "pg_edtf-pg17")+"]", `[{"class": "lua-module",`+
+					` "doc": "inv-lua-a", "artifact": "pg_edtf_lua16", "params": {"cargoPackage": "pg_edtf"}},`+
+					` {"class": "lua-module", "doc": "inv-lua-b", "artifact": "pg_edtf-pg16",`+
+					` "params": {"cargoPackage": "pg_edtf"}}]`)[1:]...),
+			want: fmt.Sprintf(uncovered, "16"),
+		},
+		{
+			name: "two manifests and no plan", args: []string{"rust-crate"},
+			arm: func(e *deriveEnv, _ string) {
+				e.trackedManifests = func(context.Context, string) ([]string, error) {
+					return []string{"Cargo.lock", "go.mod"}, nil
+				}
+			},
+			want: "derive inventories: this release tracks a manifest (Cargo.lock, go.mod) but no build leg emitted an" +
+				" inventory plan — the per-release inventory is aggregated from per-artifact documents (#492), and the" +
+				" artifact-to-package mapping lives in the build leg that holds it (#537); release through a class whose" +
+				" build emits plans",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			e, out := inventoriesWorld(t, nil, stubGraph{}), t.TempDir()
+			if tt.arm != nil {
+				tt.arm(e, out)
+			}
+
+			args := inventoriesArgsFor(t, tt.args[0], out, tt.args[1:]...)
+			args[slices.Index(args, "--version")+1] = "0.3.0"
+
+			// What went well before it is said first.
+			got := e.ran(t, args)
+			lines := strings.Split(strings.TrimSuffix(got.Stderr, "\n"), "\n")
+
+			if last := lines[len(lines)-1]; got.Code != command.ExitRefused || got.Stdout != "" || last != tt.want {
+				t.Errorf("%+v, want exit %d saying last\n%s", got, command.ExitRefused, tt.want)
+			}
+		})
+	}
+}
+
+// graphOf records the repository whose dependency graph was asked for.
+type graphOf struct {
+	stubGraph
+
+	asked *string
+}
+
+func (g graphOf) DependencyGraphSBOM(_ context.Context, owner, repo string) ([]byte, error) {
+	*g.asked = owner + " " + repo
+
+	return g.body, g.err
+}
+
+// TestDeriveInventoriesPicksItsSource: what a release's classes and flags
+// make its inventories come from.
+func TestDeriveInventoriesPicksItsSource(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a class with nothing of its own is the forge's graph", func(t *testing.T) {
+		t.Parallel()
+
+		var asked string
+
+		e := inventoriesWorld(t, nil, stubGraph{})
+		e.newDependencyGraph = func() dependencyGraph {
+			return graphOf{body: []byte(spdx("edtf")), asked: &asked}
+		}
+
+		got := e.ran(t, inventoriesArgsFor(t, "oci-image", t.TempDir()))
+		if got.Code != command.ExitOK || asked != "acme edtf" {
+			t.Errorf("%+v, asked for %q, want the graph of acme's edtf", got, asked)
+		}
+	})
+
+	t.Run("a planning class's plans come before its binaries", func(t *testing.T) {
+		t.Parallel()
+
+		const plan = `[{"class": "rust-crate", "doc": "sbom-cargo-a",` +
+			` "params": {"cargoPackage": "edtf", "features": ["b", "a"]}}]`
+
+		e, resolver := inventoriesWorld(t, nil, stubGraph{}), &stubResolver{metadata: edtfMetadata}
+		withResolver(e, resolver)
+
+		args := append([]string{"--binaries-dir", t.TempDir()}, withPlans("rust-crate", planFiles(t, plan))...)
+		if got := e.ran(t, inventoriesArgsFor(t, "rust-crate", t.TempDir(), args...)); got.Code != command.ExitOK {
+			t.Fatalf("%+v, want exit %d", got, command.ExitOK)
+		}
+
+		want, err := cargo.Select("", []string{"b", "a"}, false, false)
+		if err != nil || !reflect.DeepEqual(resolver.sel, want) {
+			t.Errorf("resolved %+v, want %+v, %v", resolver.sel, want, err)
+		}
+	})
+}
+
+// TestListFiles: in name order of the whole path, which is not the order
+// a walk meets a directory and a file beside it in.
+func TestListFiles(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	clitest.WriteTree(t, dir, map[string]string{"a/b": "", "a.x": "", "c": ""})
+
+	want := []string{filepath.Join(dir, "a.x"), filepath.Join(dir, "a", "b"), filepath.Join(dir, "c")}
+	if got, err := listFiles(dir); err != nil || !slices.Equal(got, want) {
+		t.Errorf("listFiles = %q, %v, want %q", got, err, want)
 	}
 }

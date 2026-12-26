@@ -26,6 +26,7 @@ func TestExpandSigner(t *testing.T) {
 	for _, tt := range []struct{ signer, repo, want, refused string }{
 		{signer: literal, want: literal},
 		{signer: literal, repo: "acme", want: literal},
+		{signer: literal, repo: "umbrella/widget", want: literal},
 		{signer: role, repo: "umbrella/widget", want: "umbrella/signer/.github/workflows/sign-widget.yml"},
 		{signer: role, refused: unnamed},
 		{signer: role, repo: "acme", refused: unnamed},

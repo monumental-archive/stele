@@ -52,6 +52,7 @@ func StaysInside(tb testing.TB, arrange func() (run func() Ran, file string), co
 	tb.Helper()
 
 	run, _ := arrange()
+	//mutants:equivalent conditional_binary 19 != > no exit code is below it
 	if got := run(); got.Code != command.ExitOK {
 		tb.Fatalf("inside: %+v, want exit %d", got, command.ExitOK)
 	}

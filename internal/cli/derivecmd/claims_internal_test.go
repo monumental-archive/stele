@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/claims"
+	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
@@ -104,105 +105,6 @@ func (f claimsFixture) args(extra ...string) []string {
 		"--canon-root", f.canon,
 		"--canon-digest", "canonref",
 	}, extra...)
-}
-
-func TestDeriveClaimsUsage(t *testing.T) {
-	f := newClaimsFixture(t)
-
-	for _, tc := range []struct {
-		name string
-		args []string
-	}{
-		{"no policy", []string{"claims", "--repo", "acme/widget", "--branch", "main"}},
-		{"no repo", []string{"claims", "--policy", f.policy, "--branch", "main"}},
-		{"a repo that is not owner/name", []string{
-			"claims", "--policy", f.policy, "--repo", "widget", "--branch", "main",
-		}},
-		{"no branch", []string{"claims", "--policy", f.policy, "--repo", "acme/widget"}},
-		{"replay and capture at once", []string{
-			"claims", "--policy", f.policy, "--repo", "acme/widget", "--branch", "main",
-			"--snapshot", f.snapshot, "--capture", t.TempDir(),
-		}},
-		{"unknown flag", []string{"claims", "--nope"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-
-			if got := runDeriveIn(t, newDeriveTestEnv(t), tc.args, &stdout, &stderr); got != command.ExitUsage {
-				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, command.ExitUsage, stderr.String())
-			}
-		})
-	}
-}
-
-// A gated property needs the reviewed tree it rests on, named. Both
-// halves are refused by flag name up front rather than half-way
-// through a derivation.
-func TestDeriveClaimsNeedsTheReviewedTree(t *testing.T) {
-	f := newClaimsFixture(t)
-
-	for _, tc := range []struct {
-		name string
-		args []string
-		want string
-	}{
-		{
-			"no tree",
-			[]string{
-				"claims", "--policy", f.policy, "--repo", "acme/widget", "--branch", "main",
-				"--snapshot", f.snapshot,
-			},
-			"--canon-root is required",
-		},
-		{
-			"a tree nothing names",
-			[]string{
-				"claims", "--policy", f.policy, "--repo", "acme/widget", "--branch", "main",
-				"--snapshot", f.snapshot, "--canon-root", f.canon,
-			},
-			"--canon-digest is required",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-
-			if got := runDeriveIn(t, newDeriveTestEnv(t), tc.args, &stdout, &stderr); got != command.ExitRefused {
-				t.Fatalf("derive = %d, want %d (stderr: %s)", got, command.ExitRefused, stderr.String())
-			}
-
-			if !strings.Contains(stderr.String(), tc.want) {
-				t.Fatalf("stderr = %q, want it to mention %q", stderr.String(), tc.want)
-			}
-		})
-	}
-}
-
-// A policy with no table is an undeclared obligation, refused by name
-// at USE — never a load failure and never a silent empty claim set.
-func TestDeriveClaimsUndeclaredTable(t *testing.T) {
-	f := newClaimsFixture(t)
-	bare := filepath.Join(t.TempDir(), "policy.json")
-
-	stripped := strings.Replace(claimsPolicy, `"claims": {"properties": [
-      {"name": "ACME_SOURCE_GATED", "scope": "branchRules",
-       "match": {"$contains": [{"type": "required_status_checks"}]}},
-      {"name": "ACME_SOURCE_DCO", "scope": "gatedTask", "requiresProperty": "ACME_SOURCE_GATED",
-       "file": "mise/config.toml", "tablePath": ["tasks", "lint:dco"]}
-    ]},`, "", 1)
-	write(t, bare, stripped)
-
-	var stdout, stderr bytes.Buffer
-
-	args := []string{
-		"claims", "--policy", bare, "--repo", "acme/widget", "--branch", "main", "--snapshot", f.snapshot,
-	}
-	if got := runDeriveIn(t, newDeriveTestEnv(t), args, &stdout, &stderr); got != command.ExitRefused {
-		t.Fatalf("derive = %d, want %d (stderr: %s)", got, command.ExitRefused, stderr.String())
-	}
-
-	if !strings.Contains(stderr.String(), "declares no source.claims table") {
-		t.Fatalf("stderr = %q", stderr.String())
-	}
 }
 
 // End to end: the payload lands on stdout in the shape the emitter
@@ -339,11 +241,70 @@ func TestTreeDirConfinesReads(t *testing.T) {
 
 	const want = "claims: reading ../outside.toml from the reviewed tree (--canon-root): " +
 		"openat ../outside.toml: path escapes from parent"
-	if _, _, err := tree.File("../outside.toml"); err == nil || err.Error() != want {
-		t.Fatalf("File(../outside.toml) = %v, want %q", err, want)
+	if got, ok, err := tree.File("../outside.toml"); got != nil || ok || err == nil || err.Error() != want {
+		t.Fatalf("File(../outside.toml) = %q, %v, %v, want %q", got, ok, err, want)
 	}
 
 	if _, ok, err := tree.File("absent.toml"); err != nil || ok {
 		t.Fatalf("File(absent) = %v, %v — absence is an answer, not an error", ok, err)
 	}
+}
+
+// TestDeriveClaimsRecordsTheLiveForge: a live run derives what a replay
+// does, and with --capture leaves the recording a replay reads.
+func TestDeriveClaimsRecordsTheLiveForge(t *testing.T) {
+	t.Parallel()
+
+	f := newClaimsFixture(t)
+	rules := filepath.Join(f.snapshot, "acme", "widget", "rules")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		file := map[string]string{
+			"/repos/acme/widget/rules/branches/main": filepath.Join(rules, "branches", "main.json"),
+			"/repos/acme/widget/rulesets/1":          filepath.Join(rules, "rulesets", "1.json"),
+		}[r.URL.Path]
+		http.ServeFile(w, r, file)
+	}))
+	t.Cleanup(srv.Close)
+
+	e := newDeriveTestEnv(t)
+	e.newClient = func() *gh.Client { return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client()} }
+
+	recorded := filepath.Join(t.TempDir(), "recorded")
+	want := newDeriveTestEnv(t).ran(t, append([]string{"derive"}, f.args("--out", filepath.Join(t.TempDir(), "c"))...))
+
+	for _, source := range [][]string{nil, {"--capture", recorded}, {"--snapshot", recorded}} {
+		args := append([]string{
+			"derive", "claims", "--policy", f.policy, "--repo", "acme/widget", "--branch", "main",
+			"--canon-root", f.canon, "--canon-digest", "canonref", "--out", filepath.Join(t.TempDir(), "claims.json"),
+		}, source...)
+
+		if got := e.ran(t, args); got.Code != command.ExitOK || got != want {
+			t.Errorf("%q: %+v, want %+v", source, got, want)
+		}
+	}
+}
+
+// TestDeriveClaimsWithATreeNothingRestsOn: a table that rests nothing on
+// the reviewed tree takes one all the same.
+func TestDeriveClaimsWithATreeNothingRestsOn(t *testing.T) {
+	t.Parallel()
+
+	f := newClaimsFixture(t)
+	f.policy = ungatedPolicy(t)
+
+	for _, args := range [][]string{f.args(), f.args("--canon-root", ""), f.args("--canon-digest", "")} {
+		if got := newDeriveTestEnv(t).ran(t, append([]string{"derive"}, args...)); got.Code != command.ExitOK {
+			t.Errorf("%q: %+v, want exit %d", args, got, command.ExitOK)
+		}
+	}
+}
+
+// ungatedPolicy writes claimsPolicy with a table of branch rules alone.
+func ungatedPolicy(t *testing.T) string {
+	t.Helper()
+
+	return clitest.WritePolicy(t, strings.Replace(claimsPolicy, `,
+      {"name": "ACME_SOURCE_DCO", "scope": "gatedTask", "requiresProperty": "ACME_SOURCE_GATED",
+       "file": "mise/config.toml", "tablePath": ["tasks", "lint:dco"]}`, "", 1))
 }

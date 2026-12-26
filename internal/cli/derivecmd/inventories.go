@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -123,6 +124,7 @@ func (ia *releaseInventoriesArgs) check() error {
 		return errors.New("--classes is required — a release that ran no build leg ships nothing to describe")
 	case !strings.Contains(ia.repo, "/"):
 		return errors.New("--repo is required as owner/repo")
+	//mutants:equivalent logical_binary 7 || != an empty version has no prefix
 	case ia.version == "" || strings.HasPrefix(ia.version, "v"):
 		return errors.New("--version is required, with no v prefix: documents are named <doc>-<version>")
 	case ia.created == "":
@@ -174,7 +176,7 @@ func runDeriveInventories(
 
 	run := &inventoriesRun{e: e, ia: ia, dst: dst, pol: pol, suffix: *ev.SBOMSuffix, base: baseName(ia), out: out}
 
-	classes, err := judgeClassCombination(ev, splitList(ia.classes))
+	classes, err := judgeClassCombination(ev, command.SplitTypes(ia.classes))
 	if err != nil {
 		return err
 	}
@@ -225,6 +227,7 @@ func judgeClassCombination(ev *assert.EvidencePolicy, classes []string) (*classK
 		case cp.Inventory == nil:
 			return nil, fmt.Errorf("derive inventories: class %q declares no inventory"+
 				" (evidence.classes.%s.inventory) — the release cannot say what it owes", class, class)
+		//mutants:equivalent conditional_binary 8 == <= every other kind sorts after it
 		case *cp.Inventory.Kind == assert.InventoryBinaries:
 			kinds.carries = append(kinds.carries, class)
 		case cp.Inventory.Kind.Planned():
@@ -268,7 +271,7 @@ func (r *inventoriesRun) fromBinaries(carries []string) ([]string, error) {
 			" nothing asserts nothing")
 	}
 
-	document, legs, err := binaryDocument(r.e, &sbomArgs{
+	document, err := binaryDocument(r.e, &sbomArgs{
 		binaries: bins, expectVersion: r.ia.version, expectRevision: r.ia.expectRevision,
 	})
 	if err != nil {
@@ -279,7 +282,7 @@ func (r *inventoriesRun) fromBinaries(carries []string) ([]string, error) {
 		return nil, err
 	}
 
-	r.out.Logf("%s: %d packages from %d binary leg(s) of %s", r.viewName(), len(document.Packages), legs,
+	r.out.Logf("%s: %d packages from %d binary leg(s) of %s", r.viewName(), len(document.Packages), len(bins),
 		strings.Join(carries, ","))
 
 	// The release decides as one release: one population member, the
@@ -297,10 +300,16 @@ func (r *inventoriesRun) fromPlans(ctx context.Context) ([]string, error) {
 	}
 
 	docs := make([]*sbom.Document, 0, len(entries))
+	planned := make([]plannedEntry, 0, len(entries))
 	covered := map[string]bool{}
 
 	for _, e := range entries {
-		document, derr := r.derivePlanned(ctx, e)
+		params, perr := entryParams(e)
+		if perr != nil {
+			return nil, perr
+		}
+
+		document, derr := r.derivePlanned(ctx, e, params)
 		if derr != nil {
 			return nil, derr
 		}
@@ -313,10 +322,11 @@ func (r *inventoriesRun) fromPlans(ctx context.Context) ([]string, error) {
 		r.out.Logf("%s: %d packages", name, len(document.Packages))
 
 		docs = append(docs, document)
+		planned = append(planned, plannedEntry{PlanEntry: e, cargoPackage: *params.CargoPackage})
 		covered[name] = true
 	}
 
-	if cerr := r.coverVariants(entries); cerr != nil {
+	if cerr := r.coverVariants(planned); cerr != nil {
 		return nil, cerr
 	}
 
@@ -358,7 +368,7 @@ func (r *inventoriesRun) judgePlans() ([]assert.PlanEntry, error) {
 		files = append(files, assert.PlanFile{Name: path, Content: content})
 	}
 
-	rep := assert.Plans(r.pol, splitList(r.ia.evidenceClasses), files, report.NewJournal(), r.out.Logf)
+	rep := assert.Plans(r.pol, command.SplitTypes(r.ia.evidenceClasses), files, report.NewJournal(), r.out.Logf)
 	if !rep.Passed() {
 		findings := make([]string, 0, len(rep.Findings()))
 		for _, f := range rep.Findings() {
@@ -370,6 +380,7 @@ func (r *inventoriesRun) judgePlans() ([]assert.PlanEntry, error) {
 	}
 
 	entries, err := jsonx.DecodeBytes[[]assert.PlanEntry](rep.Judged())
+	//mutants:unreachable empty_block 16 {...} {} the judged set is what assert.Plans encoded from this type
 	if err != nil {
 		return nil, fmt.Errorf("derive inventories: the judged plan set: %w", err)
 	}
@@ -384,13 +395,17 @@ type plannedParams struct {
 	NoDefaultFeatures *bool    `json:"noDefaultFeatures,omitempty"`
 }
 
-// derivePlanned derives one judged entry's document from the tree.
-func (r *inventoriesRun) derivePlanned(ctx context.Context, e assert.PlanEntry) (*sbom.Document, error) {
-	params, err := entryParams(e)
-	if err != nil {
-		return nil, err
-	}
+// plannedEntry is one judged entry and the package its closure is of.
+type plannedEntry struct {
+	assert.PlanEntry
 
+	cargoPackage string
+}
+
+// derivePlanned derives one judged entry's document from the tree.
+func (r *inventoriesRun) derivePlanned(
+	ctx context.Context, e assert.PlanEntry, params *plannedParams,
+) (*sbom.Document, error) {
 	sa := &sbomArgs{
 		cargoRoot: *params.CargoPackage, tree: r.ia.tree, created: r.ia.created,
 		features: strings.Join(params.Features, ","),
@@ -439,36 +454,32 @@ func entryParams(e assert.PlanEntry) (*plannedParams, error) {
 // artifacts, and each owes its own inventory (#492). Every class the
 // release ran whose declared kind is variants is judged, by its own
 // declared artifact template.
-func (r *inventoriesRun) coverVariants(entries []assert.PlanEntry) error {
-	variants := splitList(r.ia.variants)
+func (r *inventoriesRun) coverVariants(entries []plannedEntry) error {
+	variants := command.SplitTypes(r.ia.variants)
 	if len(variants) == 0 {
 		return nil
 	}
 
-	judged := 0
+	judged := false
 
-	for _, class := range splitList(r.ia.classes) {
+	for _, class := range command.SplitTypes(r.ia.classes) {
 		inv := r.pol.Evidence.Classes[class].Inventory
+		//mutants:equivalent conditional_binary 6 != < every other kind sorts before it
 		if *inv.Kind != assert.InventoryVariants {
 			continue
 		}
 
-		judged++
+		judged = true
 
 		for _, variant := range variants {
-			covered, err := coversVariant(entries, class, inv, variant)
-			if err != nil {
-				return err
-			}
-
-			if !covered {
+			if !coversVariant(entries, class, inv, variant) {
 				return fmt.Errorf("derive inventories: --variants names %s but no %s inventory covers it",
 					variant, class)
 			}
 		}
 	}
 
-	if judged == 0 {
+	if !judged {
 		return fmt.Errorf("derive inventories: --variants names %s, but no class the release ran declares the"+
 			" variants kind", strings.Join(variants, ","))
 	}
@@ -478,25 +489,10 @@ func (r *inventoriesRun) coverVariants(entries []assert.PlanEntry) error {
 
 // coversVariant reports whether one of the class's judged entries is
 // the artifact the class's template names for this variant.
-func coversVariant(
-	entries []assert.PlanEntry, class string, inv *assert.InventoryPolicy, variant string,
-) (bool, error) {
-	for _, e := range entries {
-		if *e.Class != class || e.Artifact == nil {
-			continue
-		}
-
-		params, err := entryParams(e)
-		if err != nil {
-			return false, err
-		}
-
-		if *e.Artifact == inv.VariantArtifact(*params.CargoPackage, variant) {
-			return true, nil
-		}
-	}
-
-	return false, nil
+func coversVariant(entries []plannedEntry, class string, inv *assert.InventoryPolicy, variant string) bool {
+	return slices.ContainsFunc(entries, func(e plannedEntry) bool {
+		return *e.Class == class && e.Artifact != nil && *e.Artifact == inv.VariantArtifact(e.cargoPackage, variant)
+	})
 }
 
 // withoutPlans is a release no leg planned for: refused when the tree
@@ -592,19 +588,6 @@ func listFiles(dir string) ([]string, error) {
 	sort.Strings(files)
 
 	return files, nil
-}
-
-// splitList splits a comma list, dropping empty entries.
-func splitList(s string) []string {
-	var out []string
-
-	for item := range strings.SplitSeq(s, ",") {
-		if item = strings.TrimSpace(item); item != "" {
-			out = append(out, item)
-		}
-	}
-
-	return out
 }
 
 // quoteAll renders names for a log line.

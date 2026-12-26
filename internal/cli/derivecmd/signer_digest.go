@@ -67,6 +67,7 @@ func (sa *signerDigestArgs) check() error {
 		return errors.New("--policy is required")
 	case sa.workflows != "" && sa.workflow != "":
 		return errors.New("--workflows and --workflow are exclusive — one names the tree")
+	//mutants:equivalent logical_binary 7 && == a run naming both is refused above
 	case sa.workflows == "" && sa.workflow == "":
 		return errors.New("one of --workflows or --workflow is required")
 	}
@@ -78,15 +79,23 @@ func (sa *signerDigestArgs) check() error {
 // caller reads the value with nothing to strip; what it was derived
 // from goes to the log.
 func runDeriveSignerDigest(sa *signerDigestArgs, doc io.Writer, out *command.Latch) error {
-	target, err := signerWorkflow(&sa.policy, sa.repo)
+	policy, err := sa.policy.Load()
 	if err != nil {
-		return err
+		return fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
 	}
 
-	files, subject, err := sa.tree()
+	target, err := releaseinputs.ExpandSigner(policy.Verify(), sa.repo)
 	if err != nil {
-		return err
+		return fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
 	}
+
+	files, err := sa.tree()
+	if err != nil {
+		return fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
+	}
+
+	// What the refusals open with: check left one of the two named.
+	subject := sa.workflows + sa.workflow
 
 	pin, err := workflow.PinnedCommit(files, target, subject)
 	if err != nil {
@@ -102,38 +111,16 @@ func runDeriveSignerDigest(sa *signerDigestArgs, doc io.Writer, out *command.Lat
 	return nil
 }
 
-// signerWorkflow reads the policy's signer workflow, expanded for the
-// repository when the policy states it as a role.
-func signerWorkflow(policyAt *command.PolicyFlag, repo string) (string, error) {
-	doc, err := policyAt.Load()
+// tree reads the named workflows.
+func (sa *signerDigestArgs) tree() ([]workflow.File, error) {
+	if sa.workflow == "" {
+		return releaseinputs.ReadWorkflowDir("--workflows", sa.workflows)
+	}
+
+	content, err := os.ReadFile(sa.workflow)
 	if err != nil {
-		return "", fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
+		return nil, fmt.Errorf("reading the workflow (--workflow): %w", err)
 	}
 
-	target, err := releaseinputs.ExpandSigner(doc.Verify(), repo)
-	if err != nil {
-		return "", fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
-	}
-
-	return target, nil
-}
-
-// tree reads the named workflows and says what they are, for the
-// refusals to open with.
-func (sa *signerDigestArgs) tree() ([]workflow.File, string, error) {
-	if sa.workflow != "" {
-		content, err := os.ReadFile(sa.workflow)
-		if err != nil {
-			return nil, "", fmt.Errorf("derive %s: reading the workflow (--workflow): %w", deriveSignerDigest, err)
-		}
-
-		return []workflow.File{{Name: filepath.Base(sa.workflow), Content: content}}, sa.workflow, nil
-	}
-
-	files, err := releaseinputs.ReadWorkflowDir("--workflows", sa.workflows)
-	if err != nil {
-		return nil, "", fmt.Errorf("derive %s: %w", deriveSignerDigest, err)
-	}
-
-	return files, sa.workflows, nil
+	return []workflow.File{{Name: filepath.Base(sa.workflow), Content: content}}, nil
 }

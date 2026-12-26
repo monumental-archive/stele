@@ -432,3 +432,14 @@ func TestNotesRendersADeclaredVersion(t *testing.T) {
 		t.Errorf("stdout =\n%s\nwant the declared version's section", got.stdout)
 	}
 }
+
+// TestNotesSpliceBesideProseNamingTheVersion: only a section's heading is
+// the version's section.
+func TestNotesSpliceBesideProseNamingTheVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "CHANGELOG.md")
+	write(t, path, "# Changelog\n\nNothing before 1.1.0 is supported.\n")
+
+	if got := runNotes(t, releaseHistory(), "--changelog", path); got.code != command.ExitOK {
+		t.Errorf("%+v, want exit %d", got, command.ExitOK)
+	}
+}

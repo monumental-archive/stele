@@ -353,3 +353,37 @@ func TestDeriveSubjectsPlacementFailures(t *testing.T) {
 		}
 	})
 }
+
+// TestDeriveSubjectsNamesTheOutputItCouldNotPlace: each output is refused
+// by its own flag.
+func TestDeriveSubjectsNamesTheOutputItCouldNotPlace(t *testing.T) {
+	t.Parallel()
+
+	gone := filepath.Join(t.TempDir(), "gone", "lines")
+
+	for flag, args := range map[string][]string{
+		"--leg-subjects-out": {
+			"--class", "go-binary", "--expected", filepath.Join(subjectsFixtures, "go", "expected.json"),
+			"--dir", filepath.Join(subjectsFixtures, "go", "assets"),
+		},
+		"--registry-subjects-out": {
+			"--class", "pgrx-extension-image", "--expected", filepath.Join(subjectsFixtures, "images", "expected.json"),
+			"--dir", filepath.Join(subjectsFixtures, "images", "digests"),
+		},
+	} {
+		t.Run(flag, func(t *testing.T) {
+			t.Parallel()
+
+			args = append([]string{"derive", "subjects", "--policy", subjectsPolicy, flag, gone}, args...)
+			got := newDeriveTestEnv(t).ran(t, args)
+			want := clitest.Ran{
+				Code:   command.ExitRefused,
+				Stderr: "derive subjects: writing the lines: " + flag + ": open " + gone + ": no such file or directory\n",
+			}
+
+			if got != want {
+				t.Errorf("%+v, want %+v", got, want)
+			}
+		})
+	}
+}

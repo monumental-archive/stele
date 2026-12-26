@@ -148,6 +148,7 @@ func splitOneClass(flagName, class, text string) ([]LegSubjects, error) {
 		}
 
 		target, record, ok := strings.Cut(line, " ")
+		//mutants:equivalent logical_binary 6 || != a line with no space is its own target, and is not blank
 		if !ok || target == "" {
 			return nil, fmt.Errorf("%s %s line %d: subject line names no target — an untargeted artifact no"+
 				" scoped rebuild judges", flagName, class, n)
@@ -331,49 +332,53 @@ func planBundles(bundlesDir string, pol *assert.EvidencePolicy) ([]bundlePlaceme
 		}
 	}
 
-	switch {
-	case len(dirs) > 0 && len(flat) > 0:
+	if len(dirs) > 0 && len(flat) > 0 {
 		return nil, fmt.Errorf("--bundles-dir holds both a flat bundle (%s) and bundle directories (%s) — one"+
 			" layout, or one release's provenance has two names", strings.Join(flat, ", "), strings.Join(dirs, ", "))
-	case len(flat) > 1:
+	}
+
+	switch len(flat) {
+	case 0:
+	case 1:
+		return []bundlePlacement{{src: filepath.Join(bundlesDir, flat[0]), name: *pol.UmbrellaBundle}}, nil
+	default:
 		return nil, fmt.Errorf("--bundles-dir holds %d flat files (%s) — a flat bundle is the release's one"+
 			" umbrella bundle, and choosing one would ship whichever was listed first",
 			len(flat), strings.Join(flat, ", "))
-	case len(flat) == 1:
-		return []bundlePlacement{{src: filepath.Join(bundlesDir, flat[0]), name: *pol.UmbrellaBundle}}, nil
 	}
 
 	plan := make([]bundlePlacement, 0, len(dirs))
 
 	for _, dir := range dirs {
-		src, err := oneBundle(filepath.Join(bundlesDir, dir), dir)
+		bundle, err := oneBundle(filepath.Join(bundlesDir, dir), dir)
 		if err != nil {
 			return nil, err
 		}
 
+		//mutants:equivalent conditional_binary 6 != < the one other type Classify answers sorts before it
 		if pol.Classify(dir) != evidence.TypeEvidence {
 			return nil, fmt.Errorf("--bundles-dir: %s is not a name the policy's evidence vocabulary"+
 				" declares — a provenance placed under it would be typed and judged as a build subject", dir)
 		}
 
-		plan = append(plan, bundlePlacement{src: src, name: dir})
+		plan = append(plan, bundle)
 	}
 
 	return plan, nil
 }
 
-// oneBundle returns the one file a bundle directory holds.
-func oneBundle(dir, name string) (string, error) {
+// oneBundle places the one file a bundle directory holds under name.
+func oneBundle(dir, name string) (bundlePlacement, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", fmt.Errorf("--bundles-dir: %w", err)
+		return bundlePlacement{}, fmt.Errorf("--bundles-dir: %w", err)
 	}
 
 	var files []string
 
 	for _, e := range entries {
 		if !e.Type().IsRegular() {
-			return "", fmt.Errorf("--bundles-dir: %s holds %s, which is not a file — a bundle is one file",
+			return bundlePlacement{}, fmt.Errorf("--bundles-dir: %s holds %s, which is not a file — a bundle is one file",
 				name, e.Name())
 		}
 
@@ -382,11 +387,11 @@ func oneBundle(dir, name string) (string, error) {
 
 	switch len(files) {
 	case 0:
-		return "", fmt.Errorf("--bundles-dir: empty bundle for %s", name)
+		return bundlePlacement{}, fmt.Errorf("--bundles-dir: empty bundle for %s", name)
 	case 1:
-		return filepath.Join(dir, files[0]), nil
+		return bundlePlacement{src: filepath.Join(dir, files[0]), name: name}, nil
 	default:
-		return "", fmt.Errorf("--bundles-dir: %s holds %d files (%s) — one bundle is one file, and choosing"+
+		return bundlePlacement{}, fmt.Errorf("--bundles-dir: %s holds %d files (%s) — one bundle is one file, and choosing"+
 			" one would ship whichever was listed first", name, len(files), strings.Join(files, ", "))
 	}
 }

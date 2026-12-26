@@ -281,7 +281,7 @@ func TestEmitManifestUsage(t *testing.T) {
 		}, "stele emit manifest: --machinery-tree "},
 		{"an asset directory that is a file", func(_ *testing.T, r releaseFixture) []string {
 			return setFlag(r.args("go-binary"), "--assets-dir", r.policy)
-		}, "stele emit manifest: --assets-dir: "},
+		}, "policy.json is not a directory"},
 		{"an asset directory that holds nothing", func(t *testing.T, _ releaseFixture) []string {
 			t.Helper()
 
@@ -297,19 +297,22 @@ func TestEmitManifestUsage(t *testing.T) {
 		}, `invalid value "go-binary" for flag -leg-lines: "go-binary" is not <class>=<file>`},
 		{"an artifact no build leg claims", func(_ *testing.T, r releaseFixture) []string {
 			return r.args("go-binary")
-		}, widget + " is a build subject no --leg-lines line claims"},
+		}, widget + " is a build subject no --leg-lines line claims — an artifact with no class" +
+			" and no target goes unjudged by every scoped rebuild, in silence"},
 		{"a class claiming bytes the release never published", func(t *testing.T, r releaseFixture) []string {
 			t.Helper()
 
 			return r.args("go-binary", "--leg-lines", writeClassLines(t, "go-binary",
 				legLine("linux-amd64", widget, widgetBody)+legLine("linux-amd64", "never-shipped.tar.gz", "x")))
-		}, "--leg-lines go-binary:linux-amd64 names never-shipped.tar.gz, which this release does not publish"},
+		}, "--leg-lines go-binary:linux-amd64 names never-shipped.tar.gz, which this release does not publish" +
+			" — a leg cannot claim an artifact that did not ship"},
 		{"a class pinning one artifact at another digest", func(t *testing.T, r releaseFixture) []string {
 			t.Helper()
 
 			return r.args("go-binary", "--leg-lines", writeClassLines(t, "go-binary",
 				legLine("linux-amd64", widget, "other bytes")))
-		}, "--leg-lines go-binary:linux-amd64 pins " + widget + " at " + sumOf("other bytes")},
+		}, "--leg-lines go-binary:linux-amd64 pins " + widget + " at " + sumOf("other bytes") +
+			", but the release publishes " + sumOf(widgetBody) + " — one artifact, two digests"},
 		{"a class claiming a document about the release", func(t *testing.T, r releaseFixture) []string {
 			t.Helper()
 

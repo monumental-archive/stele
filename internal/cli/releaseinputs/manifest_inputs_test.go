@@ -166,7 +166,7 @@ func TestSplitClassLines(t *testing.T) {
 		},
 		{
 			"blank lines are not lines",
-			[]string{"go-binary", "\n  \n" + strings.TrimSuffix(legLine("linux", "a"), "\n") + "\r\n\n"},
+			[]string{"go-binary", "\n  \n" + strings.TrimSuffix(legLine("linux", "a"), "\n") + "\r\r\n\n"},
 			[]releaseinputs.LegSubjects{leg("go-binary", "linux", "a")},
 		},
 		{
@@ -516,8 +516,10 @@ func TestPlaceBundlesRefusals(t *testing.T) {
 				" placed under it would be typed and judged as a build subject",
 		},
 		{
-			name: "a flat file beside directories", bundles: map[string]string{goBundle + "/a": "", "flat": ""},
-			want: "--bundles-dir holds both a flat bundle (flat) and bundle directories (" + goBundle + ") — one" +
+			name:    "flat files beside directories",
+			bundles: map[string]string{goBundle + "/a": "", imageBundle + "/a": "", "flat": "", "level": ""},
+			want: "--bundles-dir holds both a flat bundle (flat, level) and bundle directories (" + goBundle + ", " +
+				imageBundle + ") — one" +
 				" layout, or one release's provenance has two names",
 		},
 		{

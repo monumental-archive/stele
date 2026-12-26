@@ -55,7 +55,7 @@ func runDeriveBump(ctx context.Context, e *deriveEnv, da *deriveArgs, out *comma
 
 	// A stated version needs no history: it is the whole question, so
 	// the tree is read and git is not.
-	if bump.check && bump.expect != "" {
+	if bump.expect != "" {
 		set, err := judgedMirrors(da.gitDir, bump.manifestDir, out)
 		if err != nil {
 			return err

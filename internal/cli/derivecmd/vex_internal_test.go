@@ -121,36 +121,6 @@ func vexArgsFor(dir string, subjects ...string) []string {
 	}
 }
 
-func TestDeriveVEXUsage(t *testing.T) {
-	dir := vexFixture(t, "")
-
-	for _, tc := range []struct {
-		name string
-		args []string
-	}{
-		{"no subjects", []string{"vex", "--vex", dir, "--policy", "p", "--id", "i", "--released", "2026-01-01T00:00:00Z"}},
-		{"no decisions directory", []string{
-			"vex", "--subjects", "p=i", "--policy", "p", "--id", "i", "--released", "2026-01-01T00:00:00Z",
-		}},
-		{"no policy", []string{
-			"vex", "--subjects", "p=i", "--vex", dir, "--id", "i", "--released", "2026-01-01T00:00:00Z",
-		}},
-		{"no id", []string{
-			"vex", "--subjects", "p=i", "--vex", dir, "--policy", "p", "--released", "2026-01-01T00:00:00Z",
-		}},
-		{"no release instant", []string{"vex", "--subjects", "p=i", "--vex", dir, "--policy", "p", "--id", "i"}},
-		{"unknown flag", []string{"vex", "--nope"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-
-			if got := runDeriveIn(t, newDeriveTestEnv(t), tc.args, &stdout, &stderr); got != command.ExitUsage {
-				t.Errorf("derive(%v) = %d, want %d", tc.args, got, command.ExitUsage)
-			}
-		})
-	}
-}
-
 // The design row: two artifacts, two inventories, statements naming
 // the artifact each finding actually belongs to.
 func TestDeriveVEXIsPerArtifact(t *testing.T) {
@@ -730,36 +700,6 @@ func TestDeriveVEXDiscoveryRefusals(t *testing.T) {
 	}
 }
 
-// TestDeriveVEXSubjectSourceUsage: one subject list, named once.
-func TestDeriveVEXSubjectSourceUsage(t *testing.T) {
-	dir := vexFixture(t, "")
-
-	tests := []struct {
-		name string
-		args []string
-		want string
-	}{
-		{"both", append(vexArgsFor(dir, "p=i"), "--inventories", dir), "--subjects and --inventories are exclusive"},
-		{"neither", inventoriesArgs(dir, ""), "--subjects or --inventories is required"},
-		{
-			"no policy",
-			[]string{"vex", "--subjects", "p=i", "--vex", dir, "--id", "i", "--released", "x"},
-			"--policy is required",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-
-			if got := runDeriveIn(t, newDeriveTestEnv(t), tt.args, &stdout, &stderr); got != command.ExitUsage ||
-				!strings.Contains(stderr.String(), tt.want) {
-				t.Fatalf("derive = %d, stderr %q — want %q", got, stderr.String(), tt.want)
-			}
-		})
-	}
-}
-
 // TestDeriveVEXRefusesAnUnreadablePolicy: the policy is loaded through
 // the one loader, whose refusal is the run's.
 func TestDeriveVEXRefusesAnUnreadablePolicy(t *testing.T) {
@@ -1060,6 +1000,164 @@ func TestDeriveVEXReleaseViewRefusals(t *testing.T) {
 			if got := runDeriveIn(t, e, args, &stdout, &stderr); got != tt.code ||
 				!strings.Contains(stderr.String(), tt.want) {
 				t.Fatalf("derive = %d, stderr %q — want %d and %q", got, stderr.String(), tt.code, tt.want)
+			}
+		})
+	}
+}
+
+// TestDeriveVEXSaysWhyItRefuses: each way a subject or a finding stops the
+// document, held whole.
+func TestDeriveVEXSaysWhyItRefuses(t *testing.T) {
+	t.Parallel()
+
+	const undecided = ": 0 decided, 1 undecided, 0 on the rebuild cadence\n"
+
+	view := []string{"--repo", "acme/widget", "--version", "1.2.3", "--release-view", "DIR/a.spdx.json"}
+	noID := []string{"--id", "", "--repo", "acme/widget", "--version", "1.2.3"}
+
+	for _, tt := range []struct {
+		name    string
+		scanner osv.Scanner
+		extra   []string
+		want    string
+	}{
+		{
+			name: "two findings nobody decided", scanner: fakeScanner{byInventory: map[string]string{
+				"A": finding("CVE-9", "x", "1", "npm"), "B": finding("CVE-8", "y", "2", "npm"),
+			}},
+			want: "a" + undecided + "b" + undecided + "derive vex: triage before releasing: vex: 2 finding(s) have no" +
+				" recorded decision, so this inventory is not covered: a: CVE-9:x@1, b: CVE-8:y@2",
+		},
+		{
+			name: "a scan of no packages", scanner: fakeScanner{err: osv.ErrZeroPackages},
+			want: "derive vex: a: a.spdx.json parsed to zero packages",
+		},
+		{
+			name: "a scan that died", scanner: fakeScanner{err: errors.New("scanner exploded")},
+			want: "derive vex: scanning a: scanner exploded",
+		},
+		{
+			name: "a report that is not one", scanner: clitest.ScriptedScanner{Report: "{"},
+			want: "triage: scanner report: jsonx: decode: jsontext: unexpected EOF after offset 1",
+		},
+		{
+			name: "no template for the id", extra: noID,
+			want: "derive vex: blastRadius.vexId.release is not declared — pass --id or declare the template",
+		},
+		{name: "a policy naming no release resource", extra: view, want: "derive vex: verify: the policy declares no" +
+			" build.resourceUri — the release names no resource"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := vexFixture(t, "")
+			subjects := []string{
+				"a=" + inventory(t, dir, "a.spdx.json", labelled("A")), "b=" + inventory(t, dir, "b.spdx.json", labelled("B")),
+			}
+
+			e := newDeriveTestEnv(t)
+			if tt.scanner != nil {
+				clitest.WithScanner(e.Env, tt.scanner)
+			}
+
+			args := append(append([]string{"derive"}, vexArgsFor(dir, subjects...)...), tt.extra...)
+			for i := range args {
+				args[i] = strings.Replace(args[i], "DIR", dir, 1)
+			}
+
+			want := clitest.Ran{Code: command.ExitRefused, Stderr: tt.want + "\n"}
+			if got := e.ran(t, args); got != want {
+				t.Errorf("%+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// TestDeriveVEXDiscoveryReadsEveryInventory: a directory that cannot be
+// entered and an inventory that cannot be read are refused, never
+// skipped.
+func TestDeriveVEXDiscoveryReadsEveryInventory(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name, locked string
+		mode         os.FileMode
+		want         string
+	}{
+		{"a directory that cannot be entered", ".", 0o400, "listing them: openat .: permission denied"},
+		{"an inventory that cannot be read", "b.spdx.json", 0, "reading b.spdx.json: openat b.spdx.json: permission denied"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := vexFixture(t, "")
+			clitest.WriteTree(t, dir, map[string]string{"dist/a.spdx.json": spdx("a"), "dist/b.spdx.json": spdx("b")})
+
+			locked := filepath.Join(dir, "dist", tt.locked)
+			if err := os.Chmod(locked, tt.mode); err != nil {
+				t.Fatal(err)
+			}
+
+			t.Cleanup(func() {
+				if err := os.Chmod(locked, 0o700); err != nil {
+					t.Error(err)
+				}
+			})
+
+			args := append([]string{"derive"}, inventoriesArgs(dir, filepath.Join(dir, "dist"))...)
+			want := clitest.Ran{Code: command.ExitRefused, Stderr: "derive vex: --inventories: " + tt.want + "\n"}
+
+			if got := newDeriveTestEnv(t).ran(t, args); got != want {
+				t.Errorf("%+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// TestDeriveVEXCountsEachSubjectOnce: an empty entry is passed over and
+// not the list's end, the view is passed over and not the directory's,
+// and every subject's rebuilds are counted.
+func TestDeriveVEXCountsEachSubjectOnce(t *testing.T) {
+	t.Parallel()
+
+	dir := vexFixture(t, "")
+	clitest.WriteTree(t, dir, map[string]string{
+		"dist/a.spdx.json": spdx("A"), "dist/m.spdx.json": spdx("M"), "dist/z.spdx.json": spdx("Z"), "dist/sub/x": "",
+	})
+
+	tagged := strings.Replace(clitest.MustRead(t, releaseViewPolicy(t)), "@v{version}", "@{tag}", 1)
+	policy := clitest.WritePolicy(t, tagged)
+	dist := filepath.Join(dir, "dist")
+	base := finding("CVE-9", "libc", "1", "Debian:12")
+
+	e := newDeriveTestEnv(t)
+	clitest.WithScanner(e.Env, fakeScanner{byInventory: map[string]string{"A": base, "M": base, "Z": base}})
+
+	const line = ": 0 decided, 0 undecided, 1 on the rebuild cadence\n"
+
+	for _, tt := range []struct {
+		name  string
+		args  []string
+		first string
+	}{
+		{
+			"listed", vexArgsFor(dir, "A="+filepath.Join(dist, "a.spdx.json"), "", " ", "M="+filepath.Join(dist, "m.spdx.json"),
+				"Z="+filepath.Join(dist, "z.spdx.json")),
+			"A" + line + "M" + line + "Z" + line,
+		},
+		{
+			"discovered", append(withPolicy(inventoriesArgs(dir, dist), policy),
+				"--repo", "acme/widget", "--version", "1.2.3", "--release-view", filepath.Join(dist, "m.spdx.json")),
+			"pkg:github/acme/widget@v1.2.3" + line + "A" + line + "Z" + line,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			want := clitest.Ran{Stderr: tt.first + "derived=false\n" +
+				"no recorded decision applies to this release; 3 finding(s) on the rebuild cadence\n"}
+			if got := e.ran(t, append([]string{"derive"}, tt.args...)); got != want {
+				t.Errorf("%+v, want %+v", got, want)
 			}
 		})
 	}

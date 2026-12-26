@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
@@ -48,15 +47,10 @@ func TestDeriveClaimsSays(t *testing.T) {
 	f := newClaimsFixture(t)
 	out, absent := t.TempDir(), t.TempDir()
 
-	ungated := filepath.Join(t.TempDir(), "policy.json")
-	write(t, ungated, strings.Replace(claimsPolicy, `,
-      {"name": "ACME_SOURCE_DCO", "scope": "gatedTask", "requiresProperty": "ACME_SOURCE_GATED",
-       "file": "mise/config.toml", "tablePath": ["tasks", "lint:dco"]}`, "", 1))
-
 	holdDeriveSays(t, map[string]deriveSays{
 		"claims": {e: newDeriveTestEnv(t), args: f.args("--out", filepath.Join(out, "claims.json"))},
 		"claims-without-a-tree": {e: newDeriveTestEnv(t), args: []string{
-			"claims", "--policy", ungated, "--repo", "acme/widget", "--branch", "main", "--snapshot", f.snapshot,
+			"claims", "--policy", ungatedPolicy(t), "--repo", "acme/widget", "--branch", "main", "--snapshot", f.snapshot,
 			"--out", filepath.Join(out, "ungated.json"),
 		}},
 		"claims-unwritable": {

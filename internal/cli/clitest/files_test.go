@@ -28,7 +28,7 @@ func TestWriteTree(t *testing.T) {
 
 	again := func(tb testing.TB) { tb.Helper(); clitest.WriteTree(tb, dir, map[string]string{"a": "three"}) }
 	if got := tbtest.Refused(t, "", again); len(got.Said) != 1 || got.Blamed != "" ||
-		!strings.Contains(got.Said[0], "file exists") {
+		!strings.HasPrefix(got.Said[0], "open ") {
 		t.Errorf("writing over a file refused %+v, want one refusal at the call", got)
 	}
 }
@@ -96,6 +96,23 @@ func TestStaysInside(t *testing.T) {
 				`want exit 1 saying "reading a" and "path escapes from parent"`},
 		},
 		{
+			name:   "it passes, saying all of it",
+			linked: clitest.Ran{Stderr: want + clitest.Escaped},
+			said: []string{"linked out: {Code:0 Stdout: Stderr:reading apath escapes from parent}, " +
+				`want exit 1 saying "reading a" and "path escapes from parent"`},
+		},
+		{
+			name:   "it passes, and does not say what it read",
+			linked: clitest.Ran{Stderr: clitest.Escaped},
+			said: []string{"linked out: {Code:0 Stdout: Stderr:path escapes from parent}, " +
+				`want exit 1 saying "reading a" and "path escapes from parent"`},
+		},
+		{
+			name: "it passes for another reason", linked: clitest.Ran{Stderr: want},
+			said: []string{"linked out: {Code:0 Stdout: Stderr:reading a}, " +
+				`want exit 1 saying "reading a" and "path escapes from parent"`},
+		},
+		{
 			name:   "it does not say what it read",
 			linked: clitest.Ran{Code: command.ExitRefused, Stderr: clitest.Escaped},
 			said: []string{"linked out: {Code:1 Stdout: Stderr:path escapes from parent}, " +
@@ -143,6 +160,10 @@ func TestStaysInside(t *testing.T) {
 // TestSignerCall: the platform's own reader finds the call.
 func TestSignerCall(t *testing.T) {
 	t.Parallel()
+
+	if got, want := clitest.SignerCall("x"), "on: workflow_call\njobs:\n  sign:\n    uses: x\n"; got != want {
+		t.Errorf("SignerCall = %q, want %q", got, want)
+	}
 
 	const signer = "acme/signer/.github/workflows/sign.yml"
 

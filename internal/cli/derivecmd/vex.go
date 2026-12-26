@@ -131,6 +131,7 @@ func (va *vexArgs) check() error {
 		return errors.New("--policy is required")
 	case va.subjects == "" && va.inventories == "":
 		return errors.New("--subjects or --inventories is required")
+	//mutants:equivalent logical_binary 7 && == a run naming neither is refused above
 	case va.subjects != "" && va.inventories != "":
 		return errors.New("--subjects and --inventories are exclusive: one subject list, named once")
 	case va.vexDir == "":
@@ -148,8 +149,9 @@ func (va *vexArgs) checkCoordinates() error {
 	switch {
 	case va.version != "" && va.run != "":
 		return errors.New("--version and --run are exclusive: a document describes a release or a stream publish, not both")
-	case va.repo != "" && !strings.Contains(va.repo, "/"):
+	case malformedRepo(va.repo):
 		return errors.New("--repo must be owner/name")
+	//mutants:equivalent logical_binary 40 && == a run naming both is refused above
 	case va.id == "" && (va.repo == "" || va.version == "" && va.run == ""):
 		return errors.New("--id is required unless --repo with --version or --run derives it from the policy's" +
 			" blastRadius.vexId")
@@ -171,8 +173,8 @@ func parseSubjects(spec string) ([]subject, error) {
 			continue
 		}
 
-		product, inventory, ok := strings.Cut(pair, "=")
-		if !ok || strings.TrimSpace(product) == "" || strings.TrimSpace(inventory) == "" {
+		product, inventory, _ := strings.Cut(pair, "=")
+		if strings.TrimSpace(product) == "" || strings.TrimSpace(inventory) == "" {
 			return nil, fmt.Errorf("derive vex: %q is not <product-id>=<inventory-path>", pair)
 		}
 
@@ -217,7 +219,7 @@ func runDeriveVEX(ctx context.Context, e *deriveEnv, va *vexArgs, doc io.Writer,
 
 	id, err := vexDocumentID(va, br.VEXID)
 	if err != nil {
-		return err
+		return fmt.Errorf("derive vex: %w", err)
 	}
 
 	released, err := time.Parse(time.RFC3339, va.released)
@@ -281,22 +283,11 @@ func vexDocumentID(va *vexArgs, ids *assert.VEXIDPolicy) (string, error) {
 
 	owner, repo, _ := strings.Cut(va.repo, "/")
 
-	var (
-		id  string
-		err error
-	)
-
 	if va.version != "" {
-		id, err = ids.ReleaseID(owner, repo, va.version)
-	} else {
-		id, err = ids.StreamID(owner, repo, va.run)
+		return ids.ReleaseID(owner, repo, va.version)
 	}
 
-	if err != nil {
-		return "", fmt.Errorf("derive vex: %w", err)
-	}
-
-	return id, nil
+	return ids.StreamID(owner, repo, va.run)
 }
 
 // releaseViewSubject names the release view under the release's
@@ -333,6 +324,7 @@ func vexSubjects(va *vexArgs, doc *policyfile.Document) ([]subject, error) {
 			return nil, err
 		}
 
+		//mutants:unreachable empty_block 54 {...} {} releaseViewSubject has just read the file
 		if view, err = os.Stat(va.releaseView); err != nil {
 			return nil, fmt.Errorf("derive vex: --release-view: %w", err)
 		}
@@ -358,7 +350,8 @@ func vexSubjects(va *vexArgs, doc *policyfile.Document) ([]subject, error) {
 		return nil, fmt.Errorf("derive vex: --inventories: %w", err)
 	}
 
-	discovered, err := discoverSubjects(dir, suffix, view)
+	found, err := discoverSubjects(dir, suffix, view)
+	//mutants:equivalent assignment_removal 5 err <removed> closing a directory that was only read reports nothing
 	if err = errors.Join(err, dir.Close()); err != nil {
 		return nil, fmt.Errorf("derive vex: --inventories: %w", err)
 	}
@@ -366,12 +359,12 @@ func vexSubjects(va *vexArgs, doc *policyfile.Document) ([]subject, error) {
 	// A release whose only inventory is its view (no per-artifact
 	// documents) is a release described whole; with no view, an empty
 	// directory describes nothing.
-	if len(discovered) == 0 && view == nil {
+	if len(found) == 0 && view == nil {
 		return nil, fmt.Errorf("derive vex: %s holds no *%s inventory — a document describing nothing covers nothing",
 			va.inventories, suffix)
 	}
 
-	return append(out, discovered...), nil
+	return append(out, found...), nil
 }
 
 // discoverSubjects reads every inventory in the directory, opened,
@@ -389,10 +382,9 @@ func discoverSubjects(dir *os.Root, suffix string, view os.FileInfo) ([]subject,
 			continue
 		}
 
-		if view != nil {
-			if info, serr := dir.Stat(e.Name()); serr == nil && os.SameFile(info, view) {
-				continue
-			}
+		//mutants:equivalent logical_binary 40 && == a regular file just listed has a status
+		if info, serr := dir.Stat(e.Name()); serr == nil && os.SameFile(info, view) {
+			continue
 		}
 
 		inventory, rerr := dir.ReadFile(e.Name())
@@ -400,12 +392,12 @@ func discoverSubjects(dir *os.Root, suffix string, view os.FileInfo) ([]subject,
 			return nil, fmt.Errorf("reading %s: %w", e.Name(), rerr)
 		}
 
-		name, nerr := inventoryName(e.Name(), inventory)
+		s, nerr := discovered(e.Name(), inventory)
 		if nerr != nil {
 			return nil, nerr
 		}
 
-		out = append(out, subject{product: name, file: e.Name(), inventory: inventory})
+		out = append(out, s)
 	}
 
 	return out, nil
@@ -416,18 +408,19 @@ type spdxName struct {
 	Name *string `json:"name"`
 }
 
-// inventoryName reads the document name of the inventory in file.
-func inventoryName(file string, raw []byte) (string, error) {
+// discovered is the subject the inventory in file describes, under the
+// document's own name.
+func discovered(file string, raw []byte) (subject, error) {
 	doc, err := jsonx.DecodeForeign[spdxName](raw)
 	if err != nil {
-		return "", fmt.Errorf("%s is not an inventory document: %w", file, err)
+		return subject{}, fmt.Errorf("%s is not an inventory document: %w", file, err)
 	}
 
 	if doc.Name == nil || strings.TrimSpace(*doc.Name) == "" {
-		return "", fmt.Errorf("%s carries no name — its statements would name no product", file)
+		return subject{}, fmt.Errorf("%s carries no name — its statements would name no product", file)
 	}
 
-	return *doc.Name, nil
+	return subject{product: *doc.Name, file: file, inventory: raw}, nil
 }
 
 // scanSubject scans one inventory and splits its findings.

@@ -112,47 +112,6 @@ func cargoTree(t *testing.T, body string) string {
 	return dir
 }
 
-func TestDeriveFactsUsage(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		args []string
-	}{
-		{"no archetype", []string{
-			"facts", "--repo", "acme/widget", "--server-url", forge, "--git-dir", ".",
-		}},
-		{"an archetype outside the vocabulary", []string{
-			"facts", "--archetype", "rolling", "--repo", "acme/widget",
-			"--server-url", forge, "--git-dir", ".",
-		}},
-		{"versioned with no version", []string{
-			"facts", "--archetype", "versioned", "--repo", "acme/widget",
-			"--server-url", forge, "--git-dir", ".",
-		}},
-		{"continuous carrying a version", []string{
-			"facts", "--archetype", "continuous", "--version", "1.0.0", "--repo", "acme/widget",
-			"--server-url", forge, "--git-dir", ".",
-		}},
-		{"no repo", []string{"facts", "--archetype", "continuous", "--git-dir", "."}},
-		{"a repo that is not owner/name", []string{
-			"facts", "--archetype", "continuous", "--repo", "widget", "--git-dir", ".",
-		}},
-		{"no released checkout", []string{"facts", "--archetype", "continuous", "--repo", "acme/widget"}},
-		{"a description declared and refused at once", []string{
-			"facts", "--archetype", "continuous", "--repo", "acme/widget",
-			"--server-url", forge, "--git-dir", ".", "--description", "a widget", "--no-description",
-		}},
-		{"unknown flag", []string{"facts", "--nope"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-
-			if got := runDeriveIn(t, newDeriveTestEnv(t), tc.args, &stdout, &stderr); got != command.ExitUsage {
-				t.Errorf("derive(%v) = %d, want %d (stderr: %s)", tc.args, got, command.ExitUsage, stderr.String())
-			}
-		})
-	}
-}
-
 // The whole fact set, from a manifest-declaring tree. No forge read
 // happens on this path, so the server withMeta scripts holds nothing.
 func TestDeriveFactsFromTheManifest(t *testing.T) {
@@ -524,8 +483,10 @@ func TestDeriveFactsNoDerivableLicence(t *testing.T) {
 		t.Fatalf("derive = %d, want %d", got, command.ExitRefused)
 	}
 
-	if !strings.Contains(stderr.String(), "no derivable licence") {
-		t.Fatalf("stderr = %q", stderr.String())
+	want := "derive facts: no derivable licence: the tree declares none and the forge detects nothing usable at " +
+		factsRev + "\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 	}
 }
 
@@ -557,4 +518,72 @@ func TestDeriveFactsNoDescriptionNeverAsksTheForge(t *testing.T) {
 	if strings.Contains(stdout.String(), "image.description") {
 		t.Errorf("a refused description was rendered:\n%s", stdout.String())
 	}
+}
+
+// TestDeriveFactsSaysWhyItRefuses: a read that failed ends the run with
+// its own words.
+func TestDeriveFactsSaysWhyItRefuses(t *testing.T) {
+	t.Parallel()
+
+	const refused = ": HTTP 403: gh: the credential cannot read this"
+
+	manifest := "[package]\nlicense = \"MIT\"\n"
+	undated := goodFactsStub()
+	undated.timeErr = errors.New("git said no")
+
+	for _, tt := range []struct {
+		name    string
+		history *factsStub
+		tree    string
+		want    string
+	}{
+		{"no date", undated, cargoTree(t, manifest), "git said no"},
+		{
+			"a REUSE.toml that will not read", goodFactsStub(), brokenReuse(t),
+			"manifest: REUSE.toml is not readable as TOML: toml: expected ']]' to close array table name",
+		},
+		{
+			"no description to read", goodFactsStub(), cargoTree(t, manifest),
+			"derive facts: gh: /repos/acme/widget" + refused,
+		},
+		{
+			"no licence to read", goodFactsStub(), t.TempDir(),
+			"derive facts: gh: /repos/acme/widget/license?ref=" + factsRev + refused,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+			}))
+			t.Cleanup(srv.Close)
+
+			e := newDeriveTestEnv(t)
+			withFactsHistory(e, tt.history, nil)
+			e.newMetaClient = func(string) *gh.Client {
+				return &gh.Client{Base: srv.URL, Download: srv.URL, HTTP: srv.Client()}
+			}
+
+			got := e.ran(t, []string{
+				"derive", "facts", "--archetype", "continuous", "--repo", "acme/widget", "--server-url", forge,
+				"--git-dir", tt.tree,
+			})
+			got.Stderr = strings.NewReplacer(tt.tree, "TREE", srv.URL, "FORGE").Replace(got.Stderr)
+
+			if got.Code != command.ExitRefused || got.Stderr != tt.want+"\n" {
+				t.Errorf("%+v, want exit %d and %q", got, command.ExitRefused, tt.want)
+			}
+		})
+	}
+}
+
+// brokenReuse is a tree whose REUSE.toml does not parse.
+func brokenReuse(t *testing.T) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "REUSE.toml"), "[[annotations\n")
+
+	return dir
 }

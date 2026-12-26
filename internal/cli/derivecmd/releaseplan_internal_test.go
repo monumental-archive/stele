@@ -321,6 +321,11 @@ func TestReleasePlanQuietRange(t *testing.T) {
 	if string(changelog) != "# Changelog\n" {
 		t.Errorf("a quiet range spliced a section:\n%s", changelog)
 	}
+
+	// Nor does it judge a splice it will not make.
+	if absent := runPlan(t, dir, h, "--changelog", "absent.md"); absent.plan == nil || len(absent.plan.Refusals) != 0 {
+		t.Errorf("%+v, want a plan with no refusal", absent)
+	}
 }
 
 // The document goes where the caller says, and a plan that cannot be

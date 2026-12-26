@@ -23,8 +23,8 @@ import (
 func ExpandSigner(p *policy.Policy, repo string) (string, error) {
 	signer := p.Trust.Provenance.SignerWorkflow
 
-	owner, name, ok := strings.Cut(repo, "/")
-	if signer.Templated() && (!ok || owner == "" || name == "" || strings.Contains(name, "/")) {
+	owner, name, _ := strings.Cut(repo, "/")
+	if signer.Templated() && (owner == "" || name == "" || strings.Contains(name, "/")) {
 		return "", fmt.Errorf("the policy's signer workflow %s is a role, so --repo owner/repo must say whose",
 			signer.Quote())
 	}
