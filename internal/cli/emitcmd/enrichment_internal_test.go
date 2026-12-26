@@ -239,7 +239,7 @@ func TestEmitEnrichmentInputRefusals(t *testing.T) {
 		{
 			"a policy with no build section",
 			replace("--policy", filepath.Join(w.tree, "slsa", "no-build.json")),
-			"the policy declares no build section",
+			"the policy declares no build section — an enrichment binds to the resource and repository it names",
 		},
 		{
 			"a file source no tree holds", w.args("--file", "x=cache:x"),
@@ -253,6 +253,10 @@ func TestEmitEnrichmentInputRefusals(t *testing.T) {
 		{
 			"a row parameter no --rows declares", w.args("--rows-prefix", "other=x"),
 			"--rows-prefix names other, which no --rows declares",
+		},
+		{
+			"a row parameter named after every --rows", w.args("--rows-prefix", "z=x"),
+			"--rows-prefix names z, which no --rows declares",
 		},
 		{
 			"a row parameter of a file", w.args("--rows-file", "Cargo.lock=x"),

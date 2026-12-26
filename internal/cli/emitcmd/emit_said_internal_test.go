@@ -147,7 +147,7 @@ func TestEmitManifestRefusesWhatWouldNotReadBack(t *testing.T) {
 // TestCosignSignerCannotStageItsPayload: a payload that cannot be put
 // down is said, and nothing is signed.
 func TestCosignSignerCannotStageItsPayload(t *testing.T) {
-	t.Parallel()
+	fakeCosign(t)
 
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "payload.json"), 0o700); err != nil {

@@ -318,7 +318,7 @@ func TestVSAInputsReadTheReleasesOwnSBOMs(t *testing.T) {
 
 	dir := t.TempDir()
 	clitest.WriteTree(t, dir, map[string]string{
-		assets + ".json":        `["c.spdx.json", "notes.md", "a.spdx.json", "b.spdx.json"]`,
+		assets + ".json":        `["c.spdx.json", "README.md", "a.spdx.json", "b.spdx.json"]`,
 		assets + "/a.spdx.json": "a",
 		assets + "/b.spdx.json": "b",
 		assets + "/c.spdx.json": "c",
@@ -344,5 +344,12 @@ func TestVSAInputsReadTheReleasesOwnSBOMs(t *testing.T) {
 
 	if want := []verify.Subject{b, a}; !slices.Equal(ea.inventoryList, want) {
 		t.Errorf("planned inventories = %v, want %v", ea.inventoryList, want)
+	}
+
+	in.planned = []string{"0.spdx.json"}
+
+	const want = "emit: the plan names 0.spdx.json but the release publishes no such inventory"
+	if err := in.resolve(t.Context(), e, ea, t.Logf); err == nil || err.Error() != want {
+		t.Errorf("a plan named before every asset = %v, want %q", err, want)
 	}
 }

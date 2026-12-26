@@ -262,13 +262,15 @@ func TestEmitManifestUsage(t *testing.T) {
 		}, "--machinery-tree is required — the manifest states the machinery version that published the release"},
 		{"no asset directory", func(_ *testing.T, r releaseFixture) []string {
 			return dropFlag(r.args("go-binary"), "--assets-dir")
-		}, "--assets-dir is required"},
+		}, "--assets-dir is required — a manifest that lists nothing says nothing about what the release published"},
 		{"no bundle directory", func(_ *testing.T, r releaseFixture) []string {
 			return dropFlag(r.args("go-binary"), "--bundles-dir")
-		}, "--bundles-dir is required"},
+		}, "--bundles-dir is required — a release's provenance is placed beside what it describes, or its absence is" +
+			" declared a rehearsal"},
 		{"no policy", func(_ *testing.T, r releaseFixture) []string {
 			return dropFlag(r.args("go-binary"), "--policy")
-		}, "--policy is required"},
+		}, "--policy is required: the asset types come from the org's declared evidence vocabulary, and this tool holds" +
+			" no names of its own"},
 		{"a stray argument", func(_ *testing.T, r releaseFixture) []string {
 			return append(r.args("go-binary"), "extra")
 		}, `unexpected argument "extra"`},

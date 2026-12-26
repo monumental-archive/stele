@@ -71,10 +71,11 @@ func TestEmitDecisionWritesBoth(t *testing.T) {
 	e := decisionEnv(t)
 
 	r := newDecisionRun(t)
+	also := strings.Repeat("a", 64) + "  registry.example/widget"
 
 	var stdout, stderr bytes.Buffer
 
-	if code := e.run(t.Context(), r.args(), &stdout, &stderr); code != command.ExitOK {
+	if code := e.run(t.Context(), r.args("--also", also), &stdout, &stderr); code != command.ExitOK {
 		t.Fatalf("Run = %d: %s", code, stderr.String())
 	}
 
@@ -101,7 +102,7 @@ func TestEmitDecisionWritesBoth(t *testing.T) {
 	}
 
 	// sha256("{}")
-	want = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a  widget.spdx.json\n"
+	want = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a  widget.spdx.json\n" + also + "\n"
 	if string(subjects) != want {
 		t.Fatalf("subjects = %q, want %q", subjects, want)
 	}

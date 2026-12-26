@@ -272,7 +272,8 @@ func TestEmitUsageRefusals(t *testing.T) {
 				"--policy", px.Policy, "--trusted-root", px.Root,
 				"--git-dir", "x", "--clone", "https://example.test/acme/widget.git",
 			},
-			"--git-dir cannot accompany --clone",
+			"--git-dir cannot accompany --clone — the engine materializes its own scratch repository, and a " +
+				"caller-named path is the restated preparation --clone exists to remove",
 		},
 		{
 			"claims missing",
@@ -491,8 +492,8 @@ func TestEmitGitStagesItsLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if note, err := g.Note(t.Context(), rev); err != nil || string(note) != "kept\n" {
-		t.Errorf("Note = %q, %v, want the ledger's own", note, err)
+	if note := repo.Git("notes", "--ref", splitNotesRef, "show", rev); note != "kept" {
+		t.Errorf("the ledger's note = %q, want the one written once released", note)
 	}
 
 	if err := os.RemoveAll(repo.Dir); err != nil {

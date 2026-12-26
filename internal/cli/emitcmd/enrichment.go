@@ -239,8 +239,6 @@ func policyPathInTree(tree, policyPath string) (string, error) {
 	}
 
 	rel, err := filepath.Rel(tree, policyPath)
-	//mutants:equivalent conditional_binary 5 != false an error comes with no path, which is not local
-	//mutants:equivalent logical_binary 5 || right\soperand an error comes with no path, which is not local
 	if err != nil || !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("--policy %s is not inside --policy-tree %s — the policy's address is its path"+
 			" in that tree", policyPath, tree)

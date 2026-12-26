@@ -580,7 +580,9 @@ func TestEmitVSARequiresThePublishedSourceVerdict(t *testing.T) {
 		w.build(t)
 
 		run := w.emitVSA(t, sourcePolicy(t, true), "")
-		if run.Code != command.ExitUsage || !strings.Contains(run.Stderr, "--source-verdict is required") {
+		const want = "stele emit vsa: --source-verdict is required: the policy owes a source verdict for the tag, " +
+			"and this verdict holds the published one against the release's commit\n"
+		if run.Code != command.ExitUsage || run.Stderr != want {
 			t.Fatalf("Run = %d, stderr %q", run.Code, run.Stderr)
 		}
 
