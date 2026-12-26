@@ -1735,8 +1735,9 @@ Optional; required to run `stele assert blast-radius`:
   absent, every judged release ([`releasesFrom`](#releasesfrom)) does
   and every finding gates. The one value is
   `latest-release`: only each repository's newest stable release
-  receives fixes (the roll-forward policy a `SECURITY.md` states as "only the latest release is supported"). Any other value
-  refuses at load.
+  receives fixes (the roll-forward policy a `SECURITY.md` states as
+  "only the latest release is supported"). Any other value refuses at
+  load.
 
 ### Superseded releases
 
