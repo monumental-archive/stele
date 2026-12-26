@@ -33,6 +33,22 @@ func TestAdoptionFloorIsTheMinimum(t *testing.T) {
 	}
 }
 
+// TestAdoptionSingleRepositoryDeclaresOnlyItsBuild: what one repository
+// writes to verify its own releases asks it for nothing else.
+func TestAdoptionSingleRepositoryDeclaresOnlyItsBuild(t *testing.T) {
+	t.Parallel()
+
+	d := adoptionPolicy(t, "policy-single")
+
+	if d.Build == nil {
+		t.Errorf("the single repository's example declares no build: %+v", d)
+	}
+
+	if d.Source != nil || d.Trust.Verdict != nil || d.Trust.Decision != nil || audits(d) {
+		t.Errorf("the single repository's example declares more than its build: %+v", d)
+	}
+}
+
 // TestAdoptionVerifierNeedsNoAuditSection: the verifier's example
 // carries what verifying reads and nothing an audit walks.
 func TestAdoptionVerifierNeedsNoAuditSection(t *testing.T) {

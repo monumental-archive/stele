@@ -1,65 +1,27 @@
-# Adopting stele: a single repository, no org, no canon
+# Adopting stele
 
-Everything in `docs/` up to here specifies formats. This page answers a
-different question: what does a stranger's repository — different shape,
-different controls, no organization behind it — actually need in order
-to use this tool? The universality law says the answer must never be
-"edit the code"; this page is that answer written down, and its policy
-examples are executed by the test suite
-(`internal/policyfile/doc_test.go`), so a policy this document claims
-and the validator refuses is a red build, not drift.
+Start with one repository. An organisation is the same thing with a
+population. The test suite loads every policy on this page and runs every
+command in it (`internal/policyfile/doc_test.go`,
+`internal/cli/document_internal_test.go`).
 
-## Day one: zero configuration
+## One repository
+
+### Measure it
 
 ```sh
 stele level --repo you/yours
 ```
 
-No policy, no trusted root, no evidence-layout declaration, and nothing
-to set up: stele needs `git` (2.44 or newer) and fetches the history it
-reads itself — it makes no checkout, downloads no source and leaves
-nothing behind. `stele level` measures the SLSA levels a repository's live, publicly
-fetchable evidence actually supports and reports them as information
-— it takes no declaration and gates nothing. If you have never heard
-of this tool before today, this is the whole first step, and its
-output is the worklist for everything below.
+It takes no policy and gates nothing: it reports the SLSA levels the
+repository's published evidence supports. It needs `git` 2.44 or newer
+and fetches the history it reads itself, with no checkout.
+[level.md](level.md) says how each level is judged.
 
-## The delivery layer is replaceable
+### Verify its releases
 
-In its home org, stele arrives through a "canon" repository that
-supplies three things. Each is trivially substituted; none is a
-dependency:
-
-- **The binary.** `go install
-  github.com/monumental-archive/stele/cmd/stele@<tag>`, a release
-  tarball (each release is attested — the runbook for verifying it
-  before first use is the same walk `verify release` performs), or a
-  container.
-- **The policy.** A committed JSON document at a pinned,
-  publicly readable URI. Commit your own; point `--policy-uri` at
-  your own blob. The VSA records `policy.uri` + `policy.digest`, so a
-  stranger re-reads the exact rules at the exact commit — nothing
-  requires that commit to live in a separate repository, and
-  [policy-schema](policy-schema.md) already anticipates the
-  self-hosted case.
-- **The workflow YAML.** One `run:` step per verb, values passed via
-  `env:`. Orchestration is deliberately out of scope
-  ([chain-format](chain-format.md) and the repo charter both say so);
-  any CI that can run a binary under an OIDC identity can run this
-  one.
-
-## The policy
-
-One file, one `--policy` flag. `policyfile.Load` validates by **declared
-obligation**: every section but the floor is absent until you build the
-mechanism it describes; a verb refuses **at use** when the section it
-needs is undeclared, never at load for a section you don't. The three
-documents below are loaded verbatim by the test suite.
-
-### The floor
-
-The minimal valid document is an issuer and the one intrinsic
-obligation — who signs provenance:
+A policy says whose signature you accept. The smallest one that loads is
+an issuer and the workflow that signs your provenance:
 
 ```json policy-floor
 {
@@ -72,17 +34,62 @@ obligation — who signs provenance:
 }
 ```
 
-The `{owner}`/`{repo}` placeholders make the identity a **role** —
-"each repository signs for itself" — so this exact document works for
-any repository without editing.
+`{owner}` and `{repo}` are filled with the repository under
+verification, so the same document serves every repository that signs for
+itself.
 
-### If you verify
+To verify a release, add `build`. This is the whole policy of a
+repository whose release workflow attests what it builds with the
+forge's own action; change `release.yml` to the name of yours:
 
-`verify release` reads `build`; `verify vsa` reads `trust.verdict`
-beside it; `verify chain` reads `source`, and so does a repository that
-emits its own chain (`stele emit chain`). Declare the ones whose
-mechanism you have. All of them, for a repository that signs its own
-releases, verdicts and source chain:
+```json policy-single
+{
+  "issuer": "https://token.actions.githubusercontent.com",
+  "trust": {
+    "provenance": {
+      "signerWorkflow": "{owner}/{repo}/.github/workflows/release.yml"
+    }
+  },
+  "build": {
+    "buildTypes": {
+      "https://actions.github.io/buildtypes/workflow/v1": {
+        "externalParameterKeys": ["workflow"]
+      }
+    },
+    "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
+    "sourceRepository": "https://github.com/{owner}/{repo}",
+    "targetLevel": "SLSA_BUILD_LEVEL_2",
+    "runnerEnvironments": ["github-hosted"]
+  }
+}
+```
+
+Commit it, and verify a release:
+
+```sh
+stele verify release --policy policy.json --repo you/yours --tag v1.0.0
+```
+
+Exit 0 is a pass, 1 a release that failed, 2 a command or a policy that
+cannot be used, and 4 a run that could not see enough to judge. `--json`
+prints the verdict as one [report](report-schema.md).
+
+## What you can add
+
+Each of these is a section of the same policy. A section you do not
+declare is not owed, and a command that needs one you have not declared
+refuses by its name. A section you do declare is declared whole.
+
+| To add | Declare | Run | Your workflow gives it |
+| --- | --- | --- | --- |
+| a source chain | `source`, with `source.claims` | `stele derive claims`, `stele emit chain`, `stele verify chain` | an OIDC identity that is `source.identity`; `contents: write`; `cosign` on the path |
+| signed verdicts | `build`, `trust.verdict` | `stele emit vsa`, `stele verify vsa` | a signing step under `trust.verdict.verifierWorkflow`, for the predicate `emit vsa` writes |
+| a release that states its own contents | `evidence` | `stele emit manifest`, `stele verify release` | the directory of what it publishes, the bundles that attest it, and a tree that states its version |
+
+This policy declares the first two, for a repository that signs its own
+releases, verdicts and chain. `source.claims` is left out of it: it
+matches the rules your forge enforces, and
+[its section](policy-schema.md#sourceclaims) gives one to start from.
 
 ```json policy-verifier
 {
@@ -132,29 +139,73 @@ releases, verdicts and source chain:
 }
 ```
 
-A section is declared whole: every field the validator demands is one a
-verb genuinely reads, and none is derivable — guessed defaults would be
-a second source of truth about your own claims. What `source`'s are
-doing, briefly: `identity` is who may sign links (a role, templated);
-`protectedBranches[].notesRef` is the git notes ref that branch's links
-are kept in, one per branch (a second branch is a second entry with a
-ref of its own, and founds its own chain there); an optional
-`protectedBranches[].legacyLeaves` lists that branch's links the ledger
-does not reach, for a history that already forked;
-`protectedBranches[].levels` is **your** claim about what your controls
-establish — the judge deliberately does not fix requirements to rungs in
-code; `underclaimLevel` is the level the emitter writes while a claim is
-not yet provable; `healedContinuity: false` says your history carries no
-healed spans (the home org's says `true`, because its does — bad history
-is recorded, not designed around). Field semantics:
-[policy-schema](policy-schema.md).
+[policy-schema.md](policy-schema.md) specifies every field.
 
-### If you audit
+### A source chain
 
-The audits hold a population to what the same document says it owes.
-`assert evidence` reads `evidence`, `assert chains` reads `chains` and
-walks what `source` protects, and every one of them enumerates through
-`population`:
+One signed link per commit on a protected branch, kept in git notes
+([chain-format.md](chain-format.md)). On each push to the branch, derive
+what the forge enforces and emit the link:
+
+```sh
+stele derive claims --policy policy.json --repo you/yours \
+  --branch main --out claims.json
+stele emit chain --policy policy.json --repo you/yours \
+  --clone https://github.com/you/yours --rev "$GITHUB_SHA" \
+  --claims claims.json --actor "$GITHUB_ACTOR" --actor-id "$GITHUB_ACTOR_ID" \
+  --committer "Your Name <you@example.com>" --machinery-digest "$GITHUB_SHA" \
+  --policy-uri "https://github.com/you/yours/blob/$GITHUB_SHA/policy.json"
+```
+
+The first link is emitted with `--genesis`. Anyone can walk the result,
+in a clone that has the notes ref:
+
+```sh
+stele verify chain --policy policy.json --repo you/yours --git-dir .
+```
+
+### Signed verdicts
+
+`emit vsa` verifies a published release in full and writes the predicate
+of its verdict. Your workflow signs that predicate:
+
+```sh
+stele emit vsa --policy policy.json --repo you/yours --tag v1.0.0 \
+  --subjects subjects.txt --sboms sboms.txt \
+  --signer-digest "$GITHUB_SHA" --machinery-digest "$GITHUB_SHA" \
+  --policy-uri "https://github.com/you/yours/blob/$GITHUB_SHA/policy.json" \
+  --out vsa.json
+```
+
+A consumer reads the published verdict:
+
+```sh
+stele verify vsa --policy policy.json --repo you/yours --tag v1.0.0
+```
+
+### A release that states its own contents
+
+A manifest names everything the release published and says what each
+thing is ([the release evidence
+manifest](policy-schema.md#the-release-evidence-manifest)). Write it
+beside the assets before you publish them:
+
+```sh
+stele emit manifest --policy policy.json --classes binary --store-vsa true \
+  --machinery-tree . --assets-dir dist --bundles-dir bundles \
+  --leg-lines binary=legs.txt --out dist/evidence-manifest.json
+```
+
+`verify release` then reads the release's subjects from it. The next
+policy declares an `evidence` section.
+
+## An organisation
+
+The audits judge many repositories by the one policy. Which ones is the
+population: with none declared, every repository the listing shows,
+archived repositories and forks aside. A `population` section names them
+instead, and a repository declared outside a track is not asked about it
+([population](policy-schema.md#population)).
 
 ```json policy-auditor
 {
@@ -210,91 +261,61 @@ walks what `source` protects, and every one of them enumerates through
 }
 ```
 
-### Keeping the policy loadable across a pin bump
+Print the population, then audit it:
+
+```sh
+stele derive population --policy policy.json --org you
+stele assert evidence --policy policy.json --org you
+stele assert chains --policy policy.json --org you
+```
+
+Every audit reads `population` and `debtFile`. Beside them:
+
+| Audit | Reads |
+| --- | --- |
+| `assert evidence` | `evidence`, `releasesFrom` |
+| `assert chains` | `chains`, `source` |
+| `assert tags` | `tags`, `source`, `releasesFrom` |
+| `assert blast-radius` | `blastRadius`, `evidence`, `releasesFrom` |
+| `assert permissions` | `permissions` |
+| `assert signer-certificates` | `signerCertificates` |
+
+A repository with releases from before you adopted this declares the
+first one to judge in [`releasesFrom`](policy-schema.md#releasesfrom).
+
+## Getting the binary
+
+`go install github.com/monumental-archive/stele/cmd/stele@<tag>`, or the
+tarball for your platform from a release.
+
+## Keeping the policy loadable across a pin bump
 
 Your policy is committed beside a pinned stele, and a breaking release
 of stele moves what that binary accepts ([versioning](versioning.md)).
-Use a new policy key only once the stele you pin has it. Ask the
-engine directly, in a lint rather than at the moment some unrelated
-verb runs:
+Use a new policy key only once the stele you pin has it. Ask the engine
+directly, in a lint:
 
 ```sh
-stele verify policy --policy path/to/policy.json
+stele verify policy --policy policy.json
 ```
 
-Offline, reaching nothing: a document that loads says nothing and exits
-0, and any other exit prints the engine's own refusal. Run it at the pin
-you actually ship, and a bump that would have broken your belt breaks
-one lint line instead, naming the key.
+It reaches nothing. A document that loads says nothing and exits 0, and
+any other exit prints the engine's own refusal, naming the key.
 
 ## The couplings that are real
 
-Stated honestly rather than discovered:
-
-- **`emit chain` execs `cosign sign-blob` under an ambient keyless
-  identity.** Deliberate — the binary has no identity of its own; the
-  capability boundary lives above this tool. Free in CI with OIDC;
-  outside CI it is an interactive browser flow, and your
-  `source.identity` must then admit a human identity.
-
+- **`emit chain` signs by running `cosign sign-blob`** under the identity
+  of the workflow it runs in, and refuses to run from any workflow but
+  the one `source.identity` names. The binary has no identity of its own.
 - **`emit chain` and `emit chain-append` require
   `--committer "Name <email>"`.** It names who writes the ledger's
-  commits, whether stele clones the repository (`--clone`) or you hand
-  it yours (`--git-dir`). Nothing is read from a git config: the ledger
-  is permanent and world-readable, so its author is stated.
-
-- **`derive claims` reads GitHub's branch-protection rules API**, and
-  `emit chain` requires `--claims`. On another forge you can
-  hand-write the claims payload — the format is stele's, not
-  GitHub's — but no deriver exists for you yet; that is an absent
-  mechanism, not a refused one.
-
-- **`assert` needs a forge with releases** (GitHub or GHES via
-  `--server-url`). It is the org-corpus verb: it walks a population
-  and holds it to a declared completeness contract. A single-repo
-  adopter can run it with `--repo`, and mostly doesn't want it on
-  day one.
-
-  **You do not have to be uniform.** By default the population is every
-  repository the listing shows, archived repositories and forks aside —
-  no configuration. When your repositories are not all the same shape,
-  the policy's `population` section says so per repository and per
-  track, and a repository declared outside a track produces nothing
-  there: no finding, no count, no cell. It is a statement about what you
-  OWN, never an excuse for what you owe — see
-  [policy-schema.md](policy-schema.md#population). The same section
-  scopes a single repository that chases one track and not the others.
-
-  The exception is **`assert permissions`**, which needs neither a forge
-  nor a release: pointed at a checkout it reads workflow files off disk
-  and holds every caller to what the workflow it calls asks for. A
-  repository whose reusable workflows sit beside their callers declares
-  no shared tree at all and gets the join over its own calls — see the
-  `permissions` section in
-  [policy-schema.md](policy-schema.md#the-permissions-section).
-
-  It is also the exception to the paragraph above. It asks no track
-  question — a repository that publishes nothing still has workflows
-  — so pointed at an org it reads your roster WHOLE: listing a
-  repository in `population` means its grants are audited, even where
-  the same entry declares it outside every evidence track.
-
-## What you can skip
-
-- **All of `assert`**, until you have a corpus worth auditing.
-- **`releasesFrom`**, if you have no releases from before you adopted
-  this. Absent, every release is judged (every one `tags.tagPattern`
-  selects, once you declare `tags`), which is exactly right for a
-  repository with no history. One that has history declares one tag: the
-  first release that carries everything the policy asks.
-- **`trust.verdict` and `trust.decision`**, until something of yours
-  emits VSAs or release decisions for something else of yours to
-  check.
-
-## What this org's docs are not
-
-The remaining documents in `docs/` specify mechanisms — formats,
-schemas, walks. Where one mentions the home organization it is as a
-worked example, never a precondition; if you find a place where the
-only way to express your claim is to edit this tool, that is a bug
-in the layout, and the repository's first rule says so in writing.
+  commits. Nothing is read from a git config: the ledger is permanent,
+  so its author is stated.
+- **`derive claims` reads GitHub's branch rules**, and `emit chain`
+  requires what it writes.
+- **`assert permissions` needs no forge.** Without `--org` or `--repo` it
+  reads the workflow files of the checkout it is pointed at, and holds
+  each caller to what the workflow it calls asks for
+  ([permissions](policy-schema.md#the-permissions-section)). Over an
+  organisation it asks no track question, so every repository the
+  population names is read, whatever its `tracks` say.
