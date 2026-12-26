@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+derive inventories: --out-dir: openat edtf-0.4.2.spdx.json: is a directory

@@ -169,6 +169,7 @@ func runDeriveInventories(
 	if err != nil {
 		return fmt.Errorf("derive inventories: --out-dir: %w", err)
 	}
+	//mutants:equivalent statement_removal 2 defer\scommand.CloseSession(dst,\se.Stderr) <removed> exit closes it too
 	defer command.CloseSession(dst, e.Stderr)
 
 	run := &inventoriesRun{e: e, ia: ia, dst: dst, pol: pol, suffix: *ev.SBOMSuffix, base: baseName(ia), out: out}
@@ -544,13 +545,13 @@ func (r *inventoriesRun) write(name string, document *sbom.Document) error {
 		return err
 	}
 
-	f, err := r.dst.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, command.SharedRW)
-	if err != nil {
-		return fmt.Errorf("derive inventories: --out-dir: %w", err)
+	f, err := r.dst.Create(name)
+	if err == nil {
+		err = command.EncodeInto(f, func(w io.Writer) error { return jsonx.Encode(w, document) })
 	}
 
-	if err := command.EncodeInto(f, func(w io.Writer) error { return jsonx.Encode(w, document) }); err != nil {
-		return fmt.Errorf("derive inventories: --out-dir: %s: %w", name, err)
+	if err != nil {
+		return fmt.Errorf("derive inventories: --out-dir: %w", err)
 	}
 
 	return nil

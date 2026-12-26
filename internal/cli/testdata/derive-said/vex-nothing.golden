@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+--- stderr
+p: 0 decided, 0 undecided, 1 on the rebuild cadence
+derived=false
+no recorded decision applies to this release; 1 finding(s) on the rebuild cadence

@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+[""]
+--- stderr
+edtf-0.4.2.spdx.json: 1 packages from the forge's dependency graph
+decision population: ""

@@ -80,10 +80,12 @@ func TestDeriveSignerDigest(t *testing.T) {
 	writeTree(t, one, map[string]string{
 		"publish.yml":    signerCall(signerPath + "@" + signerPinA),
 		"continuous.yml": signerCall(signerPath + "@" + signerPinA),
-		// Not a workflow file, and a directory beneath the flat set:
-		// the platform reads neither, so neither may decide the pin.
+		// Not a workflow file, and directories beneath the flat set,
+		// one named like a workflow: the platform reads none of
+		// them, so none may decide the pin.
 		"README.md":          signerCall(signerPath + "@" + signerPinB),
 		"nested/publish.yml": signerCall(signerPath + "@" + signerPinB),
+		"nested.yml/ci.yml":  signerCall(signerPath + "@" + signerPinB),
 		"self-release.yaml":  "on: push\njobs: {}\n",
 	})
 

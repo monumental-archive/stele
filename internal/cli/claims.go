@@ -144,11 +144,13 @@ func runDeriveClaims(ctx context.Context, e *deriveEnv, ca *claimsArgs, doc io.W
 		if serr != nil {
 			return fmt.Errorf("derive claims: %w", serr)
 		}
+		//mutants:equivalent statement_removal 3 defer\scommand.CloseSession(s,\se.Stderr) <removed> exit closes it too
 		defer command.CloseSession(s, e.Stderr)
 
 		rules = s
 	case ca.captureDir != "":
 		c := gh.NewCapture(e.newClient(), ca.captureDir)
+		//mutants:equivalent statement_removal 3 defer\scommand.CloseSession(c,\se.Stderr) <removed> exit closes it too
 		defer command.CloseSession(c, e.Stderr)
 
 		rules = c
@@ -164,6 +166,7 @@ func runDeriveClaims(ctx context.Context, e *deriveEnv, ca *claimsArgs, doc io.W
 		if rerr != nil {
 			return fmt.Errorf("derive claims: opening the reviewed tree (--canon-root): %w", rerr)
 		}
+		//mutants:equivalent statement_removal 3 defer\scommand.CloseSession(root,\se.Stderr) <removed> exit closes it too
 		defer command.CloseSession(root, e.Stderr)
 
 		tree = treeDir{root: root, ref: ca.canonRef}

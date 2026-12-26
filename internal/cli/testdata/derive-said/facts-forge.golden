@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+licence detected by the forge: Apache-2.0
+facts={"org.opencontainers.image.created":"2026-08-18T08:30:00Z","org.opencontainers.image.description":"a widget","org.opencontainers.image.licenses":"Apache-2.0","org.opencontainers.image.revision":"aaaabbbbccccddddeeeeffff0000111122223333","org.opencontainers.image.source":"https://github.com/acme/widget","org.opencontainers.image.title":"widget"}
+epoch=1787041800
+--- stderr

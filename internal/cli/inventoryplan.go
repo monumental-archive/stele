@@ -94,9 +94,7 @@ func runDeriveInventoryPlan(pa *inventoryPlanArgs, doc io.Writer, out *command.L
 	encode := func(w io.Writer) error { return jsonx.EncodeIndent(w, entries) }
 
 	if pa.out == "" {
-		if out.Err == nil {
-			out.Err = encode(doc)
-		}
+		out.Err = encode(doc)
 	} else if err := command.WriteDoc("--out", pa.out, command.OwnerRW, encode); err != nil {
 		return fmt.Errorf("derive inventory-plan: %w", err)
 	}

@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+{"spdxVersion":"SPDX-2.3","dataLicense":"CC0-1.0","SPDXID":"SPDXRef-DOCUMENT","name":"widget@1.0.0","documentNamespace":"https://spdx.org/spdxdocs/widget@1.0.0-union","creationInfo":{"created":"2026-08-18T12:00:00Z","creators":["Tool: stele-VERSION"]},"packages":[{"SPDXID":"SPDXRef-Package-0","name":"widget@1.0.0","versionInfo":"","downloadLocation":"NOASSERTION","primaryPackagePurpose":"APPLICATION","sourceInfo":"aggregated from widget-cli, widget-npm","externalRefs":null},{"SPDXID":"SPDXRef-Package-1","name":"mimalloc","versionInfo":"0.1.39","downloadLocation":"NOASSERTION","primaryPackagePurpose":"LIBRARY","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:cargo/mimalloc@0.1.39"}]}],"relationships":[{"spdxElementId":"SPDXRef-DOCUMENT","relatedSpdxElement":"SPDXRef-Package-0","relationshipType":"DESCRIBES"},{"spdxElementId":"SPDXRef-Package-0","relatedSpdxElement":"SPDXRef-Package-1","relationshipType":"DEPENDS_ON"}]}
+--- stderr
+widget@1.0.0: 1 packages aggregated from 2 artifact(s)

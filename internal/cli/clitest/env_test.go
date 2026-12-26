@@ -142,6 +142,46 @@ func TestGitRemotes(t *testing.T) {
 	}
 }
 
+// TestLeavesNothing: a run that clears up after itself is content, and
+// one that leaves a file, or takes the whole directory, is not.
+func TestLeavesNothing(t *testing.T) {
+	made := func() string {
+		f, err := os.CreateTemp(os.TempDir(), "fetch-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		return f.Name()
+	}
+
+	for name, tt := range map[string]struct {
+		run  func()
+		said string
+	}{
+		"clears up":           {run: func() { remove(t, made()) }},
+		"leaves a file":       {run: func() { made() }, said: "the run left [- fetch-"},
+		"takes the directory": {run: func() { remove(t, os.Getenv("TMPDIR")) }, said: "the run left [], open "},
+	} {
+		got := tbtest.Refused(t, t.TempDir(), func(tb testing.TB) { tb.Helper(); clitest.LeavesNothing(tb, tt.run) })
+		if strings.Join(got.Said, "") != "" != (tt.said != "") || got.Blamed != "" ||
+			!strings.HasPrefix(strings.Join(got.Said, ""), tt.said) {
+			t.Errorf("%s: refused %+v, want %q at the call", name, got, tt.said)
+		}
+	}
+}
+
+func remove(t *testing.T, path string) {
+	t.Helper()
+
+	if err := os.RemoveAll(path); err != nil {
+		t.Error(err)
+	}
+}
+
 // TestSnapshotAt: the recording at a directory is read while the test
 // runs and closed when it ends, and one that is not there fails the
 // test that named it.

@@ -400,6 +400,20 @@ func TestDerivePopulationReleaseTagsAndVisibility(t *testing.T) {
 	}
 }
 
+// TestDerivePopulationLeavesNoFetchBehind: what the walk fetched is gone
+// when it ends.
+func TestDerivePopulationLeavesNoFetchBehind(t *testing.T) {
+	e := popEnv(t, popVisibleOrg())
+	e.NewGitSession = clitest.GitRemotes(t, popTagWorld(t))
+	policy := popPolicy(t, popTagsSection+popRoster)
+
+	clitest.LeavesNothing(t, func() {
+		if run := derivePop(t, e, "--policy", policy, "--org", "acme"); run.code != command.ExitOK {
+			t.Fatalf("code = %d, stderr %q", run.code, run.stderr)
+		}
+	})
+}
+
 // TestDerivePopulationNoTagsSectionAsksNoTags: with no tags section the
 // field is absent — never false — and no repository is fetched.
 func TestDerivePopulationNoTagsSectionAsksNoTags(t *testing.T) {

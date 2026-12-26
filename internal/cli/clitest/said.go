@@ -15,7 +15,8 @@ func Said(tb testing.TB, got Ran, path string, swaps ...string) {
 	tb.Helper()
 
 	said := strings.NewReplacer(swaps...).Replace(
-		fmt.Sprintf("exit %d\n--- stdout\n%s--- stderr\n%s", got.Code, got.Stdout, got.Stderr))
+		fmt.Sprintf("exit %d\n--- stdout\n%s--- stderr\n%s", got.Code, got.Stdout, got.Stderr),
+	)
 
 	if want := MustRead(tb, path); said != want {
 		tb.Errorf("the run said\n%s\nwant\n%s", said, want)

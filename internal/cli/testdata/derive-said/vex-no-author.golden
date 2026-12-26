@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+--- stderr
+derive vex: DIR/custom-policy.json declares no blastRadius.vexAuthor — a document's statements are asserted by someone, and only the org can say who

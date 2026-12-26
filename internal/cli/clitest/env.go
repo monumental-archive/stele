@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -102,6 +103,20 @@ func GitRemotes(
 			Want: want,
 			Log:  log,
 		}
+	}
+}
+
+// LeavesNothing holds that run removes every temporary file it makes: the
+// repositories a walk fetched above all.
+func LeavesNothing(tb testing.TB, run func()) {
+	tb.Helper()
+
+	dir := tb.TempDir()
+	tb.Setenv("TMPDIR", dir)
+	run()
+
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		tb.Errorf("the run left %v, %v", left, err)
 	}
 }
 

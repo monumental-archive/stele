@@ -173,6 +173,7 @@ func planVEXSubjects(
 		if serr != nil {
 			return nil, fmt.Errorf("derive vex-subjects: %w", serr)
 		}
+		//mutants:equivalent statement_removal 3 defer\scommand.CloseSession(s,\se.Stderr) <removed> exit closes it too
 		defer command.CloseSession(s, e.Stderr)
 
 		forge = s

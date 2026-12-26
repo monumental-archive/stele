@@ -1,0 +1,5 @@
+exit 1
+--- stdout
+pkg:npm/widget@1.0.0: 1 decided, 0 undecided, 0 on the rebuild cadence
+--- stderr
+derive: --out: open DIR/gone/v.json: no such file or directory

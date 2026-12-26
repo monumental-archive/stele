@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+claims: main: 1 effective rule(s) from 1 ruleset(s)
+claims: ACME_SOURCE_GATED live
+claims: 1 control(s) over acme/widget@main
+--- stderr
