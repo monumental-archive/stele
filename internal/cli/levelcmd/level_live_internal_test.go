@@ -532,6 +532,9 @@ func TestNewestRelease(t *testing.T) {
 		{[]string{"nightly", "v1.0.0", "v1.10.0", "v1.9.0"}, "v1.10.0"},
 		{[]string{"2.0.0", "v1.0.0"}, "2.0.0"},
 		{[]string{"nightly"}, ""},
+		// One v spells a version, and a second is another name.
+		{[]string{"vv2.0.0", "v1.0.0"}, "v1.0.0"},
+		{[]string{"vv1.0.0"}, ""},
 	} {
 		if got := newestRelease(tt.tags); got != tt.want {
 			t.Errorf("newestRelease(%q) = %q, want %q", tt.tags, got, tt.want)
