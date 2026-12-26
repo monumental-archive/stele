@@ -425,6 +425,10 @@ func TestWantRefusals(t *testing.T) {
 			says: `"main" is not a fully qualified branch ref`,
 		},
 		{
+			name: "a short refspec", want: Want{Branches: []string{"main:x"}},
+			says: `"main:x" is not a fully qualified branch ref`,
+		},
+		{
 			name: "a branch glob", want: Want{Branches: []string{"refs/heads/*"}},
 			says: "is not a fully qualified branch ref",
 		},
@@ -599,7 +603,7 @@ func TestAFailedCommandNamesItself(t *testing.T) {
 			name: "a network command that printed nothing",
 			git:  standin.Spec{Answers: map[string]standin.Answer{"version": version, "ls-remote": {Exit: 1}}},
 			says: "gitfetch: file:///nowhere: the repository's history could not be fetched, which says nothing about" +
-				" the subject: git -C DIR ls-remote --refs origin refs/heads/main: exit status 1",
+				" the subject: git -C DIR ls-remote --symref origin refs/heads/main: exit status 1",
 		},
 		{
 			name: "a local command that said why",

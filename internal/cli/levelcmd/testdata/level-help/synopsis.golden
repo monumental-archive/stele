@@ -5,10 +5,13 @@
                          it reads decides who is ASKED, never what the
                          answer is. An --org population is the forge's
                          own listing, narrowed by whatever the org
-                         declared, folded to its weakest member. With
-                         --out-dir and no track it publishes every
-                         cell instead of folding, as this run
-                         measured it:
+                         declared, folded to its weakest member. A run
+                         says why each level above the one reached did
+                         not hold, and --at-least holds it to a
+                         minimum. --repo with no track judges every
+                         track in turn; with --out-dir and no track it
+                         publishes every cell instead of folding, as
+                         this run measured it:
     build       provenance, its authenticity, and the platform's own
                 certificate claims about the runner and the workflow
                 that held the signing capability
