@@ -62,7 +62,7 @@ const (
 	tagsMember = `"tags": {
     "tagPattern": "^v[0-9]", "taggerName": "mint[bot]", "identityPattern": "^https://github\\.com/acme/",
     "proofFloor": {"floor": "certificate-transparency"},
-    "epochs": {"widget": "v1.0.0"}
+    "unsigned": ["gadget"]
   }`
 	publishedMember = `"published": {"registries": [
     {"extension": ".crate", "url": "https://static.example/{name}/{name}-{version}.crate", "coordinate": "file"}
@@ -125,7 +125,8 @@ func TestLoadMinimal(t *testing.T) {
 	}
 
 	if a.Evidence != nil || a.Published != nil || a.Tags != nil || a.Chains != nil || a.Permissions != nil ||
-		a.SignerCertificates != nil || a.Population != nil || a.ReleasesFrom != nil || a.BlastRadius != nil || a.DebtFile != nil {
+		a.SignerCertificates != nil || a.Population != nil || a.ReleasesFrom != nil || a.BlastRadius != nil ||
+		a.DebtFile != nil {
 		t.Errorf("Assert() = %+v, want no section", a)
 	}
 }
@@ -139,7 +140,7 @@ func TestLoadUnion(t *testing.T) {
 	d, err := policyfile.Load(document(
 		issuerMember, verdictMember, enrichedBuildMember, sourceMember,
 		rootsMember(`"SLSA_BUILD_LEVEL_3", "SLSA_SOURCE_LEVEL_3"`),
-		evidenceMember(`"sourceVerdictFromVersion": "1.0.0", "sourceVerdictBundle": "source.json",`,
+		evidenceMember(`"sourceVerdictBundle": "source.json",`,
 			`"enrichment": ["base-images"], `),
 		publishedMember, tagsMember, chainsMember, permissionsMember, signersMember, populationMember,
 		releasesFromMember, blastRadiusMember, debtFileMember,
@@ -237,9 +238,9 @@ func TestLoadRefusals(t *testing.T) {
 		{
 			"a source verdict owed with no tag to bind",
 			document(issuerMember, trustMember, evidenceMember(
-				`"sourceVerdictFromVersion": "1.0.0", "sourceVerdictBundle": "source.json",`, "",
+				`"sourceVerdictBundle": "source.json",`, "",
 			)),
-			"policy: evidence.sourceVerdictFromVersion is declared but the policy declares no tags section — " +
+			"policy: evidence.sourceVerdictBundle is declared but the policy declares no tags section — " +
 				"a source verdict binds a signed tag, and this policy owes none",
 		},
 		{
@@ -273,6 +274,54 @@ func TestLoadRefusals(t *testing.T) {
 
 			if d != nil {
 				t.Error("Load returned a document beside its refusal")
+			}
+		})
+	}
+}
+
+// TestLoadRefusesAKeyStartsReplaced (stele#677): each key that said when
+// one mechanism began is refused by its own name. None is read, and none
+// is discarded in silence.
+func TestLoadRefusesAKeyStartsReplaced(t *testing.T) {
+	t.Parallel()
+
+	inTags := func(member string) string { return strings.Replace(tagsMember, `"tags": {`, `"tags": {`+member+`,`, 1) }
+	inFloor := func(member string) string {
+		return strings.Replace(tagsMember, `"proofFloor": {`, `"proofFloor": {`+member+`,`, 1)
+	}
+	inEvidence := func(member string) string { return evidenceMember(member+`,`, "") }
+	inClass := func(member string) string { return evidenceMember("", member+`,`) }
+
+	for _, tt := range []struct{ key, member, within string }{
+		{"storeVsaFromVersion", inEvidence(`"storeVsaFromVersion": "1.0.0"`), "/evidence"},
+		{"decisionFromVersion", inEvidence(`"decisionFromVersion": "1.0.0"`), "/evidence"},
+		{"enrichmentFromVersion", inEvidence(`"enrichmentFromVersion": "1.0.0"`), "/evidence"},
+		{"manifestSchemaFromVersion", inEvidence(`"manifestSchemaFromVersion": "1.0.0"`), "/evidence"},
+		{"sourceVerdictFromVersion", inEvidence(`"sourceVerdictFromVersion": "1.0.0"`), "/evidence"},
+		{"legacyVsaBundles", inClass(`"legacyVsaBundles": ["old.jsonl"]`), "/evidence/classes/oci-image"},
+		{
+			"owedFrom", inClass(`"assetPrefixes": [{"prefix": "sbom-", "owedFrom": "1.0.0"}]`),
+			"/evidence/classes/oci-image/assetPrefixes/0",
+		},
+		{
+			"legacyVerdicts", strings.Replace(verdictMember, `"verdict": {`, `"verdict": {"legacyVerdicts": [],`, 1),
+			"/trust/verdict",
+		},
+		{"epochs", inTags(`"epochs": {"widget": "v1.0.0"}`), "/tags"},
+		{"from", inFloor(`"from": {"widget": "v1.0.0"}`), "/tags/proofFloor"},
+		{"before", inFloor(`"before": "certificate-transparency"`), "/tags/proofFloor"},
+	} {
+		t.Run(tt.key, func(t *testing.T) {
+			t.Parallel()
+
+			members := []string{issuerMember, tt.member}
+			if !strings.HasPrefix(tt.member, `"trust"`) {
+				members = append(members, trustMember)
+			}
+
+			want := `policy: jsonx: decode: unknown object member name "` + tt.key + `" within "` + tt.within + `"`
+			if _, err := policyfile.Load(document(members...)); err == nil || err.Error() != want {
+				t.Fatalf("Load = %v, want %q", err, want)
 			}
 		})
 	}

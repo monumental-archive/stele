@@ -127,11 +127,10 @@ func parseManifestArgs(e *env, args []string) (*manifestArgs, error) {
 	flags.StringVar(&mf.classes, "classes", "",
 		"comma-separated evidence classes this release ships (required)")
 	flags.StringVar(&mf.storeVSA, "store-vsa", "",
-		"true when verdicts live in the attestation store, false for legacy bundle assets (required; "+
-			"a layout is declared, never defaulted)")
+		"true: the release's verdicts live in the attestation store (required; a layout is declared, never "+
+			"defaulted, and false is refused)")
 	flags.StringVar(&mf.machineryTree, "machinery-tree", "",
-		"the publish machinery's tree (required) — its version mirror states the machinery version, the"+
-			" fact the policy epochs derive obligations from")
+		"the publish machinery's tree (required) — its version mirror states the machinery version")
 	flags.StringVar(&mf.assetsDir, "assets-dir", "",
 		"directory of every asset this release publishes beside the manifest (required) — hashed here,"+
 			" each entry pinned and typed; a manifest cannot pin itself")
@@ -195,8 +194,8 @@ func (mf *manifestFlags) check(extra []string) error {
 	case mf.storeVSA == "":
 		return errors.New("--store-vsa is required: true or false — the verdict layout is declared, never defaulted")
 	case mf.machineryTree == "":
-		return errors.New("--machinery-tree is required — obligations are derived from its version through" +
-			" the policy epochs, and a manifest without it cannot answer them")
+		return errors.New("--machinery-tree is required — the manifest states the machinery version that" +
+			" published the release")
 	case mf.assetsDir == "":
 		return errors.New("--assets-dir is required — a manifest that lists nothing says nothing about what" +
 			" the release published")
@@ -462,7 +461,7 @@ func runEmitManifest(ctx context.Context, ma *manifestArgs, doc io.Writer, out *
 		out.logf("%s", note)
 	}
 
-	registry, _ := manifest.RegistrySubjects()
+	registry := manifest.RegistrySubjects()
 
 	out.logf("manifest: %d class(es), %d entr(ies) of which %d build subject(s) and %d registry subject(s),"+
 		" storeVsa=%t, machinery %s", len(ma.classes), len(ma.entries), len(manifest.Subjects()), len(registry),

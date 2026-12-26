@@ -529,7 +529,7 @@ func TestLoaderStreamGuards(t *testing.T) {
 		})
 	})
 
-	t.Run("signing epochs with no trusted root", func(t *testing.T) {
+	t.Run("signatures owed with no trusted root", func(t *testing.T) {
 		policyPath := tagsPolicy(t)
 
 		sweepIn(t, newTestEnv(t), []string{"assert", "tags", "--repo", "acme/widget", "--policy", policyPath})

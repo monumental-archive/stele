@@ -13,16 +13,12 @@
     "classes": {
       "rust-crate": {
         "bundles": ["attestations-crates.intoto.jsonl"],
-        "assetPrefixes": [
-          { "prefix": "sbom-cargo-", "owedFrom": "1.0.0", "planned": true }
-        ],
+        "assetPrefixes": [{ "prefix": "sbom-cargo-", "planned": true }],
         "inventory": { "kind": "crates", "artifactSuffix": "-crate" }
       },
       "pgrx-extension": {
         "bundles": ["attestations-extensions.intoto.jsonl"],
-        "assetPrefixes": [
-          { "prefix": "sbom-pgrx-", "owedFrom": "1.0.0", "planned": true }
-        ],
+        "assetPrefixes": [{ "prefix": "sbom-pgrx-", "planned": true }],
         "inventory": {
           "kind": "variants",
           "artifact": "{package}-pg{variant}",

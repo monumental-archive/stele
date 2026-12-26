@@ -106,7 +106,7 @@ type engineDeep struct {
 
 func (d *engineDeep) Release(
 	ctx context.Context, c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
-	store *verify.StoreView, _ bool,
+	store *verify.StoreView,
 ) error {
 	_, err := verify.Release(ctx, d.vp, c, subjects, sboms, pins, store, acceptingBV{}, func(string, ...any) {})
 
@@ -115,7 +115,7 @@ func (d *engineDeep) Release(
 
 func (d *engineDeep) VSA(
 	ctx context.Context, c verify.Coords, subjects []verify.Subject, pins verify.Pins,
-	store *verify.StoreView, demand *verify.EnrichmentDemand,
+	store *verify.StoreView, demand verify.EnrichmentDemand,
 ) error {
 	_, err := verify.VSA(ctx, d.vp, c, subjects, pins, store, acceptingBV{}, func(string, ...any) {}, demand)
 
@@ -131,17 +131,16 @@ func signedLine(subjects, predicateType, predicate string) string {
 }
 
 // engineForge is deepForge's release with evidence the real engine
-// accepts, in the shape that reads the most: its manifest predates
-// registry subjects, so the SBOM its provenance attests is a release
-// subject as well as the decision's candidate, and it owes a source
-// verdict, whose pins are the release's own.
+// accepts: an artifact its provenance attests, an SBOM that carries the
+// release decision, and a source verdict, whose pins are the release's
+// own.
 func engineForge() *fakeForge {
 	const (
 		artifact = `{"name": "widget-v1.0.0.tar.gz", "digest": {"sha256": "` + subjectDigest + `"}}`
 		sbom     = `{"name": "app.spdx.json", "digest": {"sha256": "` + documentBytes + `"}}`
 	)
 
-	prov := signedLine(artifact+", "+sbom, provenance.PredicateType, `{
+	prov := signedLine(artifact, provenance.PredicateType, `{
       "buildDefinition": {
         "buildType": "`+deepBuildType+`",
         "externalParameters": {"workflow": {"repository": "https://github.com/acme/widget",
@@ -152,7 +151,7 @@ func engineForge() *fakeForge {
       "runDetails": {"builder": {"id": "https://github.com/acme/signer/.github/workflows/sign.yml@`+signerPin40+`"}}
     }`)
 	decision := signedLine(sbom, deepDecisionType, `{"tag": "v1.0.0", "conclusion": "OPEN"}`)
-	verdict := signedLine(artifact+", "+sbom, vsaType, `{
+	verdict := signedLine(artifact, vsaType, `{
       "verifier": {"id": "https://github.com/acme/canon/.github/workflows/verify-release.yml"},
       "timeVerified": "2026-08-01T00:00:00Z", "resourceUri": "pkg:github/acme/widget@v1.0.0",
       "policy": {"uri": "https://github.com/acme/canon/tree/v1.0.0"},
@@ -160,12 +159,12 @@ func engineForge() *fakeForge {
     }`)
 
 	f := withSourceVerdict(deepForge())
-	f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAt(4, theInventory(),
+	f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = pinningManifest(theInventory(),
 		manifestEntryPinned("widget-v1.0.0.tar.gz", "build-subject", "oci-image", "linux-amd64", subjectDigest))
 	f.assetBytes["widget@v1.0.0"][imageBundle] = prov
 	f.store = map[string][]string{
 		subjectDigest: {prov, verdict},
-		documentBytes: {prov, decision, verdict},
+		documentBytes: {decision},
 	}
 
 	return f
@@ -185,8 +184,7 @@ func TestEvidenceReadsTheForgeOncePerRelease(t *testing.T) {
 	vp := loaded.Verify()
 
 	f := engineForge()
-	pol := mustPolicy(t, strings.Replace(sourcePolicyJSON("1.70.0", `{"widget": "v0.1.0"}`),
-		`"storeVsaFromVersion"`, `"manifestSchemaFromVersion": "10.0.0", "storeVsaFromVersion"`, 1))
+	pol := sourcePolicy(t)
 
 	full, err := assert.NewFullDepth(&engineDeep{vp: vp}, f,
 		*vp.Trust.Verdict.VerifierWorkflow, *vp.Trust.Provenance.SignerWorkflow)
@@ -194,7 +192,7 @@ func TestEvidenceReadsTheForgeOncePerRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, manifestContract(pol), &fakeAttestor{},
+	rep, err := assert.Evidence(t.Context(), pol, orgPop(t, f, nil), f, &fakeAttestor{},
 		report.NewJournal(), nil, full, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("Evidence = %v", err)
@@ -218,48 +216,5 @@ func TestEvidenceReadsTheForgeOncePerRelease(t *testing.T) {
 		if read.count != 1 {
 			t.Errorf("%s: read %d times, want once", read.what, read.count)
 		}
-	}
-}
-
-// TestWorkflowContractReadsTheStubOnce: where the publish workflow is
-// the contract, the contract and the pins are read from one file at the
-// tag, and the forge gives it once.
-func TestWorkflowContractReadsTheStubOnce(t *testing.T) {
-	t.Parallel()
-
-	const stub = "widget:v1.0.0:.github/workflows/publish.yml"
-
-	f := deepForge()
-	noManifest(f)
-	f.files[stub] += "    with:\n      classes: oci-image\n"
-
-	pol, deep := loadTestPolicy(t), &fakeDeep{}
-
-	rep := runDeepDemandSource(t, f, deep, pol, assert.WorkflowSource{Policy: pol.Evidence}).rep
-	if rep.Verdict() != report.VerdictPass || len(deep.releasePins) != 1 {
-		t.Fatalf("verdict = %s, %d releases re-verified, want the one, findings: %+v",
-			rep.Verdict(), len(deep.releasePins), rep.Findings())
-	}
-
-	if got := reads(f.fileReads, stub); got != 1 {
-		t.Errorf("the publish workflow at the tag: read %d times, want once", got)
-	}
-}
-
-// TestEvidenceDownloadsNoBundleUnasked: a release that predates store
-// verdicts has no presence question about its bundles' contents, so at
-// presence depth they are never downloaded.
-func TestEvidenceDownloadsNoBundleUnasked(t *testing.T) {
-	t.Parallel()
-
-	f := completeRelease()
-	f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = manifestAsset([]string{"oci-image"}, false)
-
-	if rep := runEvidence(t, f, nil); rep.Verdict() != report.VerdictPass {
-		t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
-	}
-
-	if got := reads(f.assetReads, "widget@v1.0.0/"+imageBundle); got != 0 {
-		t.Errorf("the class bundle was downloaded %d times, want never", got)
 	}
 }

@@ -25,7 +25,6 @@ func boardPolicy(t *testing.T, population string) string {
 	  "evidence": {
 	    "sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 	    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
-	    "storeVsaFromVersion": "1.0.0",
 	    "classes": {"go-binary": {"bundles": ["attestations-go-binaries.intoto.jsonl"]}}
 	  }
 	}`

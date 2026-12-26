@@ -41,22 +41,19 @@ import (
 // the real engine (single-engine law: assert re-verifies through the
 // same code path a stranger runs).
 type DeepVerifier interface {
-	// Release proves the release; decision=false runs the provenance
-	// half alone (pre-decision-epoch history verifies what it can).
-	// Both halves read the store through the walk's one view of the
-	// release (stele#574).
+	// Release proves the release: its provenance and, where the policy
+	// declares one, its release decision. It reads the store through
+	// the walk's one view of the release (stele#574).
 	Release(
 		ctx context.Context, c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
-		store *verify.StoreView, decision bool,
+		store *verify.StoreView,
 	) error
-	// VSA proves the store-resident verdict over every subject;
-	// a nil demand leaves a declared enrichment obligation unasked
-	// (pre-enrichment-epoch history proves what it can), and a
-	// non-nil one carries the class-keyed names this release owes on
-	// top of the universal set.
+	// VSA proves the store-resident verdict over every subject; demand
+	// carries the class-keyed names this release owes on top of the
+	// universal set.
 	VSA(
 		ctx context.Context, c verify.Coords, subjects []verify.Subject, pins verify.Pins,
-		store *verify.StoreView, demand *verify.EnrichmentDemand,
+		store *verify.StoreView, demand verify.EnrichmentDemand,
 	) error
 	// SourceVSA proves one release tag's source verdict (stele#391)
 	// from the asset's bytes: the read `verify source-vsa` runs.
@@ -100,20 +97,12 @@ func (w *evidenceWalk) fullDepth(ctx context.Context, rel *ReleaseView, contract
 	// What the release published somewhere other than its assets
 	// (stele#329): no checksum manifest can name it, so it is read
 	// from the document that can.
-	registry, err := w.registrySubjects(subject, contract, split.files, rel.classBundles(ctx, bundles))
-	if err != nil {
-		if unseen(err) {
-			return blind(deepRelease, subject, "class bundles", err)
-		}
+	subjects := slices.Concat(split.files, contract.RegistrySubjects)
 
-		deep.Diverged(err.Error())
+	w.attestedSubjects(subject, subjects, rel.classBundles(ctx, bundles))
 
-		return nil
-	}
-
-	subjects := slices.Concat(split.files, registry.placed, registry.unplaced)
 	if len(subjects) == 0 {
-		deep.Diverged(w.pol.namesNoSubjects(contract))
+		deep.Diverged(w.pol.namesNoSubjects())
 
 		return nil
 	}
@@ -135,33 +124,20 @@ func (w *evidenceWalk) fullDepth(ctx context.Context, rel *ReleaseView, contract
 		return nil
 	}
 
-	if !contract.Decision {
-		w.log("assert: evidence: %s predates the decision epoch — deep release check bounded to provenance", subject)
-	}
-
 	// The plan as the decision's denominator (stele#158): what this
 	// release planned to inventory, recovered from the obligations its
-	// classes owed at its own machinery version — derived once, beside
-	// the vocabulary it reads, never re-spelled here.
+	// classes owe — derived once, beside the vocabulary it reads, never
+	// re-spelled here.
 	planned := w.pol.PlannedInventories(contract, split.sboms)
 
 	if rerr := w.full.Verifier.Release(
-		ctx, rel.at, subjects, verify.SBOMs{Assets: split.sboms, Planned: planned}, pins, rel.store, contract.Decision,
+		ctx, rel.at, subjects, verify.SBOMs{Assets: split.sboms, Planned: planned}, pins, rel.store,
 	); rerr != nil {
 		if unseen(rerr) {
 			return blind(deepRelease, subject, "release attestations", rerr)
 		}
 
 		deep.Diverged(rerr.Error())
-	}
-
-	if !contract.StoreVSA {
-		// Pre-store verdicts are release assets under the policy's
-		// enumerated legacy roots — grandfathered history, held to
-		// presence depth. Logged, never silent.
-		w.log("assert: evidence: %s predates store verdicts — deep verdict check bounded to presence", subject)
-
-		return nil
 	}
 
 	if !w.full.VerdictDeclared {
@@ -185,7 +161,7 @@ func (w *evidenceWalk) fullDepth(ctx context.Context, rel *ReleaseView, contract
 		return nil
 	}
 
-	demand := w.enrichmentDemand(subject, contract, slices.Concat(split.files, registry.placed), registry.unplaced)
+	demand := w.enrichmentDemand(subject, contract, subjects)
 
 	vc := w.check(subject, "vsa:deep")
 	if verr := w.full.Verifier.VSA(ctx, rel.at, subjects, pins, rel.store, demand); verr != nil {
@@ -202,42 +178,16 @@ func (w *evidenceWalk) fullDepth(ctx context.Context, rel *ReleaseView, contract
 }
 
 // enrichmentDemand derives what this release's artifacts owe their
-// enrichment claims and states everything the derivation had to say
-// (stele#206).
-//
-// The two things it says are different in kind, so they are said
-// differently. A NARROWING — an artifact whose class no manifest can
-// state — is not a defect in the release: it is this walk declining to
-// overclaim, and it is logged per artifact with the names it did not
-// ask for, because a narrowing nobody can read is indistinguishable
-// from a walk that never noticed. A DEFECT — a manifest that could
-// attribute and did not — is a finding, because post-epoch attribution
-// is owed, and letting omission narrow anything would hand a broken
-// manifest the leniency that only structural silence earns.
-//
-// The attribution obligation is judged only where the manifest could
-// meet it: recording the check for a release whose schema predates
-// attribution would put a permanently unmeetable obligation in the
-// journal, and an exception written against it would read as stale
-// forever.
+// enrichment claims (stele#206). An artifact the manifest failed to
+// attribute is a finding, because attribution is owed.
 func (w *evidenceWalk) enrichmentDemand(
-	subject string, contract *Contract, subjects, unplaced []verify.Subject,
-) *verify.EnrichmentDemand {
-	ad := w.pol.EnrichmentDemand(contract, subjects, unplaced)
+	subject string, contract *Contract, subjects []verify.Subject,
+) verify.EnrichmentDemand {
+	ad := w.pol.EnrichmentDemand(contract, subjects)
 
-	for _, n := range ad.Excused {
-		w.log("assert: evidence: %s: %s: %s", subject, n.Artifact, n.Detail)
-	}
-
-	if contract.Attributed {
-		if c := w.check(subject, "manifest:attribution"); len(ad.Defects) > 0 {
-			details := make([]string, 0, len(ad.Defects))
-			for _, n := range ad.Defects {
-				details = append(details, n.Artifact+": "+n.Detail)
-			}
-
-			c.Diverged(strings.Join(details, "; "))
-		}
+	//mutants:equivalent conditional_binary 52 > != a length is never negative
+	if c := w.check(subject, "manifest:attribution"); len(ad.Defects) > 0 {
+		c.Diverged(strings.Join(ad.Defects, "; "))
 	}
 
 	return ad.Demand
@@ -286,21 +236,7 @@ func (e *EvidencePolicy) checksumPins(ctx context.Context, rel *ReleaseView) ([]
 // manifest cannot pin itself, the checksum manifest does pin it, and
 // asset presence is the presence leg's obligation. Re-judging it here
 // would red a release for the documents' own shapes.
-//
-// The check is recorded only where the source could meet it. A
-// contract that cannot pin at all — a manifest schema below entries,
-// or no manifest speaking for the release — is a narrowing, logged
-// loudly and never recorded: an obligation the release could never
-// meet would sit in the journal forever, and any exception written
-// against it would read as stale from the day it was written.
 func (w *evidenceWalk) checksumAgreement(subject string, contract *Contract, pinned []verify.Subject) {
-	if !contract.Pinned {
-		w.log("assert: evidence: %s: the contract pins no assets (%s) — the checksum cross-check is not asked",
-			subject, contract.Origin)
-
-		return
-	}
-
 	details := w.pol.checksumDisagreement(contract, pinned)
 
 	// One check for one obligation — the two documents agree or they
@@ -313,8 +249,7 @@ func (w *evidenceWalk) checksumAgreement(subject string, contract *Contract, pin
 
 // checksumDisagreement names every name the two pinning documents pin
 // to different bytes — the comparison itself, which the walk records
-// as a finding and the verb refuses on. A contract that pins nothing
-// disagrees with nothing.
+// as a finding and the verb refuses on.
 func (e *EvidencePolicy) checksumDisagreement(contract *Contract, pinned []verify.Subject) []string {
 	var details []string
 
@@ -373,95 +308,38 @@ func (e *EvidencePolicy) splitChecksumPins(pinned []verify.Subject) checksumSpli
 	return split
 }
 
-// registrySplit is a release's registry subjects by whether a source
-// attributed them: all of them are placed where the contract named
-// them, and none where they were read back out of the bundles.
-type registrySplit struct {
-	placed   []verify.Subject
-	unplaced []verify.Subject
-}
+// attestedSubjects holds what the release claims it shipped — the
+// files its checksum manifest pins and the registry subjects its
+// evidence manifest names (stele#329) — against its own provenance: a
+// subject a class bundle attests that neither document names is a
+// release whose claim and whose evidence disagree about what it
+// shipped, and that is the `manifest:subjects` finding.
+//
+// The claim comes first on purpose. A list read back out of the proofs
+// can only ever say that the proofs which exist are sound; an artifact
+// published with no proof at all is invisible to it, and visible to a
+// list the release wrote.
+//
+// The bundles are the ones the presence leg read, and a read it could
+// not make ended the walk there: what fails here is a bundle that was
+// read and says nothing usable.
+func (w *evidenceWalk) attestedSubjects(subject string, claimed []verify.Subject, bundles []classBundle) {
+	// One check for one obligation, taken whether it holds or not — an
+	// excuse for a cross-check this run never performed must not read
+	// as stale.
+	c := w.check(subject, "manifest:subjects")
 
-// registrySubjects answers what the release published somewhere other
-// than its assets — a container image, a registry package — as the
-// verify engine names a subject (stele#329).
-//
-// Where the contract can say, the contract is READ, and the release's
-// own provenance is held against it: a subject a class bundle attests
-// that neither pinning document names is a release whose claim and
-// whose evidence disagree about what it shipped, and that is the
-// `manifest:subjects` finding. The claim comes first on purpose. A
-// list read back out of the proofs can only ever say that the proofs
-// which exist are sound; an artifact published with no proof at all is
-// invisible to it, and visible to a list the release wrote.
-//
-// Where the contract cannot say — a manifest whose schema predates
-// registry entries, or no manifest at all — the bundles are the only
-// document that names these subjects, so they are read from there, and
-// the walk says so per release. That is history proving what it CAN
-// prove: an immutable manifest cannot be re-emitted, and refusing the
-// release would red it forever for a format it was never offered.
-// Those subjects are unplaced, because nothing attributed them to a
-// class and the demand derivation must narrow rather than accuse.
-func (w *evidenceWalk) registrySubjects(
-	subject string, contract *Contract, files []verify.Subject, bundles []classBundle,
-) (registrySplit, error) {
 	attested, err := readProvenanceSubjects(bundles)
-	if err != nil && unseen(err) {
-		// A bundle the run could not read is not a cross-check that
-		// failed: the release's claim was never held against anything.
-		return registrySplit{}, err
-	}
-
-	if contract.Registered {
-		claimed := subjectSet(slices.Concat(files, contract.RegistrySubjects))
-
-		// One check for one obligation, taken whether it holds or not —
-		// an excuse for a cross-check this run never performed must not
-		// read as stale.
-		switch c := w.check(subject, "manifest:subjects"); {
-		case err != nil:
-			c.Diverged(err.Error())
-		default:
-			if stray := unclaimed(attested, claimed); len(stray) > 0 {
-				c.Diverged(w.pol.strayMessage(stray))
-			}
-		}
-
-		return registrySplit{placed: contract.RegistrySubjects}, nil
-	}
-
 	if err != nil {
-		return registrySplit{}, err
+		c.Diverged(err.Error())
+
+		return
 	}
 
-	derived := derivedRegistry(files, attested)
-
-	if len(derived) > 0 {
-		w.log("assert: evidence: %s: %s names no registry subject — %d read from the release's own provenance",
-			subject, registrySource(contract), len(derived))
+	//mutants:equivalent conditional_binary 56 > != a length is never negative
+	if stray := unclaimed(attested, subjectSet(claimed)); len(stray) > 0 {
+		c.Diverged(w.pol.strayMessage(stray))
 	}
-
-	return registrySplit{unplaced: derived}, nil
-}
-
-// derivedRegistry is what the release's provenance attests beyond the
-// assets its checksum manifest pins — the registry subjects of a
-// release whose contract cannot name them, in attestation order, each
-// once.
-func derivedRegistry(files, attested []verify.Subject) []verify.Subject {
-	var derived []verify.Subject
-
-	claimed := subjectSet(files)
-
-	for _, s := range attested {
-		if line := s.SHA256 + "  " + s.Name; !claimed[line] {
-			claimed[line] = true
-
-			derived = append(derived, s)
-		}
-	}
-
-	return derived
 }
 
 // strayMessage is the one spelling of a release whose provenance
@@ -473,21 +351,9 @@ func (e *EvidencePolicy) strayMessage(stray []string) string {
 
 // namesNoSubjects is the one spelling of a release that claims no
 // artifact at all.
-func (e *EvidencePolicy) namesNoSubjects(contract *Contract) string {
-	return fmt.Sprintf(
-		"the release names no artifact subjects — %s pins no artifact and %s names none: a release that"+
-			" claims nothing verifies nothing", *e.Checksums, registrySource(contract),
-	)
-}
-
-// registrySource names the document that did, or could not, say what
-// the release published outside its assets.
-func registrySource(contract *Contract) string {
-	if contract.ManifestSchema == 0 {
-		return "the contract (" + contract.Origin + ")"
-	}
-
-	return fmt.Sprintf("the evidence manifest (schema %d)", contract.ManifestSchema)
+func (e *EvidencePolicy) namesNoSubjects() string {
+	return "the release names no artifact subjects — " + *e.Checksums + " pins no artifact and the evidence" +
+		" manifest names none: a release that claims nothing verifies nothing"
 }
 
 // subjectSet keys subjects the way the verify engine does: digest and
@@ -942,18 +808,8 @@ type ReleaseInputs struct {
 // cross-check the claim — the attestations themselves are the
 // engine's to fetch and prove, from the store.
 func (e *EvidencePolicy) DeriveRelease(
-	ctx context.Context, rel *ReleaseView, src ContractSource, log Logf,
+	ctx context.Context, rel *ReleaseView, log Logf,
 ) (*ReleaseInputs, error) {
-	contract, ok, err := src.Contract(ctx, rel)
-	if err != nil {
-		return nil, err
-	}
-
-	if !ok {
-		return nil, fmt.Errorf("no evidence contract speaks for %s — neither %s nor a publish workflow"+
-			" at the tag says what the release shipped", rel, *e.ManifestAsset)
-	}
-
 	assets, err := rel.Assets(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("the assets of %s are unreadable: %w", rel, err)
@@ -962,6 +818,15 @@ func (e *EvidencePolicy) DeriveRelease(
 	have := make(map[string]bool, len(assets))
 	for _, a := range assets {
 		have[a] = true
+	}
+
+	if !have[*e.ManifestAsset] {
+		return nil, fmt.Errorf("%s carries no %s — nothing says what the release shipped", rel, *e.ManifestAsset)
+	}
+
+	contract, err := e.Contract(ctx, rel)
+	if err != nil {
+		return nil, err
 	}
 
 	owed := e.presentBundles(e.owedBundles(contract), have)
@@ -977,10 +842,9 @@ func (e *EvidencePolicy) DeriveRelease(
 
 	split := e.splitChecksumPins(pinned)
 
-	if contract.Pinned {
-		if details := e.checksumDisagreement(contract, pinned); len(details) > 0 {
-			return nil, errors.New(strings.Join(details, "; "))
-		}
+	//mutants:equivalent conditional_binary 58 > != a length is never negative
+	if details := e.checksumDisagreement(contract, pinned); len(details) > 0 {
+		return nil, errors.New(strings.Join(details, "; "))
 	}
 
 	attested, err := readProvenanceSubjects(rel.classBundles(ctx, owed.present))
@@ -988,20 +852,14 @@ func (e *EvidencePolicy) DeriveRelease(
 		return nil, err
 	}
 
-	registry := derivedRegistry(split.files, attested)
-
-	if contract.Registered {
-		claimed := subjectSet(slices.Concat(split.files, contract.RegistrySubjects))
-		if stray := unclaimed(attested, claimed); len(stray) > 0 {
-			return nil, errors.New(e.strayMessage(stray))
-		}
-
-		registry = contract.RegistrySubjects
+	subjects := slices.Concat(split.files, contract.RegistrySubjects)
+	//mutants:equivalent conditional_binary 57 > != a length is never negative
+	if stray := unclaimed(attested, subjectSet(subjects)); len(stray) > 0 {
+		return nil, errors.New(e.strayMessage(stray))
 	}
 
-	subjects := slices.Concat(split.files, registry)
 	if len(subjects) == 0 {
-		return nil, errors.New(e.namesNoSubjects(contract))
+		return nil, errors.New(e.namesNoSubjects())
 	}
 
 	return &ReleaseInputs{

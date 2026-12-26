@@ -65,7 +65,7 @@ func TestAssertTagsJudgesPastAnUnreachableLink(t *testing.T) {
 	for _, want := range []string{
 		"assert: tags: widget: the ledger links " + unreachable +
 			", a commit no branch or tag reaches — it witnesses no tag",
-		"widget: 1 tag(s) listed, 0 excluded before epoch v0.1.0, 1 in population: 1 judged, 0 unjudgeable",
+		"widget: 1 tag(s) listed, 0 excluded (releasesFrom declares no start), 1 in population: 1 judged, 0 unjudgeable",
 	} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Fatalf("the run does not say %q:\n%s", want, stderr.String())

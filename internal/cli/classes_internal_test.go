@@ -22,7 +22,6 @@ func classesPolicy(t *testing.T) string {
 	  "evidence": {
 	    "sbomSuffix": ".spdx.json", "checksums": "SHA256SUMS",
 	    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
-	    "storeVsaFromVersion": "1.0.0",
 	    "classes": {
 	      "firmware": {"bundles": ["attestations-firmware.intoto.jsonl"], "declares": [
 	        {"kind": "instead", "when": "signing-key", "class": "firmware-signed", "output": "signed-class"}

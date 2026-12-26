@@ -8,10 +8,10 @@
 // `sha256sum ./*` produced over the same directory; the asset bytes
 // are tens of megabytes, so the golden enters after the hash and
 // hashing has rows of its own), the canon tree it was published with
-// (v1.68.4: its CITATION.cff, and its policy with only the
-// epoch moved to today's), and each class's lines in the
-// `<target> <sha256>  <name>` shape its build legs emit, in the order
-// the canon's step passed them.
+// (v1.68.4: its CITATION.cff, and its policy less the keys stele has
+// dropped since, none of which this mode read), and each class's lines
+// in the `<target> <sha256>  <name>` shape its build legs emit, in the
+// order the canon's step passed them.
 //
 // Those lines are RECONSTRUCTED from the published manifest's (class,
 // target) entries, because the raw job outputs were not kept: the

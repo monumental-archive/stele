@@ -17,10 +17,7 @@ const valid = `{
   "trust": {
     "provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
     "verdict": {
-      "verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml",
-      "legacyVerdicts": [
-        {"repository": "acme/lab", "tag": "v0.1.0", "signerWorkflow": "acme/signer/.github/workflows/sign.yml"}
-      ]
+      "verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml"
     },
     "decision": {
       "signerWorkflow": "acme/canon/.github/workflows/publish.yml",
@@ -244,10 +241,7 @@ func TestLoadRefusals(t *testing.T) {
 			`"trust": {
     "provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
     "verdict": {
-      "verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml",
-      "legacyVerdicts": [
-        {"repository": "acme/lab", "tag": "v0.1.0", "signerWorkflow": "acme/signer/.github/workflows/sign.yml"}
-      ]
+      "verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml"
     },
     "decision": {
       "signerWorkflow": "acme/canon/.github/workflows/publish.yml",
@@ -280,30 +274,9 @@ func TestLoadRefusals(t *testing.T) {
 		},
 		{
 			"verifier workflow absent",
-			`"verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml",`,
+			`"verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml"`,
 			``,
 			"trust.verdict.verifierWorkflow must be present and owner/repo/path-to-workflow",
-		},
-		{
-			"legacy verdict repo malformed",
-			`{"repository": "acme/lab", "tag": "v0.1.0"`,
-			`{"repository": "acme", "tag": "v0.1.0"`,
-			"legacyVerdicts[0].repository",
-		},
-		{"legacy verdict tag empty", `"tag": "v0.1.0"`, `"tag": ""`, "legacyVerdicts[0].tag"},
-		{
-			"legacy verdict signer malformed",
-			`"tag": "v0.1.0", "signerWorkflow": "acme/signer/.github/workflows/sign.yml"`,
-			`"tag": "v0.1.0", "signerWorkflow": "nope"`,
-			"legacyVerdicts[0].signerWorkflow",
-		},
-		{
-			"the second legacy verdict's signer malformed",
-			`"legacyVerdicts": [`,
-			`"legacyVerdicts": [
-        {"repository": "acme/lab", "tag": "v0.0.9", "signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
-        {"repository": "acme/lab", "tag": "v0.0.8", "signerWorkflow": "nope"},`,
-			"trust.verdict.legacyVerdicts[1].signerWorkflow must be present and owner/repo/path-to-workflow",
 		},
 		{
 			"decision signer malformed",

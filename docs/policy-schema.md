@@ -78,10 +78,7 @@ message rather than against the doc.
       "signerWorkflow": "monumental-archive/signer/.github/workflows/sign.yml"
     },
     "verdict": {
-      "verifierWorkflow": "monumental-archive/.github/.github/workflows/verify-release.yml",
-      "legacyVerdicts": [
-        { "repository": "monumental-archive/release-lab", "tag": "v0.16.3", "signerWorkflow": "monumental-archive/signer/.github/workflows/sign.yml" }
-      ]
+      "verifierWorkflow": "monumental-archive/.github/.github/workflows/verify-release.yml"
     },
     "decision": {
       "signerWorkflow": "monumental-archive/.github/.github/workflows/publish.yml",
@@ -168,7 +165,7 @@ the honest place to say so is where the document is read:
 - `evidence.classes.<name>.enrichment` naming a dependency outside
   `build.enrichment`'s `required` ∪ `permitted`, where that section is
   declared: one vocabulary, stated twice and differently.
-- `evidence.sourceVerdictFromVersion` declared while `tags` is absent: a
+- `evidence.sourceVerdictBundle` declared while `tags` is absent: a
   source verdict binds a signed tag, and the policy owes none.
 - `build.targetLevel` or a protected branch's `targetLevel` above what
   any `slsaRootsOfTrust` entry is trusted to, where that map is
@@ -230,40 +227,18 @@ The second root of trust: VSAs verify against the verifier's own
 workflow identity — `verifier.id` is the certificate subject, a
 tautology rather than a field taken on faith.
 
-`legacyVerdicts` handles an adopter's frozen history — verdicts
-signed under an earlier identity before the current one existed —
-the same way a branch's `legacyLeaves` handles a chain fork: as a
-named, enumerated exception list, one entry per grandfathered
-release (repository, tag, the root it verifies under), frozen at
-cutover. The set is closed forever, so it earns no live machinery:
-an epoch rule keyed on "which machinery version cut this release"
-was considered and rejected because deciding it requires deriving
-the machinery pin from each tag's tree — permanent derivation, a
-network dependency and a new refusal surface in every verification,
-in service of a finite frozen list. A try-each identity fallback is
-forbidden outright: a verifier that accepts whichever root happens
-to verify has no boundary at all. A release absent from this list
-verifies under the current root or refuses, loudly.
-
-In the first conforming consumer, the enumeration happened at the verify
-cutover (stele#3 / .github#436) and closed at exactly two entries —
-`.github v1.13.0` and `release-lab v0.20.1` — each verified against its
-published bytes as it was added; the committed list lives in that org's
-policy. The epoch's shape, settled by that shadow: a grandfathered
-verdict is SIGNED by the entry's `signerWorkflow` but its predicate
-CLAIMS the current `verifierWorkflow` as `verifier.id` — the signer
-signed on the verifier's behalf, and the claim never moved. The verifier
-therefore switches only the signing identity and its pin on a legacy
-match; the claimed verifier URI is constant across both epochs.
-
 The same identity signs the source verdict for a release tag
 (stele#391), the second verdict beside the release verdict: it binds the
 tag to its commit and to the level that commit's chain link holds, under
 this section's `verifierWorkflow` and `source.resourceUri`. Whether one
-is owed is `evidence.sourceVerdictFromVersion`'s; what it carries and
-how it is read is specified under [the tags
-section](#the-source-verdict-for-a-release-tag). Never a legacy root:
-grandfathered verdicts predate the mechanism.
+is owed is `evidence.sourceVerdictBundle`'s; what it carries and how it
+is read is specified under [the tags
+section](#the-source-verdict-for-a-release-tag).
+
+A verdict signed under any other identity is refused. An organisation
+whose verifier changed moves its repositories' starts
+([`releasesFrom`](#releasesfrom)) to the first release the current one
+signed.
 
 ### `trust.decision` (optional)
 
@@ -292,11 +267,10 @@ arrives as an input, not a policy field:
 Which documents a release planned is per-release data, so it is
 never declared here: `verify release` and `emit vsa` take it as
 `--inventories`, a sha256sum manifest of the planned documents, and
-the evidence walk derives it from the planned obligations each
-declared class owed at that release's machinery version. Absent is a
-declaration — "this release planned no inventories" — not a default
-that softens the gate: the whole-release invariant then applies in
-full.
+the evidence walk derives it from the planned obligations of the
+classes the release declared. Absent is a declaration — "this release
+planned no inventories" — not a default that softens the gate: the
+whole-release invariant then applies in full.
 
 `stele emit decision` produces the record this section judges, and
 reads the same two fields: the predicate it writes carries
@@ -461,8 +435,7 @@ decoration with a signature on it.
   version segment moves with it, per
   [versioning.md](versioning.md#predicate-type-uris). Pre-bump
   attestations stay signed under the old URI as the accurate name of
-  the old shape, and are simply not found: which releases owe a claim
-  at all is the epoch's question, not this field's.
+  the old shape, and are simply not found.
 - `required` — names that must appear. Empty is refused at load: an
   obligation requiring nothing would let a claim resolving nothing
   pass, which is the decoration this section ends.
@@ -477,22 +450,13 @@ it (a boolean once emitted the entire pinned base-image set for every
 declaring class, `FROM scratch` images included). A name appearing in
 both lists refuses at load: it is one set, and a name is in it once.
 
-**From when.** This section carries no epoch, deliberately: `verify vsa`
-judges the one release it is pointed at, so a stranger verifying today's
-release is owed the whole obligation. WHICH historical releases owe a
-claim is the corpus walk's question, and it is answered where the corpus
-is — `evidence.enrichmentFromVersion`, derived through the same
-`owedFrom` the store-VSA and decision epochs use, and carried to the
-engine on the evidence contract. The engine takes it as one nilable
-demand rather than a flag or a second entry point: `verify.VSA` receives
-an `EnrichmentDemand` that is nil when the obligation is not owed at
-all, empty when only the universal names are owed (a stranger, or a
-class declaring nothing extra), and non-empty when the release's
-declared classes owe more — three states a boolean cannot carry, and a
-shape in which "not owed" and "owed nothing extra" cannot be confused
-(the absent-vs-zero discipline the decode types already keep).
-Withholding is whole — a pre-epoch release carrying a malformed claim is
-not quietly held to a standard the walk decided it does not owe.
+**From when.** Declared, every release the section is read against owes
+a claim: `verify vsa` judges the one release it is pointed at, and the
+corpus walk judges each repository's releases from its declared start
+([`releasesFrom`](#releasesfrom)). The walk hands the engine an
+`EnrichmentDemand`: the names each artifact's class owes on top of
+`required`, empty for a stranger and for a class declaring nothing
+extra.
 
 **Where it is proven.** Inside `verify vsa`, not a mode of its own. A
 mode a caller can decline is an obligation a caller can decline. It
@@ -909,9 +873,8 @@ in place, it would excuse whatever came to sit there next.
 ## The evidence section
 
 What a release publishes, as committed data: which evidence classes
-exist, what assets each requires, and when each obligation began.
-Optional; every mode that needs it refuses by name when it is
-undeclared.
+exist and what assets each requires. Optional; every mode that needs it
+refuses by name when it is undeclared.
 
 ```json policy-fragment
 "evidence": {
@@ -919,7 +882,6 @@ undeclared.
   "checksums": "checksums.txt",
   "umbrellaBundle": "attestations.intoto.jsonl",
   "manifestAsset": "evidence-manifest.json",
-  "storeVsaFromVersion": "1.13.0",
   "publishWorkflows": ["publish", "self-publish"],
   "publish": {
     "stubPath": ".github/workflows/publish.yml",
@@ -928,15 +890,14 @@ undeclared.
   },
   "classes": {
     "rust-crate": {
-      "bundles": ["attestations-crates.intoto.jsonl"],
-      "legacyVsaBundles": ["attestations-vsa-crates.intoto.jsonl"]
+      "bundles": ["attestations-crates.intoto.jsonl"]
     },
     "oci-image": { "bundles": ["attestations-image.intoto.jsonl"] },
     "pgrx-extension": {
       "bundles": ["attestations-extensions.intoto.jsonl"],
       "assetPrefixes": [
         { "prefix": "attestations-extimg-pg" },
-        { "prefix": "sbom-pgrx-", "owedFrom": "1.42.0" }
+        { "prefix": "sbom-pgrx-" }
       ],
       "enrichment": ["pgrx-base-images", "pgrx-base"],
       "subjects": {
@@ -959,23 +920,10 @@ undeclared.
 ```
 
 - `classes` — each class the org publishes, with the bundle assets it
-  requires. `legacyVsaBundles` are additionally required only BEFORE
-  the store-VSA epoch; `assetPrefixes` are non-bundle assets required
-  by prefix match on the release's asset names. An empty class is a
+  requires. `assetPrefixes` are non-bundle assets required by prefix
+  match on the release's asset names; the prefixes within a class form
+  a set, and an empty one refuses at load. An empty class is a
   validation error: it would assert nothing.
-
-- `classes.<name>.assetPrefixes[].owedFrom` — the machinery version
-  (inclusive) from which that one obligation holds, through the same
-  shared epoch semantics as every top-level `*FromVersion` field
-  (stele#128). Class obligations apply to every release of the class,
-  and an asset the machinery only began publishing at some release
-  (the per-artifact SBOM inventories, .github#529) would otherwise
-  red all of history. The epoch rides on the entry because each
-  obligation comes online at its own machinery release. Absent means
-  always owed — the correct default for fresh adopters. Declared, it
-  is measured at cutover: the first machinery version that publishes
-  the asset. Prefixes within a class form a set; an empty prefix or
-  an unparsable `owedFrom` refuses at load.
 
 - `classes.<name>.assetPrefixes[].planned` — declares that one
   obligation's fulfillment channel: the document is derived from a
@@ -992,10 +940,9 @@ undeclared.
   is one the release decision is borne per, so the evidence walk hands
   the verify engine the assets these obligations claim as the decision's
   denominator — one decision per planned inventory, and none for the
-  per-release view. The epoch answers for history by construction: a
-  release whose classes owed no planned prefix at its machinery version
-  planned nothing, and keeps the whole-release decision invariant it was
-  published under ([`trust.decision`](#trustdecision-optional)).
+  per-release view. A release whose classes declare no planned prefix
+  planned nothing, and its one decision covers the release as a whole
+  ([`trust.decision`](#trustdecision-optional)).
 
 - `classes.<name>.enrichment` — dependency names a release declaring
   this class owes its build-enrichment claim ON TOP of
@@ -1008,16 +955,10 @@ undeclared.
   says built it, sorted so what one artifact owes has one spelling
   (stele#206). A release's classes are a set of what it SHIPPED, not a
   property of every artifact in it: holding each artifact to the whole
-  set asks a binary to answer for a database extension's build. Where
-  the manifest cannot attribute — a schema below the class split, or no
-  manifest at all — the artifact owes its class-independent obligations
-  IN FULL and nothing class-specific, and every excused name is named in
-  the walk's output. Never the reverse: an unknowable class owes nothing
-  extra, because a judge that guesses upward invents an obligation the
-  evidence never carried. Where the manifest COULD attribute and did
-  not, the walk reds `manifest:attribution` and the artifact stays held
-  to the whole declared set — omission must not buy the leniency that
-  only structural silence earns. Every name must already live inside
+  set asks a binary to answer for a database extension's build. An
+  artifact the manifest attributes to no class the policy defines reds
+  `manifest:attribution` and stays held to the whole declared set —
+  omission must not buy leniency. Every name must already live inside
   [`build.enrichment`](#buildenrichment-optional)'s `required` ∪
   `permitted` — one vocabulary, no second truth — and the document is
   refused at load where they disagree.
@@ -1137,84 +1078,26 @@ undeclared.
 - `umbrellaBundle` — when a release requires exactly one bundle, that
   bundle may truthfully take the umbrella name instead.
 
-- `storeVsaFromVersion` — the machinery version (inclusive) from
-  which verdicts are store-resident. Absent means store-resident
-  always. An unparsable pin on a release fails TOWARD the store
-  obligation. The **machinery version** — defined once here, used by
-  every epoch field — is the version of the shared release machinery
-  a release pinned at its tag: the version comment beside the
-  job-level call the declared publish stub makes into the machinery
-  (`publish`, below). A repository carrying its own machinery calls
-  it locally, with no pin comment, so its machinery version is its
-  own tag. The
-  pre-#79 names `storeVsaFromCanon`/`decisionFromCanon` are not
-  understood at all: a policy that carries one is refused as an unknown
-  key, by that name. One field, one name — no alias, no pointer, no
-  shim (pre-v1, correctness wins every tie).
+- `manifestAsset` — the release's own [evidence
+  manifest](#the-release-evidence-manifest). Every judged release owes
+  one: a release that carries none is a finding under the asset's name,
+  and one whose manifest this build does not read is refused.
 
-- `decisionFromVersion` — the machinery version (inclusive) from
-  which a release owes a VERIFIABLE release decision; the full-depth
-  leg runs pre-epoch releases through the provenance half alone
-  (grandfathered history proves what it can). Same semantics as
-  `storeVsaFromVersion`: absent means always, an unparsable pin
-  fails strict. Measured for the first conforming org at 1.23.1 —
-  the boundary release below which no decision verifies, exactly.
-
-- `enrichmentFromVersion` — the machinery version (inclusive) from which
-  a release owes a build-enrichment claim (stele#109). Same semantics as
-  its two siblings — the three share one definition in code, so a fourth
-  epoch cannot drift from the first three. The epoch lives here and not
-  in `build.enrichment` by design: verify judges the single release it
-  is pointed at and stays epoch-free; whether HISTORY owes an obligation
-  is the corpus walk's question, and the corpus walk is assert's — which
-  already derives the machinery version this field is compared against.
-  Absent means always; declare it with `build.enrichment`, or the corpus
-  walk turns red on every release that predates the mechanism.
-
-- `manifestSchemaFromVersion` — the machinery version (inclusive)
-  from which a release owes an evidence manifest at the schema this
-  build writes (stele#185). Same semantics again, one more time from
-  the one definition — and the only epoch that governs a *document's
-  own format* rather than an obligation it carries. Below it, a
-  manifest written under an older schema is read for exactly what
-  that schema promised and named in the report as what it is; at it
-  and above, the same document is a present-tense defect and
-  refuses. **Absent means every manifest owes the current schema** —
-  correct for an adopter with no history, and the reason an org that
-  has already published older manifests must declare the version its
-  machinery moved at. A published manifest is an immutable release
-  asset attested by digest at its tag, so it cannot be re-emitted the
-  way a mutable note can; the epoch is how history stays readable
-  without a dual-version reader.
-
-- `sourceVerdictFromVersion` — the machinery version (inclusive) from
-  which a tagged release owes a **source verdict** for its tag
+- `sourceVerdictBundle` — the release asset the **source verdict** for a
+  release tag is published as, a plain name like `checksums`
   (stele#391; the verdict is specified under [the tags
-  section](#the-source-verdict-for-a-release-tag)). Same semantics as
-  its siblings, from the same one definition, with one difference that
-  follows from what the verdict binds: **absent means none is owed and
-  none is emitted**, because the verdict binds a signed tag, and an
-  adopter who declares no `tags` section signs none. Declaring this
+  section](#the-source-verdict-for-a-release-tag)). Declared, every
+  release of a repository that signs its tags owes one; absent, none is
+  owed and none is emitted. The verdict binds a signed tag, so a
+  repository named in `tags.unsigned` owes none, and declaring this
   field without a `tags` section is refused at load — an obligation
-  nothing could ever meet. Like `enrichmentFromVersion`, the epoch lives
-  here and not beside the identity that signs: the single-release read
-  stays epoch-free, and whether a release owes the verdict is the corpus
-  walk's question. A release owes it when its machinery version is at or
-  past the epoch AND the `tags` section says its repository signs that
-  tag (a signing epoch, not `pending`, at or before the tag): a tag
-  nobody signs cannot be bound, so a repository declared unsigned owes
-  none.
-
-- `sourceVerdictBundle` — the release asset the source verdict is
-  published as, a plain name like `checksums`. Declared with
-  `sourceVerdictFromVersion` or not at all; either one alone, or an
-  empty name, is refused at load. A release asset rather than an
-  attestation-store entry: the verdict's subject is a commit, and the
-  store is addressed by sha256 subject only. The walk requires it
-  like any named asset — a release owing it without it is a finding
-  under the asset's name — and `--depth full` also runs it through
-  the single-release read, the same depth split as the release
-  decision: presence asks that it exists, full depth that it
+  nothing could ever meet. An empty name is refused at load too. A
+  release asset rather than an attestation-store entry: the verdict's
+  subject is a commit, and the store is addressed by sha256 subject
+  only. The walk requires it like any named asset — a release owing it
+  without it is a finding under the asset's name — and `--depth full`
+  also runs it through the single-release read, the same depth split as
+  the release decision: presence asks that it exists, full depth that it
   verifies (finding `<asset>:deep`). Attaching it is the publishing
   workflow's step, not this tool's.
 
@@ -1242,12 +1125,43 @@ undeclared.
   optional, is the caller stub of a repository whose `stubPath` file is
   itself the reusable workflow: the machinery repository's own releases,
   which call it locally. A release's signing pins are derived from this
-  declaration ([Verification depth](#verification-depth)), and the
-  workflow contract adapter reads the same stubs for releases that
-  predate the evidence manifest. Absent, neither can run: a release's
-  pins are refused by name unless the provenance signer identity is
-  templated (the self-attesting case needs no stub), and the adapter
-  speaks for no release.
+  declaration ([Verification depth](#verification-depth)). Absent, a
+  release's pins are refused by name unless the provenance signer
+  identity is templated (the self-attesting case needs no stub).
+
+## `releasesFrom`
+
+When each repository's releases begin to be judged (stele#677): one map
+from a repository to the tag of its first judged release. Optional, and
+at the ROOT because every walk over releases or release tags reads it —
+`assert evidence`, `assert tags`, `assert blast-radius` and `derive
+vex-subjects`.
+
+```json policy-fragment
+"releasesFrom": { "widget": "v1.2.0" }
+```
+
+- A repository with no entry is judged from its first release. An
+  organisation with no history declares nothing.
+- A release or tag **before** the start is an exclusion: no finding, no
+  cell, and it is never read. The tag walk counts what each start
+  excluded.
+- A release or tag **at or after** the start owes everything this policy
+  declares, in the one shape this build reads.
+- The comparison is version order, so a prerelease of the start is
+  before it. A tag that is no version is judged. An entry that is no
+  version is refused at load.
+
+What a policy asks for changes, and a published release does not. An
+organisation that adds an obligation, or whose [evidence
+manifest](#the-release-evidence-manifest) changes shape, moves each start
+to the first release that carries it. That is a policy edit, and the
+releases before it stop being judged.
+
+The modes pointed at one release read no start. `verify release` and
+`verify vsa` ask everything the policy declares of the release they are
+given, and one from before its repository's start fails on what it
+lacks. `stele level` takes no declaration and reads the newest release.
 
 ## `population`
 
@@ -1401,7 +1315,7 @@ clean and it is not divergence: it is a check that could not look.
 The `assert` targets refuse to start over such a population rather
 than measuring what they can see. Each of them seals a population
 sized by what it measured — the subjects a release published, the tags
-an epoch covers, the workflow files a tree holds — so a shorter
+its start admits, the workflow files a tree holds — so a shorter
 subject list would arrive with nowhere to record that it was shorter.
 The repositories are named in the refusal. `stele level` reports them
 instead, because a board has a cell to leave standing and a fold to
@@ -1784,7 +1698,9 @@ Optional; required to run `stele assert blast-radius`:
   Ecosystem findings (the repository's own code surface) always
   gate.
 - `canary` — the pinned release that must yield its known advisory,
-  or the scanner cannot see and the walk refuses to judge.
+  or the scanner cannot see and the walk refuses to judge. It is
+  scanned like any other release, so it sits at or after its
+  repository's start ([`releasesFrom`](#releasesfrom)).
 - `vexAuthor` — who asserts the statements of a VEX document the org
   derives (`stele derive vex`, stele#397): OpenVEX's `author`, an
   identity only the org can name. Optional, and read by nothing but
@@ -1802,7 +1718,8 @@ Optional; required to run `stele assert blast-radius`:
   document instead, and a derivation asked for a form the policy does
   not template refuses by name.
 - `supported` — which releases the org still answers for. Optional;
-  absent, every published release does and every finding gates. The
+  absent, every release from its repository's start does and every
+  finding gates. The
   one value is `latest-release`: only each repository's newest stable
   release receives fixes (the roll-forward policy a `SECURITY.md`
   states as "only the latest release is supported"). Any other value
@@ -1884,15 +1801,10 @@ this reader admits cannot drift apart:
 All five fields are required. The manifest declares **facts** —
 classes, verdict layout, the version of the publish machinery that
 produced the release, and what the release published — never
-obligations: whether the release owes a decision or an enrichment
-claim is always *derived* from the policy's `*FromVersion` epochs
-against `machineryVersion`, through the same epoch semantics the
-workflow adapter uses. An adopter with no history declares no epochs,
-and every obligation simply always holds. `machineryVersion` is the
-attested spelling of the fact the workflow adapter regexes out of a
-pin comment; a manifest that omits it, or carries an unparsable one,
-refuses — a declaration that cannot answer the epochs excuses nothing
-silently.
+obligations, which are the policy's alone. `machineryVersion` is a
+version, and one that does not parse is refused. `storeVsa` is always
+`true`: a release's verdicts are read from the attestation store, and a
+manifest declaring `false` is refused by that name.
 
 ### Typed entries
 
@@ -1961,18 +1873,6 @@ read back out of the proofs can only say the proofs that exist are
 sound, and an artifact published with no proof at all is invisible to
 it.
 
-A manifest whose schema predates registry subjects — or a release no
-manifest speaks for — cannot be re-emitted, so its registry subjects
-are read from the one document that does name them: the provenance in
-its class bundles. The walk says so per release, records no
-`manifest:subjects` check it could not have met, and narrows the
-enrichment demand for those subjects instead of accusing the manifest
-of omitting an entry its schema could not carry. The bundles read are
-the ones a class declares under `bundles`; a bundle published only
-under an `assetPrefixes` name is not among them, so history's
-registry subjects attested there stay outside the deep walk, and a
-current manifest is the way they enter it.
-
 ### The checksum cross-check
 
 A release carries two documents that pin its bytes — `checksums` and
@@ -1986,27 +1886,21 @@ asset and both digests (stele#219).
 Only the **intersection** of names is judged. A name in one document
 and not the other is sound and owned elsewhere: the evidence manifest
 cannot pin itself, the checksum manifest does pin it, and asset
-presence is the presence leg's own obligation. A manifest whose
-schema carries no entries — or a release no manifest speaks for — is
-a narrowing, stated in the walk's output and never recorded as a
-check: an obligation the release could not meet would sit in the
-journal forever, and an exception written against it would read as
-stale from the day it was written.
+presence is the presence leg's own obligation.
 
 The type is stamped by `stele emit manifest`, from the vocabulary
 this policy already declares — `checksums`, `manifestAsset`,
-`umbrellaBundle`, `sourceVerdictBundle` (when declared; epoch-free,
-since a shipped source verdict is a document whether or not that
-release owed one), `sbomSuffix`, `evidenceSuffixes`, and each class's
-`bundles`, `legacyVsaBundles` and `assetPrefixes`. That is the ONE
+`umbrellaBundle`, `sourceVerdictBundle` (when declared: a shipped source
+verdict is a document whether or not that release owed one),
+`sbomSuffix`, `evidenceSuffixes`, and each class's
+`bundles` and `assetPrefixes`. That is the ONE
 definition of the question (`internal/assert`'s `Classify`), and
 emission is the one moment the knowledge exists natively. Every walk
 downstream **reads** the answer: `stele verify repro` takes the
 released manifest whole and judges its `build-subject` entries, and a
 walk that re-derived the typing would be the second answer this field
 exists to retire. The classifier's other job is a manifest that
-arrives untyped — a legacy release, or a foreign one this org never
-wrote — where it classifies a plain sha256sum manifest instead.
+arrives untyped: a plain sha256sum manifest.
 
 ### The leg that built each artifact
 
@@ -2070,9 +1964,9 @@ The verdict says which it is in **two** facts, never one string a
 reader has to split: `classScope` is the population's own scope (the
 class name, or `whole-release`), and `classScopeUnmet` appears only
 when a request went unhonoured, carrying why (`no-class-answer`). Its
-absence is the answer in the honoured case. Which KIND of manifest
-could not answer — one below the schema that types it, or one with no
-typing at all — is already the `subjectTyping` fact beside them.
+absence is the answer in the honoured case. The manifest that cannot
+answer is the one with no typing at all, which the `subjectTyping` fact
+beside them already says.
 
 A rebuild's own unit is finer than a class: it is a target, and
 `--targets <a>,<b>` is where the caller declares which ones it
@@ -2086,8 +1980,8 @@ both ways, and the two directions may never share a vocabulary: a
 target nobody declared produces **nothing** — no finding, no count, no
 cell — while a declared target this release cannot place is
 `CANNOT_JUDGE`, named in a `repro/target-not-typed` finding that
-carries the cause (a release published before targets were typed, or a
-target it never built). Inside the declaration nothing is muted: an
+carries the cause (a manifest with no typing, or a target the release
+never built). Inside the declaration nothing is muted: an
 artifact of a declared target that the rebuild did not produce, or
 produced to other bytes, is as loud as it ever was.
 
@@ -2107,30 +2001,12 @@ when a release could name what it published to a registry.
 A published manifest cannot be re-emitted. It is an immutable release
 asset, pinned by digest in `checksums.txt` and attested under the
 signer's identity at release time — the mutable-note precedent does
-not transfer. So an older manifest is admitted by the **declared
-epoch** above, `manifestSchemaFromVersion`, or not at all: below it
-the manifest is read for exactly what its own schema promised, and at
-or above it the same document refuses, because the epoch excuses
-history and never the present. What an older manifest could not say,
-the walk never asks it for — which assets a release published, and
-which of them are artifacts, come from the checksum manifest and the
-vocabulary this policy declares.
-
-This is not a dual-version reader: every field is decoded exactly one
-way, and what the number selects is which fields were **promised**,
-never how any of them is read. A manifest carrying a field its schema
-never had refuses as loudly as one missing a field its schema owed —
-a document that lies about its own format reads worse than an old
-one.
-
-Releases without a manifest fall back to the workflow adapter — the
-quarantined read of the first consumer's publish-workflow convention
-at the tag (`classes:` input, machinery version from the `uses:` pin
-comment), which is the only honest source for that history and
-sunsets as manifests take over. A release neither source speaks for
-is **legacy**: it predates the machinery, owes nothing, and is
-recorded by name in the report's facts — a category derived from the
-tag's own tree, deliberately not assertable by hand.
+not transfer. So this build reads one schema, the one it writes, and
+refuses a manifest in any other by its number. A release published in an
+older shape is before its repository's start
+([`releasesFrom`](#releasesfrom)), and when the shape next moves, so does
+the start. Nothing else speaks for a release: one at or after the start
+that carries no manifest is a finding.
 
 ## The debt file
 
@@ -2152,8 +2028,8 @@ target's vocabulary is its own:
 
 | target | assertions |
 | --- | --- |
-| `evidence` | `sbom`, the checksum or bundle asset name, an `assetPrefixes` prefix, `class:<name>`, `<asset>:unreadable`, `vsa:<first 12 digest hex>`, `continuous-digest`, `base-image-approval`, and at full depth `deep`, `vsa:deep`, `manifest:attribution` and `manifest:checksums` |
-| `tags` | `tag:epoch`, `tag:annotated`, `tag:tagger`, `tag:signature`, `tag:link` |
+| `evidence` | the manifest asset name, `sbom`, the checksum or bundle asset name, an `assetPrefixes` prefix, `class:<name>`, `<asset>:unreadable`, `vsa:<first 12 digest hex>`, `continuous-digest`, `base-image-approval`, and at full depth `deep`, `vsa:deep`, `manifest:attribution` and `manifest:checksums` |
+| `tags` | `tag:annotated`, `tag:tagger`, `tag:signature`, `tag:link` |
 | `chains` | `chains` — a founded chain's defect is never excusable; absence is excused by the policy's `chains.exceptions`, never here |
 | `blast-radius` | `<advisory>:<package>@<version>`, `<asset>:unattested`, `<asset>:empty-scan` |
 | `plans` | `class`, `planned-obligation`, `plan-shape`, `plan-conflict`, `plan-drift`, `plan-orphan`, `plan-set` |
@@ -2173,8 +2049,8 @@ A line matching no finding is sorted by what the run could SEE
 - the check ran and was clean → **stale**, a retirement candidate;
 - the check never ran in this run → **unexercised**, and the run says
   nothing about it. A single-repository walk answers only for that
-  repository; a tag the signing epoch exempts was never asked for a
-  signature at all.
+  repository, and a release or tag before its repository's start was
+  never asked anything.
 
 Both are reported, neither fails: red means evidence is missing, not
 that the paperwork lags.
@@ -2290,34 +2166,28 @@ different params, or different classes — is legs disagreeing about
 what was built: refused, never last-writer-wins.
 
 `stele assert plans --policy <policy> --classes <declared>
---machinery-version <riding> [--out <path>] <plan files...>` judges the
-plans against the planned obligations pre-publish, in the publish guard.
-The judgment is bidirectional, and the two directions deliberately ask
-two different questions (stele#143):
+[--out <path>] <plan files...>` judges the plans against the planned
+obligations pre-publish, in the publish guard. The judgment is
+bidirectional:
 
-- **owed** — for each requested class's planned prefixes owed at the
-  riding machinery version (the same policy and the same `owedFrom`
-  semantics the evidence walk reads — one obligation list, two
-  moments of looking): is there a plan OF THAT CLASS naming a
-  document under the prefix? An unsatisfied owed prefix is a release
-  that would publish green and red on the walk.
-- **vocabulary** — for each plan entry: does its own class declare
-  some planned prefix claiming the document, at ANY epoch? Whether a
-  document is one a class could ever owe is a naming question, not a
-  time question, so `owedFrom` never enters — a pre-epoch release
-  emitting a correct plan is silent by construction. A document
-  outside its class's vocabulary is an orphan (a misnamed
-  obligation-bearer or an undeclared obligation); a class declaring
-  no planned prefixes has declared no vocabulary, so its plans are
-  outside the judgment, not refused by it; a plan naming a class the
-  release does not declare is drift (a leg ran for an undeclared
-  class).
+- **owed** — for each requested class's planned prefixes (the same
+  obligation list the evidence walk reads, at another moment): is there
+  a plan OF THAT CLASS naming a document under the prefix? An
+  unsatisfied prefix is a release that would publish green and red on
+  the walk.
+- **vocabulary** — for each plan entry: does its own class declare some
+  planned prefix claiming the document? A document outside its class's
+  vocabulary is an orphan (a misnamed obligation-bearer or an undeclared
+  obligation); a class declaring no planned prefixes has declared no
+  vocabulary, so its plans are outside the judgment, not refused by it;
+  a plan naming a class the release does not declare is drift (a leg ran
+  for an undeclared class).
 
 ### Deriving a release's inventories
 
 `stele derive inventories --policy <policy> --classes <ran> --repo
 <owner/repo> --version <v> --created <instant> --out-dir <dir>
-[--evidence-classes --machinery-version] [--name --tree --binaries-dir
+[--evidence-classes] [--name --tree --binaries-dir
 --expect-revision --variants] [<plan files...>]` writes every inventory
 a release ships and prints, as one JSON array on stdout, the documents
 the release decision covers (stele#396). What each class owes is its
@@ -2405,15 +2275,13 @@ Refusals land in the walk's own taxonomy: verdict refusals carry a
 `vsa:`-prefixed assertion (so burn derivation and debt lines apply
 exactly as at presence depth, and the deep verdict check yields entirely
 where presence already found verdicts missing); everything else reds
-under `deep`, excusable only by a written debt line. Pre-store releases
-are held to presence depth for their verdicts — grandfathered history
-under `trust.verdict`'s enumerated legacy roots — and the bound is
-logged, never silent. The trust material the run verifies against comes
-from the origin ladder, `--trusted-root` or TUF, exactly as everywhere
-else. Full depth refuses `--snapshot` and `--capture` by name: its pins
-are git objects, which a forge snapshot neither holds nor records, so a
-replay would fetch them live and a capture would claim what it never
-wrote. Replay and capture at presence depth.
+under `deep`, excusable only by a written debt line. The trust material
+the run verifies against comes from the origin ladder, `--trusted-root`
+or TUF, exactly as everywhere else. Full depth refuses `--snapshot` and
+`--capture` by name: its pins are git objects, which a forge snapshot
+neither holds nor records, so a replay would fetch them live and a
+capture would claim what it never wrote. Replay and capture at presence
+depth.
 
 ## The tags section
 
@@ -2426,12 +2294,8 @@ precondition. Declared means every field, validated strictly:
   "tagPattern": "^v[0-9]",
   "taggerName": "tag-mint[bot]",
   "identityPattern": "^https://github\\.com/example-org/",
-  "proofFloor": {
-    "floor": "observer-timestamp",
-    "from": {"widget": "v1.9.0"},
-    "before": "certificate-transparency"
-  },
-  "epochs": {"widget": "v1.2.0", "gadget": "pending"}
+  "proofFloor": { "floor": "observer-timestamp" },
+  "unsigned": ["gadget"]
 }
 ```
 
@@ -2444,81 +2308,26 @@ precondition. Declared means every field, validated strictly:
   SAN must match; the issuer is the policy's top-level `issuer`.
 
 - `proofFloor` — how much countersigned proof a tag signature owes,
-  the ORG's declaration and never the tool's decision (stele#173),
-  and from which tag it owes it (stele#186).
-  - `proofFloor.floor` — the floor itself.
-    `certificate-transparency`: the signing certificate's issuance
-    countersigned by a trusted CT log — what any Fulcio-minted
-    signature can prove offline, whether or not the mint kept its
-    receipts. `observer-timestamp`: additionally a transparency-log
-    entry and an observer timestamp over the signature itself, which
-    only a mint that embeds its Rekor entry (gitsign's offline mode)
-    can meet. The verdict states the depth actually reached; the
-    floor states the minimum that passes.
-  - `proofFloor.from` — each repository's first tag owing `floor`,
-    for the case a mint gains the capability partway through a
-    repository's history. The key has three readings, and each is a
-    stated rule a stranger's policy can rely on rather than an
-    accident of map access:
-    - **absent entirely** — `floor` binds every tag of every
-      repository. `before` is then refused: a floor for tags before a
-      point nobody named binds nothing.
-    - **present, naming this repository** — its tags owe `floor` from
-      the named tag onward, and `before` beneath it.
-    - **present, not naming this repository** — it has not raised its
-      floor, and every one of its tags owes `before`. That is the
-      correct reading for a rollout partway through a population, and
-      the one that keeps a partial switch from reddening the
-      repositories that have not switched yet.
-  - `proofFloor.before` — what tags earlier than the `from` tag owe.
+  the ORG's declaration and never the tool's decision (stele#173). Its
+  one key, `floor`, is one of two. `certificate-transparency`: the
+  signing certificate's issuance countersigned by a trusted CT log —
+  what any Fulcio-minted signature can prove offline, whether or not the
+  mint kept its receipts. `observer-timestamp`: additionally a
+  transparency-log entry and an observer timestamp over the signature
+  itself, which only a mint that embeds its Rekor entry (gitsign's
+  offline mode) can meet. The verdict states the depth actually reached;
+  the floor states the minimum that passes.
 
-  `from` and `before` are declared together or not at all: a rise
-  from a point says nothing about the tags before it, and a floor for
-  tags before a point that is never named binds nothing. An org whose
-  floor never rose declares `floor` alone; an org that never minted
-  without receipts declares `from` at its first tag. Neither edits
-  this tool.
+- `unsigned` — the repositories that release tags and have not begun
+  signing them, by name. Optional; a set. It is a present fact about ONE
+  obligation: such a repository's tags still owe the minting role and
+  the chain link. Every other releasing repository owes a signature on
+  each judged tag.
 
-  This is a **floor with a from**, deliberately not a second epoch map
-  beside `epochs`. They answer different questions about the same
-  tags: `epochs` says when a repository began signing at all, this
-  says when its floor rose. Raising a floor globally instead reddens
-  every tag minted before the mint could meet it — the #128/#109
-  failure the epoch vocabulary exists to prevent — and those tags are
-  not defective, so they are excused BY THE BOUNDARY and never by
-  debt lines.
-
-  The two floors are not ordered here. A mint that REGRESSED is a
-  real thing an org must be able to declare honestly, and a tool that
-  only permits rises decides a policy fact. What no org can mean is a
-  boundary carrying the same floor on both sides, and that refuses.
-  So do a `from` naming a repository `epochs` does not, a `from` on a
-  repository declared unsigned, and a `from` earlier than that
-  repository's signing epoch — a heavier obligation on tags that owe
-  no signature at all.
-
-  A run whose policy declares a boundary reports
-  `tagsProvenAt:<floor>` for each floor. A boundary is only proven by
-  a run that proved tags on both sides of it, and without the counts a
-  `from` naming a tag nobody minted reads exactly like one that binds.
-  Refused tags are absent from the counts by construction — a tag that
-  did not verify proves no regime, and its finding says so.
-
-- `epochs` — each releasing repository's first signed tag, or
-  `pending` for declared-unsigned. **This is the population**
-  (stele#208): the walk judges every release tag from the epoch
-  onward, and a tag below it is an EXCLUSION — no check, no finding,
-  no count, no line. A repository that releases tags without a line
-  here seals CANNOT_JUDGE: an undeclared population member is
-  unchecked, not clean.
-
-  `pending` admits the whole listing. It says a repository signs no
-  tags YET, which is a statement about ONE obligation — the tagger
-  role and the chain link are owed whatever the mint has begun doing
-  — and reading it as an empty population would let a declaration of
-  scope quietly remove a repository from sight. A tag whose version
-  does not parse is admitted, the same direction it fails in for the
-  signing obligation.
+**The start is the population** (stele#208): the walk judges every
+release tag from its repository's start onward
+([`releasesFrom`](#releasesfrom)), and a tag before it is an EXCLUSION —
+no check and no finding.
 
 The walk (`stele assert tags --org|--repo`): for every member, the
 tagger is the declared role, the tag carries a gitsign signature
@@ -2555,26 +2364,18 @@ no release, no store and no registry, so it runs before a release
 exists. That is the only time a publisher that seals its releases at
 publish can still attach it.
 
-Whether a release tag owes one is a single predicate, shared by the
-evidence walk and both emit modes. The epoch is read against the
-release machinery's version (`--machinery-version`; the
-`sourceVerdictFromVersion` bullet above defines it), never against
-the tag's own version. That result is joined with the `tags`
-section's answer to whether this repository signs this tag. Both
-modes require `--machinery-version` when the policy declares the
-epoch. `emit source-vsa` refuses, by name, a policy that declares no
-tags section or no `evidence.sourceVerdictFromVersion`, and a tag
-that owes no verdict: a caller asking for a verdict nobody owes is
-told so. It writes the envelope (`--out`) only when every check
-passes:
+Whether a repository's release tags owe one is a single predicate,
+shared by the evidence walk and both emit modes: the policy names the
+asset (`evidence.sourceVerdictBundle`), and `tags.unsigned` does not name
+the repository. `emit source-vsa` refuses, by name, a policy that
+declares no tags section or no asset, and a repository that owes no
+verdict: a caller asking for a verdict nobody owes is told so. It writes
+the envelope (`--out`) only when every check passes:
 
 - the release tag, read from the clone (`--git-dir`, with the
   protected branches, their notes refs and the tag fetched), is
-  annotated, made by `taggerName`, in a repository whose `epochs`
-  line is a signing epoch (a repository declared `pending` signs no
-  tags, so no tag of it can vouch for a verdict), signed, and its
-  signature verifies under `identityPattern` and the issuer at the
-  floor `proofFloor` owes that tag;
+  annotated, made by `taggerName`, signed, and its signature verifies
+  under `identityPattern` and the issuer at `proofFloor`'s floor;
 - the tag's own target carries a chain link verified in the walk of a
   branch declared in `source.protectedBranches`. A commit on two
   declared branches may carry a link in each one's ledger, attesting
@@ -2663,19 +2464,19 @@ So the run reconciles the counts, per repository and in total, in its
 own output and as facts beside the verdict:
 
 ```text
-assert: tags: widget: 82 tag(s) listed, 41 excluded before epoch v1.23.1, 41 in population: 12 judged, 29 unjudgeable
+assert: tags: widget: 82 tag(s) listed, 41 excluded before its start v1.23.1, 41 in population: 12 judged, 29 unjudgeable
 assert: tags: widget@v1.29.0: tag:link unjudgeable — the ledger's founded genesis ecb42d6… does not reach target 8f3a1c…
 ```
 
 | fact | |
 | --- | --- |
 | `tagsListed:<repo>` | release tags the forge listed |
-| `tagsExcluded:<repo>` | tags below the declared epoch |
+| `tagsExcluded:<repo>` | tags before the repository's start |
 | `tagsJudged:<repo>` | members every obligation reached a verdict on |
 | `tagsUnjudgeable:<repo>` | members the ledger could not answer for |
 
 `listed = excluded + judged + unjudgeable` closes for every
-repository whose epoch is declared, and the report's population is
+repository that releases tags, and the report's population is
 `judged + unjudgeable` — what the declaration holds, never what the
 walk managed to judge. A green naming its own scope is the whole
 point: `PASS` over 21 of 158 tags is otherwise indistinguishable from

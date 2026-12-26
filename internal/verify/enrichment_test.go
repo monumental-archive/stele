@@ -125,23 +125,15 @@ func (w *enrichWorld) deps() []any { return asList(w.pred()["resolvedDependencie
 func (w *enrichWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
 	t.Helper()
 
-	return w.runDemand(t, &verify.EnrichmentDemand{})
+	return w.runDemand(t, verify.EnrichmentDemand{})
 }
 
 // runDemand judges the world under a caller-shaped demand — the
 // class-keyed extras seam (stele#122).
-func (w *enrichWorld) runDemand(t *testing.T, d *verify.EnrichmentDemand) (*verify.VSAVerdict, error) {
+func (w *enrichWorld) runDemand(t *testing.T, d verify.EnrichmentDemand) (*verify.VSAVerdict, error) {
 	t.Helper()
 
 	return verify.VSA(t.Context(), w.policy, coords, w.subjects, pins, w.store(t).view(), fakeBV{}, discardLog, d)
-}
-
-// runVerdictOnly is the corpus entry point: the same world judged by
-// the verdict half alone, via the nil demand.
-func (w *enrichWorld) runVerdictOnly(t *testing.T) (*verify.VSAVerdict, error) {
-	t.Helper()
-
-	return w.runDemand(t, nil)
 }
 
 func (w *enrichWorld) store(t *testing.T) fakeStore {
@@ -429,57 +421,6 @@ func TestEnrichmentRevisionFold(t *testing.T) {
 	})
 }
 
-// TestVSAVerdictOnly is the epoch's engine half: a release predating
-// the enrichment mechanism is judged on its verdict alone, even
-// though the policy declares the obligation in full. Which releases
-// those are is the walk's question, answered from the machinery
-// version it already derives — never guessed here, and never a
-// try-each over whether a claim happens to be present.
-func TestVSAVerdictOnly(t *testing.T) {
-	t.Parallel()
-
-	t.Run("a declared obligation is left unasked", func(t *testing.T) {
-		t.Parallel()
-
-		w := newEnrichWorld(t)
-		w.copies = 0 // nothing to find, and nothing looked for
-
-		verdict, err := w.runVerdictOnly(t)
-		if err != nil {
-			t.Fatalf("VSAVerdictOnly = %v — the corpus half must not demand a claim", err)
-		}
-
-		if got := verdict.SourceRevision(); got != "" {
-			t.Errorf("SourceRevision = %q, want empty: no enrichment was read", got)
-		}
-
-		// The same world through the whole entry point refuses, which
-		// is what makes the two entry points different obligations
-		// rather than two spellings of one.
-		if _, werr := w.run(t); werr == nil {
-			t.Fatal("VSA accepted a release with no enrichment claim while the policy declares one")
-		}
-	})
-
-	t.Run("a claim present but broken is still not judged", func(t *testing.T) {
-		t.Parallel()
-
-		// Withholding the obligation withholds it whole: a corpus
-		// release carrying a malformed claim is not quietly held to
-		// a standard the walk decided it does not owe.
-		w := newEnrichWorld(t)
-		w.pred()["resolvedDependencies"] = []any{}
-
-		if _, err := w.runVerdictOnly(t); err != nil {
-			t.Fatalf("VSAVerdictOnly = %v — the claim was not this release's obligation", err)
-		}
-
-		if _, err := w.run(t); err == nil {
-			t.Fatal("VSA accepted an enrichment resolving nothing")
-		}
-	})
-}
-
 // TestClassDemand is the class-keyed half (stele#122): names a
 // release's declared evidence classes owe on top of the universal
 // set, and the refusal of a demand no obligation covers.
@@ -529,14 +470,12 @@ func TestClassDemand(t *testing.T) {
 		}
 	})
 
-	t.Run("a narrowed artifact still owes the universal set in full", func(t *testing.T) {
+	t.Run("an artifact owing nothing class-specific still owes the universal set", func(t *testing.T) {
 		t.Parallel()
 
-		// The excusal must never mask a class-independent failure: an
-		// artifact whose class is unknowable owes nothing class-specific
-		// and everything else (stele#206). Here the claim drops the
-		// universally required name, and the empty demand must not save
-		// it.
+		// An artifact its class asks nothing more of owes everything
+		// else (stele#206). Here the claim drops the universally
+		// required name, and the empty demand must not save it.
 		w := newEnrichWorld(t)
 		w.pred()["resolvedDependencies"] = []any{map[string]any{
 			"name":   "base-images",
@@ -544,7 +483,7 @@ func TestClassDemand(t *testing.T) {
 			"digest": map[string]any{"sha256": digestHex([]byte("the pins"))},
 		}}
 
-		_, err := w.runDemand(t, &verify.EnrichmentDemand{ByArtifact: map[string][]string{}})
+		_, err := w.runDemand(t, verify.EnrichmentDemand{ByArtifact: map[string][]string{}})
 		if err == nil || !strings.Contains(err.Error(), "which the policy requires") {
 			t.Fatalf("VSA = %v, want the universal-obligation refusal", err)
 		}
@@ -594,6 +533,6 @@ func TestClassDemand(t *testing.T) {
 
 // demandOn is one artifact's class-specific demand — the shape the
 // assert walk derives per artifact (stele#206).
-func demandOn(artifact string, names ...string) *verify.EnrichmentDemand {
-	return &verify.EnrichmentDemand{ByArtifact: map[string][]string{artifact: names}}
+func demandOn(artifact string, names ...string) verify.EnrichmentDemand {
+	return verify.EnrichmentDemand{ByArtifact: map[string][]string{artifact: names}}
 }

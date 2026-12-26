@@ -18,8 +18,7 @@ import (
 
 // classifyPolicyJSON carries the whole evidence vocabulary a release
 // can be judged against: the three exact names, the SBOM suffix, a
-// declared evidence suffix, per-class bundles, a legacy VSA bundle,
-// and a prefixed asset.
+// declared evidence suffix, per-class bundles, and a prefixed asset.
 const classifyPolicyJSON = `{
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
@@ -28,14 +27,10 @@ const classifyPolicyJSON = `{
     "checksums": "checksums.txt",
     "umbrellaBundle": "attestations.intoto.jsonl",
     "manifestAsset": "evidence-manifest.json",
-    "storeVsaFromVersion": "1.13.0",
     "evidenceSuffixes": [".openvex.json"],
     "classes": {
       "rust-binary": {"bundles": ["attestations-binaries.intoto.jsonl"]},
-      "wasm-npm": {
-        "bundles": ["attestations-npm.intoto.jsonl"],
-        "legacyVsaBundles": ["attestations-vsa-npm.intoto.jsonl"]
-      },
+      "wasm-npm": {"bundles": ["attestations-npm.intoto.jsonl"]},
       "pgrx-extension": {
         "bundles": ["attestations-extensions.intoto.jsonl"],
         "assetPrefixes": [{"prefix": "attestations-extimg-pg"}]
@@ -83,7 +78,7 @@ func TestClassifyWholeReleases(t *testing.T) {
 			"a multi-class release",
 			[]string{
 				"attestations-binaries.intoto.jsonl", "attestations-npm.intoto.jsonl",
-				"attestations-vsa-npm.intoto.jsonl", "attestations-extensions.intoto.jsonl",
+				"attestations-extensions.intoto.jsonl",
 				"attestations-extimg-pg17.intoto.jsonl", "attestations-extimg-pg18.intoto.jsonl",
 				"checksums.txt", "evidence-manifest.json",
 				"sbom-cargo-lab-cli-0.25.3.spdx.json", "sbom-npm-lab-0.25.3.spdx.json",
@@ -149,7 +144,6 @@ func TestClassifyReadsEveryRuleKind(t *testing.T) {
 		{"sbomSuffix", "anything-at-all.spdx.json"},
 		{"evidenceSuffixes", "decisions.openvex.json"},
 		{"class bundles", "attestations-binaries.intoto.jsonl"},
-		{"class legacyVsaBundles", "attestations-vsa-npm.intoto.jsonl"},
 		{"class assetPrefixes", "attestations-extimg-pg18.intoto.jsonl"},
 	} {
 		t.Run(tt.rule, func(t *testing.T) {
@@ -163,29 +157,9 @@ func TestClassifyReadsEveryRuleKind(t *testing.T) {
 	}
 }
 
-// A prefixed asset is a document whether or not the release's own
-// machinery version owed it: whether an obligation is OWED is a
-// per-release question, but a shipped document is a document.
-func TestClassifyIsEpochFree(t *testing.T) {
-	t.Parallel()
-
-	pol := classifyPolicy(t)
-	for _, cp := range pol.Classes {
-		for _, ob := range cp.AssetPrefixes {
-			if ob.OwedFrom != nil {
-				t.Fatalf("this fixture declares an epoch; the row below would then prove nothing")
-			}
-		}
-	}
-
-	if got := pol.Classify("attestations-extimg-pg14.intoto.jsonl"); got != evidence.TypeEvidence {
-		t.Fatalf("Classify = %q, want %q", got, evidence.TypeEvidence)
-	}
-}
-
 // sourceVerdictPolicyJSON is the classify fixture with the source
-// verdict declared (stele#471): the epoch, the asset name, and the tag
-// obligation the epoch needs.
+// verdict declared (stele#471): the asset name, and the tag obligation
+// it needs.
 const sourceVerdictPolicyJSON = `{
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
   "issuer": "https://token.example.com",
@@ -194,20 +168,17 @@ const sourceVerdictPolicyJSON = `{
     "checksums": "checksums.txt",
     "umbrellaBundle": "attestations.intoto.jsonl",
     "manifestAsset": "evidence-manifest.json",
-    "sourceVerdictFromVersion": "9.9.9",
     "sourceVerdictBundle": "source-verdict.json",
     "classes": {"rust-binary": {"bundles": ["attestations-binaries.intoto.jsonl"]}}
   },
   "tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]",
-    "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"},
-    "epochs": {"widget": "v0.1.0"}}
+    "identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"}}
 }`
 
 // TestClassifyTheSourceVerdict (stele#471): the declared source-verdict
 // asset is a document, read from the policy and never spelled here;
 // undeclared, the same name is whatever the rest of the vocabulary says
-// — a build subject. Epoch-free: the fixture's epoch (9.9.9) is past
-// any machinery, and the asset is still evidence.
+// — a build subject.
 func TestClassifyTheSourceVerdict(t *testing.T) {
 	t.Parallel()
 

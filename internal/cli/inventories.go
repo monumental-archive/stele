@@ -63,7 +63,6 @@ type releaseInventoriesArgs struct {
 	policy          policyFlag
 	classes         string
 	evidenceClasses string
-	machinery       string
 	repo            string
 	name            string
 	version         string
@@ -86,8 +85,6 @@ func parseReleaseInventoriesArgs(e *env, args []string) (*releaseInventoriesArgs
 	flags.StringVar(&ia.evidenceClasses, "evidence-classes", "",
 		"comma-separated classes the release's evidence declares, which the plans are judged for"+
 			" (required when plans are given)")
-	flags.StringVar(&ia.machinery, "machinery-version", "",
-		"the machinery version the release rides (required when plans are given)")
 	flags.StringVar(&ia.repo, "repo", "", "owner/repo being released (required)")
 	flags.StringVar(&ia.name, "name", "", "the release view's base name; empty is the repository's name")
 	flags.StringVar(&ia.version, "version", "", "the version being released, with no v prefix (required)")
@@ -131,8 +128,10 @@ func (ia *releaseInventoriesArgs) check() error {
 		return errors.New("--created is required — every document is dated by the release, never the run")
 	case ia.outDir == "":
 		return errors.New("--out-dir is required")
-	case len(ia.plans) > 0 && (ia.evidenceClasses == "" || ia.machinery == ""):
-		return errors.New("--evidence-classes and --machinery-version are required to judge the plans")
+	//mutants:equivalent conditional_binary 7 > != a length is never negative
+	//mutants:equivalent conditional_binary 28 == <= no string sorts before the empty one
+	case len(ia.plans) > 0 && ia.evidenceClasses == "":
+		return errors.New("--evidence-classes is required to judge the plans")
 	}
 
 	return nil
@@ -357,7 +356,7 @@ func (r *inventoriesRun) judgePlans() ([]assert.PlanEntry, error) {
 		files = append(files, assert.PlanFile{Name: path, Content: content})
 	}
 
-	rep := assert.Plans(r.pol, splitList(r.ia.evidenceClasses), r.ia.machinery, files, report.NewJournal(), r.out.logf)
+	rep := assert.Plans(r.pol, splitList(r.ia.evidenceClasses), files, report.NewJournal(), r.out.logf)
 	if !rep.Passed() {
 		findings := make([]string, 0, len(rep.Findings()))
 		for _, f := range rep.Findings() {

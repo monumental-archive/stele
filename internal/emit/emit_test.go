@@ -44,7 +44,7 @@ const policyJSON = `{
   "issuer": "` + issuer + `",
   "trust": {
     "provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"},
-    "verdict": {"verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml", "legacyVerdicts": []},
+    "verdict": {"verifierWorkflow": "acme/canon/.github/workflows/verify-release.yml"},
     "decision": {
       "signerWorkflow": "acme/canon/.github/workflows/publish.yml",
       "predicateType": "https://acme.example/attestations/release-decision/v1",

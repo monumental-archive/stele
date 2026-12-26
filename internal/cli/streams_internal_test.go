@@ -268,7 +268,7 @@ func TestAssertStreamGuards(t *testing.T) {
 		e := newTestEnv(t)
 		plans := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-npm-lab-wasm"}]`)
 		sweepIn(t, e, []string{
-			"assert", "plans", "--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan,
+			"assert", "plans", "--policy", plans.policy, "--classes", "wasm-npm", plans.plan,
 		})
 	})
 
@@ -276,7 +276,7 @@ func TestAssertStreamGuards(t *testing.T) {
 		e := newTestEnv(t)
 		plans := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-cargo-lab-wasm"}]`)
 		sweepIn(t, e, []string{
-			"assert", "plans", "--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan,
+			"assert", "plans", "--policy", plans.policy, "--classes", "wasm-npm", plans.plan,
 		})
 	})
 
@@ -285,7 +285,7 @@ func TestAssertStreamGuards(t *testing.T) {
 		plans := writePlansFixtures(t, `[{"class": "wasm-npm", "doc": "sbom-cargo-lab-wasm"}]`)
 		sweepIn(t, e, []string{
 			"assert", "plans", "--json", "--policy", plans.policy,
-			"--classes", "wasm-npm", "--machinery-version", "1.43.0", plans.plan,
+			"--classes", "wasm-npm", plans.plan,
 		})
 	})
 

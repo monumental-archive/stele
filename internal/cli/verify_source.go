@@ -4,7 +4,7 @@
 // lookup cannot address — so it is fetched from the release named by
 // --repo/--tag through the forge's asset read, and held against the
 // tag's commit and that commit's chain link in the clone, as they
-// stand now. Epoch-free: whether a release OWES one is the corpus
+// stand now. Whether a release OWES one is the corpus
 // walk's question (`assert evidence`).
 
 package cli

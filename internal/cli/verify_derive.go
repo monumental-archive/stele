@@ -36,15 +36,6 @@ func (c *checkedTags) TagCommit(ctx context.Context, owner, repo, tag string) (s
 	return c.s.TagCommit(ctx, owner, repo, tag)
 }
 
-// contractSources is the one composition of where a release's
-// evidence contract is read from — the walk's and the verb's.
-func contractSources(ev *assert.EvidencePolicy) assert.Sources {
-	return assert.Sources{
-		assert.ManifestSource{Policy: ev, Asset: *ev.ManifestAsset},
-		assert.WorkflowSource{Policy: ev},
-	}
-}
-
 // subjectsDerived and sbomsDerived report which inputs the run reads
 // from the release rather than from a flag.
 func (va *verifyArgs) subjectsDerived() bool {
@@ -78,7 +69,7 @@ func (va *verifyArgs) derive(ctx context.Context, e *env, out *latch) error {
 
 	logf := func(format string, args ...any) { out.logf("verify: "+format, args...) }
 
-	in, err := va.evidence.DeriveRelease(ctx, rel, contractSources(va.evidence), logf)
+	in, err := va.evidence.DeriveRelease(ctx, rel, logf)
 	if err != nil {
 		return fmt.Errorf("verify: what %s shipped: %w", rel, err)
 	}

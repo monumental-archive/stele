@@ -1,10 +1,9 @@
 // What a release published somewhere other than its assets
 // (stele#329): a container image or a registry package has no file
 // beside the manifest, so no checksum manifest can name it. These rows
-// hold the deep walk to reading it from the document that can — the
-// evidence manifest where its schema names registry subjects, the
-// release's own provenance where it predates that — and to refusing
-// only a release that names no subject of any kind.
+// hold the deep walk to reading it from the document that can, the
+// evidence manifest, and to refusing only a release that names no
+// subject of any kind.
 
 package assert_test
 
@@ -12,11 +11,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/provenance"
 	"github.com/monumental-archive/stele/internal/report"
@@ -47,13 +44,6 @@ func statementLine(subjects, predicateType string) string {
 // build by definition.
 func provenanceLine(name, digest string) string {
 	return statementLine(`{"name": "`+name+`", "digest": {"sha256": "`+digest+`"}}`, provenance.PredicateType)
-}
-
-// manifestAt renders a manifest at the given schema over the given
-// entries, published by the fixture's machinery version.
-func manifestAt(schema int, entries ...string) string {
-	return `{"schema": ` + strconv.Itoa(schema) + `, "classes": ["oci-image"], "storeVsa": true,` +
-		` "machineryVersion": "9.9.9", "entries": [` + strings.Join(entries, ", ") + `]}`
 }
 
 // theInventory is the one document every fixture manifest lists, at
@@ -92,9 +82,8 @@ func TestDepthImageOnlyRelease(t *testing.T) {
 
 		deep := &fakeDeep{}
 
-		run := runDeepDemand(t, imageOnlyForge(manifestAt(evidence.Schema, theInventory(), imageEntry())),
-			deep, enrichedDeepPolicy(t))
-		rep, said := run.rep, run.said
+		rep := runDeepDemand(t, imageOnlyForge(pinningManifest(theInventory(), imageEntry())),
+			deep, enrichedDeepPolicy(t)).rep
 		if rep.Verdict() != report.VerdictPass {
 			t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
 		}
@@ -104,119 +93,35 @@ func TestDepthImageOnlyRelease(t *testing.T) {
 		}
 
 		// The manifest attributed it, so it owes its class's names in
-		// full — and nothing was read back out of the bundles.
+		// full.
 		if got := deep.demands[0].ByArtifact[imageName]; !slices.Equal(got, []string{"base-images"}) {
 			t.Fatalf("the image owes %v, want its class's enrichment", got)
-		}
-
-		if strings.Contains(said, "read from the release's own provenance") {
-			t.Fatalf("a manifest that names its registry subjects was not read for them:\n%s", said)
-		}
-	})
-
-	t.Run("a manifest that predates registry subjects is answered from the provenance", func(t *testing.T) {
-		t.Parallel()
-
-		deep := &fakeDeep{}
-
-		run := runDeepDemand(t, imageOnlyForge(manifestAt(4, theInventory())), deep, enrichedDeepPolicy(t))
-		rep, said := run.rep, run.said
-		if rep.Verdict() != report.VerdictPass {
-			t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
-		}
-
-		if !slices.Equal(deep.names, []string{imageName}) {
-			t.Fatalf("the engine was handed %v, want the image the bundle attests", deep.names)
-		}
-
-		for _, want := range []string{
-			"widget@v1.0.0: the evidence manifest (schema 4) names no registry subject — 1 read from the" +
-				" release's own provenance",
-			imageName + ": class unknowable: schema 4 names no registry subject — excused: base-images",
-		} {
-			if !strings.Contains(said, want) {
-				t.Fatalf("the walk did not say %q:\n%s", want, said)
-			}
-		}
-
-		// Nothing attributed it, so nothing class-specific is asked of
-		// it — and the manifest is not accused of an omission its
-		// schema gave it no way to avoid.
-		if got := deep.demands[0].ByArtifact; len(got) != 0 {
-			t.Fatalf("demand = %v, want nothing class-specific asked of an unplaced subject", got)
-		}
-	})
-
-	t.Run("a release no manifest speaks for is answered from the provenance too", func(t *testing.T) {
-		t.Parallel()
-
-		f := imageOnlyForge("")
-		f.files["widget:v1.0.0:.github/workflows/publish.yml"] = "jobs:\n  publish:\n" +
-			"    uses: acme/canon/.github/workflows/publish.yml@" + machineryPin40 + " # v1.20.0\n" +
-			"    with:\n      classes: oci-image\n"
-
-		pol := enrichedDeepPolicy(t)
-
-		run := runDeepSource(t, f, pol, assert.WorkflowSource{Policy: pol.Evidence})
-		rep, said := run.rep, run.said
-		if rep.Verdict() != report.VerdictPass {
-			t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
-		}
-
-		want := "the contract (publish workflow at v1.0.0) names no registry subject — 1 read"
-		if !strings.Contains(said, want) {
-			t.Fatalf("the walk did not say %q:\n%s", want, said)
 		}
 	})
 }
 
 // TestDepthNoSubjectOfAnyKind: the refusal the image-only release used
 // to trip is still owed by a release that genuinely claims nothing —
-// asked once, with both halves in hand, and naming the document that
-// had the chance to say otherwise.
+// asked once, with both halves in hand.
 func TestDepthNoSubjectOfAnyKind(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name     string
-		manifest string
-		want     string
-	}{
-		{
-			"a manifest that could name a registry subject and named none",
-			manifestAt(evidence.Schema, theInventory()),
-			"checksums.txt pins no artifact and the evidence manifest (schema 5) names none",
-		},
-		{
-			"a manifest that could not, over bundles that attest no provenance",
-			manifestAt(4, theInventory()),
-			"checksums.txt pins no artifact and the evidence manifest (schema 4) names none",
-		},
+	f := imageOnlyForge(pinningManifest(theInventory()))
+	// A verdict statement names the image; no provenance does.
+	f.assetBytes["widget@v1.0.0"][imageBundle] = statementLine(
+		`{"name": "`+imageName+`", "digest": {"sha256": "`+imageDigest+`"}}`, vsaType,
+	)
+
+	deep := &fakeDeep{}
+
+	want := []string{"widget@v1.0.0 deep: the release names no artifact subjects — checksums.txt pins no artifact and" +
+		" the evidence manifest names none: a release that claims nothing verifies nothing"}
+	if got := said(runDeepDemand(t, f, deep, enrichedDeepPolicy(t)).rep); !slices.Equal(got, want) {
+		t.Fatalf("findings = %q, want %q", got, want)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			f := imageOnlyForge(tt.manifest)
-			// A verdict statement names the image; no provenance does.
-			f.assetBytes["widget@v1.0.0"]["attestations-image.intoto.jsonl"] = statementLine(
-				`{"name": "`+imageName+`", "digest": {"sha256": "`+imageDigest+`"}}`, vsaType,
-			)
-
-			deep := &fakeDeep{}
-
-			rep := runDeepDemand(t, f, deep, enrichedDeepPolicy(t)).rep
-
-			got := rep.Findings()
-			if len(got) != 1 || got[0].Assertion != "deep" || !strings.Contains(got[0].Detail, tt.want) {
-				t.Fatalf("findings = %+v, want one deep finding mentioning %q", got, tt.want)
-			}
-
-			if len(deep.releasePins) != 0 {
-				t.Fatal("the engine ran over a release that names no subject")
-			}
-		})
+	if len(deep.releasePins) != 0 {
+		t.Fatal("the engine ran over a release that names no subject")
 	}
 }
 
@@ -242,45 +147,18 @@ func TestDepthMixedRelease(t *testing.T) {
 
 	file := manifestEntryPinned(artifact, "build-subject", "oci-image", "linux-amd64", subjectDigest)
 
-	t.Run("read from the manifest", func(t *testing.T) {
+	t.Run("the file, then the image", func(t *testing.T) {
 		t.Parallel()
 
 		deep := &fakeDeep{}
 
-		rep := runDeepDemand(t, mixed(manifestAt(evidence.Schema, file, imageEntry())), deep, enrichedDeepPolicy(t)).rep
+		rep := runDeepDemand(t, mixed(pinningManifest(file, imageEntry())), deep, enrichedDeepPolicy(t)).rep
 		if rep.Verdict() != report.VerdictPass {
 			t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
 		}
 
 		if !slices.Equal(deep.names, []string{artifact, imageName}) {
 			t.Fatalf("the engine was handed %v, want the file then the image", deep.names)
-		}
-	})
-
-	t.Run("read from the provenance, the file not twice", func(t *testing.T) {
-		t.Parallel()
-
-		deep := &fakeDeep{}
-
-		run := runDeepDemand(t, mixed(manifestAt(4, file)), deep, enrichedDeepPolicy(t))
-		rep, said := run.rep, run.said
-		if rep.Verdict() != report.VerdictPass {
-			t.Fatalf("verdict = %s, findings: %+v", rep.Verdict(), rep.Findings())
-		}
-
-		if !slices.Equal(deep.names, []string{artifact, imageName}) {
-			t.Fatalf("the engine was handed %v, want the file once and the image", deep.names)
-		}
-
-		// The file is attributed by the manifest and owes its class in
-		// full; only the subject nothing placed is narrowed.
-		demand := deep.demands[0].ByArtifact
-		if !slices.Equal(demand[artifact], []string{"base-images"}) || len(demand[imageName]) != 0 {
-			t.Fatalf("demand = %v, want the file held and the image narrowed", demand)
-		}
-
-		if !strings.Contains(said, "1 read from the release's own provenance") {
-			t.Fatalf("the walk did not count the one subject it read back:\n%s", said)
 		}
 	})
 }
@@ -293,7 +171,7 @@ func TestDepthMixedRelease(t *testing.T) {
 func TestDepthManifestSubjectsCrossCheck(t *testing.T) {
 	t.Parallel()
 
-	registered := manifestAt(evidence.Schema, theInventory(), imageEntry())
+	registered := pinningManifest(theInventory(), imageEntry())
 
 	t.Run("an attested subject the release does not claim", func(t *testing.T) {
 		t.Parallel()
@@ -349,78 +227,29 @@ func TestDepthManifestSubjectsCrossCheck(t *testing.T) {
 			t.Fatalf("manifest:subjects was not judged on a manifest that names registry subjects:\n%s", doc)
 		}
 	})
-
-	t.Run("a manifest that could not claim is never judged against one", func(t *testing.T) {
-		t.Parallel()
-
-		rep := runDeepDemand(t, imageOnlyForge(manifestAt(4, theInventory())), &fakeDeep{}, enrichedDeepPolicy(t),
-			report.Declared("widget@v1.0.0", "manifest:subjects", "debt.txt:1")).rep
-
-		if doc := encoded(t, rep); !strings.Contains(doc, "unexercisedExceptions") ||
-			strings.Contains(doc, "staleExceptions") {
-			t.Fatalf("manifest:subjects was judged on a manifest that names no registry subject:\n%s", doc)
-		}
-	})
 }
 
-// TestDepthProvenanceFallbackRefusals: the bundles are the only
-// document that names a registry subject for a release whose manifest
-// predates them, so a bundle the walk cannot read — or a provenance
-// subject it cannot ask the engine for — is a refusal under `deep`,
-// never a subject quietly left out.
-func TestDepthProvenanceFallbackRefusals(t *testing.T) {
+// TestDepthProvenanceThatNamesNoSubject: a provenance subject the walk
+// cannot hold against the claim — no name, or no sha256 digest — is said
+// under the cross-check, never quietly left out of it.
+func TestDepthProvenanceThatNamesNoSubject(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name    string
-		corrupt func(f *fakeForge)
-		want    string
-	}{
-		{
-			"a class bundle that cannot be fetched",
-			func(f *fakeForge) {
-				f.assetErr = map[string]error{
-					"widget@v1.0.0/attestations-image.intoto.jsonl": errors.New("asset fetch failed"),
-				}
-			},
-			"attestations-image.intoto.jsonl is unreadable",
-		},
-		{
-			"a provenance subject with no name",
-			func(f *fakeForge) {
-				f.assetBytes["widget@v1.0.0"]["attestations-image.intoto.jsonl"] = statementLine(
-					`{"digest": {"sha256": "`+imageDigest+`"}}`, provenance.PredicateType,
-				)
-			},
-			"a provenance subject carries no name or no sha256 digest",
-		},
-		{
-			"a provenance subject with no sha256 digest",
-			func(f *fakeForge) {
-				f.assetBytes["widget@v1.0.0"]["attestations-image.intoto.jsonl"] = statementLine(
-					`{"name": "`+imageName+`", "digest": {"sha512": "abc"}}`, provenance.PredicateType,
-				)
-			},
-			"a provenance subject carries no name or no sha256 digest",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, subject := range map[string]string{
+		"no name":          `{"digest": {"sha256": "` + imageDigest + `"}}`,
+		"an empty name":    `{"name": "", "digest": {"sha256": "` + imageDigest + `"}}`,
+		"no sha256 digest": `{"name": "` + imageName + `", "digest": {"sha512": "abc"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			f := imageOnlyForge(manifestAt(4, theInventory()))
-			tt.corrupt(f)
+			f := imageOnlyForge(pinningManifest(theInventory(), imageEntry()))
+			f.assetBytes["widget@v1.0.0"][imageBundle] = statementLine(subject, provenance.PredicateType)
 
-			deep := &fakeDeep{}
-
-			rep := runDeepDemand(t, f, deep, enrichedDeepPolicy(t)).rep
-			if !hasFinding(rep, "deep", tt.want) {
-				t.Fatalf("findings = %+v, want a deep finding mentioning %q", rep.Findings(), tt.want)
-			}
-
-			if len(deep.releasePins) != 0 {
-				t.Fatal("the engine ran over a subject set the walk could not derive")
+			rep := runDeepDemand(t, f, &fakeDeep{}, enrichedDeepPolicy(t)).rep
+			if !hasFinding(rep, "manifest:subjects",
+				imageBundle+": bundle line 1: a provenance subject carries no name or no sha256 digest") {
+				t.Fatalf("findings = %+v, want manifest:subjects to name the line", rep.Findings())
 			}
 		})
 	}

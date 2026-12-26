@@ -19,6 +19,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/assert"
@@ -111,8 +112,8 @@ against the committed VEX decisions by exact
 (advisory, package, version) triple (--org|--repo
 --policy --vex [--debt --snapshot|--capture])`},
 			{name: targetTags, run: assertTags, about: `every release tag: minted by the declared role,
-signed from the repository's epoch on (verified
-natively, no gitsign binary), target carries a
+signed unless the repository is declared unsigned
+(verified natively, no gitsign binary), target carries a
 source chain link — over the history it fetches with
 git (--org|--repo --policy [--debt])`},
 			{name: targetChains, run: assertChains, about: `every repository in the population: a founded source
@@ -123,8 +124,8 @@ no source (--org|--repo --policy [--debt])`},
 			{name: targetPlans, run: assertPlans, about: `pre-publish: the build legs' inventory plans against
 the planned obligations the post-publish walk reads,
 and the judged plan set emitted for the derivation
-leg to iterate (--policy --classes --machinery-version
-[--debt --out] <plan files...>)`},
+leg to iterate (--policy --classes [--debt --out]
+<plan files...>)`},
 			{name: targetPermissions, run: assertPermissions, about: `the caller/callee join: every caller's permissions:
 grant covers what the reusable tree it calls
 requires — one checkout's callers at a pin bump, or
@@ -496,8 +497,7 @@ func (in *evidenceArgs) checkDepth() error {
 
 // assertEvidence runs the evidence-completeness walk: policy loaded,
 // the forge chosen (live, snapshot replay, or capture-through), the
-// contract sources stacked manifest-first, the debt file parsed into
-// declared exceptions.
+// debt file parsed into declared exceptions.
 func assertEvidence(ctx context.Context, e *env, args []string) error {
 	in, err := parseEvidenceArgs(e, args)
 	if err != nil {
@@ -554,7 +554,7 @@ func assertEvidence(ctx context.Context, e *env, args []string) error {
 	if in.depth == depthFull {
 		var closeAll func(io.Writer)
 
-		owesSource := ev.SourceVerdictFromVersion != nil
+		owesSource := ev.SourceVerdictBundle != nil
 
 		full, closeAll, err = openFullDepth(ctx, e, doc.Verify(), rootJSON, owesSource, run.out.logf)
 		if err != nil {
@@ -569,7 +569,7 @@ func assertEvidence(ctx context.Context, e *env, args []string) error {
 	}
 
 	rep, err := assert.Evidence(
-		ctx, pol, pop, run.forge, contractSources(ev), store.attestor, j, store.pinFiles, full, run.out.logf,
+		ctx, pol, pop, run.forge, store.attestor, j, store.pinFiles, full, run.out.logf,
 		in.root.facts()...,
 	)
 
@@ -580,7 +580,6 @@ func assertEvidence(ctx context.Context, e *env, args []string) error {
 type plansArgs struct {
 	policy    policyFlag
 	classes   string
-	machinery string
 	debtPath  string
 	setPath   string
 	jsonOut   bool
@@ -596,8 +595,6 @@ func parsePlansArgs(e *env, args []string) (*plansArgs, error) {
 	flags.StringVar(&in.classes, "classes", "",
 		"comma-separated evidence classes this release declares (required)")
 	debtFlag(flags, &in.debtPath)
-	flags.StringVar(&in.machinery, "machinery-version", "",
-		"machinery version the release rides — the owedFrom epochs are judged against it (required)")
 	flags.StringVar(&in.setPath, "out", "",
 		"write the judged plan set here for the derivation leg to iterate; written only on PASS")
 	flags.BoolVar(&in.jsonOut, "json", false,
@@ -612,8 +609,6 @@ func parsePlansArgs(e *env, args []string) (*plansArgs, error) {
 		return nil, usageOf(flags.Name(), errors.New("--policy is required"))
 	case strings.Trim(in.classes, ",") == "":
 		return nil, usageOf(flags.Name(), errors.New("--classes is required — a judgment over no classes judges nothing"))
-	case in.machinery == "":
-		return nil, usageOf(flags.Name(), errors.New("--machinery-version is required — the owedFrom epochs need it"))
 	}
 
 	in.planPaths = flags.Args()
@@ -624,9 +619,8 @@ func parsePlansArgs(e *env, args []string) (*plansArgs, error) {
 // assertPlans runs the pre-publish plans judgment (.github#544's
 // structural half): the build legs' inventory plans against the
 // policy's planned obligations, judged BEFORE anything ships —
-// through the same policy and the same owedFrom semantics the
-// post-publish evidence walk reads, so the two legs cannot disagree
-// about what a release owes.
+// through the same policy the post-publish evidence walk reads, so the
+// two legs cannot disagree about what a release owes.
 func assertPlans(ctx context.Context, e *env, args []string) error {
 	in, err := parsePlansArgs(e, args)
 	if err != nil {
@@ -667,7 +661,7 @@ func assertPlans(ctx context.Context, e *env, args []string) error {
 
 	out := e.progress(in.jsonOut)
 
-	rep := assert.Plans(pol, strings.Split(in.classes, ","), in.machinery, files, j, out.logf)
+	rep := assert.Plans(pol, strings.Split(in.classes, ","), files, j, out.logf)
 
 	if in.setPath != "" {
 		if err := emitJudgedSet(in.setPath, rep, out); err != nil {
@@ -1239,11 +1233,19 @@ func assertTags(ctx context.Context, e *env, args []string) error {
 		return usageOf(name, errors.New("the policy declares no tags section"))
 	}
 
-	// nil where every epoch is pending: nothing is signed yet, so no
-	// trusted root is needed and the walk is handed no verifier.
+	run := newAssertRun(e, targetTags, in.scope.Subject(), in.jsonOut)
+
+	pop, err := resolvePopulation(ctx, in.scope, e.newForge(), pol.Population)
+	if err != nil {
+		return run.refuseToStart(ctx, err)
+	}
+
+	// nil where every repository is declared unsigned: no signature is
+	// owed, so no trusted root is needed and the walk is handed no
+	// verifier.
 	var tv assert.TagVerifier
 
-	if owesSignatures(pol.Tags) {
+	if slices.ContainsFunc(pop.Roster(), pol.Tags.Signs) {
 		var rootJSON []byte
 		if rootJSON, err = in.root.resolve(ctx, e.resolveTrustedRoot); err != nil {
 			return usageOf(name, err)
@@ -1253,8 +1255,6 @@ func assertTags(ctx context.Context, e *env, args []string) error {
 			return usageOf(name, err)
 		}
 	}
-
-	run := newAssertRun(e, targetTags, in.scope.Subject(), in.jsonOut)
 
 	// A policy with no source section protects no branch, so there is no
 	// ledger to read and no link any tag could be witnessed by.
@@ -1271,11 +1271,6 @@ func assertTags(ctx context.Context, e *env, args []string) error {
 		return usageOf(name, err)
 	}
 	defer closeSession(git, e.stderr)
-
-	pop, err := resolvePopulation(ctx, in.scope, e.newForge(), pol.Population)
-	if err != nil {
-		return run.refuseToStart(ctx, err)
-	}
 
 	j, err := openJournal(debtPathFor(pol, in.debtPath), targetTags)
 	if err != nil {
@@ -1404,21 +1399,7 @@ func (c chainWalker) Verify(ctx context.Context, owner, repo string, b *policy.P
 	return verdict.Links(), nil
 }
 
-// owesSignatures reports whether the tag audit has a signature to
-// verify: exactly when some epoch is not pending.
-func owesSignatures(tags *assert.TagsPolicy) bool {
-	for _, epoch := range tags.Epochs {
-		if epoch != assert.EpochPending {
-			return true
-		}
-	}
-
-	return false
-}
-
-// loadTagTrust builds the gitsign verifier over the trust package. The
-// proof floor is NOT bound here: it is a per-tag value the walk
-// computes from the policy's declared boundary (stele#186).
+// loadTagTrust builds the gitsign verifier over the trust package.
 func loadTagTrust(rootJSON []byte, sanPattern, issuer string) (tagTrust, error) {
 	tr, err := trust.LoadRoot(rootJSON)
 	if err != nil {

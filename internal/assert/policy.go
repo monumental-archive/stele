@@ -1,11 +1,12 @@
 // The policy document's sections the audits and the release judge by:
 // everything org-shaped the walks need, as committed data — class
-// names, their bundle assets, the store-VSA epoch, the debt file, the
-// population expectation. Zero org names in code. Each section's own
-// rules live here beside its type; the document they are sections of,
-// and its one loader, are internal/policyfile's, and the schema is
-// docs/policy-schema.md. Decode contract: pointer fields, strict
-// decode, explicit nil rejection (the jsonx law).
+// names, their bundle assets, the debt file, the population
+// expectation, each repository's first judged release. Zero org names
+// in code. Each section's own rules live here beside its type; the
+// document they are sections of, and its one loader, are
+// internal/policyfile's, and the schema is docs/policy-schema.md.
+// Decode contract: pointer fields, strict decode, explicit nil
+// rejection (the jsonx law).
 
 package assert
 
@@ -18,7 +19,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Masterminds/semver/v3"
 	ociname "github.com/google/go-containerregistry/pkg/name"
 
 	"github.com/monumental-archive/stele/internal/placeholder"
@@ -358,10 +358,6 @@ func relativeDir(dir string) error {
 	return nil
 }
 
-// EpochPending is the declared-unsigned epoch value: the repository
-// releases tags and says so, but has not begun signing them.
-const EpochPending = "pending"
-
 // TagsPolicy parameterises the tag audit (stele#83). Tag signing is
 // a DECLARED obligation: the whole section is absent for orgs that
 // do not sign tags, never a precondition.
@@ -375,24 +371,17 @@ type TagsPolicy struct {
 	// certificate's SAN must match.
 	IdentityPattern *string `json:"identityPattern"`
 	// ProofFloor is how much countersigned proof the org requires of a
-	// tag signature, and from which tag (stele#173, stele#186).
+	// tag signature (stele#173).
 	ProofFloor *TagProofFloor `json:"proofFloor"`
-	// Epochs maps each releasing repository to the first tag that
-	// owes a signature, or EpochPending for declared-unsigned. A
-	// repository that releases tags without a line here is a finding:
-	// an undeclared population member is unchecked, not clean.
-	Epochs map[string]string `json:"epochs"`
+	// Unsigned names the repositories that release tags and have not
+	// begun signing them. Every other releasing repository owes a
+	// signature on each judged tag.
+	Unsigned []string `json:"unsigned,omitempty"`
 }
 
-// SignsTag reports whether one tag of one repository owes a
-// signature under this section: the repository declares a signing
-// epoch (not pending) and the tag sits at or after it — the same one
-// reading of the epoch the tag audit's population is drawn from.
-func (tp *TagsPolicy) SignsTag(repo, tag string) bool {
-	epoch, declared := tp.Epochs[repo]
-
-	return declared && epoch != EpochPending && tagAtOrAfter(tag, epoch)
-}
+// Signs reports whether one repository's release tags owe a signature
+// under this section.
+func (tp *TagsPolicy) Signs(repo string) bool { return !slices.Contains(tp.Unsigned, repo) }
 
 func (tp *TagsPolicy) validate() error {
 	for name, f := range map[string]*string{
@@ -416,25 +405,21 @@ func (tp *TagsPolicy) validate() error {
 		)
 	}
 
-	if err := tp.ProofFloor.validate(); err != nil {
-		return err
-	}
+	seen := map[string]bool{}
 
-	if len(tp.Epochs) == 0 {
-		return errors.New("tags.epochs is absent or empty — a tag policy covering no repository audits nothing")
-	}
-
-	for repo, epoch := range tp.Epochs {
-		if epoch == EpochPending {
-			continue
+	for i, repo := range tp.Unsigned {
+		switch {
+		//mutants:equivalent conditional_binary 8 == <= no string sorts before the empty one
+		case repo == "":
+			return fmt.Errorf("tags.unsigned[%d] is empty", i)
+		case seen[repo]:
+			return fmt.Errorf("tags.unsigned[%d] names %s twice — the repositories are a set", i, repo)
 		}
 
-		if _, err := semver.NewVersion(strings.TrimPrefix(epoch, "v")); err != nil {
-			return fmt.Errorf("tags.epochs[%s]: %w", repo, err)
-		}
+		seen[repo] = true
 	}
 
-	return tp.ProofFloor.validateAgainst(tp.Epochs)
+	return tp.ProofFloor.validate()
 }
 
 // The floors this verifier judges, named once. A floor the policy may
@@ -451,24 +436,9 @@ func knownTagFloor(floor string) bool {
 }
 
 // TagProofFloor declares how much countersigned proof a tag signature
-// owes — and, when a repository's mint gained the capability to prove
-// more partway through its history, the tag from which the heavier
-// obligation binds.
-//
-// The floor and the point it binds from are ONE declaration, never a
-// second epoch map beside tags.epochs (stele#186). They answer
-// different questions about the same tags: `epochs` says when a
-// repository began signing at all, this says when its floor rose. A
-// floor raised globally instead would redden every tag minted before
-// the mint could meet it — the #128/#109 failure the epoch vocabulary
-// exists to prevent — and those tags are not defective.
-//
-// Universality: an org whose floor never rose declares `floor` alone;
-// an org that never minted without receipts declares `from` at its
-// first tag. Neither has to edit this tool.
+// owes.
 type TagProofFloor struct {
-	// Floor is the floor owed from a repository's `from` tag onward,
-	// or by every tag when no `from` is declared.
+	// Floor is the floor every signed tag owes.
 	// "certificate-transparency": the signing certificate's issuance
 	// countersigned by a trusted CT log — what any Fulcio-minted
 	// signature can prove offline, receipts or not.
@@ -476,41 +446,6 @@ type TagProofFloor struct {
 	// an observer timestamp over the signature itself, which only a
 	// mint that embeds its receipts can meet.
 	Floor *string `json:"floor"`
-	// From maps a repository to the first tag owing Floor. A
-	// repository absent from a declared map has not raised its floor
-	// and every one of its tags owes Before — the correct reading for
-	// a rollout partway through a population. Absent entirely means
-	// Floor binds everywhere.
-	From map[string]string `json:"from"`
-	// Before is what tags earlier than the `from` tag owe. Declared
-	// with From or not at all: a rise with nothing beneath it leaves
-	// the tags it does not reach owing nothing at all.
-	Before *string `json:"before"`
-}
-
-// Raised reports whether any repository's floor rises — what a caller
-// needs to know to say which regimes one run covered.
-func (f *TagProofFloor) Raised() bool { return len(f.From) > 0 }
-
-// FloorFor is the floor one tag of one repository owes — the one
-// reading of the declaration, shared by the tag audit and the source
-// verdict's tag check (stele#391), so the two cannot owe different
-// floors for the same tag.
-func (f *TagProofFloor) FloorFor(repo, tag string) string {
-	if len(f.From) == 0 {
-		return *f.Floor
-	}
-
-	from, raised := f.From[repo]
-	if !raised {
-		return *f.Before
-	}
-
-	if tagAtOrAfter(tag, from) {
-		return *f.Floor
-	}
-
-	return *f.Before
 }
 
 func (f *TagProofFloor) validate() error {
@@ -528,74 +463,6 @@ func (f *TagProofFloor) validate() error {
 		)
 	}
 
-	if (len(f.From) == 0) != (f.Before == nil) {
-		return errors.New(
-			"tags.proofFloor declares `from` and `before` together or not at all — " +
-				"a floor that rises from a point says nothing about the tags before it, " +
-				"and a floor for tags before a point that is never named binds nothing",
-		)
-	}
-
-	if f.Before == nil {
-		return nil
-	}
-
-	if !knownTagFloor(*f.Before) {
-		return fmt.Errorf(
-			"tags.proofFloor.before %q is not a floor this verifier judges (%s, %s)",
-			*f.Before, tagFloorCertificateTransparency, tagFloorObserverTimestamp,
-		)
-	}
-
-	// Equal floors are refused; unequal ones are not ordered here. A
-	// mint that REGRESSED is a real thing an org must be able to
-	// declare honestly, and a tool that only permits rises decides a
-	// policy fact. What no org can mean is a boundary with the same
-	// floor on both sides.
-	if *f.Before == *f.Floor {
-		return fmt.Errorf(
-			"tags.proofFloor.before is %q, the floor it is already — a boundary with one floor on both sides "+
-				"declares nothing", *f.Before,
-		)
-	}
-
-	for repo, from := range f.From {
-		if _, err := semver.NewVersion(strings.TrimPrefix(from, "v")); err != nil {
-			return fmt.Errorf("tags.proofFloor.from[%s]: %w", repo, err)
-		}
-	}
-
-	return nil
-}
-
-// validateAgainst holds the declared boundaries against the signing
-// epochs: a floor cannot rise for a repository that owes no signature
-// at all, nor at a tag minted before that repository began signing.
-func (f *TagProofFloor) validateAgainst(epochs map[string]string) error {
-	for repo, from := range f.From {
-		epoch, declared := epochs[repo]
-
-		switch {
-		case !declared:
-			return fmt.Errorf(
-				"tags.proofFloor.from[%s] raises the floor for a repository tags.epochs does not name — "+
-					"a heavier obligation on tags that owe no signature at all", repo,
-			)
-
-		case epoch == EpochPending:
-			return fmt.Errorf(
-				"tags.proofFloor.from[%s] raises the floor for a repository declared unsigned — "+
-					"tags.epochs says it has not begun signing", repo,
-			)
-
-		case !tagAtOrAfter(from, epoch):
-			return fmt.Errorf(
-				"tags.proofFloor.from[%s] is %s, before the signing epoch %s — "+
-					"the floor cannot rise for tags that owe no signature", repo, from, epoch,
-			)
-		}
-	}
-
 	return nil
 }
 
@@ -609,18 +476,10 @@ type EvidencePolicy struct {
 	// use when one bundle covers the whole release.
 	UmbrellaBundle *string `json:"umbrellaBundle"`
 	// ManifestAsset names the release's own evidence manifest — the
-	// declared contract; releases without one fall back to the
-	// workflow adapter, and releases with neither are legacy.
+	// declared contract every judged release owes.
 	ManifestAsset *string `json:"manifestAsset"`
 	// Classes maps each evidence class to its required assets.
 	Classes map[string]ClassPolicy `json:"classes"`
-	// StoreVSAFromVersion is the machinery version (inclusive) from
-	// which verdicts are store-resident; before it the legacy VSA
-	// bundles ride as release assets. The machinery version is the
-	// version of the shared release machinery the release pinned at
-	// its tag; a repository carrying its own machinery uses its own
-	// version (docs/policy-schema.md defines it once).
-	StoreVSAFromVersion *string `json:"storeVsaFromVersion"`
 	// Continuous, when set, adds the continuous-digest half: repos
 	// whose stub calls the declared continuous workflow publish
 	// rolling digests whose evidence lives ONLY in the attestation
@@ -630,8 +489,8 @@ type EvidencePolicy struct {
 	// caller stub a release is published through, the shared workflow
 	// it must call, and — for a repository carrying its own machinery
 	// — the stub that calls that machinery locally. A release's pins
-	// are derived from it, and the workflow contract adapter reads it;
-	// absent, neither can run unless the signer identity is templated.
+	// are derived from it; absent, they cannot be unless the signer
+	// identity is templated.
 	Publish *PublishPolicy `json:"publish,omitempty"`
 	// BaseImages, when set, adds the base-approval half: every base
 	// this org builds on carries its approval, so a dependency roll
@@ -640,50 +499,13 @@ type EvidencePolicy struct {
 	// declared mechanism — there is more than one in the world, and
 	// the section holds as many as the adopter has.
 	BaseImages *BaseImagesPolicy `json:"baseImages,omitempty"`
-	// DecisionFromVersion is the machinery version (inclusive) from
-	// which a release owes a VERIFIABLE release decision — the same
-	// epoch semantics as StoreVSAFromVersion. Absent means always. An
-	// unparsable pin fails toward the stricter obligation.
-	DecisionFromVersion *string `json:"decisionFromVersion,omitempty"`
-	// EnrichmentFromVersion is the machinery version (inclusive) from
-	// which a release owes a build-enrichment claim (stele#109) — the
-	// same epoch semantics again, defined once in owedFrom. The epoch
-	// lives HERE, not in build.enrichment: verify judges the single
-	// release it is pointed at and stays epoch-free; whether history
-	// owes the obligation is the corpus walk's question, and the
-	// corpus walk is assert's — which already derives the machinery
-	// version this field is compared against.
-	EnrichmentFromVersion *string `json:"enrichmentFromVersion,omitempty"`
-	// ManifestSchemaFromVersion is the machinery version (inclusive)
-	// from which a release owes a manifest at the schema this build
-	// writes — the same epoch semantics once more, and the only one
-	// that governs a DOCUMENT'S OWN FORMAT rather than an obligation
-	// it carries. A manifest below the current schema published by
-	// machinery at or after this version is refused: the epoch excuses
-	// history, never the present. Before it, the manifest is read for
-	// exactly what its own schema promised, and whatever it could not
-	// say the walk derives from the vocabulary this policy already
-	// declares (Classify).
-	//
-	// Absent means every manifest owes the current schema — correct
-	// for an adopter with no history, and the reason an org that has
-	// published older manifests must declare the version its own
-	// machinery moved at (stele#185).
-	ManifestSchemaFromVersion *string `json:"manifestSchemaFromVersion,omitempty"`
-	// SourceVerdictFromVersion is the machinery version (inclusive)
-	// from which a tagged release owes a source verdict for its tag
-	// (stele#391): the tag bound to its commit and the commit's chain
-	// level, signed by the verdict identity. The same epoch semantics
-	// as every sibling, defined once in owedFrom. Absent means the
-	// release machinery emits no source verdict and none is owed —
-	// unlike its siblings, because emitting one needs the `tags`
-	// section beside it, and an adopter who signs no tags has nothing
-	// for the verdict to bind.
-	SourceVerdictFromVersion *string `json:"sourceVerdictFromVersion,omitempty"`
 	// SourceVerdictBundle names the release asset the source verdict
-	// is published as — a release asset because its subject is a
-	// commit, which the attestation store's sha256-keyed lookup cannot
-	// address. Declared with SourceVerdictFromVersion or not at all.
+	// for a tag is published as (stele#391): the tag bound to its commit
+	// and the commit's chain level, signed by the verdict identity. A
+	// release asset because its subject is a commit, which the
+	// attestation store's sha256-keyed lookup cannot address. Declared,
+	// every release of a repository that signs its tags owes one; absent,
+	// the release machinery emits none and none is owed.
 	SourceVerdictBundle *string `json:"sourceVerdictBundle,omitempty"`
 	// EvidenceSuffixes are additional asset-name suffixes that mark a
 	// checksum entry as an evidence document rather than an artifact
@@ -1303,17 +1125,6 @@ func identityGroups(template string) []string {
 type AssetObligation struct {
 	// Prefix matches the required asset by name prefix.
 	Prefix *string `json:"prefix"`
-	// OwedFrom, when set, is the machinery version (inclusive) from
-	// which the obligation holds — the shared owedFrom semantics
-	// (stele#128). Class obligations apply to every release of the
-	// class, and an asset the machinery only began publishing at some
-	// release would otherwise red all of history — the exact failure
-	// the top-level epochs exist to prevent. The epoch rides on the
-	// entry, not beside the class map, because each obligation comes
-	// online at its own machinery release and the field stays free of
-	// any one asset's vocabulary. Absent means always owed, which
-	// stays correct for fresh adopters.
-	OwedFrom *string `json:"owedFrom,omitempty"`
 	// Planned declares this asset's fulfillment channel: the document
 	// is derived from a build-leg inventory plan, so the pre-publish
 	// plans judgment (`assert plans`) demands a plan naming a document
@@ -1328,11 +1139,7 @@ type AssetObligation struct {
 type ClassPolicy struct {
 	// Bundles are the attestation bundle assets the class requires.
 	Bundles []string `json:"bundles"`
-	// LegacyVSABundles are additionally required BEFORE the store-VSA
-	// epoch.
-	LegacyVSABundles []string `json:"legacyVsaBundles,omitempty"`
-	// AssetPrefixes are non-bundle assets required by prefix match,
-	// each obligation carrying its own epoch.
+	// AssetPrefixes are non-bundle assets required by prefix match.
 	AssetPrefixes []AssetObligation `json:"assetPrefixes,omitempty"`
 	// Enrichment names the dependency claims a release declaring this
 	// class owes ON TOP of build.enrichment's universal required set
@@ -1390,15 +1197,6 @@ func validateClasses(classes map[string]ClassPolicy) error {
 			}
 
 			prefixes[*ob.Prefix] = true
-
-			// Refused at load for the same reason as validateEpochs:
-			// the epoch feeds MustParse at judgment time, so an
-			// unparsable one must never reach the walk.
-			if ob.OwedFrom != nil {
-				if _, err := semver.NewVersion(*ob.OwedFrom); err != nil {
-					return fmt.Errorf("evidence.classes.%s.assetPrefixes[%s].owedFrom: %w", name, *ob.Prefix, err)
-				}
-			}
 		}
 
 		seen := map[string]bool{}
@@ -1516,201 +1314,48 @@ func (e *EvidencePolicy) validate() error {
 		return err
 	}
 
-	if err := e.validateEpochs(); err != nil {
-		return err
-	}
-
-	if err := e.validateSourceVerdict(); err != nil {
-		return err
+	//mutants:equivalent conditional_binary 37 == <= no string sorts before the empty one
+	if e.SourceVerdictBundle != nil && *e.SourceVerdictBundle == "" {
+		return errors.New("evidence.sourceVerdictBundle is empty")
 	}
 
 	return e.validateSections()
 }
 
-// validateSourceVerdict refuses half a source-verdict declaration:
-// the epoch and the asset name are one obligation (when it is owed,
-// and where it is read). That the tag obligation it binds must exist is
-// the document's rule.
-func (e *EvidencePolicy) validateSourceVerdict() error {
-	switch {
-	case e.SourceVerdictFromVersion != nil && e.SourceVerdictBundle == nil:
-		return errors.New("evidence.sourceVerdictFromVersion is declared without evidence.sourceVerdictBundle — " +
-			"an owed verdict needs the asset it is read from")
-	case e.SourceVerdictBundle != nil && e.SourceVerdictFromVersion == nil:
-		return errors.New("evidence.sourceVerdictBundle is declared without evidence.sourceVerdictFromVersion — " +
-			"an asset name owes nothing until an epoch says from when")
-	case e.SourceVerdictBundle != nil && *e.SourceVerdictBundle == "":
-		return errors.New("evidence.sourceVerdictBundle is empty")
-	}
-
-	return nil
-}
-
-// validateEpochs refuses unparsable epochs — both epoch fields feed
-// MustParse downstream, so an epoch validate admits but the walk
-// panics on would turn a reviewed policy into a crash mid-walk.
-func (e *EvidencePolicy) validateEpochs() error {
-	if e.StoreVSAFromVersion != nil {
-		if _, err := semver.NewVersion(*e.StoreVSAFromVersion); err != nil {
-			return fmt.Errorf("evidence.storeVsaFromVersion: %w", err)
-		}
-	}
-
-	if e.DecisionFromVersion != nil {
-		if _, err := semver.NewVersion(*e.DecisionFromVersion); err != nil {
-			return fmt.Errorf("evidence.decisionFromVersion: %w", err)
-		}
-	}
-
-	if e.EnrichmentFromVersion != nil {
-		if _, err := semver.NewVersion(*e.EnrichmentFromVersion); err != nil {
-			return fmt.Errorf("evidence.enrichmentFromVersion: %w", err)
-		}
-	}
-
-	if e.ManifestSchemaFromVersion != nil {
-		if _, err := semver.NewVersion(*e.ManifestSchemaFromVersion); err != nil {
-			return fmt.Errorf("evidence.manifestSchemaFromVersion: %w", err)
-		}
-	}
-
-	if e.SourceVerdictFromVersion != nil {
-		if _, err := semver.NewVersion(*e.SourceVerdictFromVersion); err != nil {
-			return fmt.Errorf("evidence.sourceVerdictFromVersion: %w", err)
-		}
-	}
-
-	return nil
-}
-
-// owedFrom is the ONE epoch semantics every from-version field gets —
-// the definition is shared so a fourth epoch cannot drift from the
-// first three (stele#109). No epoch configured means the obligation
-// always held; an unparsable machinery pin cannot prove the pre-epoch
-// exemption, so it fails toward the stricter obligation.
-func owedFrom(fromVersion *string, machineryVersion string) bool {
-	if fromVersion == nil {
-		return true
-	}
-
-	epoch := semver.MustParse(*fromVersion)
-
-	v, err := semver.NewVersion(machineryVersion)
-	if err != nil {
-		return true
-	}
-
-	return !v.LessThan(epoch)
-}
-
-// storeVSA reports whether a release under the given machinery
-// version keeps its verdicts in the attestation store.
-func (e *EvidencePolicy) storeVSA(machineryVersion string) bool {
-	return owedFrom(e.StoreVSAFromVersion, machineryVersion)
-}
-
-// decision reports whether a release under the given machinery
-// version owes a verifiable release decision.
-func (e *EvidencePolicy) decision(machineryVersion string) bool {
-	return owedFrom(e.DecisionFromVersion, machineryVersion)
-}
-
-// enrichment reports whether a release under the given machinery
-// version owes a build-enrichment claim (stele#109). Both contract
-// sources answer it onto Contract.Enrichment; the verify leg that
-// consumes the answer lands with #86.
-func (e *EvidencePolicy) enrichment(machineryVersion string) bool {
-	return owedFrom(e.EnrichmentFromVersion, machineryVersion)
-}
-
-// SourceVerdictDuty is whether a release tag owes a source verdict, and
-// where it does not, why, in words a refusal can carry.
+// SourceVerdictDuty is whether a repository's release tags owe a source
+// verdict, and where they do not, why, in words a refusal can carry.
 type SourceVerdictDuty struct {
 	Owed bool
 	Why  string
 }
 
-// SourceVerdictOwed is THE answer to whether one release tag owes a
-// source verdict (stele#391, stele#468), shared by the evidence walk
-// and both emit modes so no caller reads "owed" twice. Owed exactly
-// when the epoch is declared and the release's machinery version is at
-// or past it (through owedFrom, as every epoch is), and the tags
-// section says this repository signs this tag — a verdict binds a
-// signed tag, so a tag nobody signs owes none. The machinery version is
-// the release machinery's, never the tag's own: for any repository but
-// the one carrying its own machinery the two differ.
-func SourceVerdictOwed(e *EvidencePolicy, tags *TagsPolicy, repo, tag, machineryVersion string) SourceVerdictDuty {
+// SourceVerdictOwed is THE answer to whether one repository's release
+// tags owe a source verdict (stele#391, stele#468), shared by the
+// evidence walk and both emit modes so no caller reads "owed" twice.
+// Owed exactly when the policy names the asset it is published as and
+// the tags section says the repository signs its tags — a verdict binds
+// a signed tag, so a tag nobody signs owes none. A policy that names the
+// asset declares the tags section: the document's rule, held where it
+// loads (internal/policyfile).
+func SourceVerdictOwed(e *EvidencePolicy, tags *TagsPolicy, repo string) SourceVerdictDuty {
 	switch {
-	case e.SourceVerdictFromVersion == nil:
-		return SourceVerdictDuty{Why: "the policy declares no evidence.sourceVerdictFromVersion"}
-	case !owedFrom(e.SourceVerdictFromVersion, machineryVersion):
-		return SourceVerdictDuty{Why: "machinery " + machineryVersion +
-			" predates evidence.sourceVerdictFromVersion " + *e.SourceVerdictFromVersion}
-	case tags == nil:
-		return SourceVerdictDuty{Why: "the policy declares no tags section"}
-	case !tags.SignsTag(repo, tag):
-		return SourceVerdictDuty{Why: "the tags section owes no signature on " + repo + "@" + tag}
+	case e.SourceVerdictBundle == nil:
+		return SourceVerdictDuty{Why: "the policy declares no evidence.sourceVerdictBundle"}
+	case !tags.Signs(repo):
+		return SourceVerdictDuty{Why: "tags.unsigned names " + repo + ", whose release tags carry no signature"}
 	}
 
 	return SourceVerdictDuty{Owed: true}
 }
 
-// manifestSchema reports whether a release under the given machinery
-// version owes an evidence manifest at the schema this build writes
-// (stele#185). The obligation shape is the same as every other epoch,
-// which is exactly why it is spelled through the same definition: a
-// schema retirement decided by a second reading here would be a
-// behaviour of the reader rather than a fact the org declared.
-func (e *EvidencePolicy) manifestSchema(machineryVersion string) bool {
-	return owedFrom(e.ManifestSchemaFromVersion, machineryVersion)
-}
-
-// owedPlannedPrefixes returns the plan-fulfilled prefix obligations a
-// release under the given machinery version owes from this class —
-// the subset of owedPrefixes the pre-publish plans judgment demands
-// of the build legs' plans. One filter over the one obligation list:
-// the pre-publish and post-publish legs cannot disagree about what is
-// owed, only about when they look.
-func (c *ClassPolicy) owedPlannedPrefixes(machineryVersion string) []string {
-	var out []string
-
-	for _, ob := range c.AssetPrefixes {
-		if ob.Planned && owedFrom(ob.OwedFrom, machineryVersion) {
-			out = append(out, *ob.Prefix)
-		}
-	}
-
-	return out
-}
-
-// plannedPrefixes returns every plan-fulfilled prefix this class
-// DECLARES, with no epoch in sight — the class's plan vocabulary.
-// Vocabulary membership is a naming question, not a time question
-// (stele#143): a prefix owed only from some future machinery version
-// is still a name the class could owe, so a pre-epoch plan under it
-// is correct, never an orphan.
+// plannedPrefixes returns the plan-fulfilled prefix obligations this
+// class declares: what the pre-publish plans judgment demands of the
+// build legs' plans, and the vocabulary a planned document must sit in.
 func (c *ClassPolicy) plannedPrefixes() []string {
 	var out []string
 
 	for _, ob := range c.AssetPrefixes {
 		if ob.Planned {
-			out = append(out, *ob.Prefix)
-		}
-	}
-
-	return out
-}
-
-// owedPrefixes returns the prefix obligations a release under the
-// given machinery version owes from this class — each entry judged
-// through the one owedFrom semantics (stele#128). Judged here rather
-// than precomputed onto the contract because the obligations are
-// per-class, and the class list joins the policy only in the walk.
-func (c *ClassPolicy) owedPrefixes(machineryVersion string) []string {
-	var out []string
-
-	for _, ob := range c.AssetPrefixes {
-		if owedFrom(ob.OwedFrom, machineryVersion) {
 			out = append(out, *ob.Prefix)
 		}
 	}

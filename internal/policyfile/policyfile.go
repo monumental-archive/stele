@@ -160,14 +160,14 @@ func (d *Document) validateClassEnrichment() error {
 	return nil
 }
 
-// validateSourceVerdict holds the source-verdict epoch to the tags
-// section. A source verdict binds a SIGNED tag to its commit: owing one
-// while declaring no tag obligation is an obligation nothing can ever
-// meet, and the evidence walk would red every release past the epoch
-// for a reason the policy wrote itself.
+// validateSourceVerdict holds the source verdict to the tags section. A
+// source verdict binds a SIGNED tag to its commit: owing one while
+// declaring no tag obligation is an obligation nothing can ever meet,
+// and the evidence walk would red every release for a reason the policy
+// wrote itself.
 func (d *Document) validateSourceVerdict() error {
-	if d.Evidence != nil && d.Evidence.SourceVerdictFromVersion != nil && d.Tags == nil {
-		return errors.New("evidence.sourceVerdictFromVersion is declared but the policy declares no tags section — " +
+	if d.Evidence != nil && d.Evidence.SourceVerdictBundle != nil && d.Tags == nil {
+		return errors.New("evidence.sourceVerdictBundle is declared but the policy declares no tags section — " +
 			"a source verdict binds a signed tag, and this policy owes none")
 	}
 

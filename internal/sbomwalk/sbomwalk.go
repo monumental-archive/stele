@@ -78,11 +78,16 @@ type Walk struct {
 // returning, and one that records it says so by not.
 type Visit func(*Inventory) error
 
-// Releases walks every release of every named repository and calls
-// visit once per SBOM asset, plus once per release that ships none.
+// Judged reports whether one release is walked at all: which releases
+// an org still answers for is its declaration, not this package's.
+type Judged func(repo, tag string) bool
+
+// Releases walks every judged release of every named repository and
+// calls visit once per SBOM asset, plus once per release that ships
+// none. A release that is not judged is never read.
 // The order is the forge's listing order throughout — a walk that
 // sorted would report a different traversal than it performed.
-func (w *Walk) Releases(ctx context.Context, repos []string, visit Visit) error {
+func (w *Walk) Releases(ctx context.Context, repos []string, judged Judged, visit Visit) error {
 	if w.SBOMSuffix == "" {
 		return errors.New("sbomwalk: no SBOM suffix declared — every asset or none would be an inventory")
 	}
@@ -94,6 +99,10 @@ func (w *Walk) Releases(ctx context.Context, repos []string, visit Visit) error 
 		}
 
 		for _, tag := range tags {
+			if !judged(repo, tag) {
+				continue
+			}
+
 			if rerr := w.release(ctx, repo, tag, visit); rerr != nil {
 				return rerr
 			}

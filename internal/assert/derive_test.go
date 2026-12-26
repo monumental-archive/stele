@@ -5,7 +5,6 @@
 package assert_test
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -18,33 +17,14 @@ import (
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
-// scriptedContract is a contract source answering one fixed contract,
-// so a row can reach the derivation's later guards with the contract
-// it needs.
-type scriptedContract struct {
-	c   *assert.Contract
-	err error
-}
-
-func (s scriptedContract) Contract(context.Context, *assert.ReleaseView) (*assert.Contract, bool, error) {
-	return s.c, s.c != nil, s.err
-}
-
-// manifestContract is the walk's own contract source.
-func manifestContract(pol *assert.Policy) assert.Sources {
-	return assert.Sources{assert.ManifestSource{Policy: pol.Evidence, Asset: "evidence-manifest.json"}}
-}
-
 // deriveOne runs the derivation over deepForge's release, collecting
 // what it logged.
-func deriveOne(
-	t *testing.T, f *fakeForge, src assert.ContractSource,
-) (*assert.ReleaseInputs, []string, error) {
+func deriveOne(t *testing.T, f *fakeForge) (*assert.ReleaseInputs, []string, error) {
 	t.Helper()
 
 	var logs []string
 
-	in, err := loadTestPolicy(t).Evidence.DeriveRelease(t.Context(), viewOf(f, "widget"), src,
+	in, err := loadTestPolicy(t).Evidence.DeriveRelease(t.Context(), viewOf(f, "widget"),
 		func(format string, _ ...any) { logs = append(logs, format) })
 
 	return in, logs, err
@@ -74,7 +54,7 @@ func TestDeriveReleaseIsTheWalksReading(t *testing.T) {
 		t.Fatalf("the walk re-verified %d releases, want 1", len(deep.releasePins))
 	}
 
-	in, _, err := deriveOne(t, deepForge(), manifestContract(loadTestPolicy(t)))
+	in, _, err := deriveOne(t, deepForge())
 	if err != nil {
 		t.Fatalf("DeriveRelease = %v", err)
 	}
@@ -102,14 +82,13 @@ func TestDeriveReleaseIsTheWalksReading(t *testing.T) {
 	}
 }
 
-// TestDeriveReleaseListsAssetsOnce: the contract and the derivation
-// need the same listing, and the forge gives it once.
+// TestDeriveReleaseListsAssetsOnce: the forge gives the listing once.
 func TestDeriveReleaseListsAssetsOnce(t *testing.T) {
 	t.Parallel()
 
 	f := deepForge()
 
-	if _, _, err := deriveOne(t, f, manifestContract(loadTestPolicy(t))); err != nil {
+	if _, _, err := deriveOne(t, f); err != nil {
 		t.Fatalf("DeriveRelease = %v", err)
 	}
 
@@ -126,7 +105,7 @@ func TestDeriveRelease(t *testing.T) {
 
 		f := deepForge()
 
-		in, logs, err := deriveOne(t, f, manifestContract(loadTestPolicy(t)))
+		in, logs, err := deriveOne(t, f)
 		if err != nil {
 			t.Fatalf("DeriveRelease = %v", err)
 		}
@@ -151,7 +130,7 @@ func TestDeriveRelease(t *testing.T) {
 		f.assets["widget@v1.0.0"] = slices.DeleteFunc(slices.Clone(f.assets["widget@v1.0.0"]),
 			func(a string) bool { return a == "attestations-image.intoto.jsonl" })
 
-		in, logs, err := deriveOne(t, f, manifestContract(loadTestPolicy(t)))
+		in, logs, err := deriveOne(t, f)
 		if err != nil || len(in.Subjects) != 1 {
 			t.Fatalf("DeriveRelease = %v, %v", in, err)
 		}
@@ -161,96 +140,64 @@ func TestDeriveRelease(t *testing.T) {
 		}
 	})
 
-	t.Run("an unregistered contract reads registry subjects from provenance", func(t *testing.T) {
-		t.Parallel()
-
-		f := deepForge()
-		f.assetBytes["widget@v1.0.0"]["attestations-image.intoto.jsonl"] = bundleJSONL(provenance.PredicateType)
-
-		in, _, err := deriveOne(t, f, scriptedContract{c: &assert.Contract{Classes: []string{"oci-image"}}})
-		if err != nil {
-			t.Fatalf("DeriveRelease = %v", err)
-		}
-
-		if got := names(in.Subjects); !slices.Equal(got, []string{"widget-v1.0.0.tar.gz", "app"}) {
-			t.Errorf("subjects = %v, want the checksummed artifact then the attested one", got)
-		}
-	})
-
 	for _, tc := range []struct {
 		name  string
-		shape func(f *fakeForge) assert.ContractSource
+		shape func(f *fakeForge)
 		want  string
 	}{
 		{
-			name: "the contract source cannot be read",
-			shape: func(*fakeForge) assert.ContractSource {
-				return scriptedContract{err: errors.New("contract torn")}
+			name: "the evidence manifest is not one",
+			shape: func(f *fakeForge) {
+				f.assetBytes["widget@v1.0.0"]["evidence-manifest.json"] = "{}"
 			},
-			want: "contract torn",
+			want: "assert: manifest of acme/widget@v1.0.0: evidence: jsonx: schema is absent",
 		},
 		{
-			name: "no contract speaks for the release",
-			shape: func(f *fakeForge) assert.ContractSource {
-				f.assets["widget@v1.0.0"] = []string{"checksums.txt"}
-
-				return manifestContract(loadTestPolicy(t))
-			},
-			want: "no evidence contract speaks for acme/widget@v1.0.0",
+			name:  "the release carries no evidence manifest",
+			shape: func(f *fakeForge) { f.assets["widget@v1.0.0"] = []string{"checksums.txt"} },
+			want:  "acme/widget@v1.0.0 carries no evidence-manifest.json — nothing says what the release shipped",
 		},
 		{
 			name: "the asset listing cannot be read",
-			shape: func(f *fakeForge) assert.ContractSource {
+			shape: func(f *fakeForge) {
 				f.torn = map[string]error{"ReleaseAssets": errors.New("listing torn")}
-
-				return scriptedContract{c: &assert.Contract{Classes: []string{"oci-image"}}}
 			},
 			want: "the assets of acme/widget@v1.0.0 are unreadable: listing torn",
 		},
 		{
 			name: "the checksum manifest cannot be read",
-			shape: func(f *fakeForge) assert.ContractSource {
+			shape: func(f *fakeForge) {
 				f.assetErr = map[string]error{"widget@v1.0.0/checksums.txt": errors.New("checksums torn")}
-
-				return manifestContract(loadTestPolicy(t))
 			},
 			want: "the checksum manifest is unreadable",
 		},
 		{
 			name: "the two pinning documents disagree",
-			shape: func(f *fakeForge) assert.ContractSource {
+			shape: func(f *fakeForge) {
 				f.assetBytes["widget@v1.0.0"]["checksums.txt"] = strings.Repeat("9", 64) + "  widget-v1.0.0.tar.gz\n"
-
-				return manifestContract(loadTestPolicy(t))
 			},
 			want: "the evidence manifest pins " + subjectDigest,
 		},
 		{
 			name: "a class bundle cannot be read",
-			shape: func(f *fakeForge) assert.ContractSource {
+			shape: func(f *fakeForge) {
 				f.assetErr = map[string]error{
 					"widget@v1.0.0/attestations-image.intoto.jsonl": errors.New("bundle torn"),
 				}
-
-				return manifestContract(loadTestPolicy(t))
 			},
 			want: "attestations-image.intoto.jsonl is unreadable: bundle torn",
 		},
 		{
 			name: "provenance attests a subject the claim does not name",
-			shape: func(f *fakeForge) assert.ContractSource {
+			shape: func(f *fakeForge) {
 				f.assetBytes["widget@v1.0.0"]["attestations-image.intoto.jsonl"] = bundleJSONL(provenance.PredicateType)
-
-				return manifestContract(loadTestPolicy(t))
 			},
 			want: "provenance attests subject(s) neither checksums.txt nor the evidence manifest names: app",
 		},
 		{
 			name: "the release names no artifact",
-			shape: func(f *fakeForge) assert.ContractSource {
+			shape: func(f *fakeForge) {
 				f.assetBytes["widget@v1.0.0"]["checksums.txt"] = strings.Repeat("d", 64) + "  app.spdx.json\n"
-
-				return manifestContract(loadTestPolicy(t))
 			},
 			want: "the release names no artifact subjects",
 		},
@@ -259,9 +206,9 @@ func TestDeriveRelease(t *testing.T) {
 			t.Parallel()
 
 			f := deepForge()
-			src := tc.shape(f)
+			tc.shape(f)
 
-			in, _, err := deriveOne(t, f, src)
+			in, _, err := deriveOne(t, f)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("DeriveRelease = %+v, %v; want a refusal naming %q", in, err, tc.want)
 			}

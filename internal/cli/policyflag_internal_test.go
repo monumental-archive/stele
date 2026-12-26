@@ -252,7 +252,7 @@ func TestVerbsRefuseAnUndeclaredSection(t *testing.T) {
 		{[]string{verbAssert, targetEvidence}, repo, "the policy declares no evidence section"},
 		{
 			[]string{verbAssert, targetPlans},
-			[]string{"--classes", "a", "--machinery-version", "1.0.0"},
+			[]string{"--classes", "a"},
 			"the policy declares no evidence section",
 		},
 		{

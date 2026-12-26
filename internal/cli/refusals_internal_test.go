@@ -237,7 +237,7 @@ func TestAssertUsageMatrix(t *testing.T) {
 			"absent-root.json",
 		},
 		{
-			"tags: signing epochs resolve a root rather than skipping",
+			"tags: signatures owed resolve a root rather than skipping",
 			[]string{"assert", "tags", "--repo", "acme/widget", "--policy", tagsPol},
 			"tuf ",
 		},
@@ -259,10 +259,11 @@ func TestAssertUsageMatrix(t *testing.T) {
 	}
 }
 
-// TestAssertTagsPendingOnly: a policy whose every epoch is pending
-// declares no signing obligation, so no trusted root is needed and the
-// walk gets no verifier — the declaration decides, never a default.
-func TestAssertTagsPendingOnly(t *testing.T) {
+// TestAssertTagsUnsignedOnly: where every repository of the population is
+// declared unsigned no signature is owed, so no trusted root is needed
+// and the walk gets no verifier — the declaration decides, never a
+// default.
+func TestAssertTagsUnsignedOnly(t *testing.T) {
 	t.Parallel()
 
 	e := newTestEnv(t)
@@ -282,7 +283,7 @@ func TestAssertTagsPendingOnly(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, e, []string{
-		"assert", "tags", "--repo", "acme/widget", "--policy", tagsPolicyFrom(t, `{"widget": "pending"}`),
+		"assert", "tags", "--repo", "acme/widget", "--policy", tagsPolicy(t, "widget"),
 	}, &stdout, &stderr)
 	if code != exitOK {
 		t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s", code, exitOK, stdout.String(), stderr.String())

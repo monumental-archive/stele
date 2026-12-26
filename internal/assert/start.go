@@ -39,6 +39,17 @@ func (s ReleaseStarts) Judged(repo, tag string) bool {
 	return terr != nil || serr != nil || !version.LessThan(start)
 }
 
+// clause names the declaration an exclusion count came from. Zero
+// excluded means "the start is the first tag" and "no start bounds this
+// listing at all", which are different claims about the same number.
+func (s ReleaseStarts) clause(repo string) string {
+	if start, bounded := s[repo]; bounded {
+		return "before its start " + start
+	}
+
+	return "(releasesFrom declares no start)"
+}
+
 // validate refuses a start that is no version: it could exclude
 // nothing, and would read as a declaration that did.
 func (s ReleaseStarts) validate() error {

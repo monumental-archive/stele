@@ -18,19 +18,18 @@ universe — the vocabulary stays open, per the first Rule):
   (#392, read through `internal/workflow`)
 - **assert** — image facts, evidence-bundle completeness (releases,
   continuous digests, base approvals), advisory blast radius, release
-  tags (tagger role, gitsign signature from the declared epoch, chain
-  link on the target), chain coverage of the whole population
-  (founded and verified per protected branch, or a declared
-  exception — no checkout: git fetches the history, no source,
-  #94, #384), the caller/callee `permissions:` join
-  across a workflow tree (#148 — what a shared workflow's jobs ask
-  for is what its callers must grant, computed through the one
-  workflow reader in `internal/workflow`), and signer certificates
-  (#387 — every certificate a transparency log holds for a declared
-  signing workflow, read in chunks from a checkpoint the caller keeps
-  and reconciled against a signing the population performed; the
-  reader in `internal/ctlog`, the seven conditions in
-  `internal/assert`).
+  tags (tagger role, gitsign signature, chain link on the target; each
+  repository judged from its one declared start, #677), chain coverage
+  of the whole population (founded and verified per protected branch, or
+  a declared exception — no checkout: git fetches the history, no
+  source, #94, #384), the caller/callee `permissions:` join across a
+  workflow tree (#148 — what a shared workflow's jobs ask for is what
+  its callers must grant, computed through the one workflow reader in
+  `internal/workflow`), and signer certificates (#387 — every
+  certificate a transparency log holds for a declared signing workflow,
+  read in chunks from a checkpoint the caller keeps and reconciled
+  against a signing the population performed; the reader in
+  `internal/ctlog`, the seven conditions in `internal/assert`).
   Every one of them enumerates its subjects through
   `internal/population` and NOWHERE else (#153): the population is a
   declared object — per repository and per SLSA track, with the
@@ -135,8 +134,7 @@ over whole, and only then does the next open. State and next step:
    org-shaped literals — the shared repository's name, its tree's
    directory, the caller directories — are the policy's `permissions`
    section, and the fixed-indent line scanner is replaced by the one
-   workflow parser (`internal/workflow`), which the release
-   contract's legacy adapter now shares. Shadow-proven against the
+   workflow parser (`internal/workflow`). Shadow-proven against the
    canon tree: the computed requirements are identical across all 39
    (workflow, scope, level) tuples, and 21 mutations of the callee
    side produce identical caller findings. Four measured divergences,
@@ -250,8 +248,9 @@ copied into this repository.
   change to the correct-by-construction shape without compatibility
   shims, dual-version readers, or deprecation ladders. If a correct
   stele breaks the canon, the canon conforms to the tool — never the
-  tool to the org's accumulated shape. Bad history is recorded
-  honestly (healed links, legacy categories), not designed around.
+  tool to the org's accumulated shape. Releases before a repository's
+  declared start are not judged, nothing reads a shape this build does
+  not write, and a healed link is still recorded as one.
 
 - **Share the definition, never share the derivation.** Two rules the
   org has applied from opposite directions, stated as one. When two

@@ -7,6 +7,7 @@ package assert_test
 import (
 	"bytes"
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -359,5 +360,47 @@ func TestBlastRadiusPolicyRefusals(t *testing.T) {
 	)
 	if err == nil {
 		t.Fatal("a policy with no blastRadius section did not refuse")
+	}
+}
+
+// TestBlastRadiusBeforeTheStart (stele#677): a release before its
+// repository's start is not scanned, so a finding only it carries is no
+// finding, and the same corpus with no start declared reddens on it.
+func TestBlastRadiusBeforeTheStart(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		starts assert.ReleaseStarts
+		want   []string
+	}{
+		"a start after it":  {starts: assert.ReleaseStarts{"widget": "v1.0.0"}},
+		"no start declared": {want: []string{"widget@v0.9.0"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := blastForge()
+			f.tags["widget"] = []string{"v0.9.0", "v1.0.0"}
+			f.assets["widget@v0.9.0"] = []string{"old.spdx.json"}
+			f.assetBytes["widget@v0.9.0"] = map[string]string{"old.spdx.json": `{"spdxVersion": "SPDX-2.2"}`}
+
+			pol := loadBlastPolicy(t)
+			pol.ReleasesFrom = tt.starts
+
+			rep, err := assert.BlastRadius(t.Context(), pol, orgPop(t, f, nil), f, canaryOnly,
+				decided(t, canaryScan, "serde", "1.0.0"), report.NewJournal(), func(string, ...any) {})
+			if err != nil {
+				t.Fatalf("BlastRadius = %v", err)
+			}
+
+			var subjects []string
+			for _, fd := range rep.Findings() {
+				subjects = append(subjects, fd.Subject)
+			}
+
+			if !slices.Equal(subjects, tt.want) {
+				t.Errorf("findings on %v, want %v", subjects, tt.want)
+			}
+		})
 	}
 }

@@ -234,12 +234,11 @@ type emitArgs struct {
 
 	// vsa and source-vsa: the source verdict (stele#391, stele#468),
 	// owed when the policy declares it
-	machineryVersion string
-	sourceVerdictIn  string
-	sourceEnvelope   []byte
-	tags             *assert.TagsPolicy
-	issuer           string
-	rootJSON         []byte
+	sourceVerdictIn string
+	sourceEnvelope  []byte
+	tags            *assert.TagsPolicy
+	issuer          string
+	rootJSON        []byte
 
 	// The document's sections: p is what the engines judge by,
 	// declared what a release owes.

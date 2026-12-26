@@ -87,22 +87,12 @@ func typedManifest(entries string) string {
 // classedManifest is typedManifest for a release shipping more than
 // one class — the shape a per-class rebuild scopes into.
 func classedManifest(classes []string, entries string) string {
-	return `{"schema": 4, "classes": ["` + strings.Join(classes, `", "`) + `"], "storeVsa": true, ` +
+	return `{"schema": 5, "classes": ["` + strings.Join(classes, `", "`) + `"], "storeVsa": true, ` +
 		`"machineryVersion": "1.49.0", "entries": [` + entries + `]}`
 }
 
-// preTargetManifest is a manifest from before entries named the
-// target that produced them — a real published asset, immutable, that
-// says which class built each artifact and cannot say which target
-// (stele#223).
-func preTargetManifest(entries string) string {
-	return `{"schema": 3, "classes": ["rust-binary"], "storeVsa": true, ` +
-		`"machineryVersion": "1.40.0", "entries": [` + entries + `]}`
-}
-
 // typedEntry renders one entry; class and target are empty for a
-// document about the release, which belongs to no one build leg, and
-// for a fixture at a schema that never carried them.
+// document about the release, which belongs to no one build leg.
 func typedEntry(name, digest, entryType, class, target string) string {
 	entry := `{"name": "` + name + `", "sha256": "` + digest + `", "type": "` + entryType + `"`
 	if class != "" {
@@ -114,14 +104,6 @@ func typedEntry(name, digest, entryType, class, target string) string {
 	}
 
 	return entry + `}`
-}
-
-// legacyTypedManifest is a manifest from before entries named their
-// class — a real published asset, immutable, that this build still
-// reads for what it says (stele#185).
-func legacyTypedManifest(entries string) string {
-	return `{"schema": 2, "classes": ["go-binary", "oci-image"], "storeVsa": true, ` +
-		`"machineryVersion": "1.40.0", "entries": [` + entries + `]}`
 }
 
 func TestVerifyReproPass(t *testing.T) {
@@ -224,7 +206,7 @@ func TestVerifyReproRefusesAManifestItCannotRead(t *testing.T) {
 		t.Fatalf("Run = %d, want %d\nstderr: %s", code, exitUsage, stderr.String())
 	}
 
-	if !strings.Contains(stderr.String(), "not a manifest schema this build reads") {
+	if !strings.Contains(stderr.String(), "evidence: jsonx: schema 109 is not the implemented schema 5") {
 		t.Fatalf("stderr = %q, want the format's own refusal", stderr.String())
 	}
 }
@@ -258,12 +240,6 @@ func TestVerifyReproEmptySubjectPopulationCannotJudge(t *testing.T) {
 		"documents alone, self-typed": typedManifest(
 			typedEntry("attestations.intoto.jsonl", digestB, "evidence", "", ""),
 		),
-		// A manifest from before entries existed lists nothing, so it
-		// is a population of zero — an honest CANNOT_JUDGE, and the
-		// reason the canon hands those releases their checksum
-		// manifest instead (stele#185).
-		"a manifest from before entries existed": `{"schema": 1, "classes": ["go-binary"], ` +
-			`"storeVsa": true, "machineryVersion": "1.0.0"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			built := reproManifests(t, released, digestA+"  stele.tar.gz\n")
@@ -470,17 +446,6 @@ func TestVerifyReproStatesWhatItCovered(t *testing.T) {
 			"a class asked and answered",
 			typedManifest(typedEntry("widget-linux-amd64.tar.gz", digestA, "build-subject", "go-binary", "linux-amd64")),
 			"go-binary", "go-binary", "",
-		},
-		{
-			// A published manifest from before entries named their
-			// class. Immutable, attested by digest at its tag, and
-			// still perfectly able to say which assets are artifacts —
-			// just not which class built one.
-			"a class asked of a manifest that predates the answer",
-			legacyTypedManifest(
-				`{"name": "widget-linux-amd64.tar.gz", "sha256": "` + digestA + `", "type": "build-subject"}`,
-			),
-			"go-binary", "whole-release", "no-class-answer",
 		},
 		{
 			// A sha256sum manifest names assets and nothing else.
@@ -728,7 +693,7 @@ func TestVerifyReproDeclaredTargetStaysLoud(t *testing.T) {
 
 // A declared target the release cannot place is CANNOT_JUDGE, named
 // — never silence, and never a pass over the targets that did answer.
-// The three ways a release fails to place one are opposite in cause
+// The two ways a release fails to place one are opposite in cause
 // and identical in shape, so each gets a row and each carries the
 // cause a reader would act on.
 func TestVerifyReproDeclaredTargetTheReleaseCannotPlace(t *testing.T) {
@@ -738,15 +703,6 @@ func TestVerifyReproDeclaredTargetTheReleaseCannotPlace(t *testing.T) {
 		targets   string
 		wantCause string
 	}{
-		{
-			// A release published before targets were typed. The fix is
-			// the publisher's.
-			"a manifest that predates the target answer",
-			preTargetManifest(
-				typedEntry("lab-x86_64-linux.tar.gz", digestA, "build-subject", "rust-binary", ""),
-			),
-			muslX86, "types no targets",
-		},
 		{
 			// A sha256sum manifest names assets and nothing else.
 			"a manifest with no typing at all",
@@ -894,17 +850,13 @@ func TestVerifyReproRefusesADeclarationWithAHole(t *testing.T) {
 // the population became: a declaration it can place nothing in, never
 // a silent widening to every build subject the release published.
 func TestVerifyReproUnmetClassSaysWhatTheTargetsBecame(t *testing.T) {
-	released := legacyTypedManifest(
-		`{"name": "lab-x86_64-linux.tar.gz", "sha256": "` + digestA + `", "type": "build-subject"}`,
-	)
-
-	built := reproManifests(t, released, digestA+"  lab-x86_64-linux.tar.gz\n")
+	built := reproManifests(t, digestA+"  lab-x86_64-linux.tar.gz\n", digestA+"  lab-x86_64-linux.tar.gz\n")
 
 	var stdout, stderr bytes.Buffer
 
 	code := runIn(t, newTestEnv(t), []string{
 		"verify", "repro", "--repo", "acme/lab", "--tag", "v0.26.0", "--released", built.released, "--rebuilt", built.rebuilt,
-		"--class", "go-binary", "--targets", muslX86, "--json",
+		"--policy", reproPolicy(t), "--class", "go-binary", "--targets", muslX86, "--json",
 	}, &stdout, &stderr)
 	if code != exitBlind {
 		t.Fatalf("Run = %d, want %d\nstdout: %s", code, exitBlind, stdout.String())

@@ -1859,8 +1859,8 @@ func (la *levelArgs) releaseSubjects(
 // CONTENT, as the digest manifest is, and read through
 // evidence.Manifest.RegistrySubjects, the reader the assert walk uses.
 //
-// A release with no evidence manifest, or one whose schema predates
-// registry entries, contributes none, and the walk says so by name.
+// A release with no evidence manifest, or one in a schema this build
+// does not read, contributes none, and the walk says so by name.
 // It does not read them back out of the bundles: the level judges the
 // newest release only, and an old format there is a release to
 // re-cut, not a history to excuse.
@@ -1883,18 +1883,13 @@ func (la *levelArgs) registrySubjects(
 		return nil
 	}
 
-	var listed []evidence.Asset
-
-	ok := false
-	if search.manifest != nil {
-		listed, ok = search.manifest.RegistrySubjects()
-	}
-
-	if !ok {
-		out.logf("level: release %s names no registry subjects (no manifest, or one that predates them)", tag)
+	if search.manifest == nil {
+		out.logf("level: release %s names no registry subjects (no evidence manifest this build reads)", tag)
 
 		return nil
 	}
+
+	listed := search.manifest.RegistrySubjects()
 
 	subjects := make([]releaseSubject, 0, len(listed))
 	for _, a := range listed {
