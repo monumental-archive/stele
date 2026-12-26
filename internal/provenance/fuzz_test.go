@@ -13,8 +13,13 @@ func FuzzProvenanceParse(f *testing.F) {
 	f.Add(recorded(f))
 
 	f.Fuzz(func(_ *testing.T, data []byte) {
-		if _, err := provenance.Parse(data); err != nil {
+		pred, err := provenance.Parse(data)
+		if err != nil {
 			return // a refusal is an answer; only a panic is a finding
+		}
+
+		if err := pred.Validate(); err != nil {
+			return
 		}
 	})
 }
