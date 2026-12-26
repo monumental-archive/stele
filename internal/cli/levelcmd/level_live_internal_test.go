@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -272,49 +273,240 @@ func TestReleaseSubjectsUnreadable(t *testing.T) {
 	}
 }
 
-// TestInventoriesFoundByContent: an inventory named anything is found
-// by its bytes; the name hint orders the probe, never gates it; and
-// the probe bound is logged rather than read as absence.
+// binaries is n assets that are nothing but bytes a build produced.
+func binaries(n int) []string {
+	out := make([]string, 0, n)
+	for i := range n {
+		out = append(out, fmt.Sprintf("binary-%02d", i))
+	}
+
+	return out
+}
+
+// serving is a forge whose files are the documents given, and whose every
+// other asset is a binary.
+func serving(assets []string, documents map[string]string) *unreadForge {
+	f := &unreadForge{}
+	f.files = map[string][]byte{}
+
+	for _, name := range assets {
+		f.files[name] = []byte("\x7fELF")
+	}
+
+	for name, document := range documents {
+		f.files[name] = []byte(document)
+	}
+
+	return f
+}
+
+// tornForge serves what arrived of an asset beside the read's error.
+type tornForge struct{ *unreadForge }
+
+func (f tornForge) Asset(ctx context.Context, owner, repo, tag, name string) ([]byte, error) {
+	raw, err := f.unreadForge.Asset(ctx, owner, repo, tag, name)
+
+	return raw, errors.Join(err, errors.New("unexpected EOF"))
+}
+
+// TestInventoriesFoundByContent: an inventory named anything is found by
+// its bytes; the name hint orders the probe, never gates it; and a search
+// the bound stopped says so rather than reading as absence.
 func TestInventoriesFoundByContent(t *testing.T) {
-	la := &levelArgs{track: level.TrackDependency, owner: "acme", name: "widget"}
+	t.Parallel()
 
-	t.Run("a producer's own filename is not required", func(t *testing.T) {
-		out := command.NewLatch(&strings.Builder{})
-		f := &levelForge{
-			assets: []string{"deps.json"},
-			files:  map[string][]byte{"deps.json": []byte(`{"spdxVersion":"SPDX-2.3","packages":[]}`)},
+	const (
+		spdx      = `{"spdxVersion":"SPDX-2.3","packages":[]}`
+		cyclonedx = `{"bomFormat":"CycloneDX"}`
+	)
+
+	for _, tt := range []struct {
+		name      string
+		assets    []string
+		documents map[string]string
+		found     []string
+		stopped   bool
+	}{
+		{
+			name: "a producer's own filename is not required", assets: []string{"deps.json"},
+			documents: map[string]string{"deps.json": spdx}, found: []string{"deps.json"},
+		},
+		{
+			name: "an SPDX name is probed first", assets: append(binaries(20), "w.SPDX"),
+			documents: map[string]string{"w.SPDX": spdx}, found: []string{"w.SPDX"},
+		},
+		{
+			name: "a CycloneDX name is probed first", assets: append(binaries(20), "w.cyclonedx"),
+			documents: map[string]string{"w.cyclonedx": cyclonedx}, found: []string{"w.cyclonedx"},
+		},
+		{
+			name: "a name that says sbom is probed first", assets: append(binaries(20), "sbom-w.json"),
+			documents: map[string]string{"sbom-w.json": spdx}, found: []string{"sbom-w.json"},
+		},
+		{
+			name: "a document of both formats", assets: []string{"deps.json"},
+			documents: map[string]string{"deps.json": `{"spdxVersion":"SPDX-2.3","bomFormat":"CycloneDX"}`},
+			found:     []string{"deps.json"},
+		},
+		{
+			name: "one found lifts the bound off the rest", assets: append(binaries(20), "w.spdx", "deps.json"),
+			documents: map[string]string{"w.spdx": spdx, "deps.json": spdx}, found: []string{"deps.json", "w.spdx"},
+		},
+		{name: "as many assets as the bound, all read", assets: binaries(12)},
+		{name: "one asset more than the bound", assets: binaries(13), stopped: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var said, want strings.Builder
+
+			la := &levelArgs{owner: "acme", name: "widget"}
+			f := serving(tt.assets, tt.documents)
+
+			got := la.inventories(t.Context(), f, "v1.0.0", tt.assets, command.NewLatch(&said))
+			if found := slices.Sorted(maps.Keys(got.found)); !slices.Equal(found, tt.found) || len(got.unread) != 0 {
+				t.Errorf("found %q, unread %v, want %q and none", found, got.unread, tt.found)
+			}
+
+			if tt.stopped {
+				want.WriteString("level: release v1.0.0: stopped looking for an inventory after 12 asset(s)\n")
+			}
+
+			if got.stopped != tt.stopped || said.String() != want.String() {
+				t.Errorf("stopped = %v, said %q, want %v and %q", got.stopped, said.String(), tt.stopped, want.String())
+			}
+		})
+	}
+}
+
+// TestAnUnreadInventoryDoesNotEndTheSearch: the assets after one that
+// could not be read are read.
+func TestAnUnreadInventoryDoesNotEndTheSearch(t *testing.T) {
+	t.Parallel()
+
+	assets := []string{"a.spdx.json", "b.spdx.json"}
+	f := serving(assets, map[string]string{"b.spdx.json": `{"spdxVersion":"SPDX-2.3"}`})
+	f.assetErrs = map[string]error{"a.spdx.json": errors.New("HTTP 403")}
+
+	la := &levelArgs{owner: "acme", name: "widget"}
+
+	got := la.inventories(t.Context(), f, "v1.0.0", assets, command.NewLatch(&strings.Builder{}))
+	if len(got.found) != 1 || got.found["b.spdx.json"] == nil || len(got.unread) != 1 || got.unread["a.spdx.json"] == nil {
+		t.Errorf("found %v, unread %v, want one of each", got.found, got.unread)
+	}
+}
+
+// TestManifestsFoundByContent: the two manifests a release may carry are
+// each looked for in as many assets as the bound allows, the evidence
+// manifest in those whose name says manifest first; a search that ended
+// short of the last asset says so, and bytes that arrived with an error
+// are no manifest.
+func TestManifestsFoundByContent(t *testing.T) {
+	t.Parallel()
+
+	const digests = "checksums"
+
+	published := string(iiifFixture(t, "evidence-manifest.json.published"))
+	documents := map[string]string{
+		digests: linuxDigest + "  widget\n", "release.json": published, "evidence-manifest.json": published,
+	}
+
+	for _, tt := range []struct {
+		name   string
+		assets []string
+		torn   bool
+		// digests and evidence are whether each manifest was found, and
+		// stopped whether the bound ended the search for either not found.
+		digests, evidence, stopped bool
+	}{
+		{
+			name: "each the last the bound allows", assets: append(binaries(10), digests, "release.json"),
+			digests: true, evidence: true,
+		},
+		{name: "neither in as many as the bound", assets: binaries(12)},
+		{name: "neither in one more", assets: binaries(13), stopped: true},
+		{
+			name: "a name that says manifest is probed first", assets: append(binaries(20), "evidence-manifest.json"),
+			evidence: true, stopped: true,
+		},
+		{name: "reads that tore", assets: []string{digests, "release.json"}, torn: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				said strings.Builder
+				want string
+				f    gh.Forge = serving(tt.assets, documents)
+			)
+
+			if tt.torn {
+				f = tornForge{serving(tt.assets, documents)}
+			}
+
+			la := &levelArgs{owner: "acme", name: "widget"}
+
+			if got := la.findManifest(t.Context(), f, "v1.0.0", tt.assets, command.NewLatch(&said)); (got != nil) != tt.digests {
+				t.Errorf("findManifest = %v, want one found = %v", got, tt.digests)
+			}
+
+			if tt.stopped {
+				want = "level: release v1.0.0: stopped looking for a digest manifest after 12 asset(s)\n"
+			}
+
+			if said.String() != want {
+				t.Errorf("said %q, want %q", said.String(), want)
+			}
+
+			got := la.findEvidenceManifest(t.Context(), f, "v1.0.0", tt.assets)
+			if (got.manifest != nil) != tt.evidence || got.stopped != (tt.stopped && !tt.evidence) {
+				t.Errorf("findEvidenceManifest = %+v, want one found = %v", got, tt.evidence)
+			}
+		})
+	}
+}
+
+// TestParseDigestManifest: every line is a sha256sum record or the
+// document is no manifest, because a partial read invents a subject set.
+func TestParseDigestManifest(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name, text string
+		want       map[string]string
+	}{
+		{
+			name: "text and binary records, and a blank line",
+			text: linuxDigest + "  widget_linux\n\n" + darwinDigest + " *widget_darwin\n",
+			want: map[string]string{"widget_linux": linuxDigest, "widget_darwin": darwinDigest},
+		},
+		{name: "a digest of nothing", text: linuxDigest + "\n"},
+		{name: "a record of two names", text: linuxDigest + "  widget linux\n"},
+		{name: "a first field that is no digest", text: linuxDigest + "  widget\nsha256  widget\n"},
+	} {
+		if got := parseDigestManifest(tt.text); !maps.Equal(got, tt.want) {
+			t.Errorf("%s: parseDigestManifest = %v, want %v", tt.name, got, tt.want)
 		}
+	}
+}
 
-		got := la.inventories(t.Context(), f, "v1.0.0", f.assets, out).found
-		if _, ok := got["deps.json"]; !ok {
-			t.Errorf("inventories = %v, want deps.json found by content", got)
+// TestNewestRelease: the highest version wins wherever it is listed, and
+// a tag that is no version is passed over.
+func TestNewestRelease(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		tags []string
+		want string
+	}{
+		{[]string{"nightly", "v1.0.0", "v1.10.0", "v1.9.0"}, "v1.10.0"},
+		{[]string{"2.0.0", "v1.0.0"}, "2.0.0"},
+		{[]string{"nightly"}, ""},
+	} {
+		if got := newestRelease(tt.tags); got != tt.want {
+			t.Errorf("newestRelease(%q) = %q, want %q", tt.tags, got, tt.want)
 		}
-	})
-
-	t.Run("the probe bound is logged", func(t *testing.T) {
-		var buf strings.Builder
-
-		out := command.NewLatch(&buf)
-
-		assets := make([]string, 0, maxManifestProbes+2)
-		files := map[string][]byte{}
-
-		for i := range maxManifestProbes + 2 {
-			name := fmt.Sprintf("binary-%d", i)
-			assets = append(assets, name)
-			files[name] = []byte("not an inventory")
-		}
-
-		f := &levelForge{assets: assets, files: files}
-
-		if got := la.inventories(t.Context(), f, "v1.0.0", assets, out).found; len(got) != 0 {
-			t.Errorf("inventories = %v, want none", got)
-		}
-
-		if !strings.Contains(buf.String(), "stopped looking for an inventory") {
-			t.Errorf("the bound was not logged:\n%s", buf.String())
-		}
-	})
+	}
 }
 
 // TestProducerControlsDecidableGround: ownership is derived only where

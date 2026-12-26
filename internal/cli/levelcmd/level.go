@@ -1127,10 +1127,10 @@ func (la *levelArgs) dependencyOnRelease(
 		// stays — it keeps the search from downloading a release of
 		// binaries — and the account tells a producer exactly why the
 		// release was not measured.
-		if search.stoppedAfter > 0 {
+		if search.stopped {
 			surface.Missing = append(surface.Missing, fmt.Sprintf(
 				"release %s: stopped looking for an inventory after %d of %d asset(s), so whether the"+
-					" release carries one is unknown", tag, search.stoppedAfter, len(assets),
+					" release carries one is unknown", tag, maxManifestProbes, len(assets),
 			))
 		}
 	}
@@ -1642,11 +1642,10 @@ type inventorySearch struct {
 	// error the forge gave: such an asset might have been the
 	// inventory, and only the caller knows whether that matters.
 	unread map[string]error
-	// stoppedAfter is how many assets were probed when the bound
-	// stopped the search having found none, zero when it finished: the
-	// assets past the bound were not looked at, which is not the same
-	// as holding nothing.
-	stoppedAfter int
+	// stopped is whether the bound ended the search with none found: the
+	// assets past it were not looked at, which is not the same as
+	// holding nothing.
+	stopped bool
 }
 
 // inventories finds the release's dependency inventories BY CONTENT:
@@ -1663,32 +1662,38 @@ func (la *levelArgs) inventories(
 	ctx context.Context, forge gh.Forge, tag string, assets []string, out *command.Latch,
 ) inventorySearch {
 	search := inventorySearch{found: map[string][]byte{}, unread: map[string]error{}}
-	probes := 0
+	ordered := hintedFirst(assets, "spdx", "cyclonedx", "sbom")
+	bound := min(len(ordered), maxManifestProbes)
+	rest := ordered[bound:]
 
-	for _, name := range hintedFirst(assets, "spdx", "cyclonedx", "sbom") {
-		if probes >= maxManifestProbes && len(search.found) == 0 {
-			out.Logf("level: release %s: stopped looking for an inventory after %d asset(s)", tag, probes)
+	la.probe(ctx, forge, tag, ordered[:bound], search)
 
-			search.stoppedAfter = probes
+	if len(search.found) == 0 && len(rest) > 0 {
+		out.Logf("level: release %s: stopped looking for an inventory after %d asset(s)", tag, maxManifestProbes)
 
-			return search
-		}
+		search.stopped = true
 
-		probes++
+		return search
+	}
 
+	la.probe(ctx, forge, tag, rest, search)
+
+	return search
+}
+
+// probe reads each of the assets named, and keeps in search every one
+// that is an inventory and every one that could not be read.
+func (la *levelArgs) probe(ctx context.Context, forge gh.Forge, tag string, names []string, search inventorySearch) {
+	for _, name := range names {
 		raw, err := forge.Asset(ctx, la.owner, la.name, tag, name)
-		if err != nil {
+
+		switch {
+		case err != nil:
 			search.unread[name] = err
-
-			continue
-		}
-
-		if bytes.Contains(raw, []byte(`"spdxVersion"`)) || bytes.Contains(raw, []byte(`"bomFormat"`)) {
+		case bytes.Contains(raw, []byte(`"spdxVersion"`)), bytes.Contains(raw, []byte(`"bomFormat"`)):
 			search.found[name] = raw
 		}
 	}
-
-	return search
 }
 
 // hintedFirst orders a probe by content: assets whose names carry one
@@ -1712,24 +1717,19 @@ func hintedFirst(assets []string, hints ...string) []string {
 	return append(hinted, rest...)
 }
 
-// inventoryPurls reads the package URLs the release's inventories name.
+// inventoryPurls reads the package URLs the release's inventories name,
+// each once, in order.
 func inventoryPurls(invs map[string][]byte) []string {
-	seen := map[string]bool{}
-
-	var purls []string
+	named := map[string]bool{}
 
 	for _, raw := range invs {
+		//mutants:equivalent boundary_value 59 1 2 any negative count asks for every match
 		for _, purl := range purlRE.FindAllString(string(raw), -1) {
-			if !seen[purl] {
-				seen[purl] = true
-				purls = append(purls, purl)
-			}
+			named[purl] = true
 		}
 	}
 
-	sort.Strings(purls)
-
-	return purls
+	return slices.Sorted(maps.Keys(named))
 }
 
 // purlRE finds package URLs in an inventory, whatever document format
@@ -1866,9 +1866,9 @@ func (la *levelArgs) registrySubjects(
 	ctx context.Context, forge gh.Forge, tag string, assets []string, out *command.Latch,
 ) []releaseSubject {
 	search := la.findEvidenceManifest(ctx, forge, tag, assets)
-	if search.stoppedAfter > 0 {
+	if search.stopped {
 		out.Logf("level: release %s: stopped looking for an evidence manifest after %d of %d asset(s);"+
-			" registry subjects, if the release names any, are not counted", tag, search.stoppedAfter, len(assets))
+			" registry subjects, if the release names any, are not counted", tag, maxManifestProbes, len(assets))
 
 		return nil
 	}
@@ -1896,9 +1896,8 @@ func (la *levelArgs) registrySubjects(
 type manifestSearch struct {
 	// manifest is the one found, nil when none was.
 	manifest *evidence.Manifest
-	// stoppedAfter is how many assets were probed when the bound
-	// stopped the search, zero when it finished.
-	stoppedAfter int
+	// stopped is whether the bound ended the search with none found.
+	stopped bool
 }
 
 // findEvidenceManifest locates the release's evidence manifest BY
@@ -1908,15 +1907,10 @@ type manifestSearch struct {
 func (la *levelArgs) findEvidenceManifest(
 	ctx context.Context, forge gh.Forge, tag string, assets []string,
 ) manifestSearch {
-	probes := 0
+	ordered := hintedFirst(assets, "manifest")
+	bound := min(len(ordered), maxManifestProbes)
 
-	for _, a := range hintedFirst(assets, "manifest") {
-		if probes >= maxManifestProbes {
-			return manifestSearch{stoppedAfter: probes} // the caller says what that means
-		}
-
-		probes++
-
+	for _, a := range ordered[:bound] {
 		raw, err := forge.Asset(ctx, la.owner, la.name, tag, a)
 		if err != nil {
 			continue
@@ -1927,7 +1921,7 @@ func (la *levelArgs) findEvidenceManifest(
 		}
 	}
 
-	return manifestSearch{}
+	return manifestSearch{stopped: len(ordered[bound:]) > 0} // the caller says what that means
 }
 
 // findManifest locates the release's digest manifest BY CONTENT: an
@@ -1936,17 +1930,9 @@ func (la *levelArgs) findEvidenceManifest(
 func (la *levelArgs) findManifest(
 	ctx context.Context, forge gh.Forge, tag string, assets []string, out *command.Latch,
 ) map[string]string {
-	probes := 0
+	bound := min(len(assets), maxManifestProbes)
 
-	for _, a := range assets {
-		if probes >= maxManifestProbes {
-			out.Logf("level: release %s: stopped looking for a digest manifest after %d asset(s)", tag, probes)
-
-			break
-		}
-
-		probes++
-
+	for _, a := range assets[:bound] {
 		raw, err := forge.Asset(ctx, la.owner, la.name, tag, a)
 		if err != nil {
 			continue
@@ -1955,6 +1941,10 @@ func (la *levelArgs) findManifest(
 		if got := parseDigestManifest(string(raw)); len(got) > 0 {
 			return got
 		}
+	}
+
+	if len(assets[bound:]) > 0 {
+		out.Logf("level: release %s: stopped looking for a digest manifest after %d asset(s)", tag, maxManifestProbes)
 	}
 
 	return nil
@@ -1992,7 +1982,7 @@ func newestRelease(tags []string) string {
 	)
 
 	for _, t := range tags {
-		v, err := semver.NewVersion(strings.TrimPrefix(t, "v"))
+		v, err := semver.NewVersion(t)
 		if err != nil {
 			continue
 		}
