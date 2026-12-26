@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/osv"
+	"github.com/monumental-archive/stele/internal/shipped"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/vex"
 	"github.com/monumental-archive/stele/internal/vexjoin"
@@ -77,12 +79,11 @@ func TestPublishedDecisionsRoundTripTheWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	forge := &levelForge{files: map[string][]byte{"widget.vex.openvex.json": rendered.Bytes()}}
-
 	var log bytes.Buffer
 
-	decisions := publishedDecisions(t.Context(), &levelArgs{owner: "acme", name: "widget"}, forge, "v1.0.0",
-		[]string{"widget.vex.openvex.json"}, command.NewLatch(&log))
+	decisions := publishedDecisions(&shipped.Release{Documents: []shipped.Document{{
+		Asset: gh.ReleaseAsset{Name: "widget.vex.openvex.json"}, Kind: shipped.TriageDecision, Content: rendered.Bytes(),
+	}}}, command.NewLatch(&log))
 
 	if log.Len() != 0 {
 		t.Errorf("the writer's own document logged:\n%s", log.String())
@@ -119,17 +120,15 @@ func TestPublishedDecisionsLogsWhatCannotJoin(t *testing.T) {
 		broken = `{"@context":"https://openvex.dev/ns/v0.2.0","statements":[{"status":"not_affected"}]}`
 	)
 
-	forge := &levelForge{files: map[string][]byte{
-		"a-broken.openvex.json": []byte(broken),
-		"b-mixed.openvex.json":  []byte(mixed),
-		"notes.txt":             []byte("not a decision"),
+	contents := &shipped.Release{Documents: []shipped.Document{
+		{Asset: gh.ReleaseAsset{Name: "a-broken.openvex.json"}, Kind: shipped.TriageDecision, Content: []byte(broken)},
+		{Asset: gh.ReleaseAsset{Name: "a.spdx.json"}, Kind: shipped.Inventory, Content: []byte("not a decision")},
+		{Asset: gh.ReleaseAsset{Name: "b-mixed.openvex.json"}, Kind: shipped.TriageDecision, Content: []byte(mixed)},
 	}}
 
 	var log bytes.Buffer
 
-	decisions := publishedDecisions(t.Context(), &levelArgs{owner: "acme", name: "widget"}, forge, "v1.0.0",
-		[]string{"a-broken.openvex.json", "notes.txt", "b-mixed.openvex.json", "missing.openvex.json"},
-		command.NewLatch(&log))
+	decisions := publishedDecisions(contents, command.NewLatch(&log))
 
 	want := "level: triage document a-broken.openvex.json unreadable: vexjoin: a-broken.openvex.json:" +
 		" statement 0 names no vulnerability\n" +

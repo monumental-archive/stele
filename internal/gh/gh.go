@@ -32,6 +32,8 @@ package gh
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -400,12 +402,10 @@ const (
 // disagree in exactly the degraded states the population rule exists
 // to catch.
 type Forge interface {
+	AssetReader
+
 	// ReleaseTags lists the non-draft release tags of one repository.
 	ReleaseTags(ctx context.Context, owner, repo string) ([]string, error)
-	// ReleaseAssets lists the asset names of one release.
-	ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]string, error)
-	// Asset downloads one release asset's bytes.
-	Asset(ctx context.Context, owner, repo, tag, name string) ([]byte, error)
 	// ReleaseDate reports when one release was published — the moment
 	// its dependencies were taken, which is what an ingestion interval
 	// is measured against.
@@ -447,6 +447,24 @@ type Forge interface {
 	// not a count: whether a failure is the PUBLISHING one decides
 	// whether a release is burned, and a count cannot answer that.
 	FailedRuns(ctx context.Context, owner, repo, branch string) ([]string, error)
+}
+
+// AssetReader reads the files a release published. It is every read a
+// question about a release's contents takes, so what asks only that is
+// handed no more.
+type AssetReader interface {
+	// ReleaseAssets lists the assets of one release, each with what the
+	// forge states of it.
+	ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]ReleaseAsset, error)
+	// Asset downloads one release asset's bytes.
+	Asset(ctx context.Context, owner, repo, tag, name string) ([]byte, error)
+	// AssetHead reads the first n bytes of one release asset, or all of
+	// a shorter one.
+	AssetHead(ctx context.Context, owner, repo, tag, name string, n int64) ([]byte, error)
+	// AssetSHA256 is the sha256 of one listed asset's bytes, lowercase
+	// hex, taken as they arrive and never held. A body that is not the
+	// size the listing states is refused.
+	AssetSHA256(ctx context.Context, owner, repo, tag string, asset ReleaseAsset) (string, error)
 }
 
 // Repo is one repository as the forge reports it: its name and the
@@ -578,9 +596,31 @@ type releaseEntry struct {
 	Draft       bool       `json:"draft"`
 	PublishedAt *time.Time `json:"published_at"`
 	Assets      []struct {
-		Name string `json:"name"`
-		URL  string `json:"browser_download_url"`
+		Name   string  `json:"name"`
+		URL    string  `json:"browser_download_url"`
+		Size   *int64  `json:"size"`
+		Digest *string `json:"digest"`
 	} `json:"assets"`
+}
+
+// assets is the release's assets as the module reads them.
+func (e *releaseEntry) assets() ([]ReleaseAsset, error) {
+	out := make([]ReleaseAsset, 0, len(e.Assets))
+
+	for _, a := range e.Assets {
+		if a.Size == nil {
+			return nil, fmt.Errorf("the forge states no size for asset %q", a.Name)
+		}
+
+		asset := ReleaseAsset{Name: a.Name, URL: a.URL, Size: *a.Size}
+		if a.Digest != nil && digestRE.MatchString(*a.Digest) {
+			asset.SHA256 = strings.TrimPrefix(*a.Digest, "sha256:")
+		}
+
+		out = append(out, asset)
+	}
+
+	return out, nil
 }
 
 // Release is one published release, decoded to what a caller can act
@@ -594,10 +634,18 @@ type Release struct {
 	Assets []ReleaseAsset
 }
 
-// ReleaseAsset is one published artifact and where it is served from.
+// ReleaseAsset is one file a release published, as the forge's listing
+// states it.
 type ReleaseAsset struct {
-	Name string
-	URL  string
+	Name string `json:"name"`
+	// URL is where it is served from.
+	URL string `json:"url"`
+	// Size is how many bytes it holds.
+	Size int64 `json:"size"`
+	// SHA256 is the sha256 the forge states for it, lowercase hex, and
+	// empty where the forge states none: an asset uploaded before the
+	// forge began to state one carries none.
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // ReleaseTags implements Forge.
@@ -629,16 +677,12 @@ func (c *Client) ReleaseByTag(ctx context.Context, owner, repo, tag string) (*Re
 		return nil, false, err
 	}
 
-	out := &Release{
-		ID: rel.ID, Name: rel.Name, URL: rel.HTMLURL,
-		Assets: make([]ReleaseAsset, 0, len(rel.Assets)),
+	assets, err := rel.assets()
+	if err != nil {
+		return nil, false, fmt.Errorf("gh: release %s/%s@%s: %w", owner, repo, tag, err)
 	}
 
-	for _, a := range rel.Assets {
-		out.Assets = append(out.Assets, ReleaseAsset{Name: a.Name, URL: a.URL})
-	}
-
-	return out, true, nil
+	return &Release{ID: rel.ID, Name: rel.Name, URL: rel.HTMLURL, Assets: assets}, true, nil
 }
 
 // ReleaseDate implements Forge.
@@ -660,8 +704,8 @@ func (c *Client) ReleaseDate(ctx context.Context, owner, repo, tag string) (time
 }
 
 // ReleaseAssets implements Forge.
-func (c *Client) ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]string, error) {
-	rel, ok, err := c.releaseAt(ctx, owner, repo, tag)
+func (c *Client) ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]ReleaseAsset, error) {
+	rel, ok, err := c.ReleaseByTag(ctx, owner, repo, tag)
 	if err != nil {
 		return nil, err
 	}
@@ -670,29 +714,53 @@ func (c *Client) ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]
 		return nil, fmt.Errorf("gh: release %s/%s@%s: not found", owner, repo, tag)
 	}
 
-	out := make([]string, 0, len(rel.Assets))
-	for _, a := range rel.Assets {
-		out = append(out, a.Name)
-	}
-
-	return out, nil
+	return rel.Assets, nil
 }
 
 // Asset implements Forge, downloading through the public release URL
 // — the address a stranger pulls — under the same transient ladder as
 // the API reads.
 func (c *Client) Asset(ctx context.Context, owner, repo, tag, name string) ([]byte, error) {
-	var body []byte
+	return c.download(ctx, &assetRead{owner: owner, repo: repo, tag: tag, name: name}, readUpTo(maxBody))
+}
 
-	err := c.retry(ctx, "asset "+repo+"@"+tag+"/"+name, transientAttempts, func() error {
-		var err error
+// AssetHead implements Forge. It asks the host for the range alone. A
+// host that ignores a range answers with the whole asset, which is read
+// as far as was asked and closed.
+func (c *Client) AssetHead(ctx context.Context, owner, repo, tag, name string, n int64) ([]byte, error) {
+	return c.download(ctx, &assetRead{
+		owner: owner, repo: repo, tag: tag, name: name, span: fmt.Sprintf("bytes=0-%d", n-1),
+	}, readUpTo(n))
+}
 
-		body, err = c.asset(ctx, owner, repo, tag, name)
+// readUpTo reads a body as far as limit.
+func readUpTo(limit int64) func(io.Reader) ([]byte, error) {
+	return func(body io.Reader) ([]byte, error) {
+		return io.ReadAll(io.LimitReader(body, limit))
+	}
+}
 
-		return err
+// AssetSHA256 implements Forge.
+func (c *Client) AssetSHA256(ctx context.Context, owner, repo, tag string, asset ReleaseAsset) (string, error) {
+	sum, err := c.download(ctx, &assetRead{
+		owner: owner, repo: repo, tag: tag, name: asset.Name, size: asset.Size,
+	}, func(body io.Reader) ([]byte, error) {
+		h := sha256.New()
+
+		n, err := io.Copy(h, io.LimitReader(body, asset.Size+1))
+		if err != nil {
+			return nil, err //nolint:wrapcheck // download names the asset and the read
+		}
+
+		// One byte past the size is enough to know the body is longer.
+		if n != asset.Size {
+			return nil, fmt.Errorf("%d byte(s) arrived where the listing states %d", n, asset.Size)
+		}
+
+		return h.Sum(nil), nil
 	})
 
-	return body, err
+	return hex.EncodeToString(sum), err
 }
 
 // commitIDRE is a full git commit id, in either of git's object
@@ -1275,8 +1343,41 @@ func (c *Client) ownerStore(ctx context.Context, owner string) (string, error) {
 	return "", fmt.Errorf("gh: owner %q is a %s account, which keeps no attestation store", owner, *account.Type)
 }
 
-func (c *Client) asset(ctx context.Context, owner, repo, tag, name string) ([]byte, error) {
-	u := c.AssetURL(owner, repo, tag, name)
+// assetRead is one read of a release asset.
+type assetRead struct {
+	owner, repo, tag, name string
+	// span is the Range the read asks for, empty for the whole asset.
+	span string
+	// size is how many bytes the read is known to take, zero for one
+	// that is bounded by its reader.
+	size int64
+}
+
+// download reads one asset under the transient ladder, and hands the
+// body that answers to read.
+func (c *Client) download(ctx context.Context, a *assetRead, read func(io.Reader) ([]byte, error)) ([]byte, error) {
+	var out []byte
+
+	err := c.retry(ctx, "asset "+a.repo+"@"+a.tag+"/"+a.name, transientAttempts, func() error {
+		var err error
+
+		out, err = c.downloadOnce(ctx, a, read)
+
+		return err
+	})
+
+	return out, err
+}
+
+// slowestStream is the rate, in bytes a second, under which a download
+// of a known size is given up. One call's own time bounds a document,
+// and an artifact may be any size.
+const slowestStream = 1 << 20
+
+func (c *Client) downloadOnce(
+	ctx context.Context, a *assetRead, read func(io.Reader) ([]byte, error),
+) ([]byte, error) {
+	u := c.AssetURL(a.owner, a.repo, a.tag, a.name)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
@@ -1287,41 +1388,56 @@ func (c *Client) asset(ctx context.Context, owner, repo, tag, name string) ([]by
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
 
-	resp, err := c.HTTP.Do(req)
+	if a.span != "" {
+		req.Header.Set("Range", a.span)
+	}
+
+	client := *c.HTTP
+	if client.Timeout > 0 { // none set is no limit, and has nothing to extend
+		client.Timeout += time.Duration(a.size/slowestStream) * time.Second
+	}
+
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("gh: asset %s: %w", u, err)
 	}
 	defer resp.Body.Close() //nolint:errcheck // a read-only body close has nothing to report
+
+	switch {
+	case resp.StatusCode == http.StatusOK, a.span != "" && resp.StatusCode == http.StatusPartialContent:
+		out, rerr := read(resp.Body)
+		if rerr != nil {
+			return nil, fmt.Errorf("gh: asset %s: read: %w", u, rerr)
+		}
+
+		return out, nil
+	case a.span != "" && resp.StatusCode == http.StatusRequestedRangeNotSatisfiable:
+		return nil, nil // a range from the first byte is refused only of an asset with no byte in it
+	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
 		return nil, fmt.Errorf("gh: asset %s: read: %w", u, err)
 	}
 
-	if resp.StatusCode != http.StatusOK {
-		// The download host throttles with the same 403 the API does,
-		// through the one classifier — a walk pulling many assets is
-		// exactly the pace that earns one.
-		if t, ok := Throttled(resp.StatusCode, resp.Header, body); ok {
-			return nil, ThrottleRefusal(fmt.Sprintf("gh: asset %s: HTTP %d", u, resp.StatusCode), &t)
-		}
-
-		// The 429 the download host answers a rate limit with names its
-		// own wait, read through the same one place the 403's is.
-		if resp.StatusCode == http.StatusTooManyRequests {
-			return nil, transientRefusal(
-				fmt.Sprintf("gh: asset %s: HTTP %d", u, resp.StatusCode), RetryAfter(resp.Header),
-			)
-		}
-
-		if resp.StatusCode >= http.StatusInternalServerError {
-			return nil, fmt.Errorf("gh: asset %s: HTTP %d: %w", u, resp.StatusCode, errTransient)
-		}
-
-		return nil, fmt.Errorf("gh: asset %s: HTTP %d", u, resp.StatusCode)
+	// The download host throttles with the same 403 the API does,
+	// through the one classifier — a walk pulling many assets is
+	// exactly the pace that earns one.
+	if t, ok := Throttled(resp.StatusCode, resp.Header, body); ok {
+		return nil, ThrottleRefusal(fmt.Sprintf("gh: asset %s: HTTP %d", u, resp.StatusCode), &t)
 	}
 
-	return body, nil
+	// The 429 the download host answers a rate limit with names its
+	// own wait, read through the same one place the 403's is.
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return nil, transientRefusal(fmt.Sprintf("gh: asset %s: HTTP %d", u, resp.StatusCode), RetryAfter(resp.Header))
+	}
+
+	if resp.StatusCode >= http.StatusInternalServerError {
+		return nil, fmt.Errorf("gh: asset %s: HTTP %d: %w", u, resp.StatusCode, errTransient)
+	}
+
+	return nil, fmt.Errorf("gh: asset %s: HTTP %d", u, resp.StatusCode)
 }
 
 // page is one answer of the forge: the body, and the forge's own

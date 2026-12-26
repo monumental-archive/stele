@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/evidence"
+	"github.com/monumental-archive/stele/internal/gh/ghtest"
 	"github.com/monumental-archive/stele/internal/policyfile"
 )
 
@@ -53,8 +54,9 @@ func EvidenceSnapshot(tb testing.TB, rewrite func(files map[string]string)) Snap
 	files := map[string]string{
 		"snap/acme/repos.json":       `[{"name": "widget"}]`,
 		"snap/acme/widget/tags.json": `["v1.0.0"]`,
-		release + "assets.json": `["evidence-manifest.json", "app.spdx.json", "checksums.txt", ` +
-			`"attestations-image.intoto.jsonl"]`,
+		release + "assets.json": string(MustMarshal(tb, ghtest.Listing([]string{
+			"evidence-manifest.json", "app.spdx.json", "checksums.txt", "attestations-image.intoto.jsonl",
+		}, nil))),
 		release + "assets/evidence-manifest.json": `{"schema": ` + strconv.Itoa(evidence.Schema) +
 			`, "classes": ["oci-image"], "storeVsa": true, "machineryVersion": "9.9.9", "entries": [` +
 			`{"name": "app.tar.gz", "sha256": "` + RecordedSHA + `", "type": "build-subject", ` +
