@@ -1100,8 +1100,12 @@ func (c *Client) attestationsOnce(ctx context.Context, path string) ([]Attestati
 
 		return nil
 	})
-	if err != nil || !found {
-		return nil, found, err
+	if err != nil {
+		return nil, false, err
+	}
+
+	if !found {
+		return nil, false, nil
 	}
 
 	out := make([]Attestation, 0, len(listed))
