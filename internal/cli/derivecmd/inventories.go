@@ -21,6 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -342,14 +343,7 @@ func (r *inventoriesRun) fromPlans(ctx context.Context) ([]string, error) {
 	r.out.Logf("%s: %d packages aggregated from %d artifact(s)", r.viewName(), len(view.Packages)-1, len(docs))
 
 	// The view bears no decision of its own (#492): it is not listed.
-	list := make([]string, 0, len(covered))
-	for name := range covered {
-		list = append(list, name)
-	}
-
-	sort.Strings(list)
-
-	return list, nil
+	return slices.Sorted(maps.Keys(covered)), nil
 }
 
 // judgePlans runs `assert plans` over the handed plan files and
