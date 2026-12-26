@@ -1,0 +1,12 @@
+exit 4
+--- stdout
+level: refs/heads/trunk: history unreadable: gitrepo: reading revisions of refs/heads/trunk: git log -z --first-parent --format=%H%P%cI%B refs/heads/trunk: exit status 128: fatal: ambiguous argument 'refs/heads/trunk': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+level: this forge cannot serve branch rules, so recorded controls have no corroboration
+level: the source chain could not be measured: gitrepo: resolve refs/heads/trunk: git rev-parse --verify refs/heads/trunk^{commit}: exit status 128: fatal: Needed a single revision
+level: this forge cannot serve review history
+level: source acme/widget: SOURCE SLSA_SOURCE_LEVEL_0 [1:UNDETERMINED 2:UNDETERMINED 3:UNDETERMINED 4:UNDETERMINED]
+level: CANNOT_JUDGE
+--- stderr
+stele level: the run could not see enough to judge

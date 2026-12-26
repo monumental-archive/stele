@@ -1,0 +1,8 @@
+exit 4
+--- stdout
+level: registry.example.test/atelier/loom@sha256:1111111111111111111111111111111111111111111111111111111111111111 could not be read: manifest unreachable
+level: measured 1 of atelier's repositories
+level: dependency atelier: DEPENDENCY SLSA_DEPENDENCY_LEVEL_0 [1:UNDETERMINED 2:UNDETERMINED 3:UNDETERMINED 4:UNDETERMINED]
+level: CANNOT_JUDGE
+--- stderr
+stele level: the run could not see enough to judge

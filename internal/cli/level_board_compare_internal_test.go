@@ -205,7 +205,7 @@ func TestLevelBoardCompareRefusals(t *testing.T) {
 				"--published", filepath.Join(busy, "stray"),
 			},
 			code: command.ExitIO,
-			says: "board: reading",
+			says: "level: board: reading",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

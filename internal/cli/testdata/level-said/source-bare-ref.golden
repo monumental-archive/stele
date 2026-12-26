@@ -1,0 +1,10 @@
+exit 4
+--- stdout
+level: main: history unreadable: verify: ref "main" is not a fully qualified branch ref
+level: this forge cannot serve branch rules, so recorded controls have no corroboration
+level: the source chain could not be measured: verify: ref "main" is not a fully qualified branch ref
+level: this forge cannot serve review history
+level: source acme/widget: SOURCE SLSA_SOURCE_LEVEL_0 [1:UNDETERMINED 2:UNDETERMINED 3:UNDETERMINED 4:UNDETERMINED]
+level: CANNOT_JUDGE
+--- stderr
+stele level: the run could not see enough to judge

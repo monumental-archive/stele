@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+level: release v1.0.0 names no registry subjects (no evidence manifest this build reads)
+level: widget.spdx.json is an evidence document, not a build subject
+level: release v1.0.0: 2 artifact(s) measured (2 file, 0 registry)
+level: build acme/widget: BUILD SLSA_BUILD_LEVEL_0 [1:REFUTED 2:REFUTED 3:UNDETERMINED]
+level: PASS
+--- stderr

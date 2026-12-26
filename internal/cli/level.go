@@ -406,12 +406,6 @@ func (la *levelArgs) trackValue() level.Track {
 func (la *levelArgs) gatherSource(
 	ctx context.Context, e *levelEnv, ev *level.Evidence, forge gh.Forge, out *command.Latch,
 ) {
-	if la.git == nil {
-		out.Logf("level: no git reader was bound, so the source history cannot be read")
-
-		return
-	}
-
 	hist, herr := la.history(ctx)
 	if herr != nil {
 		out.Logf("level: %s: history unreadable: %v", la.ref, herr)
@@ -1111,16 +1105,7 @@ func (la *levelArgs) dependencyOnRelease(
 		return
 	}
 
-	tag, subjects := rel.tag, rel.subjects
-
-	assets, err := forge.ReleaseAssets(ctx, la.owner, la.name, tag)
-	if err != nil {
-		out.Logf("level: release %s: assets unreadable: %v", tag, err)
-		surface.Missing = append(surface.Missing,
-			fmt.Sprintf("release %s was found and its assets could not be listed: %v", tag, err))
-
-		return
-	}
+	tag, subjects, assets := rel.tag, rel.subjects, rel.assets
 
 	search := la.inventories(ctx, forge, tag, assets, out)
 	invs := search.found
@@ -1791,11 +1776,12 @@ type releaseSubject struct {
 	listed bool
 }
 
-// releaseRead is what looking for a release to measure came to: its tag
-// and the artifacts it published, or the absence to report when there
-// is no release to measure.
+// releaseRead is what looking for a release to measure came to: its tag,
+// the assets it lists and the artifacts it published, or the absence to
+// report when there is no release to measure.
 type releaseRead struct {
 	tag      string
+	assets   []string
 	subjects []releaseSubject
 	missing  string
 }
@@ -1861,7 +1847,7 @@ func (la *levelArgs) releaseSubjects(
 		)}
 	}
 
-	return releaseRead{tag: tag, subjects: subjects}
+	return releaseRead{tag: tag, assets: assets, subjects: subjects}
 }
 
 // registrySubjects reads what the release published somewhere other

@@ -1,0 +1,11 @@
+exit 4
+--- stdout
+level: main: effective rules unreadable, so recorded controls have no corroboration: HTTP 403
+level: the source chain could not be measured: verify: link at FOUNDED: provenance did not verify: this fixture proves nothing
+level: review history for TIP unreadable: HTTP 500
+level: review history for FOUNDED unreadable: HTTP 500
+level: review history read for 0 of 2 revision(s)
+level: source acme/widget: SOURCE SLSA_SOURCE_LEVEL_0 [1:UNDETERMINED 2:UNDETERMINED 3:UNDETERMINED 4:UNDETERMINED]
+level: CANNOT_JUDGE
+--- stderr
+stele level: the run could not see enough to judge

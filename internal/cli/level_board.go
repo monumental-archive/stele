@@ -184,6 +184,7 @@ func (opts *boardArgs) publish(
 
 		outcome, err := b.Publish(c, assessment)
 		if err != nil {
+			//mutants:equivalent boundary_value 11 0 1 the caller reads no count beside an error
 			return 0, command.AsOutput(err)
 		}
 
@@ -211,6 +212,7 @@ func (opts *boardArgs) compare(b board.Board, out *command.Latch) (int, error) {
 
 	drift, err := b.Compare(board.Board{Dir: opts.published})
 	if err != nil {
+		//mutants:equivalent boundary_value 10 0 1 the caller reads no count beside an error
 		return 0, command.AsOutput(fmt.Errorf("level: %w", err))
 	}
 

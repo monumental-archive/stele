@@ -1,0 +1,8 @@
+exit 4
+--- stdout
+level: release v1.0.0 names no registry subjects (no evidence manifest this build reads)
+level: release v1.0.0: 2 asset read(s) failed, so no artifact is judged
+level: dependency acme/widget: DEPENDENCY SLSA_DEPENDENCY_LEVEL_0 [1:UNDETERMINED 2:UNDETERMINED 3:UNDETERMINED 4:UNDETERMINED]
+level: CANNOT_JUDGE
+--- stderr
+stele level: the run could not see enough to judge

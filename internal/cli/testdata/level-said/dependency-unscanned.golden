@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+level: release v1.0.0 names no registry subjects (no evidence manifest this build reads)
+level: release v1.0.0: 2 inventoried, 0 not
+level: release v1.0.0: 1 dependency publication time(s) resolved, 1 not
+level: inventory widget.spdx.json could not be scanned: scanner torn
+level: dependency acme/widget: DEPENDENCY SLSA_DEPENDENCY_LEVEL_1 [1:HELD 2:UNDETERMINED 3:REFUTED 4:UNDETERMINED]
+level: PASS
+--- stderr

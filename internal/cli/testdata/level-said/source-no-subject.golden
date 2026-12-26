@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+stele level source: --repo or --org is required
