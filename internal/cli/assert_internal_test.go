@@ -21,6 +21,7 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gittest"
+	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/trust"
 )
 
@@ -414,7 +415,9 @@ func blastSnapshot(t *testing.T) blastFiles {
 // cliScanner scripts the scanner for CLI tests.
 type cliScanner struct{ out string }
 
-func (s cliScanner) Scan(context.Context, []byte) ([]byte, error) { return []byte(s.out), nil }
+func (s cliScanner) Scan(context.Context, []byte) (*osv.Report, error) {
+	return osv.ReadReport([]byte(s.out))
+}
 
 func TestAssertBlastRadiusEndToEnd(t *testing.T) {
 	e := newAssertEnv(clitest.NewEnv(t))

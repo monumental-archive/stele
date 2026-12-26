@@ -90,12 +90,12 @@ type fakeScanner struct {
 	err error
 }
 
-func (s fakeScanner) Scan(context.Context, []byte) ([]byte, error) {
+func (s fakeScanner) Scan(context.Context, []byte) (*osv.Report, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
 
-	return []byte(s.out), nil
+	return osv.ReadReport([]byte(s.out))
 }
 
 // oneRelease is a repository with one release shipping one attested
@@ -182,7 +182,7 @@ func TestWalkScansEveryInventory(t *testing.T) {
 	}
 
 	for _, inv := range seen {
-		if inv.Defect != sbomwalk.DefectNone || string(inv.Report) != `{"results":[]}` {
+		if inv.Defect != sbomwalk.DefectNone || inv.Report == nil {
 			t.Errorf("inventory %+v: want a clean scan carrying the report", inv)
 		}
 
@@ -210,7 +210,7 @@ func TestWalkDefects(t *testing.T) {
 				f := oneRelease()
 				f.assets["widget@v1.0.0"] = []string{"app.tar.gz"}
 
-				return f, fakeScanner{out: "{}"}
+				return f, fakeScanner{out: `{"results":[]}`}
 			},
 			sbomwalk.DefectNoInventory, "",
 		},
@@ -220,7 +220,7 @@ func TestWalkDefects(t *testing.T) {
 				f := oneRelease()
 				f.store = nil
 
-				return f, fakeScanner{out: "{}"}
+				return f, fakeScanner{out: `{"results":[]}`}
 			},
 			sbomwalk.DefectUnattested, "app.spdx.json",
 		},
@@ -233,7 +233,7 @@ func TestWalkDefects(t *testing.T) {
 		},
 		{
 			"an inventory fetched, trusted and scanned",
-			func() (*fakeForge, osv.Scanner) { return oneRelease(), fakeScanner{out: "{}"} },
+			func() (*fakeForge, osv.Scanner) { return oneRelease(), fakeScanner{out: `{"results":[]}`} },
 			sbomwalk.DefectNone, "app.spdx.json",
 		},
 	}
@@ -298,7 +298,7 @@ func TestWalkTornReads(t *testing.T) {
 			f := oneRelease()
 			f.torn = map[string]error{tt.read: errors.New("the forge is degraded")}
 
-			w := &sbomwalk.Walk{Org: "acme", SBOMSuffix: ".spdx.json", Forge: f, Scanner: fakeScanner{out: "{}"}}
+			w := &sbomwalk.Walk{Org: "acme", SBOMSuffix: ".spdx.json", Forge: f, Scanner: fakeScanner{out: `{"results":[]}`}}
 
 			err := w.Releases(t.Context(), []string{"widget"}, every, func(*sbomwalk.Inventory) error { return nil })
 			if err == nil {
@@ -338,7 +338,7 @@ func TestWalkVisitorStops(t *testing.T) {
 	f.tags["widget"] = []string{"v1.0.0", "v1.1.0"}
 	f.assets["widget@v1.1.0"] = []string{"app.spdx.json"}
 
-	w := &sbomwalk.Walk{Org: "acme", SBOMSuffix: ".spdx.json", Forge: f, Scanner: fakeScanner{out: "{}"}}
+	w := &sbomwalk.Walk{Org: "acme", SBOMSuffix: ".spdx.json", Forge: f, Scanner: fakeScanner{out: `{"results":[]}`}}
 	stop := errors.New("the caller refuses")
 
 	visits := 0
@@ -363,7 +363,7 @@ func TestWalkVisitorStops(t *testing.T) {
 func TestWalkWithoutSuffix(t *testing.T) {
 	t.Parallel()
 
-	w := &sbomwalk.Walk{Org: "acme", Forge: oneRelease(), Scanner: fakeScanner{out: "{}"}}
+	w := &sbomwalk.Walk{Org: "acme", Forge: oneRelease(), Scanner: fakeScanner{out: `{"results":[]}`}}
 
 	err := w.Releases(t.Context(), []string{"widget"}, every, func(*sbomwalk.Inventory) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "no SBOM suffix declared") {

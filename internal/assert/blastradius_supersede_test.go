@@ -17,6 +17,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/vexjoin"
 )
@@ -26,13 +27,13 @@ import (
 // different things.
 type scriptedScanner map[string]string
 
-func (s scriptedScanner) Scan(_ context.Context, sbom []byte) ([]byte, error) {
+func (s scriptedScanner) Scan(_ context.Context, sbom []byte) (*osv.Report, error) {
 	out, ok := s[string(sbom)]
 	if !ok {
-		return []byte(`{"results": []}`), nil
+		out = `{"results": []}`
 	}
 
-	return []byte(out), nil
+	return osv.ReadReport([]byte(out))
 }
 
 const (

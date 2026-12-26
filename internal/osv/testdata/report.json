@@ -1,0 +1,216 @@
+{
+  "results": [
+    {
+      "source": {
+        "type": "sbom"
+      },
+      "packages": [
+        {
+          "package": {
+            "name": "serde_cbor",
+            "version": "0.11.2",
+            "ecosystem": "crates.io",
+            "purl": "pkg:cargo/serde_cbor@0.11.2"
+          },
+          "groups": [
+            {
+              "ids": ["RUSTSEC-2021-0127"],
+              "aliases": ["RUSTSEC-2021-0127"],
+              "max_severity": ""
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "affected": [
+                {
+                  "package": {
+                    "ecosystem": "crates.io",
+                    "name": "serde_cbor",
+                    "purl": "pkg:cargo/serde_cbor"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0.0.0-0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "id": "RUSTSEC-2021-0127",
+              "modified": "2021-12-01T14:04:55Z",
+              "published": "2021-08-15T12:00:00Z",
+              "schema_version": "1.7.3"
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "golang.org/x/text",
+            "version": "0.3.7",
+            "ecosystem": "Go",
+            "purl": "pkg:golang/golang.org/x/text@0.3.7"
+          },
+          "groups": [
+            {
+              "ids": ["GO-2022-1059", "GHSA-69ch-w2m2-3vjp"],
+              "aliases": [
+                "CVE-2022-32149",
+                "GHSA-69ch-w2m2-3vjp",
+                "GO-2022-1059"
+              ],
+              "max_severity": "7.5"
+            },
+            {
+              "ids": ["GO-2026-5970"],
+              "aliases": ["CVE-2026-56852", "GO-2026-5970"],
+              "max_severity": ""
+            },
+            {
+              "ids": ["GO-2026-6629"],
+              "aliases": [
+                "CVE-2026-56851",
+                "GHSA-gx9w-9qq8-m485",
+                "GO-2026-6629"
+              ],
+              "max_severity": ""
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "affected": [
+                {
+                  "package": {
+                    "ecosystem": "Go",
+                    "name": "golang.org/x/text",
+                    "purl": "pkg:golang/golang.org/x/text"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "0.3.8"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": ["CVE-2022-32149", "GHSA-69ch-w2m2-3vjp"],
+              "id": "GO-2022-1059",
+              "modified": "2026-02-04T03:39:03.311488Z",
+              "published": "2022-10-11T18:16:24Z",
+              "schema_version": "1.7.3"
+            },
+            {
+              "affected": [
+                {
+                  "package": {
+                    "ecosystem": "Go",
+                    "name": "golang.org/x/text",
+                    "purl": "pkg:golang/golang.org/x/text"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "0.39.0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": ["CVE-2026-56852"],
+              "id": "GO-2026-5970",
+              "modified": "2026-12-19T13:12:48.073289301Z",
+              "published": "2026-07-14T17:29:56Z",
+              "schema_version": "1.8.0"
+            },
+            {
+              "affected": [
+                {
+                  "package": {
+                    "ecosystem": "Go",
+                    "name": "golang.org/x/text",
+                    "purl": "pkg:golang/golang.org/x/text"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "0.41.0"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": ["CVE-2026-56851", "GHSA-gx9w-9qq8-m485"],
+              "id": "GO-2026-6629",
+              "modified": "2026-12-21T18:40:51.491559377Z",
+              "published": "2026-10-07T14:09:43Z",
+              "schema_version": "1.9.0"
+            },
+            {
+              "affected": [
+                {
+                  "package": {
+                    "ecosystem": "Go",
+                    "name": "golang.org/x/text",
+                    "purl": "pkg:golang/golang.org/x/text"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "0.3.8"
+                        }
+                      ],
+                      "type": "SEMVER"
+                    }
+                  ]
+                }
+              ],
+              "aliases": ["CVE-2022-32149", "GO-2022-1059"],
+              "id": "GHSA-69ch-w2m2-3vjp",
+              "modified": "2026-09-10T03:49:46.240531909Z",
+              "published": "2022-10-14T19:00:40Z",
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+                  "type": "CVSS_V3"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "experimental_config": {
+    "licenses": {
+      "summary": false,
+      "allowlist": null
+    }
+  }
+}

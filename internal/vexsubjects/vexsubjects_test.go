@@ -127,17 +127,17 @@ func (f *fakeForge) FailedRuns(_ context.Context, _, _, _ string) ([]string, err
 // whose inventory names the package and another whose does not.
 type scanner struct{ f *fakeForge }
 
-func (s scanner) Scan(_ context.Context, sbom []byte) ([]byte, error) {
+func (s scanner) Scan(_ context.Context, sbom []byte) (*osv.Report, error) {
 	if s.f.scanZero[string(sbom)] {
 		return nil, osv.ErrZeroPackages
 	}
 
 	out, ok := s.f.scanFor[string(sbom)]
 	if !ok {
-		return []byte(`{"results": []}`), nil
+		out = `{"results": []}`
 	}
 
-	return []byte(out), nil
+	return osv.ReadReport([]byte(out))
 }
 
 // twoReleases is the clean world: v1.0.0 ships an inventory naming
@@ -323,7 +323,7 @@ func TestAffectedRefusals(t *testing.T) {
 		{
 			"a scanner report that does not decode",
 			func(f *fakeForge) { f.scanFor["inventory with serde_cbor"] = "not a report" },
-			nil, "scanner report",
+			nil, "osv: the scanner's report: ",
 		},
 	}
 

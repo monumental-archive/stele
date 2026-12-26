@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/triage"
 	"github.com/monumental-archive/stele/internal/vexjoin"
 )
@@ -30,6 +31,18 @@ func report(name, version, ecosystem string, fixed bool) string {
 		`", "version": "` + version + `", "ecosystem": "` + ecosystem +
 		`"}, "vulnerabilities": [{"id": "` + advisory +
 		`", "affected": [{"ranges": [{"events": ` + events + `}]}]}]}]}]}`
+}
+
+// scanned is the report of a scanner that printed raw.
+func scanned(t *testing.T, raw string) *osv.Report {
+	t.Helper()
+
+	r, err := osv.ReadReport([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return r
 }
 
 func policy() *triage.Policy {
@@ -57,10 +70,7 @@ func TestClassification(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := policy().Findings([]byte(report("p", "1", tt.ecosystem, tt.fixed)))
-			if err != nil {
-				t.Fatalf("Findings = %v", err)
-			}
+			got := policy().Findings(scanned(t, report("p", "1", tt.ecosystem, tt.fixed)))
 
 			if len(got) != 1 || got[0].Class != tt.want {
 				t.Fatalf("Findings = %+v, want one %s", got, tt.want)
@@ -77,10 +87,7 @@ func TestNoDeclaredBaseLayer(t *testing.T) {
 
 	empty := &triage.Policy{}
 
-	got, err := empty.Findings([]byte(report("p", "1", "Debian:12", false)))
-	if err != nil {
-		t.Fatalf("Findings = %v", err)
-	}
+	got := empty.Findings(scanned(t, report("p", "1", "Debian:12", false)))
 
 	if got[0].Class != triage.ClassGate {
 		t.Fatalf("class = %s, want every finding actionable", got[0].Class)
@@ -98,10 +105,7 @@ func TestFindingsAreStable(t *testing.T) {
 	  {"package": {"name": "a", "version": "1", "ecosystem": "npm"},
 	   "vulnerabilities": [{"id": "CVE-1"}, {"id": "CVE-1"}]}]}]}`
 
-	got, err := policy().Findings([]byte(doubled))
-	if err != nil {
-		t.Fatalf("Findings = %v", err)
-	}
+	got := policy().Findings(scanned(t, doubled))
 
 	if len(got) != 2 {
 		t.Fatalf("Findings = %+v, want the duplicate collapsed", got)
@@ -111,8 +115,23 @@ func TestFindingsAreStable(t *testing.T) {
 		t.Fatalf("Findings = %v, want them ordered", []string{got[0].String(), got[1].String()})
 	}
 
-	if _, err := policy().Findings([]byte("not json")); err == nil {
-		t.Fatal("Findings accepted a report that is not JSON")
+	if _, err := osv.ReadReport([]byte("not json")); err == nil {
+		t.Fatal("ReadReport accepted a report that is not JSON")
+	}
+}
+
+// TestFindingsPassOver: an advisory with no identifier names nothing a
+// decision could match, and one reported twice is one. What follows
+// either is still a finding.
+func TestFindingsPassOver(t *testing.T) {
+	t.Parallel()
+
+	got := policy().Findings(scanned(t, `{"results": [{"packages": [
+	  {"package": {"name": "a", "version": "1", "ecosystem": "npm"},
+	   "vulnerabilities": [{"id": ""}, {"id": "CVE-1"}, {"id": "CVE-1"}, {"id": "CVE-2"}]}]}]}`))
+
+	if len(got) != 2 || got[0].String() != "CVE-1:a@1" || got[1].String() != "CVE-2:a@1" {
+		t.Fatalf("Findings = %+v, want the two advisories that are named", got)
 	}
 }
 
@@ -138,16 +157,13 @@ const decidedDoc = `{"timestamp": "2026-01-01T00:00:00Z",
 func TestJoinSplitsExhaustively(t *testing.T) {
 	t.Parallel()
 
-	findings, err := policy().Findings([]byte(`{"results": [{"packages": [
+	findings := policy().Findings(scanned(t, `{"results": [{"packages": [
 	  {"package": {"name": "a", "version": "1", "ecosystem": "npm"},
 	   "vulnerabilities": [{"id": "CVE-1"}]},
 	  {"package": {"name": "b", "version": "2", "ecosystem": "npm"},
 	   "vulnerabilities": [{"id": "CVE-2"}]},
 	  {"package": {"name": "c", "version": "3", "ecosystem": "Debian:12"},
 	   "vulnerabilities": [{"id": "CVE-3"}]}]}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	split := triage.Join(findings, decisions(t, decidedDoc))
 
@@ -185,10 +201,7 @@ func TestJoinSplitsExhaustively(t *testing.T) {
 func TestJoinMatchesTheExactTriple(t *testing.T) {
 	t.Parallel()
 
-	bumped, err := policy().Findings([]byte(report("a", "2", "npm", false)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	bumped := policy().Findings(scanned(t, report("a", "2", "npm", false)))
 
 	split := triage.Join(bumped, decisions(t, decidedDoc))
 	if len(split.Undecided) != 1 {
@@ -205,10 +218,7 @@ func TestStale(t *testing.T) {
 		t.Fatalf("Stale = %+v, want the unmatched decision", none)
 	}
 
-	matched, err := policy().Findings([]byte(report("a", "1", "npm", false)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	matched := policy().Findings(scanned(t, report("a", "1", "npm", false)))
 
 	if got := triage.Stale(matched, decisions(t, decidedDoc)); len(got) != 0 {
 		t.Fatalf("Stale = %+v, want nothing once it matches", got)
@@ -251,10 +261,7 @@ func TestStaleIsOrdered(t *testing.T) {
 func TestEmptyDecisionsDecideNothing(t *testing.T) {
 	t.Parallel()
 
-	findings, err := policy().Findings([]byte(report("a", "1", "npm", false)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	findings := policy().Findings(scanned(t, report("a", "1", "npm", false)))
 
 	split := triage.Join(findings, &vexjoin.Decisions{})
 	if len(split.Decided) != 0 || len(split.Undecided) != 1 {
@@ -347,10 +354,7 @@ func TestAPublishedPurlDecidesTheModuleItNames(t *testing.T) {
 		published = "pkg:golang/github.com/masterminds/semver/v3@v3.5.0"
 	)
 
-	findings, err := policy().Findings([]byte(report(module, "v3.5.0", "Go", true)))
-	if err != nil {
-		t.Fatalf("Findings: %v", err)
-	}
+	findings := policy().Findings(scanned(t, report(module, "v3.5.0", "Go", true)))
 
 	// The finding carries the module path as the scanner wrote it, so
 	// a report names what a reader will find in go.mod; the key
