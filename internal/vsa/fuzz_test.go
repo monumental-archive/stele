@@ -14,8 +14,13 @@ func FuzzVSAParse(f *testing.F) {
 	f.Add(recorded(f))
 
 	f.Fuzz(func(_ *testing.T, data []byte) {
-		if _, err := vsa.Parse(data); err != nil {
+		pred, err := vsa.Parse(data)
+		if err != nil {
 			return // a refusal is an answer; only a panic is a finding
+		}
+
+		if err := pred.Validate(); err != nil {
+			return
 		}
 	})
 }

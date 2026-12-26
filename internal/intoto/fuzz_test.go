@@ -15,8 +15,13 @@ func FuzzIntotoParse(f *testing.F) {
 	f.Add(testfile.Read(f, recorded))
 
 	f.Fuzz(func(_ *testing.T, data []byte) {
-		if _, err := intoto.Parse(data); err != nil {
+		stmt, err := intoto.Parse(data)
+		if err != nil {
 			return // a refusal is an answer; only a panic is a finding
+		}
+
+		if err := stmt.Validate(); err != nil {
+			return
 		}
 	})
 }

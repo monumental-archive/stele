@@ -70,12 +70,12 @@ func TestRefusals(t *testing.T) {
 		{
 			name: "a file that is not there", path: "none.json",
 			ask:  func(tb testing.TB, path string) { tb.Helper(); testfile.Read(tb, path) },
-			want: "open " + filepath.Join(dir, "none.json") + ": no such file or directory",
+			want: "reading none.json: openat none.json: no such file or directory",
 		},
 		{
 			name: "a match that cannot be read", path: "*.jsonl",
 			ask:  func(tb testing.TB, path string) { tb.Helper(); testfile.Glob(tb, path) },
-			want: "read " + filepath.Join(dir, "c.jsonl") + ": is a directory",
+			want: "reading c.jsonl: read " + filepath.Join(dir, "c.jsonl") + ": is a directory",
 		},
 		{
 			name: "a malformed pattern", path: "[",
