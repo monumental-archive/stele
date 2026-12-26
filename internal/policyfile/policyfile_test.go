@@ -94,6 +94,13 @@ func rootsMember(levels string) string {
 	return `"slsaRootsOfTrust": [{"attesterId": "https://github.com/acme/signer", "maxLevels": [` + levels + `]}]`
 }
 
+// canaryMember is a blast-radius section whose canary is widget's
+// release at tag; releasesFromMember starts widget at v1.0.0.
+func canaryMember(tag string) string {
+	return `"blastRadius": {"osEcosystems": ["debian"], ` +
+		`"canary": {"repo": "widget", "tag": "` + tag + `", "advisory": "GHSA-1"}}`
+}
+
 // document composes the members into a document.
 func document(members ...string) []byte {
 	return []byte("{\n  " + strings.Join(members, ",\n  ") + "\n}")
@@ -134,13 +141,6 @@ func TestLoadMinimal(t *testing.T) {
 // TestLoadUnion: one document declaring every section loads, and each
 // section reaches the engine that judges by it as the document decoded
 // it — never dropped, never copied.
-// canaryMember is a blast-radius section whose canary is widget's
-// release at tag; releasesFromMember starts widget at v1.0.0.
-func canaryMember(tag string) string {
-	return `"blastRadius": {"osEcosystems": ["debian"], ` +
-		`"canary": {"repo": "widget", "tag": "` + tag + `", "advisory": "GHSA-1"}}`
-}
-
 func TestLoadUnion(t *testing.T) {
 	t.Parallel()
 
