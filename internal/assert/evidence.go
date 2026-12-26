@@ -31,14 +31,11 @@ import (
 
 	"github.com/monumental-archive/stele/internal/dsse"
 	"github.com/monumental-archive/stele/internal/gh"
-	"github.com/monumental-archive/stele/internal/intoto"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/population"
-	"github.com/monumental-archive/stele/internal/provenance"
 	"github.com/monumental-archive/stele/internal/report"
-	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/vsa"
 )
@@ -299,10 +296,8 @@ func (w *listedWalk) provenancePublished(ctx context.Context, rel *ReleaseView, 
 	carried := map[string]bool{}
 
 	for _, b := range in.Carried.Bundles {
-		if stmt, ok := provenanceIn(b); ok {
-			for _, s := range stmt.Subject {
-				carried[s.Digest[intoto.AlgSHA256]] = true
-			}
+		for _, digest := range provenanceOver(b) {
+			carried[digest] = true
 		}
 	}
 
@@ -315,9 +310,7 @@ func (w *listedWalk) provenancePublished(ctx context.Context, rel *ReleaseView, 
 		}
 
 		held := slices.ContainsFunc(stored, func(b verify.StoredBundle) bool {
-			_, ok := provenanceIn(b)
-
-			return ok
+			return slices.Contains(provenanceOver(b), s.SHA256)
 		})
 
 		if !held && !carried[s.SHA256] {
@@ -332,21 +325,16 @@ func (w *listedWalk) provenancePublished(ctx context.Context, rel *ReleaseView, 
 	return nil
 }
 
-// provenanceIn is the statement of a bundle that claims to be provenance,
-// by the peek the verifier chooses the bundles it opens with. Nothing here
-// is verified. A bundle that holds no statement claims nothing.
-func provenanceIn(b verify.StoredBundle) (*intoto.Statement, bool) {
-	payload, err := trust.PeekStatement(b.Bundle)
-	if err != nil {
-		return nil, false
+// provenanceOver is each digest a bundle is provenance for, read by the
+// verifier's own peek and not verified. A bundle that holds no statement is
+// provenance for none: the store keeps whatever anybody attested.
+func provenanceOver(b verify.StoredBundle) []string {
+	peeked, err := verify.PeekBundle(b, verify.TrustAdapter{})
+	if err != nil || !peeked.IsProvenance() {
+		return nil
 	}
 
-	stmt, err := intoto.Parse(payload)
-	if err != nil || stmt.PredicateType == nil || *stmt.PredicateType != provenance.PredicateType {
-		return nil, false
-	}
-
-	return stmt, true
+	return peeked.Digests()
 }
 
 // sourceVerdictPresent judges the source-verdict obligation at
