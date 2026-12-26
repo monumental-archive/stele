@@ -45,6 +45,9 @@ const (
 	acceptRaw  = "application/vnd.github.raw+json"
 )
 
+// garbage is a body no read can parse.
+const garbage = "not json"
+
 // everyRead is the client's whole read surface over release facts, once
 // each.
 func everyRead() []read {
@@ -101,6 +104,24 @@ func everyRead() []read {
 				out, err := c.Asset(ctx, "acme", "widget", "v1.0.0", "app.bin")
 
 				return len(out) > 0, err
+			},
+		},
+		{
+			name: "AssetHead", asks: "/acme/widget/releases/download/v1.0.0/app.bin",
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, err := c.AssetHead(ctx, "acme", "widget", "v1.0.0", "app.bin", 4)
+
+				return len(out) > 0, err
+			},
+		},
+		{
+			name: "AssetSHA256", asks: "/acme/widget/releases/download/v1.0.0/app.bin",
+			call: func(ctx context.Context, c *gh.Client) (bool, error) {
+				out, err := c.AssetSHA256(ctx, "acme", "widget", "v1.0.0", gh.ReleaseAsset{
+					Name: "app.bin", Size: int64(len(garbage)),
+				})
+
+				return out != "", err
 			},
 		},
 		{
@@ -330,14 +351,15 @@ func TestAbsenceIsAnswerOrRefusal(t *testing.T) {
 }
 
 // TestDecodingReadsRefuseGarbage: a body that parses as nothing is a
-// fault, never an empty answer. The two reads that do not decode
-// carry the bytes through — an asset is opaque, and a file read falls
+// fault, never an empty answer. The reads that do not decode carry the
+// bytes through — an asset is opaque, whether all of it is read, its
+// opening or its digest, and a file read falls
 // back to raw bytes when the JSON envelope is absent, which is the
 // documented behaviour behind a proxy that strips the accept header.
 func TestDecodingReadsRefuseGarbage(t *testing.T) {
 	t.Parallel()
 
-	c := everyPath(t, http.StatusOK, "not json")
+	c := everyPath(t, http.StatusOK, garbage)
 
 	for _, r := range everyRead() {
 		t.Run(r.name, func(t *testing.T) {

@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/gh/ghtest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/triage"
@@ -65,6 +67,8 @@ func scanResult(pkg, version string) string {
 
 // fakeForge scripts one org's published releases.
 type fakeForge struct {
+	gh.Forge
+
 	tags     map[string][]string
 	assets   map[string][]string
 	bytes    map[string]string
@@ -79,8 +83,8 @@ func (f *fakeForge) ReleaseTags(_ context.Context, _, repo string) ([]string, er
 	return f.tags[repo], nil
 }
 
-func (f *fakeForge) ReleaseAssets(_ context.Context, _, repo, tag string) ([]string, error) {
-	return f.assets[repo+"@"+tag], nil
+func (f *fakeForge) ReleaseAssets(_ context.Context, _, repo, tag string) ([]gh.ReleaseAsset, error) {
+	return ghtest.Listing(f.assets[repo+"@"+tag], nil), nil
 }
 
 func (f *fakeForge) Asset(_ context.Context, _, repo, tag, name string) ([]byte, error) {
