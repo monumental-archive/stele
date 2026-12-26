@@ -17,3 +17,16 @@ path = ["**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Carl Allen"
 SPDX-License-Identifier = "Apache-2.0"
+
+# A capture that holds another work's authored text carries that work's
+# own declaration, never this repository's; override, so the blanket
+# above does not claim it too. The canon's CONTRIBUTING.md holds the
+# rule ("A copied fixture keeps its source's licence").
+[[annotations]]
+# The text of two RustSec advisories, each marked CC0-1.0 in the capture
+# itself. The database gives its content to the public domain and names
+# no copyright holder.
+path = ["internal/cargodeny/testdata/iiif-server-advisories.jsonl"]
+precedence = "override"
+SPDX-FileCopyrightText = "NONE"
+SPDX-License-Identifier = "CC0-1.0"

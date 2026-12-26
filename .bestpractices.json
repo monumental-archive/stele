@@ -275,7 +275,7 @@
   "know_secure_design_status": "Met",
   "license_location_justification": "LICENSE at the repository root and LICENSES/Apache-2.0.txt in the REUSE-standard location; api.reuse.software reports the project REUSE-compliant. https://github.com/monumental-archive/stele/blob/main/LICENSE",
   "license_location_status": "Met",
-  "license_per_file_justification": "Every file carries an SPDX licence statement (Apache-2.0) through REUSE.toml, with the full text in LICENSES/Apache-2.0.txt; `reuse lint` reports 312 of 312 files with licence information (2026-11-15). https://github.com/monumental-archive/stele/blob/main/REUSE.toml",
+  "license_per_file_justification": "Every file carries an SPDX licence statement through REUSE.toml: Apache-2.0, except recorded test fixtures that hold another work's text, each under that work's licence. The full text of every licence named is in LICENSES/; `reuse lint` reports 1001 of 1001 files with licence information (2026-12-26). https://github.com/monumental-archive/stele/blob/main/REUSE.toml",
   "license_per_file_status": "Met",
   "maintained_justification": "Actively maintained: releases are cut continuously from conventional commits, Renovate and Dependabot keep pins current, and a scheduled Monday audit re-checks settings drift, link liveness and badge truth.",
   "maintained_status": "Met",
