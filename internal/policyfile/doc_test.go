@@ -1,31 +1,19 @@
 package policyfile_test
 
 import (
-	"os"
-	"regexp"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/policyfile"
 )
 
-// adoptionPolicy loads the one `json <tag>` fence in docs/adoption.md
-// (the chain/doc_test.go pattern): a policy the guide teaches and the
-// loader refuses is a red build, never drift (stele#131/#132). Exactly
-// one must exist, so deleting an example cannot silently pass.
+// adoptionPolicy loads one policy example of docs/adoption.md, by its
+// tag: a policy the guide teaches and the loader refuses is a red build,
+// never drift (stele#131/#132).
 func adoptionPolicy(t *testing.T, tag string) *policyfile.Document {
 	t.Helper()
 
-	doc, err := os.ReadFile("../../docs/adoption.md")
-	if err != nil {
-		t.Fatalf("reading the adopter guide: %v", err)
-	}
-
-	matches := regexp.MustCompile("(?s)```json "+tag+"\n(.*?)```").FindAllSubmatch(doc, -1)
-	if len(matches) != 1 {
-		t.Fatalf("found %d %s example(s), want exactly one", len(matches), tag)
-	}
-
-	d, err := policyfile.Load(matches[0][1])
+	d, err := policyfile.Load([]byte(clitest.Fence(t, "../../docs/adoption.md", "json "+tag)))
 	if err != nil {
 		t.Fatalf("the %s example is refused by Load: %v", tag, err)
 	}

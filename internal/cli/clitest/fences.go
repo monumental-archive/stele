@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+// Fence is the content of the one fenced block of the document at path
+// whose info string is info. A document that holds two refuses as one
+// that holds none does: which of them is meant is not the test's to say.
+func Fence(tb testing.TB, path, info string) string {
+	tb.Helper()
+
+	fences := Fences(tb, path, info)
+	if len(fences) > 1 {
+		tb.Fatalf("%s holds %d ```%s fences, want one", path, len(fences), info)
+	}
+
+	return fences[0]
+}
+
 // Fences is the content of every fenced block of the Markdown document
 // at path whose info string is info, whole, in the document's order. A
 // document that holds none refuses, so a test over them cannot pass by
