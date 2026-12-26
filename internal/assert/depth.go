@@ -855,6 +855,9 @@ func (e *EvidencePolicy) Coverage() verify.Coverage {
 type ReleaseInputs struct {
 	Contents verify.Contents
 	SBOMs    verify.SBOMs
+	// Carried is the release's own provenance, found where its assets
+	// were read to learn what it holds.
+	Carried verify.Carried
 }
 
 // DeriveRelease reads the subjects, SBOM assets and inventory plan one

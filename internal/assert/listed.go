@@ -10,14 +10,16 @@ import (
 	"fmt"
 	"path"
 
+	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/shipped"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // ListedRelease reads what one release holds from the forge's listing: the
-// artifacts the build claims, and the release's inventory documents, which
-// are the candidates of a release decision where the policy declares one.
+// artifacts the build claims, the attestations the release carries, and
+// its inventory documents, which are the candidates of a release decision
+// where the policy declares one.
 // Nothing states a plan of them, so the inputs name none. An asset that
 // could not be read refuses by name, wrapping the forge's own refusal: a
 // list without it would be a shorter claim than the release's.
@@ -47,6 +49,37 @@ func ListedRelease(ctx context.Context, rel *ReleaseView, build *policy.Build) (
 		}
 
 		out.SBOMs.Assets = append(out.SBOMs.Assets, verify.Subject{Name: doc.Asset.Name, SHA256: sum})
+	}
+
+	for _, doc := range held.Of(shipped.Bundle) {
+		bundles, err := attestations(rel, &doc)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, b := range bundles {
+			out.Carried.Bundles = append(out.Carried.Bundles, verify.StoredBundle{URI: doc.Asset.URL, Bundle: b})
+		}
+	}
+
+	for _, doc := range held.Of(shipped.Envelope) {
+		envelopes, err := attestations(rel, &doc)
+		if err != nil {
+			return nil, err
+		}
+
+		out.Carried.Envelopes += len(envelopes)
+	}
+
+	return out, nil
+}
+
+// attestations are the values one attestation asset holds: one, or one a
+// line.
+func attestations(rel *ReleaseView, doc *shipped.Document) ([]jsonx.Raw, error) {
+	out, err := jsonx.DecodeForeignStream[jsonx.Raw](doc.Content)
+	if err != nil {
+		return nil, fmt.Errorf("asset %s of %s could not be read: %w", doc.Asset.Name, rel, err)
 	}
 
 	return out, nil

@@ -3,6 +3,7 @@ package clitest_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -47,6 +48,30 @@ func TestSections(t *testing.T) {
 
 	if got := clitest.MustRead(t, clitest.WithoutSection(t, path, "a")); got != `{"b":2}` {
 		t.Errorf("WithoutSection = %s", got)
+	}
+}
+
+// TestUndecidedPolicy: it declares what Policy does, but for the decision.
+func TestUndecidedPolicy(t *testing.T) {
+	t.Parallel()
+
+	whole, err := policyfile.Load([]byte(clitest.Policy))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := policyfile.Load([]byte(clitest.MustRead(t, clitest.UndecidedPolicy(t))))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if whole.Trust.Decision == nil || got.Trust.Decision != nil {
+		t.Errorf("the decision is %+v, was %+v, want it taken out", got.Trust.Decision, whole.Trust.Decision)
+	}
+
+	whole.Trust.Decision = nil
+	if !reflect.DeepEqual(got, whole) {
+		t.Errorf("UndecidedPolicy = %+v, want %+v", got, whole)
 	}
 }
 

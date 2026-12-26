@@ -6,6 +6,7 @@
 package verify_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -133,9 +134,8 @@ func (w *outsideWorld) attested(t *testing.T) []verify.Subject {
 	return out
 }
 
-// store serves the one bundle for each file the statement names, and
-// nothing for the other files of the release.
-func (w *outsideWorld) store(t *testing.T, files []verify.Subject) fakeStore {
+// bundle is the recorded statement as the world has it signed.
+func (w *outsideWorld) bundle(t *testing.T) *fakeBundle {
 	t.Helper()
 
 	fb := &fakeBundle{Stmt: mustJSON(t, w.stmt), SAN: w.san, Issuer: issuer, Ext: w.ext}
@@ -143,18 +143,26 @@ func (w *outsideWorld) store(t *testing.T, files []verify.Subject) fakeStore {
 		fb.PeekStmt = mustJSON(t, w.peeked)
 	}
 
-	named := w.attested(t)
-	for _, s := range named {
+	for _, s := range w.attested(t) {
 		fb.Digests = append(fb.Digests, s.SHA256)
 	}
 
+	return fb
+}
+
+// store serves the one bundle for each file the statement names, and
+// nothing for the other files of the release.
+func (w *outsideWorld) store(t *testing.T, files []verify.Subject) fakeStore {
+	t.Helper()
+
+	bundle := w.bundle(t).bytes(t)
 	store := fakeStore{bundles: map[string][]verify.StoredBundle{}}
 	for _, s := range files {
 		store.bundles[s.SHA256] = nil
 	}
 
-	for _, s := range named {
-		store.bundles[s.SHA256] = []verify.StoredBundle{{URI: "https://store.example/prov", Bundle: fb.bytes(t)}}
+	for _, s := range w.attested(t) {
+		store.bundles[s.SHA256] = []verify.StoredBundle{{URI: "https://store.example/prov", Bundle: bundle}}
 	}
 
 	return store
@@ -617,4 +625,160 @@ func TestClosingLineSaysWhoseListItWas(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestReleaseReadsProvenanceTheReleaseCarries: the specification has a
+// producer publish provenance as part of the release. A bundle among the
+// release's assets proves a file as a stored one does, under the same rule
+// and once, and what no pass can verify is said and never counted.
+func TestReleaseReadsProvenanceTheReleaseCarries(t *testing.T) {
+	t.Parallel()
+
+	const (
+		asset   = "https://github.com/cli/cli/releases/download/v2.108.0/provenance.jsonl"
+		stored  = "https://store.example/prov"
+		subject = "verify: gh_2.108.0_linux_386.deb: "
+		bare    = ", and the release carries 2 attestation(s) in a form this build does not verify"
+	)
+
+	// respelled is a bundle's JSON written another way, as a forge that
+	// parsed it serves it.
+	respelled := func(b []byte) []byte { return append([]byte(" "), b...) }
+
+	for _, tt := range []struct {
+		name  string
+		shape func(w *outsideWorld)
+		// store is what the attestation store answers for every file.
+		store func(own verify.StoredBundle) ([]verify.StoredBundle, error)
+		// carried is what the release carries, given its own bundle.
+		carried func(t *testing.T, own verify.StoredBundle) verify.Carried
+		want    string
+		cites   []string
+	}{
+		{
+			name:    "the release alone holds it",
+			store:   func(verify.StoredBundle) ([]verify.StoredBundle, error) { return nil, verify.ErrNothingStored },
+			carried: carrying, cites: []string{asset},
+		},
+		{
+			name:    "a store that answers with nothing",
+			store:   func(verify.StoredBundle) ([]verify.StoredBundle, error) { return nil, nil },
+			carried: carrying, cites: []string{asset},
+		},
+		{
+			name: "the same bundle in both places",
+			store: func(own verify.StoredBundle) ([]verify.StoredBundle, error) {
+				return []verify.StoredBundle{{URI: stored, Bundle: respelled(own.Bundle)}}, nil
+			},
+			carried: carrying, cites: []string{stored},
+		},
+		{
+			name:    "a carried bundle signed by another identity",
+			shape:   func(w *outsideWorld) { w.san = "https://github.com/mallory/x.yml@y" },
+			store:   func(verify.StoredBundle) ([]verify.StoredBundle, error) { return nil, verify.ErrNothingStored },
+			carried: carrying, want: subject + "provenance bundle refused: identity mismatch",
+		},
+		{
+			name:  "a store that could not be read",
+			store: func(verify.StoredBundle) ([]verify.StoredBundle, error) { return nil, fakeError("torn") },
+			carried: func(t *testing.T, own verify.StoredBundle) verify.Carried {
+				t.Helper()
+
+				c := carrying(t, own)
+				c.Envelopes = 2
+
+				return c
+			},
+			want: subject + "no attestation retrievable: torn",
+		},
+		{
+			name:    "proof in bare envelopes alone",
+			store:   func(verify.StoredBundle) ([]verify.StoredBundle, error) { return nil, verify.ErrNothingStored },
+			carried: func(*testing.T, verify.StoredBundle) verify.Carried { return verify.Carried{Envelopes: 2} },
+			want:    subject + "no attestation retrievable: the store holds no attestations for this digest" + bare,
+		},
+		{
+			name:    "bare envelopes, and a store that answers with nothing",
+			store:   func(verify.StoredBundle) ([]verify.StoredBundle, error) { return nil, nil },
+			carried: func(*testing.T, verify.StoredBundle) verify.Carried { return verify.Carried{Envelopes: 2} },
+			want:    subject + "no verified provenance covers this subject" + bare,
+		},
+		{
+			name:  "proof nowhere",
+			store: func(verify.StoredBundle) ([]verify.StoredBundle, error) { return nil, verify.ErrNothingStored },
+			carried: func(t *testing.T, own verify.StoredBundle) verify.Carried {
+				t.Helper()
+
+				// Another claim about the same files is no provenance.
+				other := (&fakeBundle{Stmt: mustJSON(t, map[string]any{
+					"_type": "https://in-toto.io/Statement/v1", "predicateType": "https://in-toto.io/attestation/release/v0.2",
+				})}).bytes(t)
+
+				return verify.Carried{Bundles: []verify.StoredBundle{{URI: own.URI, Bundle: other}}}
+			},
+			want: subject + "no attestation retrievable: the store holds no attestations for this digest",
+		},
+		{
+			name:  "a carried bundle that does not read",
+			store: func(verify.StoredBundle) ([]verify.StoredBundle, error) { return nil, nil },
+			carried: func(_ *testing.T, own verify.StoredBundle) verify.Carried {
+				return verify.Carried{Bundles: []verify.StoredBundle{{URI: own.URI, Bundle: []byte("{")}}}
+			},
+			want: "verify: what the release carries: unreadable bundle at " + asset + ": ",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := builtOnTrunk(t)
+			files := w.attested(t)
+
+			if tt.shape != nil {
+				tt.shape(w)
+			}
+
+			own := verify.StoredBundle{URI: asset, Bundle: w.bundle(t).bytes(t)}
+			held, err := tt.store(own)
+
+			got, err := verify.Release(t.Context(), w.policy(t), w.coords,
+				&verify.Published{Commit: w.commit, Contents: exactly(files), Carried: tt.carried(t, own)},
+				w.pins, verify.NewStoreView(everywhere{bundles: held, err: err}), fakeBV{}, discardLog)
+			if tt.want != "" {
+				if err == nil || !strings.HasPrefix(err.Error(), tt.want) ||
+					strings.Contains(err.Error(), "in a form") != strings.HasSuffix(tt.want, bare) {
+					t.Errorf("Release = %v, want %q", err, tt.want)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("Release = %v", err)
+			}
+
+			var cited []string
+			for _, ref := range got.InputAttestations() {
+				cited = append(cited, ref.URI)
+			}
+
+			if !slices.Equal(cited, tt.cites) {
+				t.Errorf("the verdict rests on %q, want %q", cited, tt.cites)
+			}
+		})
+	}
+}
+
+// carrying is a release that carries that one bundle.
+func carrying(_ *testing.T, own verify.StoredBundle) verify.Carried {
+	return verify.Carried{Bundles: []verify.StoredBundle{own}}
+}
+
+// everywhere is a store that answers the same for every digest.
+type everywhere struct {
+	bundles []verify.StoredBundle
+	err     error
+}
+
+func (s everywhere) Bundles(context.Context, string, string) ([]verify.StoredBundle, error) {
+	return s.bundles, s.err
 }

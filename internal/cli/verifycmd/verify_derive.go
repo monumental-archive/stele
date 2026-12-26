@@ -89,7 +89,7 @@ func (va *verifyArgs) derive(ctx context.Context, e *verifyEnv, out *command.Lat
 	}
 
 	if va.subjectsDerived() {
-		va.contents = in.Contents
+		va.contents, va.carried = in.Contents, in.Carried
 		for _, s := range va.contents.Subjects {
 			out.Logf("verify: derived subject %s  %s", s.SHA256, s.Name)
 		}
