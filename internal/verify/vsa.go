@@ -52,9 +52,11 @@ func (v *VSAVerdict) SourceRevision() string { return v.sourceRevision }
 // demand carries what this release's artifacts owe their enrichment
 // claims beyond the universal set.
 func VSA(
-	ctx context.Context, p *policy.Policy, c Coords, subjects []Subject, pins Pins,
+	ctx context.Context, p *policy.Policy, c Coords, contents Contents, pins Pins,
 	store *StoreView, bv BundleVerifier, log Logf, demand EnrichmentDemand,
 ) (*VSAVerdict, error) {
+	subjects := contents.Subjects
+
 	switch {
 	case p.Trust.Verdict == nil:
 		return nil, errors.New("verify: the policy declares no trust.verdict — vsa verification needs one")

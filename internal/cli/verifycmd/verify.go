@@ -65,6 +65,7 @@ type verifyArgs struct {
 	noRetry       bool
 	p             *policy.Policy
 	coords        verify.Coords
+	commit        string
 	subjectList   []verify.Subject
 	sbomList      []verify.Subject
 	inventoryList []verify.Subject
@@ -843,10 +844,11 @@ func parseVerifyArgs(ctx context.Context, e *verifyEnv, mode string, args []stri
 			"sha256sum manifest of release subjects; absent, derived from the release's own evidence"+
 				" (needs the policy's evidence section)")
 		fs.StringVar(&va.sboms, "sboms", "",
-			"sha256sum manifest of the release's SBOM assets — the decision candidates (release mode);"+
-				" absent, derived from the release's own evidence (needs the policy's evidence section)")
+			"sha256sum manifest of the release's SBOM assets — the decision candidates (release mode, where the policy"+
+				" declares trust.decision); absent, derived from the release's own evidence (needs the policy's"+
+				" evidence section)")
 		fs.StringVar(&va.inventories, "inventories", "", command.InventoriesUsage+
-			" (release mode; absent with --sboms absent, derived with them)")
+			" (release mode, where the policy declares trust.decision; absent with --sboms absent, derived with them)")
 		fs.StringVar(&va.signerPin, "signer-digest", "",
 			"commit digest the signer identity is pinned at; absent, derived from the trees at the tag")
 		fs.StringVar(&va.machineryPin, "machinery-digest", "",
@@ -948,8 +950,21 @@ func (va *verifyArgs) loadSubjects() error {
 }
 
 // loadSBOMs reads the decision candidates and, when the release
-// declares one, its inventory plan — the decision's denominator.
+// declares one, its inventory plan — the decision's denominator. Where
+// the policy declares no decision, nothing reads either, and a flag that
+// states one is refused.
 func (va *verifyArgs) loadSBOMs() error {
+	if va.p.Trust.Decision == nil {
+		switch {
+		case va.sboms != "":
+			return errors.New("--sboms names the decision's candidates, and the policy declares no trust.decision")
+		case va.inventories != "":
+			return errors.New("--inventories names the decision's plan, and the policy declares no trust.decision")
+		}
+
+		return nil
+	}
+
 	if va.sboms == "" {
 		if va.evidence == nil {
 			return errors.New("--sboms is required: the policy declares no evidence section, which is what says" +
@@ -999,15 +1014,25 @@ func runRelease(ctx context.Context, e *verifyEnv, va *verifyArgs, out *command.
 		return nil, err
 	}
 
-	verdict, err := verify.Release(
-		ctx, va.p, va.coords, va.subjectList, verify.SBOMs{Assets: va.sbomList, Planned: va.inventoryList}, va.pins(),
-		verify.NewStoreView(e.NewStore(va.noRetry)), va.bv, out.Logf,
-	)
+	verdict, err := verify.Release(ctx, va.p, va.coords, &verify.Published{
+		Commit: va.commit, Contents: va.contents(), SBOMs: verify.SBOMs{Assets: va.sbomList, Planned: va.inventoryList},
+	}, va.pins(), verify.NewStoreView(e.NewStore(va.noRetry)), va.bv, out.Logf)
 	if err != nil {
 		return nil, err
 	}
 
-	return []report.Fact{{Name: factSourceRevision, Value: verdict.SourceRevision()}}, nil
+	return []report.Fact{{Name: factSourceRevision, Value: verdict.SourceRevision()}, va.coverage()}, nil
+}
+
+// contents is what the run holds the release to have shipped.
+func (va *verifyArgs) contents() verify.Contents {
+	return verify.Contents{Subjects: va.subjectList, Coverage: va.evidence.Coverage()}
+}
+
+// coverage is how far the verdict's subjects reach, as the report states
+// it.
+func (va *verifyArgs) coverage() report.Fact {
+	return report.Fact{Name: "coverage", Value: string(va.evidence.Coverage())}
 }
 
 // runVSA reads the published verdict as a consumer does.
@@ -1019,14 +1044,14 @@ func runVSA(ctx context.Context, e *verifyEnv, va *verifyArgs, out *command.Latc
 	// The empty demand: a stranger has no evidence classes, and gets
 	// the whole universal obligation.
 	verdict, err := verify.VSA(
-		ctx, va.p, va.coords, va.subjectList, va.pins(), verify.NewStoreView(e.NewStore(va.noRetry)), va.bv, out.Logf,
+		ctx, va.p, va.coords, va.contents(), va.pins(), verify.NewStoreView(e.NewStore(va.noRetry)), va.bv, out.Logf,
 		verify.EnrichmentDemand{},
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	facts := []report.Fact{{Name: "verifiedLevels", Value: strings.Join(verdict.Levels(), " ")}}
+	facts := []report.Fact{{Name: "verifiedLevels", Value: strings.Join(verdict.Levels(), " ")}, va.coverage()}
 
 	// The commit the release was built from, as the verified enrichment
 	// claims it — present only where the policy declares that

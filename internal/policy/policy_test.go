@@ -1,6 +1,7 @@
 package policy_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ const valid = `{
     "buildTypes": {
       "https://actions.github.io/buildtypes/workflow/v1": {"externalParameterKeys": ["workflow", "inputs"]}
     },
+    "refs": ["refs/tags/{tag}"],
     "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
     "sourceRepository": "https://github.com/{owner}/{repo}",
     "targetLevel": "SLSA_BUILD_LEVEL_3",
@@ -79,6 +81,9 @@ func mutate(t *testing.T, from, to string) string {
 	return strings.Replace(valid, from, to, 1)
 }
 
+// tagBuilds is where the valid document says its releases are built.
+const tagBuilds = `"refs": ["refs/tags/{tag}"]`
+
 const wantUnknownField = "unknown object member name"
 
 func TestLoadValid(t *testing.T) {
@@ -95,6 +100,32 @@ func TestLoadValid(t *testing.T) {
 
 	if got := len(p.Source.ProtectedBranches[0].Levels[0].RequiredProperties); got != 1 {
 		t.Errorf("requiredProperties length = %d, want 1", got)
+	}
+}
+
+// TestLoadBuildRefs: a project says where it builds its releases, at
+// the release tag, on a branch, or at either.
+func TestLoadBuildRefs(t *testing.T) {
+	t.Parallel()
+
+	for refs, want := range map[string][]string{
+		`["refs/tags/{tag}"]`:                      {"refs/tags/v1.2.3"},
+		`["refs/heads/trunk"]`:                     {"refs/heads/trunk"},
+		`["refs/tags/{tag}", "refs/heads/{repo}"]`: {"refs/tags/v1.2.3", "refs/heads/widget"},
+	} {
+		p, err := policyfile.Load([]byte(mutate(t, tagBuilds, `"refs": `+refs)))
+		if err != nil {
+			t.Fatalf("Load(%s) = %v", refs, err)
+		}
+
+		var got []string
+		for _, r := range p.Build.Refs {
+			got = append(got, r.For("acme", "widget", "v1.2.3", "1.2.3"))
+		}
+
+		if !slices.Equal(got, want) {
+			t.Errorf("%s fills to %q, want %q", refs, got, want)
+		}
 	}
 }
 
@@ -315,6 +346,31 @@ func TestLoadRefusals(t *testing.T) {
 			`{"externalParameterKeys": ["workflow", "inputs"]}`,
 			`{}`,
 			"externalParameterKeys is absent",
+		},
+		{
+			"build refs absent", `
+    "refs": ["refs/tags/{tag}"],`, ``,
+			"build.refs is absent — the refs a release may be built at are declared, never derived",
+		},
+		{
+			"build refs empty", tagBuilds, `"refs": []`,
+			"build.refs is empty — a policy admitting no build ref admits no release",
+		},
+		{
+			"a build ref with a wildcard", tagBuilds, `"refs": ["refs/tags/*"]`,
+			"build.refs[0] must be a full ref under refs/heads/ or refs/tags/, with no wildcard",
+		},
+		{
+			"a build ref that is not a full one", tagBuilds, `"refs": ["refs/tags/{tag}", "heads/main"]`,
+			"build.refs[1] must be a full ref under refs/heads/ or refs/tags/, with no wildcard",
+		},
+		{
+			"a build ref outside the vocabulary", tagBuilds, `"refs": ["refs/tags/{sha}"]`,
+			"build.refs[0] carries placeholder {sha} — it admits only {owner} {repo} {tag} {version}",
+		},
+		{
+			"a build ref stated twice", tagBuilds, `"refs": ["refs/heads/trunk", "refs/tags/{tag}", "refs/heads/trunk"]`,
+			"build.refs[2] is stated twice — one ref, one entry",
 		},
 		{
 			"resourceUri unknown placeholder",

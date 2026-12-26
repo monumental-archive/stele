@@ -301,7 +301,11 @@ func TestSignerDigestAndVerifyExpandOneWay(t *testing.T) {
 
 	_, err = verify.Release(
 		t.Context(), doc.Verify(), verify.Coords{Owner: "acme", Repo: "widget", Tag: "v1.2.3"},
-		shipped, verify.SBOMs{Assets: shipped}, pins, verify.NewStoreView(clitest.ScriptedStore{}), bv, t.Logf,
+		&verify.Published{
+			Commit: strings.Repeat("c", 40), Contents: verify.Contents{Subjects: shipped},
+			SBOMs: verify.SBOMs{Assets: shipped},
+		},
+		pins, verify.NewStoreView(clitest.ScriptedStore{}), bv, t.Logf,
 	)
 	if err == nil {
 		t.Fatal("verify.Release accepted a release nothing signed")

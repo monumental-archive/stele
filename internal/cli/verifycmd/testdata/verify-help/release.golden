@@ -1,6 +1,6 @@
 Usage of stele verify release:
   -inventories string
-        sha256sum manifest of the release's PLANNED inventory documents — the inventory plan as digests, each owing its own release decision; absent declares a release with no plan, judged under the whole-release decision invariant (release mode; absent with --sboms absent, derived with them)
+        sha256sum manifest of the release's PLANNED inventory documents — the inventory plan as digests, each owing its own release decision; absent declares a release with no plan, judged under the whole-release decision invariant (release mode, where the policy declares trust.decision; absent with --sboms absent, derived with them)
   -json
         emit the verdict as one JSON report document on stdout (progress moves to stderr)
   -machinery-digest string
@@ -12,7 +12,7 @@ Usage of stele verify release:
   -repo string
         owner/repo under verification (required)
   -sboms string
-        sha256sum manifest of the release's SBOM assets — the decision candidates (release mode); absent, derived from the release's own evidence (needs the policy's evidence section)
+        sha256sum manifest of the release's SBOM assets — the decision candidates (release mode, where the policy declares trust.decision); absent, derived from the release's own evidence (needs the policy's evidence section)
   -signer-digest string
         commit digest the signer identity is pinned at; absent, derived from the trees at the tag
   -subjects string

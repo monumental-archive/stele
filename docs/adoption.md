@@ -101,6 +101,7 @@ releases, verdicts and source chain:
         "externalParameterKeys": ["workflow"]
       }
     },
+    "refs": ["refs/tags/{tag}"],
     "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
     "sourceRepository": "https://github.com/{owner}/{repo}",
     "targetLevel": "SLSA_BUILD_LEVEL_2",

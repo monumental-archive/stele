@@ -252,13 +252,19 @@ func sortedKeys(m map[string]string) []string {
 	return out
 }
 
+// published is the world's release under one plan.
+func (w *planWorld) published(planned []verify.Subject) *verify.Published {
+	return &verify.Published{
+		Commit: srcRev, Contents: exactly(w.subjects), SBOMs: verify.SBOMs{Assets: w.sboms(), Planned: planned},
+	}
+}
+
 func (w *planWorld) run(t *testing.T) (*verify.ReleaseVerdict, error) {
 	t.Helper()
 	w.build(t)
 
-	return verify.Release(t.Context(), loadPolicy(t), coords, w.subjects,
-		verify.SBOMs{Assets: w.sboms(), Planned: w.inventories},
-		pins, w.store.view(), fakeBV{}, discardLog)
+	return verify.Release(t.Context(), loadPolicy(t), coords, w.published(w.inventories), pins,
+		w.store.view(), fakeBV{}, discardLog)
 }
 
 // TestReleasePerInventoryDecisions is the whole point of stele#158:
@@ -426,9 +432,8 @@ func TestReleasePlanInputRefusals(t *testing.T) {
 			w := newPlanWorld()
 			w.build(t)
 
-			_, err := verify.Release(t.Context(), loadPolicy(t), coords, w.subjects,
-				verify.SBOMs{Assets: w.sboms(), Planned: tt.planned(w)},
-				pins, w.store.view(), fakeBV{}, discardLog)
+			_, err := verify.Release(t.Context(), loadPolicy(t), coords, w.published(tt.planned(w)), pins,
+				w.store.view(), fakeBV{}, discardLog)
 			if err == nil {
 				t.Fatal("Release accepted what it must refuse")
 			} else if !strings.Contains(err.Error(), tt.want) {

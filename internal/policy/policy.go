@@ -87,10 +87,15 @@ type DecisionTrust struct {
 // Build carries the build-track expectations — all four of
 // verifying-artifacts' comparisons are named here or in Trust.
 type Build struct {
-	BuildTypes       map[string]BuildType `json:"buildTypes"`
-	ResourceURI      *placeholder.Release `json:"resourceUri"`
-	SourceRepository *placeholder.Release `json:"sourceRepository"`
-	TargetLevel      *string              `json:"targetLevel"`
+	BuildTypes map[string]BuildType `json:"buildTypes"`
+	// Refs are the refs a release's build may run at, each a whole ref
+	// once filled for the release. Where a project builds its releases is
+	// an expectation the specification leaves to the verifier, so it is
+	// declared and never derived from the tag.
+	Refs             []placeholder.Release `json:"refs"`
+	ResourceURI      *placeholder.Release  `json:"resourceUri"`
+	SourceRepository *placeholder.Release  `json:"sourceRepository"`
+	TargetLevel      *string               `json:"targetLevel"`
 	// RunnerEnvironments are the runner environments a release's
 	// provenance may carry, compared exactly as the certificate writes
 	// them and never judged (stele#463): which values mean "hosted" is
@@ -260,6 +265,8 @@ var (
 	// notesRefRE is one whole ref: it reaches git as a refspec half, so
 	// a wildcard, a colon or a space would name something else.
 	notesRefRE = regexp.MustCompile(`^refs/[^*: ]+$`)
+	// buildRefRE is one whole branch or tag ref.
+	buildRefRE = regexp.MustCompile(`^refs/(heads|tags)/[^*: ]+$`)
 	repoRE     = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 	// workflowRE is owner/repo/path-to-workflow — the identity shape
 	// every root of trust names.
@@ -462,6 +469,10 @@ func (p *Policy) validateBuild() error {
 		}
 	}
 
+	if err := buildRefs(p.Build.Refs); err != nil {
+		return err
+	}
+
 	if err := releaseField("build.resourceUri", p.Build.ResourceURI); err != nil {
 		return err
 	}
@@ -479,6 +490,39 @@ func (p *Policy) validateBuild() error {
 	}
 
 	return p.validateEnrichment()
+}
+
+// buildRefs validates where the releases are built: at least one ref,
+// each a whole branch or tag ref once filled, and none stated twice. A
+// certificate is held to an entry whole, so an entry that could match
+// more than the one ref it names is refused.
+func buildRefs(refs []placeholder.Release) error {
+	switch {
+	case refs == nil:
+		return errors.New("build.refs is absent — the refs a release may be built at are declared, never derived")
+	case len(refs) == 0:
+		return errors.New("build.refs is empty — a policy admitting no build ref admits no release")
+	}
+
+	for i, r := range refs {
+		field := fmt.Sprintf("build.refs[%d]", i)
+
+		if err := r.Check(field); err != nil {
+			return err
+		}
+
+		// Filled with a well-formed stand-in, so the shape check judges the
+		// template's own syntax, not the placeholders.
+		if !buildRefRE.MatchString(r.For("o", "r", "v1", "1")) {
+			return fmt.Errorf("%s must be a full ref under refs/heads/ or refs/tags/, with no wildcard", field)
+		}
+
+		if slices.Contains(refs[:i], r) {
+			return fmt.Errorf("%s is stated twice — one ref, one entry", field)
+		}
+	}
+
+	return nil
 }
 
 // runnerEnvironments validates the declared runner stance: present, and

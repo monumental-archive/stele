@@ -70,7 +70,7 @@ func TestEvidenceSays(t *testing.T) {
 	})
 	e := newAssertEnv(clitest.NewEnv(t))
 	e.proves(attestorBV{payload: okStatement})
-	e.reverifies(passDeep{})
+	e.passesDeep()
 	e.reads(clitest.SnapshotAt(t, deep.snap))
 
 	holdAssertSays(t, map[string]assertSays{

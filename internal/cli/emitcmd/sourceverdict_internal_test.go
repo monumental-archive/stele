@@ -572,8 +572,8 @@ var goldenPredicate = filepath.Join("testdata", "emit-vsa-predicate.golden")
 
 // TestEmitVSARequiresThePublishedSourceVerdict (stele#468): `emit vsa`
 // no longer writes a source verdict. Where one is owed it requires the
-// published envelope and refuses unless it binds the release's own
-// commit; where none is owed it is byte-for-byte what it was.
+// published envelope, and a release built from another commit than the
+// one it binds is refused; where none is owed it is byte-for-byte what it was.
 func TestEmitVSARequiresThePublishedSourceVerdict(t *testing.T) {
 	t.Run("owed and absent is refused by name", func(t *testing.T) {
 		w := newSourceWorld(t)
@@ -581,7 +581,7 @@ func TestEmitVSARequiresThePublishedSourceVerdict(t *testing.T) {
 
 		run := w.emitVSA(t, sourcePolicy(t, true), "")
 		const want = "stele emit vsa: --source-verdict is required: the policy owes a source verdict for the tag, " +
-			"and this verdict holds the published one against the release's commit\n"
+			"and this verdict holds the published one against the tag's commit\n"
 		if run.Code != command.ExitUsage || run.Stderr != want {
 			t.Fatalf("Run = %d, stderr %q", run.Code, run.Stderr)
 		}
@@ -605,21 +605,15 @@ func TestEmitVSARequiresThePublishedSourceVerdict(t *testing.T) {
 		}
 	})
 
-	t.Run("present with a commit after the release's is refused by name", func(t *testing.T) {
-		boundElsewhere(t, strings.Repeat("0", 40))
-	})
-
-	t.Run("present with a commit before the release's is refused by name", func(t *testing.T) {
-		boundElsewhere(t, strings.Repeat("f", 40))
-	})
+	t.Run("present, and the release built from another commit", builtElsewhere)
 
 	t.Run("not owed and absent writes the same bytes as before", notOwedIsUnchanged)
 }
 
-// boundElsewhere: the release's own provenance names other, not the commit
-// the published verdict binds.
-func boundElsewhere(t *testing.T, other string) {
-	t.Helper()
+// builtElsewhere: the release's own provenance names other, not the tag's
+// commit, which the published verdict binds.
+func builtElsewhere(t *testing.T) {
+	other := strings.Repeat("f", 40)
 
 	w := newSourceWorld(t)
 	w.build(t)
@@ -630,8 +624,8 @@ func boundElsewhere(t *testing.T, other string) {
 
 	run := w.emitVSA(t, sourcePolicy(t, true), env)
 
-	want := "the published source verdict binds " + clitest.ReleaseTag + " to commit " + w.commit +
-		", but the release was built from " + other
+	want := "verify: app.tar.gz: provenance attests source revision " + other + ", and " + clitest.ReleaseTag +
+		" is commit " + w.commit
 	if run.Code != command.ExitRefused || !strings.Contains(run.Stderr, want) {
 		t.Fatalf("Run = %d, stderr %q — want %q", run.Code, run.Stderr, want)
 	}
@@ -769,7 +763,18 @@ func TestEmitVSASourceVerdictRefusals(t *testing.T) {
 			command.ExitUsage,
 			"flag provided but not defined: -machinery-version",
 		},
-		{"owed without a clone", owed, garbage, []string{"--git-dir", ""}, command.ExitUsage, "--git-dir is required"},
+		{
+			"no clone", notOwed, "",
+			[]string{"--git-dir", ""},
+			command.ExitUsage,
+			"--git-dir is required: the release's provenance must name the commit its tag points at\n",
+		},
+		{
+			"a clone without the tag", notOwed, "",
+			[]string{"--tag", "v9.9.9"},
+			command.ExitRefused,
+			"emit: tag v9.9.9 is not in the clone — fetch it\n",
+		},
 		{
 			"an unreadable policy", nil, "",
 			[]string{"--policy", "/nonexistent"},
@@ -780,7 +785,7 @@ func TestEmitVSASourceVerdictRefusals(t *testing.T) {
 			"the clone cannot be opened", owed, garbage,
 			[]string{"--git-dir", "/nonexistent"},
 			command.ExitRefused,
-			"emit: published source verdict:",
+			"emit: ",
 		},
 	}
 
