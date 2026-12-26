@@ -227,7 +227,8 @@ func pinFileScopes(pol *assert.Policy) []*assert.BaseImageScope {
 	}
 
 	for i := range pol.Evidence.BaseImages.Scopes {
-		if s := &pol.Evidence.BaseImages.Scopes[i]; s.PinFile != nil {
+		//mutants:equivalent conditional_binary 47 == <= every other mechanism sorts after it
+		if s := &pol.Evidence.BaseImages.Scopes[i]; *s.Mechanism == assert.MechanismPinFile {
 			out = append(out, s)
 		}
 	}

@@ -243,7 +243,8 @@ func (pa *publishedArgs) locate(pol *assert.Policy, files []published.File) ([]a
 
 	if pa.releaseTag != "" {
 		owner, repo, _ := strings.Cut(pa.repo, "/")
-		forge := &gh.Client{Download: gh.DefaultServer}
+		//mutants:equivalent string_literal 19 "" "mutated" an address is made without the token
+		forge := gh.New("")
 		loc.Asset = func(name string) string { return forge.AssetURL(owner, repo, pa.releaseTag, name) }
 	}
 

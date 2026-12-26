@@ -1157,7 +1157,6 @@ type tagTrust struct {
 }
 
 // Verify implements assert.TagVerifier.
-
 func (t tagTrust) Verify(ctx context.Context, payload, signature []byte, floor string) (assert.TagProof, error) {
 	verdict, err := t.v.VerifyTag(ctx, payload, signature, t.id, trust.TagFloor(floor))
 	if err != nil {

@@ -281,7 +281,8 @@ func (f liveSignerForge) OnDefaultBranch(ctx context.Context, owner, repo, sha s
 
 // signerForgeOf is the live reconciliation forge over the run's forge
 // client and git session, and the web origin certificates name that
-// forge by: the server the client was built for (Client.Download).
+// forge by: the server the client was built for (Client.Download is
+// that origin, by NewForServer's construction).
 func signerForgeOf(forge gh.Forge, git *gitfetch.Session) (liveSignerForge, string, error) {
 	c, ok := forge.(*gh.Client)
 	if !ok {
