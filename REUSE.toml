@@ -30,3 +30,21 @@ path = ["internal/cargodeny/testdata/iiif-server-advisories.jsonl"]
 precedence = "override"
 SPDX-FileCopyrightText = "NONE"
 SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+# The Dockerfile of sigstore/fulcio, under the notice at its head.
+path = ["internal/assert/testdata/pins/fulcio.Dockerfile.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright 2021 The Sigstore Authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = [
+  # docker/pgrx-base-images.toml of monumental-archive/.github.
+  "internal/assert/testdata/pins/pgrx-base-images.toml.txt",
+  # crates/lab-pg/schema.snapshot.sql of monumental-archive/release-lab.
+  "internal/derive/testdata/release-lab-schema.sql.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Carl Allen"
+SPDX-License-Identifier = "0BSD"
