@@ -31,7 +31,7 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 		return append([]string{
 			"emit", "vsa",
 			"--policy", px.Policy, "--trusted-root", px.Root,
-			"--repo", "acme/widget", "--tag", clitest.ReleaseTag,
+			"--repo", "acme/widget", "--tag", clitest.ReleaseTag, "--git-dir", "the-seam-names-it",
 			"--subjects", manifests.Subjects, "--sboms", manifests.SBOMs,
 			"--signer-digest", clitest.SignerPin, "--machinery-digest", clitest.MachineryPin,
 			"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",
@@ -40,6 +40,7 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 
 	t.Run("to a named file", func(t *testing.T) {
 		e := scriptedEmit(t, w.BV, w.Store)
+		e.tagsRelease()
 
 		out := filepath.Join(t.TempDir(), "vsa.json")
 
@@ -69,6 +70,7 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 
 	t.Run("to the stream when unnamed", func(t *testing.T) {
 		e := scriptedEmit(t, w.BV, w.Store)
+		e.tagsRelease()
 
 		var stdout, stderr bytes.Buffer
 
@@ -81,12 +83,13 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 		}
 
 		if !strings.Contains(stdout.String(), clitest.ReleaseRev) {
-			t.Errorf("stdout = %q, want the folded source revision reported", stdout.String())
+			t.Errorf("stdout = %q, want the source revision reported", stdout.String())
 		}
 	})
 
 	t.Run("an unwritable --out refuses", func(t *testing.T) {
 		e := scriptedEmit(t, w.BV, w.Store)
+		e.tagsRelease()
 
 		var stdout, stderr bytes.Buffer
 
@@ -106,6 +109,7 @@ func TestEmitVSAWritesThePredicate(t *testing.T) {
 func TestEmitVSAWithAPlan(t *testing.T) {
 	w := clitest.NewReleaseWorld()
 	e := scriptedEmit(t, w.BV, w.Store)
+	e.tagsRelease()
 
 	px := clitest.NewInputs(t)
 	subjects := w.Manifests(t).Subjects
@@ -124,7 +128,7 @@ func TestEmitVSAWithAPlan(t *testing.T) {
 	code := e.run(t.Context(), []string{
 		"emit", "vsa",
 		"--policy", px.Policy, "--trusted-root", px.Root,
-		"--repo", "acme/widget", "--tag", clitest.ReleaseTag,
+		"--repo", "acme/widget", "--tag", clitest.ReleaseTag, "--git-dir", "the-seam-names-it",
 		"--subjects", subjects, "--sboms", sboms, "--inventories", plan,
 		"--signer-digest", clitest.SignerPin, "--machinery-digest", clitest.MachineryPin,
 		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",

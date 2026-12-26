@@ -26,6 +26,7 @@ const (
     "buildTypes": {
       "https://actions.github.io/buildtypes/workflow/v1": {"externalParameterKeys": ["workflow"]}
     },
+    "refs": ["refs/tags/{tag}"],
     "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
     "sourceRepository": "https://github.com/{owner}/{repo}",
     "targetLevel": "SLSA_BUILD_LEVEL_3",
@@ -35,6 +36,7 @@ const (
     "buildTypes": {
       "https://actions.github.io/buildtypes/workflow/v1": {"externalParameterKeys": ["workflow"]}
     },
+    "refs": ["refs/tags/{tag}"],
     "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
     "sourceRepository": "https://github.com/{owner}/{repo}",
     "targetLevel": "SLSA_BUILD_LEVEL_3",
@@ -208,6 +210,13 @@ func TestLoadRefusals(t *testing.T) {
 			"policy: issuer must be present and https",
 		},
 		{"no trust", document(issuerMember), "policy: trust is absent"},
+		{
+			"a build that narrows a listing the evidence section replaces",
+			document(issuerMember, trustMember, evidenceMember("", ""), strings.Replace(buildMember,
+				`"refs": `, `"artifacts": ["{repo}-*"], "refs": `, 1)),
+			"policy: build.artifacts narrows the forge's listing, and this policy's evidence section says what a release" +
+				" holds",
+		},
 		{
 			"a section's own rule, in the sections verify reads", document(issuerMember, trustMember, `"build": {}`),
 			"policy: build.buildTypes is absent or empty — a verifier accepting no buildType verifies nothing",

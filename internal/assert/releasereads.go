@@ -71,7 +71,17 @@ func NewReleaseView(forge gh.Forge, owner, repo, tag string) *ReleaseView {
 // Assets lists the names of the release's assets.
 func (r *ReleaseView) Assets(ctx context.Context) ([]string, error) {
 	a := r.assets.ask(r.at, func() ([]string, error) {
-		return r.forge.ReleaseAssets(ctx, r.at.Owner, r.at.Repo, r.at.Tag)
+		listed, err := r.forge.ReleaseAssets(ctx, r.at.Owner, r.at.Repo, r.at.Tag)
+		if err != nil {
+			return nil, err
+		}
+
+		names := make([]string, 0, len(listed))
+		for _, a := range listed {
+			names = append(names, a.Name)
+		}
+
+		return names, nil
 	})
 
 	return a.value, a.err

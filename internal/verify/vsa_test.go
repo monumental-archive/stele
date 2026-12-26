@@ -52,7 +52,8 @@ func newVSAWorld() *vsaWorld {
 	return w
 }
 
-func (w *vsaWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
+// assemble builds the store from the world's statement.
+func (w *vsaWorld) assemble(t *testing.T) {
 	t.Helper()
 
 	bundle := (&fakeBundle{
@@ -63,10 +64,15 @@ func (w *vsaWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
 	w.store = fakeStore{bundles: map[string][]verify.StoredBundle{
 		w.appSHA: {{URI: "https://store.example/vsa", Bundle: bundle}},
 	}}
+}
+
+func (w *vsaWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
+	t.Helper()
+	w.assemble(t)
 
 	return verify.VSA(
 		t.Context(),
-		loadPolicy(t), coords, w.subjects, pins, w.store.view(), fakeBV{}, discardLog, verify.EnrichmentDemand{},
+		loadPolicy(t), coords, exactly(w.subjects), pins, w.store.view(), fakeBV{}, discardLog, verify.EnrichmentDemand{},
 	)
 }
 
@@ -130,8 +136,8 @@ func TestVSALevelsAreWhatEverySubjectClaims(t *testing.T) {
 				store.bundles[sha] = []verify.StoredBundle{{URI: "https://store.example/vsa", Bundle: bundle}}
 			}
 
-			verdict, err := verify.VSA(t.Context(), loadPolicy(t), coords, subjects, pins, store.view(), fakeBV{}, discardLog,
-				verify.EnrichmentDemand{})
+			verdict, err := verify.VSA(t.Context(), loadPolicy(t), coords, exactly(subjects), pins, store.view(), fakeBV{},
+				discardLog, verify.EnrichmentDemand{})
 			if err != nil {
 				t.Fatalf("VSA = %v", err)
 			}
@@ -157,7 +163,7 @@ func TestVSASignedByTheProvenanceSigner(t *testing.T) {
 	}).bytes(t)
 	store := fakeStore{bundles: map[string][]verify.StoredBundle{w.appSHA: {{URI: "u", Bundle: bundle}}}}
 
-	_, err := verify.VSA(t.Context(), loadPolicy(t), coords, w.subjects, pins, store.view(), fakeBV{}, discardLog,
+	_, err := verify.VSA(t.Context(), loadPolicy(t), coords, exactly(w.subjects), pins, store.view(), fakeBV{}, discardLog,
 		verify.EnrichmentDemand{})
 	if err == nil || !strings.Contains(err.Error(), "verdict bundle refused") {
 		t.Errorf("VSA = %v, want the build signer's verdict refused", err)

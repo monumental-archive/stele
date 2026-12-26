@@ -197,6 +197,7 @@ func TestEmitChainGitOpenFailure(t *testing.T) {
 
 func TestEmitVSARefusalExitsOne(t *testing.T) {
 	e := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{Err: errors.New("store torn")})
+	e.tagsRelease()
 
 	px := clitest.NewInputs(t)
 
@@ -205,7 +206,7 @@ func TestEmitVSARefusalExitsOne(t *testing.T) {
 	code := e.run(t.Context(), []string{
 		"emit", "vsa",
 		"--policy", px.Policy, "--trusted-root", px.Root,
-		"--repo", "acme/widget", "--tag", "v1.2.3",
+		"--repo", "acme/widget", "--tag", "v1.2.3", "--git-dir", "the-seam-names-it",
 		"--subjects", px.Subjects, "--sboms", px.Subjects,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 		"--policy-uri", "https://github.com/acme/canon/blob/x/slsa/policy.json",

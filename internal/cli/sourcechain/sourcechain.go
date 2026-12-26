@@ -87,7 +87,7 @@ func ReadVerdict(
 ) (*verify.SourceVSAVerdict, error) {
 	commit, _, err := FindTag(ctx, h.tags, c.Tag)
 	if err != nil {
-		return nil, fmt.Errorf("verify: %w", err)
+		return nil, fmt.Errorf("verify: source verdict: %w", err)
 	}
 
 	return verify.SourceVSA(ctx, vp, c, pins, commit, h.chains, envelope, bv)
@@ -99,7 +99,7 @@ func ReadVerdict(
 func FindTag(ctx context.Context, g Tags, tag string) (string, *gitrepo.TagObject, error) {
 	refs, err := g.TagRefs(ctx)
 	if err != nil {
-		return "", nil, fmt.Errorf("source verdict: %w", err)
+		return "", nil, err
 	}
 
 	for _, ref := range refs {
@@ -109,13 +109,13 @@ func FindTag(ctx context.Context, g Tags, tag string) (string, *gitrepo.TagObjec
 
 		target, obj, rerr := g.ResolveTag(ctx, ref)
 		if rerr != nil {
-			return "", nil, fmt.Errorf("source verdict: %w", rerr)
+			return "", nil, rerr
 		}
 
 		return target, obj, nil
 	}
 
-	return "", nil, fmt.Errorf("source verdict: tag %s is not in the clone — fetch it", tag)
+	return "", nil, fmt.Errorf("tag %s is not in the clone — fetch it", tag)
 }
 
 // TagIdentity is the one reading of the tags policy's signer: the

@@ -133,7 +133,8 @@ func (w *enrichWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
 func (w *enrichWorld) runDemand(t *testing.T, d verify.EnrichmentDemand) (*verify.VSAVerdict, error) {
 	t.Helper()
 
-	return verify.VSA(t.Context(), w.policy, coords, w.subjects, pins, w.store(t).view(), fakeBV{}, discardLog, d)
+	return verify.VSA(t.Context(), w.policy, coords, exactly(w.subjects), pins, w.store(t).view(), fakeBV{}, discardLog,
+		d)
 }
 
 func (w *enrichWorld) store(t *testing.T) fakeStore {

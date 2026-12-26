@@ -108,6 +108,10 @@ func (d *Document) validate() error {
 		return err
 	}
 
+	if err := d.validateArtifacts(); err != nil {
+		return err
+	}
+
 	if err := d.validateEnrichment(); err != nil {
 		return err
 	}
@@ -125,6 +129,18 @@ func (d *Document) validate() error {
 	}
 
 	return d.validateReachable()
+}
+
+// validateArtifacts holds a policy to one statement of what a release
+// holds: its own manifest, or the forge's listing and what of it the
+// build claims.
+func (d *Document) validateArtifacts() error {
+	if d.Build != nil && d.Build.Artifacts != nil && d.Evidence != nil {
+		return errors.New("build.artifacts narrows the forge's listing, and this policy's evidence section says what" +
+			" a release holds")
+	}
+
+	return nil
 }
 
 // validateEnrichment holds build.enrichment to the identity that signs

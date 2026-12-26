@@ -1,0 +1,282 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "subject": [
+    {
+      "name": "./mise-v2026.12.16-freebsd-x64",
+      "digest": {
+        "sha256": "884b8a3b50758c0012243b00869774e90339b14acadc5f0c6f41095a1017bbe0"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-freebsd-x64.tar.gz",
+      "digest": {
+        "sha256": "81088d5e08321cec80c2eb0c087bcfd18ea8dcd968b72a32adad9c162bd6ba31"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-freebsd-x64.tar.xz",
+      "digest": {
+        "sha256": "b917d947c068c5c1c29ba153c7afb54ee4b0d605f68fe3235ca699c1807f2441"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-freebsd-x64.tar.zst",
+      "digest": {
+        "sha256": "310d6dcec7dc79761ef51ad9041292dc4b87eb6a36a4680b574eaa323059b5db"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-arm64",
+      "digest": {
+        "sha256": "2080b1cbac90a3a6304233138ef5387229c03da188a063cc1aa3ff02b532ce2f"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-arm64-musl",
+      "digest": {
+        "sha256": "248ff967c1ef1a96ea69fe4aa94c138c5b86fa00ac3c2feae7774fb1f4cc079e"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-arm64-musl.tar.gz",
+      "digest": {
+        "sha256": "c11d6d4fcf3b59ec5e34d72385e43213f4f6be88a66a11cf56e887d23b0c26d2"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-arm64-musl.tar.xz",
+      "digest": {
+        "sha256": "a6728f8b974ed2075cc4dc8452131756325cc70c5bd34f58bd5187763d42303a"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-arm64-musl.tar.zst",
+      "digest": {
+        "sha256": "2020cd285029dab56622eb5df25c96444eded754cb73dd8ae3c0a8d0da017842"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-arm64.tar.gz",
+      "digest": {
+        "sha256": "884853a17131ca2ea2de6c418d5ac1c7307ac298203d18cb2e3444226ea297fc"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-arm64.tar.xz",
+      "digest": {
+        "sha256": "d0a22afb7d2be72cbdeb796dfe5de92c41a8d2515d37fcfeea45e7a85c6ed29a"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-arm64.tar.zst",
+      "digest": {
+        "sha256": "c459d2c8538386116207025c6bfc437b43d3f801c02413ce9339a9119413cea1"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-armv7",
+      "digest": {
+        "sha256": "d7f19fbd84bd1eb1f1ab54c06c855fea9bf539cd6cc53a70926addd907575b56"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-armv7-musl",
+      "digest": {
+        "sha256": "9d2ea62250edc2b3b3c25f3ec7776e34a9f13463caab31829b3dae68572acf6c"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-armv7-musl.tar.gz",
+      "digest": {
+        "sha256": "5aad0ecb8a5b34dc777f97c3dbb03e6269c48c3b1e7c724048695bed3052c82d"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-armv7-musl.tar.xz",
+      "digest": {
+        "sha256": "72a8fda66ebf7bbe922a34983d09516ec1430dc91e195230e19c3d4037cfb7a0"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-armv7-musl.tar.zst",
+      "digest": {
+        "sha256": "2778362eb7dc4253d738189c2e8103cb4d7055b205f3f9888b701306c9da3219"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-armv7.tar.gz",
+      "digest": {
+        "sha256": "ed0aa65e021083d3e205228b0f6bc28fd6f7c9e5bfa2700f346cbb7fb8b56c6c"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-armv7.tar.xz",
+      "digest": {
+        "sha256": "091db1233521dc0acd1c4a374b37678447fd9804a1de94143088103af25db05f"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-armv7.tar.zst",
+      "digest": {
+        "sha256": "e4baa9e55481a59c6394736ec60122be5f1e25c3a7449088d8e9c945aacca7d8"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-x64",
+      "digest": {
+        "sha256": "18b1203efc742337a38bac69d0ad0e083ac1209c1f0f5ba63d69cce79d5cc3c5"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-x64-musl",
+      "digest": {
+        "sha256": "a2d7f681e9e704a519f2e95f61f9602cc7977b33c58411667575e3974981debf"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-x64-musl.tar.gz",
+      "digest": {
+        "sha256": "a19514b3e813d5352a5399372dcfbb128d3041429491f2d743091253ef1f780e"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-x64-musl.tar.xz",
+      "digest": {
+        "sha256": "37219f036a79c154d4dffd12bf68ede23c75694c6ff9ceb48f99075cda118b26"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-x64-musl.tar.zst",
+      "digest": {
+        "sha256": "f155849918077bbd4da87f6ef8ffac576035829e243a50cd9fc7a552074d26ac"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-x64.tar.gz",
+      "digest": {
+        "sha256": "93ceecf987ea3d09a4fc609ffca05e1d9ec2e368f2e6615c85003d9cb1bdc041"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-x64.tar.xz",
+      "digest": {
+        "sha256": "f3830b2dfbab0b7cf2c8272c7c3ab1ba0978e6fee0e23d34f674dd903b7fd4bf"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-linux-x64.tar.zst",
+      "digest": {
+        "sha256": "704365805565aa6f366efdcd651104461167a595657bcd562139395dbcdb3872"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-macos-arm64",
+      "digest": {
+        "sha256": "a1dfc4c8035be4b7d49f7c059cc5a665c218076b190fd05bec1965667d598eea"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-macos-arm64.tar.gz",
+      "digest": {
+        "sha256": "3ec9e272d3ece7deaa1170ffd962bea577cd5ed48ee26dcc1b7f7e821549824b"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-macos-arm64.tar.xz",
+      "digest": {
+        "sha256": "0c1d488f8868b22feb41f5e246402d6c6286ed660af0eb9b3d09903016027980"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-macos-arm64.tar.zst",
+      "digest": {
+        "sha256": "c493cdb36343b9a0d8a340d98e6d614bcfc8c31b70bd801609c847ac78dca467"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-macos-x64",
+      "digest": {
+        "sha256": "248ceb83def1a85710169efc05f4e177058da86c2aa283c09b94a06066657bd3"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-macos-x64.tar.gz",
+      "digest": {
+        "sha256": "934b31d4a875680fc4e1c5fb18b7328912c37f96e91473371e51a1f7bf0a9494"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-macos-x64.tar.xz",
+      "digest": {
+        "sha256": "0a8f74bf52edaf965f417638745ca232fc14485a468c7188810f0f0f3d7daed2"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-macos-x64.tar.zst",
+      "digest": {
+        "sha256": "9c8ae7e36ac4dc5f05417230bffdab9ff06571f0f1c78a79bc9b944747d1dda9"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-windows-arm64.exe",
+      "digest": {
+        "sha256": "9d77e1b7305f8b93284e6306cf9e11ce2dde937684cae7c19c53c300061678b4"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-windows-arm64.zip",
+      "digest": {
+        "sha256": "a6321c458612991f5dd799633f2f2c9b7f962a5a1fde0800c99ff71213cbe3ea"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-windows-x64.exe",
+      "digest": {
+        "sha256": "9472c25ed643ddf66f0a87f00a5e662fcbfeff41aa3993c43991bdc22b05203e"
+      }
+    },
+    {
+      "name": "./mise-v2026.12.16-windows-x64.zip",
+      "digest": {
+        "sha256": "ae81de5ebda7814c01562091dddf047068d65a78d4dc3517445b7ada71172619"
+      }
+    }
+  ],
+  "predicateType": "https://slsa.dev/provenance/v1",
+  "predicate": {
+    "buildDefinition": {
+      "buildType": "https://actions.github.io/buildtypes/workflow/v1",
+      "externalParameters": {
+        "workflow": {
+          "ref": "refs/tags/v2026.12.16",
+          "repository": "https://github.com/jdx/mise",
+          "path": ".github/workflows/release.yml"
+        }
+      },
+      "internalParameters": {
+        "github": {
+          "event_name": "push",
+          "repository_id": "586920414",
+          "repository_owner_id": "216188",
+          "runner_environment": "github-hosted"
+        }
+      },
+      "resolvedDependencies": [
+        {
+          "uri": "git+https://github.com/jdx/mise@refs/tags/v2026.12.16",
+          "digest": {
+            "gitCommit": "03cab07e3ed0360829d851617d263547d9898008"
+          }
+        }
+      ]
+    },
+    "runDetails": {
+      "builder": {
+        "id": "https://github.com/jdx/mise/.github/workflows/release.yml@refs/tags/v2026.12.16"
+      },
+      "metadata": {
+        "invocationId": "https://github.com/jdx/mise/actions/runs/51368954256/attempts/1"
+      }
+    }
+  }
+}
