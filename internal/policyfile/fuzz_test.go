@@ -22,6 +22,7 @@ func FuzzLoad(f *testing.F) {
 
 	f.Add(b)
 	f.Add([]byte(`{}`))
+	f.Add([]byte(`{"surprise": true}`))
 	f.Add([]byte(`{"evidence": {}}`))
 	f.Add([]byte(`null`))
 	f.Add([]byte(`{`))
