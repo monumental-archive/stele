@@ -167,9 +167,10 @@ the honest place to say so is where the document is read:
   declared: one vocabulary, stated twice and differently.
 - `evidence.sourceVerdictBundle` declared while `tags` is absent: a
   source verdict binds a signed tag, and the policy owes none.
-- `blastRadius.canary` naming a release before its repository's start in
-  `releasesFrom`: a release before the start is never scanned, so the
-  canary could never be found.
+- `blastRadius.canary` naming a release `tags.tagPattern` does not
+  select, where `tags` is declared, or one before its repository's start
+  in `releasesFrom`: neither is ever scanned, so the canary could never
+  be found.
 - `build.targetLevel` or a protected branch's `targetLevel` above what
   any `slsaRootsOfTrust` entry is trusted to, where that map is
   declared: every judgment would cap below the demand.
@@ -1153,9 +1154,15 @@ vex-subjects`.
   excluded.
 - A release or tag **at or after** the start owes everything this policy
   declares, in the one shape this build reads.
+- The start bounds release tags, and [`tags.tagPattern`](#the-tags-section)
+  says which tags those are, in every one of these walks. A published
+  release under any other tag is not judged whatever the start: no
+  finding, no cell, and the walks over published releases log how many
+  there were per repository. A policy with no `tags` section declares no
+  pattern, and every published release is a release tag.
 - The comparison is version order, so a prerelease of the start is
-  before it. A tag that is no version is judged. An entry that is no
-  version is refused at load.
+  before it. A tag that is no version is judged where the pattern
+  selects it. An entry that is no version is refused at load.
 
 What a policy asks for changes, and a published release does not. An
 organisation that adds an obligation, or whose [evidence
@@ -1704,8 +1711,9 @@ Optional; required to run `stele assert blast-radius`:
   gate.
 - `canary` — the pinned release that must yield its known advisory,
   or the scanner cannot see and the walk refuses to judge. It is
-  scanned like any other release, so one before its repository's start
-  ([`releasesFrom`](#releasesfrom)) could never be found and is refused
+  scanned like any other release, so one `tags.tagPattern` does not
+  select, or one before its repository's start
+  ([`releasesFrom`](#releasesfrom)), could never be found and is refused
   when the policy loads.
 - `vexAuthor` — who asserts the statements of a VEX document the org
   derives (`stele derive vex`, stele#397): OpenVEX's `author`, an
@@ -1724,12 +1732,12 @@ Optional; required to run `stele assert blast-radius`:
   document instead, and a derivation asked for a form the policy does
   not template refuses by name.
 - `supported` — which releases the org still answers for. Optional;
-  absent, every release from its repository's start does and every
-  finding gates. The
-  one value is `latest-release`: only each repository's newest stable
-  release receives fixes (the roll-forward policy a `SECURITY.md`
-  states as "only the latest release is supported"). Any other value
-  refuses at load.
+  absent, every judged release ([`releasesFrom`](#releasesfrom)) does
+  and every finding gates. The one value is
+  `latest-release`: only each repository's newest stable release
+  receives fixes (the roll-forward policy a `SECURITY.md` states as
+  "only the latest release is supported"). Any other value refuses at
+  load.
 
 ### Superseded releases
 
@@ -2055,8 +2063,8 @@ A line matching no finding is sorted by what the run could SEE
 - the check ran and was clean → **stale**, a retirement candidate;
 - the check never ran in this run → **unexercised**, and the run says
   nothing about it. A single-repository walk answers only for that
-  repository, and a release or tag before its repository's start was
-  never asked anything.
+  repository, and a release or tag outside `tags.tagPattern` or before
+  its repository's start was never asked anything.
 
 Both are reported, neither fails: red means evidence is missing, not
 that the paperwork lags.
@@ -2305,7 +2313,11 @@ precondition. Declared means every field, validated strictly:
 }
 ```
 
-- `tagPattern` — which tag refs are release tags.
+- `tagPattern` — which tags are release tags. It bounds every walk over
+  releases, not this one alone: `assert evidence`, `assert blast-radius`
+  and `derive vex-subjects` judge no published release whose tag it does
+  not select, and [`releasesFrom`](#releasesfrom) then says from which
+  release tag on.
 
 - `taggerName` — the minting role's tagger name; an identity from
   policy, never a literal in code.

@@ -404,3 +404,51 @@ func TestBlastRadiusBeforeTheStart(t *testing.T) {
 		})
 	}
 }
+
+// TestBlastRadiusOutsideThePattern (stele#677): a published release
+// whose tag is no release tag is not scanned and is only counted, and
+// the same corpus under a policy that declares no pattern reddens on it.
+func TestBlastRadiusOutsideThePattern(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		policy    string
+		want, log []string
+	}{
+		"outside it": {
+			policy: selectingVersions(blastPolicyJSON),
+			log:    []string{"assert: blast-radius: widget: 1 published release(s) outside tags.tagPattern, not judged"},
+		},
+		"no pattern declared": {policy: blastPolicyJSON, want: []string{"widget@pkg-v1.0.0"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := blastForge()
+			f.tags["widget"] = []string{"pkg-v1.0.0", "v1.0.0"}
+			f.assets["widget@pkg-v1.0.0"] = []string{"old.spdx.json"}
+			f.assetBytes["widget@pkg-v1.0.0"] = map[string]string{"old.spdx.json": `{"spdxVersion": "SPDX-2.2"}`}
+
+			var log logged
+
+			rep, err := assert.BlastRadius(t.Context(), mustPolicy(t, tt.policy), orgPop(t, f, nil), f, canaryOnly,
+				decided(t, canaryScan, "serde", "1.0.0"), report.NewJournal(), log.logf)
+			if err != nil {
+				t.Fatalf("BlastRadius = %v", err)
+			}
+
+			var subjects []string
+			for _, fd := range rep.Findings() {
+				subjects = append(subjects, fd.Subject)
+			}
+
+			if !slices.Equal(subjects, tt.want) {
+				t.Errorf("findings on %v, want %v", subjects, tt.want)
+			}
+
+			if !slices.Equal(log.outside, tt.log) {
+				t.Errorf("logged %q, want %q", log.outside, tt.log)
+			}
+		})
+	}
+}

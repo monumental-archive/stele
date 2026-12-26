@@ -57,7 +57,8 @@ type Policy struct {
 	Population *population.Declaration
 	// ReleasesFrom is each repository's first judged release
 	// (stele#677). It sits at the ROOT because every walk over releases
-	// or release tags reads it, whatever section it judges by.
+	// or release tags reads it, through ReleaseTags, whatever section
+	// it judges by.
 	ReleasesFrom ReleaseStarts
 	// Evidence declares what a release publishes and how each asset is
 	// named. Absent, whoever needs it asks EvidenceSection, which
@@ -362,7 +363,8 @@ func relativeDir(dir string) error {
 // a DECLARED obligation: the whole section is absent for orgs that
 // do not sign tags, never a precondition.
 type TagsPolicy struct {
-	// TagPattern selects the release tags among all tag refs.
+	// TagPattern selects the release tags, for every walk over releases
+	// or tag refs. ReleaseTags is its one reader.
 	TagPattern *string `json:"tagPattern"`
 	// TaggerName is the minting role's tagger name — an identity from
 	// policy, never a literal in code.

@@ -1,10 +1,10 @@
 // The evidence walk: nothing ships unattested. For every non-draft
-// release of every repository in the population, from the repository's
-// declared start on (ReleaseStarts), the classes the release DECLARED
-// (its contract) resolve through the policy into required assets, and
-// every subject the attached bundles cover must carry a VSA in the
-// attestation store: a verdict over exactly what the evidence covers,
-// with no second derivation of the subject set.
+// release of every repository in the population that the policy judges
+// (ReleaseTags), the classes the release DECLARED (its contract)
+// resolve through the policy into required assets, and every subject
+// the attached bundles cover must carry a VSA in the attestation store:
+// a verdict over exactly what the evidence covers, with no second
+// derivation of the subject set.
 //
 // The two report-not-fail categories are typed, not interchangeable
 // (the report package's exception law): debt is a human-declared
@@ -56,8 +56,9 @@ func Evidence(
 	}
 
 	w := &evidenceWalk{
-		pol: e, tags: pol.Tags, starts: pol.ReleasesFrom, signer: pol.ProvenanceSigner,
-		org: pop.Owner(), subject: pop.Subject(),
+		pol: e, tags: pol.Tags, signer: pol.ProvenanceSigner,
+		judged: pol.ReleaseTags().Published("assert: evidence", log),
+		org:    pop.Owner(), subject: pop.Subject(),
 		forge: forge, attestor: att, full: full, j: j, log: log,
 	}
 
@@ -96,9 +97,10 @@ func Evidence(
 }
 
 type evidenceWalk struct {
-	pol    *EvidencePolicy
-	tags   *TagsPolicy
-	starts ReleaseStarts
+	pol  *EvidencePolicy
+	tags *TagsPolicy
+	// judged picks one repository's judged releases out of its listing.
+	judged func(repo string, published []string) []string
 	// signer is the provenance signer a rolling image is held to.
 	signer   *placeholder.Repository
 	org      string
@@ -120,11 +122,7 @@ func (w *evidenceWalk) repo(ctx context.Context, repo string) error {
 		return fmt.Errorf("assert: releases of %s/%s: %w", w.org, repo, err)
 	}
 
-	for _, tag := range tags {
-		if !w.starts.Judged(repo, tag) {
-			continue
-		}
-
+	for _, tag := range w.judged(repo, tags) {
 		if err := w.release(ctx, repo, tag); err != nil {
 			return err
 		}
