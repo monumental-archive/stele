@@ -28,6 +28,16 @@ import (
 const (
 	enrSource    = "1111111111111111111111111111111111111111"
 	enrMachinery = "2222222222222222222222222222222222222222"
+
+	// enrBases pins two keys, and the canon's invocation declares one.
+	enrBases = `[build]
+"14" = "postgres:14@sha256:aa"
+"16" = "postgres:16@sha256:cc"
+
+[smoke]
+"14" = "postgres:14-t@sha256:bb"
+"16" = "postgres:16-t@sha256:dd"
+`
 )
 
 // enrPolicy is a policy owing the canon's enrichment names.
@@ -63,11 +73,10 @@ func newEnrWorld(t *testing.T) *enrWorld {
 	files := filepath.Join("snap", "acme", "widget", "files", enrSource)
 
 	clitest.WriteTree(t, dir, map[string]string{
-		"canon/slsa/policy.json":   enrPolicy(true),
-		"canon/slsa/no-build.json": enrPolicy(false),
-		"canon/mise/mise.lock":     "lock",
-		"canon/docker/pgrx-base-images.toml": "[build]\n\"14\" = \"postgres:14@sha256:aa\"\n" +
-			"[smoke]\n\"14\" = \"postgres:14-t@sha256:bb\"\n",
+		"canon/slsa/policy.json":               enrPolicy(true),
+		"canon/slsa/no-build.json":             enrPolicy(false),
+		"canon/mise/mise.lock":                 "lock",
+		"canon/docker/pgrx-base-images.toml":   enrBases,
 		"outside.json":                         enrPolicy(true),
 		"canon/slsa/broken.json":               `{}`,
 		filepath.Join(files, "Cargo.lock"):     "cargo",
@@ -144,6 +153,14 @@ func TestEmitEnrichment(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var rows []string
+
+	for _, d := range pred.ResolvedDependencies {
+		if *d.Name == "pgrx-base" {
+			rows = append(rows, *d.URI)
+		}
+	}
+
 	checks := map[string][2]string{
 		"resourceUri": {*pred.ResourceURI, "pkg:github/acme/widget@v1.0.0"},
 		"sourceRevision": {
@@ -164,7 +181,10 @@ func TestEmitEnrichment(t *testing.T) {
 			*pred.ResolvedDependencies[0].URI,
 			"https://github.com/acme/canon/blob/" + enrMachinery + "/mise/mise.lock",
 		},
-		"row.uri": {*pred.ResolvedDependencies[2].URI, "oci://docker.io/library/postgres:14@sha256:aa"},
+		"rows": {
+			strings.Join(rows, ","),
+			"oci://docker.io/library/postgres:14@sha256:aa,oci://docker.io/library/postgres:14-t@sha256:bb",
+		},
 		"Cargo.lock.uri": {
 			*pred.ResolvedDependencies[4].URI,
 			"https://raw.githubusercontent.com/acme/widget/" + enrSource + "/Cargo.lock",
