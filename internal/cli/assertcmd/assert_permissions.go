@@ -12,7 +12,7 @@
 // shared repository's current state: the answer is a forecast of the
 // next bump. One engine, one policy, two populations.
 
-package cli
+package assertcmd
 
 import (
 	"context"

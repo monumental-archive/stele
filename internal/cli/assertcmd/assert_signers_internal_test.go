@@ -1,4 +1,4 @@
-package cli
+package assertcmd
 
 import (
 	"bytes"
@@ -285,7 +285,7 @@ func (s *signerForgeStub) ask(what string) {
 func releaseLeaf(t *testing.T) []byte {
 	t.Helper()
 
-	b, err := os.ReadFile("../assert/testdata/signer-certificates/ct-443908396.json")
+	b, err := os.ReadFile("../../assert/testdata/signer-certificates/ct-443908396.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func signerEnv(t *testing.T, l *signerLog, sf assert.SignerForge, sfErr error) *
 
 	e := newAssertEnv(clitest.NewEnv(t))
 	e.readsLog(l)
-	withForge(e.Env, &listedForge{repos: []string{".github", "signer"}})
+	e.reads(&listedForge{repos: []string{".github", "signer"}})
 	e.newSignerForge = func(gh.Forge, *gitfetch.Session) (assert.SignerForge, string, error) {
 		return sf, "https://github.com", sfErr
 	}
@@ -619,7 +619,7 @@ func TestAssertSignerCertificatesCannotStart(t *testing.T) {
 	t.Run("a population the listing contradicts", func(t *testing.T) {
 		l := newSignerLog(t, signerFillers(10))
 		e := signerEnv(t, l, &signerForgeStub{}, nil)
-		withForge(e.Env, &listedForge{repos: []string{".github"}})
+		e.reads(&listedForge{repos: []string{".github"}})
 
 		var out, errs bytes.Buffer
 
@@ -1050,7 +1050,7 @@ func signingWorld(t *testing.T, e *assertEnv, deleteSigner, deleteCaller, unreac
 	l := newSignerLog(t, leaves)
 
 	e.readsLog(l)
-	withForge(e.Env, signingForge(t, run, publish, release))
+	e.reads(signingForge(t, run, publish, release))
 
 	policy := filepath.Join(t.TempDir(), "policy.json")
 	if err := os.WriteFile(policy, []byte(fmt.Sprintf(`{

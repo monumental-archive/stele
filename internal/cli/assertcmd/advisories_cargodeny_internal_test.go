@@ -7,7 +7,7 @@
 // decisions are the canon's two for exactly those crate versions,
 // copied verbatim from its security/vex/ into testdata here.
 
-package cli
+package assertcmd
 
 import (
 	"bytes"
@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	cargoStream    = "../cargodeny/testdata/iiif-server-advisories.jsonl"
+	cargoStream    = "../../cargodeny/testdata/iiif-server-advisories.jsonl"
 	cargoDecisions = "testdata/advisories-cargo-deny"
 
 	chronoKey    = "RUSTSEC-2026-0543:chrono@0.4.45"

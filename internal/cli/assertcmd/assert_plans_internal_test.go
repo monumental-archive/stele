@@ -3,7 +3,7 @@
 // in a guard job, where a refusal that exits like a verdict would
 // burn a release for the wrong reason.
 
-package cli
+package assertcmd
 
 import (
 	"bytes"

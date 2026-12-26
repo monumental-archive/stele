@@ -9,7 +9,7 @@
 // sealed either FAIL or PASS would be the tool answering a question
 // the run never asked the forge.
 
-package cli
+package assertcmd
 
 import (
 	"bytes"
@@ -91,7 +91,7 @@ func TestThrottledWalkCannotJudge(t *testing.T) {
 			e := newAssertEnv(clitest.NewEnv(t))
 			policy := tagsPolicy(t)
 			e.provesTags(scriptedTagVerifier{})
-			withForge(e.Env, throttlingForge(t, tc.respond))
+			e.reads(throttlingForge(t, tc.respond))
 			e.fetches(t, nil)
 
 			root := filepath.Join(t.TempDir(), "root.json")

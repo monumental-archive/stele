@@ -4,7 +4,7 @@
 // the crypto engine — an unactivated repo is judged before
 // verification, which is exactly the case the walk owns.
 
-package cli
+package assertcmd
 
 import (
 	"bytes"
@@ -68,7 +68,7 @@ func chainsWorld(t *testing.T, e *assertEnv) chainsFiles {
 		}
 	}
 
-	withForge(e.Env, clitest.SnapshotAt(t, filepath.Join(dir, "snap")))
+	e.reads(clitest.SnapshotAt(t, filepath.Join(dir, "snap")))
 
 	lab := gittest.New(t)
 	lab.Commit("feat: the lab")
@@ -82,7 +82,7 @@ func chainsWorld(t *testing.T, e *assertEnv) chainsFiles {
 // unprovenChains installs a bundle verifier that never verifies — these
 // tests exercise routing; the trust boundary is proven in internal/trust
 // and internal/verify.
-func unprovenChains(e *assertEnv) { withVerifier(e.Env, attestorBV{payload: okStatement}) }
+func unprovenChains(e *assertEnv) { e.proves(attestorBV{payload: okStatement}) }
 
 func TestAssertChainsDeclaredExceptionPasses(t *testing.T) {
 	e := newAssertEnv(clitest.NewEnv(t))
@@ -243,7 +243,7 @@ func TestAssertChainsSectionGates(t *testing.T) {
 	}
 
 	t.Run("a torn listing seals CANNOT_JUDGE", func(t *testing.T) {
-		withForge(e.Env, clitest.SnapshotAt(t, t.TempDir()))
+		e.reads(clitest.SnapshotAt(t, t.TempDir()))
 
 		var stdout, stderr bytes.Buffer
 

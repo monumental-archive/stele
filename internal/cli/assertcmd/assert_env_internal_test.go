@@ -1,4 +1,4 @@
-package cli
+package assertcmd
 
 import (
 	"context"
@@ -74,6 +74,14 @@ func (e *assertEnv) fetches(t *testing.T, repos map[string]*gittest.Repo) {
 
 // pulls hands them a scripted registry.
 func (e *assertEnv) pulls(r oci.Reader) { e.NewOCIReader = func() oci.Reader { return r } }
+
+// proves scripts the cryptographic verifier.
+func (e *assertEnv) proves(bv verify.BundleVerifier) {
+	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return bv, nil }
+}
+
+// reads scripts the forge.
+func (e *assertEnv) reads(f gh.Forge) { e.NewForge = func() gh.Forge { return f } }
 
 // provesTags hands them a scripted tag-signature verifier.
 func (e *assertEnv) provesTags(tv assert.TagVerifier) {

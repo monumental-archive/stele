@@ -3,7 +3,7 @@
 // that is NOT a usage refusal — a document that will not read is a
 // subject the run could not see.
 
-package cli
+package assertcmd
 
 import (
 	"bytes"

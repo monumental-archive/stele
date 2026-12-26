@@ -1,4 +1,4 @@
-package cli
+package assertcmd
 
 import (
 	"net/http"

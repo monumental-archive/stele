@@ -6,7 +6,7 @@
 // finding are the caller's; this verb reads the file it is named and
 // writes it back, and nothing else.
 
-package cli
+package assertcmd
 
 import (
 	"context"

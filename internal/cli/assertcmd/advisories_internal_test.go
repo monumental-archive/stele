@@ -6,7 +6,7 @@
 // findings; only the exit code can tell a reader which one it got, so
 // the first is CANNOT_JUDGE and the second is PASS.
 
-package cli
+package assertcmd
 
 import (
 	"bytes"

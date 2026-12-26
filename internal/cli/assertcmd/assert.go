@@ -1,4 +1,4 @@
-// The assert verb: read evidence, read a declaration, report
+// Package assertcmd is the assert verb: read evidence, read a declaration, report
 // divergence. Exit codes split three ways because the report's
 // verdicts do (docs/report-schema.md): 0 PASS, 1 FAIL, and 4 for
 // CANNOT_JUDGE — a run that could not look must never exit like one
@@ -8,8 +8,7 @@
 // declared (IMAGE, DIGEST, FACTS): the canon passes values via env:,
 // never ${{ }} interpolated into shell, and the callers already
 // speak it.
-
-package cli
+package assertcmd
 
 import (
 	"context"
@@ -59,10 +58,14 @@ const (
 	targetSignerCertificates = "signer-certificates"
 )
 
+// Command declares `stele assert` over what the binary hands every
+// command.
+func Command(base *command.Env) *command.Node { return assertCommand(newAssertEnv(base)) }
+
 // assertCommand declares `stele assert <target>`.
 func assertCommand(e *assertEnv) *command.Node {
 	return &command.Node{
-		Name: verbAssert, Noun: "target", About: `compare published evidence to a declaration;
+		Name: "assert", Noun: "target", About: `compare published evidence to a declaration;
 exit 0 pass, 1 fail, 4 could-not-judge. Every
 target reads the policy's debtFile — written-
 down defects are reported, not failed — and
@@ -135,7 +138,7 @@ serves which file (--policy --repo [--subjects
 }
 
 // assertName is a target's command name, which its refusals say.
-func assertName(target string) string { return "stele " + verbAssert + " " + target }
+func assertName(target string) string { return "stele assert " + target }
 
 // assertRun is one target's run once it knows what it judges: where it
 // says what it does, and the one way it ends.

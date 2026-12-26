@@ -4,7 +4,7 @@
 // capture run saw, and the single-engine law holds (assert judges
 // through the code path a stranger runs, never a private copy).
 
-package cli
+package assertcmd
 
 import (
 	"context"

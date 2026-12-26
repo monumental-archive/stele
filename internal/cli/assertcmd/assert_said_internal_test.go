@@ -1,4 +1,4 @@
-package cli
+package assertcmd
 
 import (
 	"errors"
@@ -71,11 +71,10 @@ func TestAssertLeavesNoFetchBehind(t *testing.T) {
 	// what a source verdict is held to.
 	t.Run("evidence at full depth", func(t *testing.T) {
 		e := newAssertEnv(clitest.NewEnv(t))
-		withVerifier(e.Env, attestorBV{})
+		e.proves(attestorBV{})
 
-		w := newSourceWorld(t)
-		w.build(t)
-		e.fetches(t, map[string]*gittest.Repo{"acme/widget": w.repo})
+		repo := newLinkedRelease(t, clitest.ReleaseTag)
+		e.fetches(t, map[string]*gittest.Repo{"acme/widget": repo.Repo})
 		e.newDeepVerifier = func(
 			_ *policy.Policy, tags assert.TagResolver, _ verify.BundleVerifier, history sourcechain.Histories,
 		) (*assert.FullDepth, error) {
@@ -86,7 +85,7 @@ func TestAssertLeavesNoFetchBehind(t *testing.T) {
 		}
 
 		clitest.LeavesNothing(t, func() {
-			_, closeAll, err := openFullDepth(t.Context(), e, loadTestPolicy(t), nil, true, t.Logf)
+			_, closeAll, err := openFullDepth(t.Context(), e, enginePolicy(t), nil, true, t.Logf)
 			if err != nil {
 				t.Fatal(err)
 			}

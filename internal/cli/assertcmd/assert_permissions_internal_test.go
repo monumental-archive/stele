@@ -4,7 +4,7 @@
 // nobody can act on and a skip that exits like a pass is a check that
 // never ran.
 
-package cli
+package assertcmd
 
 import (
 	"bytes"
@@ -616,7 +616,7 @@ func TestAssertPermissionsCaptureThrough(t *testing.T) {
 	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 	snap := permissionsSnapshot(t, permissionsCLIGrantingCaller)
 
-	withForge(e.Env, clitest.SnapshotAt(t, snap))
+	e.reads(clitest.SnapshotAt(t, snap))
 
 	capture := filepath.Join(t.TempDir(), "capture")
 
@@ -646,7 +646,7 @@ func TestAssertPermissionsLiveForge(t *testing.T) {
 	e := newAssertEnv(clitest.NewEnv(t))
 	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
 
-	withForge(e.Env, clitest.SnapshotAt(t, permissionsSnapshot(t, permissionsCLIGrantingCaller)))
+	e.reads(clitest.SnapshotAt(t, permissionsSnapshot(t, permissionsCLIGrantingCaller)))
 
 	var stdout, stderr bytes.Buffer
 

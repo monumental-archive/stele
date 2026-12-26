@@ -6,7 +6,7 @@
 // tool whose job is asserting facts must not report success after
 // failing to say what it found.
 
-package cli
+package assertcmd
 
 import (
 	"io"
@@ -226,5 +226,42 @@ func TestAssertStreamGuards(t *testing.T) {
 	t.Run("no target", func(t *testing.T) {
 		e := newAssertEnv(clitest.NewEnv(t))
 		e.sweep(t, []string{"assert"})
+	})
+}
+
+// TestLoaderStreamGuards sweeps the three input loaders' own refusal
+// writes: each reports a malformed committed file, and each has its own
+// stream guard.
+func TestLoaderStreamGuards(t *testing.T) {
+	t.Run("a malformed debt file", func(t *testing.T) {
+		policyPath := evidenceSnapshot(t).Policy
+
+		debt := filepath.Join(t.TempDir(), "debt.txt")
+		if err := os.WriteFile(debt, []byte("no parentheses here\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		newAssertEnv(clitest.NewEnv(t)).sweep(t, []string{
+			"assert", "evidence", "--org", "acme", "--policy", policyPath, "--debt", debt,
+		})
+	})
+
+	t.Run("a vex path that is not a directory", func(t *testing.T) {
+		policyPath := blastSnapshot(t).Policy
+
+		notADir := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		newAssertEnv(clitest.NewEnv(t)).sweep(t, []string{
+			"assert", "blast-radius", "--org", "acme", "--policy", policyPath, "--vex", notADir,
+		})
+	})
+
+	t.Run("signatures owed with no trusted root", func(t *testing.T) {
+		policyPath := tagsPolicy(t)
+
+		newAssertEnv(clitest.NewEnv(t)).sweep(t, []string{"assert", "tags", "--repo", "acme/widget", "--policy", policyPath})
 	})
 }

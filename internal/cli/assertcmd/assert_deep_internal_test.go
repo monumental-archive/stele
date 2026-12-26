@@ -2,7 +2,7 @@
 // refusals, and the engine delegation's fail-closed validation (the
 // engine itself is proven in internal/verify).
 
-package cli
+package assertcmd
 
 import (
 	"bytes"
@@ -31,9 +31,9 @@ func TestLoadFullDepthHappyPath(t *testing.T) {
 	t.Parallel()
 
 	e := newAssertEnv(clitest.NewEnv(t))
-	withVerifier(e.Env, attestorBV{})
+	e.proves(attestorBV{})
 
-	full, _, err := loadFullDepth(e, loadTestPolicy(t), []byte(`{"any": "bytes"}`), clitest.NoPins{}, false, nil)
+	full, _, err := loadFullDepth(e, enginePolicy(t), []byte(`{"any": "bytes"}`), clitest.NoPins{}, false, nil)
 	if err != nil {
 		t.Fatalf("loadFullDepth = %v", err)
 	}
@@ -88,9 +88,9 @@ func deepWorld(t *testing.T, e *assertEnv, rewrite func(files map[string]string)
 
 	w := stageDeep(t, rewrite)
 
-	withVerifier(e.Env, attestorBV{})
+	e.proves(attestorBV{})
 	e.reverifies(passDeep{})
-	withForge(e.Env, clitest.SnapshotAt(t, w.snap))
+	e.reads(clitest.SnapshotAt(t, w.snap))
 
 	return w
 }
@@ -148,7 +148,7 @@ func TestAssertEvidenceFullDepthOwingNoSourceVerdict(t *testing.T) {
 func TestEngineVerifierFailsClosed(t *testing.T) {
 	t.Parallel()
 
-	ev := &engineVerifier{vp: loadTestPolicy(t), bv: attestorBV{}}
+	ev := &engineVerifier{vp: enginePolicy(t), bv: attestorBV{}}
 	store := verify.NewStoreView(clitest.ScriptedStore{})
 	c := verify.Coords{Owner: "acme", Repo: "widget", Tag: "v1.0.0"}
 	pins := verify.Pins{Machinery: strings.Repeat("a", 40), Signer: strings.Repeat("b", 40)}
@@ -284,7 +284,7 @@ func blindBaseApproval(t *testing.T, respond http.HandlerFunc, says string) {
 	live.Base = srv.URL
 	live.Sleep = func(context.Context, time.Duration) error { return nil }
 
-	withForge(e.Env, storeThrottle{Snapshot: clitest.SnapshotAt(t, w.snap), store: live, digest: baseHex})
+	e.reads(storeThrottle{Snapshot: clitest.SnapshotAt(t, w.snap), store: live, digest: baseHex})
 
 	var stdout, stderr bytes.Buffer
 

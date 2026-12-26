@@ -2,7 +2,7 @@
 // is a scripted fake, so every guard, exit path and the
 // three-way verdict→exit mapping are table rows.
 
-package cli
+package assertcmd
 
 import (
 	"bytes"
@@ -46,7 +46,7 @@ func (e *assertEnv) handsFacts(facts string, unset ...string) {
 		delete(vars, name)
 	}
 
-	withVars(e.Env, vars)
+	e.Getenv = func(name string) string { return vars[name] }
 }
 
 func TestAssertImageFactsExitCodes(t *testing.T) {
@@ -631,7 +631,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		withVerifier(e.Env, attestorBV{payload: okStatement})
+		e.proves(attestorBV{payload: okStatement})
 
 		var stdout, stderr bytes.Buffer
 
@@ -691,7 +691,7 @@ func TestAssertEvidenceStoreGuards(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		withVerifier(e.Env, attestorBV{payload: okStatement})
+		e.proves(attestorBV{payload: okStatement})
 
 		var stdout, stderr bytes.Buffer
 
@@ -730,10 +730,10 @@ func tagsWorld(t *testing.T, e *assertEnv) string {
 func tagsPolicy(t *testing.T, unsigned ...string) string {
 	t.Helper()
 
-	return clitest.WritePolicy(t, clitest.WithSections(t, clitest.Policy, evidenceDeclaring("")+`, `+
+	return clitest.WritePolicy(t, clitest.WithSections(t, clitest.Policy,
 		`"tags": {"tagPattern": "^v[0-9]", "taggerName": "release-mint[bot]", `+
-		`"identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"}, `+
-		`"unsigned": `+string(clitest.MustMarshal(t, append([]string{}, unsigned...)))+`}`))
+			`"identityPattern": "^https://github\\.com/acme/", "proofFloor": {"floor": "certificate-transparency"}, `+
+			`"unsigned": `+string(clitest.MustMarshal(t, append([]string{}, unsigned...)))+`}`))
 }
 
 // scriptedTagVerifier accepts every signature — the trust boundary is
@@ -856,7 +856,7 @@ func TestAssertTagsUsageRefusals(t *testing.T) {
 func TestLoadTagTrust(t *testing.T) {
 	t.Parallel()
 
-	rootJSON, err := os.ReadFile("../trust/testdata/trusted-root-seed.json")
+	rootJSON, err := os.ReadFile("../../trust/testdata/trusted-root-seed.json")
 	if err != nil {
 		t.Skipf("no seed root: %v", err)
 	}

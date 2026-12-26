@@ -6,7 +6,7 @@
 // any store is asked; the judgment itself seals the report's
 // tri-state, so a store that would not answer exits 4, never 1.
 
-package cli
+package assertcmd
 
 import (
 	"context"

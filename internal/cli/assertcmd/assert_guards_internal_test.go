@@ -2,7 +2,7 @@
 // line, naming the target that read the input, and the exit code
 // (stele#592).
 
-package cli
+package assertcmd
 
 import (
 	"bytes"
@@ -65,7 +65,7 @@ func TestADebtFileIsRefusedInTheTargetsName(t *testing.T) {
 	} {
 		t.Run(tt.target, func(t *testing.T) {
 			e := newAssertEnv(clitest.NewEnv(t))
-			withVerifier(e.Env, attestorBV{})
+			e.proves(attestorBV{})
 			e.provesTags(scriptedTagVerifier{})
 			e.handsFacts(`{"rev": "abc"}`)
 
@@ -162,7 +162,7 @@ func TestAnAssertInputIsRefusedBeforeTheWalk(t *testing.T) {
 			t.Parallel()
 
 			e := newAssertEnv(clitest.NewEnv(t))
-			withVerifier(e.Env, attestorBV{})
+			e.proves(attestorBV{})
 			e.provesTags(scriptedTagVerifier{})
 
 			if tt.set != nil {
@@ -221,7 +221,7 @@ func TestAFetchDirectoryThatStaysIsSaid(t *testing.T) {
 	root := clitest.NewInputs(t).Root
 
 	// widget is fetched and judged; zone is not there to fetch.
-	withForge(e.Env, &listedForge{repos: []string{"widget", "zone"}})
+	e.reads(&listedForge{repos: []string{"widget", "zone"}})
 	e.provesTags(scriptedTagVerifier{})
 	t.Setenv("TMPDIR", tmp)
 

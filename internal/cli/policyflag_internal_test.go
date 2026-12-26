@@ -1,5 +1,4 @@
-// The --policy flag's own guards, and the fixtures every policy-reading
-// test composes its document from.
+// The --policy flag's own guards.
 
 package cli
 
@@ -10,24 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
-	"github.com/monumental-archive/stele/internal/policyfile"
 )
-
-// auditPolicy loads a document through the one loader and hands back
-// the sections the audits read.
-func auditPolicy(t *testing.T, doc string) *assert.Policy {
-	t.Helper()
-
-	d, err := policyfile.Load([]byte(doc))
-	if err != nil {
-		t.Fatalf("the policy fixture does not load: %v", err)
-	}
-
-	return d.Assert()
-}
 
 // policyModes is every mode that reads the policy document.
 func policyModes() [][]string {
@@ -46,14 +30,14 @@ func policyModes() [][]string {
 		{verbEmit, emitManifest},
 		{verbEmit, emitEnrichment},
 		{verbEmit, emitDecision},
-		{verbAssert, targetEvidence},
-		{verbAssert, targetBlastRadius},
-		{verbAssert, targetTags},
-		{verbAssert, targetChains},
-		{verbAssert, targetPlans},
-		{verbAssert, targetPermissions},
-		{verbAssert, targetSignerCertificates},
-		{verbAssert, targetPublished},
+		{"assert", "evidence"},
+		{"assert", "blast-radius"},
+		{"assert", "tags"},
+		{"assert", "chains"},
+		{"assert", "plans"},
+		{"assert", "permissions"},
+		{"assert", "signer-certificates"},
+		{"assert", "published"},
 		{"derive", "claims"},
 		{"derive", "signer-digest"},
 		{"derive", "classes"},
@@ -168,30 +152,6 @@ func TestVerbsRefuseAnUndeclaredSection(t *testing.T) {
 				"--predicate-out", dir + "/p", "--subjects-out", dir + "/s",
 			},
 			"the policy declares no trust.decision",
-		},
-		{[]string{verbAssert, targetEvidence}, repo, "the policy declares no evidence section"},
-		{
-			[]string{verbAssert, targetPlans},
-			[]string{"--classes", "a"},
-			"the policy declares no evidence section",
-		},
-		{
-			[]string{verbAssert, targetBlastRadius},
-			append([]string{"--vex", dir}, repo...),
-			"the policy declares no blastRadius section",
-		},
-		{[]string{verbAssert, targetTags}, trusted, "the policy declares no tags section"},
-		{[]string{verbAssert, targetChains}, trusted, "the policy declares no chains section"},
-		{[]string{verbAssert, targetPermissions}, nil, "the policy declares no permissions section"},
-		{
-			[]string{verbAssert, targetSignerCertificates},
-			append([]string{"--checkpoint", dir + "/cp"}, trusted...),
-			"the policy declares no signerCertificates section",
-		},
-		{
-			[]string{verbAssert, targetPublished},
-			append([]string{"--subjects", lines}, repo...),
-			"the policy declares no published section",
 		},
 	} {
 		t.Run(strings.Join(tt.mode, " "), func(t *testing.T) {

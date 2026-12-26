@@ -4,7 +4,7 @@
 // rehearsal, and the broken streams. The stores are scripted; the waiting
 // rule itself is internal/published's table.
 
-package cli
+package assertcmd
 
 import (
 	"bytes"
