@@ -106,16 +106,14 @@ over whole, and only then does the next open. State and next step:
    the engine: preflight and the reserved-identity guard, which refuses
    an absent workflow ref (#74).
 
-5. **derive, the remainder — MECHANISMS BUILT (#40), cutover
-   pending**: claims, OCI facts, VEX and the per-artifact SBOM
-   inventories all have engines and command surfaces; the clone prep
-   moved into `emit chain --clone`, which fetches the refs the policy
-   names rather than the ones a caller restated. Claims is
-   shadow-proven live against the rules API (identical property set
-   and continuity horizon, with the bash's tag-immutability evidence
-   measured to omit `bypass_actors`). Facts and VEX are not yet
-   shadow-proven: both want a release to point at, so they batch with
-   the cutover.
+5. **derive, the remainder — DONE, authoritative (#40)**: claims, OCI
+   facts, VEX and the per-artifact SBOM inventories all have engines
+   and command surfaces; the clone prep moved into
+   `emit chain --clone`, which fetches the refs the policy names rather
+   than the ones a caller restated. Claims is shadow-proven live against
+   the rules API (identical property set and continuity horizon, with
+   the bash's tag-immutability evidence measured to omit
+   `bypass_actors`). The canon runs each of them from its own workflows.
 
 6. **the final four — DONE (2026-08-19)**: `assert chains` (#94 at
    #137) retired the last evidence-audit bash's walk (cloneless then;
@@ -126,9 +124,9 @@ over whole, and only then does the next open. State and next step:
    (nothing attests a local rebuild); the adopter guide (#131/#132 at
    #139) states the policy floor and its examples as fences the test
    suite executes through `policyfile.Load`. The stele side of the port
-   is COMPLETE; everything remaining is canon-side.
+   is COMPLETE.
 
-7. **`assert permissions` — BUILT (#148), cutover pending**: the last
+7. **`assert permissions` — DONE, authoritative (#148)**: the last
    judgment-shaped script in the canon
    (`security/workflow-permissions.py`) is ported whole. Its three
    org-shaped literals — the shared repository's name, its tree's
@@ -138,12 +136,13 @@ over whole, and only then does the next open. State and next step:
    canon tree: the computed requirements are identical across all 39
    (workflow, scope, level) tuples, and 21 mutations of the callee
    side produce identical caller findings. Four measured divergences,
-   all the port being more correct, are recorded on the issue. This
-   batches into the same canon handover.
+   all the port being more correct, are recorded on the issue. The
+   canon's `lint:caller-permissions` runs it, and the script is
+   deleted.
 
-   The canon cutover is deliberately NOT per-leg. One batched handover,
-   filed as .github#545. A policy uses a key only once the pinned stele
-   has it.
+   The canon cutover was not per-leg: one batched handover,
+   .github#545, closed 2026-08-19. A policy uses a key only once the
+   pinned stele has it.
 
 Each handover also moves that mechanism's documentation: the canon doc
 that used to specify the behavior shrinks to org narrative plus a
@@ -299,14 +298,14 @@ copied into this repository.
   inventory, and they share only a word.
 
 - **Badge derivation stays canon — won't-do, recorded at #40.**
-  `mise/derive-badges.sh` derives a RENDERING (a README block) whose
-  oracle is a text diff; nothing attests it and no verifier consumes
-  it. The correct split once `stele level` (#5) lands is that stele
-  computes the honest level and the canon renders the badge.
+  The canon's `belt/badges.py` derives a RENDERING (a README block)
+  whose oracle is a text diff; nothing attests it and no verifier
+  consumes it. The split is that `stele level` (#5) computes the
+  honest level and the canon renders the badge.
 
 - Commits: conventional, imperative, lowercase, 72-column, DCO
-  sign-off; scopes in `committed.toml`. PRs squash-merge through the
-  org gate (`ci / ci`).
+  sign-off; scopes in `mise.toml` (`ORG_COMMIT_SCOPES`). PRs
+  squash-merge through the org gate (`ci / ci`).
 
 - Issues: follow the org's mechanism template, which lives in the
   canon (`.github/ISSUE_TEMPLATE/mechanism.yml` there — this repo has
@@ -316,8 +315,8 @@ copied into this repository.
   write the five sections by hand.
 
 - Licence: Apache-2.0 (public Go infra convention — patent grant;
-  0BSD stays canon-only). REUSE.toml declares; per-file headers are
-  refused by design.
+  0BSD stays canon/signer/lab-only). REUSE.toml declares; per-file
+  headers are refused by design.
 
 ## Release
 
@@ -335,4 +334,4 @@ and git-cliff has left the belt.
 `.github/workflows/ci.yml`) plus this repo's `test`/`build` tasks.
 `coverage:check` enforces `.coverage-floor` (ratchet: it only rises).
 `mise run audit:go-vulns` is the scheduled advisory scan; network, so
-never in the gate.
+the gate runs it only on a release commit in the merge queue.
