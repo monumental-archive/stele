@@ -2,13 +2,13 @@
 // another as `stele level <track>` judges it, or, with --out-dir, the
 // board form, published as files.
 //
-// The board form exists because the canon's cron carried the loop AND the publish
-// rule as workflow bash — enumerate the org, iterate repo × track,
-// and decide by shell `if` what a run that could not judge does to a
-// level somebody proved. That `if` sits between the
-// judgment and the published state, which is a place the two can
-// disagree; the rule is the judge's (stele#152, stele#135) and it
-// lives in internal/board now.
+// The board form exists because the canon's cron carried the loop AND
+// the publish rule as workflow bash — enumerate the org, iterate repo ×
+// track, and decide by shell `if` what a run that could not judge does
+// to a level somebody proved. That `if` sits between the judgment and
+// the published state, which is a place the two can disagree; the rule
+// is the judge's (stele#152, stele#135) and it lives in internal/board
+// now.
 //
 // TWO SCOPES, one form. `--org <org>` publishes the organisation's
 // whole board. `--repo <owner>/<name>` publishes ONE repository's own
@@ -44,10 +44,9 @@ import (
 )
 
 // boardArgs is the input of a run that names no track. outDir is what
-// makes it a board. Exactly one of org and repo is
-// set; owner and name are the resolved coordinates both scopes
-// measure through, so nothing below asks which scope it is in to find
-// out who it is looking at.
+// makes it a board. Exactly one of org and repo is set; owner and name
+// are the resolved coordinates both scopes measure through, so nothing
+// below asks which scope it is in to find out who it is looking at.
 type boardArgs struct {
 	org         string
 	repo        string

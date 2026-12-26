@@ -2,10 +2,10 @@
 // answers.
 //
 // One required flag, and it names the subject: --repo owner/name, on
-// one track or, with none named, on every one. No clone, no policy, no trusted root, no evidence-layout declaration.
-// Every one of those was a thing this tool can find out for itself,
-// and requiring them made a universal judge into something you
-// configure before it will speak.
+// one track or, with none named, on every one. No clone, no policy, no
+// trusted root, no evidence-layout declaration. Every one of those was
+// a thing this tool can find out for itself, and requiring them made a
+// universal judge into something you configure before it will speak.
 //
 // --org takes one optional declaration and it is worth stating what
 // it can and cannot do. A population declaration decides WHO IS
