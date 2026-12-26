@@ -40,6 +40,8 @@ SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
 path = [
+  # Workflow files of monumental-archive/.github.
+  "internal/assert/testdata/signer-certificates/contents/**",
   # docker/pgrx-base-images.toml of monumental-archive/.github.
   "internal/assert/testdata/pins/pgrx-base-images.toml.txt",
   # crates/lab-pg/schema.snapshot.sql of monumental-archive/release-lab.
