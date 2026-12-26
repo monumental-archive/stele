@@ -89,3 +89,15 @@ func TestInterruptingForge(t *testing.T) {
 		t.Errorf("ListRepos = %v, %v, want the interrupt", got, err)
 	}
 }
+
+// TestScriptedScanner: a command handed one is answered its report.
+func TestScriptedScanner(t *testing.T) {
+	t.Parallel()
+
+	e := clitest.NewEnv(t)
+	clitest.WithScanner(e, clitest.ScriptedScanner{Report: "the report"})
+
+	if got, err := e.NewScanner().Scan(t.Context(), nil); err != nil || string(got) != "the report" {
+		t.Errorf("Scan = %q, %v, want the report", got, err)
+	}
+}

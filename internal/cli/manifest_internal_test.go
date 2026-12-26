@@ -22,6 +22,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/releaseinputs"
 )
 
 // manifestPolicyJSON is the evidence vocabulary the stamping reads.
@@ -272,6 +274,27 @@ func TestEmitManifestUsage(t *testing.T) {
 		// assets the release actually published. Each is a distinct
 		// route to an artifact judged by the wrong population, or by
 		// none — which is what the field exists to prevent.
+		{"a machinery tree that states no version", func(t *testing.T, r releaseFixture) []string {
+			t.Helper()
+
+			return setFlag(r.args("go-binary"), "--machinery-tree", t.TempDir())
+		}, "stele emit manifest: --machinery-tree "},
+		{"an asset directory that is a file", func(_ *testing.T, r releaseFixture) []string {
+			return setFlag(r.args("go-binary"), "--assets-dir", r.policy)
+		}, "stele emit manifest: --assets-dir: "},
+		{"an asset directory that holds nothing", func(t *testing.T, _ releaseFixture) []string {
+			t.Helper()
+
+			return newRelease(t, nil, nil).args("go-binary", "--rehearsal")
+		}, "stele emit manifest: --assets-dir: the directory is empty"},
+		{"leg lines that name no class", func(t *testing.T, r releaseFixture) []string {
+			t.Helper()
+
+			return r.args("go-binary", "--leg-lines", writeClassLines(t, "", legLine("linux-amd64", widget, widgetBody)))
+		}, "stele emit manifest: --leg-lines: subjects arrived with no class"},
+		{"a leg-lines value that names no file", func(_ *testing.T, r releaseFixture) []string {
+			return r.args("go-binary", "--leg-lines", "go-binary")
+		}, `invalid value "go-binary" for flag -leg-lines: "go-binary" is not <class>=<file>`},
 		{"an artifact no build leg claims", func(_ *testing.T, r releaseFixture) []string {
 			return r.args("go-binary")
 		}, widget + " is a build subject no --leg-lines line claims"},
@@ -562,5 +585,108 @@ func TestEmitManifestTypesTheSourceVerdictEvidence(t *testing.T) {
 	want := `{"name":"source-verdict.json","sha256":"` + sumOf("envelope\n") + `","type":"evidence"}`
 	if !strings.Contains(out, want) {
 		t.Fatalf("manifest lacks %s:\n%s", want, out)
+	}
+}
+
+const labRelease = "testdata/release-lab-0.28.4"
+
+// TestEmitManifestReproducesARecordedRelease: release-lab v0.28.4's
+// published evidence-manifest.json, reproduced byte for byte from that
+// release's own inputs — its checksums.txt less the manifest itself (the
+// digests `sha256sum ./*` produced over the same directory; the asset
+// bytes are tens of megabytes, so the golden enters after the hash), the
+// canon tree it was published with (v1.68.4: its CITATION.cff, and its
+// policy less the keys stele has dropped since, none of which this mode
+// read), and each class's lines in the `<target> <sha256>  <name>` shape
+// its build legs emit, in the order the canon's step passed them.
+//
+// Those lines are RECONSTRUCTED from the published manifest's (class,
+// target) entries, because the raw job outputs were not kept: the golden
+// proves the split, join and encoding reproduce the release, not that
+// its build legs emitted these exact lines. The real proof of the swap
+// is the lab release monumental-archive/.github#1375 names.
+func TestEmitManifestReproducesARecordedRelease(t *testing.T) {
+	t.Parallel()
+
+	declared, err := (&command.PolicyFlag{Path: filepath.Join(labRelease, "policy.json")}).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pol := declared.Evidence
+
+	listed, err := command.DigestManifest("the assets", filepath.Join(labRelease, "assets.sha256"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	version, err := releaseinputs.MachineryOfTree(filepath.Join(labRelease, "machinery"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var legs, registry releaseinputs.ClassLines
+
+	// The canon step's order: the leg classes, then the image, npm and
+	// extension-image registry classes.
+	for _, l := range []struct {
+		into        *releaseinputs.ClassLines
+		kind, class string
+	}{
+		{&legs, "leg", "rust-binary"},
+		{&legs, "leg", "pgrx-extension"},
+		{&registry, "registry", "oci-image-crate"},
+		{&registry, "registry", "wasm-npm"},
+		{&registry, "registry", "pgrx-extension-image"},
+	} {
+		path := filepath.Join(labRelease, "lines", l.kind+"-lines-"+l.class+".txt")
+		if err = l.into.Set(l.class + "=" + path); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	entries, err := manifestEntries(listed, pol, legs, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ma := &manifestArgs{
+		classes:          []string{"rust-binary", "oci-image-crate", "wasm-npm", "pgrx-extension", "pgrx-extension-image"},
+		storeVSA:         true,
+		machineryVersion: version,
+		entries:          entries,
+	}
+
+	var doc bytes.Buffer
+	if err = runEmitManifest(t.Context(), ma, &doc, command.NewLatch(io.Discard)); err != nil {
+		t.Fatal(err)
+	}
+
+	want, err := os.ReadFile(filepath.Join(labRelease, "evidence-manifest.json.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Equal(doc.Bytes(), want) {
+		t.Errorf("the manifest is not release-lab v0.28.4's:\n got: %s\nwant: %s", doc.Bytes(), want)
+	}
+}
+
+// TestEmitManifestInARehearsal: a release with no bundle is reported,
+// not refused, and the report is progress, beside the document.
+func TestEmitManifestInARehearsal(t *testing.T) {
+	t.Parallel()
+
+	r := newRelease(t, map[string]string{widget: widgetBody}, nil)
+	args := r.args("go-binary", "--leg-lines", goBinaryLines(t), "--out", filepath.Join(t.TempDir(), "m.json"))
+
+	want := "stele emit manifest: --bundles-dir: no Sigstore bundle — a release without evidence does not publish\n"
+	if got := emitWants(t, args, command.ExitUsage); got.Stdout != "" || got.Stderr != want {
+		t.Errorf("a release: %+v, want only %q", got, want)
+	}
+
+	got := emitWants(t, append(args, "--rehearsal"), command.ExitOK)
+	if !strings.HasPrefix(got.Stdout, "rehearsal: no Sigstore bundle to attach\nmanifest: 1 class(es)") {
+		t.Errorf("a rehearsal: %+v, want the missing bundle reported", got)
 	}
 }

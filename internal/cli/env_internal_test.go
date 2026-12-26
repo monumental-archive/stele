@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"testing"
@@ -52,4 +53,15 @@ func runTree(t *testing.T, e *command.Env, args []string, stdout, stderr io.Writ
 	in.Stdout, in.Stderr = stdout, stderr
 
 	return command.Run(t.Context(), &in, tree(&in), args)
+}
+
+// ranTree is runTree for a test that reads what the run wrote.
+func ranTree(t *testing.T, e *command.Env, args []string) clitest.Ran {
+	t.Helper()
+
+	var stdout, stderr bytes.Buffer
+
+	code := runTree(t, e, args, &stdout, &stderr)
+
+	return clitest.Ran{Code: code, Stdout: stdout.String(), Stderr: stderr.String()}
 }

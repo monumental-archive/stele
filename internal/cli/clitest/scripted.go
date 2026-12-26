@@ -7,7 +7,9 @@ import (
 
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
+	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -74,6 +76,15 @@ func (s ScriptedOCI) Index(context.Context, string, string) ([]byte, error) {
 func (s ScriptedOCI) ConfigLabels(context.Context, string, string) (map[string]string, error) {
 	return s.Labels, nil
 }
+
+// ScriptedScanner answers every scan with one report.
+type ScriptedScanner struct{ Report string }
+
+// Scan implements osv.Scanner.
+func (s ScriptedScanner) Scan(context.Context, []byte) ([]byte, error) { return []byte(s.Report), nil }
+
+// WithScanner hands a command a scripted advisory scanner.
+func WithScanner(e *command.Env, s osv.Scanner) { e.NewScanner = func() osv.Scanner { return s } }
 
 // InterruptingForge is a forge the run is interrupted while listing, and
 // asked nothing else.
