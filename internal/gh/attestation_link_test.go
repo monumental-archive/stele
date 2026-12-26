@@ -174,25 +174,48 @@ func TestAttestationPagesCarriesTheWaitTheAddressNamed(t *testing.T) {
 	}
 }
 
-// linkTransport is the forge and the address's host with no network:
-// the credential goes to the first and never to the second.
-type linkTransport struct {
-	listing, body []byte
-	status        int
-	retryAfter    string
+// byLink is a listing whose one entry is served by address.
+const byLink = `{"attestations": [{"bundle": null, "bundle_url": "https://bundles.example/1?sig=x"}]}`
+
+// answeringTheLink is a client of a forge that answers with listing and
+// of an address's host that answers with the rest, over no network. The
+// credential goes to the first and never to the second.
+func answeringTheLink(listing string, status int, header http.Header, body io.ReadCloser) *gh.Client {
+	return &gh.Client{
+		Base: "https://forge.example", Token: "tok", Sleep: noWait, Attempts: 1,
+		HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) *http.Response {
+			if r.Header.Get("Authorization") == "Bearer tok" {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(listing)), Request: r}
+			}
+
+			return &http.Response{StatusCode: status, Header: header, Body: body, Request: r}
+		})},
+	}
 }
 
-func (l linkTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	answer := &http.Response{StatusCode: l.status, Header: http.Header{"Retry-After": {l.retryAfter}}, Request: r}
+// TestBundleAddressesAreReadToTheBoundAndClosed holds the address's
+// host to what TestResponsesAreReadToTheBoundAndClosed holds the others.
+func TestBundleAddressesAreReadToTheBoundAndClosed(t *testing.T) {
+	t.Parallel()
 
-	body := l.body
-	if r.Header.Get("Authorization") == "Bearer tok" {
-		answer.StatusCode, body = http.StatusOK, l.listing
+	served := &watchedBody{Reader: bytes.NewReader(snappy.Encode(nil, []byte(`{"a": 1}`)))}
+
+	got, _, err := answeringTheLink(byLink, http.StatusOK, nil, served).AttestationPages(t.Context(), storePath)
+	if err != nil || len(got) != 1 || string(got[0].Bundle) != `{"a": 1}` {
+		t.Errorf("AttestationPages = %v, %v, want the bundle served", got, err)
 	}
 
-	answer.Body = io.NopCloser(bytes.NewReader(body))
+	if !served.closed {
+		t.Error("the bundle's body was left open")
+	}
 
-	return answer, nil
+	longer := &zeros{}
+
+	_, _, err = answeringTheLink(byLink, http.StatusOK, nil, io.NopCloser(longer)).
+		AttestationPages(t.Context(), storePath)
+	if err == nil || longer.read != bodyBound+1 {
+		t.Errorf("read %d bytes of an endless body, %v, want a refusal after %d", longer.read, err, bodyBound+1)
+	}
 }
 
 // FuzzAttestationPagesByLink varies what the two hosts state: the
@@ -201,8 +224,6 @@ func (l linkTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // the address served, and no status there reads as the credential's
 // refusal.
 func FuzzAttestationPagesByLink(f *testing.F) {
-	const byLink = `{"attestations": [{"bundle": null, "bundle_url": "https://bundles.example/1?sig=x"}]}`
-
 	f.Add([]byte(byLink), http.StatusOK, "", []byte(`{"mediaType": "a"}`), true)
 	f.Add([]byte(byLink), http.StatusOK, "", []byte(`{"mediaType": "a"}`), false)
 	f.Add([]byte(byLink), http.StatusForbidden, "60", []byte{}, false)
@@ -217,12 +238,9 @@ func FuzzAttestationPagesByLink(f *testing.F) {
 			served = snappy.Encode(nil, body)
 		}
 
-		c := &gh.Client{
-			Base: "https://forge.example", Token: "tok", Sleep: noWait, Attempts: 1,
-			HTTP: &http.Client{Transport: linkTransport{
-				listing: listing, body: served, status: status, retryAfter: retryAfter,
-			}},
-		}
+		c := answeringTheLink(
+			string(listing), status, http.Header{"Retry-After": {retryAfter}}, io.NopCloser(bytes.NewReader(served)),
+		)
 
 		got, _, err := c.AttestationPages(t.Context(), storePath)
 		if err != nil {

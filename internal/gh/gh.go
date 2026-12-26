@@ -1158,14 +1158,10 @@ func (c *Client) bundleAt(ctx context.Context, path, address string) (jsonx.Raw,
 }
 
 // unsnap decodes one snappy block. The length the block declares is
-// what decoding allocates, so it is held to maxBody first.
+// what decoding allocates, so it is held to maxBody first; a block that
+// declares none is Decode's to refuse.
 func unsnap(block []byte) ([]byte, error) {
-	size, err := snappy.DecodedLen(block)
-	if err != nil {
-		return nil, fmt.Errorf("is not snappy-encoded: %w", err)
-	}
-
-	if size > maxBody {
+	if size, err := snappy.DecodedLen(block); err == nil && size > maxBody {
 		return nil, fmt.Errorf("declares %d bytes, more than %d", size, maxBody)
 	}
 

@@ -239,6 +239,34 @@ func TestAttestationPagesRefusals(t *testing.T) {
 			found: true,
 		},
 		{
+			name: "an address of a scheme past https",
+			client: func(t *testing.T) *gh.Client {
+				t.Helper()
+
+				return linkedStore(t, `{"bundle_url": "wss://bundles.example/1"}`, unasked(t))
+			},
+			want:  "gh: " + storePath + ": the bundle address is not https",
+			found: true,
+		},
+		{
+			name: "an address answering below success",
+			client: func(t *testing.T) *gh.Client {
+				t.Helper()
+
+				return answeringTheLink(byLink, http.StatusSwitchingProtocols, nil, http.NoBody)
+			},
+			want:  "gh: " + storePath + ": the bundle address answered HTTP 101",
+			found: true,
+		},
+		{
+			name: "an address answering past 429 and short of a host's failure",
+			client: linked(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusUnavailableForLegalReasons)
+			}),
+			want:  "gh: " + storePath + ": the bundle address answered HTTP 451",
+			found: true,
+		},
+		{
 			name: "an address that is no URL",
 			client: func(t *testing.T) *gh.Client {
 				t.Helper()
