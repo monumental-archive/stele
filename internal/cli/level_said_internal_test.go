@@ -180,7 +180,7 @@ func (*unlistedAssets) ReleaseAssets(context.Context, string, string, string) ([
 // failingScanner reads no inventory.
 type failingScanner struct{}
 
-func (failingScanner) Scan(context.Context, []byte) ([]byte, error) {
+func (failingScanner) Scan(context.Context, []byte) (*osv.Report, error) {
 	return nil, errors.New("scanner torn")
 }
 
@@ -233,14 +233,15 @@ func TestLevelReleaseSays(t *testing.T) {
 	build, dependency := []string{"build", "--repo", "acme/widget"}, []string{"dependency", "--repo", "acme/widget"}
 
 	holdLevelSays(t, map[string]levelSays{
-		"build":                 {e: world(release()), args: build},
-		"build-store-unread":    {e: world(throttled), args: build},
-		"build-no-trust":        {e: untrusted, args: build},
-		"build-assets-unlisted": {e: world(unlisted), args: build},
-		"build-crowded":         {e: world(crowded), args: build},
-		"dependency":            {e: world(release()), args: dependency},
-		"dependency-unread":     {e: world(unread), args: dependency},
-		"dependency-unscanned":  {e: unscanned, args: dependency},
+		"build":                    {e: world(release()), args: build},
+		"build-store-unread":       {e: world(throttled), args: build},
+		"build-no-trust":           {e: untrusted, args: build},
+		"build-assets-unlisted":    {e: world(unlisted), args: build},
+		"build-crowded":            {e: world(crowded), args: build},
+		"dependency":               {e: world(release()), args: dependency},
+		"dependency-uninventoried": {e: world(unreadRelease(t, false)), args: dependency},
+		"dependency-unread":        {e: world(unread), args: dependency},
+		"dependency-unscanned":     {e: unscanned, args: dependency},
 	})
 }
 

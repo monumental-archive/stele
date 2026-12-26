@@ -58,12 +58,12 @@ type fakeScanner struct {
 	err error
 }
 
-func (f fakeScanner) Scan(context.Context, []byte) ([]byte, error) {
+func (f fakeScanner) Scan(context.Context, []byte) (*osv.Report, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
 
-	return []byte(f.out), nil
+	return osv.ReadReport([]byte(f.out))
 }
 
 // blastForge scripts one release of widget carrying an attested SBOM.

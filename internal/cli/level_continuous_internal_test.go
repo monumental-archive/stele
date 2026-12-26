@@ -17,8 +17,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -151,10 +153,10 @@ func signedBy(name, statement string) (jsonx.Raw, *trust.Verified) {
 // so a decision over it can be joined.
 type streamScanner struct{}
 
-func (streamScanner) Scan(context.Context, []byte) ([]byte, error) {
-	return []byte(`{"results":[{"packages":[{` +
+func (streamScanner) Scan(context.Context, []byte) (*osv.Report, error) {
+	return osv.ReadReport([]byte(`{"results":[{"packages":[{` +
 		`"package":{"name":"loom-core","version":"0.1.0","ecosystem":"cargo"},` +
-		`"vulnerabilities":[{"id":"GHSA-loom"}]}]}]}`), nil
+		`"vulnerabilities":[{"id":"GHSA-loom"}]}]}]}`))
 }
 
 // streamEnv is levelEnv with the continuous leg pointed at a scripted
@@ -390,18 +392,19 @@ func TestContinuousSurfaceYieldsALevel(t *testing.T) {
 
 	la.gatherDependency(t.Context(), e, ev, forge, command.NewLatch(&bytes.Buffer{}))
 
-	switch {
-	case len(ev.Inventoried) != 2:
+	if len(ev.Inventoried) != 2 {
 		t.Fatalf("inventoried = %v, want both architecture digests", ev.Inventoried)
-	case !ev.Scanned:
-		t.Fatal("the stream's inventories were not scanned")
-	case ev.Findings != 2:
-		t.Fatalf("findings = %d, want one per inventory", ev.Findings)
-	case ev.Triaged != ev.Findings:
-		t.Fatalf("triaged = %d of %d — the attested decision did not join", ev.Triaged, ev.Findings)
 	}
 
-	got := level.Assess(level.TrackDependency, ev).Level()
+	assessed := level.Assess(level.TrackDependency, ev)
+
+	// One finding in each inventory, and the attested decision joins both.
+	const triaged = "HELD: all 2 advisory finding(s) carry a published triage decision"
+	if got := sealedFacts(t, assessed)["dependency/triaged"]; got != triaged {
+		t.Errorf("dependency/triaged = %q, want %q", got, triaged)
+	}
+
+	got := assessed.Level()
 	if got != "SLSA_DEPENDENCY_LEVEL_2" {
 		t.Errorf("level = %s, want the two rungs a stream's own evidence establishes", got)
 	}
@@ -464,6 +467,96 @@ func TestContinuousSingleManifest(t *testing.T) {
 
 	if len(ev.Inventoried) != 1 || ev.Inventoried[0] != streamRegistry+"@"+indexDigest {
 		t.Fatalf("inventoried = %v, want the one artifact the tag names", ev.Inventoried)
+	}
+}
+
+// countingStore counts the reads of the attestation store.
+type countingStore struct {
+	storeForgeStream
+
+	reads int
+}
+
+func (f *countingStore) Attestations(ctx context.Context, owner, repo, hex string) ([]jsonx.Raw, error) {
+	f.reads++
+
+	return f.storeForgeStream.Attestations(ctx, owner, repo, hex)
+}
+
+// TestContinuousSingleManifestIsReadOnce (stele#750): the one digest of a
+// single-manifest publish is its index and its artifact, and is asked
+// about, and counted, once.
+func TestContinuousSingleManifestIsReadOnce(t *testing.T) {
+	const noInventory = "no attestation over the published digest 111111111111 or its 1 artifact digest(s) carries a" +
+		" dependency inventory (an SPDX or CycloneDX document)"
+
+	for _, tt := range []struct {
+		name    string
+		bundles []jsonx.Raw
+		want    string
+	}{
+		{
+			name: "a digest that carries nothing",
+			want: "1 of the 1 artifact digest(s) the publish names carry no attestation at all",
+		},
+		{
+			name: "a digest that carries one attestation", bundles: []jsonx.Raw{jsonx.Raw("forged")},
+			want: fmt.Sprintf("1 attestation(s) were held over these digests and none verifies under the declared"+
+				" signer %q", streamSigner),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			forge := &countingStore{bundles: map[string][]jsonx.Raw{bare(indexDigest): tt.bundles}}
+			e := streamEnv(t, forge, clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: `{}`}, nil)
+			la := &levelArgs{owner: "atelier", name: "loom"}
+			out := command.NewLatch(&bytes.Buffer{})
+
+			var surface level.PublishSurface
+
+			la.dependencyOnContinuous(t.Context(), e, &level.Evidence{}, &surface, streamSurface(), forge, out)
+
+			if want := []string{noInventory, tt.want}; !slices.Equal(surface.Missing, want) {
+				t.Errorf("the account is %q, want %q", surface.Missing, want)
+			}
+
+			if forge.reads != 1 {
+				t.Errorf("the dependency track read the store %d time(s), want one", forge.reads)
+			}
+
+			forge.reads = 0
+
+			la.buildOnContinuous(
+				t.Context(), e, &level.Evidence{}, &level.PublishSurface{}, streamSurface(), forge, out,
+			)
+
+			if forge.reads != 1 {
+				t.Errorf("the build track read the store %d time(s), want one", forge.reads)
+			}
+		})
+	}
+}
+
+// TestPublishNamesEachDigestOnce: the index first, then each artifact in
+// the order the index names them, whatever is named twice.
+func TestPublishNamesEachDigestOnce(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name      string
+		artifacts []string
+		want      []string
+	}{
+		{"an index and its artifacts", []string{armDigest, amdDigest}, []string{indexDigest, armDigest, amdDigest}},
+		{"a single manifest", []string{indexDigest}, []string{indexDigest}},
+		{
+			"one manifest for two platforms",
+			[]string{armDigest, armDigest, amdDigest},
+			[]string{indexDigest, armDigest, amdDigest},
+		},
+	} {
+		if got := (publish{index: indexDigest, artifacts: tt.artifacts}).digests(); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: digests = %q, want %q", tt.name, got, tt.want)
+		}
 	}
 }
 
@@ -704,8 +797,10 @@ func TestStrangerDeclaresItsOwnSurface(t *testing.T) {
 // the decode the gather runs is the one a clean live publish meets.
 type cleanStreamScanner struct{}
 
-func (cleanStreamScanner) Scan(context.Context, []byte) ([]byte, error) {
-	return []byte(`{"results":[],"experimental_config":{"licenses":{"summary":false,"allowlist":null}}}`), nil
+func (cleanStreamScanner) Scan(context.Context, []byte) (*osv.Report, error) {
+	return osv.ReadReport(
+		[]byte(`{"results":[],"experimental_config":{"licenses":{"summary":false,"allowlist":null}}}`),
+	)
 }
 
 // oneFindingScanner reports the stream's advisory in the first
@@ -713,7 +808,7 @@ func (cleanStreamScanner) Scan(context.Context, []byte) ([]byte, error) {
 // the publish, the smallest set a decision could be owed for.
 type oneFindingScanner struct{ calls *int }
 
-func (s oneFindingScanner) Scan(ctx context.Context, sbom []byte) ([]byte, error) {
+func (s oneFindingScanner) Scan(ctx context.Context, sbom []byte) (*osv.Report, error) {
 	*s.calls++
 	if *s.calls > 1 {
 		return cleanStreamScanner{}.Scan(ctx, sbom)

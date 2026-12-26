@@ -67,7 +67,7 @@ func (noTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // noScanner refuses every scan.
 type noScanner struct{}
 
-func (noScanner) Scan(context.Context, []byte) ([]byte, error) { return nil, ErrNoNetwork }
+func (noScanner) Scan(context.Context, []byte) (*osv.Report, error) { return nil, ErrNoNetwork }
 
 // resolveFile resolves a trusted root that is a file, which is just a
 // read, and refuses any other, which a TUF instance would be asked for: a test

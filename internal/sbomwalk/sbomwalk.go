@@ -52,10 +52,10 @@ type Inventory struct {
 	Tag  string
 	// Asset is the SBOM asset's name, empty for DefectNoInventory.
 	Asset string
-	// Report is the scanner's JSON, non-nil only when Defect is
-	// DefectNone — a caller cannot reach a judgment through bytes the
+	// Report is what the scanner reported, non-nil only when Defect is
+	// DefectNone — a caller cannot reach a judgment through a scan the
 	// walk did not obtain.
-	Report []byte
+	Report *osv.Report
 	Defect Defect
 }
 

@@ -597,7 +597,7 @@ func TestScannerReportThatIsNotOne(t *testing.T) {
 
 	_, err := assert.BlastRadius(t.Context(), loadBlastPolicy(t), orgPop(t, blastForge(), nil), blastForge(),
 		fakeScanner{out: "not json"}, &vexjoin.Decisions{}, report.NewJournal(), func(string, ...any) {})
-	if err == nil || !strings.Contains(err.Error(), "scanner report") {
+	if err == nil || !strings.Contains(err.Error(), "osv: the scanner's report: ") {
 		t.Fatalf("BlastRadius = %v, want the report refusal", err)
 	}
 }

@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+level: release v1.0.0 names no registry subjects (no evidence manifest this build reads)
+level: release v1.0.0: 0 inventoried, 2 not
+level: release v1.0.0: publication date unreadable, so ingestion intervals are unknown: this fixture serves no release date
+level: dependency acme/widget: DEPENDENCY SLSA_DEPENDENCY_LEVEL_0 [1:REFUTED 2:UNDETERMINED 3:UNDETERMINED 4:UNDETERMINED]
+level: PASS
+--- stderr

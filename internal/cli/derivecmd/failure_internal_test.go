@@ -15,6 +15,7 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/osv"
 )
 
 // TestADeriveThatCannotWriteItsOutputSaysWhy: over each way a derive
@@ -88,7 +89,7 @@ func (h *interruptingHistory) Tags(ctx context.Context, _ string) ([]string, err
 // for.
 type interruptingScanner struct{ interrupt context.CancelFunc }
 
-func (s interruptingScanner) Scan(ctx context.Context, _ []byte) ([]byte, error) {
+func (s interruptingScanner) Scan(ctx context.Context, _ []byte) (*osv.Report, error) {
 	s.interrupt()
 
 	return nil, fmt.Errorf("scanning: %w", ctx.Err())

@@ -30,7 +30,7 @@ type fakeScanner struct {
 	err         error
 }
 
-func (f fakeScanner) Scan(_ context.Context, inventory []byte) ([]byte, error) {
+func (f fakeScanner) Scan(_ context.Context, inventory []byte) (*osv.Report, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -45,10 +45,10 @@ func (f fakeScanner) Scan(_ context.Context, inventory []byte) ([]byte, error) {
 	}
 
 	if report, ok := f.byInventory[label]; ok {
-		return []byte(report), nil
+		return osv.ReadReport([]byte(report))
 	}
 
-	return []byte(`{"results": []}`), nil
+	return osv.ReadReport([]byte(`{"results": []}`))
 }
 
 // finding renders a scanner report naming one advisory.
@@ -1162,20 +1162,5 @@ func TestDeriveVEXCountsEachSubjectOnce(t *testing.T) {
 				t.Errorf("%+v, want %+v", got, want)
 			}
 		})
-	}
-}
-
-// TestDeriveVEXRefusesAReportThatDoesNotRead: what the scanner answered is
-// no finding and no clean scan, so no document is written over it.
-func TestDeriveVEXRefusesAReportThatDoesNotRead(t *testing.T) {
-	t.Parallel()
-
-	dir := vexFixture(t, "")
-	e := newDeriveTestEnv(t)
-	clitest.WithScanner(e.Env, clitest.ScriptedScanner{Report: "{"})
-
-	args := append([]string{"derive"}, vexArgsFor(dir, "a="+inventory(t, dir, "a.spdx.json", labelled("A")))...)
-	if got := e.ran(t, args); got.Code != command.ExitRefused || got.Stdout != "" {
-		t.Errorf("%+v, want exit %d and no document", got, command.ExitRefused)
 	}
 }

@@ -210,11 +210,9 @@ type Evidence struct {
 	// Inventoried and Uninventoried split the published artifacts by
 	// whether a published inventory covers them.
 	Inventoried, Uninventoried []string
-	// Findings and Triaged count advisory findings over those
-	// inventories and how many carry a published decision; Scanned
-	// reports whether a scan ran at all.
-	Scanned           bool
-	Findings, Triaged int
+	// Scan is what scanning those inventories against a vulnerability
+	// database came to.
+	Scan Scan
 
 	// IngestionIntervals maps each dependency to the interval between
 	// its version being published upstream and this producer taking

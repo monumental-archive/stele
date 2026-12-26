@@ -44,9 +44,18 @@ func TestRunnerExitContract(t *testing.T) {
 	t.Parallel()
 
 	for _, exit := range []int{0, 1} {
-		out, err := scriptScanner(t, exit).Scan(t.Context(), []byte("{}"))
-		if err != nil || len(out) == 0 {
-			t.Fatalf("exit %d: out=%q err=%v — an answer, not an error", exit, out, err)
+		report, err := scriptScanner(t, exit).Scan(t.Context(), []byte("{}"))
+		if err != nil || report == nil {
+			t.Fatalf("exit %d: report=%v err=%v — an answer, not an error", exit, report, err)
+		}
+	}
+
+	// Each answer is read, and one that cannot be is no answer.
+	for _, exit := range []int{0, 1} {
+		dir := standin.Plant(t, "osv-scanner", &standin.Spec{Stdout: "not json", Exit: exit})
+
+		if report, err := (osv.Runner{Bin: filepath.Join(dir, "osv-scanner")}).Scan(t.Context(), nil); err == nil {
+			t.Fatalf("exit %d with no report = %v, want an error", exit, report)
 		}
 	}
 
@@ -69,9 +78,9 @@ func TestRunnerExitContract(t *testing.T) {
 func TestRunnerDefaultsToPATH(t *testing.T) {
 	t.Setenv("PATH", scannerDir(t, 0))
 
-	out, err := (osv.Runner{}).Scan(t.Context(), []byte("{}"))
-	if err != nil || len(out) == 0 {
-		t.Fatalf("Scan = %q, %v — an unset Bin must resolve osv-scanner from PATH", out, err)
+	report, err := (osv.Runner{}).Scan(t.Context(), []byte("{}"))
+	if err != nil || report == nil {
+		t.Fatalf("Scan = %v, %v — an unset Bin must resolve osv-scanner from PATH", report, err)
 	}
 }
 

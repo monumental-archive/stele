@@ -77,11 +77,14 @@ func (s ScriptedOCI) ConfigLabels(context.Context, string, string) (map[string]s
 	return s.Labels, nil
 }
 
-// ScriptedScanner answers every scan with one report.
+// ScriptedScanner answers every scan with what the scanner's reader makes
+// of the report it printed.
 type ScriptedScanner struct{ Report string }
 
 // Scan implements osv.Scanner.
-func (s ScriptedScanner) Scan(context.Context, []byte) ([]byte, error) { return []byte(s.Report), nil }
+func (s ScriptedScanner) Scan(context.Context, []byte) (*osv.Report, error) {
+	return osv.ReadReport([]byte(s.Report))
+}
 
 // WithScanner hands a command a scripted advisory scanner.
 func WithScanner(e *command.Env, s osv.Scanner) { e.NewScanner = func() osv.Scanner { return s } }

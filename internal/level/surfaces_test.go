@@ -225,10 +225,9 @@ func TestUnseenSurfaceUnseatsAnInventoryRung(t *testing.T) {
 	covered := func(surfaces []level.PublishSurface) *level.Assessment {
 		return level.Assess(level.TrackDependency, &level.Evidence{
 			Owner: "atelier", Repo: "loom", Now: epoch,
-			PublishSurfaces: surfaces,
-			Inventoried:     []string{"loom_linux_amd64", "loom_darwin_arm64"},
-			Scanned:         true,
-			Findings:        1, Triaged: 1,
+			PublishSurfaces:   surfaces,
+			Inventoried:       []string{"loom_linux_amd64", "loom_darwin_arm64"},
+			Scan:              scan(1, 1),
 			DependencySources: map[string]bool{"https://mirror.example.test/cargo": true},
 		})
 	}
