@@ -578,6 +578,25 @@ func TestDeriveFactsSaysWhyItRefuses(t *testing.T) {
 	}
 }
 
+// TestDeriveFactsReadsNothingPastABrokenManifest: a manifest that does
+// not parse is refused before any other declaration is taken for it.
+func TestDeriveFactsReadsNothingPastABrokenManifest(t *testing.T) {
+	t.Parallel()
+
+	tree := reuseTree(t, "Apache-2.0")
+	write(t, filepath.Join(tree, "Cargo.toml"), "this is = = not toml")
+
+	e := newDeriveTestEnv(t)
+	withFactsHistory(e, goodFactsStub(), nil)
+
+	got := e.ran(t, []string{
+		"derive", "facts", "--archetype", "continuous", "--repo", "acme/widget", "--server-url", forge, "--git-dir", tree,
+	})
+	if got.Code != command.ExitRefused || got.Stdout != "" || !strings.Contains(got.Stderr, "Cargo.toml") {
+		t.Errorf("%+v, want exit %d naming the manifest and nothing taken from REUSE.toml", got, command.ExitRefused)
+	}
+}
+
 // brokenReuse is a tree whose REUSE.toml does not parse.
 func brokenReuse(t *testing.T) string {
 	t.Helper()

@@ -33,6 +33,7 @@ func TestExpandSigner(t *testing.T) {
 		{signer: role, repo: "/widget", refused: unnamed},
 		{signer: role, repo: "acme/", refused: unnamed},
 		{signer: role, repo: "acme/widget/extra", refused: unnamed},
+		{signer: role, repo: "/widget/extra", refused: unnamed},
 	} {
 		t.Run(tt.signer+" for "+tt.repo, func(t *testing.T) {
 			t.Parallel()

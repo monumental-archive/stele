@@ -516,6 +516,11 @@ func TestPlaceBundlesRefusals(t *testing.T) {
 				" placed under it would be typed and judged as a build subject",
 		},
 		{
+			name: "a flat file beside a directory", bundles: map[string]string{goBundle + "/a": "", "flat": ""},
+			want: "--bundles-dir holds both a flat bundle (flat) and bundle directories (" + goBundle + ") — one" +
+				" layout, or one release's provenance has two names",
+		},
+		{
 			name:    "flat files beside directories",
 			bundles: map[string]string{goBundle + "/a": "", imageBundle + "/a": "", "flat": "", "level": ""},
 			want: "--bundles-dir holds both a flat bundle (flat, level) and bundle directories (" + goBundle + ", " +

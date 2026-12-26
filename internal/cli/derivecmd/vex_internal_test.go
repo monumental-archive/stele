@@ -370,6 +370,12 @@ func TestDeriveVEXRefusals(t *testing.T) {
 			want:    "is not <product-id>=<inventory-path>",
 		},
 		{
+			name:    "a subject with neither",
+			subject: "=",
+			scanner: fakeScanner{},
+			want:    "is not <product-id>=<inventory-path>",
+		},
+		{
 			name:    "a subject with no inventory",
 			subject: "p=",
 			scanner: fakeScanner{},

@@ -6,6 +6,7 @@ package derivecmd
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
@@ -187,11 +188,19 @@ func TestModesSayWhyTheyRefuse(t *testing.T) {
 	const (
 		noPolicy   = "reading the policy (--policy): open gone.json: no such file or directory"
 		noEvidence = "the policy declares no evidence section"
-		role       = "{owner}/{repo}/.github/workflows/sign.yml"
+		noTable    = "derive claims: the policy declares no source.claims table — the control table is an obligation an" +
+			" org declares, and this one has not"
+		role = "{owner}/{repo}/.github/workflows/sign.yml"
 	)
 
 	claimed, decided := newClaimsFixture(t), vexSubjectsSnapshot(t)
 	gone := filepath.Join(t.TempDir(), "gone")
+	untabled := clitest.WritePolicy(t, strings.Replace(claimsPolicy, `"claims": {"properties": [
+      {"name": "ACME_SOURCE_GATED", "scope": "branchRules",
+       "match": {"$contains": [{"type": "required_status_checks"}]}},
+      {"name": "ACME_SOURCE_DCO", "scope": "gatedTask", "requiresProperty": "ACME_SOURCE_GATED",
+       "file": "mise/config.toml", "tablePath": ["tasks", "lint:dco"]}
+    ]},`, "", 1))
 	ungated := []string{"claims", "--policy", claimed.policy, "--repo", "acme/widget", "--branch", "main"}
 	planned := []string{
 		"vex-subjects", "--policy", decided.policy, "--decision", decided.decision, "--org", "acme",
@@ -226,8 +235,10 @@ func TestModesSayWhyTheyRefuse(t *testing.T) {
 			[]string{
 				"claims", "--policy", decided.policy, "--repo", "a/b", "--branch", "main",
 			},
-			"derive claims: the policy declares no source.claims table — the control table is an obligation an" +
-				" org declares, and this one has not",
+			noTable,
+		},
+		"claims of a policy whose source has no table": {
+			[]string{"claims", "--policy", untabled, "--repo", "a/b", "--branch", "main"}, noTable,
 		},
 		"classes with no policy": {
 			[]string{"classes", "--policy", "gone.json", "--classes", "a"}, "derive classes: " + noPolicy,

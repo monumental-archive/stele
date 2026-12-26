@@ -251,6 +251,7 @@ func readDeclarations(fa *factsArgs, prov *imagefacts.Provenance, out *command.L
 func declaredLicence(fa *factsArgs, prov *imagefacts.Provenance, out *command.Latch) error {
 	licence, ok, err := manifest.CargoPackageField(fa.tree, "license")
 	if err != nil {
+		//mutants:equivalent error_nilify 3 err nil the caller's next read refuses the same manifest in the same words
 		return err
 	}
 

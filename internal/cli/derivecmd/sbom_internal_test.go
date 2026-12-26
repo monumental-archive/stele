@@ -665,7 +665,8 @@ func TestDeriveSBOMSaysWhyItRefuses(t *testing.T) {
 }
 
 // TestDeriveSBOMReadsTheSourceItWasNamed: a path beside --cargo-package
-// is not read.
+// is not read, and nothing is said of it. This holds what the mode does
+// today and is no promise.
 func TestDeriveSBOMReadsTheSourceItWasNamed(t *testing.T) {
 	t.Parallel()
 
