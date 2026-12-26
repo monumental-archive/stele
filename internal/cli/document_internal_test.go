@@ -6,9 +6,12 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,6 +19,8 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/standin"
 	"github.com/monumental-archive/stele/internal/tbtest"
+	"github.com/monumental-archive/stele/internal/trust"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // TestMain lets the binary serve as its own stand-in stele
@@ -25,6 +30,37 @@ func TestMain(m *testing.M) { os.Exit(standin.Main(m)) }
 // steleLine is a line of a script that starts with a stele command.
 var steleLine = regexp.MustCompile(`(?m)^[ \t]*stele[ \t]`)
 
+// shellTools are the commands a script may use around its stele lines:
+// what puts a run's words in a file and reads them back. None reaches a
+// network.
+func shellTools() []string { return []string{"cat", "mktemp", "tail", "tee"} }
+
+// plantTool puts the command of that name in dir.
+func plantTool(tb testing.TB, dir, name string) {
+	tb.Helper()
+
+	tool, err := exec.LookPath(name)
+	if err != nil {
+		tb.Fatalf("%v", err)
+	}
+
+	if err := os.Symlink(tool, filepath.Join(dir, name)); err != nil {
+		tb.Fatalf("%v", err)
+	}
+}
+
+// documentEnv is an environment with nothing behind it but trust
+// material, so that a command that verifies gets to what it is to verify.
+func documentEnv(tb testing.TB) *command.Env {
+	tb.Helper()
+
+	e := clitest.NewEnv(tb)
+	e.ResolveTrustedRoot = func(context.Context, trust.RootPlan) ([]byte, error) { return []byte("{}"), nil }
+	e.NewBundleVerifier = func([]byte) (verify.BundleVerifier, error) { return clitest.ScriptedBV{}, nil }
+
+	return e
+}
+
 // holdScript runs every stele command line of a shell script a document
 // gives its reader through the command layer, with the network replaced,
 // and fails on one that is refused as a wrong invocation. It returns the
@@ -32,8 +68,9 @@ var steleLine = regexp.MustCompile(`(?m)^[ \t]*stele[ \t]`)
 //
 // The shell reads the script, so quoting, variables and continued lines
 // mean what they mean to the reader: stele is a stand-in that records
-// what it was given, and the only command there is. Fewer calls than the
-// script has stele lines is a line nothing ran, and fails.
+// what it was given, and shellTools are the only other commands there
+// are. Fewer calls than the script has stele lines is a line nothing ran,
+// and fails.
 //
 // files are what the script's reader already has, by path in the
 // directory it all runs in, and vars the variables they set, as
@@ -50,10 +87,14 @@ func holdScript(tb testing.TB, script string, files map[string]string, vars ...s
 	clitest.WriteTree(tb, dir, files)
 	tb.Chdir(dir)
 
-	steleDir := standin.Plant(tb, "stele", &standin.Spec{})
+	steleDir, tools := standin.Plant(tb, "stele", &standin.Spec{}), tb.TempDir()
+
+	for _, name := range shellTools() {
+		plantTool(tb, tools, name)
+	}
 
 	shell := exec.CommandContext(tb.Context(), bash)
-	shell.Env = append(append(os.Environ(), vars...), "PATH="+steleDir)
+	shell.Env = append(append(os.Environ(), vars...), "PATH="+steleDir+string(os.PathListSeparator)+tools)
 	shell.Stdin = strings.NewReader(script)
 
 	// How the script ends is not judged: any other command it names is
@@ -76,7 +117,7 @@ func holdScript(tb testing.TB, script string, files map[string]string, vars ...s
 	for _, call := range calls {
 		var stdout, stderr bytes.Buffer
 
-		if code := runTree(tb, clitest.NewEnv(tb), call.Args, &stdout, &stderr); code == command.ExitUsage {
+		if code := runTree(tb, documentEnv(tb), call.Args, &stdout, &stderr); code == command.ExitUsage {
 			tb.Errorf("stele %s is refused: %s", strings.Join(call.Args, " "), stderr.String())
 		}
 
@@ -108,6 +149,44 @@ func TestHoldScriptReadsAsTheShellDoes(t *testing.T) {
 
 	if want := "verify|policy|--policy|a policy.json\nversion"; strings.Join(got, "\n") != want {
 		t.Errorf("ran\n%s\nwant\n%s", strings.Join(got, "\n"), want)
+	}
+}
+
+// TestHoldScriptRunsAVerifyingStep: the block of a workflow step that
+// verifies, keeps what stele said and ends as it did, whole: with its
+// optional flag and without.
+func TestHoldScriptRunsAVerifyingStep(t *testing.T) {
+	const step = `set -euo pipefail
+said="$(mktemp)"
+status=0
+stele verify release --policy "${POLICY}" --repo "${REPO}" \
+  --tag v1.2.3 ${SUBJECTS:+--subjects "${SUBJECTS}"} 2>&1 | tee "${said}" || status=$?
+cat "${said}" >> "${GITHUB_STEP_SUMMARY}"
+echo "verdict=$(tail -n 1 "${said}")" >> "${GITHUB_OUTPUT}"
+stele version
+exit "${status}"
+`
+
+	files := map[string]string{
+		"the/policy.json": clitest.MustRead(t, clitest.DeepSnapshot(t, nil).Policy),
+		"subjects.sha256": clitest.SubjectSHA + "  app.tar.gz\n",
+	}
+	bare := []string{"verify", "release", "--policy", "the/policy.json", "--repo", "acme/widget", "--tag", "v1.2.3"}
+
+	for _, tt := range []struct {
+		name, subjects string
+		want           []string
+	}{
+		{name: "subjects", subjects: "subjects.sha256", want: append(slices.Clone(bare), "--subjects", "subjects.sha256")},
+		{name: "none", want: bare},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ran := holdScript(t, step, files, "POLICY=the/policy.json", "REPO=acme/widget", "SUBJECTS="+tt.subjects,
+				"GITHUB_STEP_SUMMARY=summary", "GITHUB_OUTPUT=output")
+			if len(ran) != 2 || !slices.Equal(ran[0], tt.want) {
+				t.Errorf("ran %q, want %q and the version", ran, tt.want)
+			}
+		})
 	}
 }
 
