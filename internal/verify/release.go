@@ -470,8 +470,16 @@ func (pp *provenancePass) carry(bundles []StoredBundle, bv BundleVerifier) error
 // the release's to prove it; one that could not be read does not, since a
 // bundle nobody saw may be the one to refuse.
 func (pp *provenancePass) published(ctx context.Context, s Subject, store *StoreView) ([]StoredBundle, error) {
-	stored, err := store.Bundles(ctx, pp.c.Slug(), s.SHA256)
 	carried := pp.carried[s.SHA256]
+
+	// The store waits for an attestation just published. With the
+	// release's own in hand there is nothing to wait for.
+	read := store.Bundles
+	if len(carried) > 0 {
+		read = store.BundlesNow
+	}
+
+	stored, err := read(ctx, pp.c.Slug(), s.SHA256)
 
 	switch {
 	case err == nil, errors.Is(err, ErrNothingStored) && len(carried) > 0:

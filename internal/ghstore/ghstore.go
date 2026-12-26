@@ -55,9 +55,9 @@ func New(token string) *Client {
 }
 
 // Bundles fetches every attestation bundle stored for one artifact
-// digest, retrying while a just-published attestation propagates.
-// An empty store after all retries is an error: this API is where
-// the evidence must live, and nothing there is a finding.
+// digest, retrying while a just-published attestation propagates, unless
+// the caller takes an absence as the answer it is. An empty store is an
+// error, verify.ErrNothingStored: what it means is the caller's to say.
 //
 // Every page is read (stele#439): the listing is internal/gh's one
 // page walk, which follows the forge's own next link and fails the
@@ -73,7 +73,9 @@ func New(token string) *Client {
 // A store the credential cannot read is the third fact, and the ladder
 // is not its answer: a 403 or a 401 returns gh.ErrForbidden after one
 // attempt (stele#216). Only the 404 is the propagation signal.
-func (c *Client) Bundles(ctx context.Context, slug, sha256Hex string) ([]verify.StoredBundle, error) {
+func (c *Client) Bundles(
+	ctx context.Context, slug, sha256Hex string, absence verify.Absence,
+) ([]verify.StoredBundle, error) {
 	path := fmt.Sprintf("/repos/%s/attestations/sha256:%s", slug, sha256Hex)
 
 	// This ladder is the one that waits: the forge client below makes one
@@ -115,6 +117,12 @@ func (c *Client) Bundles(ctx context.Context, slug, sha256Hex string) ([]verify.
 
 		if err == nil {
 			err = verify.ErrNothingStored
+		}
+
+		// Only this answer ends the read early: a store that failed to
+		// answer is asked again.
+		if absence == verify.AbsenceIsAnswer && errors.Is(err, verify.ErrNothingStored) {
+			return nil, fmt.Errorf("ghstore: %s: %w", c.Base+path, err)
 		}
 
 		lastErr = err

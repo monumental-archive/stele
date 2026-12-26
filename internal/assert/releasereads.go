@@ -169,7 +169,9 @@ type forgeStore struct {
 	forge gh.Forge
 }
 
-func (s forgeStore) Bundles(ctx context.Context, slug, sha256Hex string) ([]verify.StoredBundle, error) {
+func (s forgeStore) Bundles(
+	ctx context.Context, slug, sha256Hex string, _ verify.Absence,
+) ([]verify.StoredBundle, error) {
 	owner, repo, ok := strings.Cut(slug, "/")
 	if !ok {
 		return nil, fmt.Errorf("store slug %q is not owner/repo", slug)

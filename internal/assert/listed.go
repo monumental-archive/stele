@@ -67,9 +67,13 @@ func ListedRelease(ctx context.Context, rel *ReleaseView, build *policy.Build) (
 // statement, attests nothing and is left out.
 func carried(held *shipped.Release) (verify.Carried, error) {
 	type bundle struct {
-		Envelope struct {
-			PayloadType string `json:"payloadType"`
+		Envelope *struct {
+			PayloadType *string `json:"payloadType"`
 		} `json:"dsseEnvelope"`
+	}
+
+	attests := func(b *bundle) bool {
+		return b.Envelope != nil && b.Envelope.PayloadType != nil && *b.Envelope.PayloadType == chain.StatementType
 	}
 
 	var out verify.Carried
@@ -86,7 +90,7 @@ func carried(held *shipped.Release) (verify.Carried, error) {
 				return verify.Carried{}, fmt.Errorf("reading the bundles of asset %s: %w", doc.Asset.Name, err)
 			}
 
-			if b.Envelope.PayloadType == chain.StatementType {
+			if attests(b) {
 				out.Bundles = append(out.Bundles, verify.StoredBundle{URI: doc.Asset.URL, Bundle: raw})
 			}
 		}
