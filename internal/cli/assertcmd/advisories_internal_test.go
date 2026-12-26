@@ -71,52 +71,6 @@ func advisoryFixture(t *testing.T, stream, status string) advisoryFiles {
 	return advisoryFiles{scan: scanPath, vex: vexDir}
 }
 
-func TestAssertAdvisoriesUsage(t *testing.T) {
-	advisory := advisoryFixture(t, scanConfig, "")
-
-	for _, tt := range []struct {
-		name string
-		args []string
-		want string
-	}{
-		{"no scan", []string{"assert", "advisories", "--vex", advisory.vex, "--subject", "."}, "--scan is required"},
-		{"no vex", []string{"assert", "advisories", "--scan", advisory.scan, "--subject", "."}, "--vex is required"},
-		{
-			"no subject",
-			[]string{"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex},
-			"--subject is required",
-		},
-		{
-			"an unknown scanner names both it knows",
-			[]string{
-				"assert", "advisories", "--scanner", "osv", "--scan", advisory.scan, "--vex", advisory.vex, "--subject", ".",
-			},
-			`--scanner is govulncheck or cargo-deny, not "osv"`,
-		},
-		{
-			"unreadable scan",
-			[]string{
-				"assert", "advisories", "--scan", filepath.Join(t.TempDir(), "absent.json"),
-				"--vex", advisory.vex, "--subject", ".",
-			},
-			"absent.json",
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newAssertEnv(clitest.NewEnv(t))
-			var stdout, stderr bytes.Buffer
-
-			if code := e.run(t.Context(), tt.args, &stdout, &stderr); code != command.ExitUsage {
-				t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
-			}
-
-			if !strings.Contains(stderr.String(), tt.want) {
-				t.Fatalf("stderr = %q, want it to name %q", stderr.String(), tt.want)
-			}
-		})
-	}
-}
-
 // The verdict rows: what each input state exits as. A decision that
 // denies excuses; one that admits, withholds or claims remediation
 // does not; and a stream that is not a scan is neither pass nor fail.
@@ -234,52 +188,4 @@ func TestAssertAdvisoriesRefusesAMalformedDecision(t *testing.T) {
 	}, &stdout, &stderr); code == command.ExitOK {
 		t.Fatalf("Run = %d, want a refusal: %s", code, stderr.String())
 	}
-}
-
-// The stream contract, on every path that writes: a dead sink is
-// reported as an I/O failure, never as a verdict.
-func TestAssertAdvisoriesOutputFailures(t *testing.T) {
-	advisory := advisoryFixture(t, scanConfig+calledFinding, "not_affected")
-
-	args := []string{"assert", "advisories", "--scan", advisory.scan, "--vex", advisory.vex, "--subject", "."}
-
-	t.Run("dead stdout during a passing run", func(t *testing.T) {
-		e := newAssertEnv(clitest.NewEnv(t))
-		var stderr bytes.Buffer
-
-		if code := e.run(t.Context(), args, clitest.FailWriter{}, &stderr); code != command.ExitIO {
-			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
-		}
-	})
-
-	t.Run("dead stdout during a --json run", func(t *testing.T) {
-		e := newAssertEnv(clitest.NewEnv(t))
-		var stderr bytes.Buffer
-
-		if code := e.run(
-			t.Context(), append(append([]string{}, args...), "--json"), clitest.FailWriter{}, &stderr,
-		); code != command.ExitIO {
-			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
-		}
-	})
-
-	t.Run("dead stderr on a usage error", func(t *testing.T) {
-		e := newAssertEnv(clitest.NewEnv(t))
-		if code := e.run(
-			t.Context(), []string{"assert", "advisories"}, clitest.FailWriter{}, clitest.FailWriter{},
-		); code != command.ExitIO {
-			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
-		}
-	})
-
-	t.Run("dead stderr while refusing an unreadable scan", func(t *testing.T) {
-		e := newAssertEnv(clitest.NewEnv(t))
-		unreadable := []string{
-			"assert", "advisories", "--scan", filepath.Join(t.TempDir(), "absent.json"),
-			"--vex", advisory.vex, "--subject", ".",
-		}
-		if code := e.run(t.Context(), unreadable, clitest.FailWriter{}, clitest.FailWriter{}); code != command.ExitIO {
-			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
-		}
-	})
 }

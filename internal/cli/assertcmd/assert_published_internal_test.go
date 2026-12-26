@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/published"
 )
 
@@ -139,32 +141,43 @@ func TestAssertPublishedInputRefusals(t *testing.T) {
 		{
 			"a package that is not name@version",
 			with("--package", ".tgz=widget", "--subjects", f.subjects),
-			`--package must be <extension>=<name>@<version>, got ".tgz=widget"`,
+			`invalid value ".tgz=widget" for flag -package: --package must be <extension>=<name>@<version>, got ".tgz=widget"`,
 		},
 		{
 			"a package with no extension",
 			with("--package", "@acme/widget@1.0.0", "--subjects", f.subjects),
-			`--package must be <extension>=<name>@<version>`,
+			`invalid value "@acme/widget@1.0.0" for flag -package: ` +
+				`--package must be <extension>=<name>@<version>, got "@acme/widget@1.0.0"`,
 		},
 		{
 			"a package declared twice for one extension",
 			with("--package", ".tgz=a@1.0.0", "--package", ".tgz=b@1.0.0", "--subjects", f.subjects),
-			"--package names .tgz twice — one extension, one package",
+			`invalid value ".tgz=b@1.0.0" for flag -package: --package names .tgz twice — one extension, one package`,
 		},
-		{"an unreadable policy", []string{"--policy", f.path("absent.json"), "--repo", "a/b"}, "absent.json"},
+		{
+			"an unreadable policy",
+			[]string{"--policy", f.path("absent.json"), "--repo", "a/b"},
+			"reading the policy (--policy): open " + f.path("absent.json") + ": no such file or directory",
+		},
 		{
 			"a policy the loader refuses",
 			[]string{"--policy", f.subjects, "--repo", "a/b", "--subjects", f.subjects},
-			": policy: jsonx: decode:",
+			f.subjects + ": policy: jsonx: decode: jsontext: invalid character 'a' at start of value",
 		},
 		{
 			"a policy with no published section",
 			[]string{"--policy", f.bare, "--repo", "a/b", "--subjects", f.subjects},
 			"the policy declares no published section — which registry serves which file is the policy's to say",
 		},
-		{"an unreadable subjects manifest", with("--subjects", f.path("absent.sha256")), "absent.sha256"},
+		{
+			"an unreadable subjects manifest", with("--subjects", f.path("absent.sha256")),
+			"reading the subjects (--subjects): open " + f.path("absent.sha256") + ": no such file or directory",
+		},
 		{"a malformed record", with("--subjects", f.path("junk.sha256")), "subject line 1 is not a sha256sum record"},
-		{"an unreadable images file", with("--images", f.path("absent.json")), "absent.json"},
+		{
+			"an unreadable images file", with("--images", f.path("absent.json")),
+			"reading the images (--images): open " + f.path("absent.json") + ": no such file or directory",
+		},
 		{
 			"images that are no array",
 			with("--images", f.path("bad-images.json")),
@@ -188,7 +201,7 @@ func TestAssertPublishedInputRefusals(t *testing.T) {
 		{
 			"a debt file that parses as nothing",
 			with("--subjects", f.subjects, "--package", ".tgz=@acme/widget@1.0.0", "--debt", f.path("debt.txt")),
-			"debt.txt",
+			"report: " + f.path("debt.txt") + `:1: "this is not a debt line" is not subject(assertion)`,
 		},
 	}
 
@@ -196,23 +209,13 @@ func TestAssertPublishedInputRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			stores.asked = nil
 
-			got := runPublished(t, e, tt.args...)
-			if got.Code != command.ExitUsage {
-				t.Fatalf("exit %d, want %d (usage)\nstdout: %s\nstderr: %s", got.Code, command.ExitUsage, got.Stdout, got.Stderr)
-			}
-
-			if !strings.Contains(got.Stderr, tt.want) {
-				t.Fatalf("stderr = %q, want it to contain %q", got.Stderr, tt.want)
-			}
+			refusedAsUsage(t, e, append([]string{"assert", "published"}, tt.args...),
+				"stele assert published: "+tt.want+"\n")
 
 			if len(stores.asked) != 0 {
 				t.Fatalf("a refused input still asked the stores: %q", stores.asked)
 			}
 		})
-	}
-
-	if code := runPublished(t, e, "--bogus").Code; code != command.ExitUsage {
-		t.Fatalf("an unknown flag exited %d, want %d", code, command.ExitUsage)
 	}
 }
 
@@ -425,5 +428,51 @@ func TestPublishedFetcherIsTheLadder(t *testing.T) {
 
 	if f.UserAgent != "stele assert published" {
 		t.Fatalf("UserAgent = %q", f.UserAgent)
+	}
+}
+
+// TestWriteJudgedLines: the judged set is written as the report carries
+// it, and a set or a stream that is not one refuses.
+func TestWriteJudgedLines(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+	if err := writeJudgedLines(&out, jsonx.Raw(`["a  b", "c  d"]`)); err != nil || out.String() != "a  b\nc  d\n" {
+		t.Errorf("writeJudgedLines wrote %q, %v", out.String(), err)
+	}
+
+	out.Reset()
+
+	if err := writeJudgedLines(&out, jsonx.Raw(`{}`)); err == nil || out.Len() != 0 {
+		t.Errorf("a set that is no list wrote %q, %v, want a refusal and nothing", out.String(), err)
+	}
+
+	err := writeJudgedLines(clitest.FailWriter{}, jsonx.Raw(`[]`))
+	if err == nil || err.Error() != "writing the manifest: sink closed" {
+		t.Errorf("writeJudgedLines to a dead stream = %v", err)
+	}
+}
+
+// TestPackageFlag: an extension, a name and a version, each there. The
+// version is after the last @, so a scoped name keeps its own.
+func TestPackageFlag(t *testing.T) {
+	t.Parallel()
+
+	got := packageFlags{}
+	for _, v := range []string{".tgz=@acme/widget@1.0.0", ".crate=w@2"} {
+		if err := got.add(v); err != nil {
+			t.Errorf("add(%q) = %v", v, err)
+		}
+	}
+
+	want := packageFlags{".tgz": {Name: "@acme/widget", Version: "1.0.0"}, ".crate": {Name: "w", Version: "2"}}
+	if !maps.Equal(got, want) {
+		t.Errorf("packages = %v, want %v", got, want)
+	}
+
+	for _, v := range []string{"=w@1", ".tgz=w", ".tgz=@1", ".tgz=w@", ".tgz", ".tgz@1"} {
+		if err := got.add(v); err == nil {
+			t.Errorf("add(%q) was accepted", v)
+		}
 	}
 }

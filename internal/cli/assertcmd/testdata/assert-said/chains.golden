@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+{"target":"assert chains","subject":"acme/widget","verdict":"PASS","population":{"size":1,"source":"listing","detail":"repositories in the source population"},"facts":[{"name":"trustedRoot","value":"file ROOT"},{"name":"trustedRootSha256","value":"e0bc7dff230ef5e936af89093301678fd3ee3100fb3d4a45431a04bfde1f7f3b"},{"name":"chainsVerified","value":"1"},{"name":"links","value":"2"},{"name":"gitFilterIgnored","value":"0"}]}
+--- stderr
+verify: link at RELEASE verified
+verify: link at GENESIS verified
+verify: chain acme/widget: 2 link(s) verified, ledger walk 2/2
+assert: chains: acme/widget refs/heads/main: 2 link(s) verified

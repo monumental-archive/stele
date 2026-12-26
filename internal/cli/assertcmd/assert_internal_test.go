@@ -131,93 +131,6 @@ func TestAssertImageFactsJSON(t *testing.T) {
 	})
 }
 
-func TestAssertUsageRefusals(t *testing.T) {
-	rows := [][]string{
-		{"assert"},
-		{"assert", "conjure"},
-		{"assert", "image-facts", "--no-such-flag"},
-	}
-
-	for _, args := range rows {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			e := newAssertEnv(clitest.NewEnv(t))
-			var stdout, stderr bytes.Buffer
-
-			if code := e.run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage {
-				t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
-			}
-		})
-	}
-
-	t.Run("each missing env input refuses by name", func(t *testing.T) {
-		e := newAssertEnv(clitest.NewEnv(t))
-		e.pulls(cleanOCI())
-
-		for _, unset := range []string{"IMAGE", "DIGEST", "FACTS"} {
-			e.handsFacts(`{"rev": "abc"}`, unset)
-
-			var stdout, stderr bytes.Buffer
-
-			if code := e.run(t.Context(), []string{"assert", "image-facts"}, &stdout, &stderr); code != command.ExitUsage {
-				t.Fatalf("unset %s: Run = %d, want %d", unset, code, command.ExitUsage)
-			}
-
-			if !strings.Contains(stderr.String(), unset+" must be set") {
-				t.Fatalf("unset %s: stderr = %q, want the name", unset, stderr.String())
-			}
-		}
-	})
-
-	t.Run("the first of several missing is the one named", func(t *testing.T) {
-		var stdout, stderr bytes.Buffer
-
-		code := newAssertEnv(clitest.NewEnv(t)).run(t.Context(), []string{"assert", "image-facts"}, &stdout, &stderr)
-		if want := "stele assert image-facts: IMAGE must be set\n"; code != command.ExitUsage || stderr.String() != want {
-			t.Fatalf("Run = %d, stderr %q, want %d and %q", code, stderr.String(), command.ExitUsage, want)
-		}
-	})
-}
-
-// TestAssertOutputFailures pins the stream contract for the verb.
-func TestAssertOutputFailures(t *testing.T) {
-	t.Run("dead stdout during a passing run", func(t *testing.T) {
-		e := newAssertEnv(clitest.NewEnv(t))
-		e.pulls(cleanOCI())
-		e.handsFacts(`{"rev": "abc"}`)
-
-		var stderr bytes.Buffer
-
-		if code := e.run(
-			t.Context(), []string{"assert", "image-facts"}, clitest.FailWriter{}, &stderr,
-		); code != command.ExitIO {
-			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
-		}
-	})
-
-	t.Run("dead stdout during a --json run", func(t *testing.T) {
-		e := newAssertEnv(clitest.NewEnv(t))
-		e.pulls(cleanOCI())
-		e.handsFacts(`{"rev": "abc"}`)
-
-		var stderr bytes.Buffer
-
-		if code := e.run(
-			t.Context(), []string{"assert", "image-facts", "--json"}, clitest.FailWriter{}, &stderr,
-		); code != command.ExitIO {
-			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
-		}
-	})
-
-	t.Run("dead stderr on a usage error", func(t *testing.T) {
-		e := newAssertEnv(clitest.NewEnv(t))
-		if code := e.run(
-			t.Context(), []string{"assert"}, clitest.FailWriter{}, clitest.FailWriter{},
-		); code != command.ExitIO {
-			t.Fatalf("Run = %d, want %d", code, command.ExitIO)
-		}
-	})
-}
-
 // evidenceSnapshot writes a replayable snapshot of one conforming
 // release, plus the policy and debt files — the whole evidence walk
 // end to end with no live API.
@@ -316,47 +229,6 @@ func TestAssertPopulationReconciliation(t *testing.T) {
 	}
 }
 
-func TestAssertEvidenceUsageRefusals(t *testing.T) {
-	snap := evidenceSnapshot(t)
-
-	rows := [][]string{
-		{"assert", "evidence", "--policy", snap.Policy},
-		{"assert", "evidence", "--org", "acme"},
-		{"assert", "evidence", "--org", "acme", "--repo", "acme/widget", "--policy", snap.Policy},
-		{"assert", "evidence", "--repo", "solo", "--policy", snap.Policy},
-		{"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir, "--capture", snap.Dir},
-		{"assert", "evidence", "--org", "acme", "--policy", "/no/such/policy.json"},
-	}
-
-	for _, args := range rows {
-		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
-			e := newAssertEnv(clitest.NewEnv(t))
-			var stdout, stderr bytes.Buffer
-
-			if code := e.run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage {
-				t.Fatalf("Run = %d, want %d; stderr: %s", code, command.ExitUsage, stderr.String())
-			}
-		})
-	}
-
-	t.Run("a malformed debt file refuses", func(t *testing.T) {
-		e := newAssertEnv(clitest.NewEnv(t))
-		debt := filepath.Join(t.TempDir(), "debt.txt")
-		if err := os.WriteFile(debt, []byte("not a debt line\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		var stdout, stderr bytes.Buffer
-
-		code := e.run(t.Context(), []string{
-			"assert", "evidence", "--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir, "--debt", debt,
-		}, &stdout, &stderr)
-		if code != command.ExitUsage {
-			t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
-		}
-	})
-}
-
 // blastFiles is a replayable org and the decisions made about it: the
 // snapshot, its policy, and the VEX directory.
 type blastFiles struct {
@@ -434,29 +306,10 @@ func TestAssertBlastRadiusEndToEnd(t *testing.T) {
 	}
 }
 
-func TestAssertBlastRadiusUsageRefusals(t *testing.T) {
+// TestAssertBlastRadiusDecisions: a decision that does not parse is no
+// decision, and a directory that is not there decides nothing.
+func TestAssertBlastRadiusDecisions(t *testing.T) {
 	blast := blastSnapshot(t)
-
-	rows := [][]string{
-		{"assert", "blast-radius", "--policy", blast.Policy, "--vex", blast.vex},
-		{"assert", "blast-radius", "--org", "acme", "--vex", blast.vex},
-		{"assert", "blast-radius", "--org", "acme", "--policy", blast.Policy},
-		{
-			"assert", "blast-radius", "--org", "acme", "--policy", blast.Policy, "--vex", blast.vex,
-			"--snapshot", blast.Dir, "--capture", blast.Dir,
-		},
-	}
-
-	for _, args := range rows {
-		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
-			e := newAssertEnv(clitest.NewEnv(t))
-			var stdout, stderr bytes.Buffer
-
-			if code := e.run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage {
-				t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
-			}
-		})
-	}
 
 	t.Run("a malformed vex document refuses", func(t *testing.T) {
 		e := newAssertEnv(clitest.NewEnv(t))
@@ -562,6 +415,19 @@ func TestStoreHalvesDeclared(t *testing.T) {
 		  "evidence": {"sbomSuffix": ".spdx.json", "checksums": "checksums.txt",
 		    "umbrellaBundle": "attestations.intoto.jsonl", "manifestAsset": "evidence-manifest.json",
 		    "classes": {"oci-image": {"bundles": ["attestations-image.intoto.jsonl"]}}`+evidence+`}}`)
+	}
+
+	for name, bases := range map[string]*assert.BaseImagesPolicy{
+		"alone": nil, "beside a scope": {Scopes: []assert.BaseImageScope{{}}},
+	} {
+		pol := load("")
+		pol.Evidence.Continuous = &assert.ContinuousPolicy{}
+
+		pol.Evidence.BaseImages = bases
+
+		if !storeHalvesDeclared(pol) {
+			t.Errorf("a continuous leg %s owes no root", name)
+		}
 	}
 
 	if storeHalvesDeclared(load("")) {
@@ -824,81 +690,55 @@ func TestAssertTagsRefusingSignature(t *testing.T) {
 	}
 }
 
-func TestAssertTagsUsageRefusals(t *testing.T) {
-	e := newAssertEnv(clitest.NewEnv(t))
-	policy := tagsWorld(t, e)
-
-	rows := [][]string{
-		{"assert", "tags", "--policy", policy},
-		{"assert", "tags", "--org", "acme", "--repo", "acme/widget", "--policy", policy},
-		{"assert", "tags", "--repo", "solo", "--policy", policy},
-		{"assert", "tags", "--repo", "acme/widget"},
-		// Signatures owed: the run goes looking for trust
-		// material rather than skipping the audit — no local document
-		// takes the TUF origin, which the package fence refuses.
-		{"assert", "tags", "--repo", "acme/widget", "--policy", policy},
-	}
-
-	for _, args := range rows {
-		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-
-			if code := e.run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage {
-				t.Fatalf("Run = %d, want %d; stderr: %s", code, command.ExitUsage, stderr.String())
-			}
-		})
-	}
-}
-
 // TestLoadTagTrust exercises the real trust binding over the seed
-// trusted root: construction succeeds, junk signatures refuse, and a
-// malformed identity pattern refuses at build.
+// trusted root: the verifier is bound to the declared identity, and a
+// malformed identity pattern or root refuses at build.
 func TestLoadTagTrust(t *testing.T) {
 	t.Parallel()
 
-	rootJSON, err := os.ReadFile("../../trust/testdata/trusted-root-seed.json")
-	if err != nil {
-		t.Skipf("no seed root: %v", err)
+	const issuer = "https://token.example.com"
+
+	rootJSON := []byte(clitest.MustRead(t, "../../trust/testdata/trusted-root-seed.json"))
+
+	tv, err := loadTagTrust(rootJSON, "^https://github\\.com/acme/", issuer)
+	if err != nil || tv.id.Issuer != issuer {
+		t.Fatalf("loadTagTrust = %+v, %v, want the declared identity", tv, err)
 	}
 
-	tv, err := loadTagTrust(rootJSON, "^https://github\\.com/acme/", "https://token.example.com")
-	if err != nil {
-		t.Fatalf("loadTagTrust: %v", err)
+	proof, err := tv.Verify(t.Context(), []byte("payload"), []byte("junk"), "certificate-transparency")
+	if err == nil || !strings.HasPrefix(err.Error(), "trust: ") || proof != (assert.TagProof{}) {
+		t.Errorf("a junk signature: %+v, %v, want no proof and why", proof, err)
 	}
 
-	if _, verr := tv.Verify(t.Context(), []byte("payload"), []byte("junk"), "certificate-transparency"); verr == nil {
-		t.Fatal("a junk signature verified")
+	if _, berr := loadTagTrust(rootJSON, "(", issuer); berr == nil {
+		t.Error("a malformed identity pattern built a verifier")
 	}
 
-	if _, berr := loadTagTrust(rootJSON, "(", "https://token.example.com"); berr == nil {
-		t.Fatal("a malformed identity pattern built a verifier")
-	}
-
-	if _, rerr := loadTagTrust([]byte("junk"), ".*", "https://token.example.com"); rerr == nil {
-		t.Fatal("a junk trusted root built a verifier")
+	if _, rerr := loadTagTrust([]byte("junk"), ".*", issuer); rerr == nil {
+		t.Error("a junk trusted root built a verifier")
 	}
 }
 
-func TestAssertTagsPolicyWithoutSection(t *testing.T) {
-	e := newAssertEnv(clitest.NewEnv(t))
-	dir := t.TempDir()
-	policy := filepath.Join(dir, "policy.json")
-	doc := `{` + clitest.MinimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", "checksums": "c.txt",
-	  "umbrellaBundle": "u.jsonl", "manifestAsset": "m.json", 	  "classes": {"a": {"bundles": ["b"]}}}}`
+// provenTag proves every signature, at the floor it is asked for.
+type provenTag struct{}
 
-	if err := os.WriteFile(policy, []byte(doc), 0o600); err != nil {
-		t.Fatal(err)
-	}
+func (provenTag) VerifyTag(
+	_ context.Context, _, _ []byte, _ trust.TagIdentity, floor trust.TagFloor,
+) (*trust.TagVerdict, error) {
+	return &trust.TagVerdict{SAN: "minter", Depth: floor, Observed: make([]trust.ObservedInstant, 2)}, nil
+}
 
-	var stdout, stderr bytes.Buffer
+// TestTagTrustProof: what the trust package proved of a tag is what the
+// walk is told of it, every observer named.
+func TestTagTrustProof(t *testing.T) {
+	t.Parallel()
 
-	if code := e.run(t.Context(), []string{"assert", "tags", "--repo", "acme/widget", "--policy", policy},
-		&stdout, &stderr); code != command.ExitUsage {
-		t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
-	}
+	got, err := tagTrust{v: provenTag{}}.Verify(t.Context(), nil, nil, "observer-timestamp")
+	each := trust.ObservedInstant{}.String()
+	want := assert.TagProof{SAN: "minter", Depth: "observer-timestamp", Observed: each + ", " + each}
 
-	if !strings.Contains(stderr.String(), "no tags section") {
-		t.Errorf("stderr = %q, want the section refusal", stderr.String())
+	if err != nil || got != want {
+		t.Errorf("Verify = %+v, %v, want %+v", got, err, want)
 	}
 }
 
@@ -939,23 +779,6 @@ func TestAssertTagsJSONAndWalkFailure(t *testing.T) {
 		if code != command.ExitBlind {
 			t.Fatalf("Run = %d, want %d\nstdout: %s\nstderr: %s",
 				code, command.ExitBlind, stdout.String(), stderr.String())
-		}
-	})
-
-	t.Run("an unreadable policy refuses", func(t *testing.T) {
-		var stdout, stderr bytes.Buffer
-
-		if code := e.run(t.Context(), []string{"assert", "tags", "--repo", "acme/widget", "--policy", "/no/such"},
-			&stdout, &stderr); code != command.ExitUsage {
-			t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
-		}
-	})
-
-	t.Run("a bad flag refuses", func(t *testing.T) {
-		var stdout, stderr bytes.Buffer
-
-		if code := e.run(t.Context(), []string{"assert", "tags", "--conjure"}, &stdout, &stderr); code != command.ExitUsage {
-			t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
 		}
 	})
 }

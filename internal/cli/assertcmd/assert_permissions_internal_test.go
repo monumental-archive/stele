@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,11 +118,11 @@ func permissionsCheckout(t *testing.T, caller string) checkoutFiles {
 	// A directory and a non-workflow file beside the workflows: the
 	// platform ignores both and so must the walk, or every org's template
 	// metadata becomes a refusal.
-	if err := os.Mkdir(filepath.Join(wf, "icons"), 0o750); err != nil {
+	if err := os.Mkdir(filepath.Join(wf, "assets"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(filepath.Join(wf, "notes.md"), []byte("not a workflow\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(wf, "README.md"), []byte("not a workflow\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -200,99 +201,6 @@ func TestAssertPermissionsJSON(t *testing.T) {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("document is missing %s:\n%s", want, stdout.String())
 		}
-	}
-}
-
-func TestAssertPermissionsUsageRefusals(t *testing.T) {
-	checkout := permissionsCheckout(t, permissionsCLIGrantingCaller)
-
-	tests := []struct {
-		name string
-		args []string
-		want string
-	}{
-		{"no policy", []string{"--tree", checkout.root}, "--policy is required"},
-		{
-			"both populations",
-			[]string{"--policy", checkout.policy, "--org", "acme", "--repo", "acme/widget"},
-			"one population, named once",
-		},
-		{"a repo that is not owner/name", []string{"--policy", checkout.policy, "--repo", "widget"}, "must be owner/name"},
-		{
-			"a checkout and a walk",
-			[]string{"--policy", checkout.policy, "--callers", checkout.root, "--org", "acme"},
-			"name one caller population",
-		},
-		{
-			"replay and capture",
-			[]string{"--policy", checkout.policy, "--org", "acme", "--snapshot", checkout.root, "--capture", checkout.root},
-			"replay reads, capture writes",
-		},
-		{
-			"a recording with no walk",
-			[]string{"--policy", checkout.policy, "--snapshot", checkout.root},
-			"record a forge walk",
-		},
-		{
-			"named files, which this target does not take",
-			[]string{"--policy", checkout.policy, "--tree", checkout.root, "--callers", checkout.root, "extra.yml"},
-			"extra arguments name nothing",
-		},
-		{
-			"a declared tree the checkout does not carry",
-			[]string{"--policy", checkout.policy, "--tree", filepath.Join(checkout.root, "nowhere"), "--callers", checkout.root},
-			// The refusal names its remedy (#237): a declared tree the
-			// checkout does not carry is still refused, but the message
-			// says which flag supplies it from elsewhere.
-			"holds no such directory — pass --tree <path>",
-		},
-		{"a policy that is not there", []string{"--policy", filepath.Join(checkout.root, "ghost.json")}, "no such file"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newAssertEnv(clitest.NewEnv(t))
-			var stdout, stderr bytes.Buffer
-
-			code := e.run(t.Context(), append([]string{"assert", "permissions"}, tt.args...), &stdout, &stderr)
-			if code != command.ExitUsage {
-				t.Fatalf("Run = %d, want %d (usage)\nstderr: %s", code, command.ExitUsage, stderr.String())
-			}
-
-			if !strings.Contains(stderr.String(), tt.want) {
-				t.Fatalf("stderr = %q, want it to name %q", stderr.String(), tt.want)
-			}
-		})
-	}
-}
-
-// TestAssertPermissionsWithoutSection: a policy that declares no
-// permissions section is refused rather than judged — a run asked for
-// nothing must not report finding nothing.
-func TestAssertPermissionsWithoutSection(t *testing.T) {
-	e := newAssertEnv(clitest.NewEnv(t))
-	root := t.TempDir()
-
-	policyPath := filepath.Join(root, "policy.json")
-
-	stripped := strings.Replace(permissionsCLIPolicy, `,
-  "permissions": {
-    "reusable": {"repo": "acme/shared", "dir": ".github/workflows"},
-    "callerDirs": [".github/workflows", "workflow-templates"]
-  }`, "", 1)
-	if err := os.WriteFile(policyPath, []byte(stripped), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	var stdout, stderr bytes.Buffer
-
-	code := e.run(t.Context(), []string{"assert", "permissions", "--policy", policyPath, "--tree", root}, &stdout, &stderr)
-	if code != command.ExitUsage {
-		t.Fatalf("Run = %d, want %d (usage)\nstderr: %s", code, command.ExitUsage, stderr.String())
-	}
-
-	if !strings.Contains(stderr.String(), "declares no permissions section") {
-		t.Fatalf("stderr = %q, want the absent-section refusal", stderr.String())
 	}
 }
 
@@ -713,5 +621,70 @@ func TestAssertPermissionsUnreadableWorkflowFile(t *testing.T) {
 	}, &stdout, &stderr)
 	if code != command.ExitUsage {
 		t.Fatalf("Run = %d, want %d (usage)\nstderr: %s", code, command.ExitUsage, stderr.String())
+	}
+}
+
+// TestWorkflowsOfACheckout: a directory that is not there is an answer,
+// and one that will not read is none. Neither says it was found.
+func TestWorkflowsOfACheckout(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	clitest.WriteTree(t, root, map[string]string{"file": "", "closed/ci.yml": "", "tree/ci.yml": permissionsCLICallee})
+
+	// A directory that opens and cannot be entered.
+	closed := filepath.Join(root, "closed")
+	if err := os.Chmod(closed, 0o400); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if err := os.Chmod(closed, 0o700); err != nil {
+			t.Error(err)
+		}
+	})
+
+	// What the system says of a file opened as a directory is its own to
+	// word.
+	checkout, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer command.CloseSession(checkout, t.Output())
+
+	_, notOne := checkout.OpenRoot("file")
+
+	for _, tt := range []struct {
+		root, dir string
+		names     []string
+		found     bool
+		want      string // empty: read
+	}{
+		{root: root, dir: "tree", names: []string{"ci.yml"}, found: true},
+		{root: root, dir: "gone"},
+		{root: filepath.Join(root, "gone"), dir: "tree"},
+		{root: root, dir: "file", want: "reading " + filepath.Join(root, "file") + ": " + notOne.Error()},
+		{
+			root: filepath.Join(root, "file"), dir: "tree",
+			want: "opening the checkout: open " + filepath.Join(root, "file") + ": not a directory",
+		},
+		{root: root, dir: "closed", found: true, want: "reading " + closed + ": openat .: permission denied"},
+	} {
+		files, found, err := checkoutWorkflows(tt.root, tt.dir)
+
+		var names []string
+		for _, f := range files {
+			names = append(names, f.Name)
+		}
+
+		said := ""
+		if err != nil {
+			said = err.Error()
+		}
+
+		if !slices.Equal(names, tt.names) || found != tt.found || said != tt.want {
+			t.Errorf("%s of %s = %v, %v, %q, want %v, %v, %q", tt.dir, tt.root, names, found, said, tt.names, tt.found, tt.want)
+		}
 	}
 }

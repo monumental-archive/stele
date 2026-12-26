@@ -1,0 +1,6 @@
+exit 4
+--- stdout
+{"target":"assert permissions","subject":"TREE","verdict":"CANNOT_JUDGE","population":{"size":0,"source":"evidence","detail":"walk incomplete"},"findings":[{"subject":"TREE","assertion":"permissions","detail":"assert: the policy declares a reusable tree and this run holds no file from it — every call into it would read as absent"}]}
+--- stderr
+assert: the policy declares a reusable tree and this run holds no file from it — every call into it would read as absent
+stele assert: the run could not see enough to judge

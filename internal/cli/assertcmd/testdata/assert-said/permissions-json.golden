@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+{"target":"assert permissions","subject":"TREE","verdict":"PASS","population":{"size":2,"source":"evidence","detail":"workflow files examined for calls"},"facts":[{"name":"callsChecked","value":"1"},{"name":"callsOutsideDeclaredTrees","value":"0"},{"name":"reusableWorkflows","value":"1"}]}
+--- stderr
+assert: permissions: the declared tree holds 1 reusable workflow(s)
+assert: permissions: .github/workflows: 2 file(s), 1 call(s) checked

@@ -16,7 +16,9 @@ import (
 	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gittest"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // chainsFiles is the world chainsWorld stages: the repository the run
@@ -195,31 +197,6 @@ func TestAssertChainsFoundedButRefusedFails(t *testing.T) {
 	}
 }
 
-func TestAssertChainsUsageRefusals(t *testing.T) {
-	e := newAssertEnv(clitest.NewEnv(t))
-	chains := chainsWorld(t, e)
-
-	rows := [][]string{
-		{"assert", "chains", "--policy", chains.policy, "--trusted-root", chains.root},
-		{"assert", "chains", "--org", "acme", "--repo", "acme/lab", "--policy", chains.policy, "--trusted-root", chains.root},
-		{"assert", "chains", "--repo", "solo", "--policy", chains.policy, "--trusted-root", chains.root},
-		{"assert", "chains", "--org", "acme", "--trusted-root", chains.root},
-		{"assert", "chains", "--org", "acme", "--policy", chains.policy},
-		{"assert", "chains", "--org", "acme", "--policy", "/no/such", "--trusted-root", chains.root},
-		{"assert", "chains", "--conjure"},
-	}
-
-	for _, args := range rows {
-		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-
-			if code := e.run(t.Context(), args, &stdout, &stderr); code != command.ExitUsage {
-				t.Fatalf("Run = %d, want %d; stderr: %s", code, command.ExitUsage, stderr.String())
-			}
-		})
-	}
-}
-
 func TestAssertChainsSectionGates(t *testing.T) {
 	e := newAssertEnv(clitest.NewEnv(t))
 	chains := chainsWorld(t, e)
@@ -256,4 +233,36 @@ func TestAssertChainsSectionGates(t *testing.T) {
 				code, command.ExitBlind, stdout.String(), stderr.String())
 		}
 	})
+}
+
+// TestChainWalkerCountsLinks: a walk answers with the links it verified,
+// and with none where it could not read the history or the chain refused.
+func TestChainWalkerCountsLinks(t *testing.T) {
+	t.Parallel()
+
+	repo := newLinkedRelease(t)
+	vpol := enginePolicy(t)
+	main := &vpol.Source.ProtectedBranches[0]
+
+	walked := func(bv verify.BundleVerifier, name string) (int, error) {
+		git := clitest.GitRemotes(t, map[string]*gittest.Repo{"acme/widget": repo.Repo})(gitfetch.Want{
+			Branches: protectedRefs(vpol.Source), NotesRefs: ledgerRefs(vpol.Source),
+		}, t.Logf)
+
+		defer command.CloseSession(git, t.Output())
+
+		return chainWalker{vpol: vpol, git: git, bv: bv, log: t.Logf}.Verify(t.Context(), "acme", name, main)
+	}
+
+	if links, err := walked(repo.BV, "widget"); links != 2 || err != nil {
+		t.Errorf("a chain that verifies = %d, %v, want its 2 links", links, err)
+	}
+
+	if links, err := walked(repo.BV, "gone"); links != 0 || err == nil {
+		t.Errorf("a repository not there = %d, %v, want none and why", links, err)
+	}
+
+	if links, err := walked(attestorBV{}, "widget"); links != 0 || err == nil {
+		t.Errorf("a chain that refuses = %d, %v, want none and why", links, err)
+	}
 }

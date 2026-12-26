@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+{"target":"assert evidence","subject":"acme","verdict":"PASS","population":{"size":1,"source":"listing","detail":"releases from each repository's start, rolling images and base pins"},"facts":[{"name":"releasesChecked","value":"1"}],"excused":[{"finding":{"subject":"widget@v1.0.0","assertion":"checksums.txt","detail":"the checksum manifest is absent"},"exception":{"kind":"declared","subject":"widget@v1.0.0","assertion":"checksums.txt","origin":"DIR/debt.txt:1"}}]}
+--- stderr
+assert: evidence: widget@v1.0.0

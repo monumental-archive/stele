@@ -223,6 +223,17 @@ func TestAssertStreamGuards(t *testing.T) {
 		e.sweep(t, []string{"assert", "conjure"})
 	})
 
+	t.Run("inventory as json", func(t *testing.T) {
+		e := newAssertEnv(clitest.NewEnv(t))
+		e.sweep(t, []string{"assert", "inventory", "--json", writeInventoryDoc(t, "amd64.spdx.json", admissibleImage)})
+	})
+
+	t.Run("advisories", func(t *testing.T) {
+		e := newAssertEnv(clitest.NewEnv(t))
+		f := advisoryFixture(t, scanConfig+calledFinding, "affected")
+		e.sweep(t, []string{"assert", "advisories", "--scan", f.scan, "--vex", f.vex, "--subject", "."})
+	})
+
 	t.Run("no target", func(t *testing.T) {
 		e := newAssertEnv(clitest.NewEnv(t))
 		e.sweep(t, []string{"assert"})

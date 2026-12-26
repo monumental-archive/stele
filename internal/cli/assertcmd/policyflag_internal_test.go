@@ -2,7 +2,6 @@ package assertcmd
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/assert"
@@ -62,11 +61,6 @@ func TestTargetsRefuseAnUndeclaredSection(t *testing.T) {
 			[]string{"--classes", "a"},
 			"the policy declares no evidence section",
 		},
-		{
-			"blast-radius",
-			append([]string{"--vex", dir}, repo...),
-			"the policy declares no blastRadius section",
-		},
 		{"tags", trusted, "the policy declares no tags section"},
 		{"chains", trusted, "the policy declares no chains section"},
 		{"permissions", nil, "the policy declares no permissions section"},
@@ -78,7 +72,7 @@ func TestTargetsRefuseAnUndeclaredSection(t *testing.T) {
 		{
 			"published",
 			append([]string{"--subjects", px.Subjects}, repo...),
-			"the policy declares no published section",
+			"the policy declares no published section — which registry serves which file is the policy's to say",
 		},
 	} {
 		t.Run(tt.target, func(t *testing.T) {
@@ -86,10 +80,33 @@ func TestTargetsRefuseAnUndeclaredSection(t *testing.T) {
 
 			args := slices.Concat([]string{"assert", tt.target, "--policy", smallest}, tt.args)
 
-			got := newAssertEnv(clitest.NewEnv(t)).ran(t, args)
-			if got.Code == command.ExitOK || !strings.Contains(got.Stderr, tt.want) {
-				t.Fatalf("%+v, want a refusal saying %q", got, tt.want)
-			}
+			e := newAssertEnv(clitest.NewEnv(t))
+			e.proves(attestorBV{})
+
+			refusedAsUsage(t, e, args, "stele assert "+tt.target+": "+tt.want+"\n")
 		})
+	}
+}
+
+// TestBlastRadiusCannotJudgeAnUndeclaredSection: this target's section is
+// asked for by its engine, so the run seals a report that says it is not
+// there.
+func TestBlastRadiusCannotJudgeAnUndeclaredSection(t *testing.T) {
+	t.Parallel()
+
+	const undeclared = "assert: the policy declares no blastRadius section"
+
+	got := newAssertEnv(clitest.NewEnv(t)).ran(t, []string{
+		"assert", "blast-radius", "--repo", "acme/widget", "--vex", t.TempDir(),
+		"--policy", clitest.WritePolicy(t, "{"+clitest.MinimalMembers+"}"),
+	})
+	want := clitest.Ran{
+		Code:   command.ExitBlind,
+		Stdout: "assert: acme/widget: blast-radius: " + undeclared + "\nassert: CANNOT_JUDGE\n",
+		Stderr: undeclared + "\nstele assert: the run could not see enough to judge\n",
+	}
+
+	if got != want {
+		t.Errorf("%+v, want %+v", got, want)
 	}
 }

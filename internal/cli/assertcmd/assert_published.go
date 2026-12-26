@@ -14,9 +14,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os"
-	"slices"
+	"regexp"
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/assert"
@@ -41,28 +40,23 @@ const (
 // declared coordinate per extension.
 type packageFlags map[string]assert.Package
 
-// String implements flag.Value.
-func (p *packageFlags) String() string { return strings.Join(slices.Sorted(maps.Keys(*p)), ",") }
+// packageCoord reads one of them. The version is what follows the LAST
+// `@`, so a scoped name (@scope/pkg) survives.
+var packageCoord = regexp.MustCompile(`(?s)^([^=]+)=(.+)@([^@]+)$`)
 
-// Set implements flag.Value. The version splits off the LAST `@`, so a
-// scoped name (@scope/pkg) survives.
-func (p *packageFlags) Set(v string) error {
-	ext, coord, ok := strings.Cut(v, "=")
-	at := strings.LastIndex(coord, "@")
-
-	if !ok || ext == "" || at <= 0 || at == len(coord)-1 {
+// add reads one <extension>=<name>@<version>.
+func (p packageFlags) add(v string) error {
+	coord := packageCoord.FindStringSubmatch(v)
+	if coord == nil {
 		return fmt.Errorf("--package must be <extension>=<name>@<version>, got %q", v)
 	}
 
-	if *p == nil {
-		*p = packageFlags{}
-	}
-
-	if _, dup := (*p)[ext]; dup {
+	ext := coord[1]
+	if _, dup := p[ext]; dup {
 		return fmt.Errorf("--package names %s twice — one extension, one package", ext)
 	}
 
-	(*p)[ext] = assert.Package{Name: coord[:at], Version: coord[at+1:]}
+	p[ext] = assert.Package{Name: coord[2], Version: coord[3]}
 
 	return nil
 }
@@ -79,7 +73,7 @@ type publishedArgs struct {
 
 // parsePublishedArgs parses the target's flags.
 func parsePublishedArgs(e *assertEnv, args []string) (*publishedArgs, error) {
-	pa := &publishedArgs{}
+	pa := &publishedArgs{packages: packageFlags{}}
 
 	flags := flag.NewFlagSet(assertName(targetPublished), flag.ContinueOnError)
 	pa.policy.Register(flags, "; its published section says which registry serves which file (required)")
@@ -90,8 +84,9 @@ func parsePublishedArgs(e *assertEnv, args []string) (*publishedArgs, error) {
 	flags.StringVar(&pa.subjectsPath, "subjects", "", "sha256sum manifest of the file subjects")
 	flags.StringVar(&pa.imagesPath, "images", "",
 		"JSON array of image subjects, {image, tag, digest}; extra keys are ignored")
-	flags.Var(&pa.packages, "package",
-		"<extension>=<name>@<version>: the package a declared-coordinate registry's files belong to, repeatable")
+	flags.Func("package",
+		"<extension>=<name>@<version>: the package a declared-coordinate registry's files belong to, repeatable",
+		pa.packages.add)
 	flags.StringVar(&pa.mode, "mode", publishedBytes,
 		"bytes (default) or verdict: what the proven manifest feeds — a rehearsal may feed only bytes")
 	flags.BoolVar(&pa.rehearsal, "rehearsal", false,
@@ -168,17 +163,28 @@ func (pa *publishedArgs) check() error {
 		return errors.New("--policy is required")
 	case !strings.Contains(pa.repo, "/"):
 		return errors.New("--repo must be owner/name")
-	case pa.mode != publishedBytes && pa.mode != publishedVerdict:
-		return errors.New("--mode must be bytes or verdict")
-	case pa.rehearsal && pa.mode == publishedVerdict:
-		return errors.New("a rehearsal must never assemble a PASSED verdict")
-	case pa.rehearsal && pa.jsonOut:
-		return errors.New("--json has no report to carry in a rehearsal — nothing is judged")
-	case pa.releaseTag != "" && !verify.PlausibleTag(pa.releaseTag):
-		return errors.New("--release-tag is not a plausible release tag")
 	}
 
-	return nil
+	switch pa.mode {
+	case publishedBytes:
+	case publishedVerdict:
+		if pa.rehearsal {
+			return errors.New("a rehearsal must never assemble a PASSED verdict")
+		}
+	default:
+		return errors.New("--mode must be bytes or verdict")
+	}
+
+	switch {
+	case pa.rehearsal && pa.jsonOut:
+		return errors.New("--json has no report to carry in a rehearsal — nothing is judged")
+	case pa.releaseTag == "":
+		return nil
+	case !verify.PlausibleTag(pa.releaseTag):
+		return errors.New("--release-tag is not a plausible release tag")
+	default:
+		return nil
+	}
 }
 
 // load reads the policy and the two subject inputs; an empty proof
@@ -223,7 +229,7 @@ func (pa *publishedArgs) load() (*assert.Policy, []published.File, []published.I
 		}
 	}
 
-	if len(files)+len(images) == 0 {
+	if len(files) == 0 && len(images) == 0 {
 		return nil, nil, nil, published.ErrEmpty
 	}
 
@@ -237,7 +243,7 @@ func (pa *publishedArgs) locate(pol *assert.Policy, files []published.File) ([]a
 
 	if pa.releaseTag != "" {
 		owner, repo, _ := strings.Cut(pa.repo, "/")
-		forge := gh.New("")
+		forge := &gh.Client{Download: gh.DefaultServer}
 		loc.Asset = func(name string) string { return forge.AssetURL(owner, repo, pa.releaseTag, name) }
 	}
 

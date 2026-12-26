@@ -98,34 +98,33 @@ func loadFullDepth(
 	e *assertEnv, vp *policy.Policy, rootJSON []byte, tags assert.TagResolver,
 	owesSource bool, log func(string, ...any),
 ) (*assert.FullDepth, *gitfetch.Session, error) {
-	var history *gitfetch.Session
-
-	if owesSource {
-		if vp.Source == nil {
-			return nil, nil, errors.New("the policy owes source verdicts but declares no source section — " +
-				"the history they are read against is undeclared")
-		}
-
-		history = e.NewGitSession(gitfetch.Want{
-			Branches: protectedRefs(vp.Source), NotesRefs: ledgerRefs(vp.Source), Tags: true,
-		}, log)
+	if owesSource && vp.Source == nil {
+		return nil, nil, errors.New("the policy owes source verdicts but declares no source section — " +
+			"the history they are read against is undeclared")
 	}
 
-	bv, berr := e.NewBundleVerifier(rootJSON)
-	if berr != nil {
-		return nil, nil, berr
+	bv, err := e.NewBundleVerifier(rootJSON)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	// Left nil when the walk owes none: engineVerifier refuses a read
 	// it was handed no history for.
-	var served sourcechain.Histories
-	if history != nil {
+	var (
+		history *gitfetch.Session
+		served  sourcechain.Histories
+	)
+
+	if owesSource {
+		history = e.NewGitSession(gitfetch.Want{
+			Branches: protectedRefs(vp.Source), NotesRefs: ledgerRefs(vp.Source), Tags: true,
+		}, log)
 		served = newSessionHistories(history, vp, bv)
 	}
 
-	fd, ferr := e.newDeepVerifier(vp, tags, bv, served)
-	if ferr != nil {
-		return nil, nil, ferr
+	fd, err := e.newDeepVerifier(vp, tags, bv, served)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	return fd, history, nil
@@ -149,32 +148,22 @@ func storeHalvesDeclared(pol *assert.Policy) bool {
 // global path could not say which of them it replaced.
 type basePins map[string]string
 
-// String implements flag.Value — the scopes overridden so far, which
-// is what a usage dump should show; the paths are noise there.
-func (b *basePins) String() string {
-	return strings.Join(slices.Sorted(maps.Keys(*b)), ",")
-}
-
-// Set implements flag.Value. The path is cut off at the leftmost `=`,
+// add reads one <scope>=<path>. The path is cut off at the leftmost `=`,
 // so a path may carry one; a scope name may not, which is the price
 // of a delimiter and is paid where the adopter chooses the name.
-func (b *basePins) Set(v string) error {
-	scope, path, ok := strings.Cut(v, "=")
+func (b basePins) add(v string) error {
+	scope, path, _ := strings.Cut(v, "=")
 
 	scope, path = strings.TrimSpace(scope), strings.TrimSpace(path)
-	if !ok || scope == "" || path == "" {
+	if scope == "" || path == "" {
 		return fmt.Errorf("--base-pins %q is not <scope>=<path>", v)
 	}
 
-	if *b == nil {
-		*b = basePins{}
-	}
-
-	if _, dup := (*b)[scope]; dup {
+	if _, dup := b[scope]; dup {
 		return fmt.Errorf("--base-pins names scope %q twice — one scope has one pin file", scope)
 	}
 
-	(*b)[scope] = path
+	b[scope] = path
 
 	return nil
 }
@@ -238,7 +227,7 @@ func pinFileScopes(pol *assert.Policy) []*assert.BaseImageScope {
 	}
 
 	for i := range pol.Evidence.BaseImages.Scopes {
-		if s := &pol.Evidence.BaseImages.Scopes[i]; *s.Mechanism == assert.MechanismPinFile {
+		if s := &pol.Evidence.BaseImages.Scopes[i]; s.PinFile != nil {
 			out = append(out, s)
 		}
 	}

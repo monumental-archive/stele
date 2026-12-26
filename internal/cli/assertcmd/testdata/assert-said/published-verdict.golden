@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+assert: published: verified widget-1.0.0.crate
+assert: published: verified acme-widget-1.0.0.tgz
+assert: published: 2 file subject(s) and 0 image subject(s) judged
+assert: PASS
+--- stderr

@@ -15,6 +15,7 @@
 package assertcmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -69,9 +70,7 @@ func parsePermissionsArgs(e *assertEnv, args []string) (*permissionsArgs, error)
 		return nil, command.UsageOf(flags.Name(), err)
 	}
 
-	if !in.walked() && in.callersDir == "" {
-		in.callersDir = "."
-	}
+	in.callersDir = cmp.Or(in.callersDir, ".")
 
 	return in, nil
 }
@@ -90,10 +89,10 @@ func (in *permissionsArgs) check(extra int) error {
 		if err := checkScope(in.scope); err != nil {
 			return err
 		}
-	}
 
-	if in.callersDir != "" && in.walked() {
-		return errors.New("--callers reads a checkout and --org/--repo walk the forge: name one caller population")
+		if in.callersDir != "" {
+			return errors.New("--callers reads a checkout and --org/--repo walk the forge: name one caller population")
+		}
 	}
 
 	if err := in.recording.check(); err != nil {
@@ -103,6 +102,7 @@ func (in *permissionsArgs) check(extra int) error {
 	switch {
 	case in.recording != recordFlags{} && !in.walked():
 		return errors.New("--snapshot and --capture record a forge walk: name --org or --repo")
+	//mutants:equivalent conditional_binary 7 > != a count is never negative
 	case extra > 0:
 		// Silently ignoring named files would report a green check over
 		// a population the caller did not get.
@@ -137,6 +137,7 @@ func assertPermissions(ctx context.Context, e *assertEnv, args []string) error {
 	}
 
 	run := newAssertRun(e, targetPermissions, in.subject(), in.jsonOut)
+	//mutants:equivalent statement_removal 2 defer\srun.close() <removed> exit closes it too
 	defer run.close()
 
 	// The population of a run that could not gather its inputs.
@@ -278,6 +279,7 @@ func localCallers(pp *assert.PermissionsPolicy, root string) ([]assert.CallerSet
 	}
 
 	sets, err := callersIn(checkout, pp.CallerDirs)
+	//mutants:equivalent assignment_removal 5 err <removed> closing a directory that was only read reports nothing
 	if err = errors.Join(err, checkout.Close()); err != nil {
 		return nil, fmt.Errorf("the callers (--callers): %w", err)
 	}

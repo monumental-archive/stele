@@ -94,64 +94,6 @@ func TestAssertPlansExitCodes(t *testing.T) {
 	}
 }
 
-func TestAssertPlansUsageRefusals(t *testing.T) {
-	plans := writePlansFixtures(t, `[]`)
-
-	tests := []struct {
-		name string
-		args []string
-		want string
-	}{
-		{"policy is required", []string{"--classes", "wasm-npm"}, "--policy is required"},
-		{
-			"classes are required",
-			[]string{"--policy", plans.policy},
-			"--classes is required",
-		},
-		{
-			"a comma is not a class list",
-			[]string{"--policy", plans.policy, "--classes", ","},
-			"--classes is required",
-		},
-		{
-			"the machinery version selects nothing, so it is no flag",
-			[]string{"--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "v1.0.0"},
-			"flag provided but not defined: -machinery-version",
-		},
-		{
-			"an unreadable policy refuses",
-			[]string{"--policy", plans.policy + ".gone", "--classes", "wasm-npm"},
-			"no such file",
-		},
-		{
-			"a malformed policy refuses",
-			[]string{"--policy", plans.plan, "--classes", "wasm-npm"},
-			"policy",
-		},
-		{
-			"an unreadable plan refuses as usage, not as a defective leg",
-			[]string{"--policy", plans.policy, "--classes", "wasm-npm", plans.plan + ".gone"},
-			"no such file",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newAssertEnv(clitest.NewEnv(t))
-			var stdout, stderr bytes.Buffer
-
-			code := e.run(t.Context(), append([]string{"assert", "plans"}, tt.args...), &stdout, &stderr)
-			if code != command.ExitUsage {
-				t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitUsage, stderr.String())
-			}
-
-			if !strings.Contains(stderr.String(), tt.want) {
-				t.Fatalf("stderr = %q, want substring %q", stderr.String(), tt.want)
-			}
-		})
-	}
-}
-
 // TestAssertPlansJSON pins the --json contract: one document on
 // stdout, progress on stderr, the verdict mapped to the exit code.
 func TestAssertPlansJSON(t *testing.T) {

@@ -14,7 +14,6 @@ import (
 	"flag"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/monumental-archive/stele/internal/assert"
@@ -30,32 +29,6 @@ import (
 // defaultSignerBudget bounds a run that names no budget (stele#387).
 const defaultSignerBudget = 20 * time.Minute
 
-// startAtFlag is --start-at: a tree size, and whether one was given —
-// zero is a real place to start, so "unset" cannot be spelled as zero.
-type startAtFlag struct {
-	size uint64
-	set  bool
-}
-
-func (s *startAtFlag) String() string {
-	if !s.set {
-		return ""
-	}
-
-	return strconv.FormatUint(s.size, 10)
-}
-
-func (s *startAtFlag) Set(v string) error {
-	n, err := strconv.ParseUint(v, 10, 64)
-	if err != nil {
-		return fmt.Errorf("--start-at takes a tree size: %w", err)
-	}
-
-	s.size, s.set = n, true
-
-	return nil
-}
-
 // signerArgs is everything the target reads, parsed in one place.
 type signerArgs struct {
 	jsonOut  bool
@@ -64,8 +37,11 @@ type signerArgs struct {
 	scope    population.Scope
 	debtPath string
 	budget   time.Duration
-	startAt  startAtFlag
-	root     command.RootFlags
+	// startAt is the tree size a new checkpoint starts at, and founds
+	// whether one was given: zero is a real place to start.
+	startAt uint64
+	founds  bool
+	root    command.RootFlags
 }
 
 // parseSignerArgs parses the target's flags.
@@ -76,8 +52,8 @@ func parseSignerArgs(e *assertEnv, args []string) (*signerArgs, error) {
 	a.policy.Register(flags, " (required)")
 	flags.StringVar(&a.cpPath, "checkpoint", "",
 		"the checkpoint file this run resumes from and rewrites after every done chunk (required)")
-	flags.Var(&a.startAt, "start-at",
-		"found a new checkpoint at this tree size — refused when the checkpoint file exists")
+	flags.Func("start-at",
+		"found a new checkpoint at this tree size — refused when the checkpoint file exists", a.setStartAt)
 	flags.DurationVar(&a.budget, "budget", defaultSignerBudget,
 		"how long the run may read; it stops at its last done chunk when this ends")
 	flags.StringVar(&a.scope.Org, "org", "", "organisation whose population ran the signings (this or --repo)")
@@ -97,6 +73,18 @@ func parseSignerArgs(e *assertEnv, args []string) (*signerArgs, error) {
 	}
 
 	return a, nil
+}
+
+// setStartAt reads --start-at.
+func (a *signerArgs) setStartAt(v string) error {
+	size, err := strconv.ParseUint(v, 10, 64)
+	if err != nil {
+		return fmt.Errorf("--start-at takes a tree size: %w", err)
+	}
+
+	a.startAt, a.founds = size, true
+
+	return nil
 }
 
 // assertSignerCertificates runs the signer-certificate watch.
@@ -126,15 +114,19 @@ func (a *signerArgs) check(extra int) error {
 		return errors.New("--policy is required")
 	case a.cpPath == "":
 		return errors.New("--checkpoint is required: where the judged prefix is kept is the caller's to say")
-	case a.scope.Org == "" && a.scope.Repo == "":
+	case a.scope == population.Scope{}:
 		return errors.New("--org or --repo is required: a certificate's run must be in the population," +
 			" and the population has an owner")
-	case a.scope.Org != "" && a.scope.Repo != "":
-		return errors.New("--org and --repo are exclusive: one population, named once")
-	case a.scope.Repo != "" && !strings.Contains(a.scope.Repo, "/"):
-		return errors.New("--repo must be owner/name")
+	}
+
+	if err := checkScope(a.scope); err != nil {
+		return err
+	}
+
+	switch {
 	case a.budget <= 0:
 		return errors.New("--budget must be a positive duration")
+	//mutants:equivalent conditional_binary 7 > != a count is never negative
 	case extra > 0:
 		return errors.New("the log and its signers come from --policy; extra arguments name nothing")
 	}
@@ -159,14 +151,14 @@ func (a *signerArgs) load() (*assert.Policy, *ctlog.Checkpoint, error) {
 	cp, err := ctlog.ReadCheckpoint(a.cpPath)
 
 	switch {
-	case errors.Is(err, ctlog.ErrNoCheckpoint) && !a.startAt.set:
+	case errors.Is(err, ctlog.ErrNoCheckpoint) && !a.founds:
 		return nil, nil, fmt.Errorf("no checkpoint at %s and no --start-at: starting is a decision a person makes, "+
 			"never one a missing file makes — pass --start-at <tree size> to found one", a.cpPath)
 	case errors.Is(err, ctlog.ErrNoCheckpoint):
-		return pol, nil, nil
+		// This run founds it, so there is nothing to hold it to.
 	case err != nil:
 		return nil, nil, fmt.Errorf("--checkpoint: %w", err)
-	case a.startAt.set:
+	case a.founds:
 		return nil, nil, fmt.Errorf("--start-at founds a new checkpoint and %s already holds one "+
 			"(next %d): resume without --start-at, or remove the file knowingly", a.cpPath, cp.Next)
 	case cp.Log != *pol.SignerCertificates.Log:
@@ -243,7 +235,7 @@ func (a *signerArgs) run(
 		Verifier:   verifier,
 		Forge:      sforge,
 		Checkpoint: cp,
-		StartAt:    a.startAt.size,
+		StartAt:    a.startAt,
 		Save:       func(next *ctlog.Checkpoint) error { return ctlog.WriteCheckpoint(path, next) },
 		Progress:   run.out.Logf,
 	}
@@ -289,13 +281,12 @@ func (f liveSignerForge) OnDefaultBranch(ctx context.Context, owner, repo, sha s
 
 // signerForgeOf is the live reconciliation forge over the run's forge
 // client and git session, and the web origin certificates name that
-// forge by: the server the client was built for (Client.Download is
-// that origin, by NewForServer's construction).
+// forge by: the server the client was built for (Client.Download).
 func signerForgeOf(forge gh.Forge, git *gitfetch.Session) (liveSignerForge, string, error) {
 	c, ok := forge.(*gh.Client)
 	if !ok {
 		return liveSignerForge{}, "", errors.New("this forge cannot read workflow runs")
 	}
 
-	return liveSignerForge{Client: c, git: git}, strings.TrimSuffix(c.Download, "/"), nil
+	return liveSignerForge{Client: c, git: git}, c.Download, nil
 }

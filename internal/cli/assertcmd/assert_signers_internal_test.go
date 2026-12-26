@@ -38,6 +38,8 @@ import (
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/population"
+	"github.com/monumental-archive/stele/internal/trust"
 )
 
 // signerLog is the smallest honest RFC 6962 log: a real tree, signed
@@ -505,6 +507,21 @@ func TestAssertSignerCertificatesRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// What the parser says of a root that is not one is the parser's to
+	// word.
+	_, unparsed := trust.LoadRoot([]byte(`{"schema": 1}`))
+
+	// A log whose name sorts before the policy's.
+	earlier := filepath.Join(dir, "earlier.json")
+	if err := ctlog.WriteCheckpoint(earlier, &ctlog.Checkpoint{
+		Log: "https://0.example/log", TreeHead: ctlog.TreeHead{
+			TreeSize: 5, RootHash: make([]byte, 32),
+			Signature: []byte{1},
+		}, Next: 3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	corrupt := filepath.Join(dir, "corrupt.json")
 	if err := os.WriteFile(corrupt, []byte(`{"schema": 1}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -538,24 +555,30 @@ func TestAssertSignerCertificatesRefusals(t *testing.T) {
 			[]string{"--policy", policy, "--org", "a"},
 			"--checkpoint is required: where the judged prefix is kept is the caller's to say",
 		},
-		{"no population", []string{"--policy", policy, "--checkpoint", fresh}, "--org or --repo is required"},
-		{"two populations", base("--repo", "a/b"), "--org and --repo are exclusive"},
+		{"no population", []string{"--policy", policy, "--checkpoint", fresh}, "--org or --repo is required: " +
+			"a certificate's run must be in the population, and the population has an owner"},
+		{"two populations", base("--repo", "a/b"), "--org and --repo are exclusive: one population, named once"},
 		{
 			"a repository that is not owner/name",
 			[]string{"--policy", policy, "--checkpoint", fresh, "--repo", "b"},
 			"--repo must be owner/name",
 		},
 		{"a budget of nothing", base("--budget", "0s"), "--budget must be a positive duration"},
-		{"a start that is not a size", base("--start-at", "head"), "--start-at takes a tree size"},
-		{"an argument that names nothing", append(base(), "extra"), "extra arguments name nothing"},
+		{"a budget below nothing", base("--budget", "-1s"), "--budget must be a positive duration"},
+		{"a start that is not a size", base("--start-at", "head"), `invalid value "head" for flag -start-at: ` +
+			`--start-at takes a tree size: strconv.ParseUint: parsing "head": invalid syntax`},
+		{
+			"an argument that names nothing", append(base(), "extra"),
+			"the log and its signers come from --policy; extra arguments name nothing",
+		},
 		{"a policy that is not there", []string{
 			"--policy", filepath.Join(dir, "none.json"), "--checkpoint", fresh,
 			"--org", "a",
-		}, "no such file or directory"},
+		}, "reading the policy (--policy): open " + filepath.Join(dir, "none.json") + ": no such file or directory"},
 		{
 			"a policy that does not load",
 			[]string{"--policy", corrupt, "--checkpoint", fresh, "--org", "a"},
-			": policy: ",
+			corrupt + `: policy: jsonx: decode: unknown object member name "schema"`,
 		},
 		{
 			"a policy declaring no watch",
@@ -567,48 +590,62 @@ func TestAssertSignerCertificatesRefusals(t *testing.T) {
 		{"a start over an existing checkpoint", []string{
 			"--policy", policy, "--checkpoint", existing, "--org", "a",
 			"--start-at", "0",
-		}, "--start-at founds a new checkpoint and " + existing + " already holds one (next 3)"},
+		}, "--start-at founds a new checkpoint and " + existing + " already holds one (next 3): " +
+			"resume without --start-at, or remove the file knowingly"},
 		{
 			"a checkpoint that does not read",
 			[]string{"--policy", policy, "--checkpoint", corrupt, "--org", "a"},
-			"ctlog: checkpoint " + corrupt + ": log is absent or empty",
+			"--checkpoint: ctlog: checkpoint " + corrupt + ": log is absent or empty",
 		},
 		{
 			"another log's checkpoint",
 			[]string{"--policy", policy, "--checkpoint", elsewhere, "--org", "a"},
 			"the checkpoint at " + elsewhere + " is https://other.example/log's and the policy reads " + l.srv.URL,
 		},
+		{
+			"an earlier log's checkpoint",
+			[]string{"--policy", policy, "--checkpoint", earlier, "--org", "a"},
+			"the checkpoint at " + earlier + " is https://0.example/log's and the policy reads " + l.srv.URL,
+		},
 		{"a trusted root that is not there", []string{
 			"--policy", policy, "--checkpoint", fresh, "--org", "a",
 			"--start-at", "0", "--trusted-root", filepath.Join(dir, "none.json"),
-		}, "trust: read trusted root: "},
+		}, "trust: read trusted root: open " + filepath.Join(dir, "none.json") + ": no such file or directory"},
 		{"a trusted root that does not load", []string{
 			"--policy", policy, "--checkpoint", fresh, "--org", "a",
 			"--start-at", "0", "--trusted-root", corrupt,
-		}, "trust: parse trusted root: "},
+		}, unparsed.Error()},
 		{
 			"a trusted root without the log",
 			[]string{
 				"--policy", otherLog, "--checkpoint", fresh, "--org", "a",
 				"--start-at", "0", "--trusted-root", root,
 			},
-			"the trusted root names no certificate transparency log at https://other.example/log",
+			"ctlog: the trusted root names no certificate transparency log at https://other.example/log",
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var out, errs bytes.Buffer
-
-			code := e.run(t.Context(), append([]string{"assert", "signer-certificates"}, tc.args...), &out, &errs)
-			if code != command.ExitUsage || !strings.Contains(errs.String(), tc.want) {
-				t.Fatalf("exit %d, stderr:\n%s\nwant exit %d saying %q", code, errs.String(), command.ExitUsage, tc.want)
-			}
+			refusedAsUsage(t, e, append([]string{"assert", "signer-certificates"}, tc.args...),
+				"stele assert signer-certificates: "+tc.want+"\n")
 
 			if _, err := os.Stat(fresh); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("a refused run wrote %s", fresh)
 			}
 		})
+	}
+}
+
+// TestSignerBudget: any time above none is a budget.
+func TestSignerBudget(t *testing.T) {
+	t.Parallel()
+
+	a := signerArgs{
+		policy: command.PolicyFlag{Path: "p"}, cpPath: "c", scope: population.Scope{Org: "acme"}, budget: time.Nanosecond,
+	}
+	if err := a.check(0); err != nil {
+		t.Errorf("check = %v, want the least budget taken", err)
 	}
 }
 
@@ -782,9 +819,20 @@ func TestLiveSignerForge(t *testing.T) {
 		t.Errorf("a repository the forge answers 404 for: err = %v", oerr)
 	}
 
+	mux.HandleFunc("/repos/acme/refused", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "no", http.StatusUnauthorized)
+	})
+
+	// Neither read that did not complete says the commit is anywhere.
+	for _, repo := range []string{"gone", "refused"} {
+		if on, oerr := sf.OnDefaultBranch(t.Context(), "acme", repo, onSHA); on || oerr == nil {
+			t.Errorf("OnDefaultBranch over %s = %v, %v, want no answer and why", repo, on, oerr)
+		}
+	}
+
 	signerForge := newAssertEnv(clitest.NewEnv(t)).newSignerForge
 
-	if _, _, ferr := signerForge(&listedForge{}, git); ferr == nil ||
+	if _, s, ferr := signerForge(&listedForge{}, git); s != "" || ferr == nil ||
 		ferr.Error() != "this forge cannot read workflow runs" {
 		t.Errorf("a forge that is not the live client: err = %v", ferr)
 	}

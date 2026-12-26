@@ -1,0 +1,6 @@
+exit 4
+--- stdout
+{"target":"assert image-facts","subject":"ghcr.io/acme/widget@sha256:1111111111111111111111111111111111111111111111111111111111111111","verdict":"CANNOT_JUDGE","population":{"size":0,"source":"evidence","detail":"registry read incomplete"},"findings":[{"subject":"ghcr.io/acme/widget@sha256:1111111111111111111111111111111111111111111111111111111111111111","assertion":"image-facts","detail":"assert: registry torn"}]}
+--- stderr
+assert: registry torn
+stele assert: the run could not see enough to judge

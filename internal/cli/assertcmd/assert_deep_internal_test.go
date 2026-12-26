@@ -7,6 +7,7 @@ package assertcmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,10 +18,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -44,6 +48,33 @@ func TestLoadFullDepthHappyPath(t *testing.T) {
 
 	if full.MachineryOwner != "acme" || full.MachineryRepo != "canon" {
 		t.Fatalf("roots = %s/%s, want the verifier workflow's own repository", full.MachineryOwner, full.MachineryRepo)
+	}
+}
+
+// TestFullDepthOverADeclaredTrust: a policy that declares no verdict
+// owes none, so the walk is handed no verifier's repository; and an
+// engine that cannot be built is why no walk starts.
+func TestFullDepthOverADeclaredTrust(t *testing.T) {
+	t.Parallel()
+
+	vp := enginePolicy(t)
+	vp.Trust.Verdict = nil
+
+	full, err := engineFullDepth(vp, clitest.NoPins{}, attestorBV{}, nil)
+	if err != nil || full.MachineryOwner != "" || full.MachineryRepo != "" {
+		t.Errorf("engineFullDepth = %+v, %v, want no machinery repository", full, err)
+	}
+
+	e := newAssertEnv(clitest.NewEnv(t))
+	e.proves(attestorBV{})
+	e.newDeepVerifier = func(
+		*policy.Policy, assert.TagResolver, verify.BundleVerifier, sourcechain.Histories,
+	) (*assert.FullDepth, error) {
+		return nil, errors.New("no engine")
+	}
+
+	if _, _, err := loadFullDepth(e, vp, nil, clitest.NoPins{}, false, nil); err == nil || err.Error() != "no engine" {
+		t.Errorf("loadFullDepth = %v, want the engine's refusal", err)
 	}
 }
 

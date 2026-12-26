@@ -239,6 +239,16 @@ func TestLoadFullDepthSourceHistory(t *testing.T) {
 		t.Fatalf("history session = %+v, want the protected branches, the ledger and the tags, unshallow", history)
 	}
 
+	e.newDeepVerifier = func(
+		vp *policy.Policy, tags assert.TagResolver, bv verify.BundleVerifier, served sourcechain.Histories,
+	) (*assert.FullDepth, error) {
+		if served != nil {
+			t.Errorf("a walk owing nothing was handed %v to read a verdict against", served)
+		}
+
+		return engineFullDepth(vp, tags, bv, served)
+	}
+
 	_, history, err = loadFullDepth(e, vp, []byte(`{"any": "bytes"}`), clitest.NoPins{}, false, nil)
 	if err != nil || history != nil {
 		t.Fatalf("loadFullDepth owing nothing = %v, %v — want no history session", history, err)
@@ -247,7 +257,8 @@ func TestLoadFullDepthSourceHistory(t *testing.T) {
 	vp.Source = nil
 
 	if _, _, err := loadFullDepth(e, vp, nil, clitest.NoPins{}, true, nil); err == nil ||
-		!strings.Contains(err.Error(), "the policy owes source verdicts but declares no source section") {
+		err.Error() != "the policy owes source verdicts but declares no source section — "+
+			"the history they are read against is undeclared" {
 		t.Fatalf("loadFullDepth = %v, want the undeclared history refused by name", err)
 	}
 }

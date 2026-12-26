@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+stele assert permissions: the reusable tree (--tree): opening the checkout: open FILE: not a directory

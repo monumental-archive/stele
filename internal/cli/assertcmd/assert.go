@@ -195,15 +195,17 @@ func walkIncomplete() report.Population { return report.PopulationFromListing(0,
 // checkScope refuses a walk that does not name exactly one population.
 func checkScope(s population.Scope) error {
 	switch {
-	case s.Org == "" && s.Repo == "":
+	case s == population.Scope{}:
 		return errors.New("--org or --repo is required")
-	case s.Org != "" && s.Repo != "":
+	case s.Repo == "":
+		return nil
+	case s.Org != "":
 		return errors.New("--org and --repo are exclusive: one population, named once")
-	case s.Repo != "" && !strings.Contains(s.Repo, "/"):
+	case !strings.Contains(s.Repo, "/"):
 		return errors.New("--repo must be owner/name")
+	default:
+		return nil
 	}
-
-	return nil
 }
 
 // recordFlags is --snapshot and --capture: a forge walk replayed from a
@@ -261,19 +263,22 @@ func (r *assertRun) close() {
 
 // evidenceArgs is everything the evidence target reads.
 type evidenceArgs struct {
-	scope     population.Scope
-	policy    command.PolicyFlag
-	debtPath  string
-	root      command.RootFlags
-	pins      basePins
+	scope    population.Scope
+	policy   command.PolicyFlag
+	debtPath string
+	root     command.RootFlags
+	pins     basePins
+	// depth is --depth as it was given, and full whether it asks for the
+	// walk that re-verifies.
 	depth     string
+	full      bool
 	recording recordFlags
 	jsonOut   bool
 }
 
 // parseEvidenceArgs parses the evidence target's flags.
 func parseEvidenceArgs(e *assertEnv, args []string) (*evidenceArgs, error) {
-	in := &evidenceArgs{}
+	in := &evidenceArgs{pins: basePins{}}
 
 	flags := flag.NewFlagSet(assertName(targetEvidence), flag.ContinueOnError)
 	flags.StringVar(&in.scope.Org, "org", "", "organisation whose releases are walked (this or --repo)")
@@ -282,9 +287,9 @@ func parseEvidenceArgs(e *assertEnv, args []string) (*evidenceArgs, error) {
 	in.policy.Register(flags, " (required)")
 	debtFlag(flags, &in.debtPath)
 	in.root.Register(flags)
-	flags.Var(&in.pins, "base-pins",
+	flags.Func("base-pins",
 		"override one pin-file scope's committed file: <scope>=<path>, repeatable"+
-			" (each scope defaults to its own baseImages.scopes[].pinFile)")
+			" (each scope defaults to its own baseImages.scopes[].pinFile)", in.pins.add)
 	flags.StringVar(&in.depth, "depth", depthPresence,
 		"presence (default) or full — full re-verifies every covered release through the verify engine (#4)")
 	in.recording.register(flags)
@@ -316,20 +321,25 @@ func (in *evidenceArgs) check() error {
 		return err
 	}
 
-	return in.checkDepth()
+	return in.readDepth()
 }
 
-// checkDepth refuses a depth request the run cannot honour. Full depth
+// readDepth reads --depth, and refuses one the run cannot honour. Full depth
 // resolves each release's pins through git (stele#384), while a forge
 // snapshot holds no git objects: a replay would fetch them live, and a
 // capture would claim a run it did not record — so both refuse, naming
 // what to run instead.
-func (in *evidenceArgs) checkDepth() error {
-	switch {
-	case in.depth == depthPresence:
+func (in *evidenceArgs) readDepth() error {
+	switch in.depth {
+	case depthPresence:
 		return nil
-	case in.depth != depthFull:
+	case depthFull:
+		in.full = true
+	default:
 		return fmt.Errorf("--depth %q is not a depth (presence, full)", in.depth)
+	}
+
+	switch {
 	case in.recording.snapshotDir != "":
 		return errors.New("--snapshot cannot replay --depth full: the release pins are read through git, and a" +
 			" snapshot holds no git objects — run --depth full against the live forge, or replay at presence depth")
@@ -370,6 +380,7 @@ func assertEvidence(ctx context.Context, e *assertEnv, args []string) error {
 	}
 
 	run := newAssertRun(e, targetEvidence, in.scope.Subject(), in.jsonOut)
+	//mutants:equivalent statement_removal 2 defer\srun.close() <removed> exit closes it too
 	defer run.close()
 
 	if err = run.readThrough(&in.recording); err != nil {
@@ -381,7 +392,7 @@ func assertEvidence(ctx context.Context, e *assertEnv, args []string) error {
 	// hand two halves of one verdict two different trust anchors.
 	var rootJSON []byte
 
-	if in.depth == depthFull || storeHalvesDeclared(pol) {
+	if in.full || storeHalvesDeclared(pol) {
 		if rootJSON, err = in.root.Resolve(ctx, e.ResolveTrustedRoot); err != nil {
 			return command.UsageOf(name, err)
 		}
@@ -397,7 +408,7 @@ func assertEvidence(ctx context.Context, e *assertEnv, args []string) error {
 	// cryptographic boundary.
 	var full *assert.FullDepth
 
-	if in.depth == depthFull {
+	if in.full {
 		var closeAll func(io.Writer)
 
 		owesSource := ev.SourceVerdictBundle != nil
@@ -535,10 +546,6 @@ func assertPlans(ctx context.Context, e *assertEnv, args []string) error {
 // exceptions at all; a malformed one is a usage refusal, because a
 // reviewed file that parses as nothing would excuse nothing silently.
 func openJournal(path, target string) (*report.Journal, error) {
-	if path == "" {
-		return report.NewJournal(), nil
-	}
-
 	content, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 	if errors.Is(err, fs.ErrNotExist) {
 		return report.NewJournal(), nil
@@ -568,15 +575,11 @@ func debtFlag(flags *flag.FlagSet, path *string) {
 // the caller's override, else the policy's declaration, else none —
 // an org that declared no debtFile has declared no exceptions.
 func debtPathFor(pol *assert.Policy, override string) string {
-	if override != "" {
-		return override
+	if override == "" && pol.DebtFile != nil {
+		return *pol.DebtFile
 	}
 
-	if pol.DebtFile == nil {
-		return ""
-	}
-
-	return *pol.DebtFile
+	return override
 }
 
 // assertInventory runs the inventory target (stele#396): each handed
@@ -595,15 +598,16 @@ func assertInventory(ctx context.Context, e *assertEnv, args []string) error {
 		return err
 	}
 
-	if flags.NArg() == 0 {
+	documents := flags.Args()
+	if len(documents) == 0 {
 		return command.UsageOf(flags.Name(), errors.New(
 			"at least one inventory document is required — a judgment over none judges nothing",
 		))
 	}
 
-	files := make([]assert.InventoryFile, 0, flags.NArg())
+	files := make([]assert.InventoryFile, 0, len(documents))
 
-	for _, path := range flags.Args() {
+	for _, path := range documents {
 		content, err := os.ReadFile(path) //nolint:gosec // G304: the operator named this file
 		files = append(files, assert.InventoryFile{Name: path, Content: content, ReadErr: err})
 	}
@@ -659,12 +663,15 @@ func parseAdvisoriesArgs(e *assertEnv, args []string) (*advisoriesArgs, error) {
 		return nil, command.UsageOf(flags.Name(), errors.New("--vex is required"))
 	case in.subject == "":
 		return nil, command.UsageOf(flags.Name(), errors.New("--subject is required: a report names what it judged"))
-	case in.scanner != scannerGovulncheck && in.scanner != scannerCargoDeny:
+	}
+
+	switch in.scanner {
+	case scannerGovulncheck, scannerCargoDeny:
+		return in, nil
+	default:
 		return nil, command.UsageOf(flags.Name(),
 			fmt.Errorf("--scanner is %s or %s, not %q", scannerGovulncheck, scannerCargoDeny, in.scanner))
 	}
-
-	return in, nil
 }
 
 // assertAdvisories runs the advisories target: one subject's
@@ -710,21 +717,22 @@ func assertAdvisories(ctx context.Context, e *assertEnv, args []string) error {
 func (in *advisoriesArgs) judge(
 	scan []byte, decisions *vexjoin.Decisions, logf func(string, ...any),
 ) (*report.Report, error) {
-	if in.scanner == scannerCargoDeny {
+	switch in.scanner {
+	case scannerCargoDeny:
 		found, err := cargodeny.Read(scan)
 		if err != nil {
 			return nil, err
 		}
 
 		return assert.CargoAdvisories(in.subject, found, decisions, report.NewJournal(), logf), nil
-	}
+	default:
+		found, err := govulncheck.Read(scan)
+		if err != nil {
+			return nil, err
+		}
 
-	found, err := govulncheck.Read(scan)
-	if err != nil {
-		return nil, err
+		return assert.Advisories(in.subject, found, decisions, report.NewJournal(), logf), nil
 	}
-
-	return assert.Advisories(in.subject, found, decisions, report.NewJournal(), logf), nil
 }
 
 // assertImageFacts runs the image-facts target: env contract read and
@@ -864,6 +872,7 @@ func assertBlastRadius(ctx context.Context, e *assertEnv, args []string) error {
 	}
 
 	run := newAssertRun(e, targetBlastRadius, in.scope.Subject(), in.jsonOut)
+	//mutants:equivalent statement_removal 2 defer\srun.close() <removed> exit closes it too
 	defer run.close()
 
 	if err = run.readThrough(&in.recording); err != nil {
@@ -1134,11 +1143,20 @@ func loadTagTrust(rootJSON []byte, sanPattern, issuer string) (tagTrust, error) 
 	return tagTrust{v: a.Verifier, id: id}, nil
 }
 
+// tagVerifier is the trust package's judgment of one tag signature.
+type tagVerifier interface {
+	VerifyTag(
+		ctx context.Context, payload, signature []byte, id trust.TagIdentity, floor trust.TagFloor,
+	) (*trust.TagVerdict, error)
+}
+
 // tagTrust adapts trust.VerifyTag to the walk's seam.
 type tagTrust struct {
-	v  *trust.Verifier
+	v  tagVerifier
 	id trust.TagIdentity
 }
+
+// Verify implements assert.TagVerifier.
 
 func (t tagTrust) Verify(ctx context.Context, payload, signature []byte, floor string) (assert.TagProof, error) {
 	verdict, err := t.v.VerifyTag(ctx, payload, signature, t.id, trust.TagFloor(floor))

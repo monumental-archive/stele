@@ -10,6 +10,7 @@ package assertcmd
 import (
 	"bytes"
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/trust"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // baseScopeName is the pin-file scope every base-images fixture here
@@ -116,151 +118,6 @@ func assertRecorded(t *testing.T, dir string) {
 	}
 }
 
-// TestAssertUsageMatrix walks the flag guards of the three walking
-// targets in one table: each row is one broken flag combination and
-// the refusal it must name.
-func TestAssertUsageMatrix(t *testing.T) {
-	dir := t.TempDir()
-
-	notAPolicy := filepath.Join(dir, "not-a-policy.json")
-	if err := os.WriteFile(notAPolicy, []byte(`{}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	evidencePolicy := evidenceSnapshot(t).Policy
-	blast := blastSnapshot(t)
-	tagsPol := tagsPolicy(t)
-
-	cases := []struct {
-		name string
-		args []string
-		want string
-	}{
-		{"evidence: a bad flag", []string{"assert", "evidence", "--conjure"}, ""},
-		{
-			"evidence: both populations",
-			[]string{"assert", "evidence", "--org", "acme", "--repo", "acme/widget", "--policy", evidencePolicy},
-			"exclusive",
-		},
-		{
-			"evidence: a repo without an owner",
-			[]string{"assert", "evidence", "--repo", "widget", "--policy", evidencePolicy},
-			"owner/name",
-		},
-		{
-			"evidence: snapshot and capture together",
-			[]string{
-				"assert", "evidence", "--org", "acme", "--policy", evidencePolicy,
-				"--snapshot", dir, "--capture", dir,
-			},
-			"exclusive",
-		},
-		{
-			"evidence: an unknown depth",
-			[]string{"assert", "evidence", "--org", "acme", "--policy", evidencePolicy, "--depth", "deepish"},
-			"is not a depth",
-		},
-		{
-			// A replay of a run whose pins are git objects would fetch
-			// them live (stele#384): refused by name, with what to run.
-			"evidence: full depth will not replay from a snapshot",
-			[]string{
-				"assert", "evidence", "--org", "acme", "--policy", evidencePolicy, "--depth", "full",
-				"--snapshot", dir,
-			},
-			"--snapshot cannot replay --depth full: the release pins are read through git, and a snapshot holds" +
-				" no git objects — run --depth full against the live forge, or replay at presence depth",
-		},
-		{
-			"evidence: full depth will not claim a capture of its pins",
-			[]string{
-				"assert", "evidence", "--org", "acme", "--policy", evidencePolicy, "--depth", "full",
-				"--capture", dir,
-			},
-			"--capture cannot record --depth full: the release pins are read through git, and a capture records" +
-				" no git objects — capture at presence depth, or run --depth full without --capture",
-		},
-		{
-			"evidence: full depth resolves a root rather than skipping",
-			[]string{
-				"assert", "evidence", "--org", "acme", "--policy", evidencePolicy,
-				"--depth", "full",
-			},
-			"tuf ",
-		},
-		{
-			"evidence: an unreadable policy",
-			[]string{"assert", "evidence", "--org", "acme", "--policy", filepath.Join(dir, "absent.json")},
-			"absent.json",
-		},
-		{
-			"evidence: a policy that is not one",
-			[]string{"assert", "evidence", "--org", "acme", "--policy", notAPolicy},
-			"issuer must be present",
-		},
-		{"blast-radius: a bad flag", []string{"assert", "blast-radius", "--conjure"}, ""},
-		{
-			"blast-radius: both populations",
-			[]string{
-				"assert", "blast-radius", "--org", "acme", "--repo", "acme/widget",
-				"--policy", blast.Policy, "--vex", blast.vex,
-			},
-			"exclusive",
-		},
-		{
-			"blast-radius: a repo without an owner",
-			[]string{"assert", "blast-radius", "--repo", "widget", "--policy", blast.Policy, "--vex", blast.vex},
-			"owner/name",
-		},
-		{
-			"blast-radius: an unreadable policy",
-			[]string{
-				"assert", "blast-radius", "--org", "acme",
-				"--policy", filepath.Join(dir, "absent.json"), "--vex", blast.vex,
-			},
-			"absent.json",
-		},
-		{
-			"blast-radius: a policy that is not one",
-			[]string{"assert", "blast-radius", "--org", "acme", "--policy", notAPolicy, "--vex", blast.vex},
-			"issuer must be present",
-		},
-		{
-			"tags: a policy that is not one",
-			[]string{"assert", "tags", "--org", "acme", "--policy", notAPolicy},
-			"issuer must be present",
-		},
-		{
-			"tags: an unreadable trusted root",
-			[]string{
-				"assert", "tags", "--repo", "acme/widget", "--policy", tagsPol,
-				"--trusted-root", filepath.Join(dir, "absent-root.json"),
-			},
-			"absent-root.json",
-		},
-		{
-			"tags: signatures owed resolve a root rather than skipping",
-			[]string{"assert", "tags", "--repo", "acme/widget", "--policy", tagsPol},
-			"tuf ",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			e := newAssertEnv(clitest.NewEnv(t))
-			var stdout, stderr bytes.Buffer
-
-			if code := e.run(t.Context(), tc.args, &stdout, &stderr); code != command.ExitUsage {
-				t.Fatalf("Run = %d, want %d\nstderr: %s", code, command.ExitUsage, stderr.String())
-			}
-
-			if tc.want != "" && !strings.Contains(stderr.String(), tc.want) {
-				t.Fatalf("stderr = %q, want it to name %q", stderr.String(), tc.want)
-			}
-		})
-	}
-}
-
 // TestAssertTagsUnsignedOnly: where every repository the walk judges is
 // declared unsigned no signature is owed, so no trusted root is needed
 // and the walk gets no verifier — the declaration decides, never a
@@ -337,31 +194,6 @@ func TestAssertTagsWithNoSubject(t *testing.T) {
 
 	if !strings.Contains(stdout.String(), "the population could not be enumerated") {
 		t.Errorf("the report does not say its population was never learned:\n%s", stdout.String())
-	}
-}
-
-// TestAssertTagsRefusesABrokenRoot: the trusted root is read and bound
-// before the walk, so bytes that are not a root refuse at load rather
-// than at the first signature.
-func TestAssertTagsRefusesABrokenRoot(t *testing.T) {
-	t.Parallel()
-
-	root := filepath.Join(t.TempDir(), "root.json")
-	if err := os.WriteFile(root, []byte("not a trusted root"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	var stdout, stderr bytes.Buffer
-
-	code := newAssertEnv(clitest.NewEnv(t)).run(t.Context(), []string{
-		"assert", "tags", "--repo", "acme/widget", "--policy", tagsPolicy(t), "--trusted-root", root,
-	}, &stdout, &stderr)
-	if code != command.ExitUsage {
-		t.Fatalf("Run = %d, want %d", code, command.ExitUsage)
-	}
-
-	if !strings.HasPrefix(stderr.String(), "stele assert tags: trusted root: ") {
-		t.Errorf("stderr = %q, want the trusted-root refusal", stderr.String())
 	}
 }
 
@@ -445,9 +277,18 @@ func TestLoadStoreInputsGuards(t *testing.T) {
 	root := []byte("not a trusted root")
 
 	t.Run("a root that is not one refuses", func(t *testing.T) {
-		e := newAssertEnv(clitest.NewEnv(t))
-		if _, err := loadStoreInputs(e, baseImagesPolicy(t, "no-such-pins.toml"), clitest.NoForge(), root, nil); err == nil {
-			t.Fatal("loadStoreInputs accepted a root that is not one")
+		present := filepath.Join(dir, "present.toml")
+		if err := os.WriteFile(present, nil, command.OwnerRW); err != nil {
+			t.Fatal(err)
+		}
+
+		_, want := verify.LoadTrustAdapter(root)
+
+		_, err := loadStoreInputs(
+			newAssertEnv(clitest.NewEnv(t)), baseImagesPolicy(t, present), clitest.NoForge(), root, nil,
+		)
+		if err == nil || err.Error() != want.Error() {
+			t.Fatalf("loadStoreInputs = %v, want %v", err, want)
 		}
 	})
 
@@ -534,44 +375,37 @@ func TestLoadStoreInputsPinFileMessage(t *testing.T) {
 func TestBasePinsFlag(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
+	for _, tt := range []struct {
 		name string
 		args []string
-		want string // empty: accepted
+		want basePins
+		err  string // empty: accepted
 	}{
-		{"a bare path names no scope", []string{"/tmp/pins.toml"}, "is not <scope>=<path>"},
-		{"an empty scope", []string{"=/tmp/pins.toml"}, "is not <scope>=<path>"},
-		{"an empty path", []string{"org-pins="}, "is not <scope>=<path>"},
-		{"no delimiter at all", []string{"org-pins"}, "is not <scope>=<path>"},
+		{"no delimiter at all", []string{"org-pins"}, basePins{}, `--base-pins "org-pins" is not <scope>=<path>`},
+		{"an empty scope", []string{" =/a.toml"}, basePins{}, `--base-pins " =/a.toml" is not <scope>=<path>`},
+		{"an empty path", []string{"org-pins= "}, basePins{}, `--base-pins "org-pins= " is not <scope>=<path>`},
 		{
 			"one scope named twice",
-			[]string{"org-pins=/tmp/a.toml", "org-pins=/tmp/b.toml"},
-			`names scope "org-pins" twice`,
+			[]string{"org-pins=/a.toml", "org-pins=/b.toml"},
+			basePins{"org-pins": "/a.toml"},
+			`--base-pins names scope "org-pins" twice — one scope has one pin file`,
 		},
-		{"two scopes", []string{"a=/tmp/a.toml", "b=/tmp/b.toml"}, ""},
-		{"a path carrying the delimiter", []string{"org-pins=/tmp/od=d/pins.toml"}, ""},
-	}
-
-	for _, tt := range tests {
+		{"two scopes, spaced", []string{" a = /a.toml ", "b=/b.toml"}, basePins{"a": "/a.toml", "b": "/b.toml"}, ""},
+		{"a path carrying the delimiter", []string{"org-pins=/od=d/pins.toml"}, basePins{"org-pins": "/od=d/pins.toml"}, ""},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			var (
-				pins basePins
-				err  error
-			)
+			got, said := basePins{}, ""
 
 			for _, arg := range tt.args {
-				if err = pins.Set(arg); err != nil {
-					break
+				if err := got.add(arg); err != nil {
+					said = err.Error()
 				}
 			}
 
-			switch {
-			case tt.want == "" && err != nil:
-				t.Fatalf("Set = %v, want it accepted", err)
-			case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
-				t.Fatalf("Set = %v, want it to name %q", err, tt.want)
+			if said != tt.err || !maps.Equal(got, tt.want) {
+				t.Errorf("add = %v, %q, want %v, %q", got, said, tt.want, tt.err)
 			}
 		})
 	}
@@ -593,10 +427,16 @@ func TestBasePinsNamesADeclaredScope(t *testing.T) {
 	e.proves(attestorBV{})
 
 	t.Run("a scope the policy never declared", func(t *testing.T) {
-		_, err := loadStoreInputs(e, baseImagesPolicy(t, present), clitest.NoForge(), nil,
-			basePins{"no-such-scope": present})
-		if err == nil || !strings.Contains(err.Error(), `names scope "no-such-scope"`) {
-			t.Fatalf("loadStoreInputs = %v, want the unknown-scope refusal", err)
+		// One name sorts before the declared scope's, and one after.
+		for _, name := range []string{"no-such-scope", "zone"} {
+			want := `--base-pins names scope "` + name + `", which this policy declares no pin-file scope for`
+
+			_, err := loadStoreInputs(
+				e, baseImagesPolicy(t, present), clitest.NoForge(), nil, basePins{name: present},
+			)
+			if err == nil || err.Error() != want {
+				t.Fatalf("loadStoreInputs = %v, want %s", err, want)
+			}
 		}
 	})
 
