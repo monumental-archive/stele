@@ -1,0 +1,6 @@
+exit 4
+--- stdout
+verify base: verify: reading postgres:14-bookworm@sha256:a54c8b1e143b22f16b0fd3e249e9297a6f08828a143ee7108b1b5ca51f352765's provenance: connection refused
+verify: CANNOT_JUDGE
+--- stderr
+stele verify: the run could not see enough to judge

@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+verify: vsa acme/widget@v1.2.3: verdict verified over 1 subject(s)
+verify: vsa acme/widget@v1.2.3: verdict claims [SLSA_BUILD_LEVEL_3]
+--- stderr

@@ -1,0 +1,5 @@
+exit 1
+--- stdout
+verify: ghcr.io/monumental-archive/lab-pg:0.28.4-pg18-artifact: base-image-approval:org-bases: ghcr.io/monumental-archive/lab-pg:0.28.4-pg18-artifact is a first-party base with no digest — there is nothing to verify; pin as image:tag@sha256:…
+verify: FAIL
+--- stderr

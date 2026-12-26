@@ -1,0 +1,6 @@
+exit 1
+--- stdout
+repro: rehearsal: oci-image pushed nothing, not compared
+verify: w.tar.gz: repro/diverged: the rebuild did not reproduce the first build (expected "1111111111111111111111111111111111111111111111111111111111111111", actual "2222222222222222222222222222222222222222222222222222222222222222")
+verify: FAIL
+--- stderr

@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+stele verify repro: released: this manifest carries no typing, so --policy is required: which assets are build subjects can only come from the org's declared evidence vocabulary
