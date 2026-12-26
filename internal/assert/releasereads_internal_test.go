@@ -14,6 +14,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // attestationForge is a forge that serves attestations and nothing
@@ -37,7 +38,7 @@ func TestForgeStore(t *testing.T) {
 	t.Run("a slug that is not owner/repo refuses", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := forgeStore{forge: attestationForge{}}.Bundles(t.Context(), "solo", digest)
+		_, err := forgeStore{forge: attestationForge{}}.Bundles(t.Context(), "solo", digest, verify.AbsenceMayPass)
 		if err == nil || !strings.Contains(err.Error(), `store slug "solo" is not owner/repo`) {
 			t.Fatalf("Bundles = %v, want the slug refused by name", err)
 		}
@@ -48,7 +49,7 @@ func TestForgeStore(t *testing.T) {
 
 		f := attestationForge{bundles: []jsonx.Raw{jsonx.Raw(`{"a":1}`), jsonx.Raw(`{"b":2}`)}}
 
-		out, err := forgeStore{forge: f}.Bundles(t.Context(), "acme/widget", digest)
+		out, err := forgeStore{forge: f}.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err != nil || len(out) != 2 {
 			t.Fatalf("Bundles = %d, %v", len(out), err)
 		}
@@ -66,7 +67,8 @@ func TestForgeStore(t *testing.T) {
 
 		torn := errors.New("store torn")
 
-		_, err := (forgeStore{forge: attestationForge{err: torn}}).Bundles(t.Context(), "acme/widget", digest)
+		store := forgeStore{forge: attestationForge{err: torn}}
+		_, err := store.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if !errors.Is(err, torn) {
 			t.Fatalf("Bundles = %v, want the forge's own refusal", err)
 		}

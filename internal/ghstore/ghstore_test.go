@@ -60,7 +60,7 @@ func TestBundles(t *testing.T) {
 		w.Write([]byte(`{"attestations": [{"bundle": {"a": 1}, "bundle_url": "x"}, {"bundle": {"b": 2}}]}`))
 	})
 
-	got, err := c.Bundles(t.Context(), "acme/widget", digest)
+	got, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 	if err != nil {
 		t.Fatalf("Bundles = %v", err)
 	}
@@ -100,7 +100,7 @@ func TestBundlesRetries(t *testing.T) {
 
 		cl := &ghstore.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 
-		got, err := cl.Bundles(t.Context(), "acme/widget", digest)
+		got, err := cl.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err != nil || len(got) != 1 {
 			t.Errorf("Bundles = %v, %v — want the retry to succeed", got, err)
 		}
@@ -117,7 +117,7 @@ func TestBundlesRetries(t *testing.T) {
 			w.Write([]byte(`{"attestations": []}`)) //nolint:errcheck // test server write
 		})
 
-		_, err := c.Bundles(t.Context(), "acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err == nil || !strings.Contains(err.Error(), "no attestations") {
 			t.Errorf("Bundles = %v, want the empty-store refusal", err)
 		}
@@ -140,7 +140,7 @@ func TestBundlesRetries(t *testing.T) {
 			http.Error(w, "secret prose", http.StatusInternalServerError)
 		})
 
-		_, err := c.Bundles(t.Context(), "acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err == nil || !strings.Contains(err.Error(), "HTTP 500") {
 			t.Errorf("Bundles = %v, want the status", err)
 		}
@@ -157,7 +157,7 @@ func TestBundlesRetries(t *testing.T) {
 			w.Write([]byte(`not json`)) //nolint:errcheck // test server write
 		})
 
-		_, err := c.Bundles(t.Context(), "acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err == nil || !strings.Contains(err.Error(), "page 1: jsonx: decode") {
 			t.Errorf("Bundles = %v, want the decode refusal", err)
 		}
@@ -175,7 +175,7 @@ func TestPropagationSignalIsUnchanged(t *testing.T) {
 		http.Error(w, "not yet", http.StatusNotFound)
 	})
 
-	_, err := c.Bundles(t.Context(), "acme/widget", digest)
+	_, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 404") {
 		t.Fatalf("Bundles = %v, want the propagation refusal", err)
 	}
@@ -200,25 +200,30 @@ func TestAnEmptyStoreIsAnAnswer(t *testing.T) {
 		status int
 		body   string
 		empty  bool
+		// calls is how often a caller that takes an absence asks.
+		calls int
 	}{
-		{"a listing of nothing", http.StatusOK, `{"attestations": []}`, true},
-		{"a digest not listed", http.StatusNotFound, `{}`, true},
-		{"a store that is down", http.StatusServiceUnavailable, `{}`, false},
-		{"a store this run may not read", http.StatusForbidden, `{}`, false},
+		{"a listing of nothing", http.StatusOK, `{"attestations": []}`, true, 1},
+		{"a digest not listed", http.StatusNotFound, `{}`, true, 1},
+		{"a store that is down", http.StatusServiceUnavailable, `{}`, false, ghstore.DefaultAttempts},
+		{"a store this run may not read", http.StatusForbidden, `{}`, false, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) {
+			c, calls := client(t, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tt.status)
 				//nolint:errcheck // test server write
 				w.Write([]byte(tt.body))
 			})
-			c.Attempts = 1
 
-			if _, err := c.Bundles(t.Context(), "acme/widget", digest); err == nil ||
+			if _, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceIsAnswer); err == nil ||
 				errors.Is(err, verify.ErrNothingStored) != tt.empty {
 				t.Errorf("Bundles = %v, want an empty store named as one: %v", err, tt.empty)
+			}
+
+			if int(calls.Load()) != tt.calls {
+				t.Errorf("the store was asked %d time(s), want %d", calls.Load(), tt.calls)
 			}
 		})
 	}
@@ -235,7 +240,7 @@ func TestBundlesFailFast(t *testing.T) {
 	})
 	c.Attempts = 1
 
-	if _, err := c.Bundles(t.Context(), "acme/widget", digest); err == nil {
+	if _, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass); err == nil {
 		t.Fatal("an empty store did not refuse")
 	}
 
@@ -289,7 +294,7 @@ func TestBundlesTransportFailures(t *testing.T) {
 		// never exists to be sent.
 		c := &ghstore.Client{Base: "http://example\x7f.invalid", HTTP: http.DefaultClient, Sleep: noWait}
 
-		_, err := c.Bundles(t.Context(), "acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err == nil || !strings.Contains(err.Error(), "build request") {
 			t.Fatalf("Bundles = %v, want the build-request refusal", err)
 		}
@@ -304,7 +309,7 @@ func TestBundlesTransportFailures(t *testing.T) {
 
 		c := &ghstore.Client{Base: base, HTTP: cl, Sleep: noWait}
 
-		_, err := c.Bundles(t.Context(), "acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err == nil || !strings.Contains(err.Error(), "connection refused") {
 			t.Fatalf("Bundles = %v, want the fetch refusal", err)
 		}
@@ -336,7 +341,7 @@ func TestBundlesTransportFailures(t *testing.T) {
 			conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n{\"attestations\":"))
 		})
 
-		_, err := c.Bundles(t.Context(), "acme/widget", digest)
+		_, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 		if err == nil || !strings.Contains(err.Error(), "read") {
 			t.Fatalf("Bundles = %v, want the read refusal", err)
 		}
@@ -573,7 +578,7 @@ func TestThrottleIsNotAFactAboutTheDigest(t *testing.T) {
 
 			p := newThrottleProbe(t, tc.refuse, tc.respond)
 
-			got, err := p.client.Bundles(t.Context(), "acme/widget", digest)
+			got, err := p.client.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 
 			switch {
 			case tc.found && (err != nil || len(got) != 1):
@@ -637,7 +642,7 @@ func TestBundlesReadsEveryPage(t *testing.T) {
 	})
 	base = c.Base
 
-	got, err := c.Bundles(t.Context(), "acme/widget", digest)
+	got, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -687,7 +692,7 @@ func TestBundlesReadsALinkedBundle(t *testing.T) {
 
 	c := &ghstore.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}
 
-	got, err := c.Bundles(t.Context(), "acme/widget", digest)
+	got, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 	if err != nil || len(got) != 4 {
 		t.Fatalf("Bundles = %d bundle(s), %v, want the four listed", len(got), err)
 	}
@@ -734,7 +739,7 @@ func TestBundlesReadsTheListingAgainForAFreshLink(t *testing.T) {
 		return nil
 	}}
 
-	got, err := c.Bundles(t.Context(), "acme/widget", digest)
+	got, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 	if err != nil || len(got) != 1 || string(got[0].Bundle) != `{"a": 1}` {
 		t.Fatalf("Bundles = %v, %v, want the bundle at the second link", got, err)
 	}
@@ -764,7 +769,7 @@ func TestBundlesNeverReturnsAPartialStore(t *testing.T) {
 	base = c.Base
 	c.Attempts = 2
 
-	got, err := c.Bundles(t.Context(), "acme/widget", digest)
+	got, err := c.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 	if err == nil || !strings.Contains(err.Error(), "after 2 attempt(s)") || !strings.Contains(err.Error(), "HTTP 500") {
 		t.Fatalf("Bundles = %v, want the failed page through the ladder", err)
 	}

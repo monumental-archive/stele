@@ -8,15 +8,20 @@ package verify_test
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
 	"github.com/monumental-archive/stele/internal/assert"
+	"github.com/monumental-archive/stele/internal/ghstore"
 	"github.com/monumental-archive/stele/internal/intoto"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
@@ -768,6 +773,58 @@ func TestReleaseReadsProvenanceTheReleaseCarries(t *testing.T) {
 	}
 }
 
+// TestACarriedBundleIsNotWaitedFor: the store's wait is for an attestation
+// just published, and a subject whose proof the release carries has none to
+// wait for. A store that failed to answer is another matter, and is asked
+// again.
+func TestACarriedBundleIsNotWaitedFor(t *testing.T) {
+	t.Parallel()
+
+	for name, answers := range map[string][]int{
+		"nothing stored":                       {http.StatusNotFound},
+		"a store that is down, then answering": {http.StatusServiceUnavailable, http.StatusNotFound},
+		"a throttle, then nothing stored":      {http.StatusTooManyRequests, http.StatusNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var asked atomic.Int32
+
+			srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+				i := int(asked.Add(1)) - 1
+				if i >= len(answers) {
+					t.Errorf("the store was asked %d times, want %d", i+1, len(answers))
+
+					i = len(answers) - 1
+				}
+
+				rw.WriteHeader(answers[i])
+			}))
+			t.Cleanup(srv.Close)
+
+			store := &ghstore.Client{
+				Base: srv.URL, HTTP: srv.Client(), Sleep: func(context.Context, time.Duration) error { return nil },
+			}
+
+			w := builtOnTrunk(t)
+			own := verify.StoredBundle{URI: "https://dl.example/provenance.json", Bundle: w.bundle(t).bytes(t)}
+
+			got, err := verify.Release(t.Context(), w.policy(t), w.coords, &verify.Published{
+				Commit:   w.commit,
+				Contents: verify.Contents{Subjects: w.attested(t)[:1], Coverage: verify.CoverageListed},
+				Carried:  carrying(t, own),
+			}, w.pins, verify.NewStoreView(store), fakeBV{}, discardLog)
+			if err != nil || len(got.InputAttestations()) != 1 {
+				t.Errorf("Release = %+v, %v, want the release proved by what it carries", got, err)
+			}
+
+			if int(asked.Load()) != len(answers) {
+				t.Errorf("the store was asked %d time(s), want %d", asked.Load(), len(answers))
+			}
+		})
+	}
+}
+
 // carrying is a release that carries that one bundle.
 func carrying(_ *testing.T, own verify.StoredBundle) verify.Carried {
 	return verify.Carried{Bundles: []verify.StoredBundle{own}}
@@ -779,6 +836,6 @@ type everywhere struct {
 	err     error
 }
 
-func (s everywhere) Bundles(context.Context, string, string) ([]verify.StoredBundle, error) {
+func (s everywhere) Bundles(context.Context, string, string, verify.Absence) ([]verify.StoredBundle, error) {
 	return s.bundles, s.err
 }

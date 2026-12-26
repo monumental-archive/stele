@@ -41,7 +41,7 @@ func TestAVerifyThatCannotWriteItsOutputSaysWhy(t *testing.T) {
 // interruptingStore is a store the run is interrupted while reading.
 type interruptingStore struct{ interrupt context.CancelFunc }
 
-func (s interruptingStore) Bundles(ctx context.Context, _, _ string) ([]verify.StoredBundle, error) {
+func (s interruptingStore) Bundles(ctx context.Context, _, _ string, _ verify.Absence) ([]verify.StoredBundle, error) {
 	s.interrupt()
 
 	return nil, fmt.Errorf("reading the store: %w", ctx.Err())

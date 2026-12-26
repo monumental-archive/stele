@@ -18,6 +18,7 @@ import (
 	"github.com/monumental-archive/stele/internal/ghstore"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/published"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // interruptBound is how long an interrupted read may still take: far
@@ -80,7 +81,7 @@ func TestInterruptEndsEveryRetryLadder(t *testing.T) {
 				c := ghstore.New("")
 				c.Base, c.HTTP = srv.URL, srv.Client()
 
-				_, err := c.Bundles(ctx, "acme/widget", "00")
+				_, err := c.Bundles(ctx, "acme/widget", "00", verify.AbsenceMayPass)
 
 				return err
 			},
