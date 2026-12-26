@@ -5,9 +5,10 @@
 package testfile
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/monumental-archive/stele/internal/rootdir"
 )
 
 // Read returns the bytes of the file at path, and fails the test where
@@ -15,7 +16,7 @@ import (
 func Read(tb testing.TB, path string) []byte {
 	tb.Helper()
 
-	b, err := os.ReadFile(path) //nolint:gosec // G304: the test named this file
+	b, err := rootdir.ReadFile(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		tb.Fatalf("%v", err)
 	}
