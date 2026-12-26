@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/sha256sum"
@@ -36,12 +37,15 @@ const (
 	EvidenceManifest Kind = "evidence manifest"
 	// Inventory is an SPDX or a CycloneDX document.
 	Inventory Kind = "inventory"
-	// Bundle is a Sigstore bundle over an attestation, or a JSON-lines
-	// file of them.
-	Bundle Kind = "attestation bundle"
+	// Bundle is a Sigstore bundle, over an attestation or over a file's
+	// own bytes, or a JSON-lines file of them.
+	Bundle Kind = "Sigstore bundle"
 	// Envelope is an attestation's DSSE envelope with no bundle around
 	// it, or a JSON-lines file of them.
 	Envelope Kind = "attestation envelope"
+	// SignedStatement is a statement and the bundle that signs it, in
+	// this module's own envelope: a source verdict is published as one.
+	SignedStatement Kind = "signed statement"
 	// TriageDecision is an OpenVEX document.
 	TriageDecision Kind = "triage decision"
 )
@@ -180,10 +184,10 @@ func text(raw []byte) []byte { return bytes.TrimPrefix(raw, []byte("\ufeff")) }
 const whitespace = " \t\n\v\f\r"
 
 // candidate reports whether an asset that opens with head could be a
-// document: JSON, or a checksum file.
+// document: a JSON object, or a checksum file.
 func candidate(head []byte) bool {
 	opening := bytes.TrimLeft(text(head), whitespace)
-	if bytes.HasPrefix(opening, []byte("{")) || bytes.HasPrefix(opening, []byte("[")) {
+	if bytes.HasPrefix(opening, []byte("{")) {
 		return true
 	}
 
@@ -198,6 +202,14 @@ func isDigestManifest(content []byte) bool {
 	records, err := sha256sum.Parse(string(content))
 
 	return err == nil && len(records) > 0
+}
+
+// isSignedStatement reports whether the text is the envelope the chain
+// ledger and a source verdict carry a signed statement in.
+func isSignedStatement(content []byte) bool {
+	env, err := jsonx.DecodeForeign[chain.Envelope](content)
+
+	return err == nil && env.PayloadType != nil && env.Statement != nil && env.Bundle != nil
 }
 
 // members is a JSON object by its top-level members, each left as it is
@@ -222,11 +234,15 @@ func kindOf(content []byte) (Kind, bool) {
 		return DigestManifest, true
 	}
 
+	if isSignedStatement(content) {
+		return SignedStatement, true
+	}
+
 	if whole, err := jsonx.DecodeForeign[members](content); err == nil {
 		return declared(*whole)
 	}
 
-	// A JSON-lines file is one value a line, and attestations are what a
+	// A JSON-lines file is one value a line, and signatures are what a
 	// release publishes that way.
 	line, _, _ := bytes.Cut(bytes.TrimLeft(content, whitespace), []byte("\n"))
 
@@ -235,7 +251,7 @@ func kindOf(content []byte) (Kind, bool) {
 		return "", false
 	}
 
-	return attestation(*first)
+	return signed(*first)
 }
 
 // declared is what one JSON object says it is by its members.
@@ -249,7 +265,7 @@ func declared(doc members) (Kind, bool) {
 		return TriageDecision, true
 	}
 
-	return attestation(doc)
+	return signed(doc)
 }
 
 // openVEX is the namespace every version of the OpenVEX context is under.
@@ -262,10 +278,10 @@ func isOpenVEX(declared jsonx.Raw) bool {
 	return err == nil && strings.HasPrefix(*uri, openVEX)
 }
 
-// attestation is which form of attestation one JSON object is.
-func attestation(doc members) (Kind, bool) {
+// signed is which form of signature one JSON object is.
+func signed(doc members) (Kind, bool) {
 	switch {
-	case doc.has("dsseEnvelope"):
+	case doc.has("verificationMaterial", "dsseEnvelope"), doc.has("verificationMaterial", "messageSignature"):
 		return Bundle, true
 	case doc.has("payloadType", "payload", "signatures"):
 		return Envelope, true

@@ -1332,7 +1332,7 @@ policy.
 
 | kind | parameters | what is read |
 | --- | --- | --- |
-| `release` | none | the newest release, the artifacts its digest manifest names, and the inventories and decisions published beside them as assets |
+| `release` | none | the newest release, the artifacts among its assets, what its evidence manifest names outside them, and the inventories and decisions published beside them |
 | `continuous-digest` | `registry`, `tag`, `identity` | what the rolling tag names now, and the inventories and decisions attested over those digests |
 
 - `kind` — required. A kind this release cannot look at is REFUSED at

@@ -178,7 +178,7 @@ func TestVerifyReleaseReadsTheBundleItCarries(t *testing.T) {
 
 	// The bundle as a release carries it: a document by its own members,
 	// and the one the world's verifier accepts.
-	carried := []byte(`{"dsseEnvelope": "the release's own"}`)
+	carried := []byte(`{"verificationMaterial": {}, "dsseEnvelope": {"payloadType": "application/vnd.in-toto+json"}}`)
 	prov := *w.BV.ByRaw[`{"prepared": "provenance"}`]
 	prov.Raw = carried
 	w.BV.ByRaw[string(carried)] = &prov

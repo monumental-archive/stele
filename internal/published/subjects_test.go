@@ -47,7 +47,14 @@ func TestParseFilesRefusals(t *testing.T) {
 		{"a short digest", hexA[:63] + "  app.crate\n", "subject line 1 is not a sha256sum record"},
 		{"no name", hexA + "  \n", "subject line 1 is not a sha256sum record"},
 		{"a name with a space", hexA + "  app 1.crate\n", "subject line 1 is not a sha256sum record"},
-		{"a binary-mode marker's extra space", hexA + "   app.crate\n", "subject line 1 is not a sha256sum record"},
+		{"a name with a tab", hexA + "  app\t1.crate\n", "subject line 1 is not a sha256sum record"},
+		{"a name with a form feed", hexA + "  app\f1.crate\n", "subject line 1 is not a sha256sum record"},
+		{"a name with a carriage return", hexA + "  app\r1.crate\n", "subject line 1 is not a sha256sum record"},
+		{"a third space", hexA + "   app.crate\n", "subject line 1 is not a sha256sum record"},
+		{
+			"a name with a space, after a record and a blank line", hexA + "  a.crate\n\n" + hexB + "  b 1.crate\n",
+			"subject line 2 is not a sha256sum record",
+		},
 		{
 			"counted among the records, blank lines skipped",
 			hexA + "  a.crate\n\n" + hexB + "  b.crate\n$(curl evil)\n",
