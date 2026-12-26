@@ -211,6 +211,13 @@ func TestLoadRefusals(t *testing.T) {
 		},
 		{"no trust", document(issuerMember), "policy: trust is absent"},
 		{
+			"a build that narrows a listing the evidence section replaces",
+			document(issuerMember, trustMember, evidenceMember("", ""), strings.Replace(buildMember,
+				`"refs": `, `"artifacts": ["{repo}-*"], "refs": `, 1)),
+			"policy: build.artifacts narrows the forge's listing, and this policy's evidence section says what a release" +
+				" holds",
+		},
+		{
 			"a section's own rule, in the sections verify reads", document(issuerMember, trustMember, `"build": {}`),
 			"policy: build.buildTypes is absent or empty — a verifier accepting no buildType verifies nothing",
 		},

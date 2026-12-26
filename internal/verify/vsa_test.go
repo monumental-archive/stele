@@ -52,7 +52,8 @@ func newVSAWorld() *vsaWorld {
 	return w
 }
 
-func (w *vsaWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
+// assemble builds the store from the world's statement.
+func (w *vsaWorld) assemble(t *testing.T) {
 	t.Helper()
 
 	bundle := (&fakeBundle{
@@ -63,6 +64,11 @@ func (w *vsaWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
 	w.store = fakeStore{bundles: map[string][]verify.StoredBundle{
 		w.appSHA: {{URI: "https://store.example/vsa", Bundle: bundle}},
 	}}
+}
+
+func (w *vsaWorld) run(t *testing.T) (*verify.VSAVerdict, error) {
+	t.Helper()
+	w.assemble(t)
 
 	return verify.VSA(
 		t.Context(),

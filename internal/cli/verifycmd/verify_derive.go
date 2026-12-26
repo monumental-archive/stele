@@ -3,7 +3,9 @@
 // repository, the tag and the policy. The signing pins and the
 // release's own statement of what it shipped are read by the ONE
 // derivation the deep corpus walk uses (assert.PinRoots.Resolve,
-// assert.EvidencePolicy.DeriveRelease), never a copy of it. A flag
+// assert.EvidencePolicy.DeriveRelease), never a copy of it. Where the
+// policy says nothing of how a release states its contents, what the forge
+// lists is read instead (assert.ListedRelease). A flag
 // that is given is used exactly as it always was; only an absent one
 // is derived, and every derived value is printed, so a run states what
 // it verified against.
@@ -81,16 +83,14 @@ func (va *verifyArgs) derive(ctx context.Context, e *verifyEnv, out *command.Lat
 		return nil
 	}
 
-	logf := func(format string, args ...any) { out.Logf("verify: "+format, args...) }
-
-	in, err := va.evidence.DeriveRelease(ctx, rel, logf)
+	in, err := va.shipped(ctx, rel, out)
 	if err != nil {
-		return fmt.Errorf("verify: what %s shipped: %w", rel, err)
+		return err
 	}
 
 	if va.subjectsDerived() {
-		va.subjectList = in.Subjects
-		for _, s := range va.subjectList {
+		va.contents = in.Contents
+		for _, s := range va.contents.Subjects {
 			out.Logf("verify: derived subject %s  %s", s.SHA256, s.Name)
 		}
 	}
@@ -112,6 +112,30 @@ func (va *verifyArgs) derive(ctx context.Context, e *verifyEnv, out *command.Lat
 	}
 
 	return nil
+}
+
+// shipped is what the release states of itself, where the policy says how
+// it does, and what the forge lists where the policy does not.
+func (va *verifyArgs) shipped(
+	ctx context.Context, rel *assert.ReleaseView, out *command.Latch,
+) (*assert.ReleaseInputs, error) {
+	if va.evidence == nil {
+		in, err := assert.ListedRelease(ctx, rel, va.p.Build)
+		if err != nil {
+			return nil, fmt.Errorf("verify: %w", err)
+		}
+
+		return in, nil
+	}
+
+	in, err := va.evidence.DeriveRelease(ctx, rel, func(format string, args ...any) {
+		out.Logf("verify: "+format, args...)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("verify: what %s shipped: %w", rel, err)
+	}
+
+	return in, nil
 }
 
 // derivePins resolves the absent pins through the walk's resolution.

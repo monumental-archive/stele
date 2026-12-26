@@ -76,11 +76,6 @@ func TestVerifyInputRefusals(t *testing.T) {
 			want: "not a sha256sum record",
 		},
 		{
-			name: "release mode without an sbom manifest",
-			args: append([]string{"verify", "release", "--subjects", px.Subjects}, base...),
-			want: "--sboms is required",
-		},
-		{
 			name: "an unreadable sbom manifest",
 			args: append([]string{
 				"verify", "release", "--subjects", px.Subjects, "--sboms", "/no/such/sboms.sha256",

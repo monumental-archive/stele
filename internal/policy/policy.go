@@ -12,6 +12,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -92,7 +93,11 @@ type Build struct {
 	// once filled for the release. Where a project builds its releases is
 	// an expectation the specification leaves to the verifier, so it is
 	// declared and never derived from the tag.
-	Refs             []placeholder.Release `json:"refs"`
+	Refs []placeholder.Release `json:"refs"`
+	// Artifacts are the OPTIONAL asset names the build claims, each a
+	// path.Match pattern once filled for the release. Absent, it claims
+	// every artifact the forge lists.
+	Artifacts        []placeholder.Release `json:"artifacts,omitempty"`
 	ResourceURI      *placeholder.Release  `json:"resourceUri"`
 	SourceRepository *placeholder.Release  `json:"sourceRepository"`
 	TargetLevel      *string               `json:"targetLevel"`
@@ -473,6 +478,10 @@ func (p *Policy) validateBuild() error {
 		return err
 	}
 
+	if err := buildArtifacts(p.Build.Artifacts); err != nil {
+		return err
+	}
+
 	if err := releaseField("build.resourceUri", p.Build.ResourceURI); err != nil {
 		return err
 	}
@@ -519,6 +528,45 @@ func buildRefs(refs []placeholder.Release) error {
 
 		if slices.Contains(refs[:i], r) {
 			return fmt.Errorf("%s is stated twice — one ref, one entry", field)
+		}
+	}
+
+	return nil
+}
+
+// buildArtifacts validates the OPTIONAL claim on a release's files: each
+// entry a pattern over one asset name, and none stated twice. A filled
+// placeholder adds nothing to the pattern: git allows none of its
+// characters in a ref, and the forge none in a repository's name.
+func buildArtifacts(names []placeholder.Release) error {
+	if names == nil {
+		return nil
+	}
+
+	if len(names) == 0 {
+		return errors.New("build.artifacts is empty — a build claiming no file of its release claims nothing;" +
+			" leave it out to claim every artifact the forge lists")
+	}
+
+	for i, n := range names {
+		field := fmt.Sprintf("build.artifacts[%d]", i)
+
+		if err := n.Check(field); err != nil {
+			return err
+		}
+
+		pattern := n.For("o", "r", "v1", "1")
+
+		if strings.Contains(pattern, "/") {
+			return fmt.Errorf("%s holds a / — it names assets, and no asset's name has one", field)
+		}
+
+		if _, err := path.Match(pattern, ""); err != nil {
+			return fmt.Errorf("%s is not a pattern: %w", field, err)
+		}
+
+		if slices.Contains(names[:i], n) {
+			return fmt.Errorf("%s is stated twice — one pattern, one entry", field)
 		}
 	}
 

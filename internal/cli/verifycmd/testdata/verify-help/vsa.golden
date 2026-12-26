@@ -12,11 +12,11 @@ Usage of stele verify vsa:
   -repo string
         owner/repo under verification (required)
   -sboms string
-        sha256sum manifest of the release's SBOM assets — the decision candidates (release mode, where the policy declares trust.decision); absent, derived from the release's own evidence (needs the policy's evidence section)
+        sha256sum manifest of the release's SBOM assets — the decision candidates (release mode, where the policy declares trust.decision); absent, derived from the release's own evidence where the policy declares an evidence section, and otherwise the inventories the forge lists
   -signer-digest string
         commit digest the signer identity is pinned at; absent, derived from the trees at the tag
   -subjects string
-        sha256sum manifest of release subjects; absent, derived from the release's own evidence (needs the policy's evidence section)
+        sha256sum manifest of release subjects; absent, derived from the release's own evidence where the policy declares an evidence section, and otherwise from the forge's listing, narrowed by build.artifacts
   -tag string
         release tag (required)
   -trusted-root string

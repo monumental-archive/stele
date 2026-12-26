@@ -6,6 +6,7 @@
 package verify_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,10 +15,12 @@ import (
 
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
+	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/intoto"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/policyfile"
+	"github.com/monumental-archive/stele/internal/shipped"
 	"github.com/monumental-archive/stele/internal/verify"
 )
 
@@ -34,7 +37,9 @@ type outsideWorld struct {
 	workflow string
 	signer   string
 	refs     string
-	stmt     map[string]any
+	// artifacts is what build.artifacts states, nothing where it is empty.
+	artifacts string
+	stmt      map[string]any
 	// peeked, when set, is what the bundle says before it is verified.
 	peeked map[string]any
 	san    string
@@ -87,12 +92,17 @@ func builtOnTrunk(t *testing.T) *outsideWorld {
 func (w *outsideWorld) policy(t *testing.T) *policy.Policy {
 	t.Helper()
 
+	claims := ""
+	if w.artifacts != "" {
+		claims = `"artifacts": [` + w.artifacts + `],`
+	}
+
 	doc, err := policyfile.Load([]byte(`{
   "issuer": "` + issuer + `",
   "trust": {"provenance": {"signerWorkflow": "` + w.signer + `"}},
   "build": {
     "buildTypes": {"` + buildType + `": {"externalParameterKeys": ["workflow"]}},
-    "refs": [` + w.refs + `],
+    "refs": [` + w.refs + `],` + claims + `
     "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
     "sourceRepository": "https://github.com/{owner}/{repo}",
     "targetLevel": "SLSA_BUILD_LEVEL_2",
@@ -123,9 +133,9 @@ func (w *outsideWorld) attested(t *testing.T) []verify.Subject {
 	return out
 }
 
-// verified runs the engine over the release holding these files, the one
-// bundle served for each that the statement names.
-func (w *outsideWorld) verified(t *testing.T, contents verify.Contents) (*verify.ReleaseVerdict, error) {
+// store serves the one bundle for each file the statement names, and
+// nothing for the other files of the release.
+func (w *outsideWorld) store(t *testing.T, files []verify.Subject) fakeStore {
 	t.Helper()
 
 	fb := &fakeBundle{Stmt: mustJSON(t, w.stmt), SAN: w.san, Issuer: issuer, Ext: w.ext}
@@ -139,7 +149,7 @@ func (w *outsideWorld) verified(t *testing.T, contents verify.Contents) (*verify
 	}
 
 	store := fakeStore{bundles: map[string][]verify.StoredBundle{}}
-	for _, s := range contents.Subjects {
+	for _, s := range files {
 		store.bundles[s.SHA256] = nil
 	}
 
@@ -147,8 +157,15 @@ func (w *outsideWorld) verified(t *testing.T, contents verify.Contents) (*verify
 		store.bundles[s.SHA256] = []verify.StoredBundle{{URI: "https://store.example/prov", Bundle: fb.bytes(t)}}
 	}
 
+	return store
+}
+
+// verified runs the engine over the release holding these files.
+func (w *outsideWorld) verified(t *testing.T, contents verify.Contents) (*verify.ReleaseVerdict, error) {
+	t.Helper()
+
 	return verify.Release(t.Context(), w.policy(t), w.coords, &verify.Published{Commit: w.commit, Contents: contents},
-		w.pins, store.view(), fakeBV{}, discardLog)
+		w.pins, w.store(t, contents.Subjects).view(), fakeBV{}, discardLog)
 }
 
 // entry is the workflow the recorded build says it was started from.
@@ -311,77 +328,293 @@ func TestReleaseHoldsTheSourceRevisionToTheTag(t *testing.T) {
 	}
 }
 
+// builtAtTheTag is jdx/mise v2026.12.16: a push of the release tag built
+// it, and its statement names each file "./" and its name.
+func builtAtTheTag(t *testing.T) *outsideWorld {
+	t.Helper()
+
+	const (
+		commit   = "03cab07e3ed0360829d851617d263547d9898008"
+		workflow = "jdx/mise/.github/workflows/release.yml"
+		at       = "https://github.com/" + workflow + "@refs/tags/v2026.12.16"
+	)
+
+	return &outsideWorld{
+		coords: verify.Coords{Owner: "jdx", Repo: "mise", Tag: "v2026.12.16"},
+		commit: commit, workflow: workflow, signer: "{owner}/{repo}/.github/workflows/release.yml", refs: tagBuilds,
+		stmt: recorded(t, "mise-v2026.12.16-provenance.json"), san: at,
+		ext: certificate.Extensions{
+			BuildSignerDigest: commit, RunnerEnvironment: "github-hosted",
+			SourceRepositoryURI: "https://github.com/jdx/mise", BuildConfigURI: at,
+		},
+		pins: verify.Pins{Signer: commit, Machinery: commit},
+	}
+}
+
+// listed are the artifacts of a recorded listing: its assets, without
+// those named, which are documents about the release.
+func listed(t *testing.T, path string, documents ...string) []shipped.Artifact {
+	t.Helper()
+
+	type listing struct {
+		Assets []struct {
+			Name   string `json:"name"`
+			Digest string `json:"digest"`
+		} `json:"assets"`
+	}
+
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doc, err := jsonx.DecodeForeign[listing](b)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out []shipped.Artifact
+
+	for _, a := range doc.Assets {
+		if !slices.Contains(documents, a.Name) {
+			out = append(out, shipped.Artifact{Name: a.Name, SHA256: strings.TrimPrefix(a.Digest, "sha256:")})
+		}
+	}
+
+	if len(out) != len(doc.Assets)-len(documents) {
+		t.Fatalf("%s does not list the documents %v", path, documents)
+	}
+
+	return out
+}
+
+// miseListing is what the forge lists of the recorded mise release, less
+// its checksum file and the attestation it carries.
+func miseListing(t *testing.T) []shipped.Artifact {
+	t.Helper()
+
+	return listed(t, filepath.Join("testdata", "outside", "mise-v2026.12.16-assets.json"),
+		"SHASUMS256.txt", "packslip.sigstore.json")
+}
+
 // TestReleaseCoverage: a release that states its contents is held to them
-// by digest and name, and one that does not is held to what it is listed
-// as holding, by digest alone.
+// by digest and name. One that does not is held to what the forge lists,
+// or to what of it the policy says its build claims, by digest alone.
 func TestReleaseCoverage(t *testing.T) {
 	t.Parallel()
 
-	unattested := verify.Subject{Name: "unattested.zip", SHA256: digestHex([]byte("unattested"))}
+	const (
+		archives   = `"{repo}-{tag}-*"`
+		unattested = ": no verified provenance covers this subject"
+		unclaimed  = "verify: provenance covers a subject this release does not claim"
+	)
+
+	// attested lists the files the recorded statement names, as the
+	// release has them.
+	attested := func(t *testing.T, w *outsideWorld) []shipped.Artifact {
+		t.Helper()
+
+		var out []shipped.Artifact
+		for _, s := range w.attested(t) {
+			out = append(out, shipped.Artifact{Name: s.Name, SHA256: s.SHA256})
+		}
+
+		return out
+	}
 
 	for _, tt := range []struct {
-		name     string
-		coverage verify.Coverage
-		files    func(attested []verify.Subject) []verify.Subject
-		want     string
+		name  string
+		world func(t *testing.T) *outsideWorld
+		lists func(t *testing.T, w *outsideWorld) []shipped.Artifact
+		// claims is build.artifacts, none where it is empty.
+		claims string
+		// strict judges the same files as the release's own statement.
+		strict bool
+		want   string
+		// over is how many subjects a passing run proves, and unjudged how
+		// many it leaves out.
+		over, unjudged int
 	}{
 		{
-			name: "listed: a file under another name than the statement's", coverage: verify.CoverageListed,
-			files: func(a []verify.Subject) []verify.Subject {
-				renamed := slices.Clone(a)
-				renamed[0].Name = "renamed.deb"
+			name: "mise, whose build claims its archives", world: builtAtTheTag, claims: archives,
+			lists: func(t *testing.T, _ *outsideWorld) []shipped.Artifact { t.Helper(); return miseListing(t) },
+			over:  40, unjudged: 18,
+		},
+		{
+			name: "mise, with nothing said of what its build claims", world: builtAtTheTag,
+			lists: func(t *testing.T, _ *outsideWorld) []shipped.Artifact { t.Helper(); return miseListing(t) },
+			want:  "verify: install.ps1" + unattested,
+		},
+		{
+			name: "an entry that names no asset", world: builtAtTheTag, claims: archives + `, "{repo}-{version}-*"`,
+			lists: func(t *testing.T, _ *outsideWorld) []shipped.Artifact { t.Helper(); return miseListing(t) },
+			want:  "build.artifacts entry mise-2026.12.16-* names no asset of jdx/mise@v2026.12.16",
+		},
+		{
+			name: "a claimed archive swapped for other bytes", world: builtAtTheTag, claims: archives,
+			lists: func(t *testing.T, _ *outsideWorld) []shipped.Artifact {
+				t.Helper()
 
-				return renamed
-			},
-		},
-		{
-			name: "listed: a statement naming a file the release does not list", coverage: verify.CoverageListed,
-			files: func(a []verify.Subject) []verify.Subject { return a[1:] },
-		},
-		{
-			name: "listed: a file no statement names", coverage: verify.CoverageListed,
-			files: func(a []verify.Subject) []verify.Subject { return append(slices.Clone(a), unattested) },
-			want:  "verify: unattested.zip: no verified provenance covers this subject",
-		},
-		{
-			name: "exact: a file under another name than the statement's", coverage: verify.CoverageExact,
-			files: func(a []verify.Subject) []verify.Subject {
-				renamed := slices.Clone(a)
-				renamed[0].Name = "renamed.deb"
+				files := miseListing(t)
+				i := slices.IndexFunc(files, func(a shipped.Artifact) bool {
+					return a.Name == "mise-v2026.12.16-linux-x64.tar.gz"
+				})
+				files[i].SHA256 = digestHex([]byte("swapped"))
 
-				return renamed
+				return files
 			},
-			want: "verify: provenance covers a subject this release does not claim",
+			want: "verify: mise-v2026.12.16-linux-x64.tar.gz" + unattested,
 		},
 		{
-			name: "exact: a statement naming one file more", coverage: verify.CoverageExact,
-			files: func(a []verify.Subject) []verify.Subject { return a[1:] },
-			want:  "verify: provenance covers a subject this release does not claim",
+			name: "cli, whose every listed artifact is attested", world: builtOnTrunk,
+			lists: func(t *testing.T, _ *outsideWorld) []shipped.Artifact {
+				t.Helper()
+
+				return listed(t, filepath.Join("..", "gh", "testdata", "release-assets", "cli-v2.108.0.json"),
+					"gh_2.108.0_checksums.txt")
+			},
+			over: 21,
 		},
 		{
-			name:  "no stance stated is the strict one",
-			files: func(a []verify.Subject) []verify.Subject { return a[1:] },
-			want:  "verify: provenance covers a subject this release does not claim",
+			name: "a file under another name than the statement's", world: builtOnTrunk,
+			lists: func(t *testing.T, w *outsideWorld) []shipped.Artifact {
+				t.Helper()
+
+				files := attested(t, w)
+				files[0].Name = "renamed.deb"
+
+				return files
+			},
+			over: 21,
+		},
+		{
+			name: "a file no statement names", world: builtOnTrunk,
+			lists: func(t *testing.T, w *outsideWorld) []shipped.Artifact {
+				t.Helper()
+
+				return append(attested(t, w), shipped.Artifact{Name: "late.zip", SHA256: digestHex([]byte("late"))})
+			},
+			want: "verify: late.zip" + unattested,
+		},
+		{
+			name: "exact: a statement naming one file more", world: builtOnTrunk, strict: true,
+			lists: func(t *testing.T, w *outsideWorld) []shipped.Artifact { t.Helper(); return attested(t, w)[1:] },
+			want:  unclaimed,
+		},
+		{
+			name: "exact: a file under another name than the statement's", world: builtOnTrunk, strict: true,
+			lists: func(t *testing.T, w *outsideWorld) []shipped.Artifact {
+				t.Helper()
+
+				files := attested(t, w)
+				files[0].Name = "renamed.deb"
+
+				return files
+			},
+			want: unclaimed,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			w := builtOnTrunk(t)
+			w := tt.world(t)
+			w.artifacts = tt.claims
 
-			_, err := w.verified(t, verify.Contents{Subjects: tt.files(w.attested(t)), Coverage: tt.coverage})
-			if got := said(err); got != tt.want {
-				t.Errorf("Release said %q, want %q", got, tt.want)
+			contents, err := assert.SelectArtifacts(w.coords, tt.lists(t, w), w.policy(t).Build)
+			if err != nil {
+				if err.Error() != tt.want {
+					t.Errorf("SelectArtifacts = %v, want %q", err, tt.want)
+				}
+
+				return
+			}
+
+			if tt.strict {
+				contents.Coverage = verify.CoverageExact
+			}
+
+			_, err = w.verified(t, *contents)
+
+			switch {
+			case tt.want != "":
+				if err == nil || err.Error() != tt.want {
+					t.Errorf("Release = %v, want %q", err, tt.want)
+				}
+			case err != nil || len(contents.Subjects) != tt.over || contents.Unjudged != tt.unjudged:
+				t.Errorf("Release = %v over %d subject(s), %d unjudged, want %d and %d",
+					err, len(contents.Subjects), contents.Unjudged, tt.over, tt.unjudged)
 			}
 		})
 	}
 }
 
-// said is an error's words, none for nil.
-func said(err error) string {
-	if err == nil {
-		return ""
-	}
+// TestReleaseWithNoStanceIsStrict: a stance nobody set is not the lax one.
+func TestReleaseWithNoStanceIsStrict(t *testing.T) {
+	t.Parallel()
 
-	return err.Error()
+	w := builtOnTrunk(t)
+
+	_, err := w.verified(t, verify.Contents{Subjects: w.attested(t)[1:]})
+	if want := "verify: provenance covers a subject this release does not claim"; err == nil || err.Error() != want {
+		t.Errorf("Release = %v, want %q", err, want)
+	}
+}
+
+// TestClosingLineSaysWhoseListItWas: a verdict's count is never read as
+// more than it is, whoever stated the list.
+func TestClosingLineSaysWhoseListItWas(t *testing.T) {
+	t.Parallel()
+
+	for origin, clause := range map[verify.Origin]string{
+		verify.OriginManifest: "the release's manifest exactly",
+		verify.OriginListing:  "every artifact the forge lists",
+		verify.OriginDeclared: "the artifacts build.artifacts names; 7 other artifact(s) not judged",
+		verify.OriginGiven:    "the subjects --subjects names",
+	} {
+		w, v, e := newReleaseWorld(), newVSAWorld(), builtOnTrunk(t)
+		w.build(t)
+		v.assemble(t)
+
+		var lines []string
+
+		log := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+		over := func(subjects []verify.Subject) verify.Contents {
+			return verify.Contents{Subjects: subjects, Coverage: verify.CoverageExact, Origin: origin, Unjudged: 7}
+		}
+
+		decided := w.published()
+		decided.Contents = over(w.subjects)
+
+		if _, err := verify.Release(
+			t.Context(), loadPolicy(t), coords, decided, pins, w.store.view(), fakeBV{}, log,
+		); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := verify.Release(
+			t.Context(), e.policy(t), e.coords, &verify.Published{Commit: e.commit, Contents: over(e.attested(t))}, e.pins,
+			e.store(t, e.attested(t)).view(), fakeBV{}, log,
+		); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := verify.VSA(
+			t.Context(), loadPolicy(t), coords, over(v.subjects), pins, v.store.view(), fakeBV{}, log,
+			verify.EnrichmentDemand{},
+		); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, want := range []string{
+			"verify: release acme/widget@v1.2.3: source revision " + srcRev +
+				", 2 attestation(s) opened over 2 subject(s), " + clause,
+			"verify: release cli/cli@v2.108.0: source revision " + e.commit +
+				", 1 provenance attestation(s) opened over 21 subject(s), " + clause,
+			"verify: vsa acme/widget@v1.2.3: verdict verified over 1 subject(s), " + clause,
+		} {
+			if !slices.Contains(lines, want) {
+				t.Errorf("%s: the run said\n%s\nwant the line %q", origin, strings.Join(lines, "\n"), want)
+			}
+		}
+	}
 }

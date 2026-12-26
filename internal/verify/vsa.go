@@ -104,7 +104,7 @@ func VSA(
 		return nil, err
 	}
 
-	log("verify: vsa %s@%s: verdict verified over %d subject(s)", c.Slug(), c.Tag, len(subjects))
+	log("verify: vsa %s@%s: verdict verified over %d subject(s), %s", c.Slug(), c.Tag, len(subjects), contents.said())
 
 	want := *p.Build.TargetLevel
 

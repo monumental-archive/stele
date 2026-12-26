@@ -152,12 +152,12 @@ func TestVerifyUsageRefusals(t *testing.T) {
 			"--git-dir is required",
 		},
 		{
-			"subjects missing",
+			"tag missing",
 			[]string{
 				"verify", "vsa", "--repo", "acme/widget",
 				"--policy", px.Policy, "--trusted-root", px.Root,
 			},
-			"--subjects is required",
+			"--tag is required",
 		},
 	}
 
@@ -287,12 +287,13 @@ func TestVerifyVSAJSONPasses(t *testing.T) {
 		t.Fatalf("subject = %v", doc.Subject)
 	case doc.Population == nil || doc.Population.Size == nil || *doc.Population.Size != 1:
 		t.Fatalf("population = %+v", doc.Population)
-	case len(doc.Facts) != 4 || doc.Facts[0].Name != "trustedRoot" || doc.Facts[1].Name != "trustedRootSha256":
+	case len(doc.Facts) != 5 || doc.Facts[0].Name != "trustedRoot" || doc.Facts[1].Name != "trustedRootSha256":
 		t.Fatalf("facts = %+v, want the trust material recorded beside the verdict", doc.Facts)
 	case doc.Facts[2].Name != "verifiedLevels" || doc.Facts[2].Value != "SLSA_BUILD_LEVEL_3":
 		t.Fatalf("facts = %+v", doc.Facts)
-	case doc.Facts[3].Name != "coverage" || doc.Facts[3].Value != "listed":
-		t.Fatalf("facts = %+v, want how far the subjects reach", doc.Facts)
+	case doc.Facts[3].Name != "coverage" || doc.Facts[3].Value != "listed" ||
+		doc.Facts[4].Name != "subjects" || doc.Facts[4].Value != "given":
+		t.Fatalf("facts = %+v, want how far the subjects reach and whose they are", doc.Facts)
 	}
 
 	if !strings.Contains(stderr.String(), "verdict verified") {

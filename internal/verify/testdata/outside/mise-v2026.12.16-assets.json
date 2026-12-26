@@ -1,366 +1,860 @@
 {
-  "tag_name": "v2026.12.16",
+  "url": "https://api.github.com/repos/jdx/mise/releases/495007931",
+  "assets_url": "https://api.github.com/repos/jdx/mise/releases/495007931/assets",
+  "upload_url": "https://uploads.github.com/repos/jdx/mise/releases/495007931/assets{?name,label}",
   "html_url": "https://github.com/jdx/mise/releases/tag/v2026.12.16",
+  "id": 495007931,
+  "tag_name": "v2026.12.16",
+  "target_commitish": "main",
+  "name": "v2026.12.16: Task daemon lifecycle, project-only task tools, bootstrap skip/on_change, and distro-aware auto_env",
+  "draft": false,
+  "immutable": true,
+  "prerelease": false,
+  "created_at": "2026-12-23T15:28:08Z",
+  "updated_at": "2026-12-23T18:13:07Z",
+  "published_at": "2026-12-23T18:13:07Z",
   "assets": [
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588365",
+      "id": 929588365,
       "name": "install.ps1",
+      "label": "",
+      "content_type": "application/x-powershell",
+      "state": "uploaded",
       "size": 13127,
       "digest": "sha256:47b7724534c8f9fd2907b5ac05dffc6d1fb0b113be933e737c51b02f62400e1a",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588365"
+      "download_count": 18,
+      "created_at": "2026-12-23T18:02:31Z",
+      "updated_at": "2026-12-23T18:02:32Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/install.ps1"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588366",
+      "id": 929588366,
       "name": "install.ps1.minisig",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 306,
       "digest": "sha256:152c489ef1bac9799cbf7e28186a6e272315373ffbf456dcfb37cbbbb8ec4276",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588366"
+      "download_count": 592,
+      "created_at": "2026-12-23T18:02:31Z",
+      "updated_at": "2026-12-23T18:02:32Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/install.ps1.minisig"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588369",
+      "id": 929588369,
       "name": "install.ps1.sig",
+      "label": "",
+      "content_type": "application/pgp-signature",
+      "state": "uploaded",
       "size": 5679,
       "digest": "sha256:edae86900c5932ed577532907520a052a6fe2e163043e7cacaf84a75162b04b2",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588369"
+      "download_count": 9,
+      "created_at": "2026-12-23T18:02:31Z",
+      "updated_at": "2026-12-23T18:02:32Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/install.ps1.sig"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588368",
+      "id": 929588368,
       "name": "install.sh",
+      "label": "",
+      "content_type": "application/x-shellscript",
+      "state": "uploaded",
       "size": 19167,
       "digest": "sha256:79dcf160db4d582f6d45d9f0e31cdd92f159c49b4afa81fed881c908352e2ed9",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588368"
+      "download_count": 1310,
+      "created_at": "2026-12-23T18:02:31Z",
+      "updated_at": "2026-12-23T18:02:32Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/install.sh"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588393",
+      "id": 929588393,
       "name": "install.sh.minisig",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 305,
       "digest": "sha256:c20b5cd31db87dd42475a6927401443477de82e7fbbeb03a024637c2c2420ea4",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588393"
+      "download_count": 1719,
+      "created_at": "2026-12-23T18:02:32Z",
+      "updated_at": "2026-12-23T18:02:32Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/install.sh.minisig"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588399",
+      "id": 929588399,
       "name": "install.sh.sig",
+      "label": "",
+      "content_type": "application/pgp-signature",
+      "state": "uploaded",
       "size": 7243,
       "digest": "sha256:cc1ef48b012745b5bcbccdfc814a57f5d45a718d6f98a3c4b0d0f2d6d9d0af21",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588399"
+      "download_count": 33,
+      "created_at": "2026-12-23T18:02:32Z",
+      "updated_at": "2026-12-23T18:02:32Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/install.sh.sig"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588405",
+      "id": 929588405,
       "name": "mise-v2026.12.16-freebsd-x64",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 224605520,
       "digest": "sha256:884b8a3b50758c0012243b00869774e90339b14acadc5f0c6f41095a1017bbe0",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588405"
+      "download_count": 7,
+      "created_at": "2026-12-23T18:02:32Z",
+      "updated_at": "2026-12-23T18:02:59Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-freebsd-x64"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588406",
+      "id": 929588406,
       "name": "mise-v2026.12.16-freebsd-x64.tar.gz",
+      "label": "",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
       "size": 81410870,
       "digest": "sha256:81088d5e08321cec80c2eb0c087bcfd18ea8dcd968b72a32adad9c162bd6ba31",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588406"
+      "download_count": 9,
+      "created_at": "2026-12-23T18:02:32Z",
+      "updated_at": "2026-12-23T18:02:39Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-freebsd-x64.tar.gz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588418",
+      "id": 929588418,
       "name": "mise-v2026.12.16-freebsd-x64.tar.xz",
+      "label": "",
+      "content_type": "application/x-xz",
+      "state": "uploaded",
       "size": 49585724,
       "digest": "sha256:b917d947c068c5c1c29ba153c7afb54ee4b0d605f68fe3235ca699c1807f2441",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588418"
+      "download_count": 8,
+      "created_at": "2026-12-23T18:02:32Z",
+      "updated_at": "2026-12-23T18:02:39Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-freebsd-x64.tar.xz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588484",
+      "id": 929588484,
       "name": "mise-v2026.12.16-freebsd-x64.tar.zst",
+      "label": "",
+      "content_type": "application/zstd",
+      "state": "uploaded",
       "size": 57238005,
       "digest": "sha256:310d6dcec7dc79761ef51ad9041292dc4b87eb6a36a4680b574eaa323059b5db",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588484"
+      "download_count": 6,
+      "created_at": "2026-12-23T18:02:33Z",
+      "updated_at": "2026-12-23T18:02:37Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-freebsd-x64.tar.zst"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588486",
+      "id": 929588486,
       "name": "mise-v2026.12.16-linux-arm64",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 204351512,
       "digest": "sha256:2080b1cbac90a3a6304233138ef5387229c03da188a063cc1aa3ff02b532ce2f",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588486"
+      "download_count": 741,
+      "created_at": "2026-12-23T18:02:33Z",
+      "updated_at": "2026-12-23T18:02:42Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-arm64"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588759",
+      "id": 929588759,
       "name": "mise-v2026.12.16-linux-arm64-musl",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 204391184,
       "digest": "sha256:248ff967c1ef1a96ea69fe4aa94c138c5b86fa00ac3c2feae7774fb1f4cc079e",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588759"
+      "download_count": 85,
+      "created_at": "2026-12-23T18:02:37Z",
+      "updated_at": "2026-12-23T18:02:45Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-arm64-musl"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588914",
+      "id": 929588914,
       "name": "mise-v2026.12.16-linux-arm64-musl.tar.gz",
+      "label": "",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
       "size": 80163816,
       "digest": "sha256:c11d6d4fcf3b59ec5e34d72385e43213f4f6be88a66a11cf56e887d23b0c26d2",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588914"
+      "download_count": 109,
+      "created_at": "2026-12-23T18:02:39Z",
+      "updated_at": "2026-12-23T18:03:07Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-arm64-musl.tar.gz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588920",
+      "id": 929588920,
       "name": "mise-v2026.12.16-linux-arm64-musl.tar.xz",
+      "label": "",
+      "content_type": "application/x-xz",
+      "state": "uploaded",
       "size": 45811676,
       "digest": "sha256:a6728f8b974ed2075cc4dc8452131756325cc70c5bd34f58bd5187763d42303a",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588920"
+      "download_count": 37,
+      "created_at": "2026-12-23T18:02:39Z",
+      "updated_at": "2026-12-23T18:03:15Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-arm64-musl.tar.xz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929589517",
+      "id": 929589517,
       "name": "mise-v2026.12.16-linux-arm64-musl.tar.zst",
+      "label": "",
+      "content_type": "application/zstd",
+      "state": "uploaded",
       "size": 56624783,
       "digest": "sha256:2020cd285029dab56622eb5df25c96444eded754cb73dd8ae3c0a8d0da017842",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929589517"
+      "download_count": 16,
+      "created_at": "2026-12-23T18:02:47Z",
+      "updated_at": "2026-12-23T18:03:06Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-arm64-musl.tar.zst"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929589520",
+      "id": 929589520,
       "name": "mise-v2026.12.16-linux-arm64.tar.gz",
+      "label": "",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
       "size": 79970829,
       "digest": "sha256:884853a17131ca2ea2de6c418d5ac1c7307ac298203d18cb2e3444226ea297fc",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929589520"
+      "download_count": 5848,
+      "created_at": "2026-12-23T18:02:47Z",
+      "updated_at": "2026-12-23T18:03:07Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-arm64.tar.gz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929590769",
+      "id": 929590769,
       "name": "mise-v2026.12.16-linux-arm64.tar.xz",
+      "label": "",
+      "content_type": "application/x-xz",
+      "state": "uploaded",
       "size": 45902068,
       "digest": "sha256:d0a22afb7d2be72cbdeb796dfe5de92c41a8d2515d37fcfeea45e7a85c6ed29a",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929590769"
+      "download_count": 693,
+      "created_at": "2026-12-23T18:03:01Z",
+      "updated_at": "2026-12-23T18:03:06Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-arm64.tar.xz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591125",
+      "id": 929591125,
       "name": "mise-v2026.12.16-linux-arm64.tar.zst",
+      "label": "",
+      "content_type": "application/zstd",
+      "state": "uploaded",
       "size": 56898288,
       "digest": "sha256:c459d2c8538386116207025c6bfc437b43d3f801c02413ce9339a9119413cea1",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591125"
+      "download_count": 14907,
+      "created_at": "2026-12-23T18:03:06Z",
+      "updated_at": "2026-12-23T18:03:09Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-arm64.tar.zst"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591147",
+      "id": 929591147,
       "name": "mise-v2026.12.16-linux-armv7",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 221420132,
       "digest": "sha256:d7f19fbd84bd1eb1f1ab54c06c855fea9bf539cd6cc53a70926addd907575b56",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591147"
+      "download_count": 8,
+      "created_at": "2026-12-23T18:03:07Z",
+      "updated_at": "2026-12-23T18:03:16Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-armv7"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591183",
+      "id": 929591183,
       "name": "mise-v2026.12.16-linux-armv7-musl",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 221793520,
       "digest": "sha256:9d2ea62250edc2b3b3c25f3ec7776e34a9f13463caab31829b3dae68572acf6c",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591183"
+      "download_count": 5,
+      "created_at": "2026-12-23T18:03:07Z",
+      "updated_at": "2026-12-23T18:03:17Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-armv7-musl"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591185",
+      "id": 929591185,
       "name": "mise-v2026.12.16-linux-armv7-musl.tar.gz",
+      "label": "",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
       "size": 84733998,
       "digest": "sha256:5aad0ecb8a5b34dc777f97c3dbb03e6269c48c3b1e7c724048695bed3052c82d",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591185"
+      "download_count": 7,
+      "created_at": "2026-12-23T18:03:07Z",
+      "updated_at": "2026-12-23T18:03:13Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-armv7-musl.tar.gz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591320",
+      "id": 929591320,
       "name": "mise-v2026.12.16-linux-armv7-musl.tar.xz",
+      "label": "",
+      "content_type": "application/x-xz",
+      "state": "uploaded",
       "size": 48875636,
       "digest": "sha256:72a8fda66ebf7bbe922a34983d09516ec1430dc91e195230e19c3d4037cfb7a0",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591320"
+      "download_count": 6,
+      "created_at": "2026-12-23T18:03:09Z",
+      "updated_at": "2026-12-23T18:03:13Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-armv7-musl.tar.xz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591551",
+      "id": 929591551,
       "name": "mise-v2026.12.16-linux-armv7-musl.tar.zst",
+      "label": "",
+      "content_type": "application/zstd",
+      "state": "uploaded",
       "size": 60902139,
       "digest": "sha256:2778362eb7dc4253d738189c2e8103cb4d7055b205f3f9888b701306c9da3219",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591551"
+      "download_count": 5,
+      "created_at": "2026-12-23T18:03:13Z",
+      "updated_at": "2026-12-23T18:03:16Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-armv7-musl.tar.zst"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591576",
+      "id": 929591576,
       "name": "mise-v2026.12.16-linux-armv7.tar.gz",
+      "label": "",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
       "size": 85722109,
       "digest": "sha256:ed0aa65e021083d3e205228b0f6bc28fd6f7c9e5bfa2700f346cbb7fb8b56c6c",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591576"
+      "download_count": 6,
+      "created_at": "2026-12-23T18:03:13Z",
+      "updated_at": "2026-12-23T18:03:17Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-armv7.tar.gz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591752",
+      "id": 929591752,
       "name": "mise-v2026.12.16-linux-armv7.tar.xz",
+      "label": "",
+      "content_type": "application/x-xz",
+      "state": "uploaded",
       "size": 49503988,
       "digest": "sha256:091db1233521dc0acd1c4a374b37678447fd9804a1de94143088103af25db05f",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591752"
+      "download_count": 6,
+      "created_at": "2026-12-23T18:03:16Z",
+      "updated_at": "2026-12-23T18:03:23Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-armv7.tar.xz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591910",
+      "id": 929591910,
       "name": "mise-v2026.12.16-linux-armv7.tar.zst",
+      "label": "",
+      "content_type": "application/zstd",
+      "state": "uploaded",
       "size": 61938616,
       "digest": "sha256:e4baa9e55481a59c6394736ec60122be5f1e25c3a7449088d8e9c945aacca7d8",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591910"
+      "download_count": 5,
+      "created_at": "2026-12-23T18:03:17Z",
+      "updated_at": "2026-12-23T18:03:22Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-armv7.tar.zst"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591912",
+      "id": 929591912,
       "name": "mise-v2026.12.16-linux-x64",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 271184576,
       "digest": "sha256:18b1203efc742337a38bac69d0ad0e083ac1209c1f0f5ba63d69cce79d5cc3c5",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591912"
+      "download_count": 3140,
+      "created_at": "2026-12-23T18:03:17Z",
+      "updated_at": "2026-12-23T18:03:31Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-x64"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591921",
+      "id": 929591921,
       "name": "mise-v2026.12.16-linux-x64-musl",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 252117200,
       "digest": "sha256:a2d7f681e9e704a519f2e95f61f9602cc7977b33c58411667575e3974981debf",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591921"
+      "download_count": 490,
+      "created_at": "2026-12-23T18:03:17Z",
+      "updated_at": "2026-12-23T18:03:29Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-x64-musl"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591948",
+      "id": 929591948,
       "name": "mise-v2026.12.16-linux-x64-musl.tar.gz",
+      "label": "",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
       "size": 92626381,
       "digest": "sha256:a19514b3e813d5352a5399372dcfbb128d3041429491f2d743091253ef1f780e",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929591948"
+      "download_count": 968,
+      "created_at": "2026-12-23T18:03:18Z",
+      "updated_at": "2026-12-23T18:03:23Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-x64-musl.tar.gz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929592341",
+      "id": 929592341,
       "name": "mise-v2026.12.16-linux-x64-musl.tar.xz",
+      "label": "",
+      "content_type": "application/x-xz",
+      "state": "uploaded",
       "size": 56460036,
       "digest": "sha256:37219f036a79c154d4dffd12bf68ede23c75694c6ff9ceb48f99075cda118b26",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929592341"
+      "download_count": 693,
+      "created_at": "2026-12-23T18:03:22Z",
+      "updated_at": "2026-12-23T18:03:25Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-x64-musl.tar.xz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929592403",
+      "id": 929592403,
       "name": "mise-v2026.12.16-linux-x64-musl.tar.zst",
+      "label": "",
+      "content_type": "application/zstd",
+      "state": "uploaded",
       "size": 65329863,
       "digest": "sha256:f155849918077bbd4da87f6ef8ffac576035829e243a50cd9fc7a552074d26ac",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929592403"
+      "download_count": 68,
+      "created_at": "2026-12-23T18:03:23Z",
+      "updated_at": "2026-12-23T18:03:26Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-x64-musl.tar.zst"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929592434",
+      "id": 929592434,
       "name": "mise-v2026.12.16-linux-x64.tar.gz",
+      "label": "",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
       "size": 98040655,
       "digest": "sha256:93ceecf987ea3d09a4fc609ffca05e1d9ec2e368f2e6615c85003d9cb1bdc041",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929592434"
+      "download_count": 18325,
+      "created_at": "2026-12-23T18:03:23Z",
+      "updated_at": "2026-12-23T18:04:18Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-x64.tar.gz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929592836",
+      "id": 929592836,
       "name": "mise-v2026.12.16-linux-x64.tar.xz",
+      "label": "",
+      "content_type": "application/x-xz",
+      "state": "uploaded",
       "size": 59345804,
       "digest": "sha256:f3830b2dfbab0b7cf2c8272c7c3ab1ba0978e6fee0e23d34f674dd903b7fd4bf",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929592836"
+      "download_count": 5308,
+      "created_at": "2026-12-23T18:03:29Z",
+      "updated_at": "2026-12-23T18:03:57Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-x64.tar.xz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929592846",
+      "id": 929592846,
       "name": "mise-v2026.12.16-linux-x64.tar.zst",
+      "label": "",
+      "content_type": "application/zstd",
+      "state": "uploaded",
       "size": 69824897,
       "digest": "sha256:704365805565aa6f366efdcd651104461167a595657bcd562139395dbcdb3872",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929592846"
+      "download_count": 82793,
+      "created_at": "2026-12-23T18:03:29Z",
+      "updated_at": "2026-12-23T18:04:01Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-x64.tar.zst"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929593141",
+      "id": 929593141,
       "name": "mise-v2026.12.16-macos-arm64",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 198245104,
       "digest": "sha256:a1dfc4c8035be4b7d49f7c059cc5a665c218076b190fd05bec1965667d598eea",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929593141"
+      "download_count": 276,
+      "created_at": "2026-12-23T18:03:33Z",
+      "updated_at": "2026-12-23T18:04:10Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-macos-arm64"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929593146",
+      "id": 929593146,
       "name": "mise-v2026.12.16-macos-arm64.tar.gz",
+      "label": "",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
       "size": 80525867,
       "digest": "sha256:3ec9e272d3ece7deaa1170ffd962bea577cd5ed48ee26dcc1b7f7e821549824b",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929593146"
+      "download_count": 2092,
+      "created_at": "2026-12-23T18:03:33Z",
+      "updated_at": "2026-12-23T18:04:07Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-macos-arm64.tar.gz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929594958",
+      "id": 929594958,
       "name": "mise-v2026.12.16-macos-arm64.tar.xz",
+      "label": "",
+      "content_type": "application/x-xz",
+      "state": "uploaded",
       "size": 48946696,
       "digest": "sha256:0c1d488f8868b22feb41f5e246402d6c6286ed660af0eb9b3d09903016027980",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929594958"
+      "download_count": 123,
+      "created_at": "2026-12-23T18:03:58Z",
+      "updated_at": "2026-12-23T18:04:07Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-macos-arm64.tar.xz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929595319",
+      "id": 929595319,
       "name": "mise-v2026.12.16-macos-arm64.tar.zst",
+      "label": "",
+      "content_type": "application/zstd",
+      "state": "uploaded",
       "size": 74499529,
       "digest": "sha256:c493cdb36343b9a0d8a340d98e6d614bcfc8c31b70bd801609c847ac78dca467",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929595319"
+      "download_count": 6207,
+      "created_at": "2026-12-23T18:04:02Z",
+      "updated_at": "2026-12-23T18:04:07Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-macos-arm64.tar.zst"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929595694",
+      "id": 929595694,
       "name": "mise-v2026.12.16-macos-x64",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 219995568,
       "digest": "sha256:248ceb83def1a85710169efc05f4e177058da86c2aa283c09b94a06066657bd3",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929595694"
+      "download_count": 38,
+      "created_at": "2026-12-23T18:04:07Z",
+      "updated_at": "2026-12-23T18:05:50Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-macos-x64"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929595778",
+      "id": 929595778,
       "name": "mise-v2026.12.16-macos-x64.tar.gz",
+      "label": "",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
       "size": 85236670,
       "digest": "sha256:934b31d4a875680fc4e1c5fb18b7328912c37f96e91473371e51a1f7bf0a9494",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929595778"
+      "download_count": 193,
+      "created_at": "2026-12-23T18:04:08Z",
+      "updated_at": "2026-12-23T18:04:44Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-macos-x64.tar.gz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929595903",
+      "id": 929595903,
       "name": "mise-v2026.12.16-macos-x64.tar.xz",
+      "label": "",
+      "content_type": "application/x-xz",
+      "state": "uploaded",
       "size": 56288324,
       "digest": "sha256:0a8f74bf52edaf965f417638745ca232fc14485a468c7188810f0f0f3d7daed2",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929595903"
+      "download_count": 15,
+      "created_at": "2026-12-23T18:04:09Z",
+      "updated_at": "2026-12-23T18:04:40Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-macos-x64.tar.xz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929596258",
+      "id": 929596258,
       "name": "mise-v2026.12.16-macos-x64.tar.zst",
+      "label": "",
+      "content_type": "application/zstd",
+      "state": "uploaded",
       "size": 78992330,
       "digest": "sha256:9c8ae7e36ac4dc5f05417230bffdab9ff06571f0f1c78a79bc9b944747d1dda9",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929596258"
+      "download_count": 446,
+      "created_at": "2026-12-23T18:04:13Z",
+      "updated_at": "2026-12-23T18:04:47Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-macos-x64.tar.zst"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929596829",
+      "id": 929596829,
       "name": "mise-v2026.12.16-windows-arm64.exe",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 262413824,
       "digest": "sha256:9d77e1b7305f8b93284e6306cf9e11ce2dde937684cae7c19c53c300061678b4",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929596829"
+      "download_count": 15,
+      "created_at": "2026-12-23T18:04:19Z",
+      "updated_at": "2026-12-23T18:05:44Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-windows-arm64.exe"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929598901",
+      "id": 929598901,
       "name": "mise-v2026.12.16-windows-arm64.zip",
+      "label": "",
+      "content_type": "application/zip",
+      "state": "uploaded",
       "size": 91720486,
       "digest": "sha256:a6321c458612991f5dd799633f2f2c9b7f962a5a1fde0800c99ff71213cbe3ea",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929598901"
+      "download_count": 257,
+      "created_at": "2026-12-23T18:04:42Z",
+      "updated_at": "2026-12-23T18:05:22Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-windows-arm64.zip"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929599140",
+      "id": 929599140,
       "name": "mise-v2026.12.16-windows-x64.exe",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 313713152,
       "digest": "sha256:9472c25ed643ddf66f0a87f00a5e662fcbfeff41aa3993c43991bdc22b05203e",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929599140"
+      "download_count": 337,
+      "created_at": "2026-12-23T18:04:45Z",
+      "updated_at": "2026-12-23T18:05:41Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-windows-x64.exe"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929599418",
+      "id": 929599418,
       "name": "mise-v2026.12.16-windows-x64.zip",
+      "label": "",
+      "content_type": "application/zip",
+      "state": "uploaded",
       "size": 100170443,
       "digest": "sha256:ae81de5ebda7814c01562091dddf047068d65a78d4dc3517445b7ada71172619",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929599418"
+      "download_count": 6490,
+      "created_at": "2026-12-23T18:04:48Z",
+      "updated_at": "2026-12-23T18:05:24Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-windows-x64.zip"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929621218",
+      "id": 929621218,
       "name": "mise.bash",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 5590,
       "digest": "sha256:35defa48be0cfbdf15d756319a97a59cbbfed43029397f5a10ab4272daad7ecc",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929621218"
+      "download_count": 9,
+      "created_at": "2026-12-23T18:09:30Z",
+      "updated_at": "2026-12-23T18:09:30Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise.bash"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929621211",
+      "id": 929621211,
       "name": "mise.fish",
+      "label": "",
+      "content_type": "application/x-fishscript",
+      "state": "uploaded",
       "size": 3435,
       "digest": "sha256:6ce5a37ef20997b45566abe1fedd98f06b370e3cd8b3ec5e039a51ced22e9c08",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929621211"
+      "download_count": 594,
+      "created_at": "2026-12-23T18:09:30Z",
+      "updated_at": "2026-12-23T18:09:30Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise.fish"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929621230",
+      "id": 929621230,
       "name": "mise.powershell",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 4754,
       "digest": "sha256:642413cb446670479f41aefee43d71cee5e8688319910ab11e62355a71d42f45",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929621230"
+      "download_count": 593,
+      "created_at": "2026-12-23T18:09:30Z",
+      "updated_at": "2026-12-23T18:09:30Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise.powershell"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929621275",
+      "id": 929621275,
       "name": "mise.skill.tar.gz",
+      "label": "",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
       "size": 1237681,
       "digest": "sha256:ac967f9feca10638961cdaa207f4644039f59e2ac009abc37a0bf731371356f3",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929621275"
+      "download_count": 12,
+      "created_at": "2026-12-23T18:09:30Z",
+      "updated_at": "2026-12-23T18:09:32Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise.skill.tar.gz"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929621227",
+      "id": 929621227,
       "name": "mise.usage.kdl",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 639768,
       "digest": "sha256:9e80b6f52f5e18d52eb8fb4fe1cab50ee4db018784a9c4a0314eee07df9e51a0",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929621227"
+      "download_count": 7,
+      "created_at": "2026-12-23T18:09:30Z",
+      "updated_at": "2026-12-23T18:09:30Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise.usage.kdl"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929621237",
+      "id": 929621237,
       "name": "mise.zsh",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 5838,
       "digest": "sha256:00409228e124a9f64996b21e4c958dfb9dc71a952326361cf70a67bbd59f9c89",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929621237"
+      "download_count": 9,
+      "created_at": "2026-12-23T18:09:30Z",
+      "updated_at": "2026-12-23T18:09:30Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/mise.zsh"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929634630",
+      "id": 929634630,
       "name": "packslip.sigstore.json",
+      "label": "",
+      "content_type": "application/json",
+      "state": "uploaded",
       "size": 44506,
       "digest": "sha256:d5cf27bf2f94a64efdd7ebf9fbf0c6efa941ced04ce0452a543e30a15ef7eaed",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929634630"
+      "download_count": 73820,
+      "created_at": "2026-12-23T18:12:17Z",
+      "updated_at": "2026-12-23T18:12:18Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/packslip.sigstore.json"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588321",
+      "id": 929588321,
       "name": "SHASUMS256.asc",
+      "label": "",
+      "content_type": "text/plain; charset=utf-8",
+      "state": "uploaded",
       "size": 5016,
       "digest": "sha256:9fe4ae1d95bf69ea123069c747199351f7e939b9a6f6fa1068df8d16175affe6",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588321"
+      "download_count": 3981,
+      "created_at": "2026-12-23T18:02:31Z",
+      "updated_at": "2026-12-23T18:02:31Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/SHASUMS256.asc"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588315",
+      "id": 929588315,
       "name": "SHASUMS256.txt",
+      "label": "",
+      "content_type": "text/plain; charset=utf-8",
+      "state": "uploaded",
       "size": 4134,
       "digest": "sha256:b6ed5b40fdd98b1ce4a1073b9beb0933052abc9fbe1b5a294265dd53d2d2c0fe",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588315"
+      "download_count": 100670,
+      "created_at": "2026-12-23T18:02:31Z",
+      "updated_at": "2026-12-23T18:02:31Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/SHASUMS256.txt"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588316",
+      "id": 929588316,
       "name": "SHASUMS256.txt.minisig",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 309,
       "digest": "sha256:dcf6943de5b3af413a706ed7db71024eb3a493ecbafed98ad3f37d575f4d4389",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588316"
+      "download_count": 89491,
+      "created_at": "2026-12-23T18:02:31Z",
+      "updated_at": "2026-12-23T18:02:31Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/SHASUMS256.txt.minisig"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588319",
+      "id": 929588319,
       "name": "SHASUMS512.asc",
+      "label": "",
+      "content_type": "text/plain; charset=utf-8",
+      "state": "uploaded",
       "size": 7723,
       "digest": "sha256:727d4f6d5cc299f10050e244b7a13d8d18d3bd9131d28b6a2b3590d93386f205",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588319"
+      "download_count": 15,
+      "created_at": "2026-12-23T18:02:31Z",
+      "updated_at": "2026-12-23T18:02:31Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/SHASUMS512.asc"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588318",
+      "id": 929588318,
       "name": "SHASUMS512.txt",
+      "label": "",
+      "content_type": "text/plain; charset=utf-8",
+      "state": "uploaded",
       "size": 6841,
       "digest": "sha256:3486627e9d9eab357268cce1fd9bf68aea9da444c66eb0efbf592c5dc5495337",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588318"
+      "download_count": 43,
+      "created_at": "2026-12-23T18:02:31Z",
+      "updated_at": "2026-12-23T18:02:31Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/SHASUMS512.txt"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588364",
+      "id": 929588364,
       "name": "SHASUMS512.txt.minisig",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
       "size": 309,
       "digest": "sha256:d10e1a5f09c25330cb02a088076bf74d47a1801699b31e4b4a3b0056c11c4fd7",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929588364"
+      "download_count": 42,
+      "created_at": "2026-12-23T18:02:31Z",
+      "updated_at": "2026-12-23T18:02:32Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/SHASUMS512.txt.minisig"
     },
     {
+      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929602388",
+      "id": 929602388,
       "name": "v2026.12.16.tar.gz.sig",
+      "label": "",
+      "content_type": "application/pgp-signature",
+      "state": "uploaded",
       "size": 566,
       "digest": "sha256:42dea1ab9db9bbccf025c807c33a08b5586d9da1f6aa5a94a90b9e9c9a16b3f7",
-      "url": "https://api.github.com/repos/jdx/mise/releases/assets/929602388"
+      "download_count": 24,
+      "created_at": "2026-12-23T18:05:23Z",
+      "updated_at": "2026-12-23T18:05:24Z",
+      "browser_download_url": "https://github.com/jdx/mise/releases/download/v2026.12.16/v2026.12.16.tar.gz.sig"
     }
-  ]
+  ],
+  "tarball_url": "https://api.github.com/repos/jdx/mise/tarball/v2026.12.16",
+  "zipball_url": "https://api.github.com/repos/jdx/mise/zipball/v2026.12.16"
 }

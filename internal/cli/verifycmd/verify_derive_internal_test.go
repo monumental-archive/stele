@@ -271,9 +271,10 @@ func TestVerifyAndTheDeepWalkDeriveTheSame(t *testing.T) {
 		t.Errorf("command commit %s, walk commit %s, want both %s", va.commit, deep.released.Commit, tagC)
 	}
 
-	got, walked := va.contents(), deep.released.Contents
+	got, walked := va.contents, deep.released.Contents
 	if !slices.Equal(got.Subjects, walked.Subjects) || got.Coverage != verify.CoverageExact ||
-		walked.Coverage != verify.CoverageExact {
+		walked.Coverage != verify.CoverageExact || got.Origin != verify.OriginManifest ||
+		walked.Origin != verify.OriginManifest {
 		t.Errorf("command contents %+v, walk contents %+v", got, walked)
 	}
 
@@ -315,25 +316,6 @@ func TestVerifyDerivationUsageRefusals(t *testing.T) {
 		args func(w *derivedWorld) []string
 		want string
 	}{
-		{
-			name: "no --subjects, and no evidence section to derive them from",
-			args: func(w *derivedWorld) []string { return w.vsa("--policy", clitest.WritePolicy(t, clitest.Policy)) },
-			want: "--subjects is required: the policy declares no evidence section, which is what says where a release" +
-				" states its subjects\n",
-		},
-		{
-			name: "release mode: no --sboms, and no evidence section to derive them from",
-			args: func(w *derivedWorld) []string {
-				subjects := tempFile(t, "subjects", clitest.RecordedSHA+"  app.tar.gz\n")
-
-				return []string{
-					"verify", "release", "--policy", clitest.WritePolicy(t, clitest.Policy), "--trusted-root", w.root,
-					"--repo", "acme/widget", "--tag", "v1.0.0", "--subjects", subjects,
-				}
-			},
-			want: "--sboms is required: the policy declares no evidence section, which is what says where a release" +
-				" states its SBOM assets\n",
-		},
 		{
 			name: "an unreadable policy",
 			args: func(w *derivedWorld) []string { return w.vsa("--policy", "/no/such/policy.json") },
@@ -749,10 +731,10 @@ func TestVerifyDerivesWhatIsAbsent(t *testing.T) {
 				t.Errorf("pins = %+v, want %+v", got, tc.pins)
 			}
 
-			if !slices.Equal(va.subjectList, tc.subjects) || !slices.Equal(va.sbomList, tc.sboms) ||
+			if !slices.Equal(va.contents.Subjects, tc.subjects) || !slices.Equal(va.sbomList, tc.sboms) ||
 				!slices.Equal(va.inventoryList, tc.plan) {
 				t.Errorf("subjects %v, SBOMs %v, plan %v, want %v, %v, %v",
-					va.subjectList, va.sbomList, va.inventoryList, tc.subjects, tc.sboms, tc.plan)
+					va.contents.Subjects, va.sbomList, va.inventoryList, tc.subjects, tc.sboms, tc.plan)
 			}
 		})
 	}

@@ -139,7 +139,7 @@ func (w *evidenceWalk) fullDepth(ctx context.Context, rel *ReleaseView, contract
 	// classes owe — derived once, beside the vocabulary it reads, never
 	// re-spelled here.
 	planned := w.pol.PlannedInventories(contract, split.sboms)
-	contents := verify.Contents{Subjects: subjects, Coverage: w.pol.Coverage()}
+	contents := verify.Contents{Subjects: subjects, Coverage: w.pol.Coverage(), Origin: verify.OriginManifest}
 
 	if rerr := w.full.Verifier.Release(ctx, rel.at, &verify.Published{
 		Commit: commit, Contents: contents, SBOMs: verify.SBOMs{Assets: split.sboms, Planned: planned},
@@ -806,10 +806,10 @@ func (e *EvidencePolicy) Coverage() verify.Coverage {
 }
 
 // ReleaseInputs is what one published release states about itself, as
-// the verify engine takes it: the artifact subjects, and the SBOM
-// assets with the inventory plan they are the denominator of.
+// the verify engine takes it: what it shipped, and the SBOM assets with
+// the inventory plan they are the denominator of.
 type ReleaseInputs struct {
-	Subjects []verify.Subject
+	Contents verify.Contents
 	SBOMs    verify.SBOMs
 }
 
@@ -883,7 +883,7 @@ func (e *EvidencePolicy) DeriveRelease(
 	}
 
 	return &ReleaseInputs{
-		Subjects: subjects,
+		Contents: verify.Contents{Subjects: subjects, Coverage: e.Coverage(), Origin: verify.OriginManifest},
 		SBOMs:    verify.SBOMs{Assets: split.sboms, Planned: e.PlannedInventories(contract, split.sboms)},
 	}, nil
 }

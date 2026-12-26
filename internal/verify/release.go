@@ -166,10 +166,47 @@ const (
 	CoverageListed Coverage = "listed"
 )
 
-// Contents is what a release is held to have shipped, and how.
+// Origin is where the list of a release's subjects came from.
+type Origin string
+
+// The four places one comes from.
+const (
+	// OriginManifest is the release's own statement of its contents.
+	OriginManifest Origin = "manifest"
+	// OriginListing is every artifact the forge lists.
+	OriginListing Origin = "listing"
+	// OriginDeclared is the listed artifacts the policy's build.artifacts
+	// names.
+	OriginDeclared Origin = "declared"
+	// OriginGiven is the caller's own list.
+	OriginGiven Origin = "given"
+)
+
+// Contents is what a release is held to have shipped, who says so, and
+// how strictly.
 type Contents struct {
 	Subjects []Subject
 	Coverage Coverage
+	Origin   Origin
+	// Unjudged counts the listed artifacts build.artifacts does not name.
+	Unjudged int
+}
+
+// said is what the closing line ends in: whose list the count before it
+// is of.
+func (c Contents) said() string {
+	switch c.Origin {
+	case OriginManifest:
+		return "the release's manifest exactly"
+	case OriginListing:
+		return "every artifact the forge lists"
+	case OriginDeclared:
+		return fmt.Sprintf("the artifacts build.artifacts names; %d other artifact(s) not judged", c.Unjudged)
+	case OriginGiven:
+	}
+
+	// A list with no origin is one its caller stated too.
+	return "the subjects --subjects names"
 }
 
 // Published is one release as its caller read it.
@@ -219,8 +256,8 @@ func Release(
 	prov.opened = append(prov.opened, decisionRefs...)
 	verdict.opened = prov.opened
 
-	log("verify: release %s@%s: %d attestation(s) opened over %d subject(s), source revision %s",
-		c.Slug(), c.Tag, len(verdict.opened), verdict.subjects, verdict.sourceRevision)
+	log("verify: release %s@%s: source revision %s, %d attestation(s) opened over %d subject(s), %s",
+		c.Slug(), c.Tag, verdict.sourceRevision, len(verdict.opened), verdict.subjects, rel.Contents.said())
 
 	return verdict, nil
 }
@@ -239,8 +276,8 @@ func provenanceOnly(
 
 	verdict.opened = prov.opened
 
-	log("verify: release %s@%s: %d provenance attestation(s) opened over %d subject(s), source revision %s",
-		c.Slug(), c.Tag, len(verdict.opened), verdict.subjects, verdict.sourceRevision)
+	log("verify: release %s@%s: source revision %s, %d provenance attestation(s) opened over %d subject(s), %s",
+		c.Slug(), c.Tag, verdict.sourceRevision, len(verdict.opened), verdict.subjects, rel.Contents.said())
 
 	return verdict, nil
 }

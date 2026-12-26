@@ -718,9 +718,11 @@ func runEmitVSA(ctx context.Context, e *emitEnv, ea *emitArgs, out *command.Latc
 	pins := verify.Pins{Signer: ea.signerPin, Machinery: ea.machineryPin}
 
 	verdict, err := verify.Release(ctx, ea.p, ea.coords, &verify.Published{
-		Commit:   commit,
-		Contents: verify.Contents{Subjects: ea.subjectList, Coverage: ea.declared.Evidence.Coverage()},
-		SBOMs:    verify.SBOMs{Assets: ea.sbomList, Planned: ea.inventoryList},
+		Commit: commit,
+		Contents: verify.Contents{
+			Subjects: ea.subjectList, Coverage: ea.declared.Evidence.Coverage(), Origin: verify.OriginGiven,
+		},
+		SBOMs: verify.SBOMs{Assets: ea.sbomList, Planned: ea.inventoryList},
 	}, pins, verify.NewStoreView(e.NewStore(false)), ea.bv, out.Logf)
 	if err != nil {
 		return err

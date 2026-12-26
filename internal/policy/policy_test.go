@@ -129,6 +129,21 @@ func TestLoadBuildRefs(t *testing.T) {
 	}
 }
 
+// TestLoadBuildArtifacts: a project may say which of a release's files
+// its build claims.
+func TestLoadBuildArtifacts(t *testing.T) {
+	t.Parallel()
+
+	p, err := policyfile.Load([]byte(mutate(t, tagBuilds, tagBuilds+`, "artifacts": ["{repo}-{tag}-*"]`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := p.Build.Artifacts; len(got) != 1 || got[0].For("acme", "widget", "v1.2.3", "1.2.3") != "widget-v1.2.3-*" {
+		t.Errorf("artifacts = %v, want the one pattern", got)
+	}
+}
+
 // TestLoadEvaluator: a required property may name the built-in that
 // proves it, and the name reaches the policy as declared.
 func TestLoadEvaluator(t *testing.T) {
@@ -371,6 +386,26 @@ func TestLoadRefusals(t *testing.T) {
 		{
 			"a build ref stated twice", tagBuilds, `"refs": ["refs/heads/trunk", "refs/tags/{tag}", "refs/heads/trunk"]`,
 			"build.refs[2] is stated twice — one ref, one entry",
+		},
+		{
+			"build artifacts empty", tagBuilds, tagBuilds + `, "artifacts": []`,
+			"build.artifacts is empty — a build claiming no file of its release claims nothing",
+		},
+		{
+			"a build artifact in a directory", tagBuilds, tagBuilds + `, "artifacts": ["dist/*"]`,
+			"build.artifacts[0] holds a / — it names assets, and no asset's name has one",
+		},
+		{
+			"a build artifact that is no pattern", tagBuilds, tagBuilds + `, "artifacts": ["{repo}-*", "["]`,
+			"build.artifacts[1] is not a pattern: syntax error in pattern",
+		},
+		{
+			"a build artifact outside the vocabulary", tagBuilds, tagBuilds + `, "artifacts": ["{sha}-*"]`,
+			"build.artifacts[0] carries placeholder {sha} — it admits only {owner} {repo} {tag} {version}",
+		},
+		{
+			"a build artifact stated twice", tagBuilds, tagBuilds + `, "artifacts": ["a", "{repo}-*", "a"]`,
+			"build.artifacts[2] is stated twice — one pattern, one entry",
 		},
 		{
 			"resourceUri unknown placeholder",

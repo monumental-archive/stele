@@ -66,7 +66,7 @@ type verifyArgs struct {
 	p             *policy.Policy
 	coords        verify.Coords
 	commit        string
-	subjectList   []verify.Subject
+	contents      verify.Contents
 	sbomList      []verify.Subject
 	inventoryList []verify.Subject
 	bv            verify.BundleVerifier
@@ -814,7 +814,7 @@ func sealVerifyReport(va *verifyArgs, proved []report.Fact, err error) *report.R
 func (va *verifyArgs) population() report.Population {
 	switch va.mode {
 	case modeRelease, modeVSA:
-		return report.PopulationFromEvidence(len(va.subjectList), "release subjects")
+		return report.PopulationFromEvidence(len(va.contents.Subjects), "release subjects")
 	case modeSourceVSA:
 		return report.PopulationFromEvidence(1, "release tag")
 	default: // chain — the mode switch upstream admits no other value
@@ -841,12 +841,12 @@ func parseVerifyArgs(ctx context.Context, e *verifyEnv, mode string, args []stri
 	case modeRelease, modeVSA:
 		fs.StringVar(&va.tag, "tag", "", "release tag (required)")
 		fs.StringVar(&va.subjects, "subjects", "",
-			"sha256sum manifest of release subjects; absent, derived from the release's own evidence"+
-				" (needs the policy's evidence section)")
+			"sha256sum manifest of release subjects; absent, derived from the release's own evidence where the policy"+
+				" declares an evidence section, and otherwise from the forge's listing, narrowed by build.artifacts")
 		fs.StringVar(&va.sboms, "sboms", "",
 			"sha256sum manifest of the release's SBOM assets — the decision candidates (release mode, where the policy"+
-				" declares trust.decision); absent, derived from the release's own evidence (needs the policy's"+
-				" evidence section)")
+				" declares trust.decision); absent, derived from the release's own evidence where the policy declares"+
+				" an evidence section, and otherwise the inventories the forge lists")
 		fs.StringVar(&va.inventories, "inventories", "", command.InventoriesUsage+
 			" (release mode, where the policy declares trust.decision; absent with --sboms absent, derived with them)")
 		fs.StringVar(&va.signerPin, "signer-digest", "",
@@ -933,20 +933,22 @@ func (va *verifyArgs) checkWalk() error {
 // loadSubjects reads the release's subject manifest — the bytes the
 // release claims, which every provenance check is held against.
 func (va *verifyArgs) loadSubjects() error {
-	if va.subjects == "" {
-		if va.evidence == nil {
-			return errors.New("--subjects is required: the policy declares no evidence section, which is what says" +
-				" where a release states its subjects")
-		}
+	if va.tag == "" {
+		return errors.New("--tag is required")
+	}
 
+	if va.subjects == "" {
 		return nil
 	}
 
-	var err error
+	given, err := command.DigestManifest("the subject manifest (--subjects)", va.subjects)
+	if err != nil {
+		return err
+	}
 
-	va.subjectList, err = command.DigestManifest("the subject manifest (--subjects)", va.subjects)
+	va.contents = verify.Contents{Subjects: given, Coverage: va.evidence.Coverage(), Origin: verify.OriginGiven}
 
-	return err
+	return nil
 }
 
 // loadSBOMs reads the decision candidates and, when the release
@@ -965,12 +967,7 @@ func (va *verifyArgs) loadSBOMs() error {
 		return nil
 	}
 
-	if va.sboms == "" {
-		if va.evidence == nil {
-			return errors.New("--sboms is required: the policy declares no evidence section, which is what says" +
-				" where a release states its SBOM assets")
-		}
-	} else {
+	if va.sboms != "" {
 		var err error
 		if va.sbomList, err = command.DigestManifest("the SBOM manifest (--sboms)", va.sboms); err != nil {
 			return err
@@ -1015,24 +1012,22 @@ func runRelease(ctx context.Context, e *verifyEnv, va *verifyArgs, out *command.
 	}
 
 	verdict, err := verify.Release(ctx, va.p, va.coords, &verify.Published{
-		Commit: va.commit, Contents: va.contents(), SBOMs: verify.SBOMs{Assets: va.sbomList, Planned: va.inventoryList},
+		Commit: va.commit, Contents: va.contents, SBOMs: verify.SBOMs{Assets: va.sbomList, Planned: va.inventoryList},
 	}, va.pins(), verify.NewStoreView(e.NewStore(va.noRetry)), va.bv, out.Logf)
 	if err != nil {
 		return nil, err
 	}
 
-	return []report.Fact{{Name: factSourceRevision, Value: verdict.SourceRevision()}, va.coverage()}, nil
+	return append([]report.Fact{{Name: factSourceRevision, Value: verdict.SourceRevision()}}, va.reach()...), nil
 }
 
-// contents is what the run holds the release to have shipped.
-func (va *verifyArgs) contents() verify.Contents {
-	return verify.Contents{Subjects: va.subjectList, Coverage: va.evidence.Coverage()}
-}
-
-// coverage is how far the verdict's subjects reach, as the report states
-// it.
-func (va *verifyArgs) coverage() report.Fact {
-	return report.Fact{Name: "coverage", Value: string(va.evidence.Coverage())}
+// reach is what a verdict was over: how strictly its subjects were held,
+// and whose list they are.
+func (va *verifyArgs) reach() []report.Fact {
+	return []report.Fact{
+		{Name: "coverage", Value: string(va.contents.Coverage)},
+		{Name: "subjects", Value: string(va.contents.Origin)},
+	}
 }
 
 // runVSA reads the published verdict as a consumer does.
@@ -1044,14 +1039,14 @@ func runVSA(ctx context.Context, e *verifyEnv, va *verifyArgs, out *command.Latc
 	// The empty demand: a stranger has no evidence classes, and gets
 	// the whole universal obligation.
 	verdict, err := verify.VSA(
-		ctx, va.p, va.coords, va.contents(), va.pins(), verify.NewStoreView(e.NewStore(va.noRetry)), va.bv, out.Logf,
+		ctx, va.p, va.coords, va.contents, va.pins(), verify.NewStoreView(e.NewStore(va.noRetry)), va.bv, out.Logf,
 		verify.EnrichmentDemand{},
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	facts := []report.Fact{{Name: "verifiedLevels", Value: strings.Join(verdict.Levels(), " ")}, va.coverage()}
+	facts := append([]report.Fact{{Name: "verifiedLevels", Value: strings.Join(verdict.Levels(), " ")}}, va.reach()...)
 
 	// The commit the release was built from, as the verified enrichment
 	// claims it — present only where the policy declares that
