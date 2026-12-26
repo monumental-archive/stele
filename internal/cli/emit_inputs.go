@@ -30,6 +30,7 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/chain"
+	"github.com/monumental-archive/stele/internal/cli/releaseinputs"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/verify"
@@ -161,12 +162,12 @@ func (v *vsaInputs) loadSigner(ea *emitArgs) error {
 		return errors.New("--signer-digest and --signer-workflows are exclusive — the pin is stated once")
 	}
 
-	target, err := expandSigner(ea.p, ea.repo)
+	target, err := releaseinputs.ExpandSigner(ea.p, ea.repo)
 	if err != nil {
 		return err
 	}
 
-	files, err := readWorkflowDir("--signer-workflows", v.signerWorkflows)
+	files, err := releaseinputs.ReadWorkflowDir("--signer-workflows", v.signerWorkflows)
 	if err != nil {
 		return err
 	}

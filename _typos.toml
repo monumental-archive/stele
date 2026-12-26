@@ -20,7 +20,7 @@ extend-exclude = [
   "go.sum",
   "internal/*/testdata/*-seed.*",
   "internal/assert/testdata/signer-certificates/",
-  "internal/cli/testdata/inventories/*/**/*.golden",
+  "internal/cli/derivecmd/testdata/inventories/*/**/*.golden",
 ]
 
 [default]

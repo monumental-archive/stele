@@ -15,13 +15,13 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/derivecmd"
 	"github.com/monumental-archive/stele/internal/cli/verifycmd"
 )
 
 // The multi-mode verbs.
 const (
 	verbEmit   = "emit"
-	verbDerive = "derive"
 	verbAssert = "assert"
 	verbLevel  = "level"
 )
@@ -62,7 +62,7 @@ func tree(e *command.Env) *command.Node {
 			return say(e.Stdout, "version", "stele "+command.Version()+"\n")
 		}},
 		verifycmd.Command(e),
-		deriveCommand(newDeriveEnv(e)),
+		derivecmd.Command(e),
 		assertCommand(newAssertEnv(e)),
 		levelCommand(newLevelEnv(e)),
 		emitCommand(newEmitEnv(e)),

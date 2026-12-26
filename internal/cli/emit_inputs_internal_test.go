@@ -45,13 +45,16 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 	role := strings.Replace(clitest.Policy, `"acme/signer/.github/workflows/sign.yml"`,
 		`"{owner}/{repo}/.github/workflows/sign.yml"`, 1)
 
-	writeTree(t, dir, map[string]string{
+	signed := clitest.SignerCall(relSignerWF + "@" + signerCommit)
+	otherPin := relSignerWF + "@" + strings.Repeat("c", 40)
+
+	clitest.WriteTree(t, dir, map[string]string{
 		"canon/slsa/policy.json":                                clitest.Policy,
 		"canon/slsa/role-policy.json":                           role,
 		"outside.json":                                          clitest.Policy,
-		"workflows/publish.yml":                                 signerCall(relSignerWF + "@" + signerCommit),
-		"two/publish.yml":                                       signerCall(relSignerWF + "@" + signerCommit),
-		"two/vex-attest.yml":                                    signerCall(relSignerWF + "@" + strings.Repeat("c", 40)),
+		"workflows/publish.yml":                                 signed,
+		"two/publish.yml":                                       signed,
+		"two/vex-attest.yml":                                    clitest.SignerCall(otherPin),
 		"snap/acme/widget/releases/v1.2.3/assets.json":          `["notes.md", "app.spdx.json", "app.tar.gz"]`,
 		"snap/acme/widget/releases/v1.2.3/assets/app.spdx.json": "sbom bytes",
 		"snap/acme/widget/releases/v1.2.3/assets/notes.md":      "notes",

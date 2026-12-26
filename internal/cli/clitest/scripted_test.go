@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/trust"
 )
 
@@ -87,5 +89,24 @@ func TestInterruptingForge(t *testing.T) {
 	forge := &clitest.InterruptingForge{Interrupt: cancel}
 	if got, err := forge.ListRepos(ctx, "acme"); got != nil || !errors.Is(err, context.Canceled) {
 		t.Errorf("ListRepos = %v, %v, want the interrupt", got, err)
+	}
+}
+
+// TestScriptedScanner: a command handed one is answered its report as the
+// scanner's own reader reads it, one that does not read included.
+func TestScriptedScanner(t *testing.T) {
+	t.Parallel()
+
+	e := clitest.NewEnv(t)
+	clitest.WithScanner(e, clitest.ScriptedScanner{Report: `{"results": [{"packages": [{"package": {"name": "x"},` +
+		` "vulnerabilities": [{"id": "CVE-1"}]}]}]}`})
+
+	want := []osv.Finding{{Advisory: "CVE-1", Package: "x"}}
+	if got, err := e.NewScanner().Scan(t.Context(), nil); err != nil || !slices.Equal(got.Findings, want) {
+		t.Errorf("Scan = %+v, %v, want %+v", got, err, want)
+	}
+
+	if got, err := (clitest.ScriptedScanner{Report: "{"}).Scan(t.Context(), nil); err == nil || got != nil {
+		t.Errorf("Scan of a report that does not read = %+v, %v, want a refusal", got, err)
 	}
 }

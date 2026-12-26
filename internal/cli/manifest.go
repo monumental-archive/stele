@@ -66,6 +66,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/releaseinputs"
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -85,26 +86,11 @@ type manifestArgs struct {
 	notes []string
 }
 
-// legSubjects are the release's build legs. A leg is a (class, target)
-// pair (stele#223), because that is the unit a build job and a rebuild
-// both have. Keying it by class alone left the manifest unable to say
-// which artifacts one target's rebuild covers, and a judge that cannot
-// ask that question grades artifacts nobody rebuilt.
-type legSubjects []legSubjectSet
-
-// legSubjectSet is one leg: the class, the target it built, and the
-// subjects that leg emitted.
-type legSubjectSet struct {
-	class    string
-	target   string
-	subjects []verify.Subject
-	// flag is the flag that supplied the leg, so a refusal names the
-	// input the caller wrote.
-	flag string
-}
-
-// key spells one leg for a diagnostic and for the duplicate check.
-func (l *legSubjectSet) key() string { return l.class + ":" + l.target }
+// legSubjects are the release's build legs. Keying them by class alone
+// left the manifest unable to say which artifacts one target's rebuild
+// covers, and a judge that cannot ask that question grades artifacts
+// nobody rebuilt.
+type legSubjects []releaseinputs.LegSubjects
 
 // manifestFlags is the raw flag surface, before anything is read.
 type manifestFlags struct {
@@ -113,7 +99,7 @@ type manifestFlags struct {
 	assetsDir, bundlesDir   string
 	machineryTree           string
 	rehearsal               bool
-	legLines, registryLines classLines
+	legLines, registryLines releaseinputs.ClassLines
 }
 
 // parseManifestArgs reads the flag surface, then prepares the inputs:
@@ -215,7 +201,7 @@ func (mf *manifestFlags) check(extra []string) error {
 // then the directory hashed (it now holds them), then the lines split
 // and joined against what was hashed.
 func prepareManifest(ma *manifestArgs, mf *manifestFlags) error {
-	version, err := machineryOfTree(mf.machineryTree)
+	version, err := releaseinputs.MachineryOfTree(mf.machineryTree)
 	if err != nil {
 		return err
 	}
@@ -230,16 +216,16 @@ func prepareManifest(ma *manifestArgs, mf *manifestFlags) error {
 		return err
 	}
 
-	if derr := assetsDirectory(mf.assetsDir); derr != nil {
+	if derr := releaseinputs.AssetsDirectory(mf.assetsDir); derr != nil {
 		return derr
 	}
 
-	notes, err := placeBundles(mf.bundlesDir, mf.assetsDir, pol, mf.rehearsal)
+	notes, err := releaseinputs.PlaceBundles(mf.bundlesDir, mf.assetsDir, pol, mf.rehearsal)
 	if err != nil {
 		return err
 	}
 
-	listed, err := hashAssetsDir(mf.assetsDir)
+	listed, err := releaseinputs.HashAssetsDir(mf.assetsDir)
 	if err != nil {
 		return err
 	}
@@ -259,15 +245,15 @@ func prepareManifest(ma *manifestArgs, mf *manifestFlags) error {
 // manifestEntries splits each class's lines into legs and stamps each
 // asset with what it IS.
 func manifestEntries(
-	listed []verify.Subject, pol *assert.EvidencePolicy, legLines, registryLines classLines,
+	listed []verify.Subject, pol *assert.EvidencePolicy, legLines, registryLines releaseinputs.ClassLines,
 ) ([]evidence.Entry, error) {
 	var perLeg, registry legSubjects
 
-	if err := joinClassLines(&perLeg, flagLegLines, legLines); err != nil {
+	if err := joinClassLines(&perLeg, releaseinputs.FlagLegLines, legLines); err != nil {
 		return nil, err
 	}
 
-	if err := joinClassLines(&registry, flagRegistryLines, registryLines); err != nil {
+	if err := joinClassLines(&registry, releaseinputs.FlagRegistryLines, registryLines); err != nil {
 		return nil, err
 	}
 
@@ -308,10 +294,10 @@ func typedEntries(
 		leg, claimed := built[a.Name]
 		if !claimed {
 			return nil, fmt.Errorf("%s is a build subject no %s line claims — an artifact with no class"+
-				" and no target goes unjudged by every scoped rebuild, in silence", a.Name, flagLegLines)
+				" and no target goes unjudged by every scoped rebuild, in silence", a.Name, releaseinputs.FlagLegLines)
 		}
 
-		entries = append(entries, evidence.NewSubject(a.Name, a.SHA256, leg.class, leg.target))
+		entries = append(entries, evidence.NewSubject(a.Name, a.SHA256, leg.Class, leg.Target))
 	}
 
 	published, err := registryEntries(listed, registry)
@@ -343,14 +329,14 @@ func registryEntries(listed []verify.Subject, registry legSubjects) ([]evidence.
 	var entries []evidence.Entry
 
 	for _, leg := range registry {
-		for _, s := range leg.subjects {
+		for _, s := range leg.Subjects {
 			if shipped[s.Name] {
 				return nil, fmt.Errorf("%s %s names %s, which this release publishes as an asset — an"+
 					" asset is claimed by %s, and one artifact lives in one place",
-					leg.flag, leg.key(), s.Name, flagLegLines)
+					leg.Flag, leg.Key(), s.Name, releaseinputs.FlagLegLines)
 			}
 
-			entries = append(entries, evidence.NewRegistrySubject(s.Name, s.SHA256, leg.class, leg.target))
+			entries = append(entries, evidence.NewRegistrySubject(s.Name, s.SHA256, leg.Class, leg.Target))
 		}
 	}
 
@@ -368,31 +354,31 @@ func registryEntries(listed []verify.Subject, registry legSubjects) ([]evidence.
 // release publishes about itself is not an artifact any leg built.
 func legOfAsset(
 	listed []verify.Subject, perLeg legSubjects, pol *assert.EvidencePolicy,
-) (map[string]legSubjectSet, error) {
+) (map[string]releaseinputs.LegSubjects, error) {
 	shipped := make(map[string]string, len(listed))
 	for _, a := range listed {
 		shipped[a.Name] = a.SHA256
 	}
 
-	built := make(map[string]legSubjectSet)
+	built := make(map[string]releaseinputs.LegSubjects)
 
 	for _, leg := range perLeg {
-		for _, s := range leg.subjects {
+		for _, s := range leg.Subjects {
 			switch digest, ok := shipped[s.Name]; {
 			case !ok:
 				return nil, fmt.Errorf("%s %s names %s, which this release does not publish"+
-					" — a leg cannot claim an artifact that did not ship", leg.flag, leg.key(), s.Name)
+					" — a leg cannot claim an artifact that did not ship", leg.Flag, leg.Key(), s.Name)
 			case digest != s.SHA256:
 				return nil, fmt.Errorf("%s %s pins %s at %s, but the release publishes %s"+
-					" — one artifact, two digests", leg.flag, leg.key(), s.Name, s.SHA256, digest)
+					" — one artifact, two digests", leg.Flag, leg.Key(), s.Name, s.SHA256, digest)
 			case pol.Classify(s.Name) == evidence.TypeEvidence:
 				return nil, fmt.Errorf("%s %s names %s, which the evidence vocabulary calls a"+
-					" document ABOUT the release — a document belongs to no one leg", leg.flag, leg.key(), s.Name)
+					" document ABOUT the release — a document belongs to no one leg", leg.Flag, leg.Key(), s.Name)
 			}
 
 			if other, claimed := built[s.Name]; claimed {
 				return nil, fmt.Errorf("%s is claimed by both %s and %s — one artifact has one build leg",
-					s.Name, other.key(), leg.key())
+					s.Name, other.Key(), leg.Key())
 			}
 
 			built[s.Name] = leg
@@ -405,8 +391,8 @@ func legOfAsset(
 // joinClassLines splits each class's lines into legs. A leg cannot
 // arrive twice: one class's lines are split once, merging a target's
 // lines into one leg, and a class named twice is refused by the split.
-func joinClassLines(into *legSubjects, flagName string, files classLines) error {
-	legs, err := splitClassLines(flagName, files)
+func joinClassLines(into *legSubjects, flagName string, files releaseinputs.ClassLines) error {
+	legs, err := releaseinputs.SplitClassLines(flagName, files)
 	if err != nil {
 		return err
 	}

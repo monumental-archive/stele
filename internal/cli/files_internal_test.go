@@ -18,39 +18,6 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/command"
 )
 
-// escaped is what the directory's own open says of a name that leaves
-// it.
-const escaped = "path escapes from parent"
-
-// linkOut moves the file or directory at path out of its directory and
-// leaves a symlink to it in its place: a reader that follows the link
-// reads exactly what was there before.
-func linkOut(t *testing.T, path string) {
-	t.Helper()
-
-	outside := filepath.Join(t.TempDir(), filepath.Base(path))
-	if err := os.Rename(path, outside); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.Symlink(outside, path); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// copyTree copies the directory at from, a committed fixture, to a
-// directory the test may change.
-func copyTree(t *testing.T, from string) string {
-	t.Helper()
-
-	to := filepath.Join(t.TempDir(), "copy")
-	if err := os.CopyFS(to, os.DirFS(from)); err != nil {
-		t.Fatal(err)
-	}
-
-	return to
-}
-
 // directoryRead is one command over a directory a flag named: file is
 // what it reads there, code how it ends when the read is refused.
 type directoryRead struct {
@@ -66,7 +33,7 @@ func directoryReads() []directoryRead {
 	return []directoryRead{
 		{
 			name: "assert advisories --vex", code: command.ExitUsage,
-			want: "stele assert advisories: vex decisions (--vex): openat d.openvex.json: " + escaped,
+			want: "stele assert advisories: vex decisions (--vex): openat d.openvex.json: " + clitest.Escaped,
 			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
 				t.Helper()
 
@@ -84,7 +51,7 @@ func directoryReads() []directoryRead {
 
 				f := blastSnapshot(t)
 				withForge(e, clitest.SnapshotAt(t, f.Dir))
-				withScanner(e, cliScanner{out: `{"results": [{"packages": [{
+				clitest.WithScanner(e, clitest.ScriptedScanner{Report: `{"results": [{"packages": [{
 				  "package": {"name": "serde_cbor", "version": "0.11.2", "ecosystem": "crates.io"},
 				  "vulnerabilities": [{"id": "RUSTSEC-2021-0127", "affected": []}]}]}]}`})
 
@@ -94,7 +61,7 @@ func directoryReads() []directoryRead {
 		},
 		{
 			name: "emit enrichment --policy-tree", code: command.ExitRefused,
-			want: "the policy tree (--policy-tree): openat mise/mise.lock: " + escaped,
+			want: "the policy tree (--policy-tree): openat mise/mise.lock: " + clitest.Escaped,
 			arrange: func(t *testing.T, e *command.Env) ([]string, string) {
 				t.Helper()
 
@@ -136,7 +103,7 @@ func directoryReads() []directoryRead {
 		},
 		{
 			name: "assert evidence --snapshot", code: command.ExitBlind,
-			want: "gh: snapshot acme/repos.json: openat acme/repos.json: " + escaped,
+			want: "gh: snapshot acme/repos.json: openat acme/repos.json: " + clitest.Escaped,
 			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
 				t.Helper()
 
@@ -147,60 +114,8 @@ func directoryReads() []directoryRead {
 			},
 		},
 		{
-			name: "derive claims --snapshot", code: command.ExitRefused,
-			want: "rules/branches/main.json: " + escaped,
-			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
-				t.Helper()
-
-				f := newClaimsFixture(t)
-
-				return append([]string{"derive"}, f.args()...),
-					filepath.Join(f.snapshot, "acme", "widget", "rules", "branches", "main.json")
-			},
-		},
-		{
-			name: "derive claims --canon-root", code: command.ExitRefused,
-			want: "claims: reading mise/config.toml from the reviewed tree (--canon-root): " +
-				"openat mise/config.toml: " + escaped,
-			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
-				t.Helper()
-
-				f := newClaimsFixture(t)
-
-				return append([]string{"derive"}, f.args()...), filepath.Join(f.canon, "mise", "config.toml")
-			},
-		},
-		{
-			name: "derive inventory-plan --crate-dir", code: command.ExitRefused,
-			want: "reading Cargo.toml: openat Cargo.toml: " + escaped,
-			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
-				t.Helper()
-
-				dir := fixtureCrateDir(t)
-
-				return []string{
-					"derive", "inventory-plan", "--class", "pgrx-extension", "--variant", "17",
-					"--policy", writeInventoryPlanPolicy(t, inventoryPlanPolicy), "--crate-dir", dir,
-				}, filepath.Join(dir, "Cargo.toml")
-			},
-		},
-		{
-			name: "derive subjects --dir", code: command.ExitRefused,
-			want: "derive subjects: release: reading asset ",
-			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
-				t.Helper()
-
-				dir := copyTree(t, filepath.Join(subjectsFixtures, "go", "assets"))
-
-				return []string{
-					"derive", "subjects", "--policy", subjectsPolicy, "--class", "go-binary",
-					"--expected", filepath.Join(subjectsFixtures, "go", "expected.json"), "--dir", dir,
-				}, firstFile(t, dir)
-			},
-		},
-		{
 			name: "emit manifest --assets-dir", code: command.ExitUsage,
-			want: "--assets-dir: statat " + widget + ": " + escaped,
+			want: "--assets-dir: statat " + widget + ": " + clitest.Escaped,
 			arrange: func(t *testing.T, _ *command.Env) ([]string, string) {
 				t.Helper()
 
@@ -235,84 +150,34 @@ func TestDirectoryReadsStayInside(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			inside := clitest.NewEnv(t)
-			args, _ := tt.arrange(t, inside)
+			clitest.StaysInside(t, func() (func() clitest.Ran, string) {
+				e := clitest.NewEnv(t)
+				args, file := tt.arrange(t, e)
 
-			var stdout, stderr bytes.Buffer
-			if code := runTree(t, inside, args, &stdout, &stderr); code != command.ExitOK {
-				t.Fatalf("inside: exit = %d, want %d: %s%s", code, command.ExitOK, stdout.String(), stderr.String())
-			}
-
-			linked := clitest.NewEnv(t)
-			args, file := tt.arrange(t, linked)
-			linkOut(t, file)
-			stdout.Reset()
-			stderr.Reset()
-
-			code := runTree(t, linked, args, &stdout, &stderr)
-			said := stdout.String() + stderr.String()
-
-			if code != tt.code || !strings.Contains(said, tt.want) || !strings.Contains(said, escaped) {
-				t.Errorf("linked out: exit = %d, said %q, want %d and %q", code, said, tt.code, tt.want)
-			}
+				return func() clitest.Ran { return ranTree(t, e, args) }, file
+			}, tt.code, tt.want)
 		})
 	}
 }
 
-// TestDirectoriesThatReadNoLink: the readers that take only regular
-// files never followed a symlink, and still do not: the linked file is
-// not one of the directory's.
-func TestDirectoriesThatReadNoLink(t *testing.T) {
+// TestChainAppendReadsNoLinkedFile: the reader takes only regular files,
+// so a link file symlinked into the directory is not one of its own.
+func TestChainAppendReadsNoLinkedFile(t *testing.T) {
 	t.Parallel()
-
-	workflows := t.TempDir()
-	write(t, filepath.Join(workflows, "publish.yml"), signerCall(relSignerWF+"@"+signerCommit))
-	linkOut(t, filepath.Join(workflows, "publish.yml"))
-
-	vexDir := vexFixture(t, "")
-	inventories := filepath.Join(vexDir, "dist")
-	write(t, filepath.Join(inventories, "a.spdx.json"), spdx("a"))
-	linkOut(t, filepath.Join(inventories, "a.spdx.json"))
 
 	px, links := clitest.NewInputs(t), t.TempDir()
 	link := "0001-" + strings.Repeat("a", 40) + ".json"
-	write(t, filepath.Join(links, link), "{}")
-	linkOut(t, filepath.Join(links, link))
+	clitest.WriteTree(t, links, map[string]string{link: "{}"})
+	clitest.LinkOut(t, filepath.Join(links, link))
 
-	for _, tt := range []struct {
-		name string
-		args []string
-		want string
-	}{
-		{
-			"derive signer-digest --workflows",
-			[]string{"derive", "signer-digest", "--policy", px.Policy, "--workflows", workflows},
-			"derive signer-digest: ",
-		},
-		{
-			"derive vex --inventories",
-			append([]string{"derive"}, inventoriesArgs(vexDir, inventories)...),
-			"holds no *.spdx.json inventory",
-		},
-		{
-			"emit chain-append --links",
-			[]string{
-				"emit", "chain-append", "--policy", px.Policy, "--trusted-root", px.Root, "--repo", "acme/widget",
-				"--git-dir", ".", "--committer", splitCommitter, "--links", links,
-			},
-			"--links: emit: " + link + " in the link directory is not a link file",
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+	got := scriptedEmit(t, clitest.ScriptedBV{}, clitest.ScriptedStore{}).ran(t, []string{
+		"emit", "chain-append", "--policy", px.Policy, "--trusted-root", px.Root, "--repo", "acme/widget",
+		"--git-dir", ".", "--committer", splitCommitter, "--links", links,
+	})
+	want := "--links: emit: " + link + " in the link directory is not a link file"
 
-			var stdout, stderr bytes.Buffer
-
-			code := runTree(t, scripted(t, clitest.ScriptedBV{}, clitest.ScriptedStore{}), tt.args, &stdout, &stderr)
-			if code == command.ExitOK || !strings.Contains(stderr.String(), tt.want) {
-				t.Errorf("exit = %d, stderr %q, want a refusal carrying %q", code, stderr.String(), tt.want)
-			}
-		})
+	if got.Code == command.ExitOK || !strings.Contains(got.Stderr, want) {
+		t.Errorf("%+v, want a refusal carrying %q", got, want)
 	}
 }
 
@@ -336,7 +201,7 @@ func TestCaptureStaysInside(t *testing.T) {
 
 	code := e.run(t.Context(), args, &stdout, &stderr)
 	if code != command.ExitBlind || !strings.Contains(stderr.String(), "gh: capture acme/repos.json: ") ||
-		!strings.Contains(stderr.String(), escaped) {
+		!strings.Contains(stderr.String(), clitest.Escaped) {
 		t.Errorf("exit = %d, stderr %q, want %d and the escape refused", code, stderr.String(), command.ExitBlind)
 	}
 
@@ -368,14 +233,14 @@ func TestCoveredIsADirectory(t *testing.T) {
 	}
 
 	linked := newDecisionRun(t)
-	linkOut(t, linked.covered)
+	clitest.LinkOut(t, linked.covered)
 	stderr.Reset()
 
 	if code := decisionEnv(t).run(t.Context(), linked.args(), &stdout, &stderr); code != command.ExitOK {
 		t.Fatalf("a symlinked directory: exit = %d, stderr %q", code, stderr.String())
 	}
 
-	if lines := readFile(t, linked.subjects); !strings.HasSuffix(lines, "  widget.spdx.json\n") {
+	if lines := clitest.MustRead(t, linked.subjects); !strings.HasSuffix(lines, "  widget.spdx.json\n") {
 		t.Errorf("a symlinked directory: subjects = %q, want the document in it", lines)
 	}
 }
@@ -388,10 +253,8 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "gone")
 	pin := strings.Repeat("a", 40)
 
-	px, claimed, pub := clitest.NewInputs(t), newClaimsFixture(t), newPubFixture(t)
+	px, pub := clitest.NewInputs(t), newPubFixture(t)
 	plans := writePlansFixtures(t, "[]")
-	decided := vexSubjectsSnapshot(t)
-	vexed := vexFixture(t, "")
 
 	coords := []string{"--policy", px.Policy, "--trusted-root", px.Root, "--repo", "acme/widget", "--tag", "v1.2.3"}
 	pins := []string{"--signer-digest", pin, "--machinery-digest", pin}
@@ -421,7 +284,7 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 		},
 		{
 			"--scan",
-			[]string{"assert", "advisories", "--scan", gone, "--vex", filepath.Join(vexed, "vex"), "--subject", "."},
+			[]string{"assert", "advisories", "--scan", gone, "--vex", t.TempDir(), "--subject", "."},
 			"reading the scan (--scan): open ",
 		},
 		{
@@ -440,52 +303,6 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 			"--images",
 			[]string{"assert", "published", "--policy", pub.policy, "--repo", "acme/widget", "--images", gone},
 			"reading the images (--images): open ",
-		},
-		{
-			"--canon-root", append([]string{"derive"}, setFlag(claimed.args(), "--canon-root", gone)...),
-			"opening the reviewed tree (--canon-root): open ",
-		},
-		{
-			"--workflows",
-			[]string{"derive", "signer-digest", "--policy", px.Policy, "--workflows", gone},
-			"reading the workflows (--workflows): open ",
-		},
-		{
-			"--workflow",
-			[]string{"derive", "signer-digest", "--policy", px.Policy, "--workflow", gone},
-			"reading the workflow (--workflow): open ",
-		},
-		{
-			"--message-file",
-			[]string{"derive", "commit", "--message-file", gone},
-			"reading the message (--message-file): open ",
-		},
-		{
-			"--expected",
-			[]string{
-				"derive", "subjects", "--policy", subjectsPolicy, "--class", "go-binary", "--expected", gone,
-				"--dir", filepath.Join(subjectsFixtures, "go", "assets"),
-			},
-			"reading the planned legs (--expected): open ",
-		},
-		{
-			"--union",
-			[]string{
-				"derive", "sbom", "--union", gone, "--union-name", "widget@v1.2.3", "--created", "2026-01-01T00:00:00Z",
-			},
-			"reading a document of the view (--union): open ",
-		},
-		{
-			"--subjects of derive vex", append([]string{"derive"}, vexArgsFor(vexed, "p="+gone)...),
-			"derive vex: p: reading its inventory (--subjects): open ",
-		},
-		{
-			"--decision",
-			[]string{
-				"derive", "vex-subjects", "--org", "acme", "--policy", decided.policy, "--snapshot", decided.dir,
-				"--decision", gone,
-			},
-			"reading the decision (--decision): open ",
 		},
 		{
 			"--claims",
@@ -546,16 +363,6 @@ func TestReadFailureNamesItsFlag(t *testing.T) {
 			}
 		})
 	}
-
-	t.Run("--changelog", func(t *testing.T) {
-		t.Parallel()
-
-		got := runNotes(t, releaseHistory(), "--changelog", gone)
-		if want := "derive notes: reading the changelog (--changelog): open "; got.code != command.ExitRefused ||
-			!strings.Contains(got.stderr, want) {
-			t.Errorf("exit = %d, stderr %q, want it to carry %q", got.code, got.stderr, want)
-		}
-	})
 }
 
 // TestAPinFileThatWillNotReadNamesItsFlag: a pin file that is there and
