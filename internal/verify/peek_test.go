@@ -31,7 +31,8 @@ func TestPeekBundle(t *testing.T) {
 	t.Parallel()
 
 	const statement = `{"_type": "https://in-toto.io/Statement/v1", "subject": [` +
-		`{"name": "a", "digest": {"sha256": "aa"}}, {"name": "b", "digest": {"gitCommit": "bb"}}, {"digest": {"sha512": "x", "sha256": "cc"}}]`
+		`{"name": "a", "digest": {"sha256": "aa"}}, {"name": "b", "digest": {"gitCommit": "bb"}}, ` +
+		`{"digest": {"sha512": "x", "sha256": "cc"}}]`
 
 	read := func(raw []byte) (*verify.PeekedBundle, error) {
 		return verify.PeekBundle(verify.StoredBundle{URI: "u", Bundle: raw}, fakeBV{})
