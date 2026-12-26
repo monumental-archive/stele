@@ -1,0 +1,28 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "subject": [
+    {
+      "name": "sbom-image-lab-cli-0.29.3.spdx.json",
+      "digest": {
+        "sha256": "54e583bcac70ee649851d2f502e668658e2d0793e1996e6303bdd8fe7e8d7ae3"
+      }
+    }
+  ],
+  "predicateType": "https://monumental-archive.github.io/attestations/release-decision/v1",
+  "predicate": {
+    "tag": "v0.29.3",
+    "classes": "rust-binary,oci-image,wasm-npm,pgrx-extension",
+    "conclusion": "OPEN",
+    "decidedAt": "2026-12-18T11:03:12Z",
+    "proofs": [
+      {
+        "name": "sbom and advisory triage",
+        "result": "success"
+      },
+      {
+        "name": "repro gate",
+        "result": "success"
+      }
+    ]
+  }
+}

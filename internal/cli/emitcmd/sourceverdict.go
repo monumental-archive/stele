@@ -54,9 +54,8 @@ func registerEmitSourceVSAFlags(fs *flag.FlagSet, ea *emitArgs) {
 
 // loadSourceVerdict decides, for `emit vsa`, whether the policy owes a
 // source verdict for this run; when it does, the published envelope is
-// required. Not owed,
-// nothing is read and the flag is refused: an envelope nobody owes is
-// a caller that misread its policy.
+// required. Not owed, nothing is read and the flag is refused: an
+// envelope nobody owes is a caller that misread its policy.
 func (ea *emitArgs) loadSourceVerdict() error {
 	duty := ea.sourceVerdictOwed()
 	if !duty.Owed {
