@@ -33,8 +33,8 @@ the tool consumes.
 first conforming consumer, not a hardcoded name.
 
 Start with one repository: [docs/adoption.md](docs/adoption.md). stele
-produces and checks evidence. It does not build, sign or publish, and it
-runs from workflows you own.
+produces and checks evidence. It does not build or release anything, it
+holds no key, and it runs from workflows you own.
 
 Four verbs and a judge:
 
