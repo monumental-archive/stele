@@ -444,64 +444,20 @@ func (pp *provenancePass) identity(stmt *intoto.Statement) (trust.Identity, erro
 	return trust.Identity{SAN: workflowSAN(pp.signer, ref), Issuer: *pp.p.Issuer}, nil
 }
 
-// peeked is one bundle read and not verified: what it says, for
-// selection only, and which bundle it is.
-type peeked struct {
-	stmt *intoto.Statement
-	// content is the digest of the bundle's JSON however it is written:
-	// the forge serves a stored bundle re-serialised, so the same one
-	// carried by the release has other bytes.
-	content string
-}
-
-// peek reads a bundle for selection. Nothing peeked informs a verdict: the
-// judged bytes come from the verified payload.
-func peek(sb StoredBundle, bv BundleVerifier) (*peeked, error) {
-	value, err := jsonx.Value(sb.Bundle)
-	if err != nil {
-		return nil, fmt.Errorf("unreadable bundle at %s: %w", sb.URI, err)
-	}
-
-	content, err := jsonx.Marshal(value)
-	if err != nil {
-		return nil, fmt.Errorf("unreadable bundle at %s: %w", sb.URI, err)
-	}
-
-	payload, err := bv.Peek(sb.Bundle)
-	if err != nil {
-		return nil, fmt.Errorf("unreadable bundle at %s: %w", sb.URI, err)
-	}
-
-	stmt, err := intoto.Parse(payload)
-	if err != nil {
-		return nil, fmt.Errorf("bundle payload is not a statement: %w", err)
-	}
-
-	return &peeked{stmt: stmt, content: sha256Hex(content)}, nil
-}
-
-// isProvenance reports whether the bundle claims to be provenance. Other
-// predicate types over the same subject (the VSA itself, VEX) are claims,
-// not the evidence this verification opens.
-func (p *peeked) isProvenance() bool {
-	return p.stmt.PredicateType != nil && *p.stmt.PredicateType == provenance.PredicateType
-}
-
 // carry files the release's own provenance bundles under each digest
 // their statements name.
 func (pp *provenancePass) carry(bundles []StoredBundle, bv BundleVerifier) error {
 	for _, sb := range bundles {
-		p, err := peek(sb, bv)
+		p, err := PeekBundle(sb, bv)
 		if err != nil {
 			return fmt.Errorf("verify: what the release carries: %w", err)
 		}
 
-		if !p.isProvenance() {
+		if !p.IsProvenance() {
 			continue
 		}
 
-		for _, sub := range p.stmt.Subject {
-			digest := sub.Digest[intoto.AlgSHA256]
+		for _, digest := range p.Digests() {
 			pp.carried[digest] = append(pp.carried[digest], sb)
 		}
 	}
@@ -514,8 +470,16 @@ func (pp *provenancePass) carry(bundles []StoredBundle, bv BundleVerifier) error
 // the release's to prove it; one that could not be read does not, since a
 // bundle nobody saw may be the one to refuse.
 func (pp *provenancePass) published(ctx context.Context, s Subject, store *StoreView) ([]StoredBundle, error) {
-	stored, err := store.Bundles(ctx, pp.c.Slug(), s.SHA256)
 	carried := pp.carried[s.SHA256]
+
+	// The store waits for an attestation just published. With the
+	// release's own in hand there is nothing to wait for.
+	read := store.Bundles
+	if len(carried) > 0 {
+		read = store.BundlesNow
+	}
+
+	stored, err := read(ctx, pp.c.Slug(), s.SHA256)
 
 	switch {
 	case err == nil, errors.Is(err, ErrNothingStored) && len(carried) > 0:
@@ -543,12 +507,12 @@ func (pp *provenancePass) unverifiable() string {
 // are skipped by content, exactly once each.
 func (pp *provenancePass) subject(s Subject, bundles []StoredBundle, bv BundleVerifier, log Logf) error {
 	for _, sb := range bundles {
-		p, err := peek(sb, bv)
+		p, err := PeekBundle(sb, bv)
 		if err != nil {
 			return fmt.Errorf("verify: %s: %w", s.Name, err)
 		}
 
-		if !p.isProvenance() || pp.seen[p.content] {
+		if !p.IsProvenance() || pp.seen[p.content] {
 			continue
 		}
 

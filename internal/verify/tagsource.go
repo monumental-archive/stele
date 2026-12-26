@@ -47,9 +47,9 @@ type SourceVerdict struct {
 // NewSourceVerdict joins the two proofs the verdict rests on. tag is
 // the tag's verified signature; target is the commit the tag object
 // names; release is the commit the release was built from; link is the
-// verified chain link on that commit, from a walk of a protected branch. A nil proof refuses by
-// name — the caller found none — and so does a tag pointing anywhere
-// but the commit the release was built from.
+// verified chain link on that commit, from a walk of a protected branch.
+// A nil proof refuses by name — the caller found none — and so does a tag
+// pointing anywhere but the commit the release was built from.
 func NewSourceVerdict(c Coords, release, target string, tag *trust.TagVerdict, link *TipFacts) (*SourceVerdict, error) {
 	if err := validateCoords(c); err != nil {
 		return nil, err

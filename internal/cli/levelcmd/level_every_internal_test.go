@@ -379,6 +379,8 @@ func TestLevelMeasuresTheRemotesOwnBranchOrGoesOn(t *testing.T) {
 	e := levelWorld(t, &levelForge{repos: []string{"empty", "widget"}}, nil)
 	e.NewGitSession = clitest.GitRemotes(t, map[string]*gittest.Repo{
 		"acme/widget": trunk(t), "acme/empty": gittest.New(t),
+		// The organisation is no repository to ask for a branch.
+		"acme/": gittest.New(t),
 	})
 
 	run := func(args ...string) clitest.Ran {
@@ -535,7 +537,7 @@ func FuzzMinimums(f *testing.F) {
 	f.Fuzz(func(t *testing.T, value string) {
 		m := newMinimums(level.Tracks()...)
 
-		err := m.Set(value)
+		err := m.set(value)
 		if err == nil && !m.asked() {
 			t.Errorf("%q was taken and asks nothing", value)
 		}

@@ -18,6 +18,7 @@
 package level
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"slices"
@@ -330,13 +331,10 @@ func (a *Assessment) Contradicted() (int, bool) {
 	return 0, false
 }
 
-// Inputs is everything a leg hands to Seal beside its ladder: what was
-// judged, and which member of the population set the answer.
+// Inputs is everything a leg hands to Seal beside its ladder.
 type Inputs struct {
 	// Subject names what was judged, as the mode names it.
 	Subject string
-	// Weakest names the population member that set the scalar.
-	Weakest string
 	// InScope and Determined size the population: a subject whose
 	// ladder went blind is NOT a subject this run judged, so the two
 	// numbers differ and the report's own coverage law seals
@@ -371,59 +369,57 @@ func Seal(t Track, lad *Ladder, in *Inputs) *Assessment { return seal(t, lad, in
 //   - none is, and one could not be seen: the question was not
 //     answered, and blind is never "below".
 func (a *Assessment) AtLeast(minimum int) *Assessment {
-	return seal(a.track, a.lad, &a.in, &question{of: a, minimum: minimum})
+	return seal(a.track, a.lad, &a.in, &question{
+		minimum: a.track.Level(minimum),
+		// The first of the worst, since what contradicts a level settles it
+		// and what was not seen does not.
+		decidedBy: slices.MaxFunc(a.rungs[:minimum], func(x, y Rung) int {
+			return cmp.Compare(severity(x.Determination), severity(y.Determination))
+		}),
+	})
 }
 
-// question is a minimum asked of a judgment already made.
+// question is a minimum asked of a judgment already made: the level, and
+// the rung at or below it that decides the answer.
 type question struct {
-	of      *Assessment
-	minimum int
-}
-
-// answered reports whether a judgment says if its subject is at the
-// minimum or below it.
-func (a *Assessment) answered(minimum int) bool {
-	contradicted, found := a.Contradicted()
-
-	return a.scalar >= minimum || found && contradicted <= minimum
+	minimum   string
+	decidedBy Rung
 }
 
 // asked is the question as a report states it.
-func (q *question) asked() string { return "at least " + q.of.track.Level(q.minimum) }
+func (q *question) asked() string { return "at least " + q.minimum }
 
-// facts are what a report says of the question: what was asked, and the
-// first rung that kept it from being answered.
-func (q *question) facts() []report.Fact {
-	facts := []report.Fact{{Name: "atLeast", Value: q.asked()}}
-
-	if !q.of.answered(q.minimum) {
-		// Nothing at or below the minimum is contradicted, so the rung
-		// above the level supported is the one that was not seen.
-		unseen := q.of.rungs[q.of.scalar]
-		facts = append(facts, report.Fact{
-			Name: "atLeastUnseen", Value: fmt.Sprintf("level %d: %s", unseen.Level, unseen.Reason),
-		})
-	}
-
-	return facts
+// answer is what a report says of a question.
+type answer struct {
+	facts    []report.Fact
+	findings []report.Finding
+	// blind is a question that could not be answered.
+	blind bool
 }
 
-// finding is the divergence from the minimum, none where the level
-// reaches it or nothing contradicts it.
-func (q *question) finding() (report.Finding, bool) {
-	contradicted, found := q.of.Contradicted()
-	if !found || contradicted > q.minimum {
-		return report.Finding{}, false
+// answer reads what the question comes to off the rung that decides it.
+func (q *question) answer(t Track, subject, reached string) answer {
+	facts := []report.Fact{{Name: "atLeast", Value: q.asked()}}
+	rung := q.decidedBy
+
+	switch rung.Determination {
+	case Held:
+		return answer{facts: facts}
+	case Undetermined:
+		return answer{blind: true, facts: append(facts, report.Fact{
+			Name: "atLeastUnseen", Value: fmt.Sprintf("level %d: %s", rung.Level, rung.Reason),
+		})}
+	case Refuted, Unclaimed:
 	}
 
-	detail := fmt.Sprintf("level %d does not hold: %s", contradicted, q.of.rungs[contradicted-1].Reason)
-	if q.of.track.Draft() {
-		detail += "; the " + q.of.track.Key() + " track is a draft, which SLSA v1.2 does not approve"
+	detail := fmt.Sprintf("level %d does not hold: %s", rung.Level, rung.Reason)
+	if t.Draft() {
+		detail += "; the " + t.Key() + " track is a draft, which SLSA v1.2 does not approve"
 	}
 
-	return report.Finding{
-		Subject: q.of.in.Subject, Assertion: "at-least", Expected: q.asked(), Actual: q.of.level, Detail: detail,
-	}, true
+	return answer{facts: facts, findings: []report.Finding{{
+		Subject: subject, Assertion: "at-least", Expected: q.asked(), Actual: reached, Detail: detail,
+	}}}
 }
 
 func seal(t Track, lad *Ladder, in *Inputs, asked *question) *Assessment {
@@ -435,10 +431,6 @@ func seal(t Track, lad *Ladder, in *Inputs, asked *question) *Assessment {
 		{Name: "specStatus", Value: specStatus(t)},
 		{Name: "ladder", Value: renderLadder(lad)},
 		{Name: "sealedAt", Value: in.Now.UTC().Format(time.RFC3339)},
-	}
-
-	if in.Weakest != "" {
-		facts = append(facts, report.Fact{Name: "weakest", Value: in.Weakest})
 	}
 
 	facts = append(facts, in.ExtraFacts...)
@@ -460,24 +452,21 @@ func seal(t Track, lad *Ladder, in *Inputs, asked *question) *Assessment {
 		})
 	}
 
-	determined, detail := in.Determined, in.PopulationDetail
-	if !established {
-		determined = 0
-	}
-
-	findings := slices.Clone(in.Findings)
+	// What a run determined is a level, or where one was asked for, the
+	// answer about that one.
+	seen, detail, findings := established, in.PopulationDetail, in.Findings
 
 	if asked != nil {
-		facts = append(facts, asked.facts()...)
-		if determined = 0; asked.of.answered(asked.minimum) {
-			determined = in.Determined
-		}
+		said := asked.answer(t, in.Subject, computed)
 
-		detail += " up to " + t.Level(asked.minimum)
+		seen = !said.blind
+		detail += " up to " + asked.minimum
+		facts, findings = append(facts, said.facts...), slices.Concat(findings, said.findings)
+	}
 
-		if f, below := asked.finding(); below {
-			findings = append(findings, f)
-		}
+	determined := 0
+	if seen {
+		determined = in.Determined
 	}
 
 	pop := report.PopulationAgainstDeclared(determined, in.InScope, detail)

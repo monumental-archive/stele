@@ -425,6 +425,10 @@ func TestWantRefusals(t *testing.T) {
 			says: `"main" is not a fully qualified branch ref`,
 		},
 		{
+			name: "a short refspec", want: Want{Branches: []string{"main:x"}},
+			says: `"main:x" is not a fully qualified branch ref`,
+		},
+		{
 			name: "a branch glob", want: Want{Branches: []string{"refs/heads/*"}},
 			says: "is not a fully qualified branch ref",
 		},

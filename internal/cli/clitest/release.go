@@ -105,7 +105,7 @@ func (b TruthfulBV) find(raw []byte) (*Prepared, error) {
 type MapStore map[string][]verify.StoredBundle
 
 // Bundles implements verify.Store.
-func (m MapStore) Bundles(_ context.Context, _, sha256Hex string) ([]verify.StoredBundle, error) {
+func (m MapStore) Bundles(_ context.Context, _, sha256Hex string, _ verify.Absence) ([]verify.StoredBundle, error) {
 	return m[sha256Hex], nil
 }
 

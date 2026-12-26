@@ -297,11 +297,7 @@ func (f *Fetcher) fill(ctx context.Context, dir, remote, token string, want Want
 
 	fetched := &Fetched{DefaultBranch: has.head, dir: dir}
 
-	if has.head != "" {
-		want.Branches = append(slices.Clone(want.Branches), has.head)
-	}
-
-	if specs := commitSpecs(want, has.refs); len(specs) > 0 {
+	if specs := commitSpecs(want, has); len(specs) > 0 {
 		args := []string{"-C", dir, "fetch", "-q", "--no-tags", "--filter=tree:0"}
 		if want.Shallow {
 			args = append(args, "--depth=1")
@@ -405,24 +401,26 @@ func readAdvertisement(listing string) advertisement {
 	return has
 }
 
-// commitSpecs are the refspecs fetched commits-only.
-func commitSpecs(want Want, present map[string]bool) []string {
+// commitSpecs are the refspecs fetched commits-only. None forces an
+// update: the repository they fill is empty.
+func commitSpecs(want Want, has advertisement) []string {
 	var specs []string
 
-	for _, b := range want.Branches {
-		if present[b] {
-			specs = append(specs, "+"+b+":"+b)
+	// A remote whose HEAD names no branch has none of that name.
+	for _, b := range slices.Concat(want.Branches, []string{has.head}) {
+		if has.refs[b] {
+			specs = append(specs, b+":"+b)
 		}
 	}
 
 	if want.Heads {
-		specs = append(specs, "+"+headRefs+"*:"+headRefs+"*")
+		specs = append(specs, headRefs+"*:"+headRefs+"*")
 	}
 
 	// Only when the remote advertised a tag: a tagless remote is a
 	// fetch that brings no tag, never a refusal.
-	if want.Tags && anyTag(present) {
-		specs = append(specs, "+"+tagRefs+"*:"+tagRefs+"*")
+	if want.Tags && anyTag(has.refs) {
+		specs = append(specs, tagRefs+"*:"+tagRefs+"*")
 	}
 
 	return specs
@@ -434,7 +432,7 @@ func noteSpecs(want Want, present map[string]bool) []string {
 
 	for _, n := range want.NotesRefs {
 		if present[n] {
-			specs = append(specs, "+"+n+":"+n)
+			specs = append(specs, n+":"+n)
 		}
 	}
 

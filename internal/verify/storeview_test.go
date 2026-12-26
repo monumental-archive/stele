@@ -19,10 +19,12 @@ type countingStore struct {
 	reads map[string]int
 }
 
-func (s countingStore) Bundles(ctx context.Context, slug, sha256Hex string) ([]verify.StoredBundle, error) {
+func (s countingStore) Bundles(
+	ctx context.Context, slug, sha256Hex string, absence verify.Absence,
+) ([]verify.StoredBundle, error) {
 	s.reads[slug+"@"+sha256Hex]++
 
-	return s.fakeStore.Bundles(ctx, slug, sha256Hex)
+	return s.fakeStore.Bundles(ctx, slug, sha256Hex, absence)
 }
 
 // TestReleaseReadsEachStoreOnce: the provenance pass and the decision
@@ -52,7 +54,7 @@ func TestReleaseReadsEachStoreOnce(t *testing.T) {
 // refusingStore refuses every digest, saying which ask this was.
 type refusingStore struct{ asked int }
 
-func (s *refusingStore) Bundles(context.Context, string, string) ([]verify.StoredBundle, error) {
+func (s *refusingStore) Bundles(context.Context, string, string, verify.Absence) ([]verify.StoredBundle, error) {
 	s.asked++
 
 	return nil, fmt.Errorf("refusal %d", s.asked)
@@ -78,6 +80,38 @@ func TestStoreView(t *testing.T) {
 
 		if store.asked != 1 {
 			t.Errorf("the store was asked %d times, want once", store.asked)
+		}
+	})
+
+	t.Run("an absence taken at once is asked about again by a reader that waits", func(t *testing.T) {
+		t.Parallel()
+
+		store := countingStore{fakeStore{}, map[string]int{}}
+		view := verify.NewStoreView(store)
+
+		for i, tt := range []struct {
+			ask   func(context.Context, string, string) ([]verify.StoredBundle, error)
+			reads int
+		}{{view.BundlesNow, 1}, {view.BundlesNow, 1}, {view.Bundles, 2}, {view.Bundles, 2}, {view.BundlesNow, 2}} {
+			if _, err := tt.ask(t.Context(), "acme/widget", "d1"); !errors.Is(err, verify.ErrNothingStored) {
+				t.Errorf("ask %d = %v, want nothing stored", i, err)
+			}
+
+			if got := store.reads["acme/widget@d1"]; got != tt.reads {
+				t.Errorf("after ask %d the store was read %d time(s), want %d", i, got, tt.reads)
+			}
+		}
+	})
+
+	t.Run("a refusal taken in a hurry is every later answer", func(t *testing.T) {
+		t.Parallel()
+
+		store := &refusingStore{}
+		view := verify.NewStoreView(store)
+
+		_, first := view.BundlesNow(t.Context(), "acme/widget", "d1")
+		if _, second := view.Bundles(t.Context(), "acme/widget", "d1"); !errors.Is(second, first) || store.asked != 1 {
+			t.Errorf("the second ask = %v after %d read(s), want %v after one", second, store.asked, first)
 		}
 	})
 

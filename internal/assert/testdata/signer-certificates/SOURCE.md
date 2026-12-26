@@ -18,7 +18,13 @@ with nothing hand-written:
   those two read, keyed by REST path, with each file read stored
   under `contents/<commit>/`.
 
-stele#387 moved the reconciliation here; the tests in
-`internal/assert/signers_test.go` and `internal/ctlog/claims_test.go`
-read this capture. A row that needs a different answer edits a copy
-in memory, never these files.
+stele#387 moved the reconciliation here. These read this capture:
+
+- `internal/assert/signercapture_test.go`, for the signer tests beside
+  it, and `internal/assert/fuzz_internal_test.go`;
+- `internal/cli/assertcmd/assert_signers_internal_test.go`;
+- `internal/ctlog/claims_test.go` and `internal/ctlog/fuzz_test.go`;
+- `internal/workflow/fuzz_test.go`.
+
+A row that needs a different answer edits a copy in memory, never these
+files.

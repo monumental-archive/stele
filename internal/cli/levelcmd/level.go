@@ -173,7 +173,7 @@ func (la *levelArgs) judge(ctx context.Context, e *levelEnv, name string, tracks
 		}
 	}
 
-	failures := make([]error, 0, len(tracks))
+	var worst error
 
 	for _, track := range tracks {
 		one := *la
@@ -187,10 +187,10 @@ func (la *levelArgs) judge(ctx context.Context, e *levelEnv, name string, tracks
 			return cut
 		}
 
-		failures = append(failures, err)
+		worst = command.Worst(worst, err)
 	}
 
-	return command.Worst(failures...)
+	return worst
 }
 
 // settle refuses, as name, a run that cannot read history on this

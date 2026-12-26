@@ -24,11 +24,8 @@ func newMinimums(tracks ...level.Track) *minimums {
 	return &minimums{tracks: tracks, levels: map[level.Track]int{}}
 }
 
-// String implements flag.Value. Nothing is asked by default.
-func (*minimums) String() string { return "" }
-
-// Set implements flag.Value.
-func (m *minimums) Set(value string) error {
+// set reads one value of the flag.
+func (m *minimums) set(value string) error {
 	held, number := m.tracks, value
 
 	if name, of, one := strings.Cut(value, "="); one {
@@ -54,8 +51,8 @@ func (m *minimums) Set(value string) error {
 
 // register declares --at-least.
 func (m *minimums) register(fs *flag.FlagSet) {
-	fs.Var(m, "at-least", "fail unless the measurement reaches this `level`: 3 for every track judged,"+
-		" or build=3 for one; repeatable, and never changes the level reported")
+	fs.Func("at-least", "fail unless the measurement reaches this `level`: 3 for every track judged,"+
+		" or build=3 for one; repeatable, and never changes the level reported", m.set)
 }
 
 // asked reports whether the run was given any minimum.
