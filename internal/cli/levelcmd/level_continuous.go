@@ -195,7 +195,7 @@ func (la *levelArgs) publishedDigests(
 // media type — the shape answers the question.
 type manifestIndex struct {
 	Manifests []struct {
-		Digest string `json:"digest"`
+		Digest *string `json:"digest"`
 	} `json:"manifests"`
 }
 
@@ -210,8 +210,8 @@ func manifestChildren(manifest []byte) ([]string, error) {
 	out := make([]string, 0, len(doc.Manifests))
 
 	for _, m := range doc.Manifests {
-		if m.Digest != "" {
-			out = append(out, m.Digest)
+		if m.Digest != nil && *m.Digest != "" {
+			out = append(out, *m.Digest)
 		}
 	}
 
