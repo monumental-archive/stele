@@ -8,13 +8,15 @@ package gh_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -149,28 +151,70 @@ func TestAttestationPagesPrefersTheInlineBundle(t *testing.T) {
 	}
 }
 
-// The wait the address's host names reaches the ladder that reads the
-// listing again, and one read asks the address once.
-func TestAttestationPagesCarriesTheWaitTheAddressNamed(t *testing.T) {
+// An address that fails is asked for again through a new listing, after
+// the wait its host named or the ladder's own, and what is read then is
+// the address the new listing states.
+func TestAttestationPagesReadsTheListingAgainForAFreshLink(t *testing.T) {
 	t.Parallel()
 
-	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
-		var asked atomic.Int32
+	for _, tc := range []struct {
+		status     int
+		retryAfter string
+		wait       time.Duration
+	}{
+		{http.StatusServiceUnavailable, "", 3 * time.Second},
+		{http.StatusServiceUnavailable, "7", 7 * time.Second},
+		{http.StatusForbidden, "", 3 * time.Second},
+	} {
+		t.Run(strconv.Itoa(tc.status)+" "+tc.retryAfter, func(t *testing.T) {
+			t.Parallel()
 
-		c := linked(func(w http.ResponseWriter, _ *http.Request) {
-			asked.Add(1)
-			w.Header().Set("Retry-After", "7")
-			w.WriteHeader(status)
-		})(t)
+			var (
+				srv   *httptest.Server
+				mu    sync.Mutex
+				asked []string
+				waits []time.Duration
+			)
 
-		_, _, err := c.AttestationPages(t.Context(), storePath)
-		if wait := gh.RetryWait(err, time.Hour); !gh.Retryable(err) || wait != 7*time.Second {
-			t.Errorf("HTTP %d = %v with a wait of %v, want a transient error and 7s", status, err, wait)
-		}
+			srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
 
-		if asked.Load() != 1 {
-			t.Errorf("HTTP %d: the address was asked %d times, want once", status, asked.Load())
-		}
+				asked = append(asked, r.URL.Path)
+
+				switch r.URL.Path {
+				case storePath:
+					link := srv.URL + "/link-" + strconv.Itoa(len(asked))
+					writeBody(w, []byte(`{"attestations": [{"bundle": null, "bundle_url": "`+link+`"}]}`))
+				case "/link-1":
+					w.Header().Set("Retry-After", tc.retryAfter)
+					w.WriteHeader(tc.status)
+				default:
+					writeBody(w, snappy.Encode(nil, []byte(`{"a": 1}`)))
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			c := &gh.Client{Base: srv.URL, HTTP: srv.Client(), Attempts: 3}
+			c.Sleep = func(_ context.Context, d time.Duration) error {
+				waits = append(waits, d)
+
+				return nil
+			}
+
+			got, found, err := c.AttestationPages(t.Context(), storePath)
+			if err != nil || !found || len(got) != 1 || string(got[0].Bundle) != `{"a": 1}` {
+				t.Errorf("AttestationPages = %v, %t, %v, want the bundle at the second link", got, found, err)
+			}
+
+			if want := []string{storePath, "/link-1", storePath, "/link-3"}; !slices.Equal(asked, want) {
+				t.Errorf("asked %v, want %v", asked, want)
+			}
+
+			if !slices.Equal(waits, []time.Duration{tc.wait}) {
+				t.Errorf("waits = %v, want %v", waits, tc.wait)
+			}
+		})
 	}
 }
 

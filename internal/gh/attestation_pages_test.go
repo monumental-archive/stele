@@ -255,16 +255,18 @@ func TestAttestationPagesRefusals(t *testing.T) {
 
 				return answeringTheLink(byLink, http.StatusSwitchingProtocols, nil, http.NoBody)
 			},
-			want:  "gh: " + storePath + ": the bundle address answered HTTP 101",
-			found: true,
+			want:      "gh: " + storePath + ": the bundle address answered HTTP 101",
+			found:     true,
+			retryable: true,
 		},
 		{
-			name: "an address answering past 429 and short of a host's failure",
+			name: "an address answering 451",
 			client: linked(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusUnavailableForLegalReasons)
 			}),
-			want:  "gh: " + storePath + ": the bundle address answered HTTP 451",
-			found: true,
+			want:      "gh: " + storePath + ": the bundle address answered HTTP 451",
+			found:     true,
+			retryable: true,
 		},
 		{
 			name: "an address that is no URL",
@@ -284,16 +286,33 @@ func TestAttestationPagesRefusals(t *testing.T) {
 			retryable: true,
 		},
 		{
-			name:   "an address answering 403",
-			client: linked(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }),
-			want:   "gh: " + storePath + ": the bundle address answered HTTP 403",
-			found:  true,
+			name: "an address answering 503 on every attempt",
+			client: func(t *testing.T) *gh.Client {
+				t.Helper()
+
+				c := linked(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) })(t)
+				c.Attempts = 3
+
+				return c
+			},
+			want: "gh: " + storePath + ": after 3 attempts: gh: " + storePath +
+				": the bundle address answered HTTP 503",
+			found:     true,
+			retryable: true,
 		},
 		{
-			name:   "an address answering 404",
-			client: linked(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }),
-			want:   "gh: " + storePath + ": the bundle address answered HTTP 404",
-			found:  true,
+			name:      "an address answering 403",
+			client:    linked(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }),
+			want:      "gh: " + storePath + ": the bundle address answered HTTP 403",
+			found:     true,
+			retryable: true,
+		},
+		{
+			name:      "an address answering 404",
+			client:    linked(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }),
+			want:      "gh: " + storePath + ": the bundle address answered HTTP 404",
+			found:     true,
+			retryable: true,
 		},
 		{
 			name:   "an address whose host hangs up",

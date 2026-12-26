@@ -682,25 +682,17 @@ func (c *Client) ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]
 // — the address a stranger pulls — under the same transient ladder as
 // the API reads.
 func (c *Client) Asset(ctx context.Context, owner, repo, tag, name string) ([]byte, error) {
-	var lastErr error
+	var body []byte
 
-	for attempt := 1; attempt <= transientAttempts; attempt++ {
-		//mutants:equivalent conditional_binary 6 > != the first attempt is number one
-		if attempt > 1 {
-			if err := c.sleep(ctx, RetryWait(lastErr, time.Duration(attempt-1)*transientBackoff)); err != nil {
-				return nil, fmt.Errorf("gh: asset %s@%s/%s: %w", repo, tag, name, err)
-			}
-		}
+	err := c.retry(ctx, "asset "+repo+"@"+tag+"/"+name, transientAttempts, func() error {
+		var err error
 
-		body, err := c.asset(ctx, owner, repo, tag, name)
-		if !Retryable(err) {
-			return body, err
-		}
+		body, err = c.asset(ctx, owner, repo, tag, name)
 
-		lastErr = err
-	}
+		return err
+	})
 
-	return nil, fmt.Errorf("gh: asset %s@%s/%s: after %d attempts: %w", repo, tag, name, transientAttempts, lastErr)
+	return body, err
 }
 
 // commitIDRE is a full git commit id, in either of git's object
@@ -871,6 +863,11 @@ func (c *Client) DependencyGraphSBOM(ctx context.Context, owner, repo string) ([
 // listing is whole. An entry whose bundle cannot be read fails the
 // read; it is never an absent attestation.
 //
+// The whole of it, pages and addresses, is one attempt of the ladder:
+// an address that failed is asked for again through a new listing,
+// which states a fresh link. So each page is read once an attempt, and
+// this ladder and fetch's never multiply.
+//
 // The walk is paged's, rule for rule: the forge's rel="next" is
 // followed exactly as written (the attestation listing's is a cursor
 // on another path form, so it could not be rebuilt if one tried), a
@@ -886,45 +883,20 @@ func (c *Client) AttestationPages(ctx context.Context, path string) ([]Attestati
 		return nil, false, fmt.Errorf("gh: %s: the path carries its own query; the walk owns the query string", path)
 	}
 
-	var listed []listedAttestation
+	var (
+		stored []Attestation
+		found  bool
+	)
 
-	found, err := c.walk(ctx, path, path+"?per_page=100", func(page int, target string, body []byte) error {
-		decoded, derr := jsonx.DecodeForeign[attestationsResponse](body)
-		if derr != nil {
-			return fmt.Errorf("gh: %s: page %d: %w", path, page, derr)
-		}
+	err := c.retry(ctx, path, c.Attempts, func() error {
+		var err error
 
-		for _, a := range decoded.Attestations {
-			if a.Bundle == nil && a.BundleURL == nil {
-				return fmt.Errorf("gh: %s: page %d: an attestation carries neither a bundle nor an address for one", path, page)
-			}
+		stored, found, err = c.attestationsOnce(ctx, path)
 
-			a.page = target
-			listed = append(listed, a)
-		}
-
-		return nil
+		return err
 	})
-	if err != nil || !found {
-		return nil, found, err
-	}
 
-	out := make([]Attestation, 0, len(listed))
-
-	for _, a := range listed {
-		if a.Bundle == nil {
-			bundle, berr := c.bundleAt(ctx, path, *a.BundleURL)
-			if berr != nil {
-				return nil, true, berr
-			}
-
-			a.Bundle = &bundle
-		}
-
-		out = append(out, Attestation{Bundle: *a.Bundle, Page: a.page})
-	}
-
-	return out, true, nil
+	return stored, found, err
 }
 
 type packageVersion struct {
@@ -1107,15 +1079,59 @@ func (c *Client) RawURL(owner, repo, rev, path string) string {
 		url.PathEscape(rev), escapePath(path))
 }
 
+// attestationsOnce is one attempt of AttestationPages.
+func (c *Client) attestationsOnce(ctx context.Context, path string) ([]Attestation, bool, error) {
+	var listed []listedAttestation
+
+	found, err := c.walk(ctx, c.once, path, path+"?per_page=100", func(page int, target string, body []byte) error {
+		decoded, derr := jsonx.DecodeForeign[attestationsResponse](body)
+		if derr != nil {
+			return fmt.Errorf("gh: %s: page %d: %w", path, page, derr)
+		}
+
+		for _, a := range decoded.Attestations {
+			if a.Bundle == nil && a.BundleURL == nil {
+				return fmt.Errorf("gh: %s: page %d: an attestation carries neither a bundle nor an address for one", path, page)
+			}
+
+			a.page = target
+			listed = append(listed, a)
+		}
+
+		return nil
+	})
+	if err != nil || !found {
+		return nil, found, err
+	}
+
+	out := make([]Attestation, 0, len(listed))
+
+	for _, a := range listed {
+		if a.Bundle == nil {
+			bundle, berr := c.bundleAt(ctx, path, *a.BundleURL)
+			if berr != nil {
+				return nil, true, berr
+			}
+
+			a.Bundle = &bundle
+		}
+
+		out = append(out, Attestation{Bundle: *a.Bundle, Page: a.page})
+	}
+
+	return out, true, nil
+}
+
 // bundleAt reads one bundle from the address the listing at path gave
 // for it: a signed link on a host that is not the forge. So the request
 // carries neither the credential nor the API's headers, and no status
-// that host answers is a fact about the subject or the credential: none
-// is an absence, and none is ErrForbidden.
+// that host answers is a fact about the subject or the credential: the
+// forge listed the attestation, so every status but 200 is a read this
+// run could not make, and is transient. A link that expired is refused
+// like any other, and the remedy is the same: a new listing.
 //
-// One attempt. The link expires, so a host that failed is asked again
-// through a new listing, never through the same address. The address
-// is in no refusal, because whoever holds it can read the bundle.
+// The address is in no refusal, because whoever holds it can read the
+// bundle.
 func (c *Client) bundleAt(ctx context.Context, path, address string) (jsonx.Raw, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, http.NoBody)
 	if err != nil || req.URL.Scheme != "https" {
@@ -1131,13 +1147,9 @@ func (c *Client) bundleAt(ctx context.Context, path, address string) (jsonx.Raw,
 	defer resp.Body.Close() //nolint:errcheck // a read-only body close has nothing to report
 
 	if resp.StatusCode != http.StatusOK {
-		refusal := fmt.Sprintf("gh: %s: the bundle address answered HTTP %d", path, resp.StatusCode)
-
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError {
-			return nil, transientRefusal(refusal, RetryAfter(resp.Header))
-		}
-
-		return nil, errors.New(refusal)
+		return nil, transientRefusal(
+			fmt.Sprintf("gh: %s: the bundle address answered HTTP %d", path, resp.StatusCode), RetryAfter(resp.Header),
+		)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
@@ -1346,30 +1358,48 @@ func (c *Client) get(ctx context.Context, path, accept string) (page, bool, erro
 // refusals. Split from get because a Link header's next URL is used as
 // given, never rebuilt from a path.
 func (c *Client) fetch(ctx context.Context, target, what, accept string) (page, bool, error) {
-	var lastErr error
+	var (
+		answer page
+		found  bool
+	)
 
-	budget := c.Attempts
+	err := c.retry(ctx, what, c.Attempts, func() error {
+		var err error
+
+		answer, found, err = c.once(ctx, target, what, accept)
+
+		return err
+	})
+
+	return answer, found, err
+}
+
+// retry is the one transient ladder: it makes attempt until its answer
+// is one, or budget attempts have been made, and a budget that bounds
+// nothing is transientAttempts. An error that is not Retryable is an
+// answer, returned as it is. what names the read in the refusals the
+// ladder writes itself: the interrupted wait and the budget spent.
+func (c *Client) retry(ctx context.Context, what string, budget int, attempt func() error) error {
 	if budget <= 0 {
 		budget = transientAttempts
 	}
 
-	for attempt := 1; attempt <= budget; attempt++ {
+	var lastErr error
+
+	for made := 1; made <= budget; made++ {
 		//mutants:equivalent conditional_binary 6 > != the first attempt is number one
-		if attempt > 1 {
-			if err := c.sleep(ctx, RetryWait(lastErr, time.Duration(attempt-1)*transientBackoff)); err != nil {
-				return page{}, false, fmt.Errorf("gh: %s: %w", what, err)
+		if made > 1 {
+			if err := c.sleep(ctx, RetryWait(lastErr, time.Duration(made-1)*transientBackoff)); err != nil {
+				return fmt.Errorf("gh: %s: %w", what, err)
 			}
 		}
 
-		answer, found, err := c.once(ctx, target, what, accept)
-		if !Retryable(err) {
-			return answer, found, err
+		if lastErr = attempt(); !Retryable(lastErr) {
+			return lastErr
 		}
-
-		lastErr = err
 	}
 
-	return page{}, false, fmt.Errorf("gh: %s: after %d attempts: %w", what, budget, lastErr)
+	return fmt.Errorf("gh: %s: after %d attempts: %w", what, budget, lastErr)
 }
 
 // sleep is the injectable clock — retry tests need no wall time.
@@ -1501,7 +1531,7 @@ func (c *Client) paged(ctx context.Context, path string, filters ...string) ([][
 
 	var pages [][]byte
 
-	found, err := c.walk(ctx, path, query, func(page int, _ string, body []byte) error {
+	found, err := c.walk(ctx, c.fetch, path, query, func(page int, _ string, body []byte) error {
 		// Every paginated endpoint here answers with a JSON array; a body
 		// that is not one is a refusal by name, never a page handed to a
 		// caller that will misread it.
@@ -1534,11 +1564,17 @@ const maxPages = 50
 // is not a reason to hand it to another host — and a listing still
 // linking at maxPages refuses by name.
 //
+// read asks for one page: fetch, or once where the caller's own ladder
+// runs the whole walk again.
+//
 // found is false only when the first page answers 404. A 404 on any
 // later page is an error: the forge linked to a page it then could not
 // serve, and what was read before it is not the listing.
 func (c *Client) walk(
-	ctx context.Context, path, query string, take func(page int, target string, body []byte) error,
+	ctx context.Context,
+	read func(ctx context.Context, target, what, accept string) (page, bool, error),
+	path, query string,
+	take func(page int, target string, body []byte) error,
 ) (bool, error) {
 	target, what := c.Base+query, query
 
@@ -1547,7 +1583,7 @@ func (c *Client) walk(
 			return false, fmt.Errorf("gh: %s: pagination did not converge in %d pages", path, maxPages)
 		}
 
-		answer, found, err := c.fetch(ctx, target, what, ghJSON)
+		answer, found, err := read(ctx, target, what, ghJSON)
 		if err != nil {
 			return false, err
 		}
