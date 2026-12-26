@@ -181,15 +181,19 @@ func TestEveryCallIsRecorded(t *testing.T) {
 }
 
 // TestACallsEnvironmentIsRecorded: the record holds what the call was
-// started with, each value whole, and a printed call leaves it out.
+// started with, each value whole, and a printed call leaves it out. The
+// child is this test binary, so it is passed this process's environment:
+// whatever measures the binary hands it its settings there. A failure
+// says no value it did not set, for the same reason a call prints none.
 func TestACallsEnvironmentIsRecorded(t *testing.T) {
 	t.Parallel()
 
 	dir := standin.Plant(t, "tool", &standin.Spec{})
-	env := []string{standin.Env + "=1", "FIRST=two\nlines", "SECOND="}
+	added := []string{standin.Env + "=1", "FIRST=two\nlines", "SECOND="}
 
 	cmd := exec.CommandContext(t.Context(), filepath.Join(dir, "tool"), "push", "a b")
-	cmd.Env = env
+	cmd.Env = append(os.Environ(), added...)
+	want := cmd.Environ()
 
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Run = %v: %s", err, out)
@@ -200,8 +204,14 @@ func TestACallsEnvironmentIsRecorded(t *testing.T) {
 		t.Fatalf("recorded %d calls, want one", len(calls))
 	}
 
-	if !slices.Equal(calls[0].Env, env) {
-		t.Fatalf("environment = %q, want %q", calls[0].Env, env)
+	if got := calls[0].Env; !slices.Equal(got, want) {
+		t.Errorf("the record's %d variables are not the %d the call was started with", len(got), len(want))
+	}
+
+	for _, variable := range added {
+		if !slices.Contains(calls[0].Env, variable) {
+			t.Errorf("the record does not hold %q", variable)
+		}
 	}
 
 	if got := fmt.Sprint(calls); got != `[["push" "a b"]]` {
