@@ -134,12 +134,23 @@ type publish struct {
 	artifacts []string
 }
 
-// digests is every digest this publish is addressed by: the index and
-// its artifacts. Evidence may be attested against any of them, and a
-// run that looked at only one of the two would report an absence that
-// was really a choice the publisher made about where to attach.
+// digests is every digest this publish is addressed by, each named once:
+// the index, then its artifacts. A single-platform publish is its own
+// artifact, and an index may name one manifest for two platforms.
+//
+// Evidence may be attested against any of them, and a run that looked at
+// only one of the two would report an absence that was really a choice
+// the publisher made about where to attach.
 func (p publish) digests() []string {
-	return append([]string{p.index}, p.artifacts...)
+	named := []string{p.index}
+
+	for _, d := range p.artifacts {
+		if !slices.Contains(named, d) {
+			named = append(named, d)
+		}
+	}
+
+	return named
 }
 
 // publishRead is what asking the registry about a rolling tag came to:
@@ -462,10 +473,6 @@ func (la *levelArgs) buildOnContinuous(
 	held := map[string][]jsonx.Raw{}
 
 	for _, d := range pub.digests() {
-		if _, read := held[d]; read {
-			continue // a single-manifest tag is its own index and its own artifact
-		}
-
 		bundles, err := forge.Attestations(ctx, la.owner, la.name, strings.TrimPrefix(d, "sha256:"))
 		if err != nil {
 			out.Logf("level: attestations of %s unreadable: %v", shortDigest(d), err)
