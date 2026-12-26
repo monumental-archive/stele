@@ -40,6 +40,26 @@ func TestStoreAttestor(t *testing.T) {
 			nil, "", "",
 		},
 		{
+			"a bundle signed anywhere passes with no pin required",
+			heldStore{bundles: one},
+			attestorBV{payload: okStatement, pin: pin},
+			nil, "", "",
+		},
+		{
+			"a statement that names no predicate refuses the required one",
+			heldStore{bundles: one},
+			attestorBV{payload: "{}"},
+			nil,
+			"https://acme.example/approval/v1", "predicate type is not",
+		},
+		{
+			"a bundle whose predicate sorts after the required one refuses",
+			heldStore{bundles: one},
+			attestorBV{payload: okStatement},
+			nil,
+			"https://acme.example/a/v1", "predicate type is not",
+		},
+		{
 			"a verifying bundle signed at an expected pin passes",
 			heldStore{bundles: one},
 			attestorBV{payload: okStatement, pin: pin},
@@ -83,7 +103,7 @@ func TestStoreAttestor(t *testing.T) {
 			"a store read failure surfaces as such",
 			heldStore{err: errors.New("store torn")},
 			attestorBV{payload: okStatement},
-			nil, "", "store torn",
+			nil, "", "store read: store torn",
 		},
 		{
 			"a verified payload that is not a statement refuses",

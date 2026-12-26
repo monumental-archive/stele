@@ -79,7 +79,7 @@ func (e *emitEnv) run(ctx context.Context, args []string, stdout, stderr io.Writ
 func (e *emitEnv) ran(t *testing.T, args []string) clitest.Ran {
 	t.Helper()
 
-	return clitest.RanIn(t, e.Env, e.over, args)
+	return clitest.RanIn(t.Context(), e.Env, e.over, args)
 }
 
 // sweep fails each write the command line makes, in turn.

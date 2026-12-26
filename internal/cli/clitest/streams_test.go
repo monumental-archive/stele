@@ -1,6 +1,7 @@
 package clitest_test
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"slices"
@@ -26,8 +27,13 @@ func TestSweepFailsEachWriteInTurn(t *testing.T) {
 			ended := command.ExitOK
 
 			for n, w := range []io.Writer{stdout, stdout, stderr} {
-				if _, err := fmt.Fprintf(w, "write %d", n); err != nil {
+				written, err := fmt.Fprintf(w, "write %d", n)
+				if err != nil {
 					ended += codes[n]
+				}
+
+				if err != nil && written != 0 {
+					t.Errorf("write %d failed and wrote %d byte(s)", n, written)
 				}
 			}
 
@@ -50,6 +56,13 @@ func TestSweepFailsEachWriteInTurn(t *testing.T) {
 			codes: []int{command.ExitRefused, command.ExitIO, command.ExitBlind},
 			said: []string{
 				"stdout write 1 failed but the run ended 1, want 3", "stderr write 1 failed but the run ended 4, want 3",
+			},
+		},
+		{
+			name:  "stdout's called blind and stderr's refused",
+			codes: []int{command.ExitBlind, command.ExitIO, command.ExitRefused},
+			said: []string{
+				"stdout write 1 failed but the run ended 4, want 3", "stderr write 1 failed but the run ended 1, want 3",
 			},
 		},
 	} {
@@ -91,14 +104,26 @@ func TestSweepIn(t *testing.T) {
 	clitest.SweepIn(t, e, echo, []string{"echo", "a", "b"})
 	clitest.SweepIn(t, e, echo, []string{"echo"})
 
+	// One write to each stream is not none.
+	both := func(e *command.Env) *command.Node {
+		return &command.Node{Name: "echo", Run: func(context.Context, []string) error {
+			return e.Document("", func(doc io.Writer, log *command.Latch) error {
+				log.Logf("weighing")
+
+				return command.WriteJSONDoc("", 1, doc, log)
+			})
+		}}
+	}
+	clitest.SweepIn(t, e, both, []string{"echo"})
+
 	silent := func(*command.Env) *command.Node { return &command.Node{Name: "echo", Run: command.Bind(0, ignores)} }
 
 	got := tbtest.Refused(t, t.TempDir(), func(tb testing.TB) {
 		tb.Helper()
 		clitest.SweepIn(tb, e, silent, []string{"echo"})
 	})
-	if len(got.Said) != 1 {
-		t.Errorf("a command that writes nothing was swept: %q", got.Said)
+	if len(got.Said) != 1 || got.Blamed != "" {
+		t.Errorf("a command that writes nothing was swept: %+v", got)
 	}
 }
 

@@ -426,7 +426,7 @@ func TestOpenJournalRefusesAMalformedLine(t *testing.T) {
 
 	_, err := openJournal(path, "tags")
 
-	got := clitest.Ended(t, err)
+	got := clitest.Ended(t.Context(), err)
 	if got.Code != command.ExitUsage {
 		t.Fatalf("openJournal = %d, want the usage refusal", got.Code)
 	}

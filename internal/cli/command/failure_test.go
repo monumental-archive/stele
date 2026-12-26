@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
@@ -74,12 +75,27 @@ func failing(err error) *command.Node {
 	return &command.Node{Run: func(context.Context, []string) error { return err }}
 }
 
+// TestExitCodesAreTheOnesPromised: the numbers MAINTENANCE.md promises a
+// caller.
+func TestExitCodesAreTheOnesPromised(t *testing.T) {
+	t.Parallel()
+
+	got := []int{command.ExitOK, command.ExitRefused, command.ExitUsage, command.ExitIO, command.ExitBlind}
+	if want := []int{0, 1, 2, 3, 4}; !slices.Equal(got, want) {
+		t.Errorf("the exit codes are %v, want %v", got, want)
+	}
+}
+
 // TestAClassedErrorIsStillItself: a class adds no words, and what it
 // classes stays reachable.
 func TestAClassedErrorIsStillItself(t *testing.T) {
 	t.Parallel()
 
 	said := errors.New("the words")
+
+	if got := command.ErrReported.Error(); got != "the report states the verdict" {
+		t.Errorf("ErrReported = %q", got)
+	}
 
 	for name, err := range map[string]error{
 		"usage": command.AsUsage(said), "refused": command.AsRefused(said),
@@ -117,7 +133,7 @@ func TestInterrupted(t *testing.T) {
 
 	cancel()
 
-	got := clitest.Ended(t, command.Interrupted(ctx))
+	got := clitest.Ended(t.Context(), command.Interrupted(ctx))
 	if want := "stele: interrupted before the run could finish\n"; got.Code != command.ExitBlind || got.Stderr != want {
 		t.Errorf("exit = %d, stderr %q, want %d and %q", got.Code, got.Stderr, command.ExitBlind, want)
 	}

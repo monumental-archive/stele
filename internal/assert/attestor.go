@@ -41,47 +41,39 @@ func (a StoreAttestor) Verify(
 		return fmt.Errorf("store read: %w", err)
 	}
 
-	if len(bundles) == 0 {
-		return errNoAttestation
-	}
-
-	var last error
+	last := errNoAttestation
 
 	for _, raw := range bundles {
 		for i := range candidates {
-			c := &candidates[i]
-
-			verified, verr := a.prove(raw, c, hex)
-			if verr != nil {
-				last = verr
-
-				continue
+			if last = a.counts(raw, &candidates[i], hex, predicateType); last == nil {
+				return nil
 			}
-
-			if perr := predicateMatches(verified.Payload, predicateType); perr != nil {
-				last = perr
-
-				continue
-			}
-
-			// The commit-level binding, independent of how the SAN
-			// spells the ref: the signing tree must BE the pinned one.
-			if c.SignerPin != "" && verified.Extensions.BuildSignerDigest != c.SignerPin {
-				last = fmt.Errorf("signed at %q, not the declared pin %q",
-					verified.Extensions.BuildSignerDigest, c.SignerPin)
-
-				continue
-			}
-
-			return nil
 		}
 	}
 
-	if last == nil {
-		last = errNoAttestation
+	return last
+}
+
+// counts reports whether one bundle counts for one candidate: nil, or
+// why it does not.
+func (a StoreAttestor) counts(raw jsonx.Raw, c *Candidate, hex, predicateType string) error {
+	verified, err := a.prove(raw, c, hex)
+	if err != nil {
+		return err
 	}
 
-	return last
+	if err := predicateMatches(verified.Payload, predicateType); err != nil {
+		return err
+	}
+
+	// The commit-level binding, independent of how the SAN spells the
+	// ref: the signing tree must BE the pinned one, where one is pinned.
+	switch signed := verified.Extensions.BuildSignerDigest; c.SignerPin {
+	case "", signed:
+		return nil
+	default:
+		return fmt.Errorf("signed at %q, not the declared pin %q", signed, c.SignerPin)
+	}
 }
 
 // prove verifies one bundle under one candidate: an exact identity

@@ -428,6 +428,7 @@ func TestIsFileName(t *testing.T) {
 
 	for name, want := range map[string]bool{
 		"ci.yml": true, "ci.yaml": true, "ci.properties.json": false, "yml": false, "ci.yml.bak": false,
+		"ci.zip": false,
 	} {
 		if got := workflow.IsFileName(name); got != want {
 			t.Errorf("IsFileName(%q) = %v, want %v", name, got, want)

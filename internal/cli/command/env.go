@@ -161,15 +161,14 @@ func (e *Env) EmitReport(ctx context.Context, rep *report.Report, jsonOut bool) 
 		}
 	}
 
-	if rep.Passed() {
+	switch rep.Verdict() {
+	case report.VerdictPass:
 		return nil
-	}
-
-	if rep.Verdict() == report.VerdictFail {
+	case report.VerdictFail:
 		return AsRefused(ErrReported)
+	case report.VerdictCannotJudge:
 	}
 
-	// CANNOT_JUDGE — Seal admits no fourth verdict.
 	return AsBlind(fmt.Errorf("stele %s: the run could not see enough to judge", verb))
 }
 

@@ -15,13 +15,12 @@ import (
 func Resolve(
 	ctx context.Context, scope Scope, forge gh.Forge, d *Declaration,
 ) (*Set, error) {
-	lister, ok := forge.(gh.RepoLister)
-	if !ok {
-		// Not an error here: a single-repository scope needs no
-		// listing at all, and the population says so by name when one
-		// is actually required.
-		return scope.Resolve(ctx, nil, d)
+	if lister, ok := forge.(gh.RepoLister); ok {
+		return scope.Resolve(ctx, lister, d)
 	}
 
-	return scope.Resolve(ctx, lister, d)
+	// Not an error here: a single-repository scope needs no listing at
+	// all, and the population says so by name when one is actually
+	// required.
+	return scope.Resolve(ctx, nil, d)
 }

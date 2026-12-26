@@ -6,7 +6,6 @@ package tbtest
 import (
 	"fmt"
 	"runtime"
-	"slices"
 	"testing"
 )
 
@@ -22,7 +21,9 @@ type Refusal struct {
 }
 
 // Refused runs ask over a stand-in for tb, whose temporary directory is
-// dir, and returns how it refused: the zero Refusal when it did not.
+// dir, and returns how it refused: the zero Refusal when it did not. The
+// stand-in with no dir refuses to give one, as testing does when it
+// cannot make one.
 func Refused(tb testing.TB, dir string, ask func(tb testing.TB)) Refusal {
 	tb.Helper()
 
@@ -52,52 +53,53 @@ type recorder struct {
 	refusal Refusal
 }
 
-func (r *recorder) TempDir() string { return r.dir }
+func (r *recorder) TempDir() string {
+	if r.dir == "" {
+		r.record("no temporary directory", nil)
+		runtime.Goexit()
+	}
 
-func (r *recorder) Helper() { r.helpers[callers()[0].Function] = true }
+	return r.dir
+}
 
-func (r *recorder) Errorf(format string, args ...any) { r.record(callers(), format, args) }
+func (r *recorder) Helper() { r.helpers[caller(fromMethod)] = true }
+
+func (r *recorder) Errorf(format string, args ...any) { r.record(format, args) }
 
 func (r *recorder) Fatalf(format string, args ...any) {
-	r.record(callers(), format, args)
+	r.record(format, args)
 	runtime.Goexit()
 }
 
 // asks marks the function that calls it as the test's own.
-func (r *recorder) asks() { r.asker = callers()[0].Function }
+func (r *recorder) asks() { r.asker = caller(fromMethod) }
 
-// record keeps one failure and the function it is reported in.
-func (r *recorder) record(stack []runtime.Frame, format string, args []any) {
-	blamed := slices.IndexFunc(stack, func(f runtime.Frame) bool { return !r.helpers[f.Function] })
-
+// record keeps one failure and the function it is reported in: the first
+// above the method that calls it that did not call itself a helper.
+func (r *recorder) record(format string, args []any) {
 	r.refusal.Said = append(r.refusal.Said, fmt.Sprintf(format, args...))
-	r.refusal.Blamed = ""
 
-	if name := stack[blamed].Function; name != r.asker {
-		r.refusal.Blamed = name
+	skip := fromMethod + 1
+	for r.helpers[caller(skip)] {
+		skip++
+	}
+
+	r.refusal.Blamed = caller(skip)
+	if r.refusal.Blamed == r.asker {
+		r.refusal.Blamed = ""
 	}
 }
 
-// callers is the stack above the method that calls it.
-func callers() []runtime.Frame {
-	const (
-		// runtime.Callers, callers and the method itself.
-		skip = 3
-		// More than any helper's stack.
-		depth = 32
-	)
+// fromMethod is caller's skip, in a method, for what calls the method:
+// runtime.Callers, caller and the method itself.
+const fromMethod = 3
 
-	pcs := make([]uintptr, depth)
-	frames := runtime.CallersFrames(pcs[:runtime.Callers(skip, pcs)])
+// caller names the function skip frames above runtime.Callers.
+func caller(skip int) string {
+	//mutants:equivalent boundary_value 25 1 2 the first is the one read
+	pcs := make([]uintptr, 1)
+	runtime.Callers(skip, pcs)
+	frame, _ := runtime.CallersFrames(pcs).Next()
 
-	var stack []runtime.Frame
-
-	for {
-		frame, more := frames.Next()
-		stack = append(stack, frame)
-
-		if !more {
-			return stack
-		}
-	}
+	return frame.Function
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
@@ -26,6 +27,14 @@ func TestNewEnvReachesNothing(t *testing.T) {
 	e := clitest.NewEnv(t)
 	if path := e.Getenv("PATH"); path != "" {
 		t.Errorf("the environment reads the process's PATH, %q", path)
+	}
+
+	if token := clitest.NoForge().Token; token != "" {
+		t.Errorf("the forge client carries the token %q", token)
+	}
+
+	if url := e.NewGitSession(gitfetch.Want{}, nil).Remote("acme", "widget"); !strings.HasPrefix(url, "file:///") {
+		t.Errorf("a repository is fetched from %q", url)
 	}
 
 	for name, reach := range map[string]func(ctx context.Context) error{
@@ -59,9 +68,30 @@ func TestNewEnvReachesNothing(t *testing.T) {
 
 			return err
 		},
+		"an origin nobody declared": func(ctx context.Context) error {
+			_, err := e.ResolveTrustedRoot(ctx, trust.RootPlan{Origin: "elsewhere"})
+
+			return err
+		},
 	} {
-		if err := reach(t.Context()); !errors.Is(err, clitest.ErrNoNetwork) {
+		err := reach(t.Context())
+		if !errors.Is(err, clitest.ErrNoNetwork) || !strings.Contains(err.Error(), "the gate does not reach the network") {
 			t.Errorf("%s: %v, want %q", name, err, clitest.ErrNoNetwork)
+		}
+	}
+}
+
+// TestAWorldThatCannotBeBuilt: where the test can be given no directory,
+// it is failed at its own line.
+func TestAWorldThatCannotBeBuilt(t *testing.T) {
+	t.Parallel()
+
+	for name, ask := range map[string]func(tb testing.TB){
+		"NewEnv":     func(tb testing.TB) { tb.Helper(); clitest.NewEnv(tb) },
+		"GitRemotes": func(tb testing.TB) { tb.Helper(); clitest.GitRemotes(tb, nil) },
+	} {
+		if got := tbtest.Refused(t, "", ask); len(got.Said) != 1 || got.Blamed != "" {
+			t.Errorf("%s refused %+v, want one refusal at the call", name, got)
 		}
 	}
 }
@@ -142,8 +172,10 @@ func TestSnapshotAt(t *testing.T) {
 	missing := filepath.Join(dir, "gone")
 
 	got := tbtest.Refused(t, dir, func(tb testing.TB) { tb.Helper(); clitest.SnapshotAt(tb, missing) })
-	if want := "gh: snapshot: open " + missing + ": no such file or directory"; len(got.Said) != 1 || got.Said[0] != want {
-		t.Errorf("refused %q, want %q", got.Said, want)
+	want := "gh: snapshot: open " + missing + ": no such file or directory"
+
+	if len(got.Said) != 1 || got.Said[0] != want || got.Blamed != "" {
+		t.Errorf("refused %+v, want %q at the call", got, want)
 	}
 }
 
@@ -183,13 +215,18 @@ func TestRunIn(t *testing.T) {
 		t.Error("the run left its streams in the environment")
 	}
 
-	want := clitest.Ran{Code: command.ExitRefused, Stderr: "nothing to say\n"}
-	if got := clitest.RanIn(t, e, echo, []string{"echo"}); got != want {
+	want := clitest.Ran{Code: command.ExitUsage, Stderr: "stele: unknown  \"nope\" (echo)\n"}
+	if got := clitest.RanIn(t.Context(), e, echo, []string{"nope"}); got != want {
+		t.Errorf("RanIn = %+v, want %+v", got, want)
+	}
+
+	want = clitest.Ran{Code: command.ExitRefused, Stderr: "nothing to say\n"}
+	if got := clitest.RanIn(t.Context(), e, echo, []string{"echo"}); got != want {
 		t.Errorf("RanIn = %+v, want %+v", got, want)
 	}
 
 	want = clitest.Ran{Code: command.ExitOK, Stdout: "a\n"}
-	if got := clitest.RanIn(t, e, echo, []string{"echo", "a"}); got != want {
+	if got := clitest.RanIn(t.Context(), e, echo, []string{"echo", "a"}); got != want {
 		t.Errorf("RanIn = %+v, want %+v", got, want)
 	}
 }
@@ -199,11 +236,11 @@ func TestEnded(t *testing.T) {
 	t.Parallel()
 
 	want := clitest.Ran{Code: command.ExitBlind, Stderr: "the words\n"}
-	if got := clitest.Ended(t, command.AsBlind(errors.New("the words"))); got != want {
+	if got := clitest.Ended(t.Context(), command.AsBlind(errors.New("the words"))); got != want {
 		t.Errorf("Ended = %+v, want %+v", got, want)
 	}
 
-	if got := clitest.Ended(t, nil); got != (clitest.Ran{}) {
+	if got := clitest.Ended(t.Context(), nil); got != (clitest.Ran{}) {
 		t.Errorf("Ended(nil) = %+v, want a command that ended well", got)
 	}
 }

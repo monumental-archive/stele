@@ -44,14 +44,40 @@ func TestAWrittenDocumentKeepsItsMode(t *testing.T) {
 		}
 	}
 
+	if got := modeOf(t, path); got != "-rw-------" {
+		t.Errorf("mode = %s, want the owner's alone", got)
+	}
+
+	// A document handed on is as readable as any file the process makes.
+	shared, plain := path+".shared", path+".plain"
+	if err := command.WriteDoc("--out", shared, command.SharedRW, command.Verbatim(nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	f, err := os.Create(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := modeOf(t, shared), modeOf(t, plain); got != want {
+		t.Errorf("mode = %s, want %s, the umask's word", got, want)
+	}
+}
+
+// modeOf is a file's mode as ls writes it.
+func modeOf(t *testing.T, path string) string {
+	t.Helper()
+
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if got := info.Mode().Perm(); got != command.OwnerRW {
-		t.Errorf("mode = %v, want %v", got, os.FileMode(command.OwnerRW))
-	}
+	return info.Mode().String()
 }
 
 // TestADocumentThatWillNotRender: the encoder's own failure is

@@ -69,14 +69,14 @@ type noScanner struct{}
 func (noScanner) Scan(context.Context, []byte) ([]byte, error) { return nil, ErrNoNetwork }
 
 // resolveFile resolves a trusted root that is a file, which is just a
-// read, and refuses the one that is fetched from a TUF instance: a test
+// read, and refuses any other, which a TUF instance would be asked for: a test
 // that means to fetch one hands its own resolver.
 func resolveFile(ctx context.Context, p trust.RootPlan) ([]byte, error) {
-	if p.Origin == trust.OriginTUF {
-		return nil, fmt.Errorf("%w: plan %s", ErrNoNetwork, p.Describe())
+	if p.Origin == trust.OriginFile {
+		return trust.ResolveRoot(ctx, p)
 	}
 
-	return trust.ResolveRoot(ctx, p)
+	return nil, fmt.Errorf("%w: plan %s", ErrNoNetwork, p.Describe())
 }
 
 // GitRemotes builds a session over repositories built in the test, by
@@ -140,22 +140,25 @@ type Ran struct {
 	Stdout, Stderr string
 }
 
-// RanIn is RunIn for a test that reads what the run wrote.
-func RanIn(tb testing.TB, e *command.Env, cmd Command, args []string) Ran {
-	tb.Helper()
-
+// capture runs a command over two streams and keeps what it wrote.
+func capture(run func(stdout, stderr io.Writer) int) Ran {
 	var stdout, stderr bytes.Buffer
 
-	code := RunIn(tb.Context(), e, cmd, args, &stdout, &stderr)
+	code := run(&stdout, &stderr)
 
 	return Ran{Code: code, Stdout: stdout.String(), Stderr: stderr.String()}
 }
 
+// RanIn is RunIn for a test that reads what the run wrote.
+func RanIn(ctx context.Context, e *command.Env, cmd Command, args []string) Ran {
+	return capture(func(stdout, stderr io.Writer) int { return RunIn(ctx, e, cmd, args, stdout, stderr) })
+}
+
 // Ended is how a command that fails with err ends.
-func Ended(tb testing.TB, err error) Ran {
-	tb.Helper()
+func Ended(ctx context.Context, err error) Ran {
+	failing := &command.Node{Run: func(context.Context, []string) error { return err }}
 
-	failing := &command.Node{Name: "fail", Run: func(context.Context, []string) error { return err }}
-
-	return RanIn(tb, NewEnv(tb), func(*command.Env) *command.Node { return failing }, []string{failing.Name})
+	return capture(func(stdout, stderr io.Writer) int {
+		return command.Run(ctx, &command.Env{Stdout: stdout, Stderr: stderr}, failing, nil)
+	})
 }

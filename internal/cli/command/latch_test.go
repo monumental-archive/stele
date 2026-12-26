@@ -73,7 +73,7 @@ func TestOutcome(t *testing.T) {
 	broken := command.NewLatch(clitest.FailWriter{})
 	broken.Logf("lost")
 
-	got := clitest.Ended(t, broken.Outcome(refused))
+	got := clitest.Ended(t.Context(), broken.Outcome(refused))
 	if got.Code != command.ExitIO || got.Stderr != "sink closed\n" {
 		t.Errorf("exit = %d, stderr %q, want %d and the stream's failure", got.Code, got.Stderr, command.ExitIO)
 	}

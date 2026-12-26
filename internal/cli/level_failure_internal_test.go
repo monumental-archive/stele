@@ -256,7 +256,7 @@ func TestBoardVerdict(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := clitest.Ended(t, boardVerdict(tt.kept, tt.drifted))
+			got := clitest.Ended(t.Context(), boardVerdict(tt.kept, tt.drifted))
 			if got.Code != tt.want || got.Stderr != tt.stderr {
 				t.Fatalf("exit = %d, stderr %q, want %d and %q", got.Code, got.Stderr, tt.want, tt.stderr)
 			}

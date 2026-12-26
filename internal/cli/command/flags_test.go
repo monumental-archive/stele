@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"bytes"
 	"flag"
 	"io"
 	"os"
@@ -58,21 +59,23 @@ func TestLineFlagKeepsEveryLineInOrder(t *testing.T) {
 }
 
 // TestNamedTellsEmptyFromAbsent: a flag given an empty value was given,
-// and its neighbour was not.
+// and its neighbours were not.
 func TestNamedTellsEmptyFromAbsent(t *testing.T) {
 	t.Parallel()
 
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	fs.String("given", "", "")
+	fs.String("before", "", "")
 	fs.String("other", "", "")
 
 	if err := fs.Parse([]string{"--given", ""}); err != nil {
 		t.Fatal(err)
 	}
 
-	if !command.Named(fs, "given") || command.Named(fs, "other") {
-		t.Errorf("Named = %v for the flag given and %v for the one that was not",
-			command.Named(fs, "given"), command.Named(fs, "other"))
+	for name, want := range map[string]bool{"given": true, "before": false, "other": false} {
+		if got := command.Named(fs, name); got != want {
+			t.Errorf("Named(%q) = %v, want %v", name, got, want)
+		}
 	}
 }
 
@@ -187,10 +190,6 @@ func TestPolicyFlagLoad(t *testing.T) {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	good.Register(fs, " (required)")
 
-	if usage := fs.Lookup("policy").Usage; usage != "path to the committed policy document (required)" {
-		t.Errorf("--policy is described as %q", usage)
-	}
-
 	if err := fs.Parse([]string{"--policy", clitest.WritePolicy(t, smallest)}); err != nil {
 		t.Fatal(err)
 	}
@@ -211,6 +210,32 @@ func TestPolicyFlagLoad(t *testing.T) {
 
 	if string(raw) != smallest {
 		t.Errorf("Read = %q, want the document as written: %q", raw, smallest)
+	}
+}
+
+// TestSharedFlagsHelp holds what the flags several commands take say of
+// themselves. A text changed on purpose is changed in its golden too.
+func TestSharedFlagsHelp(t *testing.T) {
+	t.Parallel()
+
+	var (
+		help   bytes.Buffer
+		policy command.PolicyFlag
+		root   command.RootFlags
+	)
+
+	fs := flag.NewFlagSet("stele", flag.ContinueOnError)
+	fs.SetOutput(&help)
+	policy.Register(fs, " (required)")
+	root.Register(fs)
+	fs.String("inventories", "", command.InventoriesUsage)
+	fs.Usage()
+
+	// The flag package indents with a tab, which no text file of this
+	// tree holds.
+	got := strings.ReplaceAll(help.String(), "\t", "    ")
+	if want := clitest.MustRead(t, filepath.Join("testdata", "shared-flags.golden")); got != want {
+		t.Errorf("help =\n%s\nwant\n%s", got, want)
 	}
 }
 

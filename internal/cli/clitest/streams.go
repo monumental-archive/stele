@@ -35,6 +35,7 @@ func Sweep(tb testing.TB, run func(stdout, stderr io.Writer) int) {
 	var stdout, stderr sink
 	run(&stdout, &stderr)
 
+	//mutants:equivalent conditional_binary 5 == <= writes are counted up from none
 	if stdout.writes+stderr.writes == 0 {
 		tb.Fatalf("the run wrote nothing — a sweep over no writes proves nothing")
 	}

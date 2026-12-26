@@ -93,7 +93,7 @@ func (n *Node) Synopsis() string {
 		return entry(verbIndent, verbWidth, "stele "+n.Name, n.About)
 	}
 
-	longest := 0
+	var longest int
 	for _, name := range n.names() {
 		longest = max(longest, len(name))
 	}

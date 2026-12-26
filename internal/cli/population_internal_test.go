@@ -477,7 +477,7 @@ func TestDerivePopulationOneRepositoryFetchesNothing(t *testing.T) {
 func TestDerivePopulationTagPatternThatDoesNotCompile(t *testing.T) {
 	err := markReleaseTags(t.Context(), popEnv(t, popVisibleOrg()), &population.Document{}, "(")
 
-	got := clitest.Ended(t, err)
+	got := clitest.Ended(t.Context(), err)
 	if got.Code != command.ExitUsage || !strings.HasPrefix(got.Stderr, "derive population: tags.tagPattern: ") {
 		t.Fatalf("markReleaseTags = %+v, want a usage error naming the pattern", got)
 	}

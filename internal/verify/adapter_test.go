@@ -44,7 +44,7 @@ func TestLoadTrustAdapter(t *testing.T) {
 	}
 
 	if _, err := verify.LoadTrustAdapter([]byte("not json")); err == nil ||
-		!strings.Contains(err.Error(), "trusted root") {
+		!strings.HasPrefix(err.Error(), "trusted root: trust: ") {
 		t.Fatalf("LoadTrustAdapter(junk) = %v, want the trusted-root refusal", err)
 	}
 }
@@ -184,11 +184,13 @@ func TestTrustAdapterMeasures(t *testing.T) {
 	// digit changed is a different artifact, and the measurement must
 	// refuse rather than report a signer for bytes it did not cover.
 	other := "ac" + othernameDigest[2:]
-	if _, err := bv.MeasureBlob(upstreamBundle(t, "othername.sigstore.json"), other); err == nil {
+	if _, err := bv.MeasureBlob(upstreamBundle(t, "othername.sigstore.json"), other); err == nil ||
+		!strings.HasPrefix(err.Error(), "measure: trust: ") {
 		t.Error("MeasureBlob reported a signer for a digest the signature does not cover")
 	}
 
-	if _, err := bv.MeasureAttestation(upstreamBundle(t, "dsse.sigstore.json"), othernameDigest); err == nil {
+	if _, err := bv.MeasureAttestation(upstreamBundle(t, "dsse.sigstore.json"), othernameDigest); err == nil ||
+		!strings.HasPrefix(err.Error(), "measure: trust: ") {
 		t.Error("MeasureAttestation reported a signer for a statement about another artifact")
 	}
 

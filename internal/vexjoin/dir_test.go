@@ -64,7 +64,7 @@ func TestReadDir(t *testing.T) {
 			name: "two decisions, and what is not one",
 			holds: []func(*testing.T, string){
 				file("a.openvex.json", decisionFor("CVE-1")), file("README.md", "not a decision"),
-				directory("b.openvex.json"), file("c.openvex.json", decisionFor("CVE-2")),
+				directory("b.openvex.json"), directory("docs"), file("c.openvex.json", decisionFor("CVE-2")),
 			},
 			decide: 2,
 		},

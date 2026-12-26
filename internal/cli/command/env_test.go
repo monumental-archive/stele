@@ -203,17 +203,37 @@ func TestParse(t *testing.T) {
 
 			read := ""
 
+			// What the flag package would say for itself is not said: a
+			// refusal is written once, where every failure is.
+			var aside bytes.Buffer
+
 			endsAs(t, tt.want, func(_ context.Context, e *command.Env) error {
 				fs := flag.NewFlagSet("stele weigh", flag.ContinueOnError)
+				fs.SetOutput(&aside)
 				fs.StringVar(&read, "ox", "", "the ox")
 
 				return e.Parse(fs, tt.args)
 			})
 
-			if read != tt.read {
-				t.Errorf("--ox = %q, want %q", read, tt.read)
+			if read != tt.read || aside.Len() != 0 {
+				t.Errorf("--ox = %q, want %q; the flag set said %q", read, tt.read, aside.String())
 			}
 		})
+	}
+}
+
+// TestFlagsThatCannotBePrinted: the refusal says what could not be
+// written.
+func TestFlagsThatCannotBePrinted(t *testing.T) {
+	t.Parallel()
+
+	var stderr bytes.Buffer
+
+	code := ends(t.Context(), clitest.FailWriter{}, &stderr, func(_ context.Context, e *command.Env) error {
+		return e.Parse(flag.NewFlagSet("stele weigh", flag.ContinueOnError), []string{"-h"})
+	})
+	if want := "write the flags: sink closed\n"; code != command.ExitIO || stderr.String() != want {
+		t.Errorf("exit = %d, stderr %q, want %d and %q", code, stderr.String(), command.ExitIO, want)
 	}
 }
 
@@ -293,6 +313,7 @@ func TestEmitReport(t *testing.T) {
 		j.Check("acme/widget", "shipped").Diverged("it did not")
 		j.Check("acme/widget", "digest").DivergedFrom("a", "", "it moved")
 		j.Check("acme/widget", "level").DivergedFrom("", "b", "it was given one")
+		j.Check("acme/widget", "size").DivergedFrom("1", "2", "it grew")
 	})
 	blind := sealed(0, func(*report.Journal) {})
 
@@ -318,6 +339,7 @@ func TestEmitReport(t *testing.T) {
 			stdout: "verify: acme/widget: shipped: it did not\n" +
 				"verify: acme/widget: digest: it moved (expected \"a\", actual \"\")\n" +
 				"verify: acme/widget: level: it was given one (expected \"\", actual \"b\")\n" +
+				"verify: acme/widget: size: it grew (expected \"1\", actual \"2\")\n" +
 				"verify: FAIL\n",
 		}},
 		{"nothing to judge", blind, end{code: command.ExitBlind, stdout: "verify: CANNOT_JUDGE\n", stderr: cannot}},

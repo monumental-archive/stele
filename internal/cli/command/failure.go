@@ -81,25 +81,32 @@ func Interrupted(ctx context.Context) error {
 }
 
 // conclude writes a command's failure to stderr and returns the exit
-// code of its class. An error of no class is a refusal. Whatever an
-// interrupted run failed with, the interrupt is why. A failure that
-// cannot be written is an output failure whatever else it was. A
-// command asked for its flags has answered (flag.ErrHelp).
+// code of its class. Whatever an interrupted run failed with, the
+// interrupt is why. A failure that cannot be written is an output
+// failure whatever else it was. A command asked for its flags has
+// answered (flag.ErrHelp).
 func conclude(ctx context.Context, stderr io.Writer, err error) int {
-	if err == nil || errors.Is(err, flag.ErrHelp) {
+	switch {
+	case err == nil, errors.Is(err, flag.ErrHelp):
 		return ExitOK
+	case errors.Is(err, ErrReported):
+		return exitCode(err)
 	}
 
-	if !errors.Is(err, ErrReported) {
-		if cut := Interrupted(ctx); cut != nil {
-			err = cut
-		}
-
-		if _, werr := fmt.Fprintln(stderr, err); werr != nil {
-			return ExitIO
-		}
+	if cut := Interrupted(ctx); cut != nil {
+		err = cut
 	}
 
+	if _, werr := fmt.Fprintln(stderr, err); werr != nil {
+		return ExitIO
+	}
+
+	return exitCode(err)
+}
+
+// exitCode is the code of a failure's class. An error of no class is a
+// refusal.
+func exitCode(err error) int {
 	var (
 		usage  usageError
 		blind  blindError

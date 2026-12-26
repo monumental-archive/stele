@@ -7,6 +7,9 @@ import (
 	"github.com/monumental-archive/stele/internal/trust"
 )
 
+// digestAlg is what every digest the engine hands the adapter is.
+const digestAlg = "sha256"
+
 // TrustAdapter implements the engine's BundleVerifier over the trust
 // package: bundle parsing plus the org verification stance.
 type TrustAdapter struct {
@@ -39,7 +42,7 @@ func (a TrustAdapter) Attestation(bundleJSON []byte, id trust.Identity, sha256He
 		return nil, fmt.Errorf("attestation: %w", err)
 	}
 
-	v, err := a.Verifier.Verify(b, id, "sha256", sha256Hex)
+	v, err := a.Verifier.Verify(b, id, digestAlg, sha256Hex)
 	if err != nil {
 		return nil, fmt.Errorf("attestation: %w", err)
 	}
@@ -58,7 +61,7 @@ func (a TrustAdapter) AttestationFromWorkflow(
 		return nil, fmt.Errorf("attestation: %w", err)
 	}
 
-	v, err := a.Verifier.VerifyFromWorkflow(b, id, "sha256", sha256Hex)
+	v, err := a.Verifier.VerifyFromWorkflow(b, id, digestAlg, sha256Hex)
 	if err != nil {
 		return nil, fmt.Errorf("attestation: %w", err)
 	}
@@ -77,7 +80,7 @@ func (a TrustAdapter) Blob(bundleJSON []byte, id trust.Identity, sha256Hex strin
 		return nil, fmt.Errorf("blob: %w", err)
 	}
 
-	v, err := a.Verifier.VerifyBlob(b, id, "sha256", sha256Hex)
+	v, err := a.Verifier.VerifyBlob(b, id, digestAlg, sha256Hex)
 	if err != nil {
 		return nil, fmt.Errorf("blob: %w", err)
 	}
@@ -94,7 +97,7 @@ func (a TrustAdapter) MeasureBlob(bundleJSON []byte, sha256Hex string) (*trust.V
 		return nil, fmt.Errorf("measure: %w", err)
 	}
 
-	v, err := a.Verifier.MeasureBlob(b, "sha256", sha256Hex)
+	v, err := a.Verifier.MeasureBlob(b, digestAlg, sha256Hex)
 	if err != nil {
 		return nil, fmt.Errorf("measure: %w", err)
 	}
@@ -110,7 +113,7 @@ func (a TrustAdapter) MeasureAttestation(bundleJSON []byte, sha256Hex string) (*
 		return nil, fmt.Errorf("measure: %w", err)
 	}
 
-	v, err := a.Verifier.MeasureAttestation(b, "sha256", sha256Hex)
+	v, err := a.Verifier.MeasureAttestation(b, digestAlg, sha256Hex)
 	if err != nil {
 		return nil, fmt.Errorf("measure: %w", err)
 	}
