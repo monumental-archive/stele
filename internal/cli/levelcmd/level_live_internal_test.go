@@ -17,6 +17,7 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/level"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // rulesForge scripts the forge's effective-rules answer.
@@ -132,11 +133,21 @@ func TestGatherApprovalsBranches(t *testing.T) {
 		}
 	})
 
+	t.Run("as many revisions as the bound are read", func(t *testing.T) {
+		ev := &level.Evidence{Revisions: revs(200)}
+
+		la.gatherApprovals(t.Context(), ev, &approvalsForge{}, command.NewLatch(&strings.Builder{}))
+
+		if len(ev.Approvals) != 200 {
+			t.Errorf("%d revision(s) read, want all 200", len(ev.Approvals))
+		}
+	})
+
 	t.Run("the read bound is logged, never silent", func(t *testing.T) {
 		var buf strings.Builder
 
 		out := command.NewLatch(&buf)
-		ev := &level.Evidence{Revisions: revs(maxApprovalReads + 1)}
+		ev := &level.Evidence{Revisions: revs(201)}
 
 		la.gatherApprovals(t.Context(), ev, &approvalsForge{}, out)
 
@@ -144,8 +155,10 @@ func TestGatherApprovalsBranches(t *testing.T) {
 			t.Errorf("Approvals = %v, want nil past the bound", ev.Approvals)
 		}
 
-		if !strings.Contains(buf.String(), "exceed") {
-			t.Errorf("the bound was not logged:\n%s", buf.String())
+		const want = "level: 201 revisions exceed the 200-read bound for review history, so two-party review" +
+			" stays unevaluated\n"
+		if buf.String() != want {
+			t.Errorf("said %q, want %q", buf.String(), want)
 		}
 	})
 
@@ -201,6 +214,12 @@ func TestRecordSettlesReview(t *testing.T) {
 			want:  true,
 		},
 		{
+			name:  "rules that require more than one settle it too",
+			props: []string{review},
+			live:  &level.LiveRules{RequiredApprovals: 2},
+			want:  true,
+		},
+		{
 			name:  "the record alone settles nothing",
 			props: []string{review},
 			live:  nil,
@@ -218,6 +237,16 @@ func TestRecordSettlesReview(t *testing.T) {
 		if got := recordSettlesReview(tt.props, tt.live); got != tt.want {
 			t.Errorf("%s: recordSettlesReview = %v, want %v", tt.name, got, tt.want)
 		}
+	}
+}
+
+// TestAChainWithNoTipRecordsNothing: a measurement that reached no link
+// carries no control.
+func TestAChainWithNoTipRecordsNothing(t *testing.T) {
+	t.Parallel()
+
+	if got := tipProperties(&level.Evidence{Measured: &verify.Measured{}}); got != nil {
+		t.Errorf("tipProperties = %q, want none", got)
 	}
 }
 

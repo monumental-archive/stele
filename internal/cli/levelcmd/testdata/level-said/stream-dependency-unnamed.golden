@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+level: registry.example.test/atelier/loom:rolling: 111111111111: 1 artifact digest(s), 1 inventory attestation(s), 0 decision document(s)
+level: registry.example.test/atelier/loom:rolling: 1 advisory finding(s), 0 carrying a published decision
+level: measured 1 of atelier's repositories
+level: dependency atelier: DEPENDENCY SLSA_DEPENDENCY_LEVEL_1 [1:HELD 2:REFUTED 3:REFUTED 4:UNDETERMINED]
+level: PASS
+--- stderr

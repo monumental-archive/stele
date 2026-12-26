@@ -17,8 +17,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -120,15 +122,17 @@ func bare(digest string) string { return strings.TrimPrefix(digest, "sha256:") }
 // scriptedMeasurer proves exactly the bundles it was given, and
 // reports the identity each was signed under. A bundle it does not
 // know does not verify — which is the honest stand-in for a signature
-// that fails, and the branch that must never become evidence.
+// that fails, and the branch that must never become evidence. Neither
+// does one asked about by anything but bare sha256 hex, the shape the
+// live verifier takes.
 type scriptedMeasurer struct {
 	verify.BundleVerifier
 
 	proven map[string]*trust.Verified
 }
 
-func (m scriptedMeasurer) MeasureAttestation(raw []byte, _ string) (*trust.Verified, error) {
-	if v, ok := m.proven[string(raw)]; ok {
+func (m scriptedMeasurer) MeasureAttestation(raw []byte, digest string) (*trust.Verified, error) {
+	if v, ok := m.proven[string(raw)]; ok && sha256HexRE.MatchString(digest) {
 		return v, nil
 	}
 
@@ -179,6 +183,15 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 	invBundle, invVerified := signedBy("inventory", spdxStatement)
 	vexBundle, vexVerified := signedBy("decision", vexStatement)
 
+	const noInventory = "no attestation over the published digest 111111111111 or its 2 artifact digest(s) carries a" +
+		" dependency inventory (an SPDX or CycloneDX document)"
+
+	noneMine := fmt.Sprintf(
+		"2 attestation(s) were held over these digests and none verifies under the declared signer %q", streamSigner,
+	)
+
+	_, unparsed := jsonx.DecodeForeign[struct{}]([]byte("not a manifest"))
+
 	for _, tc := range []struct {
 		name string
 		// reader is the registry this run reads.
@@ -187,8 +200,8 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 		bundles map[string][]jsonx.Raw
 		attErr  error
 		proven  map[string]*trust.Verified
-		// want are clauses the surface's account must carry; none is
-		// the assertion that the surface was reached whole.
+		// want is the surface's whole account; none is the assertion that
+		// it was reached whole.
 		want []string
 		// inventoried is how many artifacts came out inventoried.
 		inventoried int
@@ -196,7 +209,9 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 		{
 			name:   "the registry cannot be asked what the tag names",
 			reader: clitest.ScriptedOCI{ResolveErr: errors.New("registry unreachable")},
-			want:   []string{"the registry could not be asked what " + streamRegistry + ":" + streamTag + " names"},
+			want: []string{
+				"the registry could not be asked what " + streamRegistry + ":" + streamTag + " names: registry unreachable",
+			},
 		},
 		{
 			name:   "the rolling tag names nothing yet",
@@ -206,21 +221,34 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 		{
 			name:   "the manifest the tag names cannot be read",
 			reader: clitest.ScriptedOCI{Resolved: indexDigest, IndexErr: errors.New("manifest unreachable")},
-			want:   []string{"that manifest could not be read"},
+			want:   []string{streamTag + " names " + indexDigest + " and that manifest could not be read: manifest unreachable"},
 		},
 		{
 			name:   "the manifest the tag names is not readable JSON",
 			reader: clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: "not a manifest"},
-			want:   []string{"that manifest could not be parsed"},
+			want: []string{
+				streamTag + " names " + indexDigest + " and that manifest could not be parsed:" +
+					" the manifest is not readable JSON: " + unparsed.Error(),
+			},
 		},
 		{
 			name:    "a published index whose store holds nothing at all",
 			reader:  clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 			bundles: map[string][]jsonx.Raw{},
 			want: []string{
-				"carries a dependency inventory (an SPDX or CycloneDX document)",
+				noInventory,
 				"2 of the 2 artifact digest(s) the publish names carry no attestation at all",
 			},
+		},
+		{
+			name:    "one artifact with no attestation beside one with its inventory",
+			reader:  clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
+			bundles: map[string][]jsonx.Raw{bare(amdDigest): {invBundle}},
+			proven:  map[string]*trust.Verified{"inventory": invVerified},
+			want: []string{
+				"1 of the 2 artifact digest(s) the publish names carry no attestation at all",
+			},
+			inventoried: 2,
 		},
 		{
 			name:    "the store itself refuses",
@@ -228,7 +256,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 			attErr:  errors.New("store unreachable"),
 			bundles: map[string][]jsonx.Raw{},
 			want: []string{
-				"carries a dependency inventory (an SPDX or CycloneDX document)",
+				noInventory,
 			},
 		},
 		{
@@ -240,8 +268,8 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 			},
 			proven: map[string]*trust.Verified{},
 			want: []string{
-				"carries a dependency inventory (an SPDX or CycloneDX document)",
-				"none verifies under the declared signer",
+				noInventory,
+				noneMine,
 			},
 		},
 		{
@@ -255,8 +283,8 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 				"stranger": {SAN: "https://forge.example.test/someone-else/flows/sign.yml@abc", Payload: []byte(spdxStatement)},
 			},
 			want: []string{
-				"carries a dependency inventory (an SPDX or CycloneDX document)",
-				"2 attestation(s) were held over these digests and none verifies under the declared signer",
+				noInventory,
+				noneMine,
 			},
 		},
 		{
@@ -271,7 +299,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 				"provenance": {SAN: streamSAN, Payload: []byte(provenanceStatementDoc)},
 			},
 			want: []string{
-				"carries a dependency inventory (an SPDX or CycloneDX document)",
+				noInventory,
 			},
 		},
 		{
@@ -285,7 +313,7 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 			proven: map[string]*trust.Verified{
 				"empty": {SAN: streamSAN, Payload: []byte(predicatelessStatement)},
 			},
-			want: []string{"carries a dependency inventory (an SPDX or CycloneDX document)"},
+			want: []string{noInventory},
 		},
 		{
 			name:   "an inventory but no decision document is a whole publish",
@@ -339,10 +367,8 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 
 			account := strings.Join(surface.Missing, " | ")
 
-			for _, want := range tc.want {
-				if !strings.Contains(account, want) {
-					t.Errorf("the account does not carry %q:\n%s", want, account)
-				}
+			if !slices.Equal(surface.Missing, tc.want) {
+				t.Errorf("the account is\n%s\nwant\n%s", account, strings.Join(tc.want, " | "))
 			}
 
 			// A decision document is never an absence of the publish
@@ -351,12 +377,14 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 				t.Errorf("the account names a missing decision document as an absence:\n%s", account)
 			}
 
-			if len(tc.want) == 0 && len(surface.Missing) > 0 {
-				t.Errorf("a whole publish still reported absences:\n%s", account)
-			}
-
 			if got := len(ev.Inventoried); got != tc.inventoried {
 				t.Errorf("%d artifact(s) inventoried, want %d (%v)", got, tc.inventoried, ev.Inventoried)
+			}
+
+			// What this run found no inventory for was not seen to have
+			// none.
+			if ev.Uninventoried != nil {
+				t.Errorf("uninventoried = %v, want none said to be", ev.Uninventoried)
 			}
 		})
 	}

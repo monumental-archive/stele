@@ -63,8 +63,9 @@ func (emptySigner) Check(context.Context) error { return nil }
 
 func (emptySigner) Sign(context.Context, []byte) ([]byte, error) { return []byte(`{}`), nil }
 
-// foundLedger links rev as the founding revision of acme/widget's main.
-func foundLedger(t *testing.T, r *gittest.Repo, rev string) {
+// foundLedger links rev as the founding revision of acme/widget's main,
+// recording the control given.
+func foundLedger(t *testing.T, r *gittest.Repo, rev, control string) {
 	t.Helper()
 
 	doc, err := policyfile.Load([]byte(clitest.Policy))
@@ -82,7 +83,7 @@ func foundLedger(t *testing.T, r *gittest.Repo, rev string) {
 		t.Fatal(err)
 	}
 
-	readAt, gated := "2026-08-15T00:00:00Z", "ORG_SOURCE_GATED"
+	readAt := "2026-08-15T00:00:00Z"
 	in := &emit.ChainInputs{
 		Owner: "acme", Repo: "widget", Ref: defaultBranch, Rev: rev, Genesis: true,
 		WorkflowRef:  strings.TrimPrefix(ledgerSigner, "https://github.com/"),
@@ -92,7 +93,7 @@ func foundLedger(t *testing.T, r *gittest.Repo, rev string) {
 		PolicyURI:    "https://github.com/acme/canon/blob/x/slsa/policy.json",
 		Claims: &claims.Payload{
 			RulesReadAt: &readAt, RulesetsUpdatedAt: &[]int64{1000000},
-			Controls: &[]chain.Control{{Property: &gated, Evidence: jsonx.Raw(`[{"rule":"live"}]`)}},
+			Controls: &[]chain.Control{{Property: &control, Evidence: jsonx.Raw(`[{"rule":"live"}]`)}},
 		},
 	}
 	git := &ledgerGit{Repo: repo, ledger: ledger, author: gitrepo.Author{Name: "t", Email: "t@example.com"}}

@@ -80,15 +80,23 @@ func TestLevelSourceSays(t *testing.T) {
 
 	widget := gittest.New(t)
 	founded := widget.Commit("feat: the first")
-	foundLedger(t, widget, founded)
+	foundLedger(t, widget, founded, "ORG_SOURCE_GATED")
 	tip := widget.Commit("fix: the second")
 
-	world := func(f gh.Forge) *levelEnv {
+	// reviewed records the control the forge's rules corroborate, so its
+	// review history is not read; unlinked has no ledger.
+	reviewed, unlinked := gittest.New(t), gittest.New(t)
+	reviewedAt := reviewed.Commit("feat: the first")
+	foundLedger(t, reviewed, reviewedAt, "ORG_SOURCE_TWO_PARTY_REVIEW")
+	unlinked.Commit("feat: the first")
+
+	over := func(r *gittest.Repo, f gh.Forge) *levelEnv {
 		e := levelWorld(t, f, nil)
-		e.fetches(t, "acme/widget", widget)
+		e.fetches(t, "acme/widget", r)
 
 		return e
 	}
+	world := func(f gh.Forge) *levelEnv { return over(widget, f) }
 	source := func(extra ...string) []string { return append([]string{"source", "--repo", "acme/widget"}, extra...) }
 	swaps := []string{founded, "FOUNDED", founded[:12], "FOUNDED", tip[:12], "TIP"}
 
@@ -120,6 +128,11 @@ func TestLevelSourceSays(t *testing.T) {
 		"source": {
 			e: world(governed).proves(signedMeasurer{}), args: source("--shield", shield), swaps: swaps,
 		},
+		"source-settled": {
+			e: over(reviewed, governed).proves(signedMeasurer{}), args: source(),
+			swaps: []string{reviewedAt[:12], "FOUNDED"},
+		},
+		"source-no-chain":   {e: over(unlinked, &levelForge{}), args: source()},
 		"source-unproven":   {e: world(refusing), args: source(), swaps: swaps},
 		"source-ungoverned": {e: world(&levelForge{}), args: source(), swaps: swaps},
 		"source-no-trust":   {e: untrusted, args: source()},
@@ -358,6 +371,7 @@ func TestLevelStreamSays(t *testing.T) {
 	vexBundle, vexVerified := signedBy("decision", vexStatement)
 	brokenBundle, brokenVerified := signedBy("broken", brokenVEXStatement)
 	provBundle, provVerified := signedBy("provenance", provenanceFor(t, indexDigest))
+	tornBundle, tornVerified := signedBy("no statement", "{{{")
 
 	whole := clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex}
 	world := func(reader clitest.ScriptedOCI, index ...jsonx.Raw) (*levelEnv, *storeForgeStream) {
@@ -368,6 +382,7 @@ func TestLevelStreamSays(t *testing.T) {
 
 		return streamEnv(t, f, reader, map[string]*trust.Verified{
 			"inventory": invVerified, "decision": vexVerified, "broken": brokenVerified, "provenance": provVerified,
+			"no statement": tornVerified,
 		}), f
 	}
 
@@ -382,10 +397,26 @@ func TestLevelStreamSays(t *testing.T) {
 	throttled, store := world(whole)
 	store.attErr = errors.New("store unreachable")
 
+	// Neither bundle over the index says anything of a dependency.
+	beside, _ := world(whole, provBundle, tornBundle)
+
+	single, _ := world(clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: `{}`}, provBundle)
+	unnamed, _ := world(clitest.ScriptedOCI{
+		Resolved: indexDigest, IndexJSON: `{"manifests":[{},{"digest":""},{"digest":"` + amdDigest + `"}]}`,
+	})
+
+	partial := &unreadForge{attErrs: map[string]error{bare(armDigest): errors.New("store unreachable")}}
+	partial.repos = []string{"loom"}
+	partly := streamEnv(t, partial, whole, nil)
+
 	over := func(track string) []string { return []string{track, "--org", "atelier", "--policy", policy} }
 
 	holdLevelSays(t, map[string]levelSays{
 		"stream-dependency":              {e: decided, args: over("dependency")},
+		"stream-dependency-beside":       {e: beside, args: over("dependency")},
+		"stream-dependency-unnamed":      {e: unnamed, args: over("dependency")},
+		"stream-build-single":            {e: single, args: over("build")},
+		"stream-build-partly":            {e: partly, args: over("build")},
 		"stream-dependency-broken":       {e: undecided, args: over("dependency")},
 		"stream-dependency-unresolved":   {e: unresolved, args: over("dependency")},
 		"stream-dependency-unread":       {e: unread, args: over("dependency")},
