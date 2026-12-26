@@ -6,6 +6,7 @@ package levelcmd
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -362,6 +363,101 @@ func TestEachBoardCellMeasuresItsOwnBranch(t *testing.T) {
 		if got, want := *clitest.DecodeReport(t, string(raw)).Subject, "acme/"+repo+"@refs/heads/"+branch; got != want {
 			t.Errorf("the cell is of %s, want %s", got, want)
 		}
+	}
+}
+
+// TestAPopulationOutlivesAMemberWithNoBranch: a repository that names no
+// branch, as an empty one does, is one member's history unread. The run
+// goes on, over a fold and over a board, and only a run that names that
+// one repository is refused.
+func TestAPopulationOutlivesAMemberWithNoBranch(t *testing.T) {
+	t.Parallel()
+
+	const unread = "level: acme/empty: history unreadable: the remote's HEAD names no branch" +
+		" — name the one to measure with --ref"
+
+	e := levelWorld(t, &levelForge{repos: []string{"empty", "widget"}}, nil)
+	e.NewGitSession = clitest.GitRemotes(t, map[string]*gittest.Repo{
+		"acme/widget": trunk(t), "acme/empty": gittest.New(t),
+	})
+
+	run := func(args ...string) clitest.Ran {
+		return clitest.RanIn(t.Context(), e.Env, e.over, append([]string{"level"}, args...))
+	}
+
+	if got := run("source", "--org", "acme"); got.Code != command.ExitBlind || len(says(got.Stdout, unread)) != 1 {
+		t.Errorf("the fold: %+v, want could-not-judge saying %q", got, unread)
+	}
+
+	dir := t.TempDir()
+
+	if got := run("--org", "acme", "--out-dir", dir); got.Code != command.ExitOK || len(says(got.Stdout, unread)) != 1 {
+		t.Errorf("the board: %+v, want it published, saying %q", got, unread)
+	}
+
+	for repo, want := range map[string]bool{"widget": true, "empty": false} {
+		raw, err := rootdir.ReadFile(dir, filepath.Join(repo, "source.shield.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if cell, err := level.DecodeShield(raw); err != nil || cell.Measured() != want {
+			t.Errorf("%s's source cell = %+v, %v, want measured %v", repo, cell, err, want)
+		}
+	}
+
+	alone := t.TempDir()
+
+	got := run("--repo", "acme/empty", "--out-dir", alone)
+	if want := "stele level: the remote's HEAD names no branch — name the one to measure with --ref\n"; got.Code !=
+		command.ExitUsage || got.Stderr != want {
+		t.Errorf("a board of the one repository: %+v, want exit %d saying %q", got, command.ExitUsage, want)
+	}
+
+	if left, err := os.ReadDir(alone); err != nil || len(left) != 0 {
+		t.Errorf("the refused board published %v, %v", left, err)
+	}
+}
+
+// TestAtLeastOverAPopulation: a repository that refutes the minimum is
+// found, and beside one that could not be judged the population was still
+// not covered.
+func TestAtLeastOverAPopulation(t *testing.T) {
+	t.Parallel()
+
+	unlinked := trunk(t)
+
+	for _, tt := range []struct {
+		name  string
+		repos map[string]*gittest.Repo
+		want  int
+		says  string
+	}{
+		{
+			name: "every one judged", repos: map[string]*gittest.Repo{"acme/widget": unlinked, "acme/gadget": unlinked},
+			want: command.ExitRefused, says: "FAIL",
+		},
+		{
+			name: "one not judged", repos: map[string]*gittest.Repo{"acme/widget": unlinked},
+			want: command.ExitBlind, says: "CANNOT_JUDGE",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := levelWorld(t, &levelForge{repos: []string{"gadget", "widget"}}, nil)
+			e.NewGitSession = clitest.GitRemotes(t, tt.repos)
+
+			got := clitest.RanIn(t.Context(), e.Env, e.over,
+				[]string{"level", "source", "--org", "acme", "--at-least", "1", "--json"})
+
+			doc := clitest.DecodeReport(t, got.Stdout)
+			if got.Code != tt.want || *doc.Verdict != tt.says || len(doc.Findings) != 1 ||
+				doc.Findings[0].Assertion != "at-least" {
+				t.Errorf("exit %d, %s with %+v, want %d, %s with the one at-least finding",
+					got.Code, *doc.Verdict, doc.Findings, tt.want, tt.says)
+			}
+		})
 	}
 }
 

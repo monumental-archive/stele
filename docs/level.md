@@ -149,7 +149,9 @@ is held to the higher. For a track with a minimum:
 
 Every such report also carries an `atLeast` fact saying what was asked.
 Blind is never "below", and reaching more than was asked is no
-divergence, because a level is an at-least claim.
+divergence, because a level is an at-least claim. Over a population a
+member that could not be judged still seals `CANNOT_JUDGE`, with the
+finding another member gave rise to in the report.
 
 The minimum is applied to a measurement that is already over, so it can
 add a finding or a could-not-judge and can never move the `level` fact.
@@ -215,8 +217,10 @@ The source track measures the branch the repository's own `HEAD` names,
 which git states in the fetch the history comes from; no name is
 assumed. The report's subject says which it was:
 `acme/widget@refs/heads/trunk`. `--ref` measures another. A repository
-named with `--repo` whose `HEAD` names no branch is refused, asking for
-`--ref`.
+named with `--repo` whose `HEAD` names no branch, as an empty one's does
+not, is refused, asking for `--ref`. Under `--org` it is one member whose
+history could not be read: the run says so and goes on, and its source
+cell is unmeasured.
 
 ## The source chain proves more than it contains
 
