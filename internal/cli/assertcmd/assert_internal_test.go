@@ -20,6 +20,7 @@ import (
 	"github.com/monumental-archive/stele/internal/chain/chaintest"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/gh/ghtest"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/trust"
 )
@@ -246,11 +247,12 @@ func blastSnapshot(t *testing.T) blastFiles {
 	dir := t.TempDir()
 	sbom := `{"spdxVersion": "SPDX-2.3"}`
 	digest := chain.SHA256Hex([]byte(sbom))
+	listing := string(clitest.MustMarshal(t, ghtest.Listing([]string{"app.spdx.json"}, nil)))
 
 	files := map[string]string{
 		"snap/acme/repos.json":                                  `[{"name": "widget"}]`,
 		"snap/acme/widget/tags.json":                            `["v1.0.0"]`,
-		"snap/acme/widget/releases/v1.0.0/assets.json":          `["app.spdx.json"]`,
+		"snap/acme/widget/releases/v1.0.0/assets.json":          listing,
 		"snap/acme/widget/releases/v1.0.0/assets/app.spdx.json": sbom,
 		"snap/acme/widget/attestations/" + digest + ".json":     `[{"bundle": 1}]`,
 		"policy.json": `{` + clitest.MinimalMembers + `, "evidence": {"sbomSuffix": ".spdx.json", ` +

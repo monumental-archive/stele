@@ -51,6 +51,11 @@ func (c Coords) Version() string { return strings.TrimPrefix(c.Tag, "v") }
 // release: what a source chain is verified for.
 func (c Coords) Repository() Repository { return Repository{Owner: c.Owner, Name: c.Repo} }
 
+// holds reports whether a trusted workflow lives in the repository under
+// verification, and so runs at a ref of its own. Any other is reached
+// through a commit-pinned uses:.
+func (c Coords) holds(workflow string) bool { return strings.HasPrefix(workflow, c.Slug()+"/") }
+
 // Repository names one repository and nothing else. A source chain
 // belongs to a branch and its links are signed per commit, before any
 // tag exists, so the chain walk takes this and a release cannot reach
@@ -216,16 +221,15 @@ func workflowSAN(workflow, ref string) string {
 	return serverURL + "/" + workflow + "@" + ref
 }
 
-// identityRef derives the exact ref a trusted workflow's certificate
-// carries for this release. A workflow living in the repository
-// UNDER verification runs as that repo's own workflow at the release
-// tag; a foreign consumer reaches it through a commit-pinned uses:.
+// identityRef derives the exact ref a verdict's or a decision's signer
+// carries for this release, whose statement names no ref: a workflow
+// living in the repository UNDER verification runs at the release tag.
 // Deterministic — never a try-each: which world applies is a fact of
 // the coordinates, and the commit binding is asserted separately via
 // the certificate's signer digest in both worlds.
 func identityRef(workflow string, c Coords, pin string) string {
-	if strings.HasPrefix(workflow, c.Slug()+"/") {
-		return "refs/tags/" + c.Tag
+	if c.holds(workflow) {
+		return tagRef(c.Tag)
 	}
 
 	return pin

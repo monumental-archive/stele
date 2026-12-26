@@ -18,7 +18,7 @@ import (
 )
 
 // TestVerifyReleasePasses drives the release mode over that world:
-// exit 0, and the report carries the folded source revision — the one
+// exit 0, and the report carries the source revision — the one
 // fact the orchestration layer reads back.
 func TestVerifyReleasePasses(t *testing.T) {
 	w := clitest.NewReleaseWorld()
@@ -51,6 +51,27 @@ func TestVerifyReleasePasses(t *testing.T) {
 
 	if doc.Population == nil || doc.Population.Size == nil || *doc.Population.Size != 2 {
 		t.Fatalf("population = %+v, want the two release subjects", doc.Population)
+	}
+}
+
+// TestVerifyReleaseWithNoDecision: a policy that declares no decision asks
+// for no SBOM, and says how far the subjects reach.
+func TestVerifyReleaseWithNoDecision(t *testing.T) {
+	w := clitest.NewReleaseWorld()
+
+	got := scriptedVerify(t, w.BV, w.Store).ran(t, []string{
+		"verify", "release", "--json",
+		"--policy", undecidedPolicy(t), "--trusted-root", clitest.NewInputs(t).Root,
+		"--repo", "acme/widget", "--tag", clitest.ReleaseTag, "--subjects", w.Manifests(t).Subjects,
+		"--signer-digest", clitest.SignerPin, "--machinery-digest", clitest.MachineryPin,
+	})
+	if got.Code != command.ExitOK {
+		t.Fatalf("%+v, want a pass", got)
+	}
+
+	if doc := clitest.DecodeReport(t, got.Stdout); factOf(doc, "coverage") != "listed" {
+		t.Errorf("coverage = %q, want listed: the policy says nothing of how a release states its contents",
+			factOf(doc, "coverage"))
 	}
 }
 

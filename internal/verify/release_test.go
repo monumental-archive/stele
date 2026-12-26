@@ -142,6 +142,17 @@ func (w *releaseWorld) plan() verify.SBOMs {
 	return verify.SBOMs{Assets: w.sboms, Planned: w.planned}
 }
 
+// published is the world's release as its caller read it: its tag at the
+// commit the provenance names, and its manifest stated.
+func (w *releaseWorld) published() *verify.Published {
+	return &verify.Published{Commit: srcRev, Contents: exactly(w.subjects), SBOMs: w.plan()}
+}
+
+// exactly is a release that states it shipped these subjects.
+func exactly(subjects []verify.Subject) verify.Contents {
+	return verify.Contents{Subjects: subjects, Coverage: verify.CoverageExact}
+}
+
 func (w *releaseWorld) run(t *testing.T) (*verify.ReleaseVerdict, error) {
 	t.Helper()
 	w.build(t)
@@ -155,7 +166,7 @@ func (w *releaseWorld) release(t *testing.T) (*verify.ReleaseVerdict, error) {
 	t.Helper()
 
 	return verify.Release(
-		t.Context(), loadPolicy(t), coords, w.subjects, w.plan(), pins, w.store.view(), fakeBV{}, discardLog,
+		t.Context(), loadPolicy(t), coords, w.published(), pins, w.store.view(), fakeBV{}, discardLog,
 	)
 }
 
@@ -211,7 +222,7 @@ func TestReleaseRunnerEnvironmentIsDeclared(t *testing.T) {
 	w.build(t)
 
 	if _, err := verify.Release(
-		t.Context(), declared.Verify(), coords, w.subjects, w.plan(), pins, w.store.view(), fakeBV{}, discardLog,
+		t.Context(), declared.Verify(), coords, w.published(), pins, w.store.view(), fakeBV{}, discardLog,
 	); err != nil {
 		t.Fatalf("Release = %v — a runner environment the policy lists must verify", err)
 	}
@@ -235,7 +246,8 @@ func TestReleaseWithoutDecisionPolicy(t *testing.T) {
 	p.Trust.Decision = nil
 
 	verdict, err := verify.Release(
-		t.Context(), p, coords, w.subjects, verify.SBOMs{}, pins, w.store.view(), fakeBV{}, discardLog,
+		t.Context(), p, coords, &verify.Published{Commit: srcRev, Contents: exactly(w.subjects)}, pins, w.store.view(),
+		fakeBV{}, discardLog,
 	)
 	if err != nil {
 		t.Fatalf("Release without a decision policy = %v", err)
@@ -319,7 +331,21 @@ func TestReleaseRefusals(t *testing.T) {
 			func(w *releaseWorld) {
 				dig(w.provStmt, "predicate", "buildDefinition", "externalParameters", "workflow")["ref"] = "refs/heads/main"
 			},
-			"does not match the release coordinates",
+			"verify: app.tar.gz: the build ran at refs/heads/main, and the policy admits refs/tags/v1.2.3",
+		},
+		{
+			"workflow names no ref",
+			func(w *releaseWorld) {
+				delete(dig(w.provStmt, "predicate", "buildDefinition", "externalParameters", "workflow"), "ref")
+			},
+			"verify: app.tar.gz: externalParameters.workflow names no ref",
+		},
+		{
+			"workflow that is not one",
+			func(w *releaseWorld) {
+				dig(w.provStmt, "predicate", "buildDefinition", "externalParameters")["workflow"] = []any{}
+			},
+			"verify: app.tar.gz: externalParameters.workflow: ",
 		},
 		{
 			"workflow repository is a fork",
@@ -327,21 +353,21 @@ func TestReleaseRefusals(t *testing.T) {
 				wf := dig(w.provStmt, "predicate", "buildDefinition", "externalParameters", "workflow")
 				wf["repository"] = "https://github.com/mallory/widget"
 			},
-			"does not match the release coordinates",
+			"does not match the release coordinates: repository",
 		},
 		{
 			"workflow path disagrees with the certificate",
 			func(w *releaseWorld) {
 				dig(w.provStmt, "predicate", "buildDefinition", "externalParameters", "workflow")["path"] = "other.yml"
 			},
-			"does not match the release coordinates",
+			"does not match the release coordinates: path",
 		},
 		{
-			"certificate build config ref is not the release tag",
+			"certificate build config ref is not the one stated",
 			func(w *releaseWorld) {
 				w.provExt.BuildConfigURI = "https://github.com/acme/widget/.github/workflows/publish.yml@refs/heads/main"
 			},
-			"does not match the release coordinates",
+			"does not match the release coordinates: configRef",
 		},
 		{
 			"provenance covers an unclaimed subject",
@@ -384,12 +410,12 @@ func TestReleaseRefusals(t *testing.T) {
 			"names the source repository",
 		},
 		{
-			"source revision is not a commit digest",
+			"source revision is not the tag's commit",
 			func(w *releaseWorld) {
 				deps := asList(dig(w.provStmt, "predicate", "buildDefinition")["resolvedDependencies"])
 				dig(asMap(deps[1]), "digest")["gitCommit"] = "not-a-revision"
 			},
-			"not a full commit digest",
+			"verify: app.tar.gz: provenance attests source revision not-a-revision, and v1.2.3 is commit " + srcRev,
 		},
 		{
 			"decision conclusion is not the required one",
@@ -446,39 +472,43 @@ func TestReleaseInputRefusals(t *testing.T) {
 		name     string
 		coords   verify.Coords
 		subjects []verify.Subject
+		commit   string
 		pins     verify.Pins
 		want     string
 	}{
 		{
 			"implausible tag",
 			verify.Coords{Owner: "acme", Repo: "widget", Tag: "1.2.3"},
-			valid, pins, "not a plausible release tag",
+			valid, srcRev, pins, "not a plausible release tag",
 		},
 		{
 			"implausible repo",
 			verify.Coords{Owner: "acme", Repo: "wi dget", Tag: "v1.2.3"},
-			valid, pins, "not a plausible repository",
+			valid, srcRev, pins, "not a plausible repository",
 		},
-		{"no subjects", coords, nil, pins, "an empty proof is not a proof"},
+		{"no subjects", coords, nil, srcRev, pins, "an empty proof is not a proof"},
 		{
 			"malformed subject digest", coords,
 			[]verify.Subject{{Name: "a", SHA256: "zz"}},
-			pins, "not 64 lowercase hex",
+			srcRev, pins, "not 64 lowercase hex",
 		},
 		{
 			"subject name with whitespace", coords,
 			[]verify.Subject{{Name: "a b", SHA256: digestHex([]byte("x"))}},
-			pins, "carries whitespace",
+			srcRev, pins, "carries whitespace",
 		},
-		{"short pin", coords, valid, verify.Pins{Signer: "abc", Machinery: machineryPin}, "40-hex"},
+		{"short pin", coords, valid, srcRev, verify.Pins{Signer: "abc", Machinery: machineryPin}, "40-hex"},
+		{"a tag at no commit", coords, valid, "", pins, `verify: "" is not the full commit v1.2.3 points at`},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
+			rel := &verify.Published{Commit: tt.commit, Contents: exactly(tt.subjects), SBOMs: w.plan()}
+
 			_, err := verify.Release(
-				t.Context(), loadPolicy(t), tt.coords, tt.subjects, w.plan(), tt.pins, w.store.view(), fakeBV{}, discardLog,
+				t.Context(), loadPolicy(t), tt.coords, rel, tt.pins, w.store.view(), fakeBV{}, discardLog,
 			)
 			if err == nil {
 				t.Fatal("Release accepted what it must refuse")
@@ -491,7 +521,7 @@ func TestReleaseInputRefusals(t *testing.T) {
 
 // TestReleaseStoreAndBundleFailures pins the fetch-side guards:
 // a digest the store cannot serve, an unreadable bundle, a payload
-// that is not a statement, and disagreeing revisions across bundles.
+// that is not a statement, and one bundle of several built elsewhere.
 func TestReleaseStoreAndBundleFailures(t *testing.T) {
 	t.Parallel()
 
@@ -535,11 +565,12 @@ func TestReleaseStoreAndBundleFailures(t *testing.T) {
 		}
 	})
 
-	t.Run("bundles disagree on the source revision", func(t *testing.T) {
+	t.Run("one bundle of two is built from another commit", func(t *testing.T) {
 		t.Parallel()
 
 		// Two provenance bundles, each covering one subject, attesting
-		// different revisions: subject coverage holds, the fold refuses.
+		// different revisions: subject coverage holds, and the one that is
+		// not the tag's commit is refused.
 		w := newReleaseWorld()
 		w.provStmt["subject"] = asList(w.provStmt["subject"])[:1]
 		w.build(t)
@@ -557,10 +588,13 @@ func TestReleaseStoreAndBundleFailures(t *testing.T) {
 		}}
 
 		_, err := verify.Release(
-			t.Context(), loadPolicy(t), coords, w.subjects, w.plan(), pins, store.view(), fakeBV{}, discardLog,
+			t.Context(), loadPolicy(t), coords, w.published(), pins, store.view(), fakeBV{}, discardLog,
 		)
-		if err == nil || !strings.Contains(err.Error(), "disagrees on the source revision") {
-			t.Errorf("Release error = %v, want the revision-fold refusal", err)
+
+		want := "verify: widget-1.2.3.spdx.json: provenance attests source revision " + leafRev +
+			", and v1.2.3 is commit " + srcRev
+		if err == nil || err.Error() != want {
+			t.Errorf("Release error = %v, want %q", err, want)
 		}
 	})
 

@@ -39,6 +39,7 @@ func enrPolicy(build bool) string {
 	if build {
 		doc += `, "build": {
 	    "buildTypes": {"https://actions.github.io/buildtypes/workflow/v1": {"externalParameterKeys": ["workflow"]}},
+	    "refs": ["refs/tags/{tag}"],
 	    "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
 	    "sourceRepository": "https://github.com/{owner}/{repo}",
 	    "targetLevel": "SLSA_BUILD_LEVEL_3", "runnerEnvironments": ["github-hosted"],

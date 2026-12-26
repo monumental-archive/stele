@@ -146,6 +146,7 @@ func TestEmitStreamGuards(t *testing.T) {
 func TestEmitVSARefusesAnUnnameablePolicy(t *testing.T) {
 	w := clitest.NewReleaseWorld()
 	e := scriptedEmit(t, w.BV, w.Store)
+	e.tagsRelease()
 
 	px := clitest.NewInputs(t)
 	manifests := w.Manifests(t)
@@ -155,7 +156,7 @@ func TestEmitVSARefusesAnUnnameablePolicy(t *testing.T) {
 	code := e.run(t.Context(), []string{
 		"emit", "vsa",
 		"--policy", px.Policy, "--trusted-root", px.Root,
-		"--repo", "acme/widget", "--tag", clitest.ReleaseTag,
+		"--repo", "acme/widget", "--tag", clitest.ReleaseTag, "--git-dir", "the-seam-names-it",
 		"--subjects", manifests.Subjects, "--sboms", manifests.SBOMs,
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}, &stdout, &stderr)

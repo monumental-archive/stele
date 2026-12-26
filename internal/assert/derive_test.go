@@ -59,7 +59,7 @@ func TestDeriveReleaseIsTheWalksReading(t *testing.T) {
 		t.Fatalf("DeriveRelease = %v", err)
 	}
 
-	if got := names(in.Subjects); !slices.Equal(got, deep.names) {
+	if got := names(in.Contents.Subjects); !slices.Equal(got, deep.names) {
 		t.Errorf("subjects = %v, the walk verified %v", got, deep.names)
 	}
 
@@ -110,7 +110,7 @@ func TestDeriveRelease(t *testing.T) {
 			t.Fatalf("DeriveRelease = %v", err)
 		}
 
-		if got := names(in.Subjects); !slices.Equal(got, []string{"widget-v1.0.0.tar.gz"}) {
+		if got := names(in.Contents.Subjects); !slices.Equal(got, []string{"widget-v1.0.0.tar.gz"}) {
 			t.Errorf("subjects = %v", got)
 		}
 
@@ -131,7 +131,7 @@ func TestDeriveRelease(t *testing.T) {
 			func(a string) bool { return a == "attestations-image.intoto.jsonl" })
 
 		in, logs, err := deriveOne(t, f)
-		if err != nil || len(in.Subjects) != 1 {
+		if err != nil || len(in.Contents.Subjects) != 1 {
 			t.Fatalf("DeriveRelease = %v, %v", in, err)
 		}
 

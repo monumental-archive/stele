@@ -81,16 +81,19 @@ func TestFullDepthOverADeclaredTrust(t *testing.T) {
 // passDeep accepts everything — the walk's own branch is under test.
 type passDeep struct{}
 
-func (passDeep) Release(context.Context,
-	verify.Coords, []verify.Subject, verify.SBOMs, verify.Pins, *verify.StoreView,
-) error {
+func (passDeep) Release(context.Context, verify.Coords, *verify.Published, verify.Pins, *verify.StoreView) error {
 	return nil
 }
 
 func (passDeep) VSA(context.Context,
-	verify.Coords, []verify.Subject, verify.Pins, *verify.StoreView, verify.EnrichmentDemand,
+	verify.Coords, verify.Contents, verify.Pins, *verify.StoreView, verify.EnrichmentDemand,
 ) error {
 	return nil
+}
+
+// TagCommit implements assert.TagResolver: every tag is at one commit.
+func (passDeep) TagCommit(context.Context, string, string, string) (string, error) {
+	return strings.Repeat("c", 40), nil
 }
 
 func (passDeep) SourceVSA(context.Context, verify.Coords, []byte, verify.Pins) error { return nil }
@@ -120,7 +123,7 @@ func deepWorld(t *testing.T, e *assertEnv, rewrite func(files map[string]string)
 	w := stageDeep(t, rewrite)
 
 	e.proves(attestorBV{})
-	e.reverifies(passDeep{})
+	e.passesDeep()
 	e.reads(clitest.SnapshotAt(t, w.snap))
 
 	return w
@@ -184,11 +187,11 @@ func TestEngineVerifierFailsClosed(t *testing.T) {
 	c := verify.Coords{Owner: "acme", Repo: "widget", Tag: "v1.0.0"}
 	pins := verify.Pins{Machinery: strings.Repeat("a", 40), Signer: strings.Repeat("b", 40)}
 
-	if rerr := ev.Release(t.Context(), c, nil, verify.SBOMs{}, pins, store); rerr == nil {
+	if rerr := ev.Release(t.Context(), c, &verify.Published{}, pins, store); rerr == nil {
 		t.Fatal("Release verified an empty subject list")
 	}
 
-	if verr := ev.VSA(t.Context(), c, nil, pins, store, verify.EnrichmentDemand{}); verr == nil {
+	if verr := ev.VSA(t.Context(), c, verify.Contents{}, pins, store, verify.EnrichmentDemand{}); verr == nil {
 		t.Fatal("VSA verified an empty subject list")
 	}
 }

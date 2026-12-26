@@ -55,8 +55,10 @@ func TestReleaseByTagDecodes(t *testing.T) {
 		  "html_url": "https://forge.example/acme/widget/releases/tag/v1.0.0", "draft": false,
 		  "assets": [
 		    {"name": "app-1.0.0-linux-amd64.tar.gz",
-		     "browser_download_url": "https://forge.example/d/app-1.0.0-linux-amd64.tar.gz"},
-		    {"name": "checksums.txt", "browser_download_url": "https://forge.example/d/checksums.txt"}]}`,
+		     "browser_download_url": "https://forge.example/d/app-1.0.0-linux-amd64.tar.gz", "size": 4096,
+		     "digest": "sha256:` + testHex + `"},
+		    {"name": "checksums.txt", "browser_download_url": "https://forge.example/d/checksums.txt",
+		     "size": 97, "digest": null}]}`,
 	}, nil)
 
 	release, found, err := client.ReleaseByTag(t.Context(), "acme", "widget", "v1.0.0")
@@ -68,8 +70,11 @@ func TestReleaseByTagDecodes(t *testing.T) {
 		ID: 42, Name: "v1.0.0 the release",
 		URL: "https://forge.example/acme/widget/releases/tag/v1.0.0",
 		Assets: []gh.ReleaseAsset{
-			{Name: "app-1.0.0-linux-amd64.tar.gz", URL: "https://forge.example/d/app-1.0.0-linux-amd64.tar.gz"},
-			{Name: "checksums.txt", URL: "https://forge.example/d/checksums.txt"},
+			{
+				Name: "app-1.0.0-linux-amd64.tar.gz", URL: "https://forge.example/d/app-1.0.0-linux-amd64.tar.gz",
+				Size: 4096, SHA256: testHex,
+			},
+			{Name: "checksums.txt", URL: "https://forge.example/d/checksums.txt", Size: 97},
 		},
 	}
 

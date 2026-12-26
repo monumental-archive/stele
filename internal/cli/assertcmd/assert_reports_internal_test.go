@@ -15,6 +15,7 @@ import (
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/gh/ghtest"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/workflow"
@@ -70,7 +71,7 @@ func TestEvidenceSays(t *testing.T) {
 	})
 	e := newAssertEnv(clitest.NewEnv(t))
 	e.proves(attestorBV{payload: okStatement})
-	e.reverifies(passDeep{})
+	e.passesDeep()
 	e.reads(clitest.SnapshotAt(t, deep.snap))
 
 	holdAssertSays(t, map[string]assertSays{
@@ -99,8 +100,9 @@ func TestThePolicyNamesTheDebtFile(t *testing.T) {
 	snap := clitest.EvidenceSnapshot(t, func(files map[string]string) {
 		files["policy.json"] = clitest.WithSections(t, files["policy.json"],
 			`"debtFile": `+string(clitest.MustMarshal(t, debt)))
-		files["snap/acme/widget/releases/v1.0.0/assets.json"] = `["evidence-manifest.json", "app.spdx.json", ` +
-			`"attestations-image.intoto.jsonl"]`
+		files["snap/acme/widget/releases/v1.0.0/assets.json"] = string(clitest.MustMarshal(t, ghtest.Listing([]string{
+			"evidence-manifest.json", "app.spdx.json", "attestations-image.intoto.jsonl",
+		}, nil)))
 	})
 	args := []string{"evidence", "--org", "acme", "--policy", snap.Policy, "--snapshot", snap.Dir}
 

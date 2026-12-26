@@ -29,7 +29,6 @@ import (
 const (
 	deepDecisionType = "https://acme.example/attestations/release-decision/v1"
 	deepBuildType    = "https://actions.github.io/buildtypes/workflow/v1"
-	deepSourceRev    = "9999999999999999999999999999999999999999"
 
 	deepVerifyPolicyJSON = `{
   "issuer": "https://token.example.com",
@@ -44,6 +43,7 @@ const (
   },
   "build": {
     "buildTypes": {"` + deepBuildType + `": {"externalParameterKeys": ["workflow"]}},
+    "refs": ["refs/tags/{tag}"],
     "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
     "sourceRepository": "https://github.com/{owner}/{repo}",
     "targetLevel": "SLSA_BUILD_LEVEL_3",
@@ -105,19 +105,18 @@ type engineDeep struct {
 }
 
 func (d *engineDeep) Release(
-	ctx context.Context, c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
-	store *verify.StoreView,
+	ctx context.Context, c verify.Coords, rel *verify.Published, pins verify.Pins, store *verify.StoreView,
 ) error {
-	_, err := verify.Release(ctx, d.vp, c, subjects, sboms, pins, store, acceptingBV{}, func(string, ...any) {})
+	_, err := verify.Release(ctx, d.vp, c, rel, pins, store, acceptingBV{}, func(string, ...any) {})
 
 	return err
 }
 
 func (d *engineDeep) VSA(
-	ctx context.Context, c verify.Coords, subjects []verify.Subject, pins verify.Pins,
+	ctx context.Context, c verify.Coords, contents verify.Contents, pins verify.Pins,
 	store *verify.StoreView, demand verify.EnrichmentDemand,
 ) error {
-	_, err := verify.VSA(ctx, d.vp, c, subjects, pins, store, acceptingBV{}, func(string, ...any) {}, demand)
+	_, err := verify.VSA(ctx, d.vp, c, contents, pins, store, acceptingBV{}, func(string, ...any) {}, demand)
 
 	return err
 }
@@ -146,7 +145,7 @@ func engineForge() *fakeForge {
         "externalParameters": {"workflow": {"repository": "https://github.com/acme/widget",
           "ref": "refs/tags/v1.0.0", "path": ".github/workflows/publish.yml"}},
         "resolvedDependencies": [{"uri": "git+https://github.com/acme/widget@refs/tags/v1.0.0",
-          "digest": {"gitCommit": "`+deepSourceRev+`"}}]
+          "digest": {"gitCommit": "`+tagSHA40+`"}}]
       },
       "runDetails": {"builder": {"id": "https://github.com/acme/signer/.github/workflows/sign.yml@`+signerPin40+`"}}
     }`)
