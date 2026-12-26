@@ -39,11 +39,15 @@ func FuzzReadLinks(f *testing.F) {
 		}
 
 		if directory {
-			_ = root.Mkdir(second, 0o700) //nolint:errcheck // a name no directory can hold is no entry in it
+			if err := root.Mkdir(second, 0o700); err != nil {
+				t.Logf("a name no directory can hold: %v", err)
+			}
 		}
 
 		for _, name := range []string{first, second} {
-			_ = root.WriteFile(name, note, 0o600) //nolint:errcheck // nor is one already a directory a file in it
+			if err := root.WriteFile(name, note, 0o600); err != nil {
+				t.Logf("a name no directory can hold, or one that is a directory: %v", err)
+			}
 		}
 
 		if err := root.Close(); err != nil {

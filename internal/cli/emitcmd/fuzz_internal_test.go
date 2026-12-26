@@ -7,6 +7,7 @@
 package emitcmd
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -42,8 +43,10 @@ func FuzzEnrichTreesRead(f *testing.F) {
 
 		// A name no tree can hold is still one the reader is asked for,
 		// so a file that cannot be laid out is read all the same.
-		if err := root.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-			_ = root.WriteFile(path, content, 0o600) //nolint:errcheck // see above: either tree is an input
+		if err := errors.Join(
+			root.MkdirAll(filepath.Dir(path), 0o700), root.WriteFile(path, content, 0o600),
+		); err != nil {
+			t.Logf("a name no directory can hold: %v", err)
 		}
 
 		trees := enrichTrees{
