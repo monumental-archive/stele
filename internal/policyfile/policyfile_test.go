@@ -134,6 +134,13 @@ func TestLoadMinimal(t *testing.T) {
 // TestLoadUnion: one document declaring every section loads, and each
 // section reaches the engine that judges by it as the document decoded
 // it — never dropped, never copied.
+// canaryMember is a blast-radius section whose canary is widget's
+// release at tag; releasesFromMember starts widget at v1.0.0.
+func canaryMember(tag string) string {
+	return `"blastRadius": {"osEcosystems": ["debian"], ` +
+		`"canary": {"repo": "widget", "tag": "` + tag + `", "advisory": "GHSA-1"}}`
+}
+
 func TestLoadUnion(t *testing.T) {
 	t.Parallel()
 
@@ -244,6 +251,13 @@ func TestLoadRefusals(t *testing.T) {
 				"a source verdict binds a signed tag, and this policy owes none",
 		},
 		{
+			"a canary before its repository's start",
+			document(issuerMember, trustMember, releasesFromMember, canaryMember("v0.9.0")),
+			"policy: blastRadius.canary names widget v0.9.0, which is before the repository's start: " +
+				"releasesFrom[widget] is v1.0.0 — a release before its start is never scanned, " +
+				"so the canary could never be found",
+		},
+		{
 			"a build target no declared attester reaches",
 			document(issuerMember, trustMember, buildMember, rootsMember(`"SLSA_BUILD_LEVEL_2"`)),
 			"policy: build.targetLevel demands SLSA_BUILD_LEVEL_3 but no slsaRootsOfTrust entry is trusted that far" +
@@ -345,6 +359,11 @@ func TestSpanningRulesAskOnlyDeclaredSections(t *testing.T) {
 			"class enrichment names with no build.enrichment",
 			document(issuerMember, trustMember, buildMember, evidenceMember("", `"enrichment": ["compiler"], `)),
 		},
+		{
+			"a canary at its repository's start",
+			document(issuerMember, trustMember, releasesFromMember, canaryMember("v1.0.0")),
+		},
+		{"a canary with no start declared", document(issuerMember, trustMember, canaryMember("v0.9.0"))},
 		{"targets with no roots of trust", document(issuerMember, trustMember, buildMember, sourceMember)},
 		{
 			// The adopter who publishes binaries and makes no source

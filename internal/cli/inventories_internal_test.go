@@ -569,6 +569,12 @@ func TestDeriveInventoriesUsage(t *testing.T) {
 		},
 		{"an unknown flag", base("", "--nope"), exitUsage, "flag provided but not defined: -nope"},
 		{
+			"the machinery version selects nothing, so it is no flag",
+			base("", "--machinery-version", "v1.0.0"),
+			exitUsage,
+			"flag provided but not defined: -machinery-version",
+		},
+		{
 			"a policy that does not load",
 			append(base("--policy"), "--policy", notAPolicy),
 			exitRefused,

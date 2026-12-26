@@ -459,6 +459,11 @@ func TestEmitSourceVSARefusals(t *testing.T) {
 		{name: "no clone", extra: []string{"--git-dir", ""}, code: exitUsage, want: "--git-dir is required"},
 		{name: "no output", extra: []string{"--out", ""}, code: exitUsage, want: "--out is required"},
 		{
+			name: "the machinery version selects nothing, so it is no flag", code: exitUsage,
+			extra: []string{"--machinery-version", "v1.0.0"},
+			want:  "flag provided but not defined: -machinery-version",
+		},
+		{
 			name: "an unreadable policy", extra: []string{"--policy", "/nonexistent"}, code: exitUsage,
 			want: "reading the policy (--policy):",
 		},
@@ -712,6 +717,12 @@ func TestEmitVSASourceVerdictRefusals(t *testing.T) {
 		{
 			"an envelope that does not verify", owed, garbage, nil, exitRefused,
 			"the published source verdict does not verify",
+		},
+		{
+			"the machinery version selects nothing, so it is no flag", owed, garbage,
+			[]string{"--machinery-version", "v1.0.0"},
+			exitUsage,
+			"flag provided but not defined: -machinery-version",
 		},
 		{"owed without a clone", owed, garbage, []string{"--git-dir", ""}, exitUsage, "--git-dir is required"},
 		{

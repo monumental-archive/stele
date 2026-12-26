@@ -120,6 +120,10 @@ func (d *Document) validate() error {
 		return err
 	}
 
+	if err := d.validateCanary(); err != nil {
+		return err
+	}
+
 	return d.validateReachable()
 }
 
@@ -169,6 +173,24 @@ func (d *Document) validateSourceVerdict() error {
 	if d.Evidence != nil && d.Evidence.SourceVerdictBundle != nil && d.Tags == nil {
 		return errors.New("evidence.sourceVerdictBundle is declared but the policy declares no tags section — " +
 			"a source verdict binds a signed tag, and this policy owes none")
+	}
+
+	return nil
+}
+
+// validateCanary holds the blast-radius canary to its repository's
+// start. The walk that must reproduce the canary reads judged releases
+// only, so a canary before the start is one no scan can ever find.
+func (d *Document) validateCanary() error {
+	if d.BlastRadius == nil || d.BlastRadius.Canary == nil {
+		return nil
+	}
+
+	repo, tag := *d.BlastRadius.Canary.Repo, *d.BlastRadius.Canary.Tag
+	if !d.ReleasesFrom.Judged(repo, tag) {
+		return fmt.Errorf("blastRadius.canary names %s %s, which is before the repository's start: "+
+			"releasesFrom[%s] is %s — a release before its start is never scanned, so the canary could never be found",
+			repo, tag, repo, d.ReleasesFrom[repo])
 	}
 
 	return nil

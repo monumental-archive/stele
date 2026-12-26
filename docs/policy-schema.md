@@ -167,6 +167,9 @@ the honest place to say so is where the document is read:
   declared: one vocabulary, stated twice and differently.
 - `evidence.sourceVerdictBundle` declared while `tags` is absent: a
   source verdict binds a signed tag, and the policy owes none.
+- `blastRadius.canary` naming a release before its repository's start in
+  `releasesFrom`: a release before the start is never scanned, so the
+  canary could never be found.
 - `build.targetLevel` or a protected branch's `targetLevel` above what
   any `slsaRootsOfTrust` entry is trusted to, where that map is
   declared: every judgment would cap below the demand.

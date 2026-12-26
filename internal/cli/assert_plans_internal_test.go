@@ -111,6 +111,11 @@ func TestAssertPlansUsageRefusals(t *testing.T) {
 			"--classes is required",
 		},
 		{
+			"the machinery version selects nothing, so it is no flag",
+			[]string{"--policy", plans.policy, "--classes", "wasm-npm", "--machinery-version", "v1.0.0"},
+			"flag provided but not defined: -machinery-version",
+		},
+		{
 			"an unreadable policy refuses",
 			[]string{"--policy", plans.policy + ".gone", "--classes", "wasm-npm"},
 			"no such file",
