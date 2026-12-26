@@ -27,7 +27,10 @@ type publishingForge struct {
 
 	tags     []string
 	attested []string
-	storeErr error
+	// predicate is what the store's statements claim, provenance where it
+	// is empty.
+	predicate string
+	storeErr  error
 	// listed is each release whose files were asked for.
 	listed []string
 }
@@ -48,7 +51,41 @@ func (f *publishingForge) Attestations(_ context.Context, _, _, digest string) (
 		return nil, f.storeErr
 	}
 
-	return []jsonx.Raw{jsonx.Raw(`{}`)}, nil
+	predicate := f.predicate
+	if predicate == "" {
+		predicate = provenanceType
+	}
+
+	return []jsonx.Raw{jsonx.Raw(statementBundle(predicate, digest))}, nil
+}
+
+// The predicate of build provenance, and of the attestation the forge
+// makes of every file of an immutable release, whoever built it.
+const (
+	provenanceType   = "https://slsa.dev/provenance/v1"
+	forgeReleaseType = "https://in-toto.io/attestation/release/v0.2"
+)
+
+// statementBundle is a Sigstore bundle whose statement names these digests
+// under this predicate, signed by nobody.
+func statementBundle(predicate string, digests ...string) string {
+	subjects := make([]string, 0, len(digests))
+	for _, d := range digests {
+		subjects = append(subjects, `{"name": "renamed", "digest": {"sha256": "`+d+`"}}`)
+	}
+
+	stmt := `{"_type": "https://in-toto.io/Statement/v1", "subject": [` + strings.Join(subjects, ", ") +
+		`], "predicateType": "` + predicate + `", "predicate": {}}`
+
+	return bundleHolding(base64.StdEncoding.EncodeToString([]byte(stmt)))
+}
+
+// bundleHolding is a Sigstore bundle with this payload in its envelope.
+func bundleHolding(payload string) string {
+	return `{"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", ` +
+		`"verificationMaterial": {"publicKey": {"hint": "nobody"}}, ` +
+		`"dsseEnvelope": {"payloadType": "application/vnd.in-toto+json", "payload": "` + payload + `", ` +
+		`"signatures": [{"sig": "AA=="}]}}`
 }
 
 // publishing is acme/widget with one release of two artifacts, each with
@@ -72,6 +109,7 @@ type listedRun struct {
 	deep    *fakeDeep
 	verdict bool
 	signer  string
+	debt    string
 
 	said []string
 }
@@ -106,8 +144,15 @@ func (r *listedRun) run(t *testing.T) (*report.Report, error) {
 		pol.Build = claiming(t, r.claims...)
 	}
 
-	return assert.Evidence(t.Context(), pol, repoPop(t, "acme/widget"), r.forge, nil, report.NewJournal(), nil, full,
-		func(format string, _ ...any) { r.said = append(r.said, format) })
+	debts, err := report.ParseDebt([]byte(r.debt), "debt.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return assert.Evidence(
+		t.Context(), pol, repoPop(t, "acme/widget"), r.forge, nil, report.NewJournal(debts...), nil, full,
+		func(format string, _ ...any) { r.said = append(r.said, format) },
+	)
 }
 
 // TestEvidenceWalkJudgesAReleaseWithNoManifest: a release whose every
@@ -163,6 +208,12 @@ func TestListedWalkFindings(t *testing.T) {
 
 		return f
 	}
+	forgeAttested := func() *publishingForge {
+		f := publishing()
+		f.predicate = forgeReleaseType
+
+		return f
+	}
 	refused := func(change func(*fakeDeep)) *fakeDeep {
 		d := &fakeDeep{}
 		change(d)
@@ -188,6 +239,13 @@ func TestListedWalkFindings(t *testing.T) {
 			want: []string{
 				"provenance: no provenance is published for a (sha256:" + named("a").SHA256 +
 					"); b (sha256:" + named("b").SHA256 + ")",
+			},
+		},
+		{
+			name: "artifacts only the forge attests", run: listedRun{forge: forgeAttested()},
+			want: []string{
+				"provenance: no provenance is published for a.tar.gz (sha256:" + named("a.tar.gz").SHA256 +
+					"); b.tar.gz (sha256:" + named("b.tar.gz").SHA256 + ")",
 			},
 		},
 		{name: "a file the build does not claim", run: listedRun{forge: withScript(), claims: []string{"*.tar.gz"}}},
@@ -262,27 +320,43 @@ func TestListedWalkReadsWhatTheReleaseCarries(t *testing.T) {
 		return "no provenance is published for " + strings.Join(names, "; ")
 	}
 	over := func(names ...string) string {
-		subjects := make([]string, 0, len(names))
+		digests := make([]string, 0, len(names))
 		for _, name := range names {
-			subjects = append(subjects, `{"name": "renamed", "digest": {"sha256": "`+named(name).SHA256+`"}}`)
+			digests = append(digests, named(name).SHA256)
 		}
 
-		stmt := `{"subject": [` + strings.Join(subjects, ", ") + `], "predicateType": "https://slsa.dev/provenance/v1"}`
-
-		return `{"dsseEnvelope": {"payload": "` + base64.StdEncoding.EncodeToString([]byte(stmt)) + `"}}`
+		return statementBundle(provenanceType, digests...)
 	}
 
-	for _, tt := range []struct{ name, proof, want string }{
-		{name: "one bundle over both", proof: over("a.tar.gz", "b.tar.gz")},
-		{name: "one a line", proof: over("a.tar.gz") + "\n" + over("b.tar.gz") + "\n"},
-		{name: "a bundle over one alone", proof: over("a.tar.gz"), want: bare("b.tar.gz")},
+	for _, tt := range []struct {
+		name, proof, want string
+		// handed is how many bundles full depth gives the engine.
+		handed int
+	}{
+		{name: "one bundle over both", proof: over("a.tar.gz", "b.tar.gz"), handed: 1},
+		{name: "one a line", proof: over("a.tar.gz") + "\n" + over("b.tar.gz") + "\n", handed: 2},
+		{name: "a bundle over one alone", proof: over("a.tar.gz"), want: bare("b.tar.gz"), handed: 1},
 		{
-			name: "a bundle that holds no payload", proof: `{"dsseEnvelope": {}}`,
+			name: "a bundle that signs a file", proof: `{"verificationMaterial": {}, "messageSignature": {}}`,
 			want: bare("a.tar.gz", "b.tar.gz"),
 		},
 		{
-			name: "a payload that is no statement", proof: `{"dsseEnvelope": {"payload": "!!"}}`,
-			want: bare("a.tar.gz", "b.tar.gz"),
+			name:  "a bundle in no version there is",
+			proof: strings.Replace(over("a.tar.gz", "b.tar.gz"), "bundle.v0.3", "bundle.v0", 1),
+			want:  bare("a.tar.gz", "b.tar.gz"), handed: 1,
+		},
+		{
+			name: "a statement with no predicate type", proof: bundleHolding("e30="),
+			want: bare("a.tar.gz", "b.tar.gz"), handed: 1,
+		},
+		{
+			name:  "a bundle of another predicate",
+			proof: statementBundle(forgeReleaseType, named("a.tar.gz").SHA256, named("b.tar.gz").SHA256),
+			want:  bare("a.tar.gz", "b.tar.gz"), handed: 1,
+		},
+		{
+			name: "a payload that is no statement", proof: bundleHolding("AAAA"),
+			want: bare("a.tar.gz", "b.tar.gz"), handed: 1,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -300,8 +374,8 @@ func TestListedWalkReadsWhatTheReleaseCarries(t *testing.T) {
 				t.Errorf("findings = %+v, want %q alone", found, tt.want)
 			}
 
-			if len(r.deep.released) != 1 || len(r.deep.released[0].Carried.Bundles) != strings.Count(tt.proof, "dsse") {
-				t.Errorf("the engine was handed %+v, want every bundle the release carries", r.deep.released)
+			if len(r.deep.released) != 1 || len(r.deep.released[0].Carried.Bundles) != tt.handed {
+				t.Errorf("the engine was handed %+v, want %d carried bundle(s)", r.deep.released, tt.handed)
 			}
 		})
 	}
@@ -395,5 +469,55 @@ func TestListedWalkJudgesFromTheStart(t *testing.T) {
 	const said = "assert: evidence: the policy declares no evidence section; each release is judged by %s"
 	if reads(r.said, said) != 1 {
 		t.Errorf("said %q, want which reading this is once", r.said)
+	}
+}
+
+// TestListedWalkAsksNothingOfAReleaseWithNoArtifact: a release that lists
+// no artifact owes nothing at either depth, whatever documents it holds,
+// and the run says so once. One the policy claims files of owes them.
+func TestListedWalkAsksNothingOfAReleaseWithNoArtifact(t *testing.T) {
+	t.Parallel()
+
+	for name, r := range map[string]*listedRun{
+		"presence": {}, "full": {deep: &fakeDeep{}, verdict: true},
+	} {
+		r.forge = &publishingForge{
+			listingForge: listing(map[string][]byte{"sbom.json": []byte(`{"spdxVersion": "SPDX-2.3"}`)}, "sbom.json"),
+			tags:         []string{"v1.0.0"},
+		}
+		// A written-down defect is stale only once its check was made and
+		// held.
+		r.debt = "widget@v1.0.0(provenance)\nwidget@v1.0.0(deep)\nwidget@v1.0.0(vsa:deep)\n"
+
+		rep, err := r.run(t)
+		if err != nil || !rep.Passed() {
+			t.Fatalf("%s: Evidence = %v, %v, want a pass", name, rep, err)
+		}
+
+		if doc := encoded(t, rep); strings.Contains(doc, "staleExceptions") {
+			t.Errorf("%s: a check was recorded for a release that owes none:\n%s", name, doc)
+		}
+
+		if reads(r.said, "assert: evidence: %s lists no artifact; nothing is owed") != 1 {
+			t.Errorf("%s: said %q, want once that nothing is owed", name, r.said)
+		}
+
+		if r.deep != nil && len(r.deep.released)+len(r.deep.judged) != 0 {
+			t.Errorf("%s: the engine was asked about a release with no artifact", name)
+		}
+	}
+
+	r := &listedRun{
+		forge: &publishingForge{listingForge: listing(nil), tags: []string{"v1.0.0"}}, claims: []string{"*.tar.gz"},
+	}
+
+	rep, err := r.run(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const want = "build.artifacts entry *.tar.gz names no asset of acme/widget@v1.0.0"
+	if found := rep.Findings(); len(found) != 1 || found[0].Assertion != "provenance" || found[0].Detail != want {
+		t.Errorf("findings = %+v, want %q alone", found, want)
 	}
 }

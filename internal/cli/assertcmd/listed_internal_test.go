@@ -4,6 +4,7 @@
 package assertcmd
 
 import (
+	"encoding/base64"
 	"maps"
 	"regexp"
 	"slices"
@@ -16,8 +17,20 @@ import (
 	"github.com/monumental-archive/stele/internal/gh/ghtest"
 )
 
+// provenanceOver is a Sigstore bundle, signed by nobody, whose statement
+// is build provenance for one digest.
+func provenanceOver(digest string) string {
+	stmt := `{"_type": "https://in-toto.io/Statement/v1", "subject": [{"digest": {"sha256": "` + digest + `"}}], ` +
+		`"predicateType": "https://slsa.dev/provenance/v1", "predicate": {}}`
+
+	return `{"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", ` +
+		`"verificationMaterial": {"publicKey": {"hint": "nobody"}}, ` +
+		`"dsseEnvelope": {"payloadType": "application/vnd.in-toto+json", "payload": "` +
+		base64.StdEncoding.EncodeToString([]byte(stmt)) + `", "signatures": [{"sig": "AA=="}]}}`
+}
+
 // listedSnapshot records acme/widget with one release of these files. The
-// store holds an attestation for each that attested names, and the bytes
+// store holds provenance for each that attested names, and the bytes
 // of the one named lost are not recorded.
 func listedSnapshot(t *testing.T, names, attested []string, lost string) string {
 	t.Helper()
@@ -41,7 +54,7 @@ func listedSnapshot(t *testing.T, names, attested []string, lost string) string 
 
 		held := `[]`
 		if slices.Contains(attested, name) {
-			held = `[{}]`
+			held = `[` + provenanceOver(chain.SHA256Hex(content)) + `]`
 		}
 
 		tree["acme/widget/attestations/"+chain.SHA256Hex(content)+".json"] = held

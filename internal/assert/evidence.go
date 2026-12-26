@@ -9,7 +9,7 @@
 // A policy that declares no evidence section says nothing of how a
 // release states its contents, so each release is judged by what the
 // forge lists instead (stele#771): provenance is published for every
-// artifact and, at full depth, the release verifies as `stele verify
+// artifact it lists and, at full depth, the release verifies as `stele verify
 // release` verifies it.
 //
 // The two report-not-fail categories are typed, not interchangeable
@@ -31,11 +31,14 @@ import (
 
 	"github.com/monumental-archive/stele/internal/dsse"
 	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/intoto"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/population"
+	"github.com/monumental-archive/stele/internal/provenance"
 	"github.com/monumental-archive/stele/internal/report"
+	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/vsa"
 )
@@ -248,45 +251,35 @@ func (w *listedWalk) run(ctx context.Context, repos []string, origin verify.Orig
 	return nil
 }
 
-// release asks whether an attestation is published for every artifact of
-// one release, and at full depth whether the release verifies. A claim
-// the release does not hold is a finding; every other refusal is a read
-// this run could not make, and never a shorter list.
+// release asks whether provenance is published for every artifact of one
+// release, and at full depth whether the release verifies. A claim the
+// release does not hold is a finding; every other refusal is a read this
+// run could not make, and never a shorter list. A release that lists no
+// artifact published nothing to verify, so nothing is asked of it.
 func (w *listedWalk) release(ctx context.Context, rel *ReleaseView) error {
 	subject := rel.subject()
-	provenance := w.check(subject, assertProvenance)
 
 	in, err := ListedRelease(ctx, rel, w.build)
-	if err != nil {
-		var claim *claimError
-		if !errors.As(err, &claim) {
-			return blind(assertProvenance, subject, "published files", err)
-		}
 
-		provenance.Diverged(claim.Error())
+	var claim *claimError
+
+	switch {
+	case errors.As(err, &claim):
+		w.check(subject, assertProvenance).Diverged(claim.Error())
+
+		return nil
+	case err != nil:
+		return blind(assertProvenance, subject, "published files", err)
+	case len(in.Contents.Subjects) == 0:
+		w.log("assert: evidence: %s lists no artifact; nothing is owed", subject)
 
 		return nil
 	}
 
 	w.log("assert: evidence: %s", subject)
 
-	carried := byDigest(in.Carried.Bundles)
-
-	var bare []string
-
-	for _, s := range in.Contents.Subjects {
-		stored, err := rel.store.Bundles(ctx, rel.at.Slug(), s.SHA256)
-		if err != nil {
-			return blind(assertProvenance, subject, "attestations in the store", err)
-		}
-
-		if published := slices.Concat(stored, carried[s.SHA256]); len(published) == 0 {
-			bare = append(bare, s.Name+" (sha256:"+s.SHA256+")")
-		}
-	}
-
-	if len(bare) > 0 {
-		provenance.Diverged("no provenance is published for " + strings.Join(bare, "; "))
+	if err := w.provenancePublished(ctx, rel, in); err != nil {
+		return err
 	}
 
 	if w.full == nil {
@@ -296,37 +289,64 @@ func (w *listedWalk) release(ctx context.Context, rel *ReleaseView) error {
 	return w.fullDepth(ctx, rel, in)
 }
 
-// byDigest files the bundles a release carries under each digest their
-// statements name, which is how the store files its own. One that holds
-// no statement names nothing.
-func byDigest(bundles []verify.StoredBundle) map[string][]verify.StoredBundle {
-	out := map[string][]verify.StoredBundle{}
+// provenancePublished asks that each subject has a provenance statement in
+// the attestation store or in a bundle the release carries, and names each
+// that has none. Any other attestation is not one: a forge attests the
+// files of a release itself, whoever built them.
+func (w *listedWalk) provenancePublished(ctx context.Context, rel *ReleaseView, in *ReleaseInputs) error {
+	subject := rel.subject()
+	published := w.check(subject, assertProvenance)
+	carried := map[string]bool{}
 
-	for _, b := range bundles {
-		stmt, ok := statementIn(b)
-		if !ok {
-			continue
-		}
-
-		for _, s := range stmt.Subject {
-			digest := s.Digest["sha256"]
-			out[digest] = append(out[digest], b)
+	for _, b := range in.Carried.Bundles {
+		if stmt, ok := provenanceIn(b); ok {
+			for _, s := range stmt.Subject {
+				carried[s.Digest[intoto.AlgSHA256]] = true
+			}
 		}
 	}
 
-	return out
+	var bare []string
+
+	for _, s := range in.Contents.Subjects {
+		stored, err := rel.store.Bundles(ctx, rel.at.Slug(), s.SHA256)
+		if err != nil {
+			return blind(assertProvenance, subject, "attestations in the store", err)
+		}
+
+		held := slices.ContainsFunc(stored, func(b verify.StoredBundle) bool {
+			_, ok := provenanceIn(b)
+
+			return ok
+		})
+
+		if !held && !carried[s.SHA256] {
+			bare = append(bare, s.Name+" (sha256:"+s.SHA256+")")
+		}
+	}
+
+	if len(bare) > 0 {
+		published.Diverged("no provenance is published for " + strings.Join(bare, "; "))
+	}
+
+	return nil
 }
 
-// statementIn is what one bundle says, read and not verified.
-func statementIn(b verify.StoredBundle) (*stmtSubjects, bool) {
-	line, err := jsonx.DecodeForeign[bundleLine](b.Bundle)
-	if err != nil || line.DSSEEnvelope == nil || line.DSSEEnvelope.Payload == nil {
+// provenanceIn is the statement of a bundle that claims to be provenance,
+// by the peek the verifier chooses the bundles it opens with. Nothing here
+// is verified. A bundle that holds no statement claims nothing.
+func provenanceIn(b verify.StoredBundle) (*intoto.Statement, bool) {
+	payload, err := trust.PeekStatement(b.Bundle)
+	if err != nil {
 		return nil, false
 	}
 
-	stmt, err := decodeStatement(*line.DSSEEnvelope.Payload)
+	stmt, err := intoto.Parse(payload)
+	if err != nil || stmt.PredicateType == nil || *stmt.PredicateType != provenance.PredicateType {
+		return nil, false
+	}
 
-	return stmt, err == nil
+	return stmt, true
 }
 
 // sourceVerdictPresent judges the source-verdict obligation at
@@ -616,7 +636,17 @@ func (w *evidenceWalk) storeHasVSA(ctx context.Context, rel *ReleaseView, digest
 	}
 
 	for _, sb := range stored {
-		if stmt, ok := statementIn(sb); ok && stmt.PredicateType != nil && *stmt.PredicateType == vsa.PredicateType {
+		line, err := jsonx.DecodeForeign[bundleLine](sb.Bundle)
+		if err != nil || line.DSSEEnvelope == nil || line.DSSEEnvelope.Payload == nil {
+			continue
+		}
+
+		stmt, err := decodeStatement(*line.DSSEEnvelope.Payload)
+		if err != nil {
+			continue
+		}
+
+		if stmt.PredicateType != nil && *stmt.PredicateType == vsa.PredicateType {
 			return true, nil
 		}
 	}

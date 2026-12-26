@@ -246,13 +246,14 @@ stele assert evidence --repo acme/widget --policy policy.json
 stele assert evidence --repo acme/widget --policy policy.json --depth full
 ```
 
-The first asks that an attestation is published for every artifact the
-forge lists, in the attestation store or among the release's own files,
-and verifies nothing. The second verifies each release as
+The first asks that provenance is published for every artifact the forge
+lists, in the attestation store or among the release's own files, and
+verifies nothing. The second verifies each release as
 `stele verify release` does. An artifact with no provenance is a finding
 (exit 1); a file or an attestation the run could not read is exit 4,
-never a pass. Where a release also holds files your build does not make,
-`build.artifacts` says which ones it does.
+never a pass. A release that lists no artifact owes nothing. Where a
+release also holds files your build does not make, `build.artifacts`
+says which ones it does.
 
 ### Keeping the policy loadable across a pin bump
 
