@@ -31,6 +31,7 @@ import (
 	"flag"
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"github.com/monumental-archive/stele/internal/board"
 	"github.com/monumental-archive/stele/internal/cli/command"
@@ -125,7 +126,7 @@ func levelBoard(ctx context.Context, e *levelEnv, args []string) error {
 		return err
 	}
 
-	drift, err := opts.compare(b, out)
+	drift, err := opts.compare(b, lowered, out)
 	if err != nil {
 		return err
 	}
@@ -202,8 +203,9 @@ func (opts *boardArgs) publish(
 
 // compare holds the measured board against the published one, when
 // the run was given one, naming every cell that drifts. It returns
-// them.
-func (opts *boardArgs) compare(b board.Board, out *command.Latch) ([]board.Drift, error) {
+// them. A lowered cell is not one: the run could not see it, so it has
+// nothing to hold against what was published, and it has been named.
+func (opts *boardArgs) compare(b board.Board, lowered []board.Cell, out *command.Latch) ([]board.Drift, error) {
 	if opts.published == "" {
 		return nil, nil
 	}
@@ -212,6 +214,8 @@ func (opts *boardArgs) compare(b board.Board, out *command.Latch) ([]board.Drift
 	if err != nil {
 		return nil, command.AsOutput(fmt.Errorf("level: %w", err))
 	}
+
+	drift = slices.DeleteFunc(drift, func(d board.Drift) bool { return slices.Contains(lowered, d.Cell) })
 
 	for _, d := range drift {
 		out.Logf("level: drift: %s", d)
