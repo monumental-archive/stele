@@ -133,6 +133,53 @@ func TestVerifyReleaseReadsAReleaseWithNoManifest(t *testing.T) {
 	}
 }
 
+// TestVerifyReleaseHoldsAManifestExactly: a policy that says how a release
+// states its contents has the release's own manifest read, and nothing
+// listed.
+func TestVerifyReleaseHoldsAManifestExactly(t *testing.T) {
+	const signer = "https://github.com/acme/signer/.github/workflows/sign.yml@" + clitest.RecordedSigner
+
+	staged := stageDerived(t, fixedTags{sha: clitest.ReleaseRev}, nil)
+	doc := clitest.PolicyObject(t, clitest.MustRead(t, staged.policy))
+	doc["trust"] = clitest.PolicyObject(t, clitest.MustRead(t, undecided(t)))["trust"]
+
+	raw := []byte(`{"prepared": "the recorded release's"}`)
+	bv := clitest.NewReleaseWorld().BV
+	prov := *bv.ByRaw[`{"prepared": "provenance"}`]
+	prov.Raw, prov.SAN, prov.Digests = raw, signer, map[string]bool{clitest.RecordedSHA: true}
+	prov.Extensions.BuildSignerDigest = clitest.RecordedSigner
+	prov.Extensions.BuildConfigURI = strings.ReplaceAll(prov.Extensions.BuildConfigURI, clitest.ReleaseTag, "v1.0.0")
+
+	stmt := clitest.PolicyObject(t, strings.NewReplacer(clitest.ReleaseTag, "v1.0.0", clitest.SignerPin,
+		clitest.RecordedSigner).Replace(string(prov.Statement)))
+	stmt["subject"] = []any{
+		map[string]any{"name": "app.tar.gz", "digest": map[string]any{"sha256": clitest.RecordedSHA}},
+	}
+	prov.Statement = clitest.MustMarshal(t, stmt)
+	bv.ByRaw[string(raw)] = &prov
+
+	e := staged.env(t, bv)
+	e.NewStore = func(bool) verify.Store {
+		return clitest.MapStore{clitest.RecordedSHA: {{URI: "https://store.example/prov", Bundle: raw}}}
+	}
+
+	args := []string{
+		"verify", "release", "--policy", clitest.WritePolicy(t, string(clitest.MustMarshal(t, doc))),
+		"--trusted-root", staged.root, "--repo", "acme/widget", "--tag", "v1.0.0",
+	}
+
+	got := e.ran(t, args)
+	if got.Code != command.ExitOK ||
+		!strings.HasSuffix(got.Stdout, "opened over 1 subject(s), the release's manifest exactly\n") {
+		t.Fatalf("%+v, want the manifest's one subject, exactly", got)
+	}
+
+	rep := clitest.DecodeReport(t, e.ran(t, append(args, "--json")).Stdout)
+	if factOf(rep, "coverage") != "exact" || factOf(rep, "subjects") != "manifest" {
+		t.Errorf("coverage %q, subjects %q, want exact and manifest", factOf(rep, "coverage"), factOf(rep, "subjects"))
+	}
+}
+
 // TestVerifyReleaseWithNoManifestRefusals: a list the forge could not give
 // whole, and a claim that names nothing, are no list to verify.
 func TestVerifyReleaseWithNoManifestRefusals(t *testing.T) {
