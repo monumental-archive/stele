@@ -67,6 +67,47 @@ func TestPlantedStandInActsItsSpec(t *testing.T) {
 	}
 }
 
+// TestTheBinaryItselfIsNoStandIn: planting makes a stand-in of the
+// symlink alone, so the test binary started as itself runs its suite.
+// Go's fuzz engine starts each of its workers so.
+func TestTheBinaryItselfIsNoStandIn(t *testing.T) {
+	t.Parallel()
+
+	standin.Plant(t, "tool", &standin.Spec{})
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := exec.CommandContext(t.Context(), exe, "-test.run=^$").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "PASS") {
+		t.Fatalf("the test binary, started as itself = %v: %s, want its suite to pass", err, out)
+	}
+}
+
+// TestAStandInActsUnderAnyOtherName: a name that sorts before the test
+// binary's and one that sorts after it are both a stand-in's, so the two
+// names are told apart by being the same or not, never by their order.
+// Each is started with arguments the test binary would run an empty
+// suite on, so a wrong answer ends instead of planting again.
+func TestAStandInActsUnderAnyOtherName(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"a-tool", "z-tool"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := standin.Plant(t, name, &standin.Spec{Stdout: "canned\n"})
+
+			out, err := exec.CommandContext(t.Context(), filepath.Join(dir, name), "-test.run=^$").Output()
+			if err != nil || string(out) != "canned\n" {
+				t.Fatalf("the stand-in %s = %q, %v, want its own answer", name, out, err)
+			}
+		})
+	}
+}
+
 // TestBareNameResolvesThroughPATH: a runner with no explicit path
 // starts the tool by bare name, so os.Args[0] carries no directory and
 // the stand-in must find its data the way the exec layer found it.
@@ -189,7 +230,7 @@ func TestACallsEnvironmentIsRecorded(t *testing.T) {
 	t.Parallel()
 
 	dir := standin.Plant(t, "tool", &standin.Spec{})
-	added := []string{standin.Env + "=1", "FIRST=two\nlines", "SECOND="}
+	added := []string{"FIRST=two\nlines", "SECOND="}
 
 	cmd := exec.CommandContext(t.Context(), filepath.Join(dir, "tool"), "push", "a b")
 	cmd.Env = append(os.Environ(), added...)

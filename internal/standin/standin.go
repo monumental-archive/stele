@@ -14,12 +14,14 @@
 // (stele#641).
 //
 // Each package that plants a stand-in calls Main from its TestMain.
-// When the test binary was started as a stand-in, Main acts and the
-// tests never run; otherwise it runs the tests. Planting a stand-in
-// marks the environment, so that every child of this binary acts. What
-// a stand-in does is read from a data file beside the symlink — never from the
-// environment, because parallel tests cannot set it — and the stand-in
-// finds it from the name it was started under, os.Args[0].
+// A stand-in is known by the name it was started under, os.Args[0]:
+// started under its own file's name, the process is the test binary,
+// whoever started it (a fuzz worker is its child), and Main runs the
+// tests; under any other name it was started through a planted symlink,
+// and Main acts and the tests never run. What a stand-in does is read
+// from a data file beside the symlink, found from that same name —
+// never from the environment, which parallel tests cannot set and a
+// runner may replace.
 //
 // A Spec says what a stand-in does with a call. It holds one answer
 // (output, error output, exit status) per named argument and one for
@@ -45,13 +47,6 @@ import (
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/rootdir"
 )
-
-// Env is the variable that tells a test binary it was started as a
-// stand-in, by being there: its value says nothing. Planting sets it
-// before a test can start one, so every process a test starts from then
-// on inherits it; a runner that scrubbed its child's environment would
-// lose it, and none here does.
-const Env = "STELE_TEST_STANDIN"
 
 // The two data files beside a planted stand-in.
 const (
@@ -130,13 +125,31 @@ type Spec struct {
 
 // Main is a package's TestMain body: os.Exit(standin.Main(m)).
 func Main(m *testing.M) int {
+	exe, err := testBinary()
+	//mutants:unreachable empty_block 16 {...} {} go test keeps the file of a binary it runs
+	if err != nil {
+		log.Printf("standin: finding this test binary: %v", err)
+
+		return exitLost
+	}
+
 	// The suite runs only where this process is known not to be a
 	// stand-in: one that ran it would plant stand-ins of its own.
-	if _, planted := os.LookupEnv(Env); !planted {
+	if filepath.Base(os.Args[0]) == filepath.Base(exe) {
 		return m.Run()
 	}
 
 	return Act(os.Args[0], os.Args[1:], os.Stdout, os.Stderr)
+}
+
+// testBinary is the path of this test binary's own file. A stand-in's is
+// the same: macOS names a process by the symlink it was started through,
+// so the links are resolved.
+func testBinary() (string, error) {
+	started, startErr := os.Executable()
+	exe, linkErr := filepath.EvalSymlinks(started)
+
+	return exe, errors.Join(startErr, linkErr)
 }
 
 // Plant puts a stand-in named name into a fresh temporary directory
@@ -154,10 +167,10 @@ func Plant(tb testing.TB, name string, s *Spec) string {
 }
 
 // plant writes the stand-in's data files into dir, then the symlink to
-// this test binary, and marks the environment its children inherit.
+// this test binary.
 func plant(dir, name string, s *Spec) error {
-	exe, err := os.Executable()
-	//mutants:unreachable empty_block 16 {...} {} os.Executable names any running binary
+	exe, err := testBinary()
+	//mutants:unreachable empty_block 16 {...} {} go test keeps the file of a binary it runs
 	if err != nil {
 		return fmt.Errorf("finding this test binary: %w", err)
 	}
@@ -178,12 +191,6 @@ func plant(dir, name string, s *Spec) error {
 
 	if err := os.Symlink(exe, filepath.Join(dir, name)); err != nil {
 		return fmt.Errorf("linking the test binary: %w", err)
-	}
-
-	//mutants:equivalent string_literal 27 "" "mutated" the variable is read for its presence, never its value
-	//mutants:unreachable empty_block 43 {...} {} os.Setenv cannot fail on these constants
-	if err := os.Setenv(Env, ""); err != nil {
-		return fmt.Errorf("marking the environment: %w", err)
 	}
 
 	return nil
