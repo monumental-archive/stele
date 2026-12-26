@@ -36,9 +36,31 @@ import (
 func liveRefusal(t *testing.T, respond func(http.ResponseWriter)) error {
 	t.Helper()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	return refusalOf(t, httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		respond(w)
-	}))
+	})))
+}
+
+// linkRefusal is the same for a store that lists its one attestation by
+// address (stele#763), where every address answers status.
+func linkRefusal(t *testing.T, status int) error {
+	t.Helper()
+
+	return refusalOf(t, httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/link" {
+			w.WriteHeader(status)
+
+			return
+		}
+
+		//nolint:errcheck // test server write
+		w.Write([]byte(`{"attestations": [{"bundle": null, "bundle_url": "https://` + r.Host + `/link"}]}`))
+	})))
+}
+
+// refusalOf is the error a store read of srv ends in.
+func refusalOf(t *testing.T, srv *httptest.Server) error {
+	t.Helper()
 	t.Cleanup(srv.Close)
 
 	c := gh.New("")
@@ -282,16 +304,34 @@ func storeSites() []storeSite {
 func TestIncompleteStoreReadIsUnseen(t *testing.T) {
 	t.Parallel()
 
+	live := func(respond func(http.ResponseWriter)) func(*testing.T) error {
+		return func(t *testing.T) error {
+			t.Helper()
+
+			return liveRefusal(t, respond)
+		}
+	}
+
+	atItsLink := func(status int) func(*testing.T) error {
+		return func(t *testing.T) error {
+			t.Helper()
+
+			return linkRefusal(t, status)
+		}
+	}
+
 	refusals := []struct {
 		name    string
-		respond func(http.ResponseWriter)
+		refusal func(*testing.T) error
 		// throttled is whether the refusal is the host's pace (the
 		// rest are an exhausted transient ladder).
 		throttled bool
 	}{
-		{name: "throttled (secondary limit)", respond: secondaryLimitResponse, throttled: true},
-		{name: "transient exhausted (503)", respond: unavailableResponse},
-		{name: "transient exhausted (429)", respond: tooManyResponse},
+		{name: "throttled (secondary limit)", refusal: live(secondaryLimitResponse), throttled: true},
+		{name: "transient exhausted (503)", refusal: live(unavailableResponse)},
+		{name: "transient exhausted (429)", refusal: live(tooManyResponse)},
+		{name: "refused at the bundle's address (403)", refusal: atItsLink(http.StatusForbidden)},
+		{name: "refused at the bundle's address (404)", refusal: atItsLink(http.StatusNotFound)},
 	}
 
 	for _, site := range storeSites() {
@@ -299,7 +339,7 @@ func TestIncompleteStoreReadIsUnseen(t *testing.T) {
 			t.Run(site.name+": "+r.name, func(t *testing.T) {
 				t.Parallel()
 
-				refusal := liveRefusal(t, r.respond)
+				refusal := r.refusal(t)
 
 				if errors.Is(refusal, gh.ErrThrottled) != r.throttled || errors.Is(refusal, gh.ErrForbidden) {
 					t.Fatalf("the scripted refusal is %v — not the kind this row is about", refusal)

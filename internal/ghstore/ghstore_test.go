@@ -1,15 +1,20 @@
 package ghstore_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/snappy"
 
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/ghstore"
@@ -611,6 +616,95 @@ func TestBundlesReadsEveryPage(t *testing.T) {
 
 	if calls.Load() != 2 {
 		t.Errorf("requests = %d, want one per page", calls.Load())
+	}
+}
+
+// TestBundlesReadsALinkedBundle (stele#763): the forge can answer an
+// entry with an address and no bundle, and the verdict reader gets the
+// bundle, citing the listing page a stranger can ask again.
+func TestBundlesReadsALinkedBundle(t *testing.T) {
+	t.Parallel()
+
+	const recorded = "../gh/testdata/store-by-link"
+
+	listing, err := os.ReadFile(recorded + "/listing.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bodies := http.FileServer(http.Dir(recorded))
+	path := "/repos/acme/widget/attestations/sha256:" + digest
+
+	var srv *httptest.Server
+
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			bodies.ServeHTTP(w, r)
+
+			return
+		}
+
+		//nolint:errcheck // test server write
+		w.Write(bytes.ReplaceAll(listing, []byte(`"bundle_url": "`), []byte(`"bundle_url": "`+srv.URL)))
+	}))
+	t.Cleanup(srv.Close)
+
+	c := &ghstore.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: noWait}
+
+	got, err := c.Bundles(t.Context(), "acme/widget", digest)
+	if err != nil || len(got) != 4 {
+		t.Fatalf("Bundles = %d bundle(s), %v, want the four listed", len(got), err)
+	}
+
+	for i, b := range got {
+		if b.URI != srv.URL+path+"?per_page=100" {
+			t.Errorf("bundle %d cites %s, want the listing page", i+1, b.URI)
+		}
+
+		if !bytes.HasPrefix(b.Bundle, []byte(`{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"`)) {
+			t.Errorf("bundle %d = %.80s, want a Sigstore bundle", i+1, b.Bundle)
+		}
+	}
+}
+
+// A host that fails at the address is waited out by this ladder, which
+// reads the listing again and asks the address the new one states.
+func TestBundlesReadsTheListingAgainForAFreshLink(t *testing.T) {
+	t.Parallel()
+
+	var (
+		srv    *httptest.Server
+		listed atomic.Int32
+		waits  []time.Duration
+	)
+
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/link-1":
+			w.Header().Set("Retry-After", "7")
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "/link-2":
+			w.Write(snappy.Encode(nil, []byte(`{"a": 1}`))) //nolint:errcheck // test server write
+		default:
+			//nolint:errcheck // test server write
+			fmt.Fprintf(w, `{"attestations": [{"bundle": null, "bundle_url": "%s/link-%d"}]}`, srv.URL, listed.Add(1))
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c := &ghstore.Client{Base: srv.URL, HTTP: srv.Client(), Sleep: func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
+
+		return nil
+	}}
+
+	got, err := c.Bundles(t.Context(), "acme/widget", digest)
+	if err != nil || len(got) != 1 || string(got[0].Bundle) != `{"a": 1}` {
+		t.Fatalf("Bundles = %v, %v, want the bundle at the second link", got, err)
+	}
+
+	if !slices.Equal(waits, []time.Duration{7 * time.Second}) {
+		t.Errorf("waits = %v, want the one the address's host named", waits)
 	}
 }
 
