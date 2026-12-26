@@ -169,7 +169,7 @@
   "contribution_status": "Met",
   "contributors_unassociated_justification": "There is one significant contributor, so there cannot be two unassociated ones. Headcount, not policy: contributions are welcomed under CONTRIBUTING.md. https://github.com/monumental-archive/.github/blob/main/CONTRIBUTING.md",
   "contributors_unassociated_status": "Unmet",
-  "copyright_per_file_justification": "Every file carries a copyright statement through REUSE.toml's aggregate annotation rather than an inline header (per-file headers are refused by design); `reuse lint` reports 312 of 312 files with copyright information (2026-11-15), and lint:reuse enforces it in the gate. https://github.com/monumental-archive/stele/blob/main/REUSE.toml",
+  "copyright_per_file_justification": "Every file carries a copyright statement through REUSE.toml's annotations rather than an inline header (per-file headers are refused by design); `reuse lint` reports 1058 of 1058 files with copyright information (2026-12-26), and lint:reuse enforces it in the gate. https://github.com/monumental-archive/stele/blob/main/REUSE.toml",
   "copyright_per_file_status": "Met",
   "crypto_algorithm_agility_justification": "Signature algorithms follow whatever the Sigstore trusted root and certificates name (sigstore-go), but stele's own formats fix the digest: the chain note format links predecessors by `noteSha256` (docs/chain-format.md), so switching away from SHA-256 needs a format change, which pre-v1 is permitted but has not been made. https://github.com/monumental-archive/stele/blob/main/docs/chain-format.md",
   "crypto_algorithm_agility_status": "Unmet",
