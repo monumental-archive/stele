@@ -34,6 +34,7 @@ import (
 	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/published"
 	"github.com/monumental-archive/stele/internal/report"
+	"github.com/monumental-archive/stele/internal/sha256sum"
 )
 
 // The assertion vocabulary for published findings.
@@ -394,7 +395,7 @@ func Published(
 			continue
 		}
 
-		lines = append(lines, published.Line{SHA256: served, Name: f.Name}.String())
+		lines = append(lines, sha256sum.Record{SHA256: served, Name: f.Name}.String())
 		log("assert: published: verified %s", f.Name)
 	}
 
@@ -421,7 +422,9 @@ func Published(
 		}
 
 		// The UNTAGGED reference: the subject name the signer attested.
-		lines = append(lines, published.Line{SHA256: strings.TrimPrefix(img.Digest, "sha256:"), Name: img.Image}.String())
+		lines = append(lines, sha256sum.Record{
+			SHA256: strings.TrimPrefix(img.Digest, "sha256:"), Name: img.Image,
+		}.String())
 		log("assert: published: verified tag binding for %s", ref)
 	}
 

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"path"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/shipped"
@@ -43,43 +44,61 @@ func ListedRelease(ctx context.Context, rel *ReleaseView, build *policy.Build) (
 	out := &ReleaseInputs{Contents: *contents}
 
 	for _, doc := range held.Of(shipped.Inventory) {
-		sum, err := shipped.Digest(ctx, rel.forge, rel.at.Owner, rel.at.Repo, rel.at.Tag, doc.Asset)
-		if err != nil {
-			return nil, fmt.Errorf("asset %s of %s could not be read: %w", doc.Asset.Name, rel, err)
+		sum, derr := shipped.Digest(ctx, rel.forge, rel.at.Owner, rel.at.Repo, rel.at.Tag, doc.Asset)
+		if derr != nil {
+			return nil, fmt.Errorf("asset %s of %s could not be read: %w", doc.Asset.Name, rel, derr)
 		}
 
 		out.SBOMs.Assets = append(out.SBOMs.Assets, verify.Subject{Name: doc.Asset.Name, SHA256: sum})
 	}
 
-	for _, doc := range held.Of(shipped.Bundle) {
-		bundles, err := attestations(rel, &doc)
-		if err != nil {
-			return nil, err
-		}
-
-		for _, b := range bundles {
-			out.Carried.Bundles = append(out.Carried.Bundles, verify.StoredBundle{URI: doc.Asset.URL, Bundle: b})
-		}
+	own, err := carried(held)
+	if err != nil {
+		return nil, fmt.Errorf("what %s carries: %w", rel, err)
 	}
 
-	for _, doc := range held.Of(shipped.Envelope) {
-		envelopes, err := attestations(rel, &doc)
-		if err != nil {
-			return nil, err
-		}
-
-		out.Carried.Envelopes += len(envelopes)
-	}
+	out.Carried = own
 
 	return out, nil
 }
 
-// attestations are the values one attestation asset holds: one, or one a
-// line.
-func attestations(rel *ReleaseView, doc *shipped.Document) ([]jsonx.Raw, error) {
-	out, err := jsonx.DecodeForeignStream[jsonx.Raw](doc.Content)
-	if err != nil {
-		return nil, fmt.Errorf("asset %s of %s could not be read: %w", doc.Asset.Name, rel, err)
+// carried is what the release carries of its own attestations. A bundle
+// that signs a file's bytes, or anything else that is no in-toto
+// statement, attests nothing and is left out.
+func carried(held *shipped.Release) (verify.Carried, error) {
+	type bundle struct {
+		Envelope struct {
+			PayloadType string `json:"payloadType"`
+		} `json:"dsseEnvelope"`
+	}
+
+	var out verify.Carried
+
+	for _, doc := range held.Of(shipped.Bundle) {
+		bundles, err := jsonx.DecodeForeignStream[jsonx.Raw](doc.Content)
+		if err != nil {
+			return verify.Carried{}, fmt.Errorf("reading the bundles of asset %s: %w", doc.Asset.Name, err)
+		}
+
+		for _, raw := range bundles {
+			b, err := jsonx.DecodeForeign[bundle](raw)
+			if err != nil {
+				return verify.Carried{}, fmt.Errorf("reading the bundles of asset %s: %w", doc.Asset.Name, err)
+			}
+
+			if b.Envelope.PayloadType == chain.StatementType {
+				out.Bundles = append(out.Bundles, verify.StoredBundle{URI: doc.Asset.URL, Bundle: raw})
+			}
+		}
+	}
+
+	for _, doc := range held.Of(shipped.Envelope) {
+		envelopes, err := jsonx.DecodeForeignStream[jsonx.Raw](doc.Content)
+		if err != nil {
+			return verify.Carried{}, fmt.Errorf("reading the envelopes of asset %s: %w", doc.Asset.Name, err)
+		}
+
+		out.Envelopes += len(envelopes)
 	}
 
 	return out, nil

@@ -33,6 +33,7 @@ import (
 	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/provenance"
 	"github.com/monumental-archive/stele/internal/report"
+	"github.com/monumental-archive/stele/internal/sha256sum"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/workflow"
 )
@@ -255,24 +256,22 @@ func (w *evidenceWalk) enrichmentDemand(
 // cross-check compares against it, so the two legs cannot come to
 // different conclusions about what the checksum manifest says — the
 // same share-the-definition rule that put one SHA256Hex across emit
-// and verify. Lines that pin nothing (blank, commentary, a digest
-// that is not one) are not part of the document's claim and are
-// skipped once, here.
+// and verify. A line that is no record refuses it: a pin somebody
+// damaged is not one nobody wrote.
 func (e *EvidencePolicy) checksumPins(ctx context.Context, rel *ReleaseView) ([]verify.Subject, error) {
 	raw, err := rel.Asset(ctx, *e.Checksums)
 	if err != nil {
 		return nil, fmt.Errorf("the checksum manifest is unreadable: %w", err)
 	}
 
-	var pins []verify.Subject
+	records, err := sha256sum.Parse(string(raw))
+	if err != nil {
+		return nil, fmt.Errorf("%s is not a checksum file: %w", *e.Checksums, err)
+	}
 
-	for line := range strings.SplitSeq(string(raw), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 2 || !hex64OnlyRE.MatchString(fields[0]) {
-			continue
-		}
-
-		pins = append(pins, verify.Subject{Name: fields[1], SHA256: fields[0]})
+	pins := make([]verify.Subject, 0, len(records))
+	for _, r := range records {
+		pins = append(pins, verify.Subject{Name: r.Name, SHA256: r.SHA256})
 	}
 
 	return pins, nil
