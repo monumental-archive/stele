@@ -455,6 +455,17 @@ func TestReleaseProvenanceContentRefusals(t *testing.T) {
 			want: "verified payload is not a statement",
 		},
 		{
+			name: "the provenance predicate is not one",
+			stmt: func(t *testing.T, w *releaseWorld) []byte {
+				t.Helper()
+
+				w.provStmt["predicate"] = []any{}
+
+				return mustJSON(t, w.provStmt)
+			},
+			want: "provenance predicate: jsonx: decode: JSON array where Go provenance.Predicate is wanted",
+		},
+		{
 			name: "the provenance predicate names no builder",
 			stmt: func(t *testing.T, w *releaseWorld) []byte {
 				t.Helper()

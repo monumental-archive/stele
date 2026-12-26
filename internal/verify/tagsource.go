@@ -226,7 +226,7 @@ func SourceVSA(
 		return nil, serr
 	}
 
-	pred, err := jsonx.DecodeBytes[vsa.Predicate](stmt.Predicate)
+	pred, err := vsa.Parse(stmt.Predicate)
 	if err != nil {
 		return nil, fmt.Errorf("verify: source verdict for %s: predicate: %w", c.Tag, err)
 	}
@@ -296,7 +296,7 @@ func openSourceVerdict(c Coords, root verdictRoot, envelope []byte, bv BundleVer
 		return nil, fmt.Errorf("verify: source verdict for %s: signed at %q, pin is %q", c.Tag, got, root.pin)
 	}
 
-	stmt, err := jsonx.DecodeBytes[intoto.Statement](stmtBytes)
+	stmt, err := intoto.Parse(stmtBytes)
 	if err != nil {
 		return nil, fmt.Errorf("verify: source verdict for %s: statement: %w", c.Tag, err)
 	}

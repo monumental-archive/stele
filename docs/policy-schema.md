@@ -299,7 +299,9 @@ change. Per buildType, `externalParameterKeys` is the closed set —
 the spec's SHOULD ("reject unrecognized fields in
 externalParameters") is enforced as MUST here, which the org
 already does. An empty key list would mean "reject all", never
-"allow all"; allow-all is unrepresentable by design.
+"allow all"; allow-all is unrepresentable by design. Everything outside
+`externalParameters` is read as the specification says: a field stele
+does not recognize is ignored, and changes no verdict.
 
 The *values* expected for externalParameters (workflow repository,
 ref, path) are derived from the verification subject — the release

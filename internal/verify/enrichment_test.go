@@ -339,7 +339,15 @@ func TestEnrichmentRefusals(t *testing.T) {
 			want: "enrichment bundle refused",
 		},
 		{
-			name:  "a claim that is not an in-toto statement",
+			name: "a claim that is not an in-toto statement",
+			spoil: func(w *enrichWorld) {
+				w.claimPeek = enrichStatement(w.appSHA, builtFrom)
+				w.claim["subject"] = "a bare string"
+			},
+			want: "verified payload is not a statement: jsonx: decode: JSON string where Go []intoto.",
+		},
+		{
+			name:  "a claim whose statement names no type",
 			spoil: func(w *enrichWorld) { delete(w.claim, "_type") },
 			want:  "_type is absent",
 		},

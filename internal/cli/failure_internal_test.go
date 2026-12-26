@@ -522,7 +522,7 @@ func interruptedChain(t *testing.T, interrupt context.CancelFunc) interruptedEmi
 
 	return interruptedEmit{
 		e:    w.env,
-		args: w.chainArgs([]string{"--git-dir", local}, pushed),
+		args: w.chainArgs(dirFlags(local), pushed),
 		held: func(t *testing.T) {
 			t.Helper()
 
@@ -572,12 +572,12 @@ func interruptedAppend(t *testing.T, interrupt context.CancelFunc) interruptedEm
 
 	local := clone(t, remote)
 	founded := ledger(t, remote)
-	links := w.sign(t, []string{"--git-dir", local}, pushed)
+	links := w.sign(t, dirFlags(local), pushed)
 
 	w.env.proves(interruptingBV{interrupt: interrupt})
 
 	return interruptedEmit{
-		e: w.env, args: w.appendArgs([]string{"--git-dir", local}, links),
+		e: w.env, args: w.appendArgs(dirFlags(local), links),
 		held: func(t *testing.T) {
 			t.Helper()
 

@@ -11,9 +11,11 @@
 //     must-be-present field as a POINTER, so absent (nil) and zero
 //     (pointer to zero) are distinguishable, and the caller's
 //     validation rejects nil explicitly.
-//   - Unknown fields are an error: evidence formats are closed specs,
-//     and an unrecognised key is a version skew or a forgery signal,
-//     never noise.
+//   - A format stele owns is read strictly: an unknown field is a typo,
+//     a version skew or a forgery signal, never noise, so DecodeBytes
+//     refuses it. A format a specification or another tool owns is read
+//     the way its owner says, and its owner extends it: DecodeForeign
+//     ignores what it does not know.
 //   - A key matches its field's name exactly, and an object that states
 //     a key twice is refused, whichever function reads it: a document
 //     two parsers can read differently is one two parties can be shown
@@ -125,15 +127,18 @@ func kindName(kind jsontext.Kind) string {
 	return kind.String()
 }
 
-// DecodeForeign decodes one JSON value from b tolerating unknown
-// fields — for FOREIGN envelopes only: API responses whose schema
-// somebody else owns and extends (the GitHub attestations endpoint).
-// Evidence formats never come through here; an evidence decoder that
-// shrugged at unknown keys would wave through version skew and
-// forgery signals alike, which is the whole reason DecodeBytes refuses
-// them. Unknown fields are ALL it tolerates: a key in another case is
-// an unknown one, and a repeated key is refused. Trailing data is still
-// an error: one document means one document.
+// DecodeForeign decodes one JSON value from b ignoring unknown fields.
+// A format a specification owns is read the way the specification says;
+// a format stele owns is read strictly, by DecodeBytes. The first kind
+// is what comes through here: the in-toto statement and the SLSA
+// predicates, whose specifications say a consumer must ignore a field it
+// does not recognise, each read by the Parse of the package that owns
+// its type, and API responses whose schema somebody else extends.
+//
+// Ignored means the field changes nothing: it is never evidence of
+// anything. Unknown fields are ALL it tolerates: a key in another case
+// is an unknown one, and a repeated key is refused. Trailing data is
+// still an error: one document means one document.
 func DecodeForeign[T any](b []byte) (*T, error) {
 	return decodeOne[T](b, "decode")
 }

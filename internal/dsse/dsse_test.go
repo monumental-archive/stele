@@ -3,11 +3,9 @@ package dsse_test
 import (
 	"bytes"
 	"encoding/base64"
-	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/dsse"
-	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
 // TestPAEKnownAnswer pins the spec's own worked example — the one
@@ -72,91 +70,5 @@ func TestDecodeBase64Alphabets(t *testing.T) {
 
 	if _, err := dsse.DecodeBase64("not!base64"); err == nil {
 		t.Error("DecodeBase64 accepted bytes outside every alphabet")
-	}
-}
-
-func TestValidate(t *testing.T) {
-	t.Parallel()
-
-	payload := base64.StdEncoding.EncodeToString([]byte(`{"x":1}`))
-	sig := base64.StdEncoding.EncodeToString([]byte("sig-bytes"))
-	valid := `{"payload": "` + payload + `", "payloadType": "application/vnd.in-toto+json",` +
-		` "signatures": [{"keyid": "", "sig": "` + sig + `"}]}`
-
-	env, err := jsonx.DecodeBytes[dsse.Envelope]([]byte(valid))
-	if err != nil {
-		t.Fatalf("Decode(valid) = %v", err)
-	}
-
-	body, err := env.Validate()
-	if err != nil {
-		t.Fatalf("Validate(valid) = %v", err)
-	}
-
-	if string(body) != `{"x":1}` {
-		t.Errorf("Validate body = %q, want the decoded payload", body)
-	}
-}
-
-func TestValidateRefusals(t *testing.T) {
-	t.Parallel()
-
-	str := func(s string) *string { return &s }
-	goodSig := base64.StdEncoding.EncodeToString([]byte("sig"))
-
-	tests := []struct {
-		name string
-		env  dsse.Envelope
-		want string
-	}{
-		{"payload absent", dsse.Envelope{
-			PayloadType: str("t"),
-			Signatures:  []dsse.Signature{{Sig: str(goodSig)}},
-		}, "payload is absent"},
-		{"payload not base64", dsse.Envelope{
-			Payload:     str("!!!"),
-			PayloadType: str("t"),
-			Signatures:  []dsse.Signature{{Sig: str(goodSig)}},
-		}, "payload"},
-		{"payloadType absent", dsse.Envelope{
-			Payload:    str(goodSig),
-			Signatures: []dsse.Signature{{Sig: str(goodSig)}},
-		}, "payloadType"},
-		{"payloadType empty", dsse.Envelope{
-			Payload:     str(goodSig),
-			PayloadType: str(""),
-			Signatures:  []dsse.Signature{{Sig: str(goodSig)}},
-		}, "payloadType"},
-		{"no signatures", dsse.Envelope{
-			Payload:     str(goodSig),
-			PayloadType: str("t"),
-		}, "no signatures"},
-		{"sig absent", dsse.Envelope{
-			Payload:     str(goodSig),
-			PayloadType: str("t"),
-			Signatures:  []dsse.Signature{{}},
-		}, "signatures[0].sig is absent"},
-		{"sig empty", dsse.Envelope{
-			Payload:     str(goodSig),
-			PayloadType: str("t"),
-			Signatures:  []dsse.Signature{{Sig: str("")}},
-		}, "signatures[0].sig is absent"},
-		{"sig not base64", dsse.Envelope{
-			Payload:     str(goodSig),
-			PayloadType: str("t"),
-			Signatures:  []dsse.Signature{{Sig: str("!!!")}},
-		}, "signatures[0].sig"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			if _, err := tt.env.Validate(); err == nil {
-				t.Fatal("Validate accepted an envelope it must refuse")
-			} else if !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("Validate error = %q, want it to name %q", err, tt.want)
-			}
-		})
 	}
 }

@@ -103,10 +103,7 @@ func TestChainEmissionReadsHistoryInBatches(t *testing.T) {
 		w.publish(t, remote)
 
 		dir := clone(t, remote)
-		splitGit(t, dir, "config", "user.name", "t")
-		splitGit(t, dir, "config", "user.email", "t@example.com")
-
-		got := gitStarts(t, func() { w.mustChain(t, []string{"--git-dir", dir}, pushed) })
+		got := gitStarts(t, func() { w.mustChain(t, dirFlags(dir), pushed) })
 		w.walk(t, remote)
 
 		return got

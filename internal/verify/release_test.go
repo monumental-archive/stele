@@ -6,7 +6,6 @@ import (
 
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
-	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/vsa"
@@ -635,7 +634,7 @@ func TestReleaseVSAPredicate(t *testing.T) {
 		t.Fatalf("VSAPredicate = %v", err)
 	}
 
-	got, err := jsonx.DecodeBytes[vsa.Predicate](pred)
+	got, err := vsa.Parse(pred)
 	if err != nil {
 		t.Fatalf("the rendered predicate does not decode: %v", err)
 	}

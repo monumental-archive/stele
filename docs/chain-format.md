@@ -149,10 +149,15 @@ agreement.
 | `machineryRef` | The commit of the machinery (action code and policy tree) that produced this link — always a full SHA. |
 | `repaired` | Present **exactly on healed links**: `{at}`, the moment the late link was emitted. Its presence is the deviation marker consumers gate on; absent otherwise. |
 
-Decoding is strict throughout: an unknown field, a key in another
-letter case and a repeated key are refused (`internal/jsonx`), and
-absent is distinguished from null and from zero — the decode types use
-pointer fields precisely so that distinction survives.
+A format stele owns is read strictly: in the note, its envelopes, the
+source-provenance predicate and the ledger pointer, an unknown field is
+refused, and a key in another letter case is an unknown field. A format
+a specification owns is read as the specification says: in the in-toto
+statement and the verification summary, an unknown field is ignored and
+changes no verdict. In both, an object that states a key twice is never
+read (`internal/jsonx`), and absent is distinguished from null and from
+zero — the decode types use pointer fields precisely so that distinction
+survives.
 
 ## The ledger
 
@@ -266,9 +271,20 @@ repository:
   is another job, so the ledger moved under the run and the run is
   re-run from the signing job.
 
+Both commands are told who writes the ledger:
+`--committer "Name <email>"` is required, with `--clone` and with
+`--git-dir`, and is the author and the committer of every notes
+commit. The ledger is permanent, so no name is taken from the clone's
+config, the environment or the machine. `emit chain` asks git whether
+it will write as that name before it signs anything, because git
+refuses some.
+
 `stele emit chain` is the two halves run in order, by construction:
 one implementation, and on identical repositories the two forms
-publish the same notes ref, byte for byte.
+publish the same ledger. Commit for commit it has the same trees, so
+every note is the same byte for byte, under the same author, committer
+and message. The commit ids differ, because each notes commit carries
+the time it was written.
 
 ## Verifying a chain
 
@@ -332,4 +348,6 @@ The format's full refusal list, each entry table-tested:
   with a `gitCommit` digest
 - a `ref`, or a `sourceRefs`, that is not exactly the branch whose
   ledger holds the link
-- unknown fields anywhere a typed decode reads
+- an unknown field in the note, an envelope or the source-provenance
+  predicate
+- a repeated key in a statement, its predicate included

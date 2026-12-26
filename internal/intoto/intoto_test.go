@@ -1,11 +1,12 @@
 package intoto_test
 
 import (
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/intoto"
-	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
 const (
@@ -27,9 +28,9 @@ const valid = `{
 func decode(t *testing.T, doc string) *intoto.Statement {
 	t.Helper()
 
-	s, err := jsonx.DecodeBytes[intoto.Statement]([]byte(doc))
+	s, err := intoto.Parse([]byte(doc))
 	if err != nil {
-		t.Fatalf("Decode = %v", err)
+		t.Fatalf("Parse = %v", err)
 	}
 
 	return s
@@ -122,14 +123,67 @@ func TestUnknownAlgorithmPasses(t *testing.T) {
 	}
 }
 
-// TestStrictDecode pins the jsonx contract end to end for statements:
-// an unrecognised statement-level key is refused at decode.
-func TestStrictDecode(t *testing.T) {
+// TestParseIgnoresAnUnrecognisedField: a recorded statement parses the
+// same with a field added that this version of the format does not name.
+func TestParseIgnoresAnUnrecognisedField(t *testing.T) {
 	t.Parallel()
 
-	doc := strings.Replace(valid, `"predicate":`, `"surprise": 1, "predicate":`, 1)
+	// monumental-archive-db's index, as its build attested it.
+	recorded, err := os.ReadFile("../cli/testdata/monumental-archive-db-latest/index.provenance.json")
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	if _, err := jsonx.DecodeBytes[intoto.Statement]([]byte(doc)); err == nil {
-		t.Fatal("Decode accepted an unknown statement field")
+	doc := string(recorded)
+
+	want := decode(t, doc)
+	if err := want.Validate(); err != nil {
+		t.Fatalf("Validate(recorded) = %v", err)
+	}
+
+	for _, tt := range []struct{ name, before string }{
+		{"in the statement", `"_type":`},
+		{"in a subject", `"name": "ghcr.io/monumental-archive/monumental-archive-db"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if n := strings.Count(doc, tt.before); n != 1 {
+				t.Fatalf("%q occurs %d times, want exactly 1", tt.before, n)
+			}
+
+			got := decode(t, strings.Replace(doc, tt.before, `"aFieldFromV2": {"any": ["value"]}, `+tt.before, 1))
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("Parse = %+v, want the statement without the field, %+v", got, want)
+			}
+		})
+	}
+}
+
+// TestParseRefusals: an unknown field is all Parse forgives. Bytes two
+// readers could read differently are refused, an ignored field's too.
+func TestParseRefusals(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct{ name, doc, want string }{
+		{
+			"a repeated key", strings.Replace(valid, `"_type":`, `"_type": "https://example.com/other", "_type":`, 1),
+			`duplicate object member name "_type"`,
+		},
+		{
+			"an unrecognised key repeated", strings.Replace(valid, `"_type":`, `"novel": 1, "novel": 2, "_type":`, 1),
+			`duplicate object member name "novel"`,
+		},
+		{"a second document", valid + `{}`, "jsonx: trailing data after value"},
+		{"not an object", `[]`, "jsonx: decode: JSON array where Go intoto.Statement is wanted"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := intoto.Parse([]byte(tt.doc))
+			if err == nil || !strings.Contains(err.Error(), tt.want) || got != nil {
+				t.Fatalf("Parse = %+v, %v, want %q", got, err, tt.want)
+			}
+		})
 	}
 }

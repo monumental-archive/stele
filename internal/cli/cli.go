@@ -181,11 +181,11 @@ declared population, and --org --out-dir <dir> with no track publishes
 <dir>] seeds the empty --out-dir from the board as published, measures
 over it, and names every cell on which the two disagree (exit 1, or 4
 when a cell judged before cannot be judged now). emit adds --machinery-digest --policy-uri; emit chain
-adds --git-dir --rev --claims --actor --actor-id [--ref --remote
---clone --committer --genesis --no-append --out], where --no-append
+adds --git-dir|--clone --committer --rev --claims --actor --actor-id
+[--ref --remote --genesis --no-append --out], where --no-append
 signs and writes the links to --out without appending; emit
-chain-append takes --policy --repo --git-dir|--clone --links [--ref
---remote --committer] and no --machinery-digest or --policy-uri, and
+chain-append takes --policy --repo --git-dir|--clone --committer
+--links [--ref --remote] and no --machinery-digest or --policy-uri, and
 verifies, appends and pushes those links holding no signing identity;
 emit vsa adds --tag --subjects --sboms --signer-digest
 [--out --git-dir --source-verdict];
