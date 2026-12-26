@@ -86,6 +86,28 @@ func TestTheBinaryItselfIsNoStandIn(t *testing.T) {
 	}
 }
 
+// TestAStandInActsUnderAnyOtherName: a name that sorts before the test
+// binary's and one that sorts after it are both a stand-in's, so the two
+// names are told apart by being the same or not, never by their order.
+// Each is started with arguments the test binary would run an empty
+// suite on, so a wrong answer ends instead of planting again.
+func TestAStandInActsUnderAnyOtherName(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"a-tool", "z-tool"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := standin.Plant(t, name, &standin.Spec{Stdout: "canned\n"})
+
+			out, err := exec.CommandContext(t.Context(), filepath.Join(dir, name), "-test.run=^$").Output()
+			if err != nil || string(out) != "canned\n" {
+				t.Fatalf("the stand-in %s = %q, %v, want its own answer", name, out, err)
+			}
+		})
+	}
+}
+
 // TestBareNameResolvesThroughPATH: a runner with no explicit path
 // starts the tool by bare name, so os.Args[0] carries no directory and
 // the stand-in must find its data the way the exec layer found it.
