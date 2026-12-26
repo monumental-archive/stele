@@ -14,14 +14,17 @@ import (
 	"time"
 
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/osv"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/vex"
 	"github.com/monumental-archive/stele/internal/vexjoin"
 )
 
 // findingsReport renders a scanner report holding the given findings,
-// in the shape joinFindings reads.
-func findingsReport(findings ...[4]string) []byte {
+// read as the scanner's runner reads one.
+func findingsReport(t *testing.T, findings ...[4]string) *osv.Report {
+	t.Helper()
+
 	var pkgs []string
 
 	for _, f := range findings {
@@ -29,7 +32,12 @@ func findingsReport(findings ...[4]string) []byte {
 			`"vulnerabilities":[{"id":"`+f[0]+`"}]}`)
 	}
 
-	return []byte(`{"results":[{"packages":[` + strings.Join(pkgs, ",") + `]}]}`)
+	report, err := osv.ReadReport([]byte(`{"results":[{"packages":[` + strings.Join(pkgs, ",") + `]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return report
 }
 
 // TestPublishedDecisionsRoundTripTheWriter: a document `derive vex`'s
@@ -83,7 +91,9 @@ func TestPublishedDecisionsRoundTripTheWriter(t *testing.T) {
 	// The scanner reports the module path as written; the join folds
 	// it (docs/vex-join.md). The `affected` statement is a triage: the
 	// rung asks Has, never Excuses.
-	got := joinFindings(findingsReport(
+	var got findingCount
+
+	got.join(findingsReport(t,
 		[4]string{"RUSTSEC-2021-0127", "serde_cbor", "0.11.2", "crates.io"},
 		[4]string{"GO-2026-0001", "github.com/Masterminds/semver/v3", "v3.5.0", "Go"},
 		[4]string{"RUSTSEC-2099-0001", "half", "1.8.2", "crates.io"},

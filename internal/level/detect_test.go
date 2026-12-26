@@ -1,6 +1,7 @@
 package level_test
 
 import (
+	"bytes"
 	"errors"
 	"strings"
 	"testing"
@@ -275,6 +276,96 @@ func TestReportNamesEveryRequirement(t *testing.T) {
 	}
 }
 
+// scan is a completed scan of one surface.
+func scan(findings, decided int) level.Scan {
+	var s level.Scan
+
+	s.Complete(findings, decided)
+
+	return s
+}
+
+// TestScanStates: the two requirements a scan answers are judged from a
+// completed one alone. None ran and one failed are each unevaluated, in
+// their own words, and a failure stands whatever a surface before or
+// after it came to.
+func TestScanStates(t *testing.T) {
+	t.Parallel()
+
+	const (
+		stream    = "loom:rolling: inventory sha256:1 could not be scanned: torn"
+		notAll    = "UNDETERMINED: the publish's inventories were not all scanned against a vulnerability database — "
+		notKnown  = "UNDETERMINED: the scan did not finish, so the set of findings to have triaged is not known — "
+		completed = "HELD: the inventories covering 1 published artifact(s) were scanned against a vulnerability" +
+			" database, identifying "
+	)
+
+	for _, tt := range []struct {
+		name             string
+		record           func(*level.Scan)
+		scanned, triaged string
+	}{
+		{
+			name: "no scan ran", record: func(*level.Scan) {},
+			scanned: "UNDETERMINED: the inventories were not scanned against a vulnerability database in this run",
+			triaged: "UNDETERMINED: no scan ran, so there is no set of findings to have triaged",
+		},
+		{
+			name: "a scan that found nothing", record: func(s *level.Scan) { s.Complete(0, 0) },
+			scanned: completed + "0 finding(s)",
+			triaged: "HELD: the scan identified no known vulnerability in the publish's inventories",
+		},
+		{
+			name: "two surfaces, every finding decided", record: func(s *level.Scan) { s.Complete(2, 2); s.Complete(1, 1) },
+			scanned: completed + "3 finding(s)",
+			triaged: "HELD: all 3 advisory finding(s) carry a published triage decision",
+		},
+		{
+			name: "two surfaces, one finding undecided", record: func(s *level.Scan) { s.Complete(2, 1); s.Complete(1, 1) },
+			scanned: completed + "3 finding(s)",
+			triaged: "REFUTED: 1 of 3 advisory finding(s) carry no published triage decision — the specification" +
+				" requires: An organization MUST triage all known vulnerabilities and either remediate the" +
+				" vulnerability, or not remediate in the given release.",
+		},
+		{
+			name: "a scan that failed", record: func(s *level.Scan) { s.Fail(stream) },
+			scanned: notAll + stream, triaged: notKnown + stream,
+		},
+		{
+			name: "a failure after a clean surface", record: func(s *level.Scan) { s.Complete(0, 0); s.Fail(stream) },
+			scanned: notAll + stream, triaged: notKnown + stream,
+		},
+		{
+			name: "a failure before a clean surface", record: func(s *level.Scan) { s.Fail(stream); s.Complete(0, 0) },
+			scanned: notAll + stream, triaged: notKnown + stream,
+		},
+		{
+			name: "two failures", record: func(s *level.Scan) { s.Fail("release v1"); s.Fail(stream) },
+			scanned: notAll + "release v1; " + stream, triaged: notKnown + "release v1; " + stream,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ev := &level.Evidence{Owner: "acme", Repo: "widget", Now: epoch, Inventoried: []string{"widget"}}
+			tt.record(&ev.Scan)
+
+			var doc bytes.Buffer
+			if err := level.Assess(level.TrackDependency, ev).Report().Encode(&doc); err != nil {
+				t.Fatal(err)
+			}
+
+			for requirement, want := range map[string]string{
+				"dependency/scanned": tt.scanned, "dependency/triaged": tt.triaged,
+			} {
+				if !strings.Contains(doc.String(), `"`+requirement+`","value":"`+want+`"`) {
+					t.Errorf("%s is not %q:\n%s", requirement, want, doc.String())
+				}
+			}
+		})
+	}
+}
+
 // TestDependencyTrackFromReleaseEvidence walks the draft track.
 func TestDependencyTrackFromReleaseEvidence(t *testing.T) {
 	t.Parallel()
@@ -282,9 +373,8 @@ func TestDependencyTrackFromReleaseEvidence(t *testing.T) {
 	clean := func() *level.Evidence {
 		return &level.Evidence{
 			Owner: "acme", Repo: "widget", Now: epoch,
-			Inventoried: []string{"widget_linux_amd64"},
-			Scanned:     true,
-			Findings:    2, Triaged: 2,
+			Inventoried:       []string{"widget_linux_amd64"},
+			Scan:              scan(2, 2),
 			DependencySources: map[string]bool{"https://mirror.acme.example/go": true},
 		}
 	}
@@ -308,7 +398,7 @@ func TestDependencyTrackFromReleaseEvidence(t *testing.T) {
 		},
 		{
 			name:    "an undecided finding bounds the track at the inventory",
-			breakIt: func(ev *level.Evidence) { ev.Triaged = 1 },
+			breakIt: func(ev *level.Evidence) { ev.Scan = scan(2, 1) },
 			level:   "SLSA_DEPENDENCY_LEVEL_1",
 		},
 		{
@@ -320,7 +410,7 @@ func TestDependencyTrackFromReleaseEvidence(t *testing.T) {
 		},
 		{
 			name:    "no vulnerability found is the triage requirement met, not dodged",
-			breakIt: func(ev *level.Evidence) { ev.Findings, ev.Triaged = 0, 0 },
+			breakIt: func(ev *level.Evidence) { ev.Scan = scan(0, 0) },
 			level:   "SLSA_DEPENDENCY_LEVEL_3",
 		},
 	} {
@@ -370,7 +460,7 @@ func TestDependencyGuardsSeparateNotLookingFromFindingNothing(t *testing.T) {
 			name: "a scan that ran over no inventory is refuted, not unevaluated",
 			ev: &level.Evidence{
 				Owner: "acme", Repo: "widget", Now: epoch,
-				Scanned: true,
+				Scan: scan(0, 0),
 			},
 			want: "there was no inventory to scan",
 		},
@@ -382,7 +472,7 @@ func TestDependencyGuardsSeparateNotLookingFromFindingNothing(t *testing.T) {
 			name: "sources read and empty is a different sentence from sources unread",
 			ev: &level.Evidence{
 				Owner: "acme", Repo: "widget", Now: epoch,
-				Inventoried: []string{"widget_linux_amd64"}, Scanned: true,
+				Inventoried: []string{"widget_linux_amd64"}, Scan: scan(0, 0),
 				DependencySources: map[string]bool{},
 			},
 			want: "no resolved dependency source was found to judge",
@@ -395,7 +485,7 @@ func TestDependencyGuardsSeparateNotLookingFromFindingNothing(t *testing.T) {
 			name: "a host this run cannot place is unevaluated, never guessed either way",
 			ev: &level.Evidence{
 				Owner: "acme", Repo: "widget", Now: epoch,
-				Inventoried: []string{"widget_linux_amd64"}, Scanned: true,
+				Inventoried: []string{"widget_linux_amd64"}, Scan: scan(0, 0),
 				DependencySources:   map[string]bool{"https://mirror.acme.example/go": true},
 				UnrecognisedSources: []string{"https://packages.unknown.example"},
 			},
@@ -777,7 +867,7 @@ func TestSecureIngestionFromTheQuarantineFloor(t *testing.T) {
 		return &level.Evidence{
 			Owner: "acme", Repo: "widget", Now: epoch,
 			Inventoried:       []string{"widget_linux_amd64"},
-			Scanned:           true,
+			Scan:              scan(0, 0),
 			DependencySources: map[string]bool{"https://mirror.acme.example/go": true},
 		}
 	}

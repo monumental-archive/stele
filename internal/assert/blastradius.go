@@ -370,10 +370,7 @@ func (w *blastWalk) inventory(inv *sbomwalk.Inventory) error {
 	// covered (internal/triage).
 	pol := &triage.Policy{BaseEcosystems: w.pol.OSEcosystems}
 
-	findings, err := pol.Findings(inv.Report)
-	if err != nil {
-		return fmt.Errorf("assert: %s: %w", inv.Subject(), err)
-	}
+	findings := pol.Findings(inv.Report)
 
 	w.read = append(w.read, scannedInventory{repo: inv.Repo, tag: inv.Tag, findings: findings})
 

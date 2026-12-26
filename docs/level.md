@@ -230,6 +230,12 @@ The draft's own framing is what makes its levels detectable: it asks
 that an inventory EXIST and that findings be TRIAGED, not that a
 release be free of vulnerabilities.
 
+Both are judged from a scan that was read whole. A report the scanner
+printed and this tool cannot read, or one inventory of several that
+could not be scanned, on whichever surface, leaves "scanned" and
+"triaged" `UNDETERMINED`, naming the inventory: findings nobody counted
+are not findings nobody has.
+
 Its level 4 — a secure ingestion policy — is judged by the one
 consequence a policy cannot avoid leaving: the interval between a
 version appearing upstream and this producer shipping it. The

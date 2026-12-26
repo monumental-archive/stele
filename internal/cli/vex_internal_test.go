@@ -30,7 +30,7 @@ type fakeScanner struct {
 	err         error
 }
 
-func (f fakeScanner) Scan(_ context.Context, inventory []byte) ([]byte, error) {
+func (f fakeScanner) Scan(_ context.Context, inventory []byte) (*osv.Report, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -45,10 +45,10 @@ func (f fakeScanner) Scan(_ context.Context, inventory []byte) ([]byte, error) {
 	}
 
 	if report, ok := f.byInventory[label]; ok {
-		return []byte(report), nil
+		return osv.ReadReport([]byte(report))
 	}
 
-	return []byte(`{"results": []}`), nil
+	return osv.ReadReport([]byte(`{"results": []}`))
 }
 
 // withScanner scripts the advisory scanner e scans with.

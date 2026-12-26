@@ -211,7 +211,7 @@ func (*signedRelease) FileAt(context.Context, string, string, string, string) ([
 // failingScanner reads no inventory.
 type failingScanner struct{}
 
-func (failingScanner) Scan(context.Context, []byte) ([]byte, error) {
+func (failingScanner) Scan(context.Context, []byte) (*osv.Report, error) {
 	return nil, errors.New("scanner torn")
 }
 
@@ -311,16 +311,17 @@ func TestLevelReleaseSays(t *testing.T) {
 		"build-signed": {
 			e: world(&signedRelease{unreadForge: signed}), args: append(slices.Clone(build), "--json"),
 		},
-		"build-asset-unread":    {e: world(torn), args: append(slices.Clone(build), "--json")},
-		"build-store-unread":    {e: world(throttled), args: build},
-		"build-no-trust":        {e: untrusted, args: build},
-		"build-assets-unlisted": {e: world(unlisted), args: build},
-		"build-crowded":         {e: world(crowded), args: build},
-		"dependency":            {e: world(release()), args: dependency},
-		"dependency-ingestion":  {e: dated, args: dependency},
-		"dependency-no-package": {e: world(unnamed), args: dependency},
-		"dependency-unread":     {e: world(unread), args: append(slices.Clone(dependency), "--json")},
-		"dependency-unscanned":  {e: unscanned, args: dependency},
+		"build-asset-unread":       {e: world(torn), args: append(slices.Clone(build), "--json")},
+		"build-store-unread":       {e: world(throttled), args: build},
+		"build-no-trust":           {e: untrusted, args: build},
+		"build-assets-unlisted":    {e: world(unlisted), args: build},
+		"build-crowded":            {e: world(crowded), args: build},
+		"dependency":               {e: world(release()), args: dependency},
+		"dependency-ingestion":     {e: dated, args: dependency},
+		"dependency-no-package":    {e: world(unnamed), args: dependency},
+		"dependency-uninventoried": {e: world(unreadRelease(t, false)), args: dependency},
+		"dependency-unread":        {e: world(unread), args: append(slices.Clone(dependency), "--json")},
+		"dependency-unscanned":     {e: unscanned, args: dependency},
 	})
 }
 

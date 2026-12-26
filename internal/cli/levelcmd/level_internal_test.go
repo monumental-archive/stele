@@ -102,10 +102,10 @@ func (s scriptedPkgTime) Published(_ context.Context, purl string) (time.Time, b
 // scriptedScanner reports one finding against the inventory's package.
 type scriptedScanner struct{}
 
-func (scriptedScanner) Scan(context.Context, []byte) ([]byte, error) {
-	return []byte(`{"results":[{"packages":[{` +
+func (scriptedScanner) Scan(context.Context, []byte) (*osv.Report, error) {
+	return osv.ReadReport([]byte(`{"results":[{"packages":[{` +
 		`"package":{"name":"example.com/dep","version":"v1.0.0"},` +
-		`"vulnerabilities":[{"id":"GHSA-xxxx"}]}]}]}`), nil
+		`"vulnerabilities":[{"id":"GHSA-xxxx"}]}]}]}`))
 }
 
 // scriptedVerifier stands in for the cryptographic boundary: it proves
