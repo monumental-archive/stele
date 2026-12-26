@@ -47,7 +47,7 @@ repository:
     assessments:
       self:
         comment: >
-          Gated by the org toolbelt (zizmor pedantic, trivy misconfig+secret,
+          Gated by the org toolbelt (zizmor auditor, trivy misconfig+secret,
           actionlint/shellcheck at maximum) on every pull request; OpenSSF
           Scorecard runs weekly and publishes; CodeQL default setup analyzes
           every push.
@@ -74,7 +74,7 @@ repository:
         type: SAST
         version: pinned-by-toolbelt
         rulesets:
-          - pedantic
+          - auditor
         integration:
           adhoc: false
           ci: true
@@ -111,7 +111,7 @@ release:
   attestations:
     - name: SLSA build provenance
       predicate-uri: https://slsa.dev/provenance/v1
-      location: attestations.intoto.jsonl release asset, and the GitHub
+      location: attestations*.intoto.jsonl release assets, and the GitHub
         attestations API (gh attestation verify --signer-workflow
         monumental-archive/signer/.github/workflows/sign.yml)
       comment: >
