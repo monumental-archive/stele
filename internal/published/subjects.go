@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 
 	"github.com/monumental-archive/stele/internal/jsonx"
+	"github.com/monumental-archive/stele/internal/sha256sum"
 )
 
 // File is one file subject: the name it is published under and the
@@ -26,46 +27,26 @@ type Image struct {
 	Digest string
 }
 
-// Line is one line of a manifest — the sha256sum shape the signer
-// attests, so a line here is a subject there.
-type Line struct {
-	SHA256 string
-	Name   string
-}
-
-// String renders the line as sha256sum writes it.
-func (l Line) String() string { return l.SHA256 + "  " + l.Name }
-
-// recordRE is one sha256sum record: 64 lowercase hex, two spaces, and
-// a name with no whitespace in it — the shape the verifier downstream
-// holds every subject to, so a name it would refuse is refused here,
-// at the reader, rather than after a registry was asked about it.
-var recordRE = regexp.MustCompile(`^([0-9a-f]{64}) {2}(\S+)$`)
-
-// ParseFiles reads a sha256sum manifest. Blank lines are skipped and a
-// CR before the newline is tolerated; anything else that is not a
-// record refuses, by its position among the records and never by its
-// text — the line is caller-controlled.
+// ParseFiles reads the checksum file a build wrote as the subjects it
+// names. A name with white space in it is refused here, at the reader,
+// rather than after a registry was asked about it: the verifier
+// downstream holds every subject to having none. A refusal names the
+// line by its position among the records and never by its text, which is
+// caller-controlled.
 func ParseFiles(text string) ([]File, error) {
-	var (
-		files []File
-		count int
-	)
+	records, err := sha256sum.Parse(text)
+	if err != nil {
+		return nil, fmt.Errorf("subject %w", err)
+	}
 
-	for raw := range strings.Lines(text) {
-		line := strings.TrimSuffix(strings.TrimSuffix(raw, "\n"), "\r")
-		if line == "" {
-			continue
+	files := make([]File, 0, len(records))
+
+	for i, r := range records {
+		if strings.ContainsAny(r.Name, " \t\f\r") {
+			return nil, fmt.Errorf("subject line %d is not a sha256sum record", i+1)
 		}
 
-		count++
-
-		m := recordRE.FindStringSubmatch(line)
-		if m == nil {
-			return nil, fmt.Errorf("subject line %d is not a sha256sum record", count)
-		}
-
-		files = append(files, File{SHA256: m[1], Name: m[2]})
+		files = append(files, File{SHA256: r.SHA256, Name: r.Name})
 	}
 
 	return files, nil
@@ -152,16 +133,16 @@ var ErrEmpty = errors.New("nothing to verify — an empty proof is not a proof")
 // and every subject says, by name, that it was NOT proved — a rehearsal
 // must never be mistaken for proof. The caller refuses an empty one
 // first, as it refuses an empty proof (ErrEmpty).
-func Rehearse(files []File, images []Image, log func(format string, args ...any)) []Line {
-	lines := make([]Line, 0, len(files)+len(images))
+func Rehearse(files []File, images []Image, log func(format string, args ...any)) []sha256sum.Record {
+	lines := make([]sha256sum.Record, 0, len(files)+len(images))
 
 	for _, f := range files {
-		lines = append(lines, Line{SHA256: f.SHA256, Name: f.Name})
+		lines = append(lines, sha256sum.Record{SHA256: f.SHA256, Name: f.Name})
 		log("rehearsal: %s was NOT proved against a registry", f.Name)
 	}
 
 	for _, img := range images {
-		lines = append(lines, Line{SHA256: strings.TrimPrefix(img.Digest, "sha256:"), Name: img.Image})
+		lines = append(lines, sha256sum.Record{SHA256: strings.TrimPrefix(img.Digest, "sha256:"), Name: img.Image})
 		log("rehearsal: %s:%s was NOT resolved against the registry", img.Image, img.Tag)
 	}
 
