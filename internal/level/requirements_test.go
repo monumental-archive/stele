@@ -16,14 +16,15 @@ import (
 // item on the same line, so a sentence whose last word is a number on a
 // line of its own keeps it. A heading, and a label that opens a
 // paragraph, is a sentence of its own. An underscore is emphasis only at
-// a word's edge, so an identifier keeps its own.
+// a word's edge, so an identifier keeps its own. An abbreviation loses
+// its full stops, which end no sentence.
 var (
 	markdownHeading    = regexp.MustCompile(`(?m)^#+[ \t]+(.*)$`)
 	markdownLabel      = regexp.MustCompile(`(?m)^\*([^*]+):\*`)
 	markdownItem       = regexp.MustCompile(`(?m)^[ \t]*(?:[-*+]|\d+\.)[ \t]+`)
 	markdownLink       = regexp.MustCompile(`\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])?`)
 	markdownUnderscore = regexp.MustCompile(`\b_([^_]+)_\b`)
-	markdownMark       = strings.NewReplacer("*", "", "`", "")
+	markdownMark       = strings.NewReplacer("*", "", "`", "", "e.g.", "eg", "i.e.", "ie")
 )
 
 // prose is a passage as its reader sees it: the words, without the
@@ -89,7 +90,8 @@ func TestCatalogueCarriesTheSpecificationsWords(t *testing.T) {
 func TestCatalogueTextAlteredByOneWord(t *testing.T) {
 	t.Parallel()
 
-	const page = "## Provenance\n\nThe producer MUST distribute provenance to\nartifact consumers. It MAY delegate.\n\n" +
+	const page = "## Provenance\n\nThe producer MUST distribute provenance to\nartifact consumers." +
+		" It MAY delegate (e.g. to a registry, etc.).\n\n" +
 		"It MUST:\n\n-   Record it.\n\n| Inventory | A producer MUST list what it ships | ✓ |\n"
 
 	for _, tt := range []struct {
@@ -97,11 +99,14 @@ func TestCatalogueTextAlteredByOneWord(t *testing.T) {
 		carried    bool
 	}{
 		{"a sentence", "The producer MUST distribute provenance to artifact consumers.", true},
-		{"two sentences", "The producer MUST distribute provenance to artifact consumers. It MAY delegate.", true},
+		{"two sentences", "The producer MUST distribute provenance to artifact consumers." +
+			" It MAY delegate (e.g. to a registry, etc.).", true},
 		{"a cell with no full stop", "A producer MUST list what it ships", true},
 		{"one word altered", "The producer SHOULD distribute provenance to artifact consumers.", false},
 		{"a sentence without its start", "MUST distribute provenance to artifact consumers.", false},
 		{"a sentence without its end", "The producer MUST distribute provenance", false},
+		{"a sentence cut before an abbreviation", "to a registry, etc.).", false},
+		{"a sentence cut after an abbreviation", "It MAY delegate (e.g.", false},
 		{"a sentence that runs into a list", "It MUST: Record it.", true},
 		{"a list item without its sentence", "Record it.", false},
 		{"a cell without its start", "MUST list what it ships", false},
@@ -136,6 +141,7 @@ func TestProse(t *testing.T) {
 		"has Source Level\n0.\n\nAt":           "has Source Level 0. At",
 		"#### Process\n\nIt MUST hold.":        "Process. It MUST hold.",
 		"-   *Integrity:* It MUST hold.":       "Integrity: It MUST hold.",
+		"a form (e.g. a diff), i.e. text":      "a form (eg a diff), ie text",
 		"two\n  lines":                         "two lines",
 		"*Accuracy:* it **MUST** _hold_.":      "Accuracy. it MUST hold.",
 		"prohibit `git push --force`":          "prohibit git push --force",
