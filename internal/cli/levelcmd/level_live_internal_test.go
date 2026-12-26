@@ -459,6 +459,10 @@ func TestManifestsFoundByContent(t *testing.T) {
 			name: "a name that says manifest is probed first", assets: append(binaries(20), "evidence-manifest.json"),
 			evidence: true, stopped: true,
 		},
+		{
+			name: "each after an asset that cannot be read", assets: []string{"unread", digests, "release.json"},
+			digests: true, evidence: true,
+		},
 		{name: "reads that tore", assets: []string{digests, "release.json"}, torn: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -467,11 +471,14 @@ func TestManifestsFoundByContent(t *testing.T) {
 			var (
 				said strings.Builder
 				want string
-				f    gh.Forge = serving(tt.assets, documents)
 			)
 
+			release := serving(tt.assets, documents)
+			release.assetErrs = map[string]error{"unread": errors.New("HTTP 403")}
+
+			var f gh.Forge = release
 			if tt.torn {
-				f = tornForge{serving(tt.assets, documents)}
+				f = tornForge{release}
 			}
 
 			la := &levelArgs{owner: "acme", name: "widget"}
@@ -631,6 +638,14 @@ func TestPackageSource(t *testing.T) {
 		{
 			"a package URL of a type and no name, beside a location",
 			`{"downloadLocation":"` + mirror + `","externalRefs":[{"referenceLocator":"pkg:cargo"}]}`, mirror,
+		},
+		{
+			"a package URL whose qualifiers are none", `{"externalRefs":[{"referenceLocator":"pkg:cargo/dep@1?"}]}`,
+			"the default cargo registry",
+		},
+		{
+			"a package URL of nothing, beside a location",
+			`{"downloadLocation":"` + mirror + `","externalRefs":[{"referenceLocator":"pkg:"}]}`, mirror,
 		},
 		{"no location", `{"name":"dep"}`, ""},
 		{"a location nobody asserts", `{"downloadLocation":"NOASSERTION"}`, ""},

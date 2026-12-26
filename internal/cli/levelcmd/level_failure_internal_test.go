@@ -466,6 +466,11 @@ func TestTheSignersAreReadBeforeTheJudgment(t *testing.T) {
 			name: "a signer after a certificate with none", signers: []signingWorkflow{noURI, clean},
 			read: 1, reason: unlocated,
 		},
+		{
+			name: "a signer after a certificate with no commit", signers: []signingWorkflow{noDigest, clean},
+			read: 1, reason: unlocated,
+		},
+		{name: "a signer after two artifacts of another", signers: []signingWorkflow{clean, clean, gone}, asked: 3, read: 2},
 		{name: "a surface that was not seen", signers: []signingWorkflow{clean}, unseen: true, read: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

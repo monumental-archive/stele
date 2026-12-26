@@ -364,6 +364,7 @@ func (h *stored) absences(identity string, pub publish) []string {
 		))
 	}
 
+	//mutants:equivalent logical_binary 5 && == a bundle of the signer's own is a bundle
 	//mutants:equivalent conditional_binary 16 > != bundles are counted up from none
 	if !h.mine && h.bundles > 0 {
 		out = append(out, fmt.Sprintf(

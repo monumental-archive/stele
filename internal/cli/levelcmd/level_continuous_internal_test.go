@@ -288,6 +288,16 @@ func TestContinuousSurfaceAbsences(t *testing.T) {
 			},
 		},
 		{
+			name:    "one attestation, under somebody else's identity",
+			reader:  clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
+			bundles: map[string][]jsonx.Raw{bare(indexDigest): {jsonx.Raw("forged")}},
+			want: []string{
+				noInventory,
+				"2 of the 2 artifact digest(s) the publish names carry no attestation at all",
+				strings.Replace(noneMine, "2 ", "1 ", 1),
+			},
+		},
+		{
 			name:   "a verified attestation that is neither an inventory nor a decision",
 			reader: clitest.ScriptedOCI{Resolved: indexDigest, IndexJSON: twoArchIndex},
 			bundles: map[string][]jsonx.Raw{
