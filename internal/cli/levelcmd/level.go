@@ -852,13 +852,11 @@ func provenanceShape(statement []byte) (declaredBuild, bool) {
 
 	var unrecognised []string
 
-	for key := range def.ExternalParameters {
+	for _, key := range slices.Sorted(maps.Keys(def.ExternalParameters)) {
 		if !slices.Contains(known, key) {
 			unrecognised = append(unrecognised, key)
 		}
 	}
-
-	sort.Strings(unrecognised)
 
 	return declaredBuild{buildType: *def.BuildType, unrecognised: unrecognised}, true
 }
@@ -911,7 +909,11 @@ func capabilityBoundary(
 
 	for i := range subjects {
 		w := signingWorkflow{uri: subjects[i].Cert.BuildSignerURI, digest: subjects[i].Cert.BuildSignerDigest}
-		if _, done := read[w]; done || w.uri == "" || w.digest == "" {
+		if w.digest == "" {
+			continue // the judge refuses it unasked, and there is no commit to read at
+		}
+
+		if _, done := read[w]; done {
 			continue
 		}
 
@@ -960,38 +962,35 @@ func (w signingWorkflow) runsTenantCode(ctx context.Context, forge gh.Forge) (bo
 // splitWorkflowURI reads the workflow a signing identity names: the
 // reference a job's `uses:` carries, behind the forge's address.
 func splitWorkflowURI(uri string) (workflow.Ref, bool) {
-	rest := uri
-	if i := strings.Index(rest, "://"); i >= 0 {
-		rest = rest[i+3:]
+	if _, address, ok := strings.Cut(uri, "://"); ok {
+		uri = address
 	}
 
-	rest, version, _ := strings.Cut(rest, "@")
-	if i := strings.Index(rest, "/"); i >= 0 {
-		rest = rest[i+1:] // drop the host
-	}
+	address, version, _ := strings.Cut(uri, "@")
+	_, named, _ := strings.Cut(address, "/") // drop the host
+	owner, rest, _ := strings.Cut(named, "/")
+	repo, path, _ := strings.Cut(rest, "/")
 
-	const ownerRepoPath = 3
-
-	parts := strings.SplitN(rest, "/", ownerRepoPath)
-	if len(parts) < ownerRepoPath || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+	if owner == "" || repo == "" || path == "" {
 		return workflow.Ref{}, false
 	}
 
-	return workflow.Ref{Owner: parts[0], Repo: parts[1], Path: parts[2], Version: version}, true
+	return workflow.Ref{Owner: owner, Repo: repo, Path: path, Version: version}, true
 }
 
 // callerValueRE finds an expansion of a value the caller supplies.
 var callerValueRE = regexp.MustCompile(`\$\{\{[^}]*\b(?:inputs|github\.event)\.`)
 
 // workflowSteps is the part of a workflow this check reads: what each
-// step runs, and what it resolves an action from.
+// step runs, and what it resolves an action from. A field is read from
+// the key of its own name in lower case, which is how yaml spells one.
 type workflowSteps struct {
 	Jobs map[string]struct {
 		Steps []struct {
-			Run  string `yaml:"run"`
-			Uses string `yaml:"uses"`
-		} `yaml:"steps"`
-	} `yaml:"jobs"`
+			Run  string
+			Uses string
+		}
+	}
 }
 
 // runsTenantCode reports whether a workflow executes anything the

@@ -528,8 +528,8 @@ func TestASignerNoSubjectCarriedIsNotCleared(t *testing.T) {
 
 	boundary := capabilityBoundary(t.Context(), &fileForge{}, nil)
 
-	_, err := boundary("https://github.com/acme/signer/sign.yml", "1")
-	if err == nil || err.Error() != "no artifact's certificate names it, so it was never read" {
-		t.Errorf("a workflow this run never read answered %v", err)
+	tenant, err := boundary("https://github.com/acme/signer/sign.yml", "1")
+	if tenant || err == nil || err.Error() != "no artifact's certificate names it, so it was never read" {
+		t.Errorf("a workflow this run never read answered %v, %v", tenant, err)
 	}
 }

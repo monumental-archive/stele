@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/gh"
@@ -179,6 +182,14 @@ func (*unlistedAssets) ReleaseAssets(context.Context, string, string, string) ([
 	return nil, errors.New("HTTP 502")
 }
 
+// signedRelease is a release whose signing workflow the forge serves.
+type signedRelease struct{ *unreadForge }
+
+//nolint:gocritic // unnamedResult: value, found, error: the module's absent-answer form
+func (*signedRelease) FileAt(context.Context, string, string, string, string) ([]byte, bool, error) {
+	return []byte("jobs:\n  sign:\n    steps:\n      - run: sign\n"), true, nil
+}
+
 // failingScanner reads no inventory.
 type failingScanner struct{}
 
@@ -195,6 +206,15 @@ func TestLevelReleaseSays(t *testing.T) {
 
 	proven := map[string]*trust.Verified{
 		"release provenance": {SAN: dbSAN, Payload: []byte(provenanceFor(t, "sha256:"+linuxDigest))},
+		"a verdict":          {SAN: dbSAN, Payload: []byte(`{"predicateType":"https://slsa.dev/verification_summary/v1"}`)},
+		"signed provenance": {
+			SAN: dbSAN, Payload: []byte(provenanceFor(t, "sha256:"+linuxDigest)),
+			Extensions: certificate.Extensions{
+				BuildSignerURI:    "https://github.com/acme/signer/.github/workflows/sign.yml@refs/heads/main",
+				BuildSignerDigest: strings.Repeat("b", 40),
+				RunnerEnvironment: "github-hosted",
+			},
+		},
 	}
 	inventory := []byte(`{"spdxVersion":"SPDX-2.3","packages":[{"externalRefs":[` +
 		`{"referenceLocator":"` + purl + `"},{"referenceLocator":"pkg:golang/example.com/unknown@v1.0.0"}]}]}`)
@@ -228,6 +248,20 @@ func TestLevelReleaseSays(t *testing.T) {
 		crowded.assets = append(crowded.assets, fmt.Sprintf("part-%02d.bin", i))
 	}
 
+	// One artifact's provenance lies behind two bundles that are not it:
+	// one that does not verify, and one that proves something else. The
+	// other's asset cannot be read, and proven provenance is not asked for
+	// the asset.
+	signed := release()
+	signed.bundles = map[string][]jsonx.Raw{
+		linuxDigest:  {jsonx.Raw("forged"), jsonx.Raw("a verdict"), jsonx.Raw("signed provenance")},
+		darwinDigest: {jsonx.Raw("signed provenance")},
+	}
+	signed.assetErrs = map[string]error{"widget_darwin": errors.New("HTTP 403")}
+
+	torn := release()
+	torn.assetErrs = map[string]error{"widget_darwin": errors.New("HTTP 403"), "widget.spdx.json": errors.New("HTTP 403")}
+
 	untrusted, unscanned := world(release()), world(release())
 	untrusted.withoutTrust()
 	unscanned.NewScanner = func() osv.Scanner { return failingScanner{} }
@@ -235,7 +269,11 @@ func TestLevelReleaseSays(t *testing.T) {
 	build, dependency := []string{"build", "--repo", "acme/widget"}, []string{"dependency", "--repo", "acme/widget"}
 
 	holdLevelSays(t, map[string]levelSays{
-		"build":                 {e: world(release()), args: build},
+		"build": {e: world(release()), args: build},
+		"build-signed": {
+			e: world(&signedRelease{unreadForge: signed}), args: append(slices.Clone(build), "--json"),
+		},
+		"build-asset-unread":    {e: world(torn), args: append(slices.Clone(build), "--json")},
 		"build-store-unread":    {e: world(throttled), args: build},
 		"build-no-trust":        {e: untrusted, args: build},
 		"build-assets-unlisted": {e: world(unlisted), args: build},

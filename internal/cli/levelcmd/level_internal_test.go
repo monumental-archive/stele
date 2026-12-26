@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -688,6 +689,12 @@ func TestSplitWorkflowURI(t *testing.T) {
 			ok: true,
 		},
 		{uri: "https://github.com/acme@refs/heads/main"},
+		{uri: "https://github.com/acme/signer@refs/heads/main"},
+		{uri: "https://github.com//signer/.github/workflows/sign.yml@refs/heads/main"},
+		{uri: "https://github.com/acme//.github/workflows/sign.yml@refs/heads/main"},
+		{uri: "https://github.com/acme/signer/@refs/heads/main"},
+		{uri: "https://github.com///sign.yml@refs/heads/main"},
+		{uri: "https://github.com//signer@refs/heads/main"},
 		{uri: "not a uri"},
 		{uri: ""},
 	} {
@@ -734,6 +741,12 @@ func TestRunsTenantCode(t *testing.T) {
 			tenant:   true,
 		},
 		{
+			// No platform runs such a step, and nothing here clears it.
+			name:     "a step that runs one caller value and uses another is",
+			workflow: "jobs:\n  sign:\n    steps:\n      - run: ${{ inputs.a }}\n        uses: ${{ inputs.b }}\n",
+			tenant:   true,
+		},
+		{
 			name:     "a pinned action and a literal script is not",
 			workflow: "jobs:\n  sign:\n    steps:\n      - uses: actions/checkout@v4\n      - run: make sign\n",
 		},
@@ -768,9 +781,21 @@ func TestProvenanceShape(t *testing.T) {
 		{
 			name: "provenance whose parameters match its buildType",
 			statement: `{"predicateType":"https://slsa.dev/provenance/v1","predicate":{"buildDefinition":{` +
-				`"buildType":"` + workflowType + `","externalParameters":{"workflow":{},"inputs":{}}}}}`,
+				`"buildType":"` + workflowType + `","externalParameters":{"workflow":{},"inputs":{},"vars":{}}}}}`,
 			buildType: workflowType, isProvenance: true,
 		},
+		{
+			name: "parameters outside the published schema are named in order",
+			statement: `{"predicateType":"https://slsa.dev/provenance/v1","predicate":{"buildDefinition":{` +
+				`"buildType":"` + workflowType + `","externalParameters":{"d":0,"b":0,"workflow":{},"a":0,"c":0}}}}`,
+			buildType: workflowType, unrecognised: []string{"a", "b", "c", "d"}, isProvenance: true,
+		},
+		{
+			name:         "provenance carrying no predicate declares nothing",
+			statement:    `{"predicateType":"https://slsa.dev/provenance/v1"}`,
+			isProvenance: true,
+		},
+		{name: "a statement naming no predicate type", statement: `{"predicate":{}}`},
 		{
 			name: "a parameter outside the published schema",
 			statement: `{"predicateType":"https://slsa.dev/provenance/v1","predicate":{"buildDefinition":{` +
@@ -810,7 +835,7 @@ func TestProvenanceShape(t *testing.T) {
 				tt.name, build.buildType, build.unrecognised, isProvenance, tt.buildType, tt.isProvenance)
 		}
 
-		if len(build.unrecognised) != len(tt.unrecognised) {
+		if !slices.Equal(build.unrecognised, tt.unrecognised) {
 			t.Errorf("%s: unrecognised = %v, want %v", tt.name, build.unrecognised, tt.unrecognised)
 		}
 	}
@@ -823,11 +848,11 @@ func TestCapabilityBoundaryReads(t *testing.T) {
 	t.Parallel()
 
 	for _, tt := range []struct {
-		name    string
-		uri     string
-		files   map[string][]byte
-		wantErr bool
-		tenant  bool
+		name   string
+		uri    string
+		files  map[string][]byte
+		err    string
+		tenant bool
 	}{
 		{
 			name:  "a clean signer clears the boundary",
@@ -843,15 +868,20 @@ func TestCapabilityBoundaryReads(t *testing.T) {
 			tenant: true,
 		},
 		{
-			name:    "an identity that names no workflow",
-			uri:     "https://github.com/acme@refs/heads/main",
-			wantErr: true,
+			name: "an identity that names no workflow",
+			uri:  "https://github.com/acme@refs/heads/main",
+			err:  `the signing identity "https://github.com/acme@refs/heads/main" does not name a workflow`,
 		},
 		{
-			name:    "a workflow the forge does not serve",
-			uri:     "https://github.com/acme/signer/.github/workflows/sign.yml@refs/heads/main",
-			files:   map[string][]byte{},
-			wantErr: true,
+			name:  "a workflow the forge does not serve",
+			uri:   "https://github.com/acme/signer/.github/workflows/sign.yml@refs/heads/main",
+			files: map[string][]byte{},
+			err:   "acme/signer carries no .github/workflows/sign.yml at 111111111111",
+		},
+		{
+			name: "a forge that cannot be read",
+			uri:  "https://github.com/acme/signer/.github/workflows/sign.yml@refs/heads/main",
+			err:  "the forge is unreachable",
 		},
 	} {
 		const digest = "1111111111111111111111111111111111111111"
@@ -862,12 +892,14 @@ func TestCapabilityBoundaryReads(t *testing.T) {
 		boundary := capabilityBoundary(t.Context(), &fileForge{files: tt.files}, []level.Subject{signed})
 
 		tenant, err := boundary(tt.uri, digest)
-		if (err != nil) != tt.wantErr {
-			t.Errorf("%s: err = %v, want error = %v", tt.name, err, tt.wantErr)
+
+		var said string
+		if err != nil {
+			said = err.Error()
 		}
 
-		if err == nil && tenant != tt.tenant {
-			t.Errorf("%s: tenant code = %v, want %v", tt.name, tenant, tt.tenant)
+		if tenant != tt.tenant || said != tt.err {
+			t.Errorf("%s: tenant code = %v, %q, want %v, %q", tt.name, tenant, said, tt.tenant, tt.err)
 		}
 	}
 }
