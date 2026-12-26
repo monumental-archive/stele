@@ -35,7 +35,6 @@ import (
 	"maps"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -1205,14 +1204,14 @@ func (la *levelArgs) gatherIngestion(
 
 	intervals := make(map[string]time.Duration, len(purls))
 	unresolved := 0
-	own := strings.ToLower(la.owner + "/" + la.name)
+	own := moduleOf(la.owner, la.name)
 
 	for _, purl := range purls {
 		// The inventory names the artifact's own module alongside what
 		// it depends on. A producer does not ingest its own code, and
 		// its publication time is the release's own, so counting it
 		// would put every quarantine floor at zero.
-		if mentionsModule(purl, own) {
+		if own.MatchString(purl) {
 			continue
 		}
 
@@ -1390,17 +1389,10 @@ func logUnjoinable(unjoinable []vexjoin.Unjoinable, out *command.Latch) {
 // from. An inventory records each package's download location, and a
 // location the producer serves is one the producer controls.
 func (la *levelArgs) gatherSources(ev *level.Evidence, invs map[string][]byte) {
-	sources := map[string]bool{}
-	unrecognised := map[string]bool{}
-	own := strings.ToLower(la.owner + "/" + la.name)
+	own := moduleOf(la.owner, la.name)
 
 	for _, raw := range invs {
-		doc, derr := jsonx.DecodeForeign[inventoryPackages](raw)
-		if derr != nil {
-			continue
-		}
-
-		for _, pkg := range doc.Packages {
+		for _, pkg := range packagesOf(raw) {
 			// A package URL answers this on its own. The purl
 			// specification says an absent repository_url qualifier
 			// means the ecosystem's DEFAULT public registry — so a bare
@@ -1427,48 +1419,38 @@ func (la *levelArgs) gatherSources(ev *level.Evidence, invs map[string][]byte) {
 				continue
 			}
 
-			switch owns := producerControls(where, la.owner); owns {
+			// Added to, never replaced. A repository publishing on two
+			// surfaces fetched its dependencies from wherever both of
+			// them record. Who controls a location is read off the
+			// location, so two surfaces that record one agree about it.
+			if ev.DependencySources == nil {
+				ev.DependencySources = map[string]bool{}
+			}
+
+			switch producerControls(where, la.owner) {
 			case ownedByProducer:
-				sources[where] = true
+				ev.DependencySources[where] = true
 			case upstreamDefault:
-				sources[where] = false
+				ev.DependencySources[where] = false
 			case unknownHost:
-				unrecognised[where] = true
+				ev.UnrecognisedSources = append(ev.UnrecognisedSources, where)
 			}
 		}
 	}
 
-	for where := range unrecognised {
-		if !slices.Contains(ev.UnrecognisedSources, where) {
-			ev.UnrecognisedSources = append(ev.UnrecognisedSources, where)
-		}
+	slices.Sort(ev.UnrecognisedSources)
+	ev.UnrecognisedSources = slices.Compact(ev.UnrecognisedSources)
+}
+
+// packagesOf reads the packages an inventory records, and none of a
+// document that does not read as one.
+func packagesOf(inventory []byte) []inventoryPackage {
+	doc, err := jsonx.DecodeForeign[inventoryPackages](inventory)
+	if err != nil {
+		return nil
 	}
 
-	sort.Strings(ev.UnrecognisedSources)
-
-	if len(sources) == 0 && len(unrecognised) == 0 {
-		return
-	}
-
-	// Merged, never replaced. A repository publishing on two surfaces
-	// fetched its dependencies from wherever both of them record, and a
-	// second surface that overwrote the first would answer this
-	// requirement from whichever gather happened to run last.
-	if ev.DependencySources == nil {
-		ev.DependencySources = map[string]bool{}
-	}
-
-	for where, producerOwned := range sources {
-		// A location either surface records as upstream is upstream:
-		// this map's true means "the producer controls it", and one
-		// publish taking a dependency from upstream is not undone by
-		// another taking it from a mirror.
-		if was, seen := ev.DependencySources[where]; seen && !was {
-			continue
-		}
-
-		ev.DependencySources[where] = producerOwned
-	}
+	return doc.Packages
 }
 
 // inventoryPackages is the part of an inventory this check reads: each
@@ -1494,8 +1476,8 @@ type inventoryPackage struct {
 // inventory records nothing that says.
 func (p inventoryPackage) source() string {
 	for _, ref := range p.ExternalRefs {
-		purl := ref.ReferenceLocator
-		if !strings.HasPrefix(purl, "pkg:") {
+		purl, ok := strings.CutPrefix(ref.ReferenceLocator, "pkg:")
+		if !ok {
 			continue
 		}
 
@@ -1509,27 +1491,28 @@ func (p inventoryPackage) source() string {
 
 		// No qualifier: the ecosystem's default public registry, named
 		// by the purl's type so a report says which one.
-		if ecosystem, _, ok := strings.Cut(strings.TrimPrefix(purl, "pkg:"), "/"); ok && ecosystem != "" {
+		if ecosystem, _, ok := strings.Cut(purl, "/"); ok && ecosystem != "" {
 			return "the default " + ecosystem + " registry"
 		}
 	}
 
-	if loc := p.DownloadLocation; loc != "" && loc != "NOASSERTION" && loc != "NONE" && loc != "git+." {
-		return loc
+	switch p.DownloadLocation {
+	case "NOASSERTION", "NONE", "git+.":
+		return ""
+	default:
+		return p.DownloadLocation
 	}
-
-	return ""
 }
 
 // namesModule reports whether this package IS the artifact rather than
 // one of its dependencies.
-func (p inventoryPackage) namesModule(own string) bool {
-	if mentionsModule(p.Name, own) {
+func (p inventoryPackage) namesModule(own *regexp.Regexp) bool {
+	if own.MatchString(p.Name) {
 		return true
 	}
 
 	for _, ref := range p.ExternalRefs {
-		if mentionsModule(ref.ReferenceLocator, own) {
+		if own.MatchString(ref.ReferenceLocator) {
 			return true
 		}
 	}
@@ -1537,32 +1520,14 @@ func (p inventoryPackage) namesModule(own string) bool {
 	return false
 }
 
-// mentionsModule reports whether s names the owner/repo module as a
-// whole path element — bounded on both sides, so that a dependency
-// whose name merely EXTENDS the module's ("acme/widget-utils") is
-// never mistaken for the module itself, while its own subpaths and
-// versions ("acme/widget/v2", "acme/widget@v1") still match.
-func mentionsModule(s, own string) bool {
-	lower := strings.ToLower(s)
-
-	for i := 0; ; {
-		j := strings.Index(lower[i:], own)
-		if j < 0 {
-			return false
-		}
-
-		j += i
-
-		before := j == 0 || lower[j-1] == '/' || lower[j-1] == ':'
-		end := j + len(own)
-		after := end == len(lower) || strings.ContainsRune("@/?#", rune(lower[end]))
-
-		if before && after {
-			return true
-		}
-
-		i = j + 1
-	}
+// moduleOf matches a name or a locator that names the owner/repo module
+// as whole path elements, in whatever case — bounded on both sides, so
+// that a dependency whose name merely EXTENDS the module's
+// ("acme/widget-utils") is never mistaken for the module itself, while
+// its own subpaths and versions ("acme/widget/v2", "acme/widget@v1")
+// still match.
+func moduleOf(owner, name string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|[/:])` + regexp.QuoteMeta(owner+"/"+name) + `(?:[@/?#]|$)`)
 }
 
 // forgeHost is the one host this adapter can place namespaces on. On
@@ -1614,8 +1579,8 @@ type hostPath struct {
 // splitLocation breaks a download location into host and path,
 // tolerating an absent scheme and a VCS prefix like git+https.
 func splitLocation(location string) hostPath {
-	if i := strings.Index(location, "://"); i >= 0 {
-		location = location[i+3:]
+	if _, address, ok := strings.Cut(location, "://"); ok {
+		location = address
 	}
 
 	host, path, _ := strings.Cut(location, "/")

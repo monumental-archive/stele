@@ -85,9 +85,15 @@ func (f *levelForge) Attestations(_ context.Context, _, _, _ string) ([]jsonx.Ra
 // scriptedPkgTime answers publication times without a network.
 type scriptedPkgTime struct {
 	when map[string]time.Time
+	// torn are the packages whose registry fails.
+	torn map[string]bool
 }
 
 func (s scriptedPkgTime) Published(_ context.Context, purl string) (time.Time, bool, error) {
+	if s.torn[purl] {
+		return time.Time{}, false, errors.New("registry torn")
+	}
+
 	got, ok := s.when[purl]
 
 	return got, ok, nil

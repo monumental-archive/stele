@@ -19,6 +19,7 @@ import (
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/osv"
+	"github.com/monumental-archive/stele/internal/pkgtime"
 	"github.com/monumental-archive/stele/internal/trust"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -238,7 +239,9 @@ func TestLevelReleaseSays(t *testing.T) {
 
 	throttled, unread := release(), release()
 	throttled.attErrs = map[string]error{darwinDigest: errors.New("HTTP 403")}
-	unread.assetErrs = map[string]error{"widget.spdx.json": errors.New("HTTP 403")}
+	unread.assetErrs = map[string]error{
+		"widget.spdx.json": errors.New("HTTP 403"), "widget_linux": errors.New("HTTP 403"),
+	}
 
 	unlisted := &unlistedAssets{}
 	unlisted.tags = []string{"v1.0.0"}
@@ -262,6 +265,24 @@ func TestLevelReleaseSays(t *testing.T) {
 	torn := release()
 	torn.assetErrs = map[string]error{"widget_darwin": errors.New("HTTP 403"), "widget.spdx.json": errors.New("HTTP 403")}
 
+	// The packages of one inventory, in the order they are asked about:
+	// the release's own, one whose registry fails, one no registry serves
+	// and one that is dated.
+	ingested := release()
+	ingested.files["widget.spdx.json"] = []byte(`{"spdxVersion":"SPDX-2.3","packages":[{"externalRefs":[` +
+		`{"referenceLocator":"pkg:golang/a/acme/widget@v1"},{"referenceLocator":"pkg:golang/b@v1"},` +
+		`{"referenceLocator":"pkg:golang/c@v1"},{"referenceLocator":"pkg:golang/d@v1"}]}]}`)
+	dated := world(ingested)
+	dated.newPkgTime = func() pkgtime.Resolver {
+		return scriptedPkgTime{
+			when: map[string]time.Time{"pkg:golang/d@v1": time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+			torn: map[string]bool{"pkg:golang/b@v1": true},
+		}
+	}
+
+	unnamed := release()
+	unnamed.files["widget.spdx.json"] = []byte(`{"spdxVersion":"SPDX-2.3","packages":[]}`)
+
 	untrusted, unscanned := world(release()), world(release())
 	untrusted.withoutTrust()
 	unscanned.NewScanner = func() osv.Scanner { return failingScanner{} }
@@ -279,7 +300,9 @@ func TestLevelReleaseSays(t *testing.T) {
 		"build-assets-unlisted": {e: world(unlisted), args: build},
 		"build-crowded":         {e: world(crowded), args: build},
 		"dependency":            {e: world(release()), args: dependency},
-		"dependency-unread":     {e: world(unread), args: dependency},
+		"dependency-ingestion":  {e: dated, args: dependency},
+		"dependency-no-package": {e: world(unnamed), args: dependency},
+		"dependency-unread":     {e: world(unread), args: append(slices.Clone(dependency), "--json")},
 		"dependency-unscanned":  {e: unscanned, args: dependency},
 	})
 }

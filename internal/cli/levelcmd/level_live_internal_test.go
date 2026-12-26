@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -528,6 +529,9 @@ func TestProducerControlsDecidableGround(t *testing.T) {
 		{"https://evil.example/acme/mirror", unknownHost},
 		{"https://mirror.acme.example/go", unknownHost},
 		{"git+https://github.com/acme/dep", ownedByProducer},
+		{"github.com/acme/dep", ownedByProducer},
+		{"https://github.com:443/acme/dep", ownedByProducer},
+		{"https://github.com//acme/dep", ownedByProducer},
 	} {
 		if got := producerControls(tt.location, "acme"); got != tt.want {
 			t.Errorf("producerControls(%q) = %v, want %v", tt.location, got, tt.want)
@@ -535,10 +539,10 @@ func TestProducerControlsDecidableGround(t *testing.T) {
 	}
 }
 
-// TestMentionsModule: the module match is bounded on both sides, so a
+// TestModuleOf: the module match is bounded on both sides, so a
 // dependency that merely extends the module's name is never mistaken
 // for the module itself.
-func TestMentionsModule(t *testing.T) {
+func TestModuleOf(t *testing.T) {
 	t.Parallel()
 
 	for _, tt := range []struct {
@@ -548,12 +552,125 @@ func TestMentionsModule(t *testing.T) {
 		{"pkg:golang/github.com/acme/widget@v1.0.0", true},
 		{"pkg:golang/github.com/acme/widget/v2@v2.0.0", true},
 		{"acme/widget", true},
+		{"git:Acme/Widget#v1", true},
+		{"pkg:golang/github.com/my-acme/widget@v1.0.0", false},
+		{"acme/widget-utils and acme/widget", false},
+		{"/acme/widget-utils/acme/widget", true},
+		{"acmewidget", false},
 		{"pkg:golang/github.com/acme/widget-utils@v1.0.0", false},
 		{"pkg:golang/github.com/other/acme/widget@v1.0.0", true},
 		{"pkg:golang/example.com/dep@v1.0.0", false},
 	} {
-		if got := mentionsModule(tt.s, "acme/widget"); got != tt.want {
-			t.Errorf("mentionsModule(%q) = %v, want %v", tt.s, got, tt.want)
+		if got := moduleOf("acme", "Widget").MatchString(tt.s); got != tt.want {
+			t.Errorf("acme/Widget is in %q = %v, want %v", tt.s, got, tt.want)
+		}
+	}
+}
+
+// TestPackageSource: a package was fetched from where its package URL
+// says, or from its download location where no URL says; a location that
+// is one of SPDX's words for none is none.
+func TestPackageSource(t *testing.T) {
+	t.Parallel()
+
+	const mirror = "https://github.com/acme/mirror"
+
+	for _, tt := range []struct {
+		name, pkg, want string
+	}{
+		{"a bare package URL", `{"externalRefs":[{"referenceLocator":"pkg:cargo/dep@1"}]}`, "the default cargo registry"},
+		{
+			"a package URL naming its repository",
+			`{"externalRefs":[{"referenceLocator":"pkg:cargo/dep@1?arch=arm64&repository_url=` + mirror + `"}]}`, mirror,
+		},
+		{
+			"a package URL naming no repository",
+			`{"externalRefs":[{"referenceLocator":"pkg:cargo/dep@1?repository_url="}]}`, "the default cargo registry",
+		},
+		{
+			"a locator before the package URL",
+			`{"externalRefs":[{"referenceLocator":"cpe:2.3/a:dep"},{"referenceLocator":"pkg:cargo/dep@1"}]}`,
+			"the default cargo registry",
+		},
+		{
+			"a package URL of no type, beside a location",
+			`{"downloadLocation":"` + mirror + `","externalRefs":[{"referenceLocator":"pkg:/dep"}]}`, mirror,
+		},
+		{
+			"a package URL of a type and no name, beside a location",
+			`{"downloadLocation":"` + mirror + `","externalRefs":[{"referenceLocator":"pkg:cargo"}]}`, mirror,
+		},
+		{"no location", `{"name":"dep"}`, ""},
+		{"a location nobody asserts", `{"downloadLocation":"NOASSERTION"}`, ""},
+		{"a location there is none of", `{"downloadLocation":"NONE"}`, ""},
+		{"a repository with no address", `{"downloadLocation":"git+."}`, ""},
+	} {
+		got := packagesOf([]byte(`{"packages":[` + tt.pkg + `]}`))
+		if len(got) != 1 || got[0].source() != tt.want {
+			t.Errorf("%s: %+v, want one package from %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestGatherSources: every location the inventories record is placed
+// once, beside what another surface recorded, and the artifact's own
+// package, a package from nowhere and a document that is no inventory
+// place none.
+func TestGatherSources(t *testing.T) {
+	t.Parallel()
+
+	const (
+		mirror   = "https://github.com/acme/mirror"
+		packages = `{"packages":[` +
+			`{"name":"nowhere"},` +
+			`{"name":"acme/widget","downloadLocation":"https://own.example/by-name"},` +
+			`{"externalRefs":[{"referenceLocator":"pkg:golang/github.com/acme/widget@v1"}]},` +
+			`{"name":"a","downloadLocation":"https://z.example/a"},` +
+			`{"name":"b","downloadLocation":"https://b.example/b"},` +
+			`{"name":"c","downloadLocation":"https://b.example/b"},` +
+			`{"name":"d","downloadLocation":"` + mirror + `"},` +
+			`{"externalRefs":[{"referenceLocator":"pkg:cargo/dep@1"}]}]}`
+	)
+
+	la := &levelArgs{owner: "acme", name: "widget"}
+
+	for _, tt := range []struct {
+		name         string
+		ev           level.Evidence
+		inventory    string
+		sources      map[string]bool
+		unrecognised []string
+	}{
+		{
+			name: "one surface", inventory: packages,
+			sources:      map[string]bool{mirror: true, "the default cargo registry": false},
+			unrecognised: []string{"https://b.example/b", "https://z.example/a"},
+		},
+		{
+			name: "a second surface", inventory: packages,
+			ev: level.Evidence{
+				DependencySources:   map[string]bool{"the default npm registry": false},
+				UnrecognisedSources: []string{"https://m.example/m", "https://z.example/a"},
+			},
+			sources: map[string]bool{
+				mirror: true, "the default cargo registry": false, "the default npm registry": false,
+			},
+			unrecognised: []string{"https://b.example/b", "https://m.example/m", "https://z.example/a"},
+		},
+		{
+			// Read, and none of it placed: not the same as never read.
+			name: "only a host nobody can place", inventory: `{"packages":[{"downloadLocation":"https://z.example/a"}]}`,
+			sources: map[string]bool{}, unrecognised: []string{"https://z.example/a"},
+		},
+		{name: "nothing recorded", inventory: `{"packages":[{"name":"nowhere"}]}`},
+		{name: "a document that is no inventory", inventory: `"spdxVersion"`},
+	} {
+		ev := tt.ev
+		la.gatherSources(&ev, map[string][]byte{"widget.spdx.json": []byte(tt.inventory)})
+
+		if !reflect.DeepEqual(ev.DependencySources, tt.sources) || !slices.Equal(ev.UnrecognisedSources, tt.unrecognised) {
+			t.Errorf("%s: sources %v, unrecognised %q, want %v and %q",
+				tt.name, ev.DependencySources, ev.UnrecognisedSources, tt.sources, tt.unrecognised)
 		}
 	}
 }

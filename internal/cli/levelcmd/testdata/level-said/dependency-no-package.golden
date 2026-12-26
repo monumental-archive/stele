@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+level: release v1.0.0 names no registry subjects (no evidence manifest this build reads)
+level: release v1.0.0: 0 inventoried, 2 not
+level: release v1.0.0: 1 advisory finding(s), 0 carrying a published decision
+level: dependency acme/widget: DEPENDENCY SLSA_DEPENDENCY_LEVEL_0 [1:REFUTED 2:REFUTED 3:UNDETERMINED 4:UNDETERMINED]
+level: PASS
+--- stderr
