@@ -2,7 +2,7 @@
 // level and publishes none, an output that cannot be written says why,
 // and each refusal past the flags has its code and its words.
 
-package cli
+package levelcmd
 
 import (
 	"bytes"

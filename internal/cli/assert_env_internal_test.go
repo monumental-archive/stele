@@ -11,6 +11,7 @@ import (
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/ctlog"
+	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/oci"
 	"github.com/monumental-archive/stele/internal/policy"
@@ -44,6 +45,23 @@ func (e *assertEnv) sweep(t *testing.T, args []string) {
 	t.Helper()
 
 	clitest.SweepIn(t, e.Env, e.over, args)
+}
+
+// listedForge is a forge asked for nothing but the repositories it lists.
+type listedForge struct {
+	gh.Forge
+
+	repos []string
+}
+
+// ListRepos implements gh.RepoLister.
+func (f *listedForge) ListRepos(context.Context, string) ([]gh.Repo, error) {
+	out := make([]gh.Repo, 0, len(f.repos))
+	for _, name := range f.repos {
+		out = append(out, gh.Repo{Name: name})
+	}
+
+	return out, nil
 }
 
 // fetches points every git fetch at the repositories given.

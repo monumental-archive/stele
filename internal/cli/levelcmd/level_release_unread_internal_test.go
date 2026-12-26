@@ -7,7 +7,7 @@
 // the surface unreached with the subject and the forge's own error
 // named, and a partial population is not judged.
 
-package cli
+package levelcmd
 
 import (
 	"bytes"

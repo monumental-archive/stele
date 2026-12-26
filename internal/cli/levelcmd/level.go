@@ -1,4 +1,5 @@
-// The level verb: point it at a repository and it answers.
+// Package levelcmd is the level verb: point it at a repository and it
+// answers.
 //
 // One required flag, and it names the subject: --repo owner/name. No
 // clone, no policy, no trusted root, no evidence-layout declaration.
@@ -23,8 +24,7 @@
 // it to internal/level, and prints what came back. If a fetch fails,
 // the corresponding evidence is simply absent, and the judge reports
 // the requirement as unevaluated rather than as met.
-
-package cli
+package levelcmd
 
 import (
 	"bytes"
@@ -103,6 +103,10 @@ type levelArgs struct {
 	git *gitfetch.Session
 }
 
+// Command declares `stele level` over what the binary hands every
+// command.
+func Command(base *command.Env) *command.Node { return levelCommand(newLevelEnv(base)) }
+
 // levelCommand declares `stele level <track>`. A leading flag is the
 // BOARD form: every track at once, published as files under --out-dir.
 // A track argument is the single cell.
@@ -114,7 +118,7 @@ func levelCommand(e *levelEnv) *command.Node {
 	}
 
 	return &command.Node{
-		Name: verbLevel, Noun: "track", About: `what the evidence supports, per track, from
+		Name: "level", Noun: "track", About: `what the evidence supports, per track, from
 SLSA's own requirements; exit 0 pass, 1 fail,
 4 could-not-judge. Takes --repo or --org: no
 clone, no trusted root, and the only policy

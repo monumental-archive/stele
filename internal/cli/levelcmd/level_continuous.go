@@ -29,7 +29,7 @@
 // The absences are named one clause each because they are cleared one
 // at a time, and the reason should narrow as they are.
 
-package cli
+package levelcmd
 
 import (
 	"bytes"

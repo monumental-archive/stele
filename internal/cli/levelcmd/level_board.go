@@ -23,7 +23,7 @@
 // not, and it enumerates through internal/population alone, so a cell
 // nobody declared is not a cell.
 
-package cli
+package levelcmd
 
 import (
 	"context"

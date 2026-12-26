@@ -5,7 +5,7 @@
 // run here cannot reproduce, and so the one the never-overwrite rule
 // must keep.
 
-package cli
+package levelcmd
 
 import (
 	"bytes"

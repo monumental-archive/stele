@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/levelcmd"
 )
 
 // The multi-mode verbs.
@@ -23,7 +24,6 @@ const (
 	verbEmit   = "emit"
 	verbDerive = "derive"
 	verbAssert = "assert"
-	verbLevel  = "level"
 )
 
 // The bare commands. cmdVersion reports the binary's own build version —
@@ -64,7 +64,7 @@ func tree(e *command.Env) *command.Node {
 		verifyCommand(newVerifyEnv(e)),
 		deriveCommand(newDeriveEnv(e)),
 		assertCommand(newAssertEnv(e)),
-		levelCommand(newLevelEnv(e)),
+		levelcmd.Command(e),
 		emitCommand(newEmitEnv(e)),
 	}
 

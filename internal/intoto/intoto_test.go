@@ -129,7 +129,7 @@ func TestParseIgnoresAnUnrecognisedField(t *testing.T) {
 	t.Parallel()
 
 	// monumental-archive-db's index, as its build attested it.
-	recorded, err := os.ReadFile("../cli/testdata/monumental-archive-db-latest/index.provenance.json")
+	recorded, err := os.ReadFile("../cli/levelcmd/testdata/monumental-archive-db-latest/index.provenance.json")
 	if err != nil {
 		t.Fatal(err)
 	}

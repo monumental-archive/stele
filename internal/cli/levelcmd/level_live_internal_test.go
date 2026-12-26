@@ -2,7 +2,7 @@
 // the guard-branch law applied to the reads that keep a repository
 // from minting its own level.
 
-package cli
+package levelcmd
 
 import (
 	"context"

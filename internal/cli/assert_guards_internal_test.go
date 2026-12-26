@@ -221,7 +221,7 @@ func TestAFetchDirectoryThatStaysIsSaid(t *testing.T) {
 	root := stageFile(t, filepath.Join(t.TempDir(), "root.json"), `{}`)
 
 	// widget is fetched and judged; zone is not there to fetch.
-	withForge(e.Env, &levelForge{repos: []string{"widget", "zone"}})
+	withForge(e.Env, &listedForge{repos: []string{"widget", "zone"}})
 	e.provesTags(scriptedTagVerifier{})
 	t.Setenv("TMPDIR", tmp)
 

@@ -11,7 +11,7 @@
 // else's signature — because those are the states a live proof cannot
 // stage and the ones a stream spends its first weeks in.
 
-package cli
+package levelcmd
 
 import (
 	"bytes"

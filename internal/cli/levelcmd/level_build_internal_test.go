@@ -8,7 +8,7 @@
 // inventory and a release decision and nothing else. The fixture is
 // that publish's shape, not an imitation of one.
 
-package cli
+package levelcmd
 
 import (
 	"bytes"

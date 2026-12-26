@@ -1,4 +1,4 @@
-package cli
+package levelcmd
 
 import (
 	"bytes"
@@ -402,16 +402,18 @@ func TestLevelShieldWritesBesideTheReport(t *testing.T) {
 // what it was asked for must not report success.
 func TestLevelShieldRefusesAnUnwritablePath(t *testing.T) {
 	e := levelWorld(t, &levelForge{}, nil)
+	path := filepath.Join(t.TempDir(), "no-such-dir", "shield.json")
 
 	var stdout, stderr bytes.Buffer
 
 	code := e.run(t.Context(), []string{
 		"level", "source", "--repo", "acme/widget",
-		"--shield", filepath.Join(t.TempDir(), "no-such-dir", "shield.json"),
+		"--shield", path,
 	}, &stdout, &stderr)
 
-	if code != command.ExitIO {
-		t.Errorf("Run = %d, want %d — an unwritable shield is an output failure", code, command.ExitIO)
+	want := "--shield: open " + path + ": no such file or directory\n"
+	if code != command.ExitIO || stderr.String() != want {
+		t.Errorf("Run = %d, stderr %q, want %d and %q", code, stderr.String(), command.ExitIO, want)
 	}
 }
 

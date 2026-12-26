@@ -1,4 +1,4 @@
-package cli
+package levelcmd
 
 import (
 	"context"
@@ -57,7 +57,7 @@ func (e *levelEnv) fetches(t *testing.T, name string, r *gittest.Repo) {
 type signedMeasurer struct{ scriptedVerifier }
 
 func (signedMeasurer) MeasureBlob([]byte, string) (*trust.Verified, error) {
-	return &trust.Verified{SAN: srcLinkSAN}, nil
+	return &trust.Verified{SAN: ledgerSigner}, nil
 }
 
 // proves scripts the boundary the run measures through.
@@ -73,23 +73,24 @@ func (e *levelEnv) proves(bv verify.BundleVerifier) *levelEnv {
 func TestLevelSourceSays(t *testing.T) {
 	t.Parallel()
 
-	w := newSourceWorld(t)
-	w.build(t)
-	tip := w.repo.Commit("fix: the second")
+	widget := gittest.New(t)
+	founded := widget.Commit("feat: the first")
+	foundLedger(t, widget, founded)
+	tip := widget.Commit("fix: the second")
 
 	world := func(f gh.Forge) *levelEnv {
 		e := levelWorld(t, f, nil)
-		e.fetches(t, "acme/widget", w.repo)
+		e.fetches(t, "acme/widget", widget)
 
 		return e
 	}
 	source := func(extra ...string) []string { return append([]string{"source", "--repo", "acme/widget"}, extra...) }
-	swaps := []string{w.commit, "FOUNDED", w.commit[:12], "FOUNDED", tip[:12], "TIP"}
+	swaps := []string{founded, "FOUNDED", founded[:12], "FOUNDED", tip[:12], "TIP"}
 
 	// What git says of a branch that is not there is git's to word.
 	const absent = "refs/heads/trunk"
 
-	hist, err := gitrepo.Open(t.Context(), w.repo.Dir)
+	hist, err := gitrepo.Open(t.Context(), widget.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,7 @@ func TestLevelSourceSays(t *testing.T) {
 	_, unwalked := hist.Snapshot(t.Context(), absent, defaultNotesRef)
 	unread := []string{unlisted.Error(), "REVISIONS REFUSED", unwalked.Error(), "SNAPSHOT REFUSED"}
 
-	governed := &approvalsForge{parties: map[string]int{w.commit: 2}, missing: map[string]bool{tip: true}}
+	governed := &approvalsForge{parties: map[string]int{founded: 2}, missing: map[string]bool{tip: true}}
 	governed.rules = []byte(`[{"type": "non_fast_forward"},
 		{"type": "pull_request", "parameters": {"required_approving_review_count": 1}}]`)
 
