@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/gh/ghtest"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/level"
@@ -23,15 +25,18 @@ import (
 	"github.com/monumental-archive/stele/internal/workflow"
 )
 
-// levelForge is a scripted release: a digest manifest found by
-// content, an inventory beside each artifact, and nothing else.
+// levelForge is a scripted release: the assets it lists, and the bytes
+// of each.
 type levelForge struct {
 	gh.Forge
 
-	repos    []string
-	tags     []string
-	assets   []string
-	files    map[string][]byte
+	repos  []string
+	tags   []string
+	assets []string
+	files  map[string][]byte
+	// stated is the digest the listing states for an asset in place of
+	// its bytes' own, and "" one it states none for.
+	stated   map[string]string
 	released time.Time
 	err      error
 	// listErr is the listing refusing ALONE — the credential a
@@ -57,8 +62,16 @@ func (f *levelForge) ReleaseTags(_ context.Context, _, _ string) ([]string, erro
 	return f.tags, f.err
 }
 
-func (f *levelForge) ReleaseAssets(_ context.Context, _, _, _ string) ([]string, error) {
-	return f.assets, f.err
+func (f *levelForge) ReleaseAssets(_ context.Context, _, _, _ string) ([]gh.ReleaseAsset, error) {
+	listing := ghtest.Listing(f.assets, f.files)
+
+	for i := range listing {
+		if digest, scripted := f.stated[listing[i].Name]; scripted {
+			listing[i].SHA256 = digest
+		}
+	}
+
+	return listing, f.err
 }
 
 func (f *levelForge) ReleaseDate(_ context.Context, _, _, _ string) (time.Time, error) {
@@ -75,6 +88,20 @@ func (f *levelForge) Asset(_ context.Context, _, _, _, name string) ([]byte, err
 	}
 
 	return nil, errors.New("no such asset")
+}
+
+func (f *levelForge) AssetHead(ctx context.Context, owner, repo, tag, name string, n int64) ([]byte, error) {
+	raw, err := f.Asset(ctx, owner, repo, tag, name)
+
+	return ghtest.Head(raw, n), err
+}
+
+func (f *levelForge) AssetSHA256(
+	ctx context.Context, owner, repo, tag string, asset gh.ReleaseAsset,
+) (string, error) {
+	raw, err := f.Asset(ctx, owner, repo, tag, asset.Name)
+
+	return chain.SHA256Hex(raw), err
 }
 
 func (f *levelForge) Attestations(_ context.Context, _, _, _ string) ([]jsonx.Raw, error) {
@@ -301,13 +328,12 @@ func TestLevelUsage(t *testing.T) {
 }
 
 // TestLevelDependencyFromAScriptedRelease drives the whole verb: it
-// finds the digest manifest BY CONTENT, matches inventories to
-// artifacts, resolves publication times, and seals a report — with no
+// tells the release's artifacts from its documents BY CONTENT, matches
+// inventories to artifacts, resolves publication times, and seals a report — with no
 // policy, no clone and no trusted root anywhere in the invocation.
 func TestLevelDependencyFromAScriptedRelease(t *testing.T) {
 	const (
 		artifact = "widget_linux_amd64"
-		digest   = "1111111111111111111111111111111111111111111111111111111111111111"
 		purl     = "pkg:golang/example.com/dep@v1.0.0?repository_url=https://github.com/acme/mirror"
 	)
 
@@ -316,13 +342,12 @@ func TestLevelDependencyFromAScriptedRelease(t *testing.T) {
 	e := levelWorld(t, &levelForge{
 		tags: []string{"v0.9.0", "v1.0.0"},
 		assets: []string{
-			"README.md", "checksums.txt", artifact + ".spdx.json", "decisions.openvex.json",
+			artifact, "checksums.txt", artifact + ".spdx.json", "decisions.openvex.json",
 		},
 		released: released,
 		files: map[string][]byte{
-			// Not a manifest: the search must reject it on content.
-			"README.md":     []byte("# widget\n"),
-			"checksums.txt": []byte(digest + "  " + artifact + "\n"),
+			artifact:        []byte("\x7fELF"),
+			"checksums.txt": []byte(chain.SHA256Hex([]byte("\x7fELF")) + "  " + artifact + "\n"),
 			artifact + ".spdx.json": []byte(`{"spdxVersion":"SPDX-2.3","packages":[{"externalRefs":[` +
 				`{"referenceLocator":"` + purl + `"}],` +
 				`"downloadLocation":"https://mirror.example/acme/widget/dep"}]}`),
@@ -568,21 +593,19 @@ func TestLevelDependencyDegradedReads(t *testing.T) {
 			code:  command.ExitBlind,
 		},
 		{
-			name: "no asset lists artifact digests",
+			name: "no asset is an artifact",
 			forge: &levelForge{
-				tags: []string{"v1.0.0"}, assets: []string{"README.md"},
-				files: map[string][]byte{"README.md": []byte("# widget")},
+				tags: []string{"v1.0.0"}, assets: []string{"checksums.txt"},
+				files: map[string][]byte{"checksums.txt": []byte(strings.Repeat("a", 64) + "  widget\n")},
 			},
-			want: "no asset lists artifact digests",
+			want: "release v1.0.0 publishes no artifact",
 			code: command.ExitBlind,
 		},
 		{
 			name: "the release carries no publication date",
 			forge: &levelForge{
-				tags: []string{"v1.0.0"}, assets: []string{"checksums.txt"},
-				files: map[string][]byte{
-					"checksums.txt": []byte(strings.Repeat("a", 64) + "  widget\n"),
-				},
+				tags: []string{"v1.0.0"}, assets: []string{"widget"},
+				files: map[string][]byte{"widget": []byte("\x7fELF")},
 			},
 			// An artifact with no inventory beside it is a confident
 			// level zero, not a blindness: the tool looked, and a
@@ -626,7 +649,7 @@ func TestLevelSourceWithoutAChain(t *testing.T) {
 // TestEvidenceDocumentsAreNotBuildSubjects: a release ships evidence
 // beside its artifacts, and a bundle cannot carry provenance about
 // itself. Judged from the bytes — measured against a real release,
-// the attestation bundle listed in the digest manifest read as an
+// its attestation bundle read as an
 // artifact shipped unattested and refuted the whole build track.
 func TestEvidenceDocumentsAreNotBuildSubjects(t *testing.T) {
 	const digest = "1111111111111111111111111111111111111111111111111111111111111111"
@@ -636,7 +659,7 @@ func TestEvidenceDocumentsAreNotBuildSubjects(t *testing.T) {
 		content string
 		subject bool
 	}{
-		{name: "an attestation bundle", content: `{"dsseEnvelope":{"payload":"e30="}}`},
+		{name: "an attestation bundle", content: `{"verificationMaterial":{},"dsseEnvelope":{"payload":"e30="}}`},
 		{name: "an inventory", content: `{"spdxVersion":"SPDX-2.3","packages":[]}`},
 		{name: "a cyclonedx inventory", content: `{"bomFormat":"CycloneDX"}`},
 		{name: "a triage decision", content: `{"@context":"https://openvex.dev/ns/v0.2.0"}`},
@@ -644,12 +667,8 @@ func TestEvidenceDocumentsAreNotBuildSubjects(t *testing.T) {
 		{name: "an actual artifact", content: "\x7fELF binary bytes", subject: true},
 	} {
 		e := levelWorld(t, &levelForge{
-			tags:   []string{"v1.0.0"},
-			assets: []string{"checksums.txt", "thing"},
-			files: map[string][]byte{
-				"checksums.txt": []byte(digest + "  thing\n"),
-				"thing":         []byte(tt.content),
-			},
+			tags: []string{"v1.0.0"}, assets: []string{"thing"},
+			files: map[string][]byte{"thing": []byte(tt.content)},
 		}, nil)
 
 		var stdout, stderr bytes.Buffer
@@ -672,19 +691,18 @@ func TestEvidenceDocumentsAreNotBuildSubjects(t *testing.T) {
 // at zero and refute a producer that quarantines properly.
 func TestTheReleasesOwnModuleIsNotADependency(t *testing.T) {
 	const (
-		digest = "2222222222222222222222222222222222222222222222222222222222222222"
-		own    = "pkg:golang/github.com/acme/widget@v1.0.0"
-		dep    = "pkg:golang/example.com/dep@v1.0.0"
+		own = "pkg:golang/github.com/acme/widget@v1.0.0"
+		dep = "pkg:golang/example.com/dep@v1.0.0"
 	)
 
 	released := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 
 	e := levelWorld(t, &levelForge{
 		tags:     []string{"v1.0.0"},
-		assets:   []string{"checksums.txt", "widget.spdx.json"},
+		assets:   []string{"widget", "widget.spdx.json"},
 		released: released,
 		files: map[string][]byte{
-			"checksums.txt": []byte(digest + "  widget\n"),
+			"widget": []byte("\x7fELF"),
 			"widget.spdx.json": []byte(`{"spdxVersion":"SPDX-2.3","packages":[` +
 				`{"externalRefs":[{"referenceLocator":"` + own + `"}]},` +
 				`{"externalRefs":[{"referenceLocator":"` + dep + `"}]}]}`),
@@ -710,17 +728,13 @@ func TestTheReleasesOwnModuleIsNotADependency(t *testing.T) {
 // inventory the dependencies of every version they RELEASE, so one
 // complete document covers each of that release's artifacts.
 func TestUnionInventoryCoversEveryArtifact(t *testing.T) {
-	const (
-		one = "3333333333333333333333333333333333333333333333333333333333333333"
-		two = "4444444444444444444444444444444444444444444444444444444444444444"
-	)
-
 	e := levelWorld(t, &levelForge{
 		tags:     []string{"v1.0.0"},
-		assets:   []string{"checksums.txt", "widget.spdx.json"},
+		assets:   []string{"widget_linux", "widget_darwin", "widget.spdx.json"},
 		released: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC),
 		files: map[string][]byte{
-			"checksums.txt": []byte(one + "  widget_linux\n" + two + "  widget_darwin\n"),
+			"widget_linux":  []byte("\x7fELF"),
+			"widget_darwin": []byte("\xcf\xfa\xed\xfe"),
 			"widget.spdx.json": []byte(`{"spdxVersion":"SPDX-2.3","packages":[` +
 				`{"externalRefs":[{"referenceLocator":"pkg:golang/example.com/dep@v1.0.0"}]}]}`),
 		},

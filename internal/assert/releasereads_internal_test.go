@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/gh"
+	"github.com/monumental-archive/stele/internal/gh/ghtest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
@@ -81,7 +82,7 @@ type tallyForge struct {
 	asked []string
 }
 
-func (f *tallyForge) ReleaseAssets(context.Context, string, string, string) ([]string, error) {
+func (f *tallyForge) ReleaseAssets(context.Context, string, string, string) ([]gh.ReleaseAsset, error) {
 	_, err := f.answer("listing")
 
 	return nil, err
@@ -144,6 +145,24 @@ func TestClassBundles(t *testing.T) {
 		default:
 			t.Errorf("answer %d names %q", i, b.name)
 		}
+	}
+}
+
+// listingForge serves a listing and nothing else.
+type listingForge struct{ gh.Forge }
+
+func (listingForge) ReleaseAssets(context.Context, string, string, string) ([]gh.ReleaseAsset, error) {
+	return ghtest.Listing([]string{"b", "a"}, nil), nil
+}
+
+// TestReleaseViewNamesTheAssets: the assets are the listing's own names,
+// in its order, and nothing beside them.
+func TestReleaseViewNamesTheAssets(t *testing.T) {
+	t.Parallel()
+
+	got, err := NewReleaseView(listingForge{}, "acme", "widget", "v1.0.0").Assets(t.Context())
+	if err != nil || !slices.Equal(got, []string{"b", "a"}) {
+		t.Errorf("Assets = %q, %v, want b and a", got, err)
 	}
 }
 

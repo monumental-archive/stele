@@ -73,7 +73,7 @@ func testServer(t *testing.T) *gh.Client {
 
 	mux.HandleFunc("/repos/acme/widget/releases/tags/v1.0.0", func(w http.ResponseWriter, _ *http.Request) {
 		writeBody(w, []byte(`{"tag_name": "v1.0.0", "draft": false,
-		  "assets": [{"name": "checksums.txt"}, {"name": "app.spdx.json"}]}`))
+		  "assets": [{"name": "checksums.txt", "size": 13}, {"name": "app.spdx.json", "size": 2}]}`))
 	})
 
 	mux.HandleFunc("/acme/widget/releases/download/v1.0.0/checksums.txt",

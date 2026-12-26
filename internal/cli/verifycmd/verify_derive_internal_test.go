@@ -20,6 +20,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/gh/ghtest"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/policyfile"
@@ -588,7 +589,9 @@ func stageShipped(t *testing.T) *derivedWorld {
 	const release = "snap/acme/widget/releases/v1.0.0/"
 
 	deep := clitest.DeepSnapshot(t, func(files map[string]string) {
-		files[release+"assets.json"] = `["evidence-manifest.json", "app.spdx.json", "checksums.txt"]`
+		files[release+"assets.json"] = string(clitest.MustMarshal(t, ghtest.Listing([]string{
+			"evidence-manifest.json", "app.spdx.json", "checksums.txt",
+		}, nil)))
 		files["policy.json"] = strings.Replace(files["policy.json"], `"bundles": ["attestations-image.intoto.jsonl"]`,
 			`"bundles": ["attestations-image.intoto.jsonl"], "assetPrefixes": [{"prefix": "app.spdx", "planned": true}]`, 1)
 	})

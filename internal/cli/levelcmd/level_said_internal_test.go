@@ -196,7 +196,7 @@ func TestLevelOverReleasesNeedsNoGit(t *testing.T) {
 // unlistedAssets is a release whose assets the forge will not list.
 type unlistedAssets struct{ levelForge }
 
-func (*unlistedAssets) ReleaseAssets(context.Context, string, string, string) ([]string, error) {
+func (*unlistedAssets) ReleaseAssets(context.Context, string, string, string) ([]gh.ReleaseAsset, error) {
 	return nil, errors.New("HTTP 502")
 }
 
@@ -237,14 +237,12 @@ func TestLevelReleaseSays(t *testing.T) {
 	inventory := []byte(`{"spdxVersion":"SPDX-2.3","packages":[{"externalRefs":[` +
 		`{"referenceLocator":"` + purl + `"},{"referenceLocator":"pkg:golang/example.com/unknown@v1.0.0"}]}]}`)
 
-	// release is unreadRelease with the inventory beside the artifacts,
-	// pinned by the same digest manifest.
+	// release is unreadRelease with the inventory beside the artifacts.
 	release := func() *unreadForge {
 		f := unreadRelease(t, false)
 		f.released = time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 		f.assets = append(f.assets, "widget.spdx.json")
 		f.files["widget.spdx.json"] = inventory
-		f.files["checksums.txt"] = append(f.files["checksums.txt"], []byte(bare(indexDigest)+"  widget.spdx.json\n")...)
 		f.bundles = map[string][]jsonx.Raw{linuxDigest: {jsonx.Raw("release provenance")}}
 
 		return f
@@ -263,21 +261,18 @@ func TestLevelReleaseSays(t *testing.T) {
 	unlisted := &unlistedAssets{}
 	unlisted.tags = []string{"v1.0.0"}
 
-	crowded := &levelForge{tags: []string{"v1.0.0"}}
-	for i := range maxManifestProbes + 1 {
-		crowded.assets = append(crowded.assets, fmt.Sprintf("part-%02d.bin", i))
+	documents := &levelForge{
+		tags: []string{"v1.0.0"}, assets: []string{"widget.spdx.json"},
+		files: map[string][]byte{"widget.spdx.json": inventory},
 	}
 
 	// One artifact's provenance lies behind two bundles that are not it:
-	// one that does not verify, and one that proves something else. The
-	// other's asset cannot be read, and proven provenance is not asked for
-	// the asset.
+	// one that does not verify, and one that proves something else.
 	signed := release()
 	signed.bundles = map[string][]jsonx.Raw{
 		linuxDigest:  {jsonx.Raw("forged"), jsonx.Raw("a verdict"), jsonx.Raw("signed provenance")},
 		darwinDigest: {jsonx.Raw("signed provenance")},
 	}
-	signed.assetErrs = map[string]error{"widget_darwin": errors.New("HTTP 403")}
 
 	torn := release()
 	torn.assetErrs = map[string]error{"widget_darwin": errors.New("HTTP 403"), "widget.spdx.json": errors.New("HTTP 403")}
@@ -315,7 +310,7 @@ func TestLevelReleaseSays(t *testing.T) {
 		"build-store-unread":       {e: world(throttled), args: build},
 		"build-no-trust":           {e: untrusted, args: build},
 		"build-assets-unlisted":    {e: world(unlisted), args: build},
-		"build-crowded":            {e: world(crowded), args: build},
+		"build-documents-alone":    {e: world(documents), args: build},
 		"dependency":               {e: world(release()), args: dependency},
 		"dependency-ingestion":     {e: dated, args: dependency},
 		"dependency-no-package":    {e: world(unnamed), args: dependency},

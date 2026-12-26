@@ -16,6 +16,7 @@ import (
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/gh/ghtest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/vexsubjects"
 )
@@ -37,11 +38,12 @@ func vexSubjectsSnapshot(t *testing.T) decidedFiles {
 	digest := chain.SHA256Hex([]byte(sbom))
 	sums := strings.Repeat("a", 64) + "  widget-1.0.0.tar.gz\n" +
 		strings.Repeat("b", 64) + "  app.spdx.json\n"
+	listing := string(clitest.MustMarshal(t, ghtest.Listing([]string{"app.spdx.json", "checksums.txt"}, nil)))
 
 	files := map[string]string{
 		"snap/acme/repos.json":                                  `[{"name": "widget"}]`,
 		"snap/acme/widget/tags.json":                            `["v1.0.0"]`,
-		"snap/acme/widget/releases/v1.0.0/assets.json":          `["app.spdx.json", "checksums.txt"]`,
+		"snap/acme/widget/releases/v1.0.0/assets.json":          listing,
 		"snap/acme/widget/releases/v1.0.0/assets/app.spdx.json": sbom,
 		"snap/acme/widget/releases/v1.0.0/assets/checksums.txt": sums,
 		"snap/acme/widget/attestations/" + digest + ".json":     `[{"bundle": 1}]`,

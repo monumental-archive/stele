@@ -118,14 +118,14 @@ func (w *Walk) release(ctx context.Context, repo, tag string, visit Visit) error
 
 	found := 0
 
-	for _, name := range assets {
-		if !strings.HasSuffix(name, w.SBOMSuffix) {
+	for _, asset := range assets {
+		if !strings.HasSuffix(asset.Name, w.SBOMSuffix) {
 			continue
 		}
 
 		found++
 
-		inv, ierr := w.inventory(ctx, repo, tag, name)
+		inv, ierr := w.inventory(ctx, repo, tag, asset.Name)
 		if ierr != nil {
 			return ierr
 		}
