@@ -55,75 +55,54 @@ func Evidence(
 		return nil, err
 	}
 
-	w := &evidenceWalk{
-		pol: e, tags: pol.Tags, signer: pol.ProvenanceSigner,
+	base := &releaseWalk{
 		judged: pol.ReleaseTags().Published("assert: evidence", log),
 		org:    pop.Owner(), subject: pop.Subject(),
-		forge: forge, attestor: att, full: full, j: j, log: log,
+		forge: forge, full: full, j: j, log: log,
 	}
 
-	if full != nil {
-		roots := full.PinRoots
-		roots.Publish = e.Publish
-		w.roots = &roots
-	}
-
-	for _, repo := range repos {
-		if err := w.repo(ctx, repo); err != nil {
-			return nil, err
-		}
-
-		if err := w.continuous(ctx, repo); err != nil {
-			return nil, err
-		}
-
-		if err := w.baseImagesInRepo(ctx, repo); err != nil {
-			return nil, err
-		}
-	}
-
-	if err := w.baseImagesInCheckout(ctx, pinFiles); err != nil {
+	if err := newEvidenceWalk(base, pol, e, att).run(ctx, repos, pinFiles); err != nil {
 		return nil, err
 	}
 
 	facts := append(append([]report.Fact{}, runFacts...),
-		report.Fact{Name: "releasesChecked", Value: strconv.Itoa(w.checked)})
+		report.Fact{Name: "releasesChecked", Value: strconv.Itoa(base.checked)})
 
-	covered := report.PopulationFromListing(w.checked,
+	covered := report.PopulationFromListing(base.checked,
 		"releases from each repository's start, rolling images and base pins")
 
-	return report.Seal("assert evidence", w.subject, covered, j,
+	return report.Seal("assert evidence", base.subject, covered, j,
 		report.NoCanary(), report.NoJudgedSet(), facts...), nil
 }
 
-type evidenceWalk struct {
-	pol  *EvidencePolicy
-	tags *TagsPolicy
+// releaseWalk is the part of the audit that asks nothing of the
+// evidence section: the judged releases of each repository, and where
+// what is found about them is recorded.
+type releaseWalk struct {
 	// judged picks one repository's judged releases out of its listing.
-	judged func(repo string, published []string) []string
-	// signer is the provenance signer a rolling image is held to.
-	signer   *placeholder.Repository
-	org      string
-	subject  string
-	forge    gh.Forge
-	attestor Attestor
-	full     *FullDepth
-	// roots are full depth's pin roots with this policy's release
-	// workflow, nil at presence depth.
-	roots   *PinRoots
+	judged  func(repo string, published []string) []string
+	org     string
+	subject string
+	forge   gh.Forge
+	full    *FullDepth
 	j       *report.Journal
 	log     Logf
 	checked int
 }
 
-func (w *evidenceWalk) repo(ctx context.Context, repo string) error {
+// releases hands each judged release of one repository to judge.
+func (w *releaseWalk) releases(
+	ctx context.Context, repo string, judge func(context.Context, *ReleaseView) error,
+) error {
 	tags, err := w.forge.ReleaseTags(ctx, w.org, repo)
 	if err != nil {
 		return fmt.Errorf("assert: releases of %s/%s: %w", w.org, repo, err)
 	}
 
 	for _, tag := range w.judged(repo, tags) {
-		if err := w.release(ctx, repo, tag); err != nil {
+		w.checked++
+
+		if err := judge(ctx, NewReleaseView(w.forge, w.org, repo, tag)); err != nil {
 			return err
 		}
 	}
@@ -131,8 +110,55 @@ func (w *evidenceWalk) repo(ctx context.Context, repo string) error {
 	return nil
 }
 
-func (w *evidenceWalk) release(ctx context.Context, repo, tag string) error {
-	rel := NewReleaseView(w.forge, w.org, repo, tag)
+// evidenceWalk is the audit under a declared evidence section: every
+// leg here reads pol, so none can run for a policy that declares none.
+type evidenceWalk struct {
+	*releaseWalk
+
+	pol  *EvidencePolicy
+	tags *TagsPolicy
+	// signer is the provenance signer a rolling image is held to.
+	signer   *placeholder.Repository
+	attestor Attestor
+	// roots are full depth's pin roots with this policy's release
+	// workflow, nil at presence depth.
+	roots *PinRoots
+}
+
+// newEvidenceWalk is the walk over base's releases by the section e.
+func newEvidenceWalk(base *releaseWalk, pol *Policy, e *EvidencePolicy, att Attestor) *evidenceWalk {
+	w := &evidenceWalk{releaseWalk: base, pol: e, tags: pol.Tags, signer: pol.ProvenanceSigner, attestor: att}
+
+	if base.full != nil {
+		roots := base.full.PinRoots
+		roots.Publish = e.Publish
+		w.roots = &roots
+	}
+
+	return w
+}
+
+// run judges every repository's releases, rolling image and bases, then
+// the bases the policy's own checkout pins.
+func (w *evidenceWalk) run(ctx context.Context, repos []string, pinFiles map[string][]byte) error {
+	for _, repo := range repos {
+		if err := w.releases(ctx, repo, w.release); err != nil {
+			return err
+		}
+
+		if err := w.continuous(ctx, repo); err != nil {
+			return err
+		}
+
+		if err := w.baseImagesInRepo(ctx, repo); err != nil {
+			return err
+		}
+	}
+
+	return w.baseImagesInCheckout(ctx, pinFiles)
+}
+
+func (w *evidenceWalk) release(ctx context.Context, rel *ReleaseView) error {
 	subject := rel.subject()
 
 	assets, err := rel.Assets(ctx)
@@ -144,8 +170,6 @@ func (w *evidenceWalk) release(ctx context.Context, repo, tag string) error {
 	for _, a := range assets {
 		have[a] = true
 	}
-
-	w.checked++
 
 	if c := w.check(subject, *w.pol.ManifestAsset); !have[*w.pol.ManifestAsset] {
 		c.Diverged("the evidence manifest is absent — nothing says what this release shipped")
@@ -565,7 +589,7 @@ func decodeStatement(payloadB64 string) (*stmtSubjects, error) {
 // handle its divergence — if any — is reported through. Every
 // obligation goes through here whether it holds or not: an excuse for
 // a check this run never performed must never read as stale.
-func (w *evidenceWalk) check(subject, assertion string) report.Check {
+func (w *releaseWalk) check(subject, assertion string) report.Check {
 	return w.j.Check(subject, assertion)
 }
 

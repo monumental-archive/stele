@@ -369,8 +369,7 @@ func assertEvidence(ctx context.Context, e *assertEnv, args []string) error {
 
 	pol := doc.Assert()
 
-	ev, err := pol.EvidenceSection()
-	if err != nil {
+	if _, err = pol.EvidenceSection(); err != nil {
 		return command.UsageOf(name, err)
 	}
 
@@ -411,7 +410,7 @@ func assertEvidence(ctx context.Context, e *assertEnv, args []string) error {
 	if in.full {
 		var closeAll func(io.Writer)
 
-		owesSource := ev.SourceVerdictBundle != nil
+		owesSource := evidenceLegs(pol).SourceVerdictBundle != nil
 
 		full, closeAll, err = openFullDepth(ctx, e, doc.Verify(), rootJSON, owesSource, run.out.Logf)
 		if err != nil {

@@ -130,6 +130,17 @@ func loadFullDepth(
 	return fd, history, nil
 }
 
+// evidenceLegs is the evidence section as the walk's optional legs are
+// read from it. A policy that declares no section declares none of
+// them, which is what an empty section says.
+func evidenceLegs(pol *assert.Policy) *assert.EvidencePolicy {
+	if pol.Evidence == nil {
+		return &assert.EvidencePolicy{}
+	}
+
+	return pol.Evidence
+}
+
 // storeHalvesDeclared reports whether this policy gives the walk a
 // cryptographic half at all. One predicate, read by the caller that
 // resolves the trusted root and by the builder that consumes it, so
@@ -137,9 +148,10 @@ func loadFullDepth(
 // upstream entry is no half: only `stele verify base` reads it, and it
 // judges unsigned provenance.
 func storeHalvesDeclared(pol *assert.Policy) bool {
-	b := pol.Evidence.BaseImages
+	legs := evidenceLegs(pol)
+	b := legs.BaseImages
 
-	return pol.Evidence.Continuous != nil || b != nil && len(b.Scopes) > 0
+	return legs.Continuous != nil || b != nil && len(b.Scopes) > 0
 }
 
 // basePins are the --base-pins overrides: one committed file per
@@ -222,13 +234,14 @@ func loadStoreInputs(
 func pinFileScopes(pol *assert.Policy) []*assert.BaseImageScope {
 	var out []*assert.BaseImageScope
 
-	if pol.Evidence.BaseImages == nil {
+	bases := evidenceLegs(pol).BaseImages
+	if bases == nil {
 		return out
 	}
 
-	for i := range pol.Evidence.BaseImages.Scopes {
-		//mutants:equivalent conditional_binary 47 == <= every other mechanism sorts after it
-		if s := &pol.Evidence.BaseImages.Scopes[i]; *s.Mechanism == assert.MechanismPinFile {
+	for i := range bases.Scopes {
+		//mutants:equivalent conditional_binary 29 == <= every other mechanism sorts after it
+		if s := &bases.Scopes[i]; *s.Mechanism == assert.MechanismPinFile {
 			out = append(out, s)
 		}
 	}
