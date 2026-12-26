@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
+	"github.com/monumental-archive/stele/internal/policyfile"
 )
 
 // actionStep is what the test reads of one step of a composite action.
@@ -96,5 +98,33 @@ func TestTheVerifyActionsCommandRuns(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestTheHarnessPoliciesLoad: the policies verify-action.yml names are
+// ones this build reads, and the one that must refuse the release
+// differs from the one that must pass it in the refs it admits and in
+// nothing else, so the ref is what its refusal is about.
+func TestTheHarnessPoliciesLoad(t *testing.T) {
+	t.Parallel()
+
+	load := func(name string) *policyfile.Document {
+		doc, err := policyfile.Load([]byte(clitest.MustRead(t, "../../actions/verify/testdata/"+name)))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+
+		return doc
+	}
+
+	passes, refuses := load("outside-release.policy.json"), load("other-ref.policy.json")
+
+	if reflect.DeepEqual(passes.Build.Refs, refuses.Build.Refs) {
+		t.Errorf("both policies admit %v", passes.Build.Refs)
+	}
+
+	refuses.Build.Refs = passes.Build.Refs
+	if !reflect.DeepEqual(passes, refuses) {
+		t.Errorf("the policies differ in more than build.refs:\n%+v\n%+v", passes, refuses)
 	}
 }
