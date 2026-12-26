@@ -18,6 +18,17 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Carl Allen"
 SPDX-License-Identifier = "Apache-2.0"
 
+# The SLSA specification's own pages, which the requirement catalogue is
+# held to: another work's prose, under that work's licence, whose README
+# keeps Apache-2.0 for the portions that predate it. The attribution is
+# the one the licence's section 1.2 asks for: the material's name, its
+# version and where it was retrieved.
+[[annotations]]
+path = ["internal/level/testdata/slsa-v1.2/*.fixture"]
+precedence = "override"
+SPDX-FileCopyrightText = "SLSA specification v1.2, the SLSA Working Group, retrieved from https://github.com/slsa-framework/slsa at 19e4e2f005f871270c4f555fc47afecfb37f3efe"
+SPDX-License-Identifier = "Community-Spec-1.0 AND Apache-2.0"
+
 # A capture that holds another work's authored text carries that work's
 # own declaration, never this repository's; override, so the blanket
 # above does not claim it too. The canon's CONTRIBUTING.md holds the
