@@ -133,6 +133,7 @@ func TestAdoptionGuideCommandsRun(t *testing.T) {
 
 	holdScript(t, strings.Join(clitest.Fences(t, guide, "sh"), "\n"), map[string]string{
 		"path/to/policy.json": clitest.Fences(t, guide, "json policy-floor")[0],
+		"policy.json":         clitest.Fences(t, guide, "json policy-release-auditor")[0],
 	})
 }
 

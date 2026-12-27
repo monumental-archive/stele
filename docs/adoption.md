@@ -255,7 +255,7 @@ them, and `releasesFrom` names the first release you hold to it:
 }
 ```
 
-```console
+```sh
 stele assert evidence --repo acme/widget --policy policy.json
 stele assert evidence --repo acme/widget --policy policy.json --depth full
 ```

@@ -6,7 +6,6 @@ package assertcmd
 import (
 	"encoding/base64"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -71,14 +70,9 @@ func listedSnapshot(t *testing.T, names, attested []string, lost string) string 
 func guidePolicy(t *testing.T, members string) string {
 	t.Helper()
 
-	guide := clitest.MustRead(t, "../../../docs/adoption.md")
+	guide := clitest.Fences(t, "../../../docs/adoption.md", "json policy-release-auditor")[0]
 
-	found := regexp.MustCompile("(?s)```json policy-release-auditor\n(.*?)```").FindStringSubmatch(guide)
-	if found == nil {
-		t.Fatal("the guide gives no policy-release-auditor example")
-	}
-
-	return clitest.WritePolicy(t, strings.Replace(found[1], `"build": {`, `"build": {`+members, 1))
+	return clitest.WritePolicy(t, strings.Replace(guide, `"build": {`, `"build": {`+members, 1))
 }
 
 // TestAssertEvidenceOverAReleaseWithNoManifest: the guide's own policy
