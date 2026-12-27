@@ -74,7 +74,7 @@ func runDeriveReleasePlan(ctx context.Context, e *deriveEnv, da *deriveArgs, doc
 		return err
 	}
 
-	set, err := manifest.Detect(da.gitDir)
+	set, err := manifest.DetectRoot(da.gitDir)
 	if err != nil {
 		return err
 	}
