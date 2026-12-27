@@ -14,6 +14,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [0.34.0](https://github.com/monumental-archive/stele/compare/v0.33.0...v0.34.0) - 2026-12-27
+
+### Breaking
+
+- **derive:** `stele derive version` refuses `--repo` as an unknown flag, and `previous=` no longer carries `forgeAsked` or `release`. Drop the flag; a caller that needs the release on a tag asks its forge. ([#817](https://github.com/monumental-archive/stele/pull/817))
+
+### Added
+
+- **derive:** `stele derive bump --check --manifest-dir <member>` judges a member of a virtual Cargo workspace, a root with `[workspace]` and no version. It printed "Cargo.toml carries neither workspace.package.version nor package.version" and exited 1; it now prints `kind=cargo-virtual-workspace` and judges the member's own version. A rewrite, or a check without `--manifest-dir`, is refused there with "a virtual workspace has no root version; judge one member with --manifest-dir". ([#812](https://github.com/monumental-archive/stele/pull/812))
+- **derive:** `stele derive commit` says when a changelog entry may be cut short. It prints `cut=<token>` after `bump=` for each footer that stands directly under a `BREAKING CHANGE` or `Release-Note` footer with no blank line between, such as a wrapped line that starts with a word and a colon. ([#813](https://github.com/monumental-archive/stele/pull/813))
+- **derive:** `stele derive version`, `notes`, `bump` and `release-plan` take `--unpublished <tags>`, the tags that were tagged and never published. When the last release is one of them, a range of silent commits, which printed `release=false`, now releases a patch, and the notes say what it carries. ([#814](https://github.com/monumental-archive/stele/pull/814))
+- **derive:** `stele derive version` no longer takes `--repo` and asks no forge. Its `previous=` line states `exists`, `version` and `tag`: `previous={"exists":true,"version":"1.2.3","tag":"v1.2.3"}`, where it also carried `forgeAsked` and, with `--repo`, `release`. ([#817](https://github.com/monumental-archive/stele/pull/817))
+
 ## [0.33.0](https://github.com/monumental-archive/stele/compare/v0.32.0...v0.33.0) - 2026-12-27
 
 ### Breaking
