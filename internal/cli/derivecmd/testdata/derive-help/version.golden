@@ -17,5 +17,7 @@ Usage of stele derive version:
         comma-separated commit types that release nothing; every other type is a patch (default "chore,ci,docs,style,test")
   -tag-prefix string
         tag namespace to release within; one history may carry several (default "v")
+  -unpublished tags
+        comma-separated tags that were tagged and never published. When the last release is one of them, what it held is still unreleased: a range that asks for no bump releases a patch, and the notes say why
   -zero-major-bumps-minor
         below 1.0.0, raise the minor for a breaking change rather than declaring 1.0.0 (default true)

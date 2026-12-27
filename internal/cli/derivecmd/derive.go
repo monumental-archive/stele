@@ -87,15 +87,16 @@ func (d *derived) date(ctx context.Context) (string, error) {
 
 // deriveArgs is everything the modes that read a history take.
 type deriveArgs struct {
-	gitDir    string
-	ref       string
-	prefix    string
-	votes     voteFlags
-	paths     string
-	records   command.LineFlag
-	releaseAs string
-	repo      string
-	zeroX     bool
+	gitDir      string
+	ref         string
+	prefix      string
+	votes       voteFlags
+	paths       string
+	records     command.LineFlag
+	unpublished string
+	releaseAs   string
+	repo        string
+	zeroX       bool
 
 	// What one mode reads beyond the flags above; the others leave theirs
 	// empty. notes is nil in a mode that renders none.
@@ -131,9 +132,10 @@ func deriveCommand(e *deriveEnv) *command.Node {
 				`the release this history's conventional commits call
 for, measured within one tag namespace; a line lost
 from a file --compat-record names asks for a major
-whatever the commits say; --release-as declares a
-version instead, judged against the derived base and
-the names the namespace has taken`),
+whatever the commits say, and a last release that
+--unpublished names always releases; --release-as
+declares a version instead, judged against the derived
+base and the names the namespace has taken`),
 			shared(deriveNotes, registerNotesFlags, historyLines(runDeriveNotes),
 				`that release's changelog section, in the Keep a
 Changelog shape, printed or spliced into a file`),
@@ -373,6 +375,9 @@ func parseDeriveArgs(
 	fs.Var(&da.records, "compat-record",
 		"git `pathspec` naming tracked files that record what this component promises, one promise a line; "+
 			"a line the last release recorded and --ref no longer holds asks for a major. Repeatable")
+	fs.StringVar(&da.unpublished, "unpublished", "",
+		"comma-separated `tags` that were tagged and never published. When the last release is one of them, "+
+			"what it held is still unreleased: a range that asks for no bump releases a patch, and the notes say why")
 	fs.StringVar(&da.releaseAs, "release-as", "",
 		"release this exact version instead of the derived one; refused unless it is an increase over the "+
 			"derived base and a name the namespace has not taken. The decision reports as declared")
@@ -514,9 +519,60 @@ func deriveRelease(ctx context.Context, e *deriveEnv, da *deriveArgs, out *comma
 		return nil, err
 	}
 
-	tags, err := history.Tags(ctx, da.ref)
+	base, err := readBase(ctx, history, da, out)
 	if err != nil {
 		return nil, err
+	}
+
+	commits, err := readRange(ctx, history, base.Tag, da, out)
+	if err != nil {
+		return nil, err
+	}
+
+	records, err := readRecords(ctx, history, base.Tag, da)
+	if err != nil {
+		return nil, err
+	}
+
+	// A namespace with no release starts from 0.0.0, so a first feature
+	// lands on 0.1.0. Stated here rather than defaulted inside the
+	// engine: "never released" and "released 0.0.0" are different facts,
+	// and only the caller knows which one it is looking at.
+	start := base
+	if start.Version == nil {
+		start.Version = derive.Unreleased()
+
+		out.Logf("no release in the %q namespace; deriving the first one", da.prefix)
+	}
+
+	decision, err := rules.Decide(start, commits, records)
+	if err != nil {
+		return nil, err
+	}
+
+	out.Logf("base %s, %d commit(s) in range", start.Version, len(commits))
+
+	if da.releaseAs != "" {
+		if decision, err = declare(ctx, da, history, decision, out); err != nil {
+			return nil, err
+		}
+	}
+
+	return &derived{
+		history: history, base: base, decision: decision, commits: commits, ref: da.ref, records: records,
+	}, nil
+}
+
+// readBase reads the release the range is measured from: the highest one
+// the ref reaches, marked when the caller states it never published. A
+// stated tag is looked for among every tag in the repository, because
+// one on another line of history is still a tag and not a typing error.
+func readBase(
+	ctx context.Context, history deriveHistory, da *deriveArgs, out *command.Latch,
+) (derive.Base, error) {
+	tags, err := history.Tags(ctx, da.ref)
+	if err != nil {
+		return derive.Base{}, err
 	}
 
 	base := derive.LatestTag(da.prefix, tags)
@@ -528,48 +584,22 @@ func deriveRelease(ctx context.Context, e *deriveEnv, da *deriveArgs, out *comma
 		out.Logf("skipped %q: in the %q namespace but not a version", skipped, da.prefix)
 	}
 
-	from := ""
-	if base.Version != nil {
-		from = derive.Tag(da.prefix, base.Version)
+	stated := command.SplitTypes(da.unpublished)
+	if len(stated) == 0 {
+		return base, nil
 	}
 
-	commits, err := readRange(ctx, history, from, da, out)
+	all, err := history.AllTags(ctx)
 	if err != nil {
-		return nil, err
+		return derive.Base{}, err
 	}
 
-	records, err := readRecords(ctx, history, from, da)
+	base, err = base.MarkUnpublished(da.prefix, stated, all)
 	if err != nil {
-		return nil, err
+		return derive.Base{}, fmt.Errorf("--unpublished: %w", err)
 	}
 
-	// A namespace with no release starts from 0.0.0, so a first feature
-	// lands on 0.1.0. Stated here rather than defaulted inside the
-	// engine: "never released" and "released 0.0.0" are different facts,
-	// and only the caller knows which one it is looking at.
-	start := base.Version
-	if start == nil {
-		start = derive.Unreleased()
-
-		out.Logf("no release in the %q namespace; deriving the first one", da.prefix)
-	}
-
-	decision, err := rules.Decide(start, commits, records)
-	if err != nil {
-		return nil, err
-	}
-
-	out.Logf("base %s, %d commit(s) in range", start, len(commits))
-
-	if da.releaseAs != "" {
-		if decision, err = declare(ctx, da, history, decision, out); err != nil {
-			return nil, err
-		}
-	}
-
-	return &derived{
-		history: history, base: base, decision: decision, commits: commits, ref: da.ref, records: records,
-	}, nil
+	return base, nil
 }
 
 // declare judges the caller's declared version against the derivation.
@@ -761,14 +791,17 @@ func reportVersion(prefix string, d *derived, previous *derive.Previous, out *co
 	}
 
 	// Requested and applied are both stated. They differ exactly when a
-	// 0.x line absorbed a breaking change into its minor, or when a
-	// human declared the number, and a reader told only the applied
-	// bump would conclude the range asked for it.
+	// 0.x line absorbed a breaking change into its minor, when the base
+	// never published and the range asked for nothing, or when a human
+	// declared the number, and a reader told only the applied bump would
+	// conclude the range asked for it.
 	switch {
 	case decision.Declared():
 		out.Logf("bump=%s (declared; the range requested %s)", decision.Applied(), decision.Requested())
-	//mutants:equivalent conditional_binary 7 != > the 0.x rule only ever lowers a bump
-	case decision.Requested() != decision.Applied():
+	case decision.Requested() < decision.Applied():
+		out.Logf("bump=%s (requested %s; %s was tagged and never published)",
+			decision.Applied(), decision.Requested(), d.base.Tag)
+	case decision.Requested() > decision.Applied():
 		out.Logf("bump=%s (requested %s, absorbed by the 0.x rule)", decision.Applied(), decision.Requested())
 	default:
 		out.Logf("bump=%s", decision.Applied())

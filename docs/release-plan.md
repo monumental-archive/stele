@@ -92,11 +92,17 @@ stele that wrote it ([versioning.md](versioning.md)).
   re-derives any of them.
 - `bump.applied` / `bump.requested` — what moved, and what the range
   voted for. They differ when the 0.x rule absorbed a break into the
-  minor, or when a human declared the number.
+  minor, when the base never published and the range voted for nothing,
+  or when a human declared the number.
 - `bump.declared` — whether `--release-as` chose this version
   (stele#146). A release nobody derived is a different fact from one
   the range called for, and a reader shown only the number cannot tell
   them apart.
+- `bump.unpublished_base` — true when `--unpublished` names the base's
+  tag, and absent otherwise. Such a base always releases: a range that
+  votes for nothing gets an `applied` patch over a `requested` of
+  `none`, because what the base held reached nobody. A range that votes
+  is released as it voted.
 - `records` — the compatibility records the range was measured against,
   the same value `derive version` prints as `records=`: in path order,
   each file the last release's tag holds under a `--compat-record`
@@ -116,6 +122,10 @@ stele that wrote it ([versioning.md](versioning.md)).
   one string, so the text a reviewer approves and the text that ships
   cannot be two renderings of the same range made at different
   moments.
+  When `--unpublished` names the base's tag, one paragraph stands under
+  the section's heading, before any group:
+  `` `v0.28.0` was tagged and never published. This release carries what
+  it held. ``
   An entry is `- **<scope>:** <text> (<pull requests>)`. A commit's
   own entries say what it changed: one for each `Release-Note` footer
   that says something (the token in any case), in the order written,
@@ -184,7 +194,7 @@ the org.
 `stele derive release-plan --git-dir <tree>` takes the version flags
 every derive mode of this family takes (`--ref --tag-prefix --paths
 --compat-record --minor-types --silent-types --zero-major-bumps-minor
---release-as`),
+--unpublished --release-as`),
 the notes flags (`--groups --group-order --breaking-group
 --compare-url --release-url --pull-url --date --changelog`), and its
 own:
@@ -202,6 +212,14 @@ own:
 pattern language, so one pattern can name every record a repository
 keeps. With `--breaking-group` empty it is refused: a break it measures
 needs a heading to print under.
+
+`--unpublished <tags>` is a comma-separated list of the tags that were
+tagged and never published, empty by default. Which tags those are is
+the caller's fact, as `--branch` is: nothing here asks a forge. Each
+entry is a version tag in the `--tag-prefix` namespace and a tag the
+repository holds, on any line of history, and one that is not is refused
+by name before a range is read. Only the base's entry changes a plan;
+the others may stay in the list.
 
 Every value above is an org convention, which is why every one is a
 flag: a branch name or a subject line in this tool's code would be one
