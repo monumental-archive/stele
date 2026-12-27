@@ -25,6 +25,21 @@ func readFence(line string) (fence, bool) {
 	return fence{held: found[1], marks: found[2], info: strings.Join(strings.Fields(found[3]), " ")}, true
 }
 
+// Fence is the content of the one fenced block of the document at path
+// whose info string is info. A document that holds two refuses as one
+// that holds none does: which of them is meant is not the test's to say.
+func Fence(tb testing.TB, path, info string) string {
+	tb.Helper()
+
+	fences := Fences(tb, path, info)
+	//mutants:equivalent conditional_binary 5 > != Fences refuses a document with none
+	if len(fences) > 1 {
+		tb.Fatalf("%s holds %d ```%s fences, want one", path, len(fences), info)
+	}
+
+	return fences[0]
+}
+
 // Block is one fenced block: what its info string says after the tag it
 // was asked for by, "" where that is all of it, and its content.
 type Block struct{ Rest, Body string }

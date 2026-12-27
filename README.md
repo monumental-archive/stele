@@ -32,6 +32,10 @@ the tool consumes.
 [monumental-archive](https://github.com/monumental-archive) is its
 first conforming consumer, not a hardcoded name.
 
+Start with one repository: [docs/adoption.md](docs/adoption.md). stele
+produces and checks evidence. It does not build or release anything, it
+holds no key, and it runs from workflows you own.
+
 Four verbs and a judge:
 
 | Command | Owns |
@@ -65,9 +69,8 @@ is the verification recipe as an executable: point it at a release
 and a policy, and it checks what the documentation says a stranger
 can check — fail-closed, byte-for-byte the same data model the
 emitter used, because verifier and emitter are one binary sharing one
-set of types. Adopting it in a repository with no org behind it is
-[docs/adoption.md](docs/adoption.md), whose minimal policies and
-whose commands the test suite executes.
+set of types. [docs/adoption.md](docs/adoption.md) takes one repository
+from there, and the test suite runs its policies and its commands.
 
 To check a release you depend on from a workflow, use the
 [verify action](docs/adoption.md#checking-a-release-in-a-workflow).
@@ -89,9 +92,9 @@ commit.
 ## Documentation
 
 [docs/adoption.md](docs/adoption.md) is the front door for anyone who is
-not us — day one, the delivery layer, the policy floor and an example
-each for a verifier and an auditor (executed by the test suite), the
-real couplings, what to skip. The rest of [docs/](docs/) specifies
+not us: one repository measured and its releases verified, what it can
+add, an organisation, and the real couplings. The rest of
+[docs/](docs/) specifies
 mechanisms: the [policy document](docs/policy-schema.md)'s schema, the
 [chain note format](docs/chain-format.md), the
 [report document](docs/report-schema.md) every judging verb speaks,
