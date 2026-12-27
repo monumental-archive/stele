@@ -176,6 +176,32 @@ func TestAssertEvidenceFullDepthOwingNoSourceVerdict(t *testing.T) {
 	}
 }
 
+// TestAssertEvidenceFullDepthOwingASourceVerdict: a policy that names a
+// source verdict asset needs the history one is read against, and one that
+// declares no source section says of none.
+func TestAssertEvidenceFullDepthOwingASourceVerdict(t *testing.T) {
+	args := stageDeep(t, nil).args
+
+	i := slices.Index(args, "--policy") + 1
+	doc := clitest.PolicyObject(t, clitest.MustRead(t, clitest.WithoutSection(t, args[i], "source")))
+
+	section, ok := doc["evidence"].(map[string]any)
+	if !ok {
+		t.Fatalf("evidence = %v, want a section", doc["evidence"])
+	}
+
+	section["sourceVerdictBundle"] = "source-verdict.json"
+	args[i] = clitest.WritePolicy(t, clitest.WithSections(t, string(clitest.MustMarshal(t, doc)),
+		`"tags": {"tagPattern": "^v[0-9]", "taggerName": "mint[bot]", "identityPattern": "^https://github\\.com/acme/", `+
+			`"proofFloor": {"floor": "certificate-transparency"}}`))
+
+	e := newAssertEnv(clitest.NewEnv(t))
+	e.proves(attestorBV{})
+
+	refusedAsUsage(t, e, args, "stele assert evidence: the policy owes source verdicts but declares no source section — "+
+		"the history they are read against is undeclared\n")
+}
+
 // TestEngineVerifierFailsClosed pins the delegation: the engine's own
 // input validation refuses before any network or crypto, so an empty
 // subject list can never verify.

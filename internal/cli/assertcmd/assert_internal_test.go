@@ -436,6 +436,10 @@ func TestStoreHalvesDeclared(t *testing.T) {
 		t.Fatal("a policy with no store half owes a root")
 	}
 
+	if storeHalvesDeclared(auditPolicy(t, `{`+clitest.MinimalMembers+`}`)) {
+		t.Fatal("a policy with no evidence section owes a root")
+	}
+
 	upstream := load(`, "baseImages": {"upstream": [{"image": "docker.io/library/postgres",
 	  "tagPattern": "^(?P<major>[0-9]+)-(?P<suite>[a-z]+)$",
 	  "source": "https://github.com/docker-library/postgres.git", "path": "${major}/${suite}"}]}`)

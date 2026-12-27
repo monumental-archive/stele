@@ -6,6 +6,12 @@
 // a verdict over exactly what the evidence covers, with no second
 // derivation of the subject set.
 //
+// A policy that declares no evidence section says nothing of how a
+// release states its contents, so each release is judged by what the
+// forge lists instead (stele#771): provenance is published for every
+// artifact it lists and, at full depth, the release verifies as
+// `stele verify release` verifies it.
+//
 // The two report-not-fail categories are typed, not interchangeable
 // (the report package's exception law): debt is a human-declared
 // exception parsed from a committed file; burned is DERIVED here from
@@ -27,103 +33,96 @@ import (
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/placeholder"
+	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/report"
+	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/vsa"
 )
 
 var hex64OnlyRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Evidence walks the population's releases and seals the
-// completeness verdict. The journal arrives carrying the committed
-// file's declared exceptions and leaves carrying every check this
-// walk performed; burned exceptions are derived into it as the walk
-// derives them. runFacts are the caller's facts about the run itself
-// — the trust material it held, which the walk cannot know and the
-// document must record.
+// completeness verdict. Whether the policy declares an evidence section
+// is asked here, once: it decides which of the two walks runs.
+//
+// The journal arrives carrying the committed file's declared exceptions
+// and leaves carrying every check this walk performed; the walk that
+// reads the section derives burned exceptions into it. runFacts are the
+// caller's facts about the run itself — the trust material it held,
+// which the walk cannot know and the document must record.
 func Evidence(
 	ctx context.Context, pol *Policy, pop *population.Set, forge gh.Forge, att Attestor,
 	j *report.Journal, pinFiles map[string][]byte, full *FullDepth, log Logf, runFacts ...report.Fact,
 ) (*report.Report, error) {
-	e, err := pol.EvidenceSection()
-	if err != nil {
-		return nil, fmt.Errorf("assert: %w", err)
-	}
-
 	repos, err := EvidenceSubjects.Enumerate(pop)
 	if err != nil {
 		return nil, err
 	}
 
-	w := &evidenceWalk{
-		pol: e, tags: pol.Tags, signer: pol.ProvenanceSigner,
+	base := &releaseWalk{
 		judged: pol.ReleaseTags().Published("assert: evidence", log),
 		org:    pop.Owner(), subject: pop.Subject(),
-		forge: forge, attestor: att, full: full, j: j, log: log,
+		forge: forge, full: full, j: j, log: log,
 	}
 
 	if full != nil {
 		roots := full.PinRoots
-		roots.Publish = e.Publish
-		w.roots = &roots
+		base.roots = &roots
 	}
 
-	for _, repo := range repos {
-		if err := w.repo(ctx, repo); err != nil {
-			return nil, err
-		}
+	covers := "releases from each repository's start"
 
-		if err := w.continuous(ctx, repo); err != nil {
-			return nil, err
-		}
-
-		if err := w.baseImagesInRepo(ctx, repo); err != nil {
-			return nil, err
-		}
+	if e := pol.Evidence; e != nil {
+		covers += ", rolling images and base pins"
+		err = newEvidenceWalk(base, pol, e, att).run(ctx, repos, pinFiles)
+	} else {
+		err = (&listedWalk{releaseWalk: base, build: pol.Build}).run(ctx, repos, pol.contentsOrigin())
 	}
 
-	if err := w.baseImagesInCheckout(ctx, pinFiles); err != nil {
+	if err != nil {
 		return nil, err
 	}
 
 	facts := append(append([]report.Fact{}, runFacts...),
-		report.Fact{Name: "releasesChecked", Value: strconv.Itoa(w.checked)})
+		report.Fact{Name: "releasesChecked", Value: strconv.Itoa(base.checked)},
+		report.Fact{Name: "coverage", Value: string(pol.Evidence.Coverage())},
+		report.Fact{Name: "subjects", Value: string(pol.contentsOrigin())})
 
-	covered := report.PopulationFromListing(w.checked,
-		"releases from each repository's start, rolling images and base pins")
-
-	return report.Seal("assert evidence", w.subject, covered, j,
+	return report.Seal("assert evidence", base.subject, report.PopulationFromListing(base.checked, covers), j,
 		report.NoCanary(), report.NoJudgedSet(), facts...), nil
 }
 
-type evidenceWalk struct {
-	pol  *EvidencePolicy
-	tags *TagsPolicy
+// releaseWalk is the part of the audit that asks nothing of the
+// evidence section: the judged releases of each repository, and where
+// what is found about them is recorded.
+type releaseWalk struct {
 	// judged picks one repository's judged releases out of its listing.
-	judged func(repo string, published []string) []string
-	// signer is the provenance signer a rolling image is held to.
-	signer   *placeholder.Repository
-	org      string
-	subject  string
-	forge    gh.Forge
-	attestor Attestor
-	full     *FullDepth
-	// roots are full depth's pin roots with this policy's release
-	// workflow, nil at presence depth.
+	judged  func(repo string, published []string) []string
+	org     string
+	subject string
+	forge   gh.Forge
+	full    *FullDepth
+	// roots are full depth's pin roots, nil at presence depth.
 	roots   *PinRoots
 	j       *report.Journal
 	log     Logf
 	checked int
 }
 
-func (w *evidenceWalk) repo(ctx context.Context, repo string) error {
+// releases hands each judged release of one repository to judge.
+func (w *releaseWalk) releases(
+	ctx context.Context, repo string, judge func(context.Context, *ReleaseView) error,
+) error {
 	tags, err := w.forge.ReleaseTags(ctx, w.org, repo)
 	if err != nil {
 		return fmt.Errorf("assert: releases of %s/%s: %w", w.org, repo, err)
 	}
 
 	for _, tag := range w.judged(repo, tags) {
-		if err := w.release(ctx, repo, tag); err != nil {
+		w.checked++
+
+		if err := judge(ctx, NewReleaseView(w.forge, w.org, repo, tag)); err != nil {
 			return err
 		}
 	}
@@ -131,8 +130,49 @@ func (w *evidenceWalk) repo(ctx context.Context, repo string) error {
 	return nil
 }
 
-func (w *evidenceWalk) release(ctx context.Context, repo, tag string) error {
-	rel := NewReleaseView(w.forge, w.org, repo, tag)
+// evidenceWalk is the audit under a declared evidence section: every
+// leg here reads pol, so none can run for a policy that declares none.
+type evidenceWalk struct {
+	*releaseWalk
+
+	pol  *EvidencePolicy
+	tags *TagsPolicy
+	// signer is the provenance signer a rolling image is held to.
+	signer   *placeholder.Repository
+	attestor Attestor
+}
+
+// newEvidenceWalk is the walk over base's releases by the section e,
+// which also says what a release is published from.
+func newEvidenceWalk(base *releaseWalk, pol *Policy, e *EvidencePolicy, att Attestor) *evidenceWalk {
+	if base.roots != nil {
+		base.roots.Publish = e.Publish
+	}
+
+	return &evidenceWalk{releaseWalk: base, pol: e, tags: pol.Tags, signer: pol.ProvenanceSigner, attestor: att}
+}
+
+// run judges every repository's releases, rolling image and bases, then
+// the bases the policy's own checkout pins.
+func (w *evidenceWalk) run(ctx context.Context, repos []string, pinFiles map[string][]byte) error {
+	for _, repo := range repos {
+		if err := w.releases(ctx, repo, w.release); err != nil {
+			return err
+		}
+
+		if err := w.continuous(ctx, repo); err != nil {
+			return err
+		}
+
+		if err := w.baseImagesInRepo(ctx, repo); err != nil {
+			return err
+		}
+	}
+
+	return w.baseImagesInCheckout(ctx, pinFiles)
+}
+
+func (w *evidenceWalk) release(ctx context.Context, rel *ReleaseView) error {
 	subject := rel.subject()
 
 	assets, err := rel.Assets(ctx)
@@ -144,8 +184,6 @@ func (w *evidenceWalk) release(ctx context.Context, repo, tag string) error {
 	for _, a := range assets {
 		have[a] = true
 	}
-
-	w.checked++
 
 	if c := w.check(subject, *w.pol.ManifestAsset); !have[*w.pol.ManifestAsset] {
 		c.Diverged("the evidence manifest is absent — nothing says what this release shipped")
@@ -176,6 +214,129 @@ func (w *evidenceWalk) release(ctx context.Context, repo, tag string) error {
 	}
 
 	return nil
+}
+
+// assertProvenance is the one obligation a release owes at presence depth
+// under a policy that declares no evidence section.
+const assertProvenance = "provenance"
+
+// listedWalk is the audit under a policy that declares no evidence
+// section: each release is judged by the files the forge lists.
+type listedWalk struct {
+	*releaseWalk
+
+	// build says which of the listed files the build claims; nil claims
+	// every one.
+	build *policy.Build
+}
+
+// run says which walk this is, once, and judges every repository's
+// releases.
+func (w *listedWalk) run(ctx context.Context, repos []string, origin verify.Origin) error {
+	by := "what the forge lists"
+	//mutants:equivalent conditional_binary 5 == <= every other origin sorts after it
+	if origin == verify.OriginDeclared {
+		by = "the artifacts build.artifacts names among what the forge lists"
+	}
+
+	w.log("assert: evidence: the policy declares no evidence section; each release is judged by %s", by)
+
+	for _, repo := range repos {
+		if err := w.releases(ctx, repo, w.release); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// release asks whether provenance is published for every artifact of one
+// release, and at full depth whether the release verifies. A claim the
+// release does not hold is a finding; every other refusal is a read this
+// run could not make, and never a shorter list. A release that lists no
+// artifact published nothing to verify, so nothing is asked of it.
+func (w *listedWalk) release(ctx context.Context, rel *ReleaseView) error {
+	subject := rel.subject()
+
+	in, err := ListedRelease(ctx, rel, w.build)
+
+	var claim *claimError
+
+	switch {
+	case errors.As(err, &claim):
+		w.check(subject, assertProvenance).Diverged(claim.Error())
+
+		return nil
+	case err != nil:
+		return blind(assertProvenance, subject, "published files", err)
+	case len(in.Contents.Subjects) == 0:
+		w.log("assert: evidence: %s lists no artifact; nothing is owed", subject)
+
+		return nil
+	}
+
+	w.log("assert: evidence: %s", subject)
+
+	if err := w.provenancePublished(ctx, rel, in); err != nil {
+		return err
+	}
+
+	if w.full == nil {
+		return nil
+	}
+
+	return w.fullDepth(ctx, rel, in)
+}
+
+// provenancePublished asks that each subject has a provenance statement in
+// the attestation store or in a bundle the release carries, and names each
+// that has none. Any other attestation is not one: a forge attests the
+// files of a release itself, whoever built them.
+func (w *listedWalk) provenancePublished(ctx context.Context, rel *ReleaseView, in *ReleaseInputs) error {
+	subject := rel.subject()
+	published := w.check(subject, assertProvenance)
+	carried := map[string]bool{}
+
+	for _, b := range in.Carried.Bundles {
+		for _, digest := range provenanceOver(b) {
+			carried[digest] = true
+		}
+	}
+
+	var bare []string
+
+	for _, s := range in.Contents.Subjects {
+		stored, err := rel.store.Bundles(ctx, rel.at.Slug(), s.SHA256)
+		if err != nil {
+			return blind(assertProvenance, subject, "attestations in the store", err)
+		}
+
+		held := slices.ContainsFunc(stored, func(b verify.StoredBundle) bool {
+			return slices.Contains(provenanceOver(b), s.SHA256)
+		})
+
+		if !held && !carried[s.SHA256] {
+			bare = append(bare, s.Name+" (sha256:"+s.SHA256+")")
+		}
+	}
+
+	if len(bare) > 0 {
+		published.Diverged("no provenance is published for " + strings.Join(bare, "; "))
+	}
+
+	return nil
+}
+
+// provenanceOver is each digest a bundle is provenance for, read by the
+// verifier's own peek and not verified. A bundle that holds no statement is
+// provenance for none: the store keeps whatever anybody attested.
+func provenanceOver(b verify.StoredBundle) []string {
+	peeked, err := verify.PeekBundle(b, verify.TrustAdapter{})
+	if err != nil || !peeked.IsProvenance() {
+		return nil
+	}
+
+	return peeked.Digests()
 }
 
 // sourceVerdictPresent judges the source-verdict obligation at
@@ -565,7 +726,7 @@ func decodeStatement(payloadB64 string) (*stmtSubjects, error) {
 // handle its divergence — if any — is reported through. Every
 // obligation goes through here whether it holds or not: an excuse for
 // a check this run never performed must never read as stale.
-func (w *evidenceWalk) check(subject, assertion string) report.Check {
+func (w *releaseWalk) check(subject, assertion string) report.Check {
 	return w.j.Check(subject, assertion)
 }
 

@@ -1,6 +1,6 @@
 exit 0
 --- stdout
-{"target":"assert evidence","subject":"acme","verdict":"PASS","population":{"size":2,"source":"listing","detail":"releases from each repository's start, rolling images and base pins"},"facts":[{"name":"trustedRoot","value":"file WORLD/root.json"},{"name":"trustedRootSha256","value":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"},{"name":"releasesChecked","value":"2"}]}
+{"target":"assert evidence","subject":"acme","verdict":"PASS","population":{"size":2,"source":"listing","detail":"releases from each repository's start, rolling images and base pins"},"facts":[{"name":"trustedRoot","value":"file WORLD/root.json"},{"name":"trustedRootSha256","value":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"},{"name":"releasesChecked","value":"2"},{"name":"coverage","value":"exact"},{"name":"subjects","value":"manifest"}]}
 --- stderr
 assert: evidence: widget@v1.0.0
 assert: evidence: widget@v1.0.0 re-verified at full depth

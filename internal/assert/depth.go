@@ -32,6 +32,7 @@ import (
 	"github.com/monumental-archive/stele/internal/evidence"
 	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/provenance"
+	"github.com/monumental-archive/stele/internal/report"
 	"github.com/monumental-archive/stele/internal/sha256sum"
 	"github.com/monumental-archive/stele/internal/verify"
 	"github.com/monumental-archive/stele/internal/workflow"
@@ -113,53 +114,18 @@ func (w *evidenceWalk) fullDepth(ctx context.Context, rel *ReleaseView, contract
 	// cause, and `deep` has already spoken for it.
 	w.checksumAgreement(subject, contract, pinned)
 
-	pins, err := rel.signingPins(ctx, w.roots)
-	if err != nil {
-		if unseen(err) {
-			return blind(deepRelease, subject, "signing pins", err)
-		}
-
-		deep.Diverged(err.Error())
-
-		return nil
-	}
-
-	commit, err := w.roots.Tags.TagCommit(ctx, rel.at.Owner, rel.at.Repo, rel.at.Tag)
-	if err != nil {
-		if unseen(err) {
-			return blind(deepRelease, subject, "tag commit", err)
-		}
-
-		deep.Diverged("the tag's commit is unreadable: " + err.Error())
-
-		return nil
-	}
-
 	// The plan as the decision's denominator (stele#158): what this
 	// release planned to inventory, recovered from the obligations its
 	// classes owe — derived once, beside the vocabulary it reads, never
 	// re-spelled here.
-	planned := w.pol.PlannedInventories(contract, split.sboms)
-	contents := verify.Contents{Subjects: subjects, Coverage: w.pol.Coverage(), Origin: verify.OriginManifest}
-
-	if rerr := w.full.Verifier.Release(ctx, rel.at, &verify.Published{
-		Commit: commit, Contents: contents, SBOMs: verify.SBOMs{Assets: split.sboms, Planned: planned},
-	}, pins, rel.store); rerr != nil {
-		if unseen(rerr) {
-			return blind(deepRelease, subject, "release attestations", rerr)
-		}
-
-		deep.Diverged(rerr.Error())
+	in := &ReleaseInputs{
+		Contents: verify.Contents{Subjects: subjects, Coverage: w.pol.Coverage(), Origin: verify.OriginManifest},
+		SBOMs:    verify.SBOMs{Assets: split.sboms, Planned: w.pol.PlannedInventories(contract, split.sboms)},
 	}
 
-	if !w.full.VerdictDeclared {
-		// No verdict obligation exists in the trust authority: the
-		// deep verdict half cannot run, and saying so is the honest
-		// output — a skip that logs is a bounded walk, a skip that
-		// does not is a green lie.
-		w.log("assert: evidence: %s — the policy declares no trust.verdict; deep verdict check skipped", subject)
-
-		return nil
+	pins, resolved, err := w.releaseVerifies(ctx, rel, deep, in)
+	if !resolved || !w.verdictDeclared(subject) {
+		return err
 	}
 
 	if len(w.vsaFindings(subject)) > 0 {
@@ -173,7 +139,86 @@ func (w *evidenceWalk) fullDepth(ctx context.Context, rel *ReleaseView, contract
 		return nil
 	}
 
-	demand := w.enrichmentDemand(subject, contract, subjects)
+	return w.verdictVerifies(ctx, rel, in.Contents, pins, w.enrichmentDemand(subject, contract, subjects))
+}
+
+// fullDepth re-verifies one release that states no manifest, over what
+// the forge lists. No class says what it owes beyond the universal set,
+// so the verdict is asked for that set alone, as `stele verify vsa` asks.
+func (w *listedWalk) fullDepth(ctx context.Context, rel *ReleaseView, in *ReleaseInputs) error {
+	subject := rel.subject()
+
+	pins, resolved, err := w.releaseVerifies(ctx, rel, w.check(subject, "deep"), in)
+	if !resolved || !w.verdictDeclared(subject) {
+		return err
+	}
+
+	return w.verdictVerifies(ctx, rel, in.Contents, pins, verify.EnrichmentDemand{})
+}
+
+// releaseVerifies hands one release to the engine, held to its signing
+// pins and to the commit its tag points at. The engine's refusal is
+// deep's divergence. It returns the pins, and found=false where there is
+// nothing to verify by: the release names no pins or no commit, or, with
+// an error, this run could not read them.
+func (w *releaseWalk) releaseVerifies(
+	ctx context.Context, rel *ReleaseView, deep report.Check, in *ReleaseInputs,
+) (verify.Pins, bool, error) {
+	subject := rel.subject()
+
+	pins, err := rel.signingPins(ctx, w.roots)
+	if err != nil {
+		if unseen(err) {
+			return verify.Pins{}, false, blind(deepRelease, subject, "signing pins", err)
+		}
+
+		deep.Diverged(err.Error())
+
+		return verify.Pins{}, false, nil
+	}
+
+	commit, err := w.roots.Tags.TagCommit(ctx, rel.at.Owner, rel.at.Repo, rel.at.Tag)
+	if err != nil {
+		if unseen(err) {
+			return verify.Pins{}, false, blind(deepRelease, subject, "tag commit", err)
+		}
+
+		deep.Diverged("the tag's commit is unreadable: " + err.Error())
+
+		return verify.Pins{}, false, nil
+	}
+
+	if rerr := w.full.Verifier.Release(ctx, rel.at, &verify.Published{
+		Commit: commit, Contents: in.Contents, SBOMs: in.SBOMs, Carried: in.Carried,
+	}, pins, rel.store); rerr != nil {
+		if unseen(rerr) {
+			return verify.Pins{}, false, blind(deepRelease, subject, "release attestations", rerr)
+		}
+
+		deep.Diverged(rerr.Error())
+	}
+
+	return pins, true, nil
+}
+
+// verdictDeclared reports whether the trust authority declares a verdict
+// obligation. Where it does not, the deep verdict half cannot run, and
+// saying so is the honest output — a skip that logs is a bounded walk, a
+// skip that does not is a green lie.
+func (w *releaseWalk) verdictDeclared(subject string) bool {
+	if !w.full.VerdictDeclared {
+		w.log("assert: evidence: %s — the policy declares no trust.verdict; deep verdict check skipped", subject)
+	}
+
+	return w.full.VerdictDeclared
+}
+
+// verdictVerifies holds the store-resident verdict over a release's
+// contents to the engine.
+func (w *releaseWalk) verdictVerifies(
+	ctx context.Context, rel *ReleaseView, contents verify.Contents, pins verify.Pins, demand verify.EnrichmentDemand,
+) error {
+	subject := rel.subject()
 
 	vc := w.check(subject, "vsa:deep")
 	if verr := w.full.Verifier.VSA(ctx, rel.at, contents, pins, rel.store, demand); verr != nil {

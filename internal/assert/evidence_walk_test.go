@@ -258,7 +258,8 @@ func TestEvidenceReportStatesItsCoverage(t *testing.T) {
 		`"target":"assert evidence"`,
 		`"population":{"size":1,"source":"listing",` +
 			`"detail":"releases from each repository's start, rolling images and base pins"}`,
-		`"facts":[{"name":"releasesChecked","value":"1"}]`,
+		`"facts":[{"name":"releasesChecked","value":"1"},{"name":"coverage","value":"exact"},` +
+			`{"name":"subjects","value":"manifest"}]`,
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("the report lacks %s:\n%s", want, doc)

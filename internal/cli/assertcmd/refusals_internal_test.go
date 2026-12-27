@@ -455,6 +455,22 @@ func TestBasePinsNamesADeclaredScope(t *testing.T) {
 			t.Fatalf("loadStoreInputs = (%v, %v), want no pin file demanded", in, err)
 		}
 	})
+
+	t.Run("a policy with no evidence section", func(t *testing.T) {
+		undeclared := auditPolicy(t, `{`+clitest.MinimalMembers+`}`)
+
+		in, err := loadStoreInputs(e, undeclared, clitest.NoForge(), nil, nil)
+		if err != nil || in.attestor != nil || len(in.pinFiles) != 0 {
+			t.Fatalf("loadStoreInputs = (%v, %v), want no attestor and no pin file demanded", in, err)
+		}
+
+		want := `--base-pins names scope "zone", which this policy declares no pin-file scope for`
+
+		_, err = loadStoreInputs(e, undeclared, clitest.NoForge(), nil, basePins{"zone": present})
+		if err == nil || err.Error() != want {
+			t.Fatalf("loadStoreInputs = %v, want %s", err, want)
+		}
+	})
 }
 
 // provenanceScopePolicy loads a policy whose only approval scope is

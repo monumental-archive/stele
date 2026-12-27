@@ -145,6 +145,7 @@ refuses by its name. A section you do declare is declared whole.
 | --- | --- | --- | --- |
 | a source chain | `source`, with `source.claims` | `stele derive claims`, `stele emit chain`, `stele verify chain` | an OIDC identity that is `source.identity`; `contents: write`; `cosign` on the path |
 | signed verdicts | `build`, `trust.verdict` | `stele emit vsa`, `stele verify vsa` | a signing step under `trust.verdict.verifierWorkflow`, for the predicate `emit vsa` writes |
+| an audit of every release | nothing more, or `releasesFrom` | `stele assert evidence` | nothing: it reads what you published |
 | a release that states its own contents | `evidence` | `stele emit manifest`, `stele verify release` | the directory of what it publishes, the bundles that attest it, and a tree that states its version |
 
 This policy declares the first two, for a repository that signs its own
@@ -245,6 +246,28 @@ A consumer reads the published verdict:
 stele verify vsa --policy policy.json --repo you/yours --tag v1.0.0
 ```
 
+### An audit of every release
+
+Whether every release you published still verifies takes no more policy
+than verifying one did. If you have releases from before you adopted it,
+add the first one you hold to it, by the repository's name:
+
+```json policy-start
+"releasesFrom": {"yours": "v1.0.0"}
+```
+
+```sh
+stele assert evidence --policy policy.json --repo you/yours
+stele assert evidence --policy policy.json --repo you/yours --depth full
+```
+
+The first asks that provenance is published for every file your build
+claims, in the attestation store or among the release's own files, and
+verifies nothing. The second verifies each release as
+`stele verify release` does. A file with no provenance is a finding (exit
+1); one the run could not read is exit 4, never a pass. A release that
+lists no artifact owes nothing.
+
 ### A release that states its own contents
 
 A manifest names everything the release published and says what each
@@ -337,7 +360,7 @@ Every audit reads `population` and `debtFile`. Beside them:
 
 | Audit | Reads |
 | --- | --- |
-| `assert evidence` | `evidence`, `releasesFrom` |
+| `assert evidence` | `evidence`, or `build.artifacts` where you declare none; `releasesFrom` |
 | `assert chains` | `chains`, `source` |
 | `assert tags` | `tags`, `source`, `releasesFrom` |
 | `assert blast-radius` | `blastRadius`, `evidence`, `releasesFrom` |

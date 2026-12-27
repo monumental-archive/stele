@@ -330,7 +330,7 @@ func TestDepthHoldsAReleaseToItsTag(t *testing.T) {
 			t.Errorf("findings = %+v, want the unreadable commit alone", found)
 		}
 
-		if len(deep.released) != 0 {
+		if len(deep.released)+len(deep.judged) != 0 {
 			t.Error("the engine judged a release at no commit")
 		}
 	})
@@ -368,6 +368,36 @@ func TestCoverageFollowsTheDeclaration(t *testing.T) {
 
 	if got := loadTestPolicy(t).Evidence.Coverage(); got != verify.CoverageExact {
 		t.Errorf("an evidence section: %q, want exact", got)
+	}
+}
+
+// TestDepthSaysWhyTheVerdictWasNotAskedFor: a verdict check that yields to
+// what presence found says so, since nothing else in the run would.
+func TestDepthSaysWhyTheVerdictWasNotAskedFor(t *testing.T) {
+	t.Parallel()
+
+	f, deep := deepForge(), &fakeDeep{}
+	f.store = nil
+
+	full, err := assert.NewFullDepth(deep, f,
+		placeholdertest.Repository(t, "acme/canon/.github/workflows/verify-release.yml"),
+		placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var said []string
+
+	if _, err := assert.Evidence(t.Context(), loadTestPolicy(t), orgPop(t, f, nil), f, &fakeAttestor{},
+		report.NewJournal(), nil, full, func(format string, args ...any) {
+			said = append(said, fmt.Sprintf(format, args...))
+		}); err != nil {
+		t.Fatal(err)
+	}
+
+	const want = "assert: evidence: widget@v1.0.0 has presence-level verdict findings — deep verdict check yields to them"
+	if reads(said, want) != 1 {
+		t.Errorf("said %q, want %q once", said, want)
 	}
 }
 

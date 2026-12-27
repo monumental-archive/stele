@@ -82,8 +82,10 @@ func attestorAnswer(n uint8) error {
 // an attestor that answers with attested.
 func fuzzWalk(content []byte, attested error) *evidenceWalk {
 	return &evidenceWalk{
-		org: "acme", forge: answering{content: content}, attestor: attesting{err: attested},
-		j: report.NewJournal(), log: func(string, ...any) {},
+		releaseWalk: &releaseWalk{
+			org: "acme", forge: answering{content: content}, j: report.NewJournal(), log: func(string, ...any) {},
+		},
+		attestor: attesting{err: attested},
 	}
 }
 

@@ -55,7 +55,6 @@ func TestTargetsRefuseAnUndeclaredSection(t *testing.T) {
 		args   []string
 		want   string
 	}{
-		{"evidence", repo, "the policy declares no evidence section"},
 		{
 			"plans",
 			[]string{"--classes", "a"},
