@@ -1,0 +1,285 @@
+refactor!: answer the lints file-wide expectations hid (#494)
+
+No Rust file here excuses a lint for a whole file or module any more.
+Each finding the file-wide expectations hid is answered in the code, or
+by an expectation on the one item it is for. What the library, the CLI
+and the JSON answer does not change.
+
+## The canon pin
+
+Every canon pin moves from v4.1.0 to v5.0.2
+(`7de03bf159ebb9475c14da8115027eb708e7c66d`): 16 in 14 workflow files,
+and the tags in `lefthook.yml` and `renovate.json`.
+
+v5.0.0 takes eleven lints out of the clippy ladder and refuses an
+expectation on a file, a module or a crate. The first commit is the
+edtf box of monumental-archive/.github#3229: 102 lint names, 99
+attributes, deleted from 34 Rust files, and no code rewritten.
+
+- 66 names are of the eleven lints.
+- 31 are `missing_panics_doc` and `missing_errors_doc`, whose only
+  sites here are private items or test code.
+- 5 are `too_long_first_doc_paragraph`, on files whose long paragraphs
+  are all on private items.
+
+## The lints in the code (#476)
+
+The 69 file-wide expectations left were answered in five slices, each
+its own pull request into this branch:
+
+- monumental-archive/edtf#497: `parser.rs` and `bounds.rs`. The parser
+  reads through one cursor that never indexes. A `Date` keeps the span
+  its constructor finds, so the bounds hold no `unreachable!`. It grows
+  from 64 to 96 bytes, and `Edtf` from 144 to 208.
+- monumental-archive/edtf#499: `enumerate.rs`, `relation.rs` and
+  `display.rs`. Enumeration walks ranges and candidate lists, with no
+  counter and no index. A date is written straight to the formatter.
+- monumental-archive/edtf#500: `types.rs` and `properties.rs`. A
+  year's value is one checked fold over its digits, and wildcard arms
+  over the crate's own enums name their variants.
+- monumental-archive/edtf#498: `edtf-normalize`. A century is its two
+  leading digits, years are `i64` as in `edtf-core`, and token lists
+  are read by slice pattern.
+- monumental-archive/edtf#496: `edtf-calendars`, `edtf-wasm` and
+  `edtf-cli`. Every step of the Julian day arithmetic is checked.
+
+One public function is new, `NoMatchReason::name` in `edtf-normalize`.
+It returns the names the JSON already publishes, and `edtf-wasm` calls
+it in place of a match of its own.
+
+## Expectations added
+
+Fifteen, each under the point of #476 that permits it:
+
+| Site | Lint | Point |
+| --- | --- | --- |
+| `BoundDate::julian_day_number` | `arithmetic_side_effects` | 2 |
+| `decimal_digits` | `arithmetic_side_effects` | 2 |
+| `BoundDate::julian_day_number` | `as_conversions` | 3 |
+| `JulianDate` | `exhaustive_structs` | 6 |
+| `Qualifier` | `exhaustive_structs` | 6 |
+| `Bound` | `exhaustive_enums` | 6 |
+| `YearKind` | `exhaustive_enums` | 6 |
+| `IntervalEndpoint` | `exhaustive_enums` | 6 |
+| `SetKind` | `exhaustive_enums` | 6 |
+| `Edtf` | `exhaustive_enums` | 6 |
+| `Relation` | `exhaustive_enums` | 6 |
+| `Modality` | `exhaustive_enums` | 6 |
+| `Outcome` | `exhaustive_enums` | 6 |
+| `Outcome` | `large_enum_variant` | 8 |
+| `built` in `enumerate.rs` | `unreachable` | 8 |
+
+What fixes each type that stays exhaustive:
+
+- `JulianDate`: ISO 8601-1 3.1.2.7, a year, a month and a day.
+- `Qualifier`: ISO 8601-2:2019 3.2.6, uncertain, approximate, both.
+- `Bound`: 10.2, a date, open and unknown.
+- `YearKind`: 4.7.4, four digits, letter-prefixed and exponential.
+- `IntervalEndpoint`: A.4.4, 10.2 and 10.6.
+- `SetKind`: 6.1 and 6.2, all members and one member.
+- `Edtf`: A.4.2, A.4.3, A.4.4 and A.6.5, the four expressions.
+- `Relation`: decision D23, six relations.
+- `Modality`: none, some or all of the completions.
+- `Outcome`: one answer, several or none.
+
+`Precision` and `SetElement` are open, since the standard fixes neither
+list: a season as a precision is this crate's own split of the month,
+and that a set holds only dates is decision D9.
+
+The others:
+
+- `julian_day_number` widens its operands to `i128` in the function,
+  and `From` is not callable in a `const fn`.
+- `decimal_digits` adds one to a base-10 logarithm of at most 19.
+- `built` keeps its panic. An iterator has no error to give, so the
+  alternative is a shorter enumeration nobody is told about.
+- `Outcome::Normalized` grew past the lint's threshold with `Date`. It
+  is the ordinary answer, and a `Box` would add an allocation to it and
+  change every caller's match.
+
+## Done when, as #476 asks
+
+No expectation is on a file, a module or a crate. This prints nothing;
+at 84e4d2f it prints 121 lines:
+
+```bash
+git grep -nE '^[[:space:]]*#!\[(cfg_attr\(.*, *)?expect' \
+  -- 'crates/*/src/*.rs'
+```
+
+Every other one is on a function, a type or an `impl`. This prints 28
+lines, the 15 above and 13 that were on their item before:
+
+```bash
+git grep -nE '^[[:space:]]*#\[expect\(' -- 'crates/*/src/*.rs'
+```
+
+## Tests
+
+| | main at 84e4d2f | here |
+| --- | --- | --- |
+| nextest | 443 passed | 451 passed |
+| doc tests | 10 passed | 10 passed |
+| pgrx, on each of pg15 to pg19 | 1 passed | 1 passed |
+
+Eight are added:
+
+- `a_zero_y_year_is_not_refused_for_leading_zeros`,
+  `the_99th_century_is_the_last_one_read` and
+  `an_unspecified_month_is_not_an_elided_range_in_russian`, each for a
+  mutant that survived.
+- `a_masked_winter_stops_at_the_mask`.
+- `any_number_of_noise_words_is_dropped`.
+- One for each of the three names `NoMatchReason::name` returns.
+
+Seven unit tests of private functions state the same fact in the new
+type, on the same inputs:
+
+| Before | After |
+| --- | --- |
+| `last_day_below_range_panics`: 0 panics | `…_is_none`: `None` |
+| `last_day_above_range_panics`: 13 panics | `…_is_none`: `None` |
+| `last_day_table`: `31`, `30`, `28`, `29` | `Some(31)` and so on |
+| `last_day_rejects_a_month_outside_1_12` | `…_is_none_…`: `None` |
+| `season_months_rejects_a_code_…` | `…_is_none_…`: `None` |
+| `significant_range_splits_…`: `(0, 99)` | `Some((0, 99))`, so on |
+| `unqualified_has_no_symbol`: a panic | the same name: `None` |
+
+Two tests of helpers that are gone state their fact through
+`Date::new`: `a_month_outside_1_12_holds_no_day` and
+`a_y_year_has_no_leap_day`.
+
+`note_metadata_is_complete_and_cites_real_decisions` moves whole from
+`tests/traps.rs` of `edtf-normalize` into its `src/lib.rs`, with the
+match that lists every note. `Note` is `#[non_exhaustive]`, so outside
+the crate that match needs a wildcard and could not fail.
+
+No other assertion changes.
+
+## Old against new
+
+Each slice that changed the logic of `edtf-core` or `edtf-normalize`
+ran the old code and the new on the same input. No difference was
+found.
+
+- #497, overflow checks on: `Edtf::parse` on 43,018,364 strings, the
+  `roundtrip` fuzz corpus and random mutations of it, 1,735,346 of
+  them valid: the same error and offset, or the same text, bounds and
+  level. `Date::new` on 2,381,440 sets of year, month and day.
+- #499: 74,172 inputs, 38,294 valid: the same text and the same
+  values, the first 800 of each. Ten more in full. 163,216 pairs: the
+  same relations.
+- #500, overflow checks on: 21,951,500 random strings, 3,766,853 of
+  them valid, 989,248 strings of masks and qualifiers in every
+  position, and 262,881 calls of the `Year` and `DateField`
+  constructors: the same error and offset, level, text, `Debug`,
+  bounds, summary and first five values.
+- #498: random phrases from the language tables, every string in the
+  tests and every fuzz seed, in both languages under six option sets,
+  about 7.8 million comparisons.
+
+The property tests of `edtf-calendars` hold its arithmetic to an
+independent day count over every `i64` year.
+
+## Speed
+
+Medians on Apple silicon, main against the slice that changed it:
+
+| Input | Main | Here |
+| --- | --- | --- |
+| parse and bounds, `1985-04-12` | 226 ns | 181 ns |
+| parse and bounds, `X9X0-X2-3X` | 6531 ns | 345 ns |
+| values of `XXXX-02-29` | 72 ms | 1.34 ms |
+| values of `XXXX-XX-XX` | 333 ms | 467 ms |
+| values of `{0000-01-01..9999-12-31}` | 312 ms | 440 ms |
+| values of `1985-XX-XX` | 25 µs | 47 µs |
+| values of `XXXX` | 0.23 ms | 0.80 ms |
+| values of `198X` | 0.25 µs | 0.92 µs |
+
+Enumeration is about 30 ns a value slower, since `Date::new` finds the
+span and the date keeps it. A masked year on its own builds each
+candidate twice, once to compare its digits with the mask.
+
+## What was checked
+
+- The commit behind the tag, read from the canon's repository.
+- The breaking notes of v5.0.0. The clippy and lint ones are this
+  change. There is no `shards.toml` and no Go here. v5.0.1 and v5.0.2
+  have none. #476 needs both: the first turns
+  `clippy::redundant_pub_crate` off, and the second has
+  `clippy::multiple_inherent_impl` judge a type's `impl` blocks one
+  module at a time.
+- `lint:rust` at this pin: clean, every crate linted.
+- Mutants: 555 on the lines this touches, 467 killed, 88 that do not
+  build, none survived.
+- No canon template changed but in its own pins.
+- `git grep -nE '9964b297|v4\.[01]\.0'` prints nothing, and no name of
+  the eleven is left in a Rust file or a document.
+- `docs/`, the READMEs, `CLAUDE.md` and the doc comments, for every
+  name, message and type this changes.
+
+## Flaws found
+
+- The reasons on the file-wide expectations were copied, and several
+  were false. Several files explained Julian day arithmetic they do not
+  hold, and error enums, an options struct and `ParseError` were
+  called fixed by the standard.
+- `parse_shift`, `shift_two`, `parse_set`, `Year::width` and
+  `DateField::value` rested on a bound only another function kept. No
+  input was found that broke one. Each now checks its own.
+- D11, whether a masked date has any calendar day, was answered twice,
+  and the second relied on the first by a panic. It is answered once.
+- Four enumeration walks each kept a position, an end and a flag by
+  hand. The date format threw away a write's result.
+- `to_bound_date` in `edtf-calendars` mapped a refused day to an error
+  it could never give. The function is gone.
+- `mask_level` worked out the same facts up to three times. It is one
+  match over the level 1 shapes of A.5.5.
+- Nine `mutants:equivalent` records in `edtf-normalize` are gone, with
+  the checks that decided nothing and the slices they stood on.
+- The README example of `edtf-normalize` did not compile, as `NoMatch`
+  has a field. It is fixed. Nothing in the gate compiles it.
+- The note on `edtf-calendars` in `CLAUDE.md` said that it keeps the
+  published algorithms' variable names. It no longer does, and the note
+  no longer says so.
+- The reason deleted from `edtf_relation` in `edtf-postgres` said that
+  its argument names `a` and `b` are published SQL. That is still true,
+  and `schema.snapshot.sql` with `lint:pg-schema` holds it.
+- Left: `too_many_lines` on `parse_single` and `endpoint_pair`, each
+  one ordered decision table, and the function-level expectations in
+  the two `proptests.rs` and in `harness.rs`, each with its own reason.
+- Left: `saturating_sub` in three error offsets of the parser. It
+  places an error already being returned.
+- Guards reshaped: the month and day checks of `edtf-calendars`, held
+  by `tests/traps.rs` and `tests/props.rs`; the year rules, held by
+  `year_constructors_name_the_rule_their_arguments_break`; and the
+  century, sub-year and trailing-symbol checks of `edtf-normalize`,
+  held by its existing tests and the two added for mutants.
+- Sent on, all of it there before this change. In `edtf-normalize`,
+  before and after words nest by recursion, so a run of some thousands
+  overflows the stack and a few hundred take seconds, and long "or"
+  lists and chains of hyphens are slow in the same way
+  (monumental-archive/edtf#410). The time an input with several
+  ambiguous parts takes doubles with each part
+  (monumental-archive/edtf#491).
+
+Closes #476
+Part of monumental-archive/.github#3229
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+BREAKING CHANGE: these types are `#[non_exhaustive]`. In edtf-core:
+`Bounds`, `ParseError`, `Precision`, `SetElement` and `Unenumerable`. In
+edtf-calendars: `CalendarError`. In edtf-normalize: `Language`,
+`NumericOrder`, `Options`, `Note`, `Normalized`, `Interpretation`,
+`Ambiguous` and `NoMatchReason`. In edtf-wasm: `RelationSummary`,
+`NormalizeSummary`, `NoteJson` and `InterpretationJson`. A match on one
+of the enums needs a wildcard arm. Code outside the crate can no longer
+build one of the structs from its fields, and a pattern that names a
+struct's fields needs `..`. `Options` is built from `Options::default()`
+by setting its fields.
+
+---------
+
+Signed-off-by: Carl Allen <36766173+CarlAllenn@users.noreply.github.com>
+Co-authored-by: Claude Opus 5.6 <noreply@anthropic.com>

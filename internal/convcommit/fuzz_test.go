@@ -35,6 +35,7 @@ func FuzzParse(f *testing.F) {
 	f.Add("feat!: replace the flag\n\nBREAKING CHANGE: the old flag is gone.\n" +
 		"BREAKING CHANGE: the config key is renamed.\n")
 	f.Add("feat: replace the flag\n\nBREAKING CHANGE: a break.\nRelease-Note:\n  a note\n")
+	f.Add("feat: a thing\n\nBREAKING CHANGE: a break. In\nedtf-calendars: more.\nCloses #17\n\nRefs: #12\nReviewed-by: Z")
 	f.Add("BREAKING-CHANGE: a type, not a footer")
 	f.Add("revert: \"feat(x): y\"")
 	f.Add("feat(x\rbreaking=true): y")
@@ -62,6 +63,19 @@ func FuzzParse(f *testing.F) {
 
 		if breakingLineRE.MatchString(message) && !commit.IsBreaking() {
 			t.Errorf("Parse(%q) declares a break and IsBreaking() = false", message)
+		}
+
+		// A footer starts its paragraph or stands one below the footer
+		// before it, whose own it then shares.
+		above := 0
+
+		for i, footer := range commit.Footers() {
+			got := len(footer.Follows())
+			if got != 0 && (i == 0 || got != above+1) {
+				t.Errorf("Parse(%q): footer %d follows %d, want none or %d", message, i, got, above+1)
+			}
+
+			above = got
 		}
 	})
 }

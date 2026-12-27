@@ -83,12 +83,13 @@ type Commit struct {
 	breaks      []string
 }
 
-// Footer is one trailer: its token as written, and the lines of its
-// value's paragraph. The token's own line is the first of them only when
-// it holds text.
+// Footer is one trailer: its token as written, the lines of its value's
+// paragraph, and the footers that stand above it in that paragraph. The
+// token's own line is the first of the lines only when it holds text.
 type Footer struct {
-	token string
-	lines []string
+	token   string
+	lines   []string
+	follows []Footer
 }
 
 // Token reports the footer's token as written.
@@ -97,6 +98,19 @@ func (f Footer) Token() string { return f.token }
 // Value reports the footer's value, the lines of its paragraph joined by
 // newlines. It is empty for a footer that says nothing.
 func (f Footer) Value() string { return strings.Join(f.lines, "\n") }
+
+// DeclaresBreak reports whether the footer is a breaking-change
+// declaration (§12): one of the token's two spellings, in uppercase (§15).
+func (f Footer) DeclaresBreak() bool {
+	return f.token == breakingSpaced || f.token == breakingHyphened
+}
+
+// Follows reports the footers above this one with no blank line between,
+// in the order written. This footer's token line ended the value of the
+// last of them, whether its author meant a footer there or a line of
+// prose was wrapped at a word and a colon. It is empty for the first
+// footer of a paragraph.
+func (f Footer) Follows() []Footer { return f.follows }
 
 // Parse reads a full commit message — subject line, prose and footers.
 // A message with no conventional header returns ErrNotConventional.
@@ -116,7 +130,7 @@ func Parse(message string) (Commit, error) {
 	// header form does not (§13 says the commit description serves
 	// instead), and a commit may break several things.
 	for _, f := range commit.footers {
-		if f.token == breakingSpaced || f.token == breakingHyphened {
+		if f.DeclaresBreak() {
 			commit.breaking = true
 			commit.breaks = append(commit.breaks, f.Value())
 		}
@@ -216,11 +230,13 @@ func splitTypeScope(prefix string) (typeScope, error) {
 // §9 requires "-" in place of whitespace in a token to tell a trailer
 // from one more line of prose. A line of prose that happens to look like
 // a trailer is therefore read as one — inherent to the format, not a
-// choice made here.
+// choice made here. Each footer keeps those it follows in its paragraph,
+// so a caller can tell where that may have happened.
 func parseFooters(lines []string) []Footer {
 	var (
 		footers []Footer
 		open    bool // the last footer's paragraph has not ended
+		first   int  // the first footer of that paragraph
 	)
 
 	for _, line := range lines {
@@ -228,7 +244,11 @@ func parseFooters(lines []string) []Footer {
 
 		token := footerRE.FindStringSubmatch(line)
 		if token != nil {
-			footers = append(footers, Footer{token: token[1]})
+			if !open {
+				first = len(footers)
+			}
+
+			footers = append(footers, Footer{token: token[1], follows: footers[first:]})
 			text = token[2] + line[len(token[0]):]
 		}
 

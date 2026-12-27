@@ -309,14 +309,27 @@ func merge(entries []entry, added ...entry) []entry {
 	return entries
 }
 
+// Prints reports whether the notes print a footer: a declared break,
+// whose value is a break entry, or a release note, whose value is the
+// commit's own.
+func Prints(footer convcommit.Footer) bool {
+	//mutants:equivalent logical_binary 9 || != no token is both, so one of the two holds exactly when either does
+	return footer.DeclaresBreak() || isReleaseNote(footer)
+}
+
+// isReleaseNote reports whether a footer is a Release-Note. The token is
+// matched without case, as git matches a trailer's.
+func isReleaseNote(footer convcommit.Footer) bool {
+	return strings.EqualFold(footer.Token(), releaseNoteToken)
+}
+
 // releaseNotes reads the value of every Release-Note footer the commit
-// has, in the order written. The token is matched without case, as git
-// matches a trailer's.
+// has, in the order written.
 func releaseNotes(commit *convcommit.Commit) []string {
 	var notes []string
 
 	for _, footer := range commit.Footers() {
-		if strings.EqualFold(footer.Token(), releaseNoteToken) {
+		if isReleaseNote(footer) {
 			notes = append(notes, footer.Value())
 		}
 	}
