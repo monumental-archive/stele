@@ -70,7 +70,6 @@ func TestModesRefuseWhatTheirFlagsSay(t *testing.T) {
 			[]string{"bump", "--git-dir", ".", "--expect", "1.0.0", "--manifest-dir", "d"},
 			judges,
 		},
-		{"no repository is owner/name", []string{"version", "--git-dir", ".", "--repo", "widget"}, repoName},
 
 		{"no policy", claims[:1], "--policy is required"},
 		{"no repo", claims[:3], "--repo is required"},

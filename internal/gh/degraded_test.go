@@ -90,15 +90,6 @@ func everyRead() []read {
 			},
 		},
 		{
-			name: "ReleaseByTag", absentIsAnswer: true, decodes: true,
-			asks: repo + "/releases/tags/v1.0.0", accepts: acceptJSON,
-			call: func(ctx context.Context, c *gh.Client) (bool, error) {
-				out, ok, err := c.ReleaseByTag(ctx, "acme", "widget", "v1.0.0")
-
-				return ok || out != nil, err
-			},
-		},
-		{
 			name: "Asset", asks: "/acme/widget/releases/download/v1.0.0/app.bin",
 			call: func(ctx context.Context, c *gh.Client) (bool, error) {
 				out, err := c.Asset(ctx, "acme", "widget", "v1.0.0", "app.bin")

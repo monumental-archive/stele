@@ -104,7 +104,8 @@ humans go to stderr precisely so they are not part of this promise.
   canon's release scripts read with `awk -F=`.
 - `previous=` and, where `--compat-record` is given, `records=` from
   `derive version`, each one line of JSON: the release the range was
-  measured from, and what each compatibility record lost since it.
+  measured from (`exists`, and where it does, `version` and `tag`), and
+  what each compatibility record lost since it.
 - `derive commit`'s lines, in this order: `conventional=true`, `type=`,
   `scope=`, `breaking=` and `bump=`, or `conventional=false` and
   `reason=`, for a caller that asks about a message not yet committed.

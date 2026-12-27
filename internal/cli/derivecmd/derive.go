@@ -29,9 +29,7 @@ const deriveVersion = "version"
 
 // deriveHistory is the history a version decision reads. Narrow on
 // purpose: the decision never writes, never networks, and never
-// touches the ledger, and an interface that could is one that will. The
-// one forge read this verb can make goes through deriveEnv.newClient, so
-// no history read can grow into one by accident.
+// touches the ledger, and an interface that could is one that will.
 type deriveHistory interface {
 	Tags(ctx context.Context, ref string) ([]string, error)
 	AllTags(ctx context.Context) ([]string, error)
@@ -95,7 +93,6 @@ type deriveArgs struct {
 	records     command.LineFlag
 	unpublished string
 	releaseAs   string
-	repo        string
 	zeroX       bool
 
 	// What one mode reads beyond the flags above; the others leave theirs
@@ -128,7 +125,7 @@ func deriveCommand(e *deriveEnv) *command.Node {
 	return &command.Node{
 		Name: verbDerive, Noun: command.NounMode, About: `turn facts into claims; modes:`,
 		Subs: []*command.Node{
-			shared(deriveVersion, registerVersionFlags, historyLines(runDeriveVersion),
+			shared(deriveVersion, func(*flag.FlagSet, *deriveArgs) {}, historyLines(runDeriveVersion),
 				`the release this history's conventional commits call
 for, measured within one tag namespace; a line lost
 from a file --compat-record names asks for a major
@@ -397,15 +394,6 @@ func parseDeriveArgs(
 	return da, nil
 }
 
-// registerVersionFlags declares what `derive version` reads beyond the
-// shared flags.
-func registerVersionFlags(fs *flag.FlagSet, da *deriveArgs) {
-	fs.StringVar(&da.repo, "repo", "",
-		"owner/name to ask which release hangs on the previous tag; the previous block reports the "+
-			"release and where its assets live. Omitted, the tag is still reported and the block says "+
-			"plainly that no forge was asked — never that the tag carries nothing")
-}
-
 // registerNotesFlags declares the conventions a changelog section is
 // rendered under.
 func registerNotesFlags(fs *flag.FlagSet, da *deriveArgs) {
@@ -470,10 +458,6 @@ func (da *deriveArgs) check() error {
 	// so where notes are rendered there has to be somewhere to print it.
 	if da.notes != nil && len(da.records) > 0 && da.notes.breaking == "" {
 		return errors.New("--compat-record needs a --breaking-group: a break it measures prints under that heading")
-	}
-
-	if malformedRepo(da.repo) {
-		return errors.New("--repo must be owner/name")
 	}
 
 	return nil
@@ -641,63 +625,7 @@ func runDeriveVersion(ctx context.Context, e *deriveEnv, da *deriveArgs, out *co
 		return err
 	}
 
-	previous, err := resolvePrevious(ctx, e, da, d.base, out)
-	if err != nil {
-		return err
-	}
-
-	return reportVersion(da.prefix, d, previous, out)
-}
-
-// resolvePrevious states the release this range was measured from,
-// and — when the caller named a repository — what the forge hangs on
-// its tag.
-//
-// The tag half is free: the base resolution already found it. The
-// forge half exists because the alternative is every consumer
-// re-deriving it, which is what the canon's pgrx upgrade derivation
-// did in bash, three assumptions deep, wrong on each of them for an
-// imported repository (.github#762, #780).
-//
-// A forge that answers with an error REFUSES the run rather than
-// reporting no release. The caller asked; a run that swallowed the
-// failure would publish "there is no previous release" as a derived
-// fact when what happened was that nobody could see.
-func resolvePrevious(
-	ctx context.Context, e *deriveEnv, da *deriveArgs, base derive.Base, out *command.Latch,
-) (*derive.Previous, error) {
-	previous := derive.PreviousOf(base)
-
-	if !previous.Exists || da.repo == "" {
-		return &previous, nil
-	}
-
-	owner, name, _ := strings.Cut(da.repo, "/")
-
-	release, found, err := e.newClient().ReleaseByTag(ctx, owner, name, previous.Tag)
-	if err != nil {
-		return nil, fmt.Errorf("derive version: the release on %s: %w", previous.Tag, err)
-	}
-
-	previous.ForgeAsked = true
-
-	if !found {
-		out.Logf("no release hangs on %s; the previous artifacts are not this tag's", previous.Tag)
-
-		return &previous, nil
-	}
-
-	previous.Release = &derive.ForgeRelease{
-		ID: release.ID, Name: release.Name, URL: release.URL,
-		Assets: make([]derive.ForgeAsset, 0, len(release.Assets)),
-	}
-
-	for _, asset := range release.Assets {
-		previous.Release.Assets = append(previous.Release.Assets,
-			derive.ForgeAsset{Name: asset.Name, URL: asset.URL})
-	}
-
-	return &previous, nil
+	return reportVersion(da.prefix, d, out)
 }
 
 // readRange reads the commits a release would cover: those from the base
@@ -754,13 +682,13 @@ func readRange(
 // structural: a first release has no version and no tag, and flat keys
 // can only spell that as empty strings — the very thing a consumer would
 // then have to interpret.
-func reportVersion(prefix string, d *derived, previous *derive.Previous, out *command.Latch) error {
+func reportVersion(prefix string, d *derived, out *command.Latch) error {
 	type measured struct {
 		key   string
 		value any
 	}
 
-	input := []measured{{key: "previous", value: previous}}
+	input := []measured{{key: "previous", value: derive.PreviousOf(d.base)}}
 	if d.records != nil {
 		input = append(input, measured{key: "records", value: d.records})
 	}

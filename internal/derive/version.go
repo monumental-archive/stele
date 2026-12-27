@@ -84,11 +84,10 @@ func Tag(prefix string, version *semver.Version) string { return prefix + versio
 //
 // Tag is carried rather than re-rendered from prefix+Version. The two
 // agree wherever a tag is the canonical spelling of the version it
-// names, which is every tag this tool has minted — but the tag is the
-// thing a forge is asked about, and recomposing it from the parts the
-// parse produced is reading a derivation's own inverse back as
-// evidence. What was read is what is reported. Empty exactly when
-// Version is nil.
+// names, which is every tag this tool has minted — but recomposing it
+// from the parts the parse produced is reading a derivation's own
+// inverse back as evidence. What was read is what is reported. Empty
+// exactly when Version is nil.
 //
 // Unpublished is the caller's fact, set by MarkUnpublished: Tag was
 // tagged and never published, so nobody received what it holds.

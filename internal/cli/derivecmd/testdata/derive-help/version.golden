@@ -11,8 +11,6 @@ Usage of stele derive version:
         revision the release would be cut from (default "HEAD")
   -release-as string
         release this exact version instead of the derived one; refused unless it is an increase over the derived base and a name the namespace has not taken. The decision reports as declared
-  -repo string
-        owner/name to ask which release hangs on the previous tag; the previous block reports the release and where its assets live. Omitted, the tag is still reported and the block says plainly that no forge was asked — never that the tag carries nothing
   -silent-types string
         comma-separated commit types that release nothing; every other type is a patch (default "chore,ci,docs,style,test")
   -tag-prefix string

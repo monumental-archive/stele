@@ -38,7 +38,7 @@ func TestRefusalsNameWhatWasRead(t *testing.T) {
 		{"PackageVersionDigest", `[1]`, "gh: package versions of acme/widget: jsonx: decode: "},
 		{"Workflows", `[1]`, "gh: workflows of acme/widget: jsonx: decode: "},
 		{"FailedRuns", `[1]`, "gh: runs of acme/widget@v1.0.0: jsonx: decode: "},
-		{"ReleaseByTag", `[1]`, "gh: release acme/widget@v1.0.0: jsonx: decode: "},
+		{"ReleaseAssets", `[1]`, "gh: release acme/widget@v1.0.0: jsonx: decode: "},
 		// A listing is decoded whole, so one release's bad date refuses it.
 		{"ReleaseTags", `[{"tag_name": "v1.0.0", "published_at": "x"}]`, "gh: releases of acme/widget: jsonx: decode: "},
 		{"ListRepos", "", "gh: /orgs/acme/repos: not found"},
