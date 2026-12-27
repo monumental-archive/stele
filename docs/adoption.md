@@ -5,9 +5,10 @@ different question: what does a stranger's repository — different shape,
 different controls, no organization behind it — actually need in order
 to use this tool? The universality law says the answer must never be
 "edit the code"; this page is that answer written down, and its policy
-examples are executed by the test suite
-(`internal/policyfile/doc_test.go`), so a policy this document claims
-and the validator refuses is a red build, not drift.
+examples and its commands are executed by the test suite
+(`internal/policyfile/doc_test.go`,
+`internal/cli/document_internal_test.go`), so a policy the validator
+refuses, or a command stele does, is a red build, not drift.
 
 ## Day one: zero configuration
 
@@ -18,11 +19,24 @@ stele level --repo you/yours
 No policy, no trusted root, no evidence-layout declaration, and nothing
 to set up: stele needs `git` (2.44 or newer) and fetches the history it
 reads itself — it makes no checkout, downloads no source and leaves
-nothing behind. `stele level` measures the SLSA levels a repository's live, publicly
-fetchable evidence actually supports and reports them as information
-— it takes no declaration and gates nothing. If you have never heard
-of this tool before today, this is the whole first step, and its
-output is the worklist for everything below.
+nothing behind. `stele level` measures the SLSA levels a repository's
+live, publicly fetchable evidence actually supports, on the build,
+source and draft dependency tracks, and on the branch your repository
+calls its own. Under each level it prints every requirement above it
+that did not hold, why, and what the specification asks. If you have
+never heard of this tool before today, this is the whole first step,
+and its output is the worklist for everything below.
+
+It takes no declaration, and it gates nothing until you ask it to. To
+fail a run that measures less than you mean to keep, name the least you
+accept, for every track or for one:
+
+```sh
+stele level --repo you/yours --at-least build=2 --at-least source=1
+```
+
+A minimum lasts for that one run, and the level reported is the same
+with it and without.
 
 ## The delivery layer is replaceable
 
@@ -263,7 +277,7 @@ Use a new policy key only once the stele you pin has it. Ask the
 engine directly, in a lint rather than at the moment some unrelated
 verb runs:
 
-```console
+```sh
 stele verify policy --policy path/to/policy.json
 ```
 

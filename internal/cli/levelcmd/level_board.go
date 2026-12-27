@@ -1,12 +1,14 @@
-// The board form: every track at once, published as files.
+// The form that names no track, which is every track: judged one after
+// another as `stele level <track>` judges it, or, with --out-dir, the
+// board form, published as files.
 //
-// It exists because the canon's cron carried the loop AND the publish
-// rule as workflow bash — enumerate the org, iterate repo × track,
-// and decide by shell `if` what a run that could not judge does to a
-// level somebody proved. That `if` sits between the
-// judgment and the published state, which is a place the two can
-// disagree; the rule is the judge's (stele#152, stele#135) and it
-// lives in internal/board now.
+// The board form exists because the canon's cron carried the loop AND
+// the publish rule as workflow bash — enumerate the org, iterate repo ×
+// track, and decide by shell `if` what a run that could not judge does
+// to a level somebody proved. That `if` sits between the judgment and
+// the published state, which is a place the two can disagree; the rule
+// is the judge's (stele#152, stele#135) and it lives in internal/board
+// now.
 //
 // TWO SCOPES, one form. `--org <org>` publishes the organisation's
 // whole board. `--repo <owner>/<name>` publishes ONE repository's own
@@ -41,10 +43,10 @@ import (
 	"github.com/monumental-archive/stele/internal/population"
 )
 
-// boardArgs is the board form's input. Exactly one of org and repo is
-// set; owner and name are the resolved coordinates both scopes
-// measure through, so nothing below asks which scope it is in to find
-// out who it is looking at.
+// boardArgs is the input of a run that names no track. outDir is what
+// makes it a board. Exactly one of org and repo is set; owner and name
+// are the resolved coordinates both scopes measure through, so nothing
+// below asks which scope it is in to find out who it is looking at.
 type boardArgs struct {
 	org         string
 	repo        string
@@ -52,6 +54,8 @@ type boardArgs struct {
 	outDir      string
 	published   string
 	policy      command.PolicyFlag
+	atLeast     *minimums
+	jsonOut     bool
 	ref         string
 	notesRef    string
 	root        command.RootFlags
@@ -88,17 +92,38 @@ func (p plan) hasSource() bool {
 	return false
 }
 
-// boardName is the board form's command name, which its refusals say.
+// boardName is the command name of a run that names no track, which its
+// refusals say.
 const boardName = "stele level"
 
-// levelBoard measures every cell the population holds and publishes
-// it under --out-dir.
-func levelBoard(ctx context.Context, e *levelEnv, args []string) error {
+// levelEvery judges every track: of one repository, or published as a
+// board where --out-dir says where.
+func levelEvery(ctx context.Context, e *levelEnv, args []string) error {
 	opts, err := parseBoardArgs(e, args)
 	if err != nil {
 		return err
 	}
 
+	if opts.outDir == "" {
+		return opts.repository().judge(ctx, e, boardName, level.Tracks()...)
+	}
+
+	return opts.board(ctx, e)
+}
+
+// repository is the run over the one repository --repo names, as each
+// track's own form takes it.
+func (opts *boardArgs) repository() *levelArgs {
+	return &levelArgs{
+		repo: opts.repo, owner: opts.owner, name: opts.name,
+		ref: opts.ref, notesRef: opts.notesRef, root: opts.root,
+		atLeast: opts.atLeast, jsonOut: opts.jsonOut,
+	}
+}
+
+// board measures every cell the population holds and publishes it under
+// --out-dir.
+func (opts *boardArgs) board(ctx context.Context, e *levelEnv) error {
 	out := e.Progress(false)
 	forge := e.NewForge()
 
@@ -111,13 +136,20 @@ func levelBoard(ctx context.Context, e *levelEnv, args []string) error {
 	// repository fetched once, and the whole of it removed at the end
 	// (stele#384). A run with a source cell and no usable git refuses
 	// before it measures anything.
-	git := e.NewGitSession(gitfetch.Want{Branches: []string{opts.ref}, NotesRefs: []string{opts.notesRef}}, out.Logf)
+	git := e.NewGitSession(sourceWant(opts.ref, opts.notesRef), out.Logf)
+	defer command.CloseSession(git, e.Stderr)
+
 	if p.hasSource() {
-		if err = git.Check(ctx); err != nil {
-			return command.UsageOf(boardName, err)
+		// Before anything is published. Over an organisation a member that
+		// names no branch is one whose history cannot be read, and its cell
+		// says so: a --ref there would be every member's.
+		la := opts.repository()
+		la.org, la.git = opts.org, git
+
+		if refused := la.settle(ctx, boardName); refused != nil {
+			return refused
 		}
 	}
-	defer command.CloseSession(git, e.Stderr)
 
 	b := board.Board{Dir: opts.outDir}
 
@@ -325,16 +357,8 @@ func (opts *boardArgs) empty(out *command.Latch) error {
 func (opts *boardArgs) measure(
 	ctx context.Context, e *levelEnv, c board.Cell, p plan, forge gh.Forge, git *gitfetch.Session, out *command.Latch,
 ) *level.Assessment {
-	la := &levelArgs{
-		track:    c.Track,
-		owner:    opts.owner,
-		name:     c.Repo,
-		ref:      opts.ref,
-		notesRef: opts.notesRef,
-		root:     opts.root,
-		surfaces: p.set.Surfaces(c.Repo),
-		git:      git,
-	}
+	la := opts.repository()
+	la.track, la.name, la.git, la.surfaces = c.Track, c.Repo, git, p.set.Surfaces(c.Repo)
 
 	return level.Assess(c.Track, la.gather(ctx, e, forge, out))
 }
@@ -370,50 +394,40 @@ func (opts *boardArgs) removals(b board.Board, p plan) ([]board.Cell, error) {
 	return b.Prune(p.cells, p.unlooked)
 }
 
-// parseBoardArgs parses the board form's flags and refuses a run that
-// names no one population or nowhere to publish it.
+// parseBoardArgs parses the flags of a run that names no track, and
+// refuses one that names no one population, or an organisation's board
+// and nowhere to publish it.
 func parseBoardArgs(e *levelEnv, args []string) (*boardArgs, error) {
-	opts := &boardArgs{}
+	opts := &boardArgs{atLeast: newMinimums(level.Tracks()...)}
 
 	fs := flag.NewFlagSet(boardName, flag.ContinueOnError)
-	fs.StringVar(&opts.org, "org", "", "organisation whose repositories to measure (this or --repo)")
+	fs.StringVar(&opts.org, "org", "", "organisation whose board to publish, with --out-dir (this or --repo)")
 	fs.StringVar(&opts.repo, "repo", "",
-		"owner/repo whose own cells to publish, enumerating nothing (this or --org)")
+		"owner/repo to judge on every track, or with --out-dir whose own cells to publish, enumerating nothing"+
+			" (this or --org)")
 	fs.StringVar(&opts.outDir, "out-dir", "",
 		"publish every cell here as <repo>/<track>.report.json and <repo>/<track>.shield.json")
 	fs.StringVar(&opts.published, "published", "",
 		"the board as published: --out-dir (which must be empty) is seeded from it, measured over, and "+
 			"compared with it, every differing cell a finding")
+	fs.BoolVar(&opts.jsonOut, "json", false,
+		"emit each track's judgment as one JSON report document on stdout, one a line (without --out-dir)")
 	opts.policy.Register(fs,
 		", whose declared population scopes the board (membership only: no declaration reaches a verdict)")
-	fs.StringVar(&opts.ref, "ref", defaultBranch, "fully qualified branch ref to measure")
+	fs.StringVar(&opts.ref, "ref", "", refUsage)
 	fs.StringVar(&opts.notesRef, "notes-ref", defaultNotesRef, "fully qualified notes ref carrying the source chain")
+	opts.atLeast.register(fs)
 	opts.root.Register(fs)
 
 	if err := e.Parse(fs, args); err != nil {
 		return nil, err
 	}
 
-	switch {
-	case opts.org != "" && opts.repo != "":
-		// Two populations is two questions; answering one and
-		// labelling it the other is how a measurement stops meaning
-		// anything. The single-cell form refuses the same pair.
-		return nil, command.UsageOf(fs.Name(), errors.New("--repo and --org name two different populations — choose one"))
-	//mutants:equivalent logical_binary 7 && == the case above took a run that names both
-	case opts.org == "" && opts.repo == "":
-		return nil, command.UsageOf(fs.Name(), errors.New("--out-dir publishes a board, so --org or --repo is required"))
-	case opts.outDir == "":
-		// The track-less form measures every track, and there is
-		// nowhere but a directory to put the answer: one document per
-		// cell is the format, and there is no combined one.
-		return nil, command.UsageOf(fs.Name(), errors.New(levelCommand(e).Required()+"\n"+
-			boardName+": or --out-dir <dir> to publish every track as its own document"))
-	case opts.published != "" && samePath(opts.published, opts.outDir):
-		return nil, command.UsageOf(fs.Name(), errors.New(
-			"--published and --out-dir are one directory — a board compared with itself never drifts",
-		))
-	case opts.repo == "":
+	if err := opts.refuse(levelCommand(e).Required()); err != nil {
+		return nil, command.UsageOf(fs.Name(), err)
+	}
+
+	if opts.repo == "" {
 		opts.owner = opts.org
 
 		return opts, nil
@@ -427,6 +441,43 @@ func parseBoardArgs(e *levelEnv, args []string) (*boardArgs, error) {
 	opts.owner, opts.name = repo.Owner, repo.Name
 
 	return opts, nil
+}
+
+// refuse is what is wrong with the flags together, nil when nothing is.
+// required is the refusal of a verb given no track.
+func (opts *boardArgs) refuse(required string) error {
+	publishes := opts.outDir != ""
+
+	switch {
+	case opts.org != "" && opts.repo != "":
+		// Two populations is two questions; answering one and
+		// labelling it the other is how a measurement stops meaning
+		// anything. The single-cell form refuses the same pair.
+		return errors.New("--repo and --org name two different populations — choose one")
+	case opts.atLeast.asked() && (publishes || opts.published != ""):
+		return errors.New("--at-least asks a question of a run, and a published cell is a measurement:" +
+			" it carries none, so neither --out-dir nor --published goes with it")
+	case publishes && opts.jsonOut:
+		return errors.New("--json prints the reports and --out-dir writes them — choose one")
+	case publishes && opts.org == "" && opts.repo == "":
+		return errors.New("--out-dir publishes a board, so --org or --repo is required")
+	case !publishes && opts.org != "":
+		// An organisation has a cell for each repository and track, and
+		// there is nowhere but a directory to put them: one document per
+		// cell is the format, and there is no combined one.
+		return errors.New(required + "\n" +
+			boardName + ": or --out-dir <dir> to publish every track as its own document")
+	case !publishes && opts.repo == "":
+		return errors.New("--repo is required, or --org with --out-dir")
+	case !publishes && opts.published != "":
+		return errors.New("--published is a board to measure against, so --out-dir is required")
+	case !publishes && opts.policy.Path != "":
+		return errPolicyOverRepo
+	case opts.published != "" && samePath(opts.published, opts.outDir):
+		return errors.New("--published and --out-dir are one directory — a board compared with itself never drifts")
+	}
+
+	return nil
 }
 
 // samePath reports whether two paths name one directory, by their

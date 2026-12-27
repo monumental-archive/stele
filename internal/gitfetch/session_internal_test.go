@@ -6,11 +6,15 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/gittest"
+	"github.com/monumental-archive/stele/internal/standin"
 )
 
 // countedSession is a session, how many times it has fetched, and the
@@ -277,4 +281,206 @@ func TestGitHubRemote(t *testing.T) {
 	if got := GitHubRemote("https://github.com")("acme", "widget"); got != "https://github.com/acme/widget.git" {
 		t.Fatalf("GitHubRemote = %s", got)
 	}
+}
+
+// TestDefaultBranch: the branch a remote's HEAD names, fetched with its
+// history; none where HEAD names none; and no answer from a session that
+// did not ask.
+func TestDefaultBranch(t *testing.T) {
+	t.Parallel()
+
+	own := gittest.New(t)
+	tip := own.Commit("feat: one")
+	own.Git("branch", "-m", "main", "trunk")
+	own.Git("branch", "main")
+
+	detached := gittest.New(t)
+	detached.Commit("feat: one")
+	detached.Git("checkout", "-q", "--detach")
+
+	// A HEAD that points outside the branches names none either.
+	elsewhere := gittest.New(t)
+	elsewhere.Commit("feat: one")
+	elsewhere.Git("update-ref", "refs/other/line", "HEAD")
+	elsewhere.Git("symbolic-ref", "HEAD", "refs/other/line")
+
+	remotes := map[string]string{
+		"own": own.URL(), "detached": detached.URL(), "empty": gittest.New(t).URL(), "elsewhere": elsewhere.URL(),
+		"gone": "file:///nowhere",
+	}
+
+	s := &Session{
+		Remote: func(_, repo string) string { return remotes[repo] },
+		Want:   Want{DefaultBranch: true, NotesRefs: []string{notesRef}},
+	}
+	defer func() { _ = s.Close() }() //nolint:errcheck // the answers are under test
+
+	for repo, want := range map[string]string{
+		"own": "refs/heads/trunk", "detached": "", "empty": "", "elsewhere": "",
+	} {
+		if got, named, err := s.DefaultBranch(t.Context(), "acme", repo); err != nil || got != want || named != (want != "") {
+			t.Errorf("%s: DefaultBranch = %q, %v, %v, want %q", repo, got, named, err, want)
+		}
+	}
+
+	r, err := s.Repo(t.Context(), "acme", "own")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, terr := r.Tip(t.Context(), "refs/heads/trunk"); terr != nil || got != tip {
+		t.Errorf("Tip(trunk) = %q, %v, want %s", got, terr, tip)
+	}
+
+	if _, terr := r.Tip(t.Context(), "refs/heads/main"); terr == nil {
+		t.Error("a branch nobody asked for was fetched")
+	}
+
+	if got, named, gerr := s.DefaultBranch(t.Context(), "acme", "gone"); !errors.Is(gerr, ErrFetch) || got != "" || named {
+		t.Errorf("DefaultBranch of a remote that is not there = %q, %v, %v", got, named, gerr)
+	}
+
+	unasked := &Session{Want: Want{Tags: true}}
+	if got, named, uerr := unasked.DefaultBranch(t.Context(), "acme", "own"); got != "" || named || uerr == nil ||
+		uerr.Error() != "gitfetch: the walk asked for the default branch, but this session did not" {
+		t.Errorf("a session that did not ask answered %v", uerr)
+	}
+}
+
+// TestReadAdvertisement: each ref a remote lists, the branch its own HEAD
+// names, and nothing of a line that lists none.
+func TestReadAdvertisement(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name, listing, head string
+		refs                []string
+	}{
+		{
+			name: "a branch", listing: "ref: refs/heads/trunk\tHEAD\nabc\tHEAD\nabc\trefs/notes/commits\n",
+			head: "refs/heads/trunk", refs: []string{"HEAD", "refs/heads/trunk", "refs/notes/commits"},
+		},
+		{name: "a line that lists none", listing: "not a ref\nabc\trefs/heads/main\n", refs: []string{"refs/heads/main"}},
+		{name: "a HEAD outside the branches", listing: "ref: refs/other/line\tHEAD\n"},
+		{
+			name: "another's HEAD",
+			listing: "ref: refs/heads/a\trefs/remotes/origin/HEAD\nref: refs/heads/b\tBISECT_HEAD\n" +
+				"ref: refs/other/line\trefs/remotes/other/HEAD\n",
+		},
+		{name: "nothing"},
+	} {
+		has := readAdvertisement(tt.listing)
+		if refs := slices.Sorted(maps.Keys(has.refs)); has.head != tt.head || !slices.Equal(refs, tt.refs) {
+			t.Errorf("%s: head %q, refs %q, want %q, %q", tt.name, has.head, refs, tt.head, tt.refs)
+		}
+	}
+}
+
+// TestTheDefaultBranchBesideOthers: a want may name more than the branch
+// HEAD does.
+func TestTheDefaultBranchBesideOthers(t *testing.T) {
+	t.Parallel()
+
+	r := gittest.New(t)
+	r.Commit("feat: one")
+
+	for _, name := range []string{"trunk", "release", "topic"} {
+		r.Git("branch", name)
+	}
+
+	r.Git("checkout", "-q", "trunk")
+
+	for _, tt := range []struct {
+		want Want
+		has  []string
+	}{
+		{Want{DefaultBranch: true}, []string{"trunk"}},
+		{Want{DefaultBranch: true, Branches: []string{"refs/heads/release"}}, []string{"release", "trunk"}},
+		{Want{DefaultBranch: true, Heads: true}, []string{"main", "release", "topic", "trunk"}},
+	} {
+		f := fetch(t, &Fetcher{}, r.URL(), "", tt.want)
+
+		var got []string
+
+		for _, name := range []string{"main", "release", "topic", "trunk"} {
+			if _, err := f.Repo.Tip(t.Context(), "refs/heads/"+name); err == nil {
+				got = append(got, name)
+			}
+		}
+
+		if f.DefaultBranch != "refs/heads/trunk" || !slices.Equal(got, tt.has) {
+			t.Errorf("%+v brought %q and named %q, want %q and trunk", tt.want, got, f.DefaultBranch, tt.has)
+		}
+	}
+}
+
+// TestTagsNobodyAskedFor: git lists a tag called HEAD to one who asks for
+// HEAD, and refuses a shallow fetch of a tag pattern alone that matches
+// nothing. A want that names no tag meets neither.
+func TestTagsNobodyAskedFor(t *testing.T) {
+	t.Parallel()
+
+	tagged, tagless := gittest.New(t), gittest.New(t)
+	tagged.Git("update-ref", "refs/tags/HEAD", tagged.Commit("feat: one"))
+	tagless.Commit("feat: one")
+
+	f := fetch(t, &Fetcher{}, tagged.URL(), "", Want{DefaultBranch: true})
+	if refs, err := f.Repo.TagRefs(t.Context()); err != nil || len(refs) != 0 {
+		t.Errorf("a want for the default branch brought the tags %v, %v", refs, err)
+	}
+
+	// Nothing is there to fetch, which is an answer.
+	f = fetch(t, &Fetcher{}, tagless.URL(), "", Want{Branches: []string{"refs/heads/gone"}, Shallow: true})
+	if _, err := f.Repo.Tip(t.Context(), "refs/heads/gone"); err == nil {
+		t.Error("a branch the remote does not have was read")
+	}
+}
+
+// TestEveryBranchIsAskedForAtOnce: a want that names no ref asks the
+// remote nothing before it fetches.
+func TestEveryBranchIsAskedForAtOnce(t *testing.T) {
+	t.Parallel()
+
+	onPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := gittest.New(t)
+	r.Commit("feat: one")
+
+	git := plantGit(t, &standin.Spec{PassOn: onPath})
+	fetch(t, &Fetcher{Git: git}, r.URL(), "", Want{Heads: true})
+
+	for _, call := range standin.Calls(t, filepath.Dir(git)) {
+		if slices.Contains(call.Args, "ls-remote") {
+			t.Errorf("the run asked %v", call)
+		}
+	}
+}
+
+// FuzzReadAdvertisement: whatever a remote lists, the branch read from it
+// is a branch it listed as its HEAD, and one of the refs it has.
+func FuzzReadAdvertisement(f *testing.F) {
+	for _, seed := range []string{
+		"ref: refs/heads/trunk\tHEAD\nabc\tHEAD\nabc\trefs/heads/trunk\n",
+		"abc\tHEAD\n",
+		"ref: refs/other/line\tHEAD\nabc\tHEAD\n",
+		"ref: refs/heads/main\trefs/remotes/origin/HEAD\n",
+		"warning: no tab here\n",
+	} {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, listing string) {
+		has := readAdvertisement(listing)
+		if has.head == "" {
+			return
+		}
+
+		if !has.refs[has.head] || !strings.HasPrefix(has.head, "refs/heads/") ||
+			!strings.Contains(listing, "ref: "+has.head+"\t"+headRef) {
+			t.Errorf("read %q from %q, with %v", has.head, listing, has.refs)
+		}
+	})
 }

@@ -18,8 +18,10 @@
 package level
 
 import (
+	"cmp"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -95,6 +97,9 @@ func (t Track) Name() string { return t.name }
 
 // Label is the shield's human name for the track.
 func (t Track) Label() string { return t.label }
+
+// Top is the highest level the track defines.
+func (t Track) Top() int { return t.ceiling }
 
 // Draft reports whether SLSA v1.2 approves this track.
 func (t Track) Draft() bool { return !t.approved() }
@@ -256,6 +261,11 @@ const (
 // reads and the shield a README renders, both derived from one seal
 // so no copy of the level can drift from another. Constructor: Seal.
 type Assessment struct {
+	// lad and in are what was sealed, kept so that AtLeast can hold the
+	// same measurement to a minimum.
+	lad *Ladder
+	in  Inputs
+
 	rungs  []Rung
 	track  Track
 	scalar int
@@ -265,11 +275,30 @@ type Assessment struct {
 	shield Shield
 }
 
+// Shortfall is one requirement that did not hold for one repository:
+// refuted or undetermined, why, and what the specification asks.
+type Shortfall struct {
+	Subject       string
+	Requirement   Requirement
+	Determination Determination
+	Reason        string
+}
+
 // Report is the sealed verdict document.
 func (a *Assessment) Report() *report.Report { return a.rep }
 
 // Level is the computed scalar in the spec's SlsaResult vocabulary.
 func (a *Assessment) Level() string { return a.level }
+
+// Subject is what was judged, as the report names it.
+func (a *Assessment) Subject() string { return a.in.Subject }
+
+// Shortfalls is why this judgment supports no higher level: every
+// requirement that did not hold, in level order, and for a population
+// each member's, in the members' order. Each is above the level
+// supported, since a rung holds only where all of its requirements do,
+// and for every member. None at the track's top.
+func (a *Assessment) Shortfalls() []Shortfall { return slices.Clone(a.in.shortfalls) }
 
 // Track is the track this judgment was made on.
 func (a *Assessment) Track() Track { return a.track }
@@ -302,20 +331,10 @@ func (a *Assessment) Contradicted() (int, bool) {
 	return 0, false
 }
 
-// Inputs is everything a leg hands to Seal beside its ladder: what was
-// judged, what the policy declared, what the trust map permits, and
-// which member of the population set the answer.
+// Inputs is everything a leg hands to Seal beside its ladder.
 type Inputs struct {
 	// Subject names what was judged, as the mode names it.
 	Subject string
-	// Declared is the policy's target level for this track, empty when
-	// the policy declares no target.
-	Declared string
-	// Ceiling is the maximum the trust map permits for the attester,
-	// empty when no map entry applied.
-	Ceiling string
-	// Weakest names the population member that set the scalar.
-	Weakest string
 	// InScope and Determined size the population: a subject whose
 	// ladder went blind is NOT a subject this run judged, so the two
 	// numbers differ and the report's own coverage law seals
@@ -329,25 +348,83 @@ type Inputs struct {
 	ExtraFacts []report.Fact
 	// Now stamps the judgment.
 	Now time.Time
+
+	// shortfalls are the requirements that did not hold.
+	shortfalls []Shortfall
 }
 
 // Seal turns a ladder and its inputs into the one sealed judgment
-// they support. The comparison with the declared target happens here,
-// once, for every track: disagreement in EITHER direction is a
-// finding — a level claimed above the evidence is an overclaim, and a
-// level the evidence supports above the claim is one that became true
-// and went unrecorded, which is the same defect (issue #5).
-func Seal(t Track, lad *Ladder, in *Inputs) *Assessment {
+// they support. It is a measurement: no declaration is among its
+// inputs, and what a caller asks of the answer is AtLeast's.
+func Seal(t Track, lad *Ladder, in *Inputs) *Assessment { return seal(t, lad, in, nil) }
+
+// AtLeast is this judgment held to a minimum level, for a caller who
+// asked for one. The measurement is over before the minimum is known,
+// so a minimum can add a finding or a could-not-judge and can never
+// move the level. It is one of the track's levels:
+//
+//   - the level supported is the minimum or higher: it passes, as a
+//     level is an at-least claim;
+//   - a rung at or below the minimum is contradicted: one finding;
+//   - none is, and one could not be seen: the question was not
+//     answered, and blind is never "below".
+func (a *Assessment) AtLeast(minimum int) *Assessment {
+	return seal(a.track, a.lad, &a.in, &question{
+		minimum: a.track.Level(minimum),
+		// The first of the worst, since what contradicts a level settles it
+		// and what was not seen does not.
+		decidedBy: slices.MaxFunc(a.rungs[:minimum], func(x, y Rung) int {
+			return cmp.Compare(severity(x.Determination), severity(y.Determination))
+		}),
+	})
+}
+
+// question is a minimum asked of a judgment already made: the level, and
+// the rung at or below it that decides the answer.
+type question struct {
+	minimum   string
+	decidedBy Rung
+}
+
+// asked is the question as a report states it.
+func (q *question) asked() string { return "at least " + q.minimum }
+
+// answer is what a report says of a question.
+type answer struct {
+	facts    []report.Fact
+	findings []report.Finding
+	// blind is a question that could not be answered.
+	blind bool
+}
+
+// answer reads what the question comes to off the rung that decides it.
+func (q *question) answer(t Track, subject, reached string) answer {
+	facts := []report.Fact{{Name: "atLeast", Value: q.asked()}}
+	rung := q.decidedBy
+
+	switch rung.Determination {
+	case Held:
+		return answer{facts: facts}
+	case Undetermined:
+		return answer{blind: true, facts: append(facts, report.Fact{
+			Name: "atLeastUnseen", Value: fmt.Sprintf("level %d: %s", rung.Level, rung.Reason),
+		})}
+	case Refuted, Unclaimed:
+	}
+
+	detail := fmt.Sprintf("level %d does not hold: %s", rung.Level, rung.Reason)
+	if t.Draft() {
+		detail += "; the " + t.Key() + " track is a draft, which SLSA v1.2 does not approve"
+	}
+
+	return answer{facts: facts, findings: []report.Finding{{
+		Subject: subject, Assertion: "at-least", Expected: q.asked(), Actual: reached, Detail: detail,
+	}}}
+}
+
+func seal(t Track, lad *Ladder, in *Inputs, asked *question) *Assessment {
 	scalar, blind := lad.Scalar()
 	computed := t.Level(scalar)
-
-	findings := append([]report.Finding(nil), in.Findings...)
-
-	if in.Declared != "" && !blind {
-		if f, ok := disagreement(t, computed, in.Declared, in.Subject); ok {
-			findings = append(findings, f)
-		}
-	}
 
 	facts := []report.Fact{
 		{Name: "level", Value: computed},
@@ -355,9 +432,7 @@ func Seal(t Track, lad *Ladder, in *Inputs) *Assessment {
 		{Name: "ladder", Value: renderLadder(lad)},
 		{Name: "sealedAt", Value: in.Now.UTC().Format(time.RFC3339)},
 	}
-	facts = optionalFact(facts, "declared", in.Declared)
-	facts = optionalFact(facts, "ceiling", in.Ceiling)
-	facts = optionalFact(facts, "weakest", in.Weakest)
+
 	facts = append(facts, in.ExtraFacts...)
 
 	// A level is an at-least claim. Blindness ABOVE an established
@@ -377,12 +452,24 @@ func Seal(t Track, lad *Ladder, in *Inputs) *Assessment {
 		})
 	}
 
-	determined := in.Determined
-	if !established {
-		determined = 0
+	// What a run determined is a level, or where one was asked for, the
+	// answer about that one.
+	seen, detail, findings := established, in.PopulationDetail, in.Findings
+
+	if asked != nil {
+		said := asked.answer(t, in.Subject, computed)
+
+		seen = !said.blind
+		detail += " up to " + asked.minimum
+		facts, findings = append(facts, said.facts...), slices.Concat(findings, said.findings)
 	}
 
-	pop := report.PopulationAgainstDeclared(determined, in.InScope, in.PopulationDetail)
+	determined := 0
+	if seen {
+		determined = in.Determined
+	}
+
+	pop := report.PopulationAgainstDeclared(determined, in.InScope, detail)
 
 	// `level` takes no declaration (#125), and that extends to
 	// exceptions: nothing a policy or a debt file says may excuse a
@@ -395,63 +482,15 @@ func Seal(t Track, lad *Ladder, in *Inputs) *Assessment {
 			DivergedFrom(findings[i].Expected, findings[i].Actual, findings[i].Detail)
 	}
 
-	rep := report.Seal("level "+strings.ToLower(t.name), in.Subject, pop, j,
+	rep := report.Seal("level "+t.Key(), in.Subject, pop, j,
 		report.NoCanary(), report.NoJudgedSet(), facts...)
 
 	return &Assessment{
+		lad: lad, in: *in,
 		rungs: lad.Rungs(),
 		track: t, scalar: scalar, level: computed, ladder: renderLadder(lad),
 		rep: rep, shield: shieldFor(t, established, scalar),
 	}
-}
-
-// disagreement compares the computed scalar with the declared target
-// and names which direction the gap runs.
-func disagreement(t Track, computed, declared, subject string) (report.Finding, bool) {
-	if computed == declared {
-		return report.Finding{}, false
-	}
-
-	detail := "the evidence supports a level the declaration does not claim" +
-		" — a level that became true and went unrecorded is the same defect as one claimed early"
-	if below(t, computed, declared) {
-		detail = "the declaration claims a level the evidence does not support"
-	}
-
-	return report.Finding{
-		Subject:   subject,
-		Assertion: "declared-level",
-		Expected:  declared,
-		Actual:    computed,
-		Detail:    detail,
-	}, true
-}
-
-// below reports whether computed is a lower level than declared on
-// this track. A declared value that does not parse as this track's
-// level is treated as not-below: the gap is real either way, and the
-// wording is the only thing at stake.
-func below(t Track, computed, declared string) bool {
-	c, cok := parseLevel(t, computed)
-	d, dok := parseLevel(t, declared)
-
-	return cok && dok && c < d
-}
-
-// parseLevel reads this track's level number out of a SlsaResult
-// value, refusing another track's level.
-func parseLevel(t Track, s string) (int, bool) {
-	prefix := "SLSA_" + t.name + "_LEVEL_"
-	if !strings.HasPrefix(s, prefix) {
-		return 0, false
-	}
-
-	n, err := strconv.Atoi(strings.TrimPrefix(s, prefix))
-	if err != nil {
-		return 0, false
-	}
-
-	return n, true
 }
 
 func specStatus(t Track) string {
@@ -460,14 +499,6 @@ func specStatus(t Track) string {
 	}
 
 	return "draft"
-}
-
-func optionalFact(facts []report.Fact, name, value string) []report.Fact {
-	if value == "" {
-		return facts
-	}
-
-	return append(facts, report.Fact{Name: name, Value: value})
 }
 
 // renderLadder writes the ladder as one fact value: "1:HELD 2:HELD
