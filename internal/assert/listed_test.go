@@ -192,13 +192,18 @@ func TestListedReleaseCarriesItsAttestations(t *testing.T) {
 	}
 	attests := func(payload string) string { return over("application/vnd.in-toto+json", payload) }
 
-	const signs = `{"verificationMaterial": {}, "messageSignature": {}}`
+	const (
+		signs = `{"verificationMaterial": {}, "messageSignature": {}}`
+		// unnamed holds an envelope that says nothing of its payload.
+		unnamed = `{"verificationMaterial": {}, "dsseEnvelope": {"payload": "p"}}`
+	)
 
 	f := listing(map[string][]byte{
-		"two.jsonl":  []byte(attests("1") + "\n" + attests("2") + "\n"),
-		"one.json":   []byte(attests("3")),
-		"sig.json":   []byte(signs),
-		"mixed":      []byte(signs + "\n" + over("text/plain", "4") + "\n" + attests("5")),
+		"two.jsonl": []byte(attests("1") + "\n" + attests("2") + "\n"),
+		"one.json":  []byte(attests("3")),
+		"sig.json":  []byte(signs),
+		"mixed": []byte(signs + "\n" + over("text/plain", "4") + "\n" + over("application/json", "4") + "\n" +
+			unnamed + "\n" + attests("5")),
 		"bare.jsonl": []byte(envelope + "\n" + envelope + "\n"),
 		"bare.json":  []byte(envelope),
 		// A source verdict, in this module's own envelope: no build
@@ -249,17 +254,25 @@ func TestSelectArtifacts(t *testing.T) {
 		entries  []string
 		want     []verify.Subject
 		unjudged int
+		origin   verify.Origin
 		refusal  string
 	}{
 		{
+			name: "no entry", origin: verify.OriginListing,
+			want: []verify.Subject{
+				named("install.sh"), named("widget-v1.0.0-linux"), named("widget-v1.0.0-mac"), named("widget-1.0.0.crate"),
+			},
+		},
+		{
 			name: "one entry", entries: []string{"{repo}-{tag}-*"},
 			want: []verify.Subject{named("widget-v1.0.0-linux"), named("widget-v1.0.0-mac")}, unjudged: 2,
+			origin: verify.OriginDeclared,
 		},
 		{
 			name: "two entries, both naming one artifact", entries: []string{"{repo}-{version}.crate", "widget-*"},
 			want: []verify.Subject{
 				named("widget-v1.0.0-linux"), named("widget-v1.0.0-mac"), named("widget-1.0.0.crate"),
-			}, unjudged: 1,
+			}, unjudged: 1, origin: verify.OriginDeclared,
 		},
 		{
 			name: "a second entry that names nothing", entries: []string{"widget-*", "{owner}-*"},
@@ -284,7 +297,7 @@ func TestSelectArtifacts(t *testing.T) {
 			}
 
 			if err != nil || !slices.Equal(got.Subjects, tt.want) || got.Unjudged != tt.unjudged ||
-				got.Origin != verify.OriginDeclared || got.Coverage != verify.CoverageListed {
+				got.Origin != tt.origin || got.Coverage != verify.CoverageListed {
 				t.Errorf("SelectArtifacts = %+v, %v, want %v and %d unjudged", got, err, tt.want, tt.unjudged)
 			}
 		})

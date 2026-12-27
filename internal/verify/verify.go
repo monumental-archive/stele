@@ -116,15 +116,15 @@ type Store interface {
 // Absence is what a caller makes of a store that holds nothing for a
 // digest. It is about that answer alone: a store that could not be read
 // gave none, and is retried whatever the caller makes of one.
-type Absence int
+type Absence bool
 
 const (
 	// AbsenceMayPass waits the answer out, as an attestation just
 	// published is not listed at once.
-	AbsenceMayPass Absence = iota
+	AbsenceMayPass Absence = false
 	// AbsenceIsAnswer takes it: the caller holds the evidence the wait
 	// would be for.
-	AbsenceIsAnswer
+	AbsenceIsAnswer Absence = true
 )
 
 // ErrNothingStored is a store's answer that it holds no attestation for a
