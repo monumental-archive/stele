@@ -584,17 +584,12 @@ func readBase(
 		out.Logf("skipped %q: in the %q namespace but not a version", skipped, da.prefix)
 	}
 
-	stated := command.SplitTypes(da.unpublished)
-	if len(stated) == 0 {
-		return base, nil
-	}
-
 	all, err := history.AllTags(ctx)
 	if err != nil {
 		return derive.Base{}, err
 	}
 
-	base, err = base.MarkUnpublished(da.prefix, stated, all)
+	base, err = base.MarkUnpublished(da.prefix, command.SplitTypes(da.unpublished), all)
 	if err != nil {
 		return derive.Base{}, fmt.Errorf("--unpublished: %w", err)
 	}
@@ -801,6 +796,7 @@ func reportVersion(prefix string, d *derived, previous *derive.Previous, out *co
 	case decision.Requested() < decision.Applied():
 		out.Logf("bump=%s (requested %s; %s was tagged and never published)",
 			decision.Applied(), decision.Requested(), d.base.Tag)
+	//mutants:equivalent conditional_binary 7 > != the case above took every smaller request
 	case decision.Requested() > decision.Applied():
 		out.Logf("bump=%s (requested %s, absorbed by the 0.x rule)", decision.Applied(), decision.Requested())
 	default:
