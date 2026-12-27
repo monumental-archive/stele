@@ -2,6 +2,7 @@ package manifest_test
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -40,6 +41,8 @@ version: 0.9.0
 date-released: 2026-01-01
 `
 
+// TestDetectKinds: each kind whose root can state a version, which
+// DetectRoot answers as Detect does.
 func TestDetectKinds(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -75,13 +78,19 @@ func TestDetectKinds(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			set, err := manifest.Detect(tree(t, tc.files))
+			dir := tree(t, tc.files)
+
+			set, err := manifest.Detect(dir)
 			if err != nil {
 				t.Fatalf("Detect: %v", err)
 			}
 
 			if set.Kind != tc.kind {
 				t.Errorf("Kind = %q, want %q", set.Kind, tc.kind)
+			}
+
+			if root, rerr := manifest.DetectRoot(dir); rerr != nil || !reflect.DeepEqual(root, set) {
+				t.Errorf("DetectRoot = %+v, %v, want what Detect answers: %+v", root, rerr, set)
 			}
 
 			if len(set.Sites) != tc.sites {
@@ -186,6 +195,11 @@ func TestDetectVirtualWorkspace(t *testing.T) {
 		{
 			name:    "neither version and no workspace",
 			files:   map[string]string{"Cargo.toml": "[profile.release]\nlto = true\n"},
+			refusal: unknown, rootRefusal: unknown,
+		},
+		{
+			name:    "neither version and a table nobody knows",
+			files:   map[string]string{"Cargo.toml": "[workspaces]\nmembers = [\"crates/*\"]\n"},
 			refusal: unknown, rootRefusal: unknown,
 		},
 	} {
