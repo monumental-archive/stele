@@ -69,6 +69,9 @@ set of types. Adopting it in a repository with no org behind it is
 [docs/adoption.md](docs/adoption.md), whose minimal policies and
 whose commands the test suite executes.
 
+To check a release you depend on from a workflow, use the
+[verify action](docs/adoption.md#checking-a-release-in-a-workflow).
+
 ## Status
 
 stele began as the port of ~8,000 lines of release and audit bash in

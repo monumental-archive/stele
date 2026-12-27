@@ -1,0 +1,117 @@
+# The verify action, run from this tree against a release of a project
+# outside this organisation (stele#386).
+#
+# Dispatch only. Each job reads the network (the forge, the attestation
+# store, the trust root), and a pull request's run stays deterministic:
+# what a pull request holds is the lints over the action, and the test
+# in internal/cli that runs its command line.
+#
+# The policy is read from this tree by the stele built from this tree,
+# so a change to the policy's shape and the document that meets it are
+# always one commit.
+---
+name: verify-action
+
+"on":
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Verify an outside release
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read # the checkout, and the release under verification
+      attestations: read # the release's attestations
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify the release
+        id: verified
+        uses: $/actions/verify
+        with:
+          repository: jdx/mise
+          tag: v2026.12.16
+          mode: release
+          policy-path: actions/verify/testdata/outside-release.policy.json
+
+      - name: Hold stele's status
+        env:
+          STATUS: ${{ steps.verified.outputs.status }}
+        run: '[[ ${STATUS} == 0 ]]'
+
+  unpinned-policy:
+    name: Refuse a policy at a branch
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read # the checkout
+      attestations: read # what the action asks of every caller
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Name a branch as the policy's commit
+        id: refused
+        continue-on-error: true
+        uses: $/actions/verify
+        with:
+          repository: jdx/mise
+          tag: v2026.12.16
+          mode: release
+          policy-repository: ${{ github.repository }}
+          policy-ref: main
+          policy-path: actions/verify/testdata/outside-release.policy.json
+
+      - name: Hold the refusal, made before any checkout
+        env:
+          OUTCOME: ${{ steps.refused.outcome }}
+          STATUS: ${{ steps.refused.outputs.status }}
+        run: |
+          set -euo pipefail
+          echo "outcome: ${OUTCOME}; status: ${STATUS:-none, stele never ran}"
+          [[ ${OUTCOME} == failure ]]
+          [[ -z ${STATUS} ]]
+          [[ ! -e .stele-policy ]]
+
+  other-ref:
+    name: Refuse a release built at another ref
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read # the checkout, and the release under verification
+      attestations: read # the release's attestations
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify under a policy that admits another ref
+        id: refused
+        continue-on-error: true
+        uses: $/actions/verify
+        with:
+          repository: jdx/mise
+          tag: v2026.12.16
+          mode: release
+          policy-path: actions/verify/testdata/other-ref.policy.json
+
+      - name: Hold the refusal and stele's status
+        env:
+          OUTCOME: ${{ steps.refused.outcome }}
+          STATUS: ${{ steps.refused.outputs.status }}
+        run: |
+          set -euo pipefail
+          echo "outcome: ${OUTCOME}; status: ${STATUS}"
+          [[ ${OUTCOME} == failure ]]
+          [[ ${STATUS} == 1 ]]
+...
