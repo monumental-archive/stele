@@ -58,13 +58,6 @@ func TestPreviousOf(t *testing.T) {
 			if got != tc.want {
 				t.Errorf("PreviousOf(%+v) = %+v, want %+v", tc.base, got, tc.want)
 			}
-
-			// The forge half is nobody's business here: this package
-			// reads a tag list, and a derivation that could reach a
-			// network would behave differently offline.
-			if got.ForgeAsked || got.Release != nil {
-				t.Errorf("PreviousOf reported a forge answer it never asked for: %+v", got)
-			}
 		})
 	}
 }
@@ -81,44 +74,12 @@ func TestPreviousEncodesItsAbsences(t *testing.T) {
 		{
 			name:     "a first release says so; no empty version, no empty tag",
 			previous: derive.Previous{},
-			want:     `{"exists":false,"forgeAsked":false}`,
+			want:     `{"exists":false}`,
 		},
 		{
-			name:     "a tag nobody asked a forge about",
+			name:     "a release, its version and its tag verbatim",
 			previous: derive.Previous{Exists: true, Version: "1.2.3", Tag: "edtf-postgres-v1.2.3"},
-			want:     `{"exists":true,"version":"1.2.3","tag":"edtf-postgres-v1.2.3","forgeAsked":false}`,
-		},
-		{
-			name: "a forge that was asked and hangs nothing there",
-			previous: derive.Previous{
-				Exists: true, Version: "1.2.3", Tag: "v1.2.3", ForgeAsked: true,
-			},
-			want: `{"exists":true,"version":"1.2.3","tag":"v1.2.3","forgeAsked":true}`,
-		},
-		{
-			name: "a release that published nothing carries an empty list",
-			previous: derive.Previous{
-				Exists: true, Version: "1.0.0", Tag: "v1.0.0", ForgeAsked: true,
-				Release: &derive.ForgeRelease{ID: 7, Assets: []derive.ForgeAsset{}},
-			},
-			want: `{"exists":true,"version":"1.0.0","tag":"v1.0.0","forgeAsked":true,` +
-				`"release":{"id":7,"assets":[]}}`,
-		},
-		{
-			name: "a release and where its artifacts live",
-			previous: derive.Previous{
-				Exists: true, Version: "1.2.3", Tag: "edtf-postgres-v1.2.3", ForgeAsked: true,
-				Release: &derive.ForgeRelease{
-					ID: 42, Name: "edtf-postgres-v1.2.3", URL: "https://forge.example/r/42",
-					Assets: []derive.ForgeAsset{
-						{Name: "edtf_postgres-1.2.3-pg14-linux-amd64.tar.gz", URL: "https://forge.example/d/pg14"},
-					},
-				},
-			},
-			want: `{"exists":true,"version":"1.2.3","tag":"edtf-postgres-v1.2.3","forgeAsked":true,` +
-				`"release":{"id":42,"name":"edtf-postgres-v1.2.3","url":"https://forge.example/r/42",` +
-				`"assets":[{"name":"edtf_postgres-1.2.3-pg14-linux-amd64.tar.gz",` +
-				`"url":"https://forge.example/d/pg14"}]}}`,
+			want:     `{"exists":true,"version":"1.2.3","tag":"edtf-postgres-v1.2.3"}`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

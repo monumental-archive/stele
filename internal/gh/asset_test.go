@@ -36,7 +36,7 @@ func TestReleaseAssetsCarriesSizeAndDigest(t *testing.T) {
 		bodies[tag] = string(body)
 	}
 
-	client := releaseServer(t, bodies, nil)
+	client := releaseServer(t, bodies)
 
 	stated, err := client.ReleaseAssets(t.Context(), "acme", "widget", "v1.0.0")
 	if err != nil || len(stated) != 22 {
@@ -74,7 +74,7 @@ func TestReleaseAssetsCarriesSizeAndDigest(t *testing.T) {
 
 // TestReleaseAssetsStatements: a digest that is no sha256 is one the
 // forge does not state, and a listing that does not say how long an
-// asset is refuses by the asset's name, on both reads of a release.
+// asset is refuses by the asset's name.
 func TestReleaseAssetsStatements(t *testing.T) {
 	t.Parallel()
 
@@ -82,7 +82,7 @@ func TestReleaseAssetsStatements(t *testing.T) {
 		"v1.0.0": `{"assets": [{"name": "a", "size": 0, "digest": "sha512:` + testHex + `"},
 		  {"name": "b", "size": 1, "digest": "sha256:` + testHex + `0"}, {"name": "c", "size": 2}]}`,
 		"v1.1.0": `{"assets": [{"name": "a", "size": 1}, {"name": "b"}]}`,
-	}, nil)
+	})
 
 	got, err := client.ReleaseAssets(t.Context(), "acme", "widget", "v1.0.0")
 	if err != nil || len(got) != 3 || got[0].SHA256 != "" || got[1].SHA256 != "" || got[2].Size != 2 {
@@ -94,11 +94,6 @@ func TestReleaseAssetsStatements(t *testing.T) {
 	if got, err := client.ReleaseAssets(t.Context(), "acme", "widget", "v1.1.0"); got != nil || err == nil ||
 		err.Error() != want {
 		t.Errorf("ReleaseAssets = %v, %v, want %q", got, err, want)
-	}
-
-	if got, found, err := client.ReleaseByTag(t.Context(), "acme", "widget", "v1.1.0"); got != nil || found ||
-		err == nil || err.Error() != want {
-		t.Errorf("ReleaseByTag = %v, %v, %v, want %q", got, found, err, want)
 	}
 }
 

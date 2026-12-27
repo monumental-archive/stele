@@ -19,9 +19,8 @@ type deriveEnv struct {
 	openDeriveGit func(ctx context.Context, dir string) (deriveHistory, error)
 	// openFactsGit opens the released checkout.
 	openFactsGit func(ctx context.Context, dir string) (factsHistory, error)
-	// newClient builds the forge client for the reads gh.Forge does not
-	// carry: a release by its tag, and the rules in force. Concrete,
-	// because the live client is both a gh.Forge and a gh.RulesReader
+	// newClient builds the forge client for the read gh.Forge does not
+	// carry: the rules in force. Concrete, because the live client is both a gh.Forge and a gh.RulesReader
 	// and a capture wraps the one to record the other.
 	newClient func() *gh.Client
 	// newMetaClient is newClient for the forge at serverURL, the one the

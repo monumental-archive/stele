@@ -589,10 +589,7 @@ func (c *Client) ListRepos(ctx context.Context, org string) ([]Repo, error) {
 }
 
 type releaseEntry struct {
-	ID          int64      `json:"id"`
 	TagName     string     `json:"tag_name"`
-	Name        string     `json:"name"`
-	HTMLURL     string     `json:"html_url"`
 	Draft       bool       `json:"draft"`
 	PublishedAt *time.Time `json:"published_at"`
 	Assets      []struct {
@@ -621,17 +618,6 @@ func (e *releaseEntry) assets() ([]ReleaseAsset, error) {
 	}
 
 	return out, nil
-}
-
-// Release is one published release, decoded to what a caller can act
-// on: its identity, and the addresses its artifacts are served from.
-// The tag is deliberately not echoed back — the caller named it, and
-// a second copy of one fact is a pair that can disagree.
-type Release struct {
-	ID     int64
-	Name   string
-	URL    string
-	Assets []ReleaseAsset
 }
 
 // ReleaseAsset is one file a release published, as the forge's listing
@@ -666,25 +652,6 @@ func (c *Client) ReleaseTags(ctx context.Context, owner, repo string) ([]string,
 	return out, nil
 }
 
-// ReleaseByTag reads the release hanging on one tag, decoded. An
-// absent release is reported, never raised: a tag carrying no release
-// is exactly what an imported repository's history is full of, and
-// the caller deciding what a previous release is needs to tell that
-// apart from a forge it could not read.
-func (c *Client) ReleaseByTag(ctx context.Context, owner, repo, tag string) (*Release, bool, error) {
-	rel, ok, err := c.releaseAt(ctx, owner, repo, tag)
-	if err != nil || !ok {
-		return nil, false, err
-	}
-
-	assets, err := rel.assets()
-	if err != nil {
-		return nil, false, fmt.Errorf("gh: release %s/%s@%s: %w", owner, repo, tag, err)
-	}
-
-	return &Release{ID: rel.ID, Name: rel.Name, URL: rel.HTMLURL, Assets: assets}, true, nil
-}
-
 // ReleaseDate implements Forge.
 func (c *Client) ReleaseDate(ctx context.Context, owner, repo, tag string) (time.Time, error) {
 	rel, ok, err := c.releaseAt(ctx, owner, repo, tag)
@@ -705,7 +672,7 @@ func (c *Client) ReleaseDate(ctx context.Context, owner, repo, tag string) (time
 
 // ReleaseAssets implements Forge.
 func (c *Client) ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]ReleaseAsset, error) {
-	rel, ok, err := c.ReleaseByTag(ctx, owner, repo, tag)
+	rel, ok, err := c.releaseAt(ctx, owner, repo, tag)
 	if err != nil {
 		return nil, err
 	}
@@ -714,7 +681,12 @@ func (c *Client) ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]
 		return nil, fmt.Errorf("gh: release %s/%s@%s: not found", owner, repo, tag)
 	}
 
-	return rel.Assets, nil
+	assets, err := rel.assets()
+	if err != nil {
+		return nil, fmt.Errorf("gh: release %s/%s@%s: %w", owner, repo, tag, err)
+	}
+
+	return assets, nil
 }
 
 // Asset implements Forge, downloading through the public release URL
@@ -1771,16 +1743,14 @@ func sameOrigin(link, base string) bool {
 }
 
 // releaseAt reads the release hanging on one tag. The bool is "the
-// forge has one": a bare tag with nothing published on it is a state
-// a caller may act on, and the callers for which it IS a failure say
-// so themselves.
+// forge has one": each reader says itself that a bare tag, with nothing
+// published on it, is a failure.
 //
-// One fetch, one decode, three readers — the publication date, the
-// asset names, and the whole decoded release. Which release hangs on
-// a tag is one question, so it has one answer; three copies of this
-// endpoint could drift apart on field spellings or on what an absent
-// release means, and the two nobody was reading at the time would
-// drift silently.
+// One fetch, one decode, two readers — the publication date and the
+// assets. Which release hangs on a tag is one question, so it has one
+// answer; two copies of this endpoint could drift apart on field
+// spellings or on what an absent release means, and the one nobody was
+// reading at the time would drift silently.
 //
 // Drafts do not arrive here, and not by a filter of ours: the forge's
 // by-tag read serves published releases only. That is the answer this

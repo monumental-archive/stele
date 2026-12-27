@@ -89,7 +89,7 @@ func TestDeriveVersionReadsRecords(t *testing.T) {
 	t.Parallel()
 
 	const (
-		previous = `previous={"exists":true,"version":"1.0.0","tag":"v1.0.0","forgeAsked":false}` + "\n"
+		previous = `previous={"exists":true,"version":"1.0.0","tag":"v1.0.0"}` + "\n"
 		kept     = `{"path":"api/b.txt","recorded":1,"lost":0}`
 		major    = "bump=major\ndeclared=false\nrelease=true\nversion=2.0.0\ntag=v2.0.0\n"
 		patch    = "bump=patch\ndeclared=false\nrelease=true\nversion=1.0.1\ntag=v1.0.1\n"
