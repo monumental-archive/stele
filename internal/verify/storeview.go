@@ -12,9 +12,9 @@ import (
 
 // StoreView answers what a Store answers, asking it once: the first
 // answer for a repository and digest, bundles or refusal, is every later
-// one, but for an absence nobody waited out (BundlesNow). One view serves
-// one release and is dropped with it, so what it remembers never outlives
-// the question.
+// one, but for an absence nobody waited out (BundlesNow), which is asked
+// about again. One view serves one release and is dropped with it, so what
+// it remembers never outlives the question.
 //
 // The engine's entry points take this type and not a Store, so no
 // caller can hand them a store that forgets. A view takes no lock, and
@@ -31,8 +31,6 @@ type storeQuestion struct {
 type storeAnswer struct {
 	bundles []StoredBundle
 	err     error
-	// absence is what the ask behind it made of a store holding nothing.
-	absence Absence
 }
 
 // NewStoreView builds the view of one release's evidence over a store.
@@ -56,16 +54,20 @@ func (v *StoreView) BundlesNow(ctx context.Context, slug, sha256Hex string) ([]S
 
 func (v *StoreView) ask(ctx context.Context, slug, sha256Hex string, absence Absence) ([]StoredBundle, error) {
 	q := storeQuestion{slug: slug, sha256Hex: sha256Hex}
-	a, asked := v.answers[q]
 
-	// Nothing stored, taken at once, is no answer to a reader that waits.
-	hasty := absence == AbsenceMayPass && a.absence == AbsenceIsAnswer && errors.Is(a.err, ErrNothingStored)
-
-	if !asked || hasty {
-		a.bundles, a.err = v.store.Bundles(ctx, slug, sha256Hex, absence)
-		a.absence = absence
-		v.answers[q] = a
+	if a, asked := v.answers[q]; asked {
+		return a.bundles, a.err
 	}
 
-	return a.bundles, a.err
+	bundles, err := v.store.Bundles(ctx, slug, sha256Hex, absence)
+
+	// Nothing stored, taken at once, is no answer to a reader that waits,
+	// so it is not remembered as one.
+	if bool(absence) && errors.Is(err, ErrNothingStored) {
+		return nil, err
+	}
+
+	v.answers[q] = storeAnswer{bundles: bundles, err: err}
+
+	return bundles, err
 }

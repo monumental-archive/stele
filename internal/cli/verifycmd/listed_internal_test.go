@@ -270,31 +270,57 @@ func TestVerifyReleaseReadsTheBundleItCarries(t *testing.T) {
 
 // TestVerifyReleaseTakesItsDecisionsCandidatesFromTheListing: with a
 // decision declared and no manifest, the inventories the forge lists are
-// its candidates, and no plan is claimed for them.
+// its candidates, and no plan is claimed for them. A caller who gave the
+// subjects is asked nothing of what else is listed.
 func TestVerifyReleaseTakesItsDecisionsCandidatesFromTheListing(t *testing.T) {
-	w := clitest.NewReleaseWorld()
-	e := scriptedVerify(t, w.BV, w.Store)
-	listedRelease(t, e, map[string][]byte{
-		"app.tar.gz": []byte("app bytes"), "app.spdx.json": []byte(`{"spdxVersion": "SPDX-2.3"}`),
-	}, "")
+	inventory := []byte(`{"spdxVersion": "SPDX-2.3"}`)
 
-	va, err := parseVerifyArgs(t.Context(), e, modeRelease,
-		releaseArgs(t, clitest.WritePolicy(t, clitest.Policy))[2:])
-	if err != nil {
-		t.Fatal(err)
-	}
+	for _, tt := range []struct {
+		name  string
+		files map[string][]byte
+		given bool
+		want  []string
+	}{
+		{
+			name: "both derived", files: map[string][]byte{"app.tar.gz": []byte("app"), "app.spdx.json": inventory},
+			want: []string{"app.tar.gz", "app.spdx.json"},
+		},
+		{
+			name: "the subjects given", files: map[string][]byte{"other.tar.gz": []byte("o"), "app.spdx.json": inventory},
+			given: true, want: []string{"app.tar.gz", "app.spdx.json", "app.spdx.json"},
+		},
+		{
+			name: "the subjects given, and no artifact listed", files: map[string][]byte{"app.spdx.json": inventory},
+			given: true, want: []string{"app.tar.gz", "app.spdx.json", "app.spdx.json"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := clitest.NewReleaseWorld()
+			e := scriptedVerify(t, w.BV, w.Store)
+			listedRelease(t, e, tt.files, "")
 
-	if err := va.derive(t.Context(), e, command.NewLatch(t.Output())); err != nil {
-		t.Fatal(err)
-	}
+			args := releaseArgs(t, clitest.WritePolicy(t, clitest.Policy))[2:]
+			if tt.given {
+				args = append(args, "--subjects", w.Manifests(t).Subjects)
+			}
 
-	var got []string
-	for _, s := range slices.Concat(va.contents.Subjects, va.sbomList) {
-		got = append(got, s.Name)
-	}
+			va, err := parseVerifyArgs(t.Context(), e, modeRelease, args)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	if !slices.Equal(got, []string{"app.tar.gz", "app.spdx.json"}) || va.inventoryList != nil {
-		t.Errorf("subjects then candidates = %q, plan %v, want the artifact, the inventory and no plan",
-			got, va.inventoryList)
+			if err := va.derive(t.Context(), e, command.NewLatch(t.Output())); err != nil {
+				t.Fatal(err)
+			}
+
+			var got []string
+			for _, s := range slices.Concat(va.contents.Subjects, va.sbomList) {
+				got = append(got, s.Name)
+			}
+
+			if !slices.Equal(got, tt.want) || va.inventoryList != nil {
+				t.Errorf("subjects then candidates = %q, plan %v, want %q and no plan", got, va.inventoryList, tt.want)
+			}
+		})
 	}
 }

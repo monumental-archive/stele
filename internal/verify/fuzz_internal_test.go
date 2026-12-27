@@ -228,28 +228,32 @@ func FuzzCheckPredicate(f *testing.F) {
 
 	f.Add([]byte(stmt.Predicate), "monumental-archive", "release-lab", "v0.28.4", source,
 		"monumental-archive/signer/.github/workflows/sign.yml", "https://actions.github.io/buildtypes/workflow/v1",
-		"workflow", source+"/.github/workflows/publish.yml@refs/tags/v0.28.4")
+		"workflow", source+"/.github/workflows/publish.yml@refs/tags/v0.28.4", "refs/tags/v0.28.4")
 
-	f.Fuzz(func(t *testing.T, predicate []byte, owner, repo, tag, source, signer, buildType, keys, config string) {
+	f.Fuzz(func(t *testing.T, predicate []byte, owner, repo, tag, source, signer, buildType, keys, config, ref string) {
 		pred, err := provenance.Parse(predicate)
 		if err != nil {
 			return // a refusal is an answer; only a panic is a finding
 		}
 
 		workflow := placeholdertest.Repository(t, signer)
+		issuer := "https://token.actions.githubusercontent.com"
 		pp := &provenancePass{
 			p: &policy.Policy{
-				Trust: &policy.Trust{Provenance: &policy.ProvenanceTrust{SignerWorkflow: &workflow}},
+				Issuer: &issuer,
+				Trust:  &policy.Trust{Provenance: &policy.ProvenanceTrust{SignerWorkflow: &workflow}},
 				Build: &policy.Build{BuildTypes: map[string]policy.BuildType{
 					buildType: {ExternalParameterKeys: strings.Fields(keys)},
 				}},
 			},
 			c:       Coords{Owner: owner, Repo: repo, Tag: tag},
 			srcRepo: source,
+			signer:  workflow.For(owner, repo),
+			refs:    []string{ref},
 		}
 		verified := &trust.Verified{Extensions: certificate.Extensions{BuildConfigURI: config}}
 
-		if err := pp.checkPredicate(Subject{}, pred, verified); err != nil {
+		if err := pp.checkPredicate(Subject{}, pred, pp.signerAt(ref), verified); err != nil {
 			return
 		}
 	})

@@ -543,41 +543,8 @@ func (ea *emitArgs) loadVSA() error {
 		return err
 	}
 
-	if uerr := releaseinputs.RefuseUndecided(ea.p,
-		releaseinputs.DecisionInput{Flag: "--sboms", Value: ea.sboms, States: releaseinputs.DecisionCandidates},
-		releaseinputs.DecisionInput{
-			Flag: "--sbom-assets", Value: ea.vsaIn.sbomSuffix, States: releaseinputs.DecisionCandidates,
-		},
-		releaseinputs.DecisionInput{Flag: "--inventories", Value: ea.inventories, States: releaseinputs.DecisionPlan},
-		releaseinputs.DecisionInput{
-			Flag: "--inventory-plan", Value: ea.vsaIn.inventoryPlan, States: releaseinputs.DecisionPlan,
-		},
-	); uerr != nil {
-		return uerr
-	}
-
-	switch {
-	case ea.sboms != "" && ea.vsaIn.sbomSuffix != "":
-		return errors.New("--sboms and --sbom-assets are exclusive — the SBOM manifest is stated once")
-	case ea.sboms != "":
-		ea.sbomList, err = command.DigestManifest("the SBOM manifest (--sboms)", ea.sboms)
-		if err != nil {
-			return err
-		}
-	case ea.p.Trust.Decision != nil && ea.vsaIn.sbomSuffix == "":
-		return errors.New("--sboms is required unless --sbom-assets names the release's own SBOM assets")
-	}
-
-	if ea.inventories != "" {
-		plan, rerr := os.ReadFile(ea.inventories)
-		if rerr != nil {
-			return fmt.Errorf("reading the inventory plan (--inventories): %w", rerr)
-		}
-
-		ea.inventoryList, err = published.ParsePlan(string(plan))
-		if err != nil {
-			return err
-		}
+	if err := ea.loadDecision(); err != nil {
+		return err
 	}
 
 	if err := ea.vsaIn.load(ea); err != nil {
@@ -589,6 +556,51 @@ func (ea *emitArgs) loadVSA() error {
 	}
 
 	return ea.loadSourceVerdict()
+}
+
+// loadDecision reads what the release decision is judged over: its
+// candidates, or how the release's assets name them, and its plan. A
+// policy that declares no decision has none, and each input is refused.
+func (ea *emitArgs) loadDecision() error {
+	if ea.p.Trust.Decision == nil {
+		return releaseinputs.RefuseUndecided(
+			releaseinputs.DecisionInput{Flag: "--sboms", Value: ea.sboms, States: releaseinputs.DecisionCandidates},
+			releaseinputs.DecisionInput{
+				Flag: "--sbom-assets", Value: ea.vsaIn.sbomSuffix, States: releaseinputs.DecisionCandidates,
+			},
+			releaseinputs.DecisionInput{Flag: "--inventories", Value: ea.inventories, States: releaseinputs.DecisionPlan},
+			releaseinputs.DecisionInput{
+				Flag: "--inventory-plan", Value: ea.vsaIn.inventoryPlan, States: releaseinputs.DecisionPlan,
+			},
+		)
+	}
+
+	switch {
+	case ea.sboms != "" && ea.vsaIn.sbomSuffix != "":
+		return errors.New("--sboms and --sbom-assets are exclusive — the SBOM manifest is stated once")
+	case ea.sboms != "":
+		sboms, err := command.DigestManifest("the SBOM manifest (--sboms)", ea.sboms)
+		if err != nil {
+			return err
+		}
+
+		ea.sbomList = sboms
+	case ea.vsaIn.sbomSuffix == "":
+		return errors.New("--sboms is required unless --sbom-assets names the release's own SBOM assets")
+	}
+
+	if ea.inventories == "" {
+		return nil
+	}
+
+	plan, err := os.ReadFile(ea.inventories)
+	if err != nil {
+		return fmt.Errorf("reading the inventory plan (--inventories): %w", err)
+	}
+
+	ea.inventoryList, err = published.ParsePlan(string(plan))
+
+	return err
 }
 
 // runEmit runs the selected mode against real dependencies.

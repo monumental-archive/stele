@@ -92,7 +92,7 @@ func TestStoreView(t *testing.T) {
 		for i, tt := range []struct {
 			ask   func(context.Context, string, string) ([]verify.StoredBundle, error)
 			reads int
-		}{{view.BundlesNow, 1}, {view.BundlesNow, 1}, {view.Bundles, 2}, {view.Bundles, 2}, {view.BundlesNow, 2}} {
+		}{{view.BundlesNow, 1}, {view.Bundles, 2}, {view.Bundles, 2}, {view.BundlesNow, 2}} {
 			if _, err := tt.ask(t.Context(), "acme/widget", "d1"); !errors.Is(err, verify.ErrNothingStored) {
 				t.Errorf("ask %d = %v, want nothing stored", i, err)
 			}

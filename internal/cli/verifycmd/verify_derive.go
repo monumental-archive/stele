@@ -70,6 +70,7 @@ func (va *verifyArgs) derive(ctx context.Context, e *verifyEnv, out *command.Lat
 		}
 	}
 
+	//mutants:equivalent conditional_binary 5 == <= the one other mode that derives sorts after it
 	if va.mode == modeRelease {
 		var err error
 		if va.commit, err = tags.TagCommit(ctx, va.coords.Owner, va.coords.Repo, va.tag); err != nil {
@@ -89,6 +90,12 @@ func (va *verifyArgs) derive(ctx context.Context, e *verifyEnv, out *command.Lat
 	}
 
 	if va.subjectsDerived() {
+		// Asked about one release by name, the answer is never a pass over
+		// nothing. A walk over every release has no such question.
+		if len(in.Contents.Subjects) == 0 {
+			return fmt.Errorf("verify: %s lists no artifact, so there is nothing to verify", rel)
+		}
+
 		va.contents, va.carried = in.Contents, in.Carried
 		for _, s := range va.contents.Subjects {
 			out.Logf("verify: derived subject %s  %s", s.SHA256, s.Name)
@@ -123,12 +130,6 @@ func (va *verifyArgs) shipped(
 		in, err := assert.ListedRelease(ctx, rel, va.p.Build)
 		if err != nil {
 			return nil, fmt.Errorf("verify: %w", err)
-		}
-
-		// Asked about one release by name, the answer is never a pass over
-		// nothing. A walk over every release has no such question.
-		if va.subjectsDerived() && len(in.Contents.Subjects) == 0 {
-			return nil, fmt.Errorf("verify: %s lists no artifact, so there is nothing to verify", rel)
 		}
 
 		return in, nil

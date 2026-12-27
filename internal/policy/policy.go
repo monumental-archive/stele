@@ -520,9 +520,7 @@ func buildRefs(refs []placeholder.Release) error {
 			return err
 		}
 
-		// Filled with a well-formed stand-in, so the shape check judges the
-		// template's own syntax, not the placeholders.
-		if !buildRefRE.MatchString(r.For("o", "r", "v1", "1")) {
+		if !buildRefRE.MatchString(standIn(r)) {
 			return fmt.Errorf("%s must be a full ref under refs/heads/ or refs/tags/, with no wildcard", field)
 		}
 
@@ -533,6 +531,11 @@ func buildRefs(refs []placeholder.Release) error {
 
 	return nil
 }
+
+// standIn fills a release's template with a well-formed stand-in, so a
+// check of its shape judges the template's own syntax, not the
+// placeholders.
+func standIn(r placeholder.Release) string { return r.For("o", "r", "v1", "1") }
 
 // buildArtifacts validates the OPTIONAL claim on a release's files: each
 // entry a pattern over one asset name, and none stated twice. A filled
@@ -555,12 +558,13 @@ func buildArtifacts(names []placeholder.Release) error {
 			return err
 		}
 
-		pattern := n.For("o", "r", "v1", "1")
+		pattern := standIn(n)
 
 		if strings.Contains(pattern, "/") {
 			return fmt.Errorf("%s holds a / — it names assets, and no asset's name has one", field)
 		}
 
+		//mutants:equivalent string_literal 36 "" "mutated" a malformed pattern is refused whatever name it is tried on
 		if _, err := path.Match(pattern, ""); err != nil {
 			return fmt.Errorf("%s is not a pattern: %w", field, err)
 		}

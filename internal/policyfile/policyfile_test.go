@@ -379,6 +379,11 @@ func TestSpanningRulesAskOnlyDeclaredSections(t *testing.T) {
 			"a canary at its repository's start",
 			document(issuerMember, trustMember, releasesFromMember, canaryMember("v1.0.0")),
 		},
+		{
+			"a build's own artifacts, and no evidence section",
+			document(issuerMember, trustMember, strings.Replace(buildMember,
+				`"refs": `, `"artifacts": ["{repo}-*"], "refs": `, 1)),
+		},
 		{"a canary with no start declared", document(issuerMember, trustMember, canaryMember("v0.9.0"))},
 		{
 			"a canary the pattern selects",

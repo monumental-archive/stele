@@ -294,7 +294,14 @@ func TestSignerDigestAndVerifyExpandOneWay(t *testing.T) {
 	// No signature is accepted, so the release refuses: what it asked for
 	// is the subject.
 	bv := &askedBV{}
-	bv.Payload = []byte(`{"_type": "https://in-toto.io/Statement/v1", "predicateType": "https://slsa.dev/provenance/v1"}`)
+	bv.Payload = []byte(`{"_type": "https://in-toto.io/Statement/v1", "predicateType": "https://slsa.dev/provenance/v1",
+	  "predicate": {
+	    "buildDefinition": {
+	      "buildType": "https://actions.github.io/buildtypes/workflow/v1",
+	      "externalParameters": {"workflow": {"ref": "refs/tags/v1.2.3"}}
+	    },
+	    "runDetails": {"builder": {"id": "https://github.com/acme"}}
+	  }}`)
 	pins := verify.Pins{Signer: strings.TrimSpace(got.Stdout), Machinery: strings.Repeat("b", 40)}
 
 	shipped := []verify.Subject{{Name: "app.spdx.json", SHA256: strings.Repeat("1", 64)}}
