@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/monumental-archive/stele/internal/cli/command"
 	"github.com/monumental-archive/stele/internal/convcommit"
@@ -95,6 +96,16 @@ func runDeriveCommit(ca *commitArgs, out *command.Latch) error {
 	out.Logf("scope=%s", commit.Scope())
 	out.Logf("breaking=%t", commit.IsBreaking())
 	out.Logf("bump=%s", decision.Requested())
+
+	// A footer's value ends at the next footer (§10), so one under a footer
+	// the notes print may have cut an entry short: a wrapped line of prose
+	// that starts with a word and a colon is a footer too. The reading
+	// stands, and what to do about it is the caller's to decide.
+	for _, footer := range commit.Footers() {
+		if slices.ContainsFunc(footer.Follows(), derive.Prints) {
+			out.Logf("cut=%s", footer.Token())
+		}
+	}
 
 	return nil
 }

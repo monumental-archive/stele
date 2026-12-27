@@ -4,7 +4,9 @@
 package derivecmd
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
@@ -92,6 +94,63 @@ func TestDeriveCommit(t *testing.T) {
 			got := newDeriveTestEnv(t).ran(t, append([]string{"derive", "commit", "--message-file", file}, tt.args...))
 			if got.Code != command.ExitOK || got.Stdout != tt.want {
 				t.Errorf("%+v, want exit %d and %q", got, command.ExitOK, tt.want)
+			}
+		})
+	}
+}
+
+// A changelog entry ends where the next footer starts, and a wrapped line
+// of prose can start one. The first message is a commit's as it was
+// merged, whose entry lost all but the first five of its types that way;
+// the second is the same words with the wrap one word earlier.
+func TestDeriveCommitReportsACutEntry(t *testing.T) {
+	t.Parallel()
+
+	const refactor = "conventional=true\ntype=refactor\nscope=\nbreaking=true\nbump=major\n"
+
+	recorded, err := os.ReadFile(filepath.Join("testdata", "derive-commit", "edtf-c6d00f2.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	merged := string(recorded)
+
+	for _, tt := range []struct {
+		name    string
+		message string
+		want    string
+	}{
+		{
+			name:    "a wrapped line that starts with a token",
+			message: merged,
+			want:    refactor + "cut=edtf-calendars\n",
+		},
+		{
+			name:    "the same message wrapped one word earlier",
+			message: strings.Replace(merged, " In\nedtf-calendars:", "\nIn edtf-calendars:", 1),
+			want:    refactor,
+		},
+		{
+			name: "every footer below a printed one, in message order",
+			message: "refactor: tidy\n\nRefs: #12\nrelease-note: a note.\nBREAKING CHANGE: a break.\n" +
+				"BREAKING-CHANGE: another.\nCloses #17\n\nSigned-off-by: A Person <a@example.com>\n",
+			want: refactor + "cut=BREAKING CHANGE\ncut=BREAKING-CHANGE\ncut=Closes\n",
+		},
+		{
+			name:    "footers below one the notes do not print",
+			message: "refactor!: tidy\n\nRefs: #12\nReviewed-by: Z\nRelease-Note: a note.\n",
+			want:    refactor,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			file := filepath.Join(t.TempDir(), "message")
+			write(t, file, tt.message)
+
+			want := clitest.Ran{Code: command.ExitOK, Stdout: tt.want}
+			if got := newDeriveTestEnv(t).ran(t, []string{"derive", "commit", "--message-file", file}); got != want {
+				t.Errorf("%+v, want %+v", got, want)
 			}
 		})
 	}

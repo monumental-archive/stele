@@ -708,3 +708,31 @@ func TestRenderRecordEntries(t *testing.T) {
 		})
 	}
 }
+
+// Which footers the notes print, by token alone: each token matched as
+// its own rule matches it.
+func TestPrints(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want bool
+	}{
+		{"BREAKING CHANGE: a break", true},
+		{"BREAKING-CHANGE: a break", true},
+		{"breaking-change: not uppercase", false},
+		{"Release-Note: a note", true},
+		{"release-note: a note", true},
+		{"Release-Notes: another token", false},
+		{"Signed-off-by: A Person <a@example.com>", false},
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			footers := parseAll(t, "fix: a thing\n\n"+tc.line)[0].Footers()
+			if len(footers) != 1 {
+				t.Fatalf("Footers() = %v, want one", footers)
+			}
+
+			if got := derive.Prints(footers[0]); got != tc.want {
+				t.Errorf("Prints() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

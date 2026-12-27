@@ -409,3 +409,74 @@ func TestFooterValueEndsAtABlankLine(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) { checkFooters(t, tc.in, tc.want) })
 	}
 }
+
+// Which footers stand above each in its paragraph: what a caller needs to
+// know that a footer's token line, and not a blank line, ended another's
+// value. Every footer is asked, and one with none above it says nothing.
+func TestFooterSaysWhatItFollows(t *testing.T) {
+	brk := footer{"BREAKING CHANGE", "the flag is gone. In"}
+
+	for _, tc := range []struct {
+		name string
+		in   string
+		want [][]footer // one row for each footer
+	}{
+		{
+			name: "a footer under a printed footer",
+			in:   "feat: a thing\n\nBREAKING CHANGE: the flag is gone. In\nedtf-calendars: `CalendarError`.",
+			want: [][]footer{nil, {brk}},
+		},
+		{
+			name: "the same two with a blank line between",
+			in:   "feat: a thing\n\nBREAKING CHANGE: the flag is gone. In\n\nedtf-calendars: `CalendarError`.",
+			want: [][]footer{nil, nil},
+		},
+		{
+			name: "a footer under an unprinted footer",
+			in:   "fix: a thing\n\nRefs: #12\nReviewed-by: Z",
+			want: [][]footer{nil, {{"Refs", "#12"}}},
+		},
+		{
+			name: "a printed footer under a printed footer",
+			in:   "feat: a thing\n\nBREAKING CHANGE: the flag is gone. In\nRelease-Note: a note",
+			want: [][]footer{nil, {brk}},
+		},
+		{
+			name: "three footers in one paragraph",
+			in: "feat: a thing\n\nRelease-Note: a note\nover two lines\nRefs:\n" +
+				"BREAKING CHANGE: the flag is gone. In",
+			want: [][]footer{
+				nil,
+				{{"Release-Note", "a note\nover two lines"}},
+				{{"Release-Note", "a note\nover two lines"}, {"Refs", ""}},
+			},
+		},
+		{
+			name: "a second paragraph starts again",
+			in:   "feat: a thing\n\nRefs: #12\nReviewed-by: Z\n\nprose\nRelease-Note: a note\nCloses #17",
+			want: [][]footer{nil, {{"Refs", "#12"}}, nil, {{"Release-Note", "a note"}}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			commit, err := convcommit.Parse(tc.in)
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+
+			got := make([][]footer, 0, len(tc.want))
+
+			for _, f := range commit.Footers() {
+				var above []footer
+				for _, a := range f.Follows() {
+					above = append(above, footer{a.Token(), a.Value()})
+				}
+
+				got = append(got, above)
+			}
+
+			if !slices.EqualFunc(got, tc.want, slices.Equal) {
+				t.Errorf("Follows() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
