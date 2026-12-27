@@ -598,6 +598,10 @@ func TestMachineryOfTree(t *testing.T) {
 			name: "a mirror naming no version", file: "CITATION.cff", content: citation,
 			want: "manifest: CITATION.cff carries no version",
 		},
+		{
+			name: "a virtual workspace", file: "Cargo.toml", content: "[workspace]\n",
+			want: "manifest: a virtual workspace has no root version",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

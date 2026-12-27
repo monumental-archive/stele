@@ -42,7 +42,7 @@ type record struct {
 
 // cargoSites reads a Cargo.toml and returns its kind and version sites.
 func cargoSites(data []byte) (string, []Site, error) {
-	records, err := cargoRecords(data)
+	records, tables, err := cargoDocument(data)
 	if err != nil {
 		return "", nil, err
 	}
@@ -57,10 +57,13 @@ func cargoSites(data []byte) (string, []Site, error) {
 		return KindCargoPackage, []Site{site}, nil
 	}
 
-	// A Cargo.toml with a version in neither place is a shape this
-	// package does not know — a virtual workspace with per-member
-	// versions, or something newer. Refused by name: falling through to
-	// "no manifest" while a manifest sits in the tree is how a mirror
+	if declaresWorkspace(records, tables) {
+		return KindCargoVirtualWorkspace, nil, nil
+	}
+
+	// A Cargo.toml with a version in neither place and no workspace is a
+	// shape this package does not know. Refused by name: falling through
+	// to "no manifest" while a manifest sits in the tree is how a mirror
 	// escapes the rewrite.
 	return "", nil, fmt.Errorf(
 		"manifest: %s carries neither workspace.package.version nor package.version; "+
@@ -125,13 +128,6 @@ func dependencySites(records []record) []Site {
 	}
 
 	return sites
-}
-
-// cargoRecords walks the document into flat records.
-func cargoRecords(data []byte) ([]record, error) {
-	records, _, err := cargoDocument(data)
-
-	return records, err
 }
 
 // cargoDocument walks the document into flat records and the table
@@ -244,7 +240,7 @@ func CargoPackageField(root, field string) (string, bool, error) {
 		return "", false, fmt.Errorf("manifest: %w", err)
 	}
 
-	records, err := cargoRecords(data)
+	records, _, err := cargoDocument(data)
 	if err != nil {
 		return "", false, err
 	}
@@ -394,7 +390,7 @@ func workspaceRoot(root, member string, records []record) (string, error) {
 	}
 
 	for dir := member; ; dir = filepath.Dir(dir) {
-		declares, err := declaresWorkspace(root, filepath.Join(dir, cargoFile))
+		declares, err := isWorkspaceRoot(root, filepath.Join(dir, cargoFile))
 		if err != nil {
 			return "", err
 		}
@@ -409,9 +405,9 @@ func workspaceRoot(root, member string, records []record) (string, error) {
 	}
 }
 
-// declaresWorkspace reports whether the Cargo.toml at a path inside the
+// isWorkspaceRoot reports whether the Cargo.toml at a path inside the
 // tree declares a [workspace] table; an absent file declares nothing.
-func declaresWorkspace(root, path string) (bool, error) {
+func isWorkspaceRoot(root, path string) (bool, error) {
 	data, err := readIn(root, path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -426,11 +422,12 @@ func declaresWorkspace(root, path string) (bool, error) {
 		return false, fmt.Errorf("%s: %w", path, err)
 	}
 
-	for _, t := range tables {
-		if len(t) > 0 && t[0] == workspaceTable {
-			return true, nil
-		}
-	}
+	return declaresWorkspace(records, tables), nil
+}
 
-	return slices.ContainsFunc(records, func(r record) bool { return r.key[0] == workspaceTable }), nil
+// declaresWorkspace reports whether a document declares a [workspace]
+// table: by a header, which may hold no keys, or by a dotted key alone.
+func declaresWorkspace(records []record, tables [][]string) bool {
+	return slices.ContainsFunc(tables, func(table []string) bool { return table[0] == workspaceTable }) ||
+		slices.ContainsFunc(records, func(r record) bool { return r.key[0] == workspaceTable })
 }

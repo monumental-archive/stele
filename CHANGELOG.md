@@ -14,6 +14,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [0.33.0](https://github.com/monumental-archive/stele/compare/v0.32.0...v0.33.0) - 2026-12-27
+
+### Breaking
+
+- **verify:** a policy that declares `build` must state `build.refs`; a project that builds on a push of its release tag writes `["refs/tags/{tag}"]`. `emit vsa` requires `--git-dir` on every run, and `verify release` and `emit vsa` refuse a decision's inputs under a policy that declares no `trust.decision`. Provenance whose source revision is not the release tag's commit is refused. ([#801](https://github.com/monumental-archive/stele/pull/801))
+
+### Added
+
+- `monumental-archive/stele/actions/verify` checks a published release from a workflow. Pin it at a commit and give it a repository, a tag, a mode and a policy; the job needs `contents: read` and `attestations: read`, and fails when stele refuses the release. ([#809](https://github.com/monumental-archive/stele/pull/809))
+- **assert:** `stele assert evidence` audits releases that carry no evidence manifest. Under a policy with no `evidence` section it used to exit 2 with "the policy declares no evidence section"; it now asks that provenance is published for every artifact the forge lists, and with `--depth full` verifies each release as `stele verify release` does. Its report states `coverage` and `subjects` under every policy. ([#810](https://github.com/monumental-archive/stele/pull/810))
+- **level:** `stele level --repo owner/name` with no track now judges every track instead of refusing. A run prints why each level above the one reached did not hold, measures the branch the repository's `HEAD` names instead of `main`, and fails below a level given with `--at-least 3` or `--at-least build=3`. The source report's subject now names the branch, and no report carries `declared` or `ceiling`. ([#790](https://github.com/monumental-archive/stele/pull/790))
+- **verify:** `stele verify release` verifies a release that states no manifest, from what the forge lists and the provenance the store or the release itself holds. The policy says where releases are built (`build.refs`) and, optionally, which files the build claims (`build.artifacts`). The verdict ends in whose list it counted. ([#801](https://github.com/monumental-archive/stele/pull/801))
+
+### Fixed
+
+- `stele level` and `stele verify` now read an attestation the forge serves by link. `stele level build --repo cli/cli` answered `SLSA_BUILD_LEVEL_0 [1:REFUTED 2:REFUTED 3:UNDETERMINED]` for release v2.108.0, whose provenance exists, and now answers `SLSA_BUILD_LEVEL_3 [1:HELD 2:HELD 3:HELD]`. ([#786](https://github.com/monumental-archive/stele/pull/786))
+- **level:** `stele level` now quotes the SLSA specification word for word when a requirement does not hold. For `build/unforgeable` it printed a sentence of its own, "Provenance MUST be strongly resistant to forgery by tenants: secret material used for ..."; it now prints "Provenance MUST be strongly resistant to forgery by tenants." ([#793](https://github.com/monumental-archive/stele/pull/793))
+- **level:** `stele level` measures a release however many assets it has and whether or not it publishes a checksum file. For cli/cli v2.108.0 it said "stopped looking for an inventory after 12 asset(s)" and left `dependency/inventory` UNDETERMINED; it now reads REFUTED. An asset that cannot be read leaves the release unjudged on both tracks. A checksum file with a line that is no `sha256sum` record is refused, where `assert evidence` and `derive vex-subjects` skipped the line. `emit vsa --sbom-assets` no longer downloads the inventories. ([#798](https://github.com/monumental-archive/stele/pull/798))
+
+### Documentation
+
+- start the adoption guide from one repository ([#808](https://github.com/monumental-archive/stele/pull/808))
+
+### Dependencies
+
+- update github.com/klauspost/compress to v1.21.0 ([#797](https://github.com/monumental-archive/stele/pull/797))
+
 ## [0.32.0](https://github.com/monumental-archive/stele/compare/v0.31.1...v0.32.0) - 2026-12-26
 
 ### Breaking
