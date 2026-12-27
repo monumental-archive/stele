@@ -73,6 +73,12 @@ func TestUndecidedPolicy(t *testing.T) {
 	if !reflect.DeepEqual(got, whole) {
 		t.Errorf("UndecidedPolicy = %+v, want %+v", got, whole)
 	}
+
+	// With nowhere to write it, the test that asked for it fails.
+	refused := tbtest.Refused(t, "", func(tb testing.TB) { tb.Helper(); clitest.UndecidedPolicy(tb) })
+	if len(refused.Said) != 1 || refused.Blamed != "" {
+		t.Errorf("refused %+v, want one refusal at the call", refused)
+	}
 }
 
 // TestPolicyRefusals: a fixture that is not what the test took it for

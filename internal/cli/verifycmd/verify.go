@@ -958,11 +958,11 @@ func (va *verifyArgs) loadSubjects() error {
 // the policy declares no decision, nothing reads either, and a flag that
 // states one is refused.
 func (va *verifyArgs) loadSBOMs() error {
-	if err := releaseinputs.RefuseUndecided(va.p,
-		releaseinputs.DecisionInput{Flag: "--sboms", Value: va.sboms, States: releaseinputs.DecisionCandidates},
-		releaseinputs.DecisionInput{Flag: "--inventories", Value: va.inventories, States: releaseinputs.DecisionPlan},
-	); err != nil {
-		return err
+	if va.p.Trust.Decision == nil {
+		return releaseinputs.RefuseUndecided(
+			releaseinputs.DecisionInput{Flag: "--sboms", Value: va.sboms, States: releaseinputs.DecisionCandidates},
+			releaseinputs.DecisionInput{Flag: "--inventories", Value: va.inventories, States: releaseinputs.DecisionPlan},
+		)
 	}
 
 	if va.sboms != "" {

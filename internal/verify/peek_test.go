@@ -41,6 +41,7 @@ func TestPeekBundle(t *testing.T) {
 	for body, provenance := range map[string]bool{
 		statement + `, "predicateType": "https://slsa.dev/provenance/v1"}`:              true,
 		statement + `, "predicateType": "https://in-toto.io/attestation/release/v0.2"}`: false,
+		statement + `, "predicateType": "https://slsa.dev/verification_summary/v1"}`:    false,
 		statement + `}`: false,
 	} {
 		got, err := read((&fakeBundle{Stmt: []byte(body)}).bytes(t))
