@@ -883,6 +883,52 @@ func TestDeriveModesAgreeOnAnUnpublishedBase(t *testing.T) {
 	}
 }
 
+// The release commit is where a tag job and a mirror check derive again,
+// and its own type is silent. With the statement both still see the
+// release being cut; without it the mirrors are ahead of the last tag,
+// which is drift.
+func TestUnpublishedBaseAtTheReleaseCommit(t *testing.T) {
+	t.Parallel()
+
+	src := afterTag(t, "chore(canon): update the pin")
+	stated := []string{"--unpublished", "v0.28.0"}
+
+	planned := func(args ...string) *release.Plan {
+		t.Helper()
+
+		got := deriveIn(t, src, deriveReleasePlan, append(args, stated...)...)
+
+		plan, err := jsonx.DecodeBytes[release.Plan]([]byte(got.stdout))
+		if err != nil || got.code != command.ExitOK || !plan.Release || plan.Version != "0.28.1" {
+			t.Fatalf("release-plan = %d, %v\n%s\nwant the release of 0.28.1\nstderr: %s",
+				got.code, err, got.stdout, got.stderr)
+		}
+
+		return plan
+	}
+
+	land(t, src, planned("--prepare").Commit.Subject, nil)
+
+	mirror := clitest.MustRead(t, filepath.Join(src.Dir, "Cargo.toml"))
+	if !strings.Contains(mirror, `version = "0.28.1"`) {
+		t.Fatalf("the release commit carries\n%s\nwant the mirror at 0.28.1", mirror)
+	}
+
+	planned()
+
+	pending := deriveIn(t, src, deriveBump, append([]string{"--check"}, stated...)...)
+	if pending.code != command.ExitOK || !strings.Contains(pending.stdout, "\ncheck=pending\n") {
+		t.Errorf("bump --check = %d\n%s\nwant check=pending\nstderr: %s", pending.code, pending.stdout, pending.stderr)
+	}
+
+	const drift = `manifest: mirrors do not carry "0.28.0": Cargo.toml package.version = "0.28.1"` + "\n"
+
+	if got := deriveIn(t, src, deriveBump, "--check"); got.code != command.ExitRefused || got.stderr != drift {
+		t.Errorf("bump --check with no statement = %d, %q; want %d and %q",
+			got.code, got.stderr, command.ExitRefused, drift)
+	}
+}
+
 // A typing error must never read as "none unpublished": the run refuses
 // by the entry's name and derives nothing.
 func TestUnpublishedRefuses(t *testing.T) {
