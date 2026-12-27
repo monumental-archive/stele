@@ -94,7 +94,7 @@ func TestDeclaredSilence(t *testing.T) {
 		t.Fatalf("NewNotes refused declared silence: %v", err)
 	}
 
-	got, err := notes.Render(derive.Release{
+	got, err := notes.Render(&derive.Release{
 		Version: mustVersion(t, "1.1.0"),
 		Date:    "2026-08-18",
 	}, parseAll(t,
@@ -137,7 +137,7 @@ func TestRenderRefuses(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := tc.notes.Render(tc.rel, nil)
+			got, err := tc.notes.Render(&tc.rel, nil)
 			if err == nil {
 				t.Fatalf("Render() = %q, want an error", got)
 			}
@@ -151,7 +151,7 @@ func TestRenderRefuses(t *testing.T) {
 
 // The shape the corpus renders, reproduced from commits alone.
 func TestRenderSection(t *testing.T) {
-	got, err := testNotes(t).Render(derive.Release{
+	got, err := testNotes(t).Render(&derive.Release{
 		Version:   mustVersion(t, "1.29.1"),
 		Previous:  mustVersion(t, "1.29.0"),
 		TagPrefix: "v",
@@ -184,10 +184,32 @@ func TestRenderSection(t *testing.T) {
 	}
 }
 
+// A release over one nobody received says so before anything else, and
+// says it where no entry follows: its whole content can be the base's.
+func TestRenderNamesAnUnpublishedBase(t *testing.T) {
+	const head = "## [0.28.1](https://example.test/o/r/compare/v0.28.0...v0.28.1) - 2026-11-22\n" +
+		"\n`v0.28.0` was tagged and never published. This release carries what it held.\n"
+
+	for _, tc := range []struct{ name, message, want string }{
+		{name: "a range with no entry", message: "chore(canon): update the pin", want: head},
+		{name: "a range with one", message: "fix: repair it", want: head + "\n### Fixed\n\n- repair it\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := testNotes(t).Render(&derive.Release{
+				Version: mustVersion(t, "0.28.1"), Previous: mustVersion(t, "0.28.0"), Unpublished: "v0.28.0",
+				TagPrefix: "v", Date: "2026-11-22",
+			}, parseAll(t, tc.message))
+			if err != nil || got != tc.want {
+				t.Errorf("Render() =\n%s\n%v\nwant\n%s", got, err, tc.want)
+			}
+		})
+	}
+}
+
 // A break rendered identically to a feature loses the one fact a reader
 // most needs, so it stands under a heading of its own.
 func TestRenderLiftsBreakingChanges(t *testing.T) {
-	got, err := testNotes(t).Render(derive.Release{
+	got, err := testNotes(t).Render(&derive.Release{
 		Version:   mustVersion(t, "2.0.0"),
 		Previous:  mustVersion(t, "1.9.0"),
 		TagPrefix: "v",
@@ -233,7 +255,7 @@ func TestRenderLiftsBreakingChanges(t *testing.T) {
 }
 
 func TestRenderFirstRelease(t *testing.T) {
-	got, err := testNotes(t).Render(derive.Release{
+	got, err := testNotes(t).Render(&derive.Release{
 		Version:   mustVersion(t, "0.1.0"),
 		TagPrefix: "v",
 		Date:      "2026-08-16",
@@ -259,7 +281,7 @@ func TestRenderWithoutLinks(t *testing.T) {
 		t.Fatalf("NewNotes: %v", err)
 	}
 
-	got, err := n.Render(derive.Release{
+	got, err := n.Render(&derive.Release{
 		Version:   mustVersion(t, "1.0.1"),
 		Previous:  mustVersion(t, "1.0.0"),
 		TagPrefix: "v",
@@ -288,7 +310,7 @@ func TestRenderWithoutBreakingGroupOrCompareURL(t *testing.T) {
 		t.Fatalf("NewNotes: %v", err)
 	}
 
-	got, err := n.Render(derive.Release{
+	got, err := n.Render(&derive.Release{
 		Version:   mustVersion(t, "2.0.0"),
 		Previous:  mustVersion(t, "1.0.0"),
 		TagPrefix: "v",
@@ -313,7 +335,7 @@ func TestRenderWithoutBreakingGroupOrCompareURL(t *testing.T) {
 // reproduced. Rendering the same input repeatedly is how that shows.
 func TestRenderIsDeterministic(t *testing.T) {
 	n := testNotes(t)
-	rel := derive.Release{
+	rel := &derive.Release{
 		Version:   mustVersion(t, "1.1.0"),
 		Previous:  mustVersion(t, "1.0.0"),
 		TagPrefix: "v",
@@ -341,7 +363,7 @@ func TestRenderIsDeterministic(t *testing.T) {
 }
 
 func TestRenderNoEntries(t *testing.T) {
-	got, err := testNotes(t).Render(derive.Release{
+	got, err := testNotes(t).Render(&derive.Release{
 		Version:   semver.New(1, 0, 1, "", ""),
 		Previous:  semver.New(1, 0, 0, "", ""),
 		TagPrefix: "v",
@@ -378,7 +400,7 @@ func TestRenderScopedGroups(t *testing.T) {
 		t.Fatalf("NewNotes: %v", err)
 	}
 
-	got, err := n.Render(derive.Release{
+	got, err := n.Render(&derive.Release{
 		Version:   mustVersion(t, "1.1.0"),
 		Previous:  mustVersion(t, "1.0.0"),
 		TagPrefix: "v",
@@ -616,7 +638,7 @@ func TestRenderEntries(t *testing.T) {
 				t.Fatalf("NewNotes: %v", err)
 			}
 
-			got, err := n.Render(derive.Release{
+			got, err := n.Render(&derive.Release{
 				Version: mustVersion(t, "1.1.0"),
 				Date:    "2026-12-25",
 			}, parseAll(t, tc.commits...))
@@ -693,7 +715,7 @@ func TestRenderRecordEntries(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := testNotes(t).Render(derive.Release{
+			got, err := testNotes(t).Render(&derive.Release{
 				Version: mustVersion(t, "2.0.0"), Previous: mustVersion(t, "1.0.0"), TagPrefix: "v",
 				Date: "2026-12-25", Records: tc.records,
 			}, parseAll(t, tc.commits...))
@@ -704,6 +726,34 @@ func TestRenderRecordEntries(t *testing.T) {
 			want := "## [2.0.0](https://example.test/o/r/compare/v1.0.0...v2.0.0) - 2026-12-25\n" + tc.want
 			if got != want {
 				t.Errorf("Render() =\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
+// Which footers the notes print, by token alone: each token matched as
+// its own rule matches it.
+func TestPrints(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want bool
+	}{
+		{"BREAKING CHANGE: a break", true},
+		{"BREAKING-CHANGE: a break", true},
+		{"breaking-change: not uppercase", false},
+		{"Release-Note: a note", true},
+		{"release-note: a note", true},
+		{"Release-Notes: another token", false},
+		{"Signed-off-by: A Person <a@example.com>", false},
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			footers := parseAll(t, "fix: a thing\n\n"+tc.line)[0].Footers()
+			if len(footers) != 1 {
+				t.Fatalf("Footers() = %v, want one", footers)
+			}
+
+			if got := derive.Prints(footers[0]); got != tc.want {
+				t.Errorf("Prints() = %v, want %v", got, tc.want)
 			}
 		})
 	}

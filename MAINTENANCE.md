@@ -36,11 +36,11 @@ the same statement as this one and tested against it.
 | `stele verify base` | every base a build is about to instantiate, judged under the one declaration in the policy that claims it — a first-party scope's provenance, or an upstream entry's declared source — and a reference nothing claims named as not judged |
 | `stele verify policy` | one committed policy document run through this engine's own loader, offline: exit 0 if it loads, else the loader's refusal verbatim |
 | `stele derive` | facts turned into claims |
-| `stele derive version` | the release a history's conventional commits call for, within one tag namespace; `--compat-record` names tracked files of promises, and a line lost from one since the last release asks for a major; `--release-as` declares one instead, judged against the derived base and the names the namespace has taken |
+| `stele derive version` | the release a history's conventional commits call for, within one tag namespace; `--compat-record` names tracked files of promises, and a line lost from one since the last release asks for a major; `--unpublished` names tags that never published, and a base among them always releases; `--release-as` declares one instead, judged against the derived base and the names the namespace has taken |
 | `stele derive notes` | that release's changelog section, printed or spliced into a file |
-| `stele derive bump` | that release's version written into the tree's version mirrors; `--check` asserts them instead |
+| `stele derive bump` | that release's version written into the tree's version mirrors; `--check` asserts them instead. The kinds of tree it knows are `cargo-workspace`, `cargo-package`, `cargo-virtual-workspace` (no root version, so only `--check --manifest-dir` judges it) and `none` |
 | `stele derive release-plan` | the release decisions as one document a forge executor runs: version, notes, commit contents, branch, tag; `--prepare` writes the tree it names |
-| `stele derive commit` | how the engine reads one commit message, from `--message-file` and with no repository: type, scope, whether it declares a break, and the bump it votes for before the 0.x rule |
+| `stele derive commit` | how the engine reads one commit message, from `--message-file` and with no repository: type, scope, whether it declares a break, the bump it votes for before the 0.x rule, and a `cut=` line for each footer that may have cut a changelog entry short |
 | `stele derive sbom` | an artifact's inventory (SPDX 2.3), or the release view folded from per-artifact documents |
 | `stele derive facts` | the OCI image metadata one release asserts on its images |
 | `stele derive vex` | this release's coverage document, findings joined to recorded decisions; the base-layer ecosystems and the author read from the policy, the inventories given as pairs or found in a directory |
@@ -109,6 +109,12 @@ humans go to stderr precisely so they are not part of this promise.
 - `derive commit`'s lines, in this order: `conventional=true`, `type=`,
   `scope=`, `breaking=` and `bump=`, or `conventional=false` and
   `reason=`, for a caller that asks about a message not yet committed.
+  After `bump=` comes one `cut=<token>` for each footer that stands
+  below a footer the notes print (`BREAKING CHANGE`, `BREAKING-CHANGE`,
+  or `Release-Note` in any case) with no blank line between, in message
+  order: the entry ends where the next footer starts, and a wrapped line
+  of prose that starts with a word and a colon is one. A message prints
+  none when a blank line ends every footer the notes print.
 - The decision's inventory list from `derive inventories`: one JSON
   array on stdout, the names of the per-artifact documents the release
   decision covers, or `[""]` for a release that decides as one.

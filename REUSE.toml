@@ -61,3 +61,10 @@ path = [
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Carl Allen"
 SPDX-License-Identifier = "0BSD"
+
+[[annotations]]
+# The message of commit c6d00f2 of monumental-archive/edtf.
+path = ["internal/cli/derivecmd/testdata/derive-commit/edtf-c6d00f2.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright (c) the edtf contributors"
+SPDX-License-Identifier = "MIT OR Apache-2.0"

@@ -135,6 +135,11 @@ type Release struct {
 	// Previous is the release before it, nil for a first release.
 	Previous *semver.Version
 
+	// Unpublished is the previous release's tag where it was tagged and
+	// never published, empty otherwise. The section says so, because
+	// what that release held first reaches a reader in this one.
+	Unpublished string
+
 	// TagPrefix spells both versions as the repository tags them.
 	TagPrefix string
 
@@ -161,7 +166,7 @@ type entry struct {
 }
 
 // Render writes the release notes for one version.
-func (n *Notes) Render(rel Release, commits []convcommit.Commit) (string, error) {
+func (n *Notes) Render(rel *Release, commits []convcommit.Commit) (string, error) {
 	if !n.valid {
 		return "", errors.New("derive: notes conventions were not built by NewNotes")
 	}
@@ -181,6 +186,11 @@ func (n *Notes) Render(rel Release, commits []convcommit.Commit) (string, error)
 	var b strings.Builder
 
 	b.WriteString(n.heading(rel))
+
+	if rel.Unpublished != "" {
+		fmt.Fprintf(&b, "\n%s was tagged and never published. This release carries what it held.\n",
+			codeSpan(rel.Unpublished))
+	}
 
 	for _, headline := range n.opts.Order {
 		entries, found := grouped[headline]
@@ -309,14 +319,27 @@ func merge(entries []entry, added ...entry) []entry {
 	return entries
 }
 
+// Prints reports whether the notes print a footer: a declared break,
+// whose value is a break entry, or a release note, whose value is the
+// commit's own.
+func Prints(footer convcommit.Footer) bool {
+	//mutants:equivalent logical_binary 9 || != no token is both, so one of the two holds exactly when either does
+	return footer.DeclaresBreak() || isReleaseNote(footer)
+}
+
+// isReleaseNote reports whether a footer is a Release-Note. The token is
+// matched without case, as git matches a trailer's.
+func isReleaseNote(footer convcommit.Footer) bool {
+	return strings.EqualFold(footer.Token(), releaseNoteToken)
+}
+
 // releaseNotes reads the value of every Release-Note footer the commit
-// has, in the order written. The token is matched without case, as git
-// matches a trailer's.
+// has, in the order written.
 func releaseNotes(commit *convcommit.Commit) []string {
 	var notes []string
 
 	for _, footer := range commit.Footers() {
-		if strings.EqualFold(footer.Token(), releaseNoteToken) {
+		if isReleaseNote(footer) {
 			notes = append(notes, footer.Value())
 		}
 	}
@@ -328,7 +351,7 @@ func releaseNotes(commit *convcommit.Commit) []string {
 // after every commit's entry and is never merged into one: it is a
 // measurement, which a reader can repeat between the two tags whether or
 // not a commit described the break.
-func recordEntry(rel Release, record *Record) entry {
+func recordEntry(rel *Release, record *Record) entry {
 	return entry{text: fmt.Sprintf("%s: %d of the %d lines %s recorded are changed or gone",
 		codeSpan(convcommit.OneLine(record.Path)), record.Lost, record.Recorded, Tag(rel.TagPrefix, rel.Previous))}
 }
@@ -352,7 +375,7 @@ func codeSpan(text string) string {
 
 // heading renders the version line: a compare link when there is a
 // previous release to compare against, a release link when there is not.
-func (n *Notes) heading(rel Release) string {
+func (n *Notes) heading(rel *Release) string {
 	tag := rel.TagPrefix + rel.Version.String()
 
 	prefix, target := n.opts.ReleaseURL, tag

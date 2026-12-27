@@ -401,7 +401,7 @@ func oneBundle(dir, name string) (bundlePlacement, error) {
 // version mirrors — the version is a fact about the TREE, not about
 // how a caller spelled the ref it pinned.
 func MachineryOfTree(root string) (string, error) {
-	set, err := manifest.Detect(root)
+	set, err := manifest.DetectRoot(root)
 	if err != nil {
 		return "", fmt.Errorf("--machinery-tree %s: %w", root, err)
 	}

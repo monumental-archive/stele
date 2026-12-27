@@ -41,6 +41,13 @@ func mustVersion(t *testing.T, s string) *semver.Version {
 	return v
 }
 
+// baseAt is a published base at one version.
+func baseAt(t *testing.T, version string) derive.Base {
+	t.Helper()
+
+	return derive.Base{Version: mustVersion(t, version)}
+}
+
 func parseAll(t *testing.T, messages ...string) []convcommit.Commit {
 	t.Helper()
 
@@ -288,7 +295,7 @@ func TestDecideRefuses(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := tc.rules.Decide(tc.base, nil, nil); err == nil || err.Error() != tc.want {
+			if _, err := tc.rules.Decide(derive.Base{Version: tc.base}, nil, nil); err == nil || err.Error() != tc.want {
 				t.Errorf("Decide() = %v, want %q", err, tc.want)
 			}
 		})
@@ -329,7 +336,7 @@ func TestDecideTakesARecordsVote(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := testRules(t, true).Decide(mustVersion(t, tc.base), parseAll(t, "fix: repair it"), tc.records)
+			got, err := testRules(t, true).Decide(baseAt(t, tc.base), parseAll(t, "fix: repair it"), tc.records)
 			if err != nil {
 				t.Fatalf("Decide: %v", err)
 			}
@@ -426,9 +433,7 @@ func TestDecideTakesTheLargestChange(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			base := mustVersion(t, tc.base)
-
-			got, err := testRules(t, false).Decide(base, parseAll(t, tc.messages...), nil)
+			got, err := testRules(t, false).Decide(baseAt(t, tc.base), parseAll(t, tc.messages...), nil)
 			if err != nil {
 				t.Fatalf("Decide: %v", err)
 			}
@@ -452,6 +457,101 @@ func TestDecideTakesTheLargestChange(t *testing.T) {
 
 			if releases && next.String() != tc.next {
 				t.Errorf("Next() = %s, want %s", next, tc.next)
+			}
+		})
+	}
+}
+
+// A base nobody received always releases: what it held is still to be
+// carried. The rule adds a patch where the range asked for nothing, says
+// the range asked for nothing, and leaves every vote as it was cast.
+func TestDecideOverAnUnpublishedBase(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		message   string
+		requested derive.Bump
+		applied   derive.Bump
+		next      string
+	}{
+		{
+			name: "no vote is a patch nobody requested", message: "chore(canon): update the pin",
+			requested: derive.BumpNone, applied: derive.BumpPatch, next: "0.28.1",
+		},
+		{
+			name: "a patch stays a patch", message: "fix: repair it",
+			requested: derive.BumpPatch, applied: derive.BumpPatch, next: "0.28.1",
+		},
+		{
+			name: "a feature stays a minor", message: "feat: a thing",
+			requested: derive.BumpMinor, applied: derive.BumpMinor, next: "0.29.0",
+		},
+		{
+			name: "a break is still absorbed below 1.0.0", message: "chore!: drop a flag",
+			requested: derive.BumpMajor, applied: derive.BumpMinor, next: "0.29.0",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := derive.Base{Version: mustVersion(t, "0.28.0"), Tag: "v0.28.0", Unpublished: true}
+
+			got, err := testRules(t, true).Decide(base, parseAll(t, tc.message), nil)
+			if err != nil {
+				t.Fatalf("Decide: %v", err)
+			}
+
+			next, releases := got.Next()
+			if !releases || next.String() != tc.next {
+				t.Errorf("Next() = %s, %t; want %s", next, releases, tc.next)
+			}
+
+			if got.Requested() != tc.requested || got.Applied() != tc.applied || got.Declared() {
+				t.Errorf("requested %s, applied %s, declared %t; want %s, %s, false",
+					got.Requested(), got.Applied(), got.Declared(), tc.requested, tc.applied)
+			}
+		})
+	}
+}
+
+// Which tags never published is the caller's statement, and every entry
+// of it is judged, the ones that are not the base's included.
+func TestMarkUnpublished(t *testing.T) {
+	tags := []string{"v0.27.0", "v0.28.0", "core-v1.0.0"}
+
+	for _, tc := range []struct {
+		name   string
+		base   derive.Base
+		stated []string
+		want   bool
+		refuse string
+	}{
+		{name: "the base's tag", base: derive.LatestTag("v", tags), stated: []string{"v0.27.0", "v0.28.0"}, want: true},
+		{name: "an earlier tag alone", base: derive.LatestTag("v", tags), stated: []string{"v0.27.0"}},
+		{name: "none stated", base: derive.LatestTag("v", tags)},
+		{name: "no base, and a tag of another line", stated: []string{"v0.28.0"}},
+		{
+			name: "no version tag", base: derive.LatestTag("v", tags), stated: []string{"v0.28.0", "nonsense"},
+			refuse: `derive: tag "nonsense" is not in the "v" namespace`,
+		},
+		{
+			name: "another component's tag", base: derive.LatestTag("v", tags), stated: []string{"core-v1.0.0"},
+			refuse: `derive: tag "core-v1.0.0" is not in the "v" namespace`,
+		},
+		{
+			name: "no such tag", base: derive.LatestTag("v", tags), stated: []string{"v9.9.9"},
+			refuse: `derive: tag "v9.9.9" is not in this repository`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.base.MarkUnpublished("v", tc.stated, tags)
+			if tc.refuse != "" {
+				if err == nil || err.Error() != tc.refuse {
+					t.Fatalf("MarkUnpublished() = %+v, %v; want %q", got, err, tc.refuse)
+				}
+
+				return
+			}
+
+			if err != nil || got.Unpublished != tc.want || got.Tag != tc.base.Tag {
+				t.Errorf("MarkUnpublished() = %+v, %v; want the same base, unpublished %t", got, err, tc.want)
 			}
 		})
 	}
@@ -498,7 +598,7 @@ func TestZeroMajorRule(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := testRules(t, tc.on).Decide(mustVersion(t, tc.base), parseAll(t, tc.messages...), nil)
+			got, err := testRules(t, tc.on).Decide(baseAt(t, tc.base), parseAll(t, tc.messages...), nil)
 			if err != nil {
 				t.Fatalf("Decide: %v", err)
 			}
@@ -568,7 +668,9 @@ func TestUnreleased(t *testing.T) {
 		t.Error("Unreleased() returned a shared pointer")
 	}
 
-	got, err := testRules(t, true).Decide(derive.Unreleased(), parseAll(t, "feat: the first thing"), nil)
+	start := derive.Base{Version: derive.Unreleased()}
+
+	got, err := testRules(t, true).Decide(start, parseAll(t, "feat: the first thing"), nil)
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -658,7 +760,7 @@ func TestDeclare(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			decided, err := testRules(t, true).Decide(mustVersion(t, tc.base), parseAll(t, tc.commits...), nil)
+			decided, err := testRules(t, true).Decide(baseAt(t, tc.base), parseAll(t, tc.commits...), nil)
 			if err != nil {
 				t.Fatalf("Decide: %v", err)
 			}
@@ -707,7 +809,7 @@ func TestDeclareRefusesWithoutInputs(t *testing.T) {
 		t.Errorf("Declare() on no decision = %v, want %q", err, want)
 	}
 
-	decided, err := testRules(t, true).Decide(mustVersion(t, "1.0.0"), parseAll(t, "fix: repair it"), nil)
+	decided, err := testRules(t, true).Decide(baseAt(t, "1.0.0"), parseAll(t, "fix: repair it"), nil)
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -722,7 +824,7 @@ func TestDeclareRefusesWithoutInputs(t *testing.T) {
 // about how the number was reached, not a flag only the declaring path
 // remembers to set.
 func TestDerivedDecisionIsNotDeclared(t *testing.T) {
-	decided, err := testRules(t, true).Decide(mustVersion(t, "1.0.0"), parseAll(t, "feat: a thing"), nil)
+	decided, err := testRules(t, true).Decide(baseAt(t, "1.0.0"), parseAll(t, "feat: a thing"), nil)
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}

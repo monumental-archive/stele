@@ -9,6 +9,8 @@ package derivecmd
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -226,6 +228,91 @@ func TestBumpCheckManifestDirWithHistory(t *testing.T) {
 	}), bumpHistory(), "--check", "--manifest-dir", "crates/pinned")
 	if r.code != command.ExitRefused || !strings.Contains(r.stderr, `crates/pinned/Cargo.toml package.version = "0.3.0"`) {
 		t.Fatalf("code %d\nstderr: %s", r.code, r.stderr)
+	}
+}
+
+// virtualRoot is a workspace whose root states no version and whose
+// members each state their own.
+func virtualRoot(t *testing.T) string {
+	t.Helper()
+
+	return newTree(t, map[string]string{
+		"Cargo.toml":          "[workspace]\nmembers = [\"crates/*\"]\n",
+		"crates/a/Cargo.toml": "[package]\nname = \"a\"\nversion = \"0.9.0\"\n",
+		"crates/b/Cargo.toml": "[package]\nname = \"b\"\nversion = \"0.3.0\"\n",
+	})
+}
+
+// TestDeriveBumpManifestDirUnderAVirtualRoot: a member of a virtual
+// workspace is judged by its own version (stele#480), against a stated
+// version and against the last release.
+func TestDeriveBumpManifestDirUnderAVirtualRoot(t *testing.T) {
+	const judged = "kind=cargo-virtual-workspace\njudging crates/a/Cargo.toml package.version = \"0.9.0\"\n"
+
+	dir := virtualRoot(t)
+
+	r := runExpect(t, dir, "--check", "--expect", "0.9.0", "--manifest-dir", "crates/a")
+	if r.code != command.ExitOK || r.stdout != judged+"check=ok\nevery judged mirror carries 0.9.0\n" {
+		t.Errorf("an agreeing member: code %d\nstdout: %s\nstderr: %s", r.code, r.stdout, r.stderr)
+	}
+
+	r = runExpect(t, dir, "--check", "--expect", "0.9.1", "--manifest-dir", "crates/a")
+	if r.code != command.ExitRefused ||
+		!strings.Contains(r.stderr, `mirrors do not carry "0.9.1": crates/a/Cargo.toml package.version = "0.9.0"`) {
+		t.Errorf("a disagreeing member: code %d\nstdout: %s\nstderr: %s", r.code, r.stdout, r.stderr)
+	}
+
+	r = runBump(t, dir, bumpHistory(), "--check", "--manifest-dir", "crates/a")
+	if r.code != command.ExitOK || !strings.Contains(r.stdout, judged+"check=ok\nevery mirror carries 0.9.0\n") {
+		t.Errorf("a member at the last release: code %d\nstdout: %s\nstderr: %s", r.code, r.stdout, r.stderr)
+	}
+
+	r = runBump(t, dir, bumpHistory(), "--check", "--manifest-dir", "crates/b")
+	if r.code != command.ExitRefused || !strings.Contains(r.stderr, `crates/b/Cargo.toml package.version = "0.3.0"`) {
+		t.Errorf("a drifted member: code %d\nstdout: %s\nstderr: %s", r.code, r.stdout, r.stderr)
+	}
+}
+
+// TestVirtualRootHasNoRootVersion: each mode that needs the root's one
+// version refuses a virtual workspace, and writes nothing.
+func TestVirtualRootHasNoRootVersion(t *testing.T) {
+	const (
+		refusal = "manifest: a virtual workspace has no root version"
+		member  = refusal + "; judge one member with --manifest-dir"
+	)
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		says string
+	}{
+		{name: "a check", args: []string{"bump", "--check"}, says: member},
+		{name: "a check against a stated version", args: []string{"bump", "--check", "--expect", "0.9.0"}, says: member},
+		{name: "a rewrite", args: []string{"bump"}, says: member},
+		{name: "a release plan", args: []string{"release-plan"}, says: refusal},
+		{name: "a prepared release plan", args: []string{"release-plan", "--prepare"}, says: refusal},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// The citation is a site a rewrite could still move.
+			const citation = "cff-version: 1.2.0\nversion: 0.9.0\ndate-released: 2026-01-01\n"
+
+			dir := virtualRoot(t)
+			clitest.WriteTree(t, dir, map[string]string{"CITATION.cff": citation})
+
+			e := newDeriveTestEnv(t)
+			withHistory(e, bumpHistory(), nil)
+
+			got := e.ran(t, append([]string{verbDerive, tt.args[0], "--git-dir", dir}, tt.args[1:]...))
+			if got.Code != command.ExitRefused || !strings.HasSuffix(got.Stderr, tt.says+"\n") {
+				t.Errorf("code = %d, want %d ending in %q\nstdout: %s\nstderr: %s",
+					got.Code, command.ExitRefused, tt.says, got.Stdout, got.Stderr)
+			}
+
+			after, err := os.ReadFile(filepath.Join(dir, "CITATION.cff"))
+			if err != nil || string(after) != citation {
+				t.Errorf("CITATION.cff = %q, %v, want it untouched", after, err)
+			}
+		})
 	}
 }
 

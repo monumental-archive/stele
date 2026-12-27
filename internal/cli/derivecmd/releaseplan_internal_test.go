@@ -18,6 +18,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/release"
 )
@@ -759,4 +760,206 @@ func TestReleasePlanDatesTheCitation(t *testing.T) {
 	}
 
 	wantFiles(t, dir, mirrors("0.10.0", "0.10.0", "2026-12-01"))
+}
+
+// unpublishedParagraph is what a section says of a base, v0.28.0, that
+// never published.
+const unpublishedParagraph = "\n`v0.28.0` was tagged and never published. This release carries what it held.\n"
+
+// afterTag is a repository released as v0.27.0 and tagged v0.28.0, with
+// one commit since. It is the history stele itself had when v0.28.0's
+// publish run failed (stele#522).
+func afterTag(t *testing.T, message string) *gittest.Repo {
+	t.Helper()
+
+	src := gittest.New(t)
+	land(t, src, "feat: the first release", nil)
+	src.Git("tag", "-a", "v0.27.0", "-m", "v0.27.0")
+	land(t, src, "feat: a thing", map[string]string{
+		"Cargo.toml": "[package]\nname = \"widget\"\nversion = \"0.28.0\"\n",
+	})
+	src.Git("tag", "-a", "v0.28.0", "-m", "v0.28.0")
+	land(t, src, message, nil)
+
+	return src
+}
+
+// A tag that never published is not a release anyone holds, so a range
+// measured from one always releases, and the plan says why.
+func TestReleasePlanOverAnUnpublishedBase(t *testing.T) {
+	t.Parallel()
+
+	const silent = "chore(canon): update the pin"
+
+	patched := release.Bump{Applied: "patch", Requested: "none", UnpublishedBase: true}
+
+	for _, tc := range []struct {
+		name    string
+		message string
+		args    []string
+		version string // empty where nothing is released
+		bump    release.Bump
+	}{
+		{
+			name: "a silent range", message: silent, args: []string{"--unpublished", "v0.28.0"},
+			version: "0.28.1", bump: patched,
+		},
+		{
+			name: "one of several", message: silent, args: []string{"--unpublished", "v0.27.0, v0.28.0"},
+			version: "0.28.1", bump: patched,
+		},
+		{
+			name: "a range that votes", message: "feat: another", args: []string{"--unpublished", "v0.28.0"},
+			version: "0.29.0", bump: release.Bump{Applied: "minor", Requested: "minor", UnpublishedBase: true},
+		},
+		{
+			name: "a declared version", message: silent,
+			args:    []string{"--unpublished", "v0.28.0", "--release-as", "1.0.0"},
+			version: "1.0.0",
+			bump:    release.Bump{Applied: "major", Requested: "none", Declared: true, UnpublishedBase: true},
+		},
+		{name: "no statement", message: silent},
+		{name: "a tag that is not the base", message: silent, args: []string{"--unpublished", "v0.27.0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := deriveIn(t, afterTag(t, tc.message), deriveReleasePlan, tc.args...)
+			if got.code != command.ExitOK {
+				t.Fatalf("release-plan = %d, stderr: %s", got.code, got.stderr)
+			}
+
+			plan, err := jsonx.DecodeBytes[release.Plan]([]byte(got.stdout))
+			if err != nil {
+				t.Fatalf("the emitted plan does not decode: %v\n%s", err, got.stdout)
+			}
+
+			if tc.version == "" {
+				if plan.Release || plan.Bump != nil || plan.Notes != "" {
+					t.Errorf("plan = %s, want no release", got.stdout)
+				}
+
+				return
+			}
+
+			if !plan.Release || plan.Version != tc.version || plan.Bump == nil || *plan.Bump != tc.bump {
+				t.Errorf("plan = %s, want %s by %+v", got.stdout, tc.version, tc.bump)
+			}
+
+			heading, rest, _ := strings.Cut(plan.Notes, "\n")
+			if !strings.HasPrefix(heading, "## "+tc.version) || !strings.HasPrefix(rest, unpublishedParagraph) {
+				t.Errorf("notes =\n%s\nwant the paragraph under the heading", plan.Notes)
+			}
+		})
+	}
+
+	// The key is absent, not false, where the base published.
+	if got := deriveIn(t, afterTag(t, "fix: a thing"), deriveReleasePlan); !strings.Contains(got.stdout,
+		`"bump":{"applied":"patch","requested":"patch","declared":false}`) {
+		t.Errorf("plan = %s, want a bump that says nothing of its base", got.stdout)
+	}
+}
+
+// Every mode reads the statement in one place, so none can cut a
+// release the plan does not.
+func TestDeriveModesAgreeOnAnUnpublishedBase(t *testing.T) {
+	t.Parallel()
+
+	for mode, want := range map[string]string{
+		deriveVersion: "bump=patch (requested none; v0.28.0 was tagged and never published)\n" +
+			"declared=false\nrelease=true\nversion=0.28.1\ntag=v0.28.1\n",
+		deriveBump:  "release=true\nversion=0.28.1\ntag=v0.28.1\nfiles=Cargo.toml\n",
+		deriveNotes: unpublishedParagraph,
+	} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+
+			got := deriveIn(t, afterTag(t, "chore(canon): update the pin"), mode, "--unpublished", "v0.28.0")
+			if got.code != command.ExitOK || !strings.HasSuffix(got.stdout, want) {
+				t.Errorf("derive %s = %d\n%s\nwant it to end\n%s\nstderr: %s",
+					mode, got.code, got.stdout, want, got.stderr)
+			}
+		})
+	}
+}
+
+// The release commit is where a tag job and a mirror check derive again,
+// and its own type is silent. With the statement both still see the
+// release being cut; without it the mirrors are ahead of the last tag,
+// which is drift.
+func TestUnpublishedBaseAtTheReleaseCommit(t *testing.T) {
+	t.Parallel()
+
+	src := afterTag(t, "chore(canon): update the pin")
+	stated := []string{"--unpublished", "v0.28.0"}
+
+	planned := func(args ...string) *release.Plan {
+		t.Helper()
+
+		got := deriveIn(t, src, deriveReleasePlan, append(args, stated...)...)
+
+		plan, err := jsonx.DecodeBytes[release.Plan]([]byte(got.stdout))
+		if err != nil || got.code != command.ExitOK || !plan.Release || plan.Version != "0.28.1" {
+			t.Fatalf("release-plan = %d, %v\n%s\nwant the release of 0.28.1\nstderr: %s",
+				got.code, err, got.stdout, got.stderr)
+		}
+
+		return plan
+	}
+
+	land(t, src, planned("--prepare").Commit.Subject, nil)
+
+	mirror := clitest.MustRead(t, filepath.Join(src.Dir, "Cargo.toml"))
+	if !strings.Contains(mirror, `version = "0.28.1"`) {
+		t.Fatalf("the release commit carries\n%s\nwant the mirror at 0.28.1", mirror)
+	}
+
+	planned()
+
+	pending := deriveIn(t, src, deriveBump, append([]string{"--check"}, stated...)...)
+	if pending.code != command.ExitOK || !strings.Contains(pending.stdout, "\ncheck=pending\n") {
+		t.Errorf("bump --check = %d\n%s\nwant check=pending\nstderr: %s", pending.code, pending.stdout, pending.stderr)
+	}
+
+	const drift = `manifest: mirrors do not carry "0.28.0": Cargo.toml package.version = "0.28.1"` + "\n"
+
+	if got := deriveIn(t, src, deriveBump, "--check"); got.code != command.ExitRefused || got.stderr != drift {
+		t.Errorf("bump --check with no statement = %d, %q; want %d and %q",
+			got.code, got.stderr, command.ExitRefused, drift)
+	}
+}
+
+// A typing error must never read as "none unpublished": the run refuses
+// by the entry's name and derives nothing.
+func TestUnpublishedRefuses(t *testing.T) {
+	t.Parallel()
+
+	src := afterTag(t, "chore(canon): update the pin")
+
+	for stated, want := range map[string]string{
+		"nonsense":        `--unpublished: derive: tag "nonsense" is not in the "v" namespace`,
+		"v0.28.0, v9.9.9": `--unpublished: derive: tag "v9.9.9" is not in this repository`,
+	} {
+		t.Run(stated, func(t *testing.T) {
+			t.Parallel()
+
+			got := deriveIn(t, src, deriveReleasePlan, "--unpublished", stated)
+			if got.code != command.ExitRefused || got.stdout != "" || got.stderr != want+"\n" {
+				t.Errorf("release-plan = %d, %q, %q; want %d and %q", got.code, got.stdout, got.stderr,
+					command.ExitRefused, want)
+			}
+		})
+	}
+
+	t.Run("tags that cannot be listed", func(t *testing.T) {
+		t.Parallel()
+
+		h := bumpHistory()
+		h.allTagsErr = errors.New("git cannot list tags")
+
+		got := runPlan(t, planTree(t, "0.9.0"), h, "--unpublished", "v0.9.0")
+		if want := "git cannot list tags\n"; got.Code != command.ExitRefused || got.Stderr != want {
+			t.Errorf("release-plan = %d, %q; want %d and %q", got.Code, got.Stderr, command.ExitRefused, want)
+		}
+	})
 }

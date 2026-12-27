@@ -286,7 +286,7 @@ func TestDeriveVersionReports(t *testing.T) {
 				commits:  []string{"a"},
 				messages: map[string]string{"a": "feat!: change the shape"},
 			},
-			want: []string{"bump=minor (requested major", "version=0.5.0"},
+			want: []string{"bump=minor (requested major, absorbed by the 0.x rule)\n", "version=0.5.0"},
 		},
 		{
 			name: "another component's namespace",
