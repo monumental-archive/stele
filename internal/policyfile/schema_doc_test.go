@@ -8,10 +8,9 @@
 package policyfile_test
 
 import (
-	"os"
-	"regexp"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/jsonx"
 	"github.com/monumental-archive/stele/internal/policyfile"
 )
@@ -31,14 +30,15 @@ import (
 func TestSchemaDocExamplesLoad(t *testing.T) {
 	t.Parallel()
 
-	doc, err := os.ReadFile("../../docs/policy-schema.md")
-	if err != nil {
-		t.Fatalf("reading the schema document: %v", err)
+	const schema = "../../docs/policy-schema.md"
+
+	fragments := clitest.Tagged(t, schema, "json policy-fragment")
+	if len(fragments) < 2 {
+		t.Fatalf("found %d `json policy-fragment` example(s), want at least the roots-of-trust and claims sections",
+			len(fragments))
 	}
 
-	host, fragments := docExamples(t, string(doc))
-
-	composed := host
+	composed := clitest.Fence(t, schema, "json policy")
 
 	for _, f := range fragments {
 		composed = splice(t, composed, f)
@@ -59,57 +59,21 @@ func TestSchemaDocExamplesLoad(t *testing.T) {
 	}
 }
 
-// fragment is one member-list example and the object it belongs to —
-// the empty path being the document root.
-type fragment struct {
-	path string
-	body string
-}
-
-// docExamples reads the tagged fences, refusing a document that
-// carries too few: deleting the examples must fail loudly rather than
-// leave a test that checks nothing.
-func docExamples(t *testing.T, doc string) (string, []fragment) {
-	t.Helper()
-
-	hostRE := regexp.MustCompile("(?s)```json policy\n(.*?)```")
-	fragRE := regexp.MustCompile("(?s)```json policy-fragment ?(\\S*)\n(.*?)```")
-
-	hosts := hostRE.FindAllStringSubmatch(doc, -1)
-	if len(hosts) != 1 {
-		t.Fatalf("found %d `json policy` document example(s), want exactly the one the shape section teaches",
-			len(hosts))
-	}
-
-	frags := fragRE.FindAllStringSubmatch(doc, -1)
-	if len(frags) < 2 {
-		t.Fatalf("found %d `json policy-fragment` example(s), want at least the roots-of-trust and claims sections",
-			len(frags))
-	}
-
-	out := make([]fragment, 0, len(frags))
-	for _, m := range frags {
-		out = append(out, fragment{path: m[1], body: m[2]})
-	}
-
-	return hosts[0][1], out
-}
-
-// splice merges one fragment's members into the document at its
-// declared path. A fragment naming an object the document does not
-// carry is a fence pointing at nothing — a doc defect, not a silent
-// no-op.
-func splice(t *testing.T, document string, f fragment) string {
+// splice merges one fragment's members into the document at the object
+// its fence names after the tag, no name being the document root. A
+// fragment naming an object the document does not carry is a fence
+// pointing at nothing: a doc defect, not a silent no-op.
+func splice(t *testing.T, document string, f clitest.Block) string {
 	t.Helper()
 
 	host := decodeObject(t, document, "the document example")
-	members := decodeObject(t, "{"+f.body+"}", "the "+f.path+" fragment")
+	members := decodeObject(t, "{"+f.Body+"}", "the "+f.Rest+" fragment")
 
 	target := host
-	if f.path != "" {
-		nested, ok := host[f.path].(map[string]any)
+	if f.Rest != "" {
+		nested, ok := host[f.Rest].(map[string]any)
 		if !ok {
-			t.Fatalf("the fragment names %q, which the document example does not carry as an object", f.path)
+			t.Fatalf("the fragment names %q, which the document example does not carry as an object", f.Rest)
 		}
 
 		target = nested

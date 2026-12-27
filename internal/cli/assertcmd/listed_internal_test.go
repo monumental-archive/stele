@@ -65,14 +65,23 @@ func listedSnapshot(t *testing.T, names, attested []string, lost string) string 
 	return dir
 }
 
-// guidePolicy is the policy docs/adoption.md gives for auditing one
-// repository, with build gaining the members given.
-func guidePolicy(t *testing.T, members string) string {
+// guidePolicy is the policy docs/adoption.md gives one repository, which
+// says what its build claims. Without claims it says nothing of that.
+func guidePolicy(t *testing.T, claims bool) string {
 	t.Helper()
 
-	guide := clitest.Fences(t, "../../../docs/adoption.md", "json policy-release-auditor")[0]
+	doc := clitest.PolicyObject(t, clitest.Fence(t, "../../../docs/adoption.md", "json policy-single"))
 
-	return clitest.WritePolicy(t, strings.Replace(guide, `"build": {`, `"build": {`+members, 1))
+	build, ok := doc["build"].(map[string]any)
+	if !ok || build["artifacts"] == nil {
+		t.Fatalf("build = %v, want the guide's claim of artifacts", doc["build"])
+	}
+
+	if !claims {
+		delete(build, "artifacts")
+	}
+
+	return clitest.WritePolicy(t, string(clitest.MustMarshal(t, doc)))
 }
 
 // TestAssertEvidenceOverAReleaseWithNoManifest: the guide's own policy
@@ -81,10 +90,11 @@ func guidePolicy(t *testing.T, members string) string {
 func TestAssertEvidenceOverAReleaseWithNoManifest(t *testing.T) {
 	const line = "assert: evidence: the policy declares no evidence section; each release is judged by "
 
-	both := []string{"app.tar.gz", "install.sh"}
+	both := []string{"widget-v1.0.0-linux.tar.gz", "install.sh"}
 
 	for _, tt := range []struct {
-		name, members   string
+		name            string
+		claims          bool
 		attested        []string
 		lost            string
 		code            int
@@ -99,19 +109,19 @@ func TestAssertEvidenceOverAReleaseWithNoManifest(t *testing.T) {
 			ending: "what the forge lists\n", subject: "listing",
 		},
 		{
-			name: "one the build does not claim has none", members: `"artifacts": ["*.tar.gz"], `, attested: both[:1],
+			name: "one the build does not claim has none", claims: true, attested: both[:1],
 			code:   command.ExitOK,
 			ending: "the artifacts build.artifacts names among what the forge lists\n", subject: "declared",
 		},
 		{
-			name: "one cannot be read", attested: both, lost: "app.tar.gz", code: command.ExitBlind,
+			name: "one cannot be read", attested: both, lost: both[0], code: command.ExitBlind,
 			ending: "what the forge lists\n",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newAssertEnv(clitest.NewEnv(t))
 			args := []string{
-				"assert", "evidence", "--repo", "acme/widget", "--policy", guidePolicy(t, tt.members),
+				"assert", "evidence", "--repo", "acme/widget", "--policy", guidePolicy(t, tt.claims),
 				"--snapshot", listedSnapshot(t, both, tt.attested, tt.lost), "--json",
 			}
 

@@ -105,8 +105,8 @@ func publishing() *publishingForge {
 	}
 }
 
-// listedRun is one audit of acme/widget, or of an organisation, under a policy with no evidence
-// section.
+// listedRun is one audit of acme/widget, or of an organisation, under a
+// policy with no evidence section.
 type listedRun struct {
 	forge *publishingForge
 	// org are the organisation's repositories, none for acme/widget alone.
