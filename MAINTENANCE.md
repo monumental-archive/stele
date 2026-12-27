@@ -38,7 +38,7 @@ the same statement as this one and tested against it.
 | `stele derive` | facts turned into claims |
 | `stele derive version` | the release a history's conventional commits call for, within one tag namespace; `--compat-record` names tracked files of promises, and a line lost from one since the last release asks for a major; `--release-as` declares one instead, judged against the derived base and the names the namespace has taken |
 | `stele derive notes` | that release's changelog section, printed or spliced into a file |
-| `stele derive bump` | that release's version written into the tree's version mirrors; `--check` asserts them instead |
+| `stele derive bump` | that release's version written into the tree's version mirrors; `--check` asserts them instead. The kinds of tree it knows are `cargo-workspace`, `cargo-package`, `cargo-virtual-workspace` (no root version, so only `--check --manifest-dir` judges it) and `none` |
 | `stele derive release-plan` | the release decisions as one document a forge executor runs: version, notes, commit contents, branch, tag; `--prepare` writes the tree it names |
 | `stele derive commit` | how the engine reads one commit message, from `--message-file` and with no repository: type, scope, whether it declares a break, the bump it votes for before the 0.x rule, and a `cut=` line for each footer that may have cut a changelog entry short |
 | `stele derive sbom` | an artifact's inventory (SPDX 2.3), or the release view folded from per-artifact documents |

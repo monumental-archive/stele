@@ -2,6 +2,7 @@ package manifest_test
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -40,6 +41,8 @@ version: 0.9.0
 date-released: 2026-01-01
 `
 
+// TestDetectKinds: each kind whose root can state a version, which
+// DetectRoot answers as Detect does.
 func TestDetectKinds(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -75,13 +78,19 @@ func TestDetectKinds(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			set, err := manifest.Detect(tree(t, tc.files))
+			dir := tree(t, tc.files)
+
+			set, err := manifest.Detect(dir)
 			if err != nil {
 				t.Fatalf("Detect: %v", err)
 			}
 
 			if set.Kind != tc.kind {
 				t.Errorf("Kind = %q, want %q", set.Kind, tc.kind)
+			}
+
+			if root, rerr := manifest.DetectRoot(dir); rerr != nil || !reflect.DeepEqual(root, set) {
+				t.Errorf("DetectRoot = %+v, %v, want what Detect answers: %+v", root, rerr, set)
 			}
 
 			if len(set.Sites) != tc.sites {
@@ -99,7 +108,7 @@ func TestDetectRefuses(t *testing.T) {
 	}{
 		{
 			name:  "a Cargo.toml with no version anywhere",
-			files: map[string]string{"Cargo.toml": "[workspace]\nmembers = []\n"},
+			files: map[string]string{"Cargo.toml": "[package]\nname = \"demo\"\n"},
 			match: "neither",
 		},
 		{
@@ -132,6 +141,97 @@ func TestDetectRefuses(t *testing.T) {
 			_, err := manifest.Detect(tree(t, tc.files))
 			if err == nil || !strings.Contains(err.Error(), tc.match) {
 				t.Fatalf("Detect() error = %v, want a refusal mentioning %q", err, tc.match)
+			}
+		})
+	}
+}
+
+// TestDetectVirtualWorkspace: a root that declares a workspace and
+// states no version is its own kind, by each way TOML declares the
+// table, and its manifest holds no site. Without the table it is a
+// shape nobody knows, and a caller that needs the root's version is
+// refused either way.
+func TestDetectVirtualWorkspace(t *testing.T) {
+	t.Parallel()
+
+	const (
+		virtual = "manifest: a virtual workspace has no root version"
+		unknown = "manifest: Cargo.toml carries neither workspace.package.version nor package.version; " +
+			"an unknown manifest shape is added at the kind, not guessed at"
+	)
+
+	for _, tt := range []struct {
+		name  string
+		files map[string]string
+		// fields are the sites Detect returns.
+		fields []string
+		// refusal is Detect's own, and rootRefusal is DetectRoot's.
+		refusal, rootRefusal string
+	}{
+		{
+			name:        "a bare header",
+			files:       map[string]string{"Cargo.toml": "[workspace]\n"},
+			rootRefusal: virtual,
+		},
+		{
+			name:        "dotted keys and no header",
+			files:       map[string]string{"Cargo.toml": "workspace.members = [\"crates/*\"]\n"},
+			rootRefusal: virtual,
+		},
+		{
+			name: "constraints on members are each member's version",
+			files: map[string]string{
+				"Cargo.toml": "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\n" +
+					"a = { path = \"crates/a\", version = \"0.3.0\" }\nb = { path = \"crates/b\", version = \"1.2.0\" }\n",
+			},
+			rootRefusal: virtual,
+		},
+		{
+			name:        "a citation beside it keeps its own site",
+			files:       map[string]string{"Cargo.toml": "[workspace]\n", "CITATION.cff": citationCff},
+			fields:      []string{"version"},
+			rootRefusal: virtual,
+		},
+		{
+			name:    "neither version and no workspace",
+			files:   map[string]string{"Cargo.toml": "[profile.release]\nlto = true\n"},
+			refusal: unknown, rootRefusal: unknown,
+		},
+		{
+			name:    "neither version and a table nobody knows",
+			files:   map[string]string{"Cargo.toml": "[workspaces]\nmembers = [\"crates/*\"]\n"},
+			refusal: unknown, rootRefusal: unknown,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := tree(t, tt.files)
+
+			if set, err := manifest.DetectRoot(root); set != nil || err == nil || err.Error() != tt.rootRefusal {
+				t.Errorf("DetectRoot = %+v, %v, want the refusal %q", set, err, tt.rootRefusal)
+			}
+
+			set, err := manifest.Detect(root)
+			if tt.refusal != "" {
+				if set != nil || err == nil || err.Error() != tt.refusal {
+					t.Errorf("Detect = %+v, %v, want the refusal %q", set, err, tt.refusal)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("Detect = %v", err)
+			}
+
+			var fields []string
+			for _, site := range set.Sites {
+				fields = append(fields, site.Field)
+			}
+
+			if set.Kind != "cargo-virtual-workspace" || !slices.Equal(fields, tt.fields) {
+				t.Errorf("Detect = %s with sites %q, want cargo-virtual-workspace with %q", set.Kind, fields, tt.fields)
 			}
 		})
 	}

@@ -3,6 +3,7 @@
 // the git history. A Cargo workspace
 // mirrors it into `[workspace.package] version` and into the internal
 // path-dependency constraints; a single crate into `[package] version`;
+// a virtual workspace into no root field at all, only its members' own;
 // a citation file into CITATION.cff's `version:`. At release time every
 // copy must equal the derived truth.
 //
@@ -58,6 +59,14 @@ const (
 	// `path`: a single crate's path dependencies are other projects with
 	// their own versions, not members inheriting this one.
 	KindCargoPackage = "cargo-package"
+
+	// KindCargoVirtualWorkspace is a root with a `[workspace]` table and
+	// neither `workspace.package.version` nor `package.version`: each
+	// member states a version of its own, and the root none. Its manifest
+	// holds no version site. The constraints in `[workspace.dependencies]`
+	// are not sites either: each follows one member's version, not one
+	// the root releases.
+	KindCargoVirtualWorkspace = "cargo-virtual-workspace"
 
 	// KindNone is a tree with no manifest: tags are the only source and
 	// the release commit carries no version rewrite. A legitimate answer,
@@ -139,6 +148,27 @@ type Set struct {
 
 	root  string
 	files map[string][]byte
+}
+
+// ErrVirtualWorkspace refuses a virtual workspace to a caller that
+// needs the one version of a tree's root.
+var ErrVirtualWorkspace = errors.New("manifest: a virtual workspace has no root version")
+
+// DetectRoot is Detect for a caller that reads or writes the one
+// version of the tree's root. A virtual workspace has none, and is
+// refused with ErrVirtualWorkspace: its set holds no Cargo site, and a
+// caller that went on would take it for a tree with nothing to rewrite.
+func DetectRoot(root string) (*Set, error) {
+	set, err := Detect(root)
+	if err != nil {
+		return nil, err
+	}
+
+	if set.Kind == KindCargoVirtualWorkspace {
+		return nil, ErrVirtualWorkspace
+	}
+
+	return set, nil
 }
 
 // Detect reads the tree and returns its version mirrors.

@@ -78,12 +78,10 @@ func runDeriveBump(ctx context.Context, e *deriveEnv, da *deriveArgs, out *comma
 		return runBumpCheck(d, set, out)
 	}
 
-	set, err := manifest.Detect(da.gitDir)
+	set, err := rootMirrors(da.gitDir, out)
 	if err != nil {
 		return err
 	}
-
-	out.Logf("kind=%s", set.Kind)
 
 	next, releases := d.decision.Next()
 	if !releases {
@@ -132,16 +130,16 @@ func runDeriveBump(ctx context.Context, e *deriveEnv, da *deriveArgs, out *comma
 // mirrors, or — with a manifest directory — that package's version
 // alone, the root's mirrors held only to agree with each other.
 func judgedMirrors(root, manifestDir string, out *command.Latch) (*manifest.Set, error) {
+	if manifestDir == "" {
+		return rootMirrors(root, out)
+	}
+
 	set, err := manifest.Detect(root)
 	if err != nil {
 		return nil, err
 	}
 
 	out.Logf("kind=%s", set.Kind)
-
-	if manifestDir == "" {
-		return set, nil
-	}
 
 	if aerr := set.Agree(); aerr != nil {
 		return nil, aerr
@@ -155,6 +153,24 @@ func judgedMirrors(root, manifestDir string, out *command.Latch) (*manifest.Set,
 	out.Logf("judging %s", member)
 
 	return &manifest.Set{Kind: set.Kind, Sites: []manifest.Site{member}}, nil
+}
+
+// rootMirrors is the mirrors of the tree's one root version, for a
+// rewrite and for a check that names no member. A virtual workspace is
+// refused with the one judgement bump has for it.
+func rootMirrors(root string, out *command.Latch) (*manifest.Set, error) {
+	set, err := manifest.DetectRoot(root)
+	if errors.Is(err, manifest.ErrVirtualWorkspace) {
+		return nil, fmt.Errorf("%w; judge one member with --manifest-dir", err)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	out.Logf("kind=%s", set.Kind)
+
+	return set, nil
 }
 
 // runBumpExpect holds the judged mirrors against a stated version. An
