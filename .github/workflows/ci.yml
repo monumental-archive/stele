@@ -43,5 +43,5 @@ jobs:
       # the coverage-upload job skips clean on an absent token, so this
       # line is safe to carry ahead of the enrolment web steps.
       codecov-token: ${{ secrets.CODECOV_TOKEN }}
-    uses: monumental-archive/.github/.github/workflows/ci.yml@1797baabe71384741bc5538d45912efdb4e9b3ed # v5.3.5
+    uses: monumental-archive/.github/.github/workflows/ci.yml@7011480db72f390b30f2f08ee30ebe4de7167493 # v5.4.0
 ...
