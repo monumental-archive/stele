@@ -32,6 +32,7 @@ func Fence(tb testing.TB, path, info string) string {
 	tb.Helper()
 
 	fences := Fences(tb, path, info)
+	//mutants:equivalent conditional_binary 5 > != Fences refuses a document with none
 	if len(fences) > 1 {
 		tb.Fatalf("%s holds %d ```%s fences, want one", path, len(fences), info)
 	}
