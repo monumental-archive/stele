@@ -1,0 +1,136 @@
+# Verify a release that already exists, from a workflow that depends on
+# it (stele#386): one `stele verify <mode>`, run by the stele this
+# action is pinned at.
+#
+# The action judges nothing. It builds the binary from its own commit,
+# so there is no download to verify and no version that could disagree
+# with the pin; it hands the inputs to stele; and the verdict, the words
+# and the exit status are stele's. A mode or a repository stele would
+# refuse is refused by stele.
+#
+# The job needs `contents: read` and `attestations: read`. Nothing is
+# signed, uploaded or written back.
+---
+name: verify
+description: >-
+  Verify a published release's evidence with stele, built from the
+  commit this action is pinned at
+inputs:
+  repository:
+    description: >-
+      The repository whose release is verified, as owner/name
+    required: true
+  tag:
+    description: >-
+      The release's tag
+    required: true
+  mode:
+    description: >-
+      "release" verifies every attestation of the release; "vsa"
+      verifies the verdict its publisher signed
+    required: true
+  policy-path:
+    description: >-
+      Path of the policy document: in policy-repository where that is
+      given, else in the caller's workspace
+    required: true
+  policy-repository:
+    description: >-
+      The repository that holds the policy, as owner/name, checked out
+      under .stele-policy in the workspace. Given with policy-ref or
+      not at all
+    required: false
+  policy-ref:
+    description: >-
+      The commit policy-repository is read at, as its full 40-hex sha
+    required: false
+  subjects:
+    description: >-
+      Workspace path of a sha256sum list of the release's subjects.
+      Absent, stele reads them from the release
+    required: false
+  token:
+    description: >-
+      Token for the forge reads; the job's own suffices for public
+      repositories
+    required: false
+    default: ${{ github.token }}
+outputs:
+  status:
+    description: >-
+      stele's exit status: 0 verified, 1 refused, 2 invoked wrong, 3
+      its output could not be written, 4 it could not see enough to
+      judge. Empty where stele never ran
+    value: ${{ steps.verify.outputs.status }}
+runs:
+  using: composite
+  steps:
+    # A branch or a tag moves, so a policy read at one is not the policy
+    # that was reviewed.
+    - name: Refuse a policy that is not pinned
+      shell: bash
+      env:
+        POLICY_REPOSITORY: ${{ inputs.policy-repository }}
+        POLICY_REF: ${{ inputs.policy-ref }}
+      run: |
+        set -euo pipefail
+        if [[ -n ${POLICY_REPOSITORY} && -z ${POLICY_REF} ]]; then
+          echo "::error::policy-repository is given without policy-ref"
+          exit 1
+        elif [[ -z ${POLICY_REPOSITORY} && -n ${POLICY_REF} ]]; then
+          echo "::error::policy-ref is given without policy-repository"
+          exit 1
+        elif [[ -n ${POLICY_REF} && ! ${POLICY_REF} =~ ^[[:xdigit:]]{40}$ ]]; then
+          echo "::error::policy-ref is not a full 40-hex commit"
+          exit 1
+        fi
+
+    - name: Check out the policy's repository
+      if: ${{ inputs.policy-repository != '' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: ${{ inputs.policy-repository }}
+        ref: ${{ inputs.policy-ref }}
+        path: .stele-policy
+        token: ${{ inputs.token }}
+        persist-credentials: false
+
+    - name: Set up the Go stele builds with
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ github.action_path }}/../../go.mod
+        cache: false
+
+    - name: Build stele from this action's commit
+      shell: bash
+      env:
+        CGO_ENABLED: "0"
+        GOTOOLCHAIN: local
+      run: |
+        set -euo pipefail
+        cd "${GITHUB_ACTION_PATH}/../.."
+        go build -trimpath -o "${RUNNER_TEMP}/stele-verify/" ./cmd/stele
+
+    # stele's status outlives the lines after it: the summary and the
+    # output are written for a refusal as they are for a pass.
+    - name: Verify the release
+      id: verify
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        MODE: ${{ inputs.mode }}
+        REPOSITORY: ${{ inputs.repository }}
+        TAG: ${{ inputs.tag }}
+        POLICY: ${{ inputs.policy-repository != '' && '.stele-policy/' || '' }}${{ inputs.policy-path }}
+        SUBJECTS: ${{ inputs.subjects }}
+      run: |
+        set -euo pipefail
+        PATH="${RUNNER_TEMP}/stele-verify:${PATH}"
+        status=0
+        echo '~~~text' >> "${GITHUB_STEP_SUMMARY}"
+        stele verify "${MODE}" --policy "${POLICY}" --repo "${REPOSITORY}" --tag "${TAG}" \
+          ${SUBJECTS:+--subjects "${SUBJECTS}"} 2>&1 | tee -a "${GITHUB_STEP_SUMMARY}" || status=$?
+        echo '~~~' >> "${GITHUB_STEP_SUMMARY}"
+        echo "status=${status}" >> "${GITHUB_OUTPUT}"
+        exit "${status}"
+...

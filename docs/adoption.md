@@ -225,6 +225,31 @@ walks what `source` protects, and every one of them enumerates through
 }
 ```
 
+### Checking a release in a workflow
+
+To verify a release you depend on, yours or anyone's, one step does it.
+The action builds stele from the commit you pin it at, runs one
+`stele verify`, and fails the job when stele does:
+
+```yaml
+permissions:
+  contents: read
+  attestations: read
+steps:
+  - uses: monumental-archive/stele/actions/verify@<commit>
+    with:
+      repository: them/theirs
+      tag: v1.2.3
+      mode: release
+      policy-repository: you/yours
+      policy-ref: <commit>
+      policy-path: policy.json
+```
+
+Those two permissions are all it needs. `mode` is `release` or `vsa`.
+`policy-ref` is a full commit; leave it and `policy-repository` out to
+read the policy from a workspace you have already checked out.
+
 ### Keeping the policy loadable across a pin bump
 
 Your policy is committed beside a pinned stele, and a breaking release
