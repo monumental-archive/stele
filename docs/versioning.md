@@ -150,6 +150,37 @@ adopter whose notes are at version 3 names that predicate `/v3` in
 its own namespace. This is a mirror, not a naming mandate: the
 namespace and spelling are the adopter's, only the number is fixed.
 
+## Where a tree mirrors its release version
+
+A release's version comes from the git history, and a tree's manifests
+mirror it. `derive bump` names the kind of tree it found (`kind=`), and
+the kind says which fields are mirrors:
+
+| kind | the root's mirrors |
+| --- | --- |
+| `cargo-workspace` | `workspace.package.version`, and the `version` of each `[workspace.dependencies]` entry that has a `path` |
+| `cargo-package` | `package.version` |
+| `cargo-virtual-workspace` | none: a `[workspace]` table with neither version above, whose members each state their own |
+| `none` | none: there is no `Cargo.toml`, and tags are the only version source |
+
+A root `CITATION.cff` adds its `version` under every kind.
+
+A virtual workspace has no root version, so every mode that needs one
+refuses it: a rewrite, `--check` and `--expect` without
+`--manifest-dir`, `derive release-plan`, and the `--machinery-tree` of
+`emit manifest`. One member is judged by its own version:
+
+```console
+$ stele derive bump --git-dir . --check --expect 0.9.0 --manifest-dir crates/a
+kind=cargo-virtual-workspace
+judging crates/a/Cargo.toml package.version = "0.9.0"
+check=ok
+every judged mirror carries 0.9.0
+```
+
+`--manifest-dir` judges and never writes. Writing a member's version is
+not built.
+
 ## Explicitly out of scope
 
 `in-toto.io/Statement/v1`, `slsa.dev/provenance/v1`,
