@@ -97,11 +97,12 @@ takes --policy --classes --repo --version --created --out-dir
 [--minor-types --silent-types]; the other
 derive modes take --git-dir [--ref
 --tag-prefix --paths --compat-record... --minor-types
---silent-types --zero-major-bumps-minor --release-as]; notes adds [--groups
---group-order --breaking-group --compare-url --release-url --pull-url
---date --changelog]; bump adds [--check --date --expect
---manifest-dir], and under a cargo-virtual-workspace root, which has no
-version, judges one member with --check --manifest-dir; release-plan takes the
+--silent-types --zero-major-bumps-minor --unpublished --release-as];
+notes adds [--groups --group-order --breaking-group --compare-url
+--release-url --pull-url --date --changelog]; bump adds [--check
+--date --expect --manifest-dir], and under a cargo-virtual-workspace
+root, which has no version, judges one member with --check
+--manifest-dir; release-plan takes the
 notes flags plus [--branch --staging --subject --also --prepare --out].
 
 exit codes: 0 success; 1 refused — a judgment that found divergence,

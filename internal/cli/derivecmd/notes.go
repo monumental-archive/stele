@@ -137,13 +137,18 @@ func renderNotes(ctx context.Context, da *deriveArgs, d *derived) (string, error
 		}
 	}
 
-	return notes.Render(derive.Release{
+	rel := &derive.Release{
 		Version:   next,
 		Previous:  d.base.Version,
 		TagPrefix: da.prefix,
 		Date:      date,
 		Records:   d.records,
-	}, d.commits)
+	}
+	if d.base.Unpublished {
+		rel.Unpublished = d.base.Tag
+	}
+
+	return notes.Render(rel, d.commits)
 }
 
 // splice inserts the section above the newest one already in the file.

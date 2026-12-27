@@ -28,6 +28,7 @@ package derive
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -88,10 +89,38 @@ func Tag(prefix string, version *semver.Version) string { return prefix + versio
 // parse produced is reading a derivation's own inverse back as
 // evidence. What was read is what is reported. Empty exactly when
 // Version is nil.
+//
+// Unpublished is the caller's fact, set by MarkUnpublished: Tag was
+// tagged and never published, so nobody received what it holds.
 type Base struct {
-	Version *semver.Version
-	Tag     string
-	Skipped []string
+	Version     *semver.Version
+	Tag         string
+	Skipped     []string
+	Unpublished bool
+}
+
+// MarkUnpublished marks the base as never published when stated, the
+// tags the caller says never were, holds its tag. Which tags those are
+// is a forge's knowledge, and this package has none.
+//
+// Every entry is judged first, whether or not it is the base's: each is
+// a version tag in the namespace, and one of tags, which is every tag in
+// the repository and not only those the ref reaches. A typing error must
+// never read as "none unpublished".
+func (b Base) MarkUnpublished(prefix string, stated, tags []string) (Base, error) {
+	for _, tag := range stated {
+		if _, err := ParseTag(prefix, tag); err != nil {
+			return Base{}, err
+		}
+
+		if !slices.Contains(tags, tag) {
+			return Base{}, fmt.Errorf("derive: tag %q is not in this repository", tag)
+		}
+	}
+
+	b.Unpublished = slices.Contains(stated, b.Tag)
+
+	return b, nil
 }
 
 // Namespace is a tag list read as one namespace: every version it
@@ -333,11 +362,16 @@ func (d *Decision) Next() (*semver.Version, bool) {
 // that read the history. The consequence is worth stating plainly: a
 // breaking change described only in prose is invisible to every
 // implementation of this format, this one included.
-func (r Rules) Decide(base *semver.Version, commits []convcommit.Commit, records []Record) (Decision, error) {
+//
+// A base that never published always releases. What it held reached
+// nobody, so a range that asks for nothing still has that to carry, and
+// a patch is applied. Requested stays what the range said.
+func (r Rules) Decide(from Base, commits []convcommit.Commit, records []Record) (Decision, error) {
 	if !r.valid {
 		return Decision{}, errors.New("derive: rules were not built by NewRules")
 	}
 
+	base := from.Version
 	if base == nil {
 		return Decision{}, errors.New("derive: no base version to measure the range from")
 	}
@@ -371,6 +405,10 @@ func (r Rules) Decide(base *semver.Version, commits []convcommit.Commit, records
 	//mutants:equivalent conditional_binary 51 == >= no bump is larger than a major
 	if r.zeroMajorBumpsMinor && base.Major() == 0 && applied == BumpMajor {
 		applied = BumpMinor
+	}
+
+	if from.Unpublished {
+		applied = max(applied, BumpPatch)
 	}
 
 	return Decision{

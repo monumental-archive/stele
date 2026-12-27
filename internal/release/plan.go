@@ -89,13 +89,18 @@ type Refusal struct {
 }
 
 // Bump reports what moved and what the range asked for. They differ
-// when the 0.x rule absorbed a break, or when a human declared the
-// number (stele#146) — and a reader shown only what moved would
-// conclude the commits asked for it.
+// when the 0.x rule absorbed a break, when the base never published and
+// the range asked for nothing, or when a human declared the number
+// (stele#146) — and a reader shown only what moved would conclude the
+// commits asked for it.
 type Bump struct {
 	Applied   string `json:"applied"`
 	Requested string `json:"requested"`
 	Declared  bool   `json:"declared"`
+	// UnpublishedBase is whether the caller stated that the base was
+	// tagged and never published, which releases a patch where the range
+	// requested nothing.
+	UnpublishedBase bool `json:"unpublished_base,omitempty"`
 }
 
 // Commit is the release commit's contents. Additions and deletions are
@@ -146,6 +151,9 @@ type Inputs struct {
 	// version decision.
 	AppliedBump, RequestedBump string
 	Declared                   bool
+	// UnpublishedBase is whether Base was tagged and never published, by
+	// the caller's statement.
+	UnpublishedBase bool
 	// Records are the compatibility records the decision was measured
 	// against, nil where the caller declared none.
 	Records []derive.Record
@@ -222,7 +230,10 @@ func Assemble(in *Inputs) (*Plan, error) {
 	return &Plan{
 		Release: true,
 		Version: version, Base: base, Tag: tag,
-		Bump:    &Bump{Applied: in.AppliedBump, Requested: in.RequestedBump, Declared: in.Declared},
+		Bump: &Bump{
+			Applied: in.AppliedBump, Requested: in.RequestedBump, Declared: in.Declared,
+			UnpublishedBase: in.UnpublishedBase,
+		},
 		Records: in.Records,
 		Notes:   in.Notes,
 		Commit:  commit,

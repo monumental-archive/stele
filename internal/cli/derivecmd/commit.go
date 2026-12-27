@@ -85,7 +85,7 @@ func runDeriveCommit(ca *commitArgs, out *command.Latch) error {
 		return nil
 	}
 
-	decision, err := rules.Decide(derive.Unreleased(), []convcommit.Commit{commit}, nil)
+	decision, err := rules.Decide(derive.Base{Version: derive.Unreleased()}, []convcommit.Commit{commit}, nil)
 	//mutants:unreachable empty_block 16 {...} {} Decide cannot fail on built rules and a release base
 	if err != nil {
 		return err
