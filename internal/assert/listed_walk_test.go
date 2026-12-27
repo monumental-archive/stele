@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -43,7 +44,7 @@ func (f *publishingForge) ReleaseTags(context.Context, string, string) ([]string
 }
 
 func (f *publishingForge) ReleaseAssets(ctx context.Context, owner, repo, tag string) ([]gh.ReleaseAsset, error) {
-	f.listed = append(f.listed, tag)
+	f.listed = append(f.listed, repo+"@"+tag)
 
 	return f.listingForge.ReleaseAssets(ctx, owner, repo, tag)
 }
@@ -104,12 +105,15 @@ func publishing() *publishingForge {
 	}
 }
 
-// listedRun is one audit of acme/widget under a policy with no evidence
+// listedRun is one audit of acme/widget, or of an organisation, under a policy with no evidence
 // section.
 type listedRun struct {
-	forge  *publishingForge
+	forge *publishingForge
+	// org are the organisation's repositories, none for acme/widget alone.
+	org    []string
 	starts assert.ReleaseStarts
-	// claims are build.artifacts entries.
+	// claims are build.artifacts entries: nil is a policy with no build
+	// section, and empty one whose build section names no artifacts.
 	claims []string
 	// deep is full depth's engine, nil for presence depth; verdict
 	// declares trust.verdict, and signer is the provenance signer.
@@ -156,9 +160,14 @@ func (r *listedRun) run(t *testing.T) (*report.Report, error) {
 		t.Fatal(err)
 	}
 
+	pop := repoPop(t, "acme/widget")
+	if r.org != nil {
+		pop = orgPop(t, &fakeForge{repos: r.org}, nil)
+	}
+
 	return assert.Evidence(
-		t.Context(), pol, repoPop(t, "acme/widget"), r.forge, nil, report.NewJournal(debts...), nil, full,
-		func(format string, _ ...any) { r.said = append(r.said, format) },
+		t.Context(), pol, pop, r.forge, nil, report.NewJournal(debts...), nil, full,
+		func(format string, args ...any) { r.said = append(r.said, fmt.Sprintf(format, args...)) },
 	)
 }
 
@@ -239,6 +248,8 @@ func TestListedWalkFindings(t *testing.T) {
 		run  listedRun
 		// want is each finding as `assertion: detail`.
 		want []string
+		// unasked is whether the engine is to be asked nothing at all.
+		unasked bool
 	}{
 		{
 			name: "an artifact with provenance nowhere", run: listedRun{forge: withScript()},
@@ -271,7 +282,7 @@ func TestListedWalkFindings(t *testing.T) {
 		{
 			name: "a claim that names no asset",
 			run:  listedRun{forge: publishing(), claims: []string{"{repo}-*"}, deep: &fakeDeep{}},
-			want: []string{"provenance: build.artifacts entry widget-* names no asset of acme/widget@v1.0.0"},
+			want: []string{"provenance: build.artifacts entry widget-* names no asset of acme/widget@v1.0.0"}, unasked: true,
 		},
 		{
 			name: "a release the verifier refuses", run: listedRun{
@@ -287,6 +298,7 @@ func TestListedWalkFindings(t *testing.T) {
 			},
 			want: []string{"deep: no evidence.publish is declared and the signer identity is not templated — the release" +
 				" workflow is undeclared, so the pins cannot be derived; the publisher's policy declares it"},
+			unasked: true,
 		},
 		{name: "a verdict that verifies", run: listedRun{forge: publishing(), deep: &fakeDeep{}, verdict: true}},
 		{
@@ -308,6 +320,10 @@ func TestListedWalkFindings(t *testing.T) {
 			var got []string
 			for _, f := range rep.Findings() {
 				got = append(got, f.Assertion+": "+f.Detail)
+			}
+
+			if tt.unasked && len(tt.run.deep.released)+len(tt.run.deep.judged) != 0 {
+				t.Error("the engine was asked about a release with nothing to verify it by")
 			}
 
 			if !slices.Equal(got, tt.want) || rep.Passed() != (tt.want == nil) {
@@ -351,7 +367,12 @@ func TestListedWalkReadsWhatTheReleaseCarries(t *testing.T) {
 		name, proof, want string
 		// handed is how many bundles full depth gives the engine.
 		handed int
+		// stored are the files the store holds provenance for too.
+		stored []string
 	}{
+		{
+			name: "in both places", proof: over("a.tar.gz"), stored: []string{"a.tar.gz", "b.tar.gz"}, handed: 1,
+		},
 		{name: "one bundle over both", proof: over("a.tar.gz", "b.tar.gz"), handed: 1},
 		{name: "one a line", proof: over("a.tar.gz") + "\n" + over("b.tar.gz") + "\n", handed: 2},
 		{name: "a bundle over one alone", proof: over("a.tar.gz"), want: bare("b.tar.gz"), handed: 1},
@@ -382,6 +403,7 @@ func TestListedWalkReadsWhatTheReleaseCarries(t *testing.T) {
 			t.Parallel()
 
 			r := &listedRun{forge: carrying(tt.proof), deep: &fakeDeep{}}
+			r.forge.attested = tt.stored
 
 			rep, err := r.run(t)
 			if err != nil {
@@ -469,7 +491,7 @@ func TestListedWalkCannotJudgeWhatItCannotRead(t *testing.T) {
 }
 
 // TestListedWalkJudgesFromTheStart: a release before its repository's
-// start is not read, and the walk says once which reading it is.
+// start is not read.
 func TestListedWalkJudgesFromTheStart(t *testing.T) {
 	t.Parallel()
 
@@ -481,13 +503,69 @@ func TestListedWalkJudgesFromTheStart(t *testing.T) {
 		t.Fatalf("Evidence = %v, %v, want a pass", rep, err)
 	}
 
-	if !slices.Equal(r.forge.listed, []string{"v2.0.0", "v1.0.0"}) {
+	if !slices.Equal(r.forge.listed, []string{"widget@v2.0.0", "widget@v1.0.0"}) {
 		t.Errorf("read %q, want the releases from the start alone", r.forge.listed)
 	}
+}
 
-	const said = "assert: evidence: the policy declares no evidence section; each release is judged by %s"
-	if reads(r.said, said) != 1 {
-		t.Errorf("said %q, want which reading this is once", r.said)
+// TestListedWalkSaysWhoseListItJudges: the run says once whose list of a
+// release's files it judges, then each release as it comes to it, and the
+// report carries the same answer.
+func TestListedWalkSaysWhoseListItJudges(t *testing.T) {
+	t.Parallel()
+
+	const opens = "assert: evidence: the policy declares no evidence section; each release is judged by "
+
+	for _, tt := range []struct {
+		name, by, subjects string
+		claims             []string
+	}{
+		{name: "no build section", by: "what the forge lists", subjects: "listing"},
+		{
+			name: "a build section that names no artifacts", claims: []string{}, by: "what the forge lists",
+			subjects: "listing",
+		},
+		{
+			name: "a build section that names them", claims: []string{"*.tar.gz"}, subjects: "declared",
+			by: "the artifacts build.artifacts names among what the forge lists",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := &listedRun{forge: publishing(), claims: tt.claims}
+
+			rep, err := r.run(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if want := []string{opens + tt.by, "assert: evidence: widget@v1.0.0"}; !slices.Equal(r.said, want) {
+				t.Errorf("said %q, want %q", r.said, want)
+			}
+
+			want := `{"name":"subjects","value":"` + tt.subjects + `"}`
+			if doc := encoded(t, rep); !strings.Contains(doc, want) {
+				t.Errorf("the report lacks %s:\n%s", want, doc)
+			}
+		})
+	}
+}
+
+// TestListedWalkJudgesEveryRepository: each repository's releases are
+// judged, not the first one's alone.
+func TestListedWalkJudgesEveryRepository(t *testing.T) {
+	t.Parallel()
+
+	r := &listedRun{forge: publishing(), org: []string{"gadget", "widget"}}
+
+	rep, err := r.run(t)
+	if err != nil || !rep.Passed() {
+		t.Fatalf("Evidence = %v, %v, want a pass", rep, err)
+	}
+
+	if want := []string{"gadget@v1.0.0", "widget@v1.0.0"}; !slices.Equal(r.forge.listed, want) {
+		t.Errorf("read %q, want %q", r.forge.listed, want)
 	}
 }
 
@@ -517,7 +595,7 @@ func TestListedWalkAsksNothingOfAReleaseWithNoArtifact(t *testing.T) {
 			t.Errorf("%s: a check was recorded for a release that owes none:\n%s", name, doc)
 		}
 
-		if reads(r.said, "assert: evidence: %s lists no artifact; nothing is owed") != 1 {
+		if reads(r.said, "assert: evidence: widget@v1.0.0 lists no artifact; nothing is owed") != 1 {
 			t.Errorf("%s: said %q, want once that nothing is owed", name, r.said)
 		}
 

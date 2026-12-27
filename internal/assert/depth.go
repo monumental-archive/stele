@@ -124,7 +124,7 @@ func (w *evidenceWalk) fullDepth(ctx context.Context, rel *ReleaseView, contract
 	}
 
 	pins, resolved, err := w.releaseVerifies(ctx, rel, deep, in)
-	if err != nil || !resolved || !w.verdictDeclared(subject) {
+	if !resolved || !w.verdictDeclared(subject) {
 		return err
 	}
 
@@ -149,7 +149,7 @@ func (w *listedWalk) fullDepth(ctx context.Context, rel *ReleaseView, in *Releas
 	subject := rel.subject()
 
 	pins, resolved, err := w.releaseVerifies(ctx, rel, w.check(subject, "deep"), in)
-	if err != nil || !resolved || !w.verdictDeclared(subject) {
+	if !resolved || !w.verdictDeclared(subject) {
 		return err
 	}
 
@@ -158,8 +158,9 @@ func (w *listedWalk) fullDepth(ctx context.Context, rel *ReleaseView, in *Releas
 
 // releaseVerifies hands one release to the engine, held to its signing
 // pins and to the commit its tag points at. The engine's refusal is
-// deep's divergence. It returns the pins, and found=false where the
-// release names none or no commit, which leaves nothing to verify by.
+// deep's divergence. It returns the pins, and found=false where there is
+// nothing to verify by: the release names no pins or no commit, or, with
+// an error, this run could not read them.
 func (w *releaseWalk) releaseVerifies(
 	ctx context.Context, rel *ReleaseView, deep report.Check, in *ReleaseInputs,
 ) (verify.Pins, bool, error) {

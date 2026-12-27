@@ -234,6 +234,7 @@ type listedWalk struct {
 // releases.
 func (w *listedWalk) run(ctx context.Context, repos []string, origin verify.Origin) error {
 	by := "what the forge lists"
+	//mutants:equivalent conditional_binary 5 == <= every other origin sorts after it
 	if origin == verify.OriginDeclared {
 		by = "the artifacts build.artifacts names among what the forge lists"
 	}
