@@ -65,12 +65,16 @@ func listedSnapshot(t *testing.T, names, attested []string, lost string) string 
 	return dir
 }
 
-// guidePolicy is the policy docs/adoption.md gives one repository, which
-// says what its build claims. Without claims it says nothing of that.
+// guidePolicy is the policy docs/adoption.md gives one repository, with
+// the start it has an audit add. It says what its build claims; without
+// claims it says nothing of that.
 func guidePolicy(t *testing.T, claims bool) string {
 	t.Helper()
 
-	doc := clitest.PolicyObject(t, clitest.Fence(t, "../../../docs/adoption.md", "json policy-single"))
+	const guide = "../../../docs/adoption.md"
+
+	doc := clitest.PolicyObject(t, clitest.WithSections(t,
+		clitest.Fence(t, guide, "json policy-single"), clitest.Fence(t, guide, "json policy-start")))
 
 	build, ok := doc["build"].(map[string]any)
 	if !ok || build["artifacts"] == nil {

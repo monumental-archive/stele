@@ -250,8 +250,11 @@ stele verify vsa --policy policy.json --repo you/yours --tag v1.0.0
 
 Whether every release you published still verifies takes no more policy
 than verifying one did. If you have releases from before you adopted it,
-name the first one you hold to it:
-`"releasesFrom": {"yours": "v1.0.0"}`.
+add the first one you hold to it, by the repository's name:
+
+```json policy-start
+"releasesFrom": {"yours": "v1.0.0"}
+```
 
 ```sh
 stele assert evidence --policy policy.json --repo you/yours
