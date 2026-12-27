@@ -1,6 +1,7 @@
-// The verify action's command line, run as the action writes it: a flag
-// stele renames is a red build here, not a refusal in the workflows that
-// use the action (stele#386).
+// The verify action's command line, run as the action writes it, and the
+// step the adopter guide uses the action by: a flag stele renames, or an
+// input the action does, is a red build here, not a refusal in the
+// workflows that use the action (stele#386, stele#768).
 
 package cli
 
@@ -22,25 +23,43 @@ type actionStep struct {
 	Env map[string]string `yaml:"env"`
 }
 
+// verifyActionDir is where the verify action is, in this repository.
+const verifyActionDir = "actions/verify"
+
+// verifyAction is what the tests read of the verify action.
+type verifyAction struct {
+	Inputs map[string]struct {
+		Required bool `yaml:"required"`
+	} `yaml:"inputs"`
+	Runs struct {
+		Steps []actionStep `yaml:"steps"`
+	} `yaml:"runs"`
+}
+
+// readVerifyAction reads the verify action.
+func readVerifyAction(tb testing.TB) verifyAction {
+	tb.Helper()
+
+	const path = "../../" + verifyActionDir + "/action.yml"
+
+	var action verifyAction
+	if err := yaml.Unmarshal([]byte(clitest.MustRead(tb, path)), &action); err != nil {
+		tb.Fatalf("%s: %v", path, err)
+	}
+
+	return action
+}
+
 // steleSteps is every step of the verify action that gives stele a
 // command.
 func steleSteps(tb testing.TB) []actionStep {
 	tb.Helper()
 
-	var action struct {
-		Runs struct {
-			Steps []actionStep `yaml:"steps"`
-		} `yaml:"runs"`
-	}
-
-	const path = "../../actions/verify/action.yml"
-	if err := yaml.Unmarshal([]byte(clitest.MustRead(tb, path)), &action); err != nil {
-		tb.Fatalf("%s: %v", path, err)
-	}
-
-	steps := slices.DeleteFunc(action.Runs.Steps, func(s actionStep) bool { return !steleLine.MatchString(s.Run) })
+	steps := slices.DeleteFunc(readVerifyAction(tb).Runs.Steps, func(s actionStep) bool {
+		return !steleLine.MatchString(s.Run)
+	})
 	if len(steps) == 0 {
-		tb.Fatalf("%s gives stele no command", path)
+		tb.Fatal("the verify action gives stele no command")
 	}
 
 	return steps
@@ -97,6 +116,50 @@ func TestTheVerifyActionsCommandRuns(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// TestTheGuidesStepIsOneTheActionTakes: the step docs/adoption.md shows
+// uses this repository's verify action, gives it every input it requires
+// and none it does not declare. The runner only warns of an input an
+// action does not have, so a renamed one would be dropped unread.
+func TestTheGuidesStepIsOneTheActionTakes(t *testing.T) {
+	t.Parallel()
+
+	var example struct {
+		Steps []struct {
+			Uses string            `yaml:"uses"`
+			With map[string]string `yaml:"with"`
+		} `yaml:"steps"`
+	}
+
+	fence := clitest.Fence(t, "../../docs/adoption.md", "yaml verify-action")
+	if err := yaml.Unmarshal([]byte(fence), &example); err != nil {
+		t.Fatalf("the guide's example: %v", err)
+	}
+
+	if len(example.Steps) != 1 {
+		t.Fatalf("the guide's example has %d steps, want the one that uses the action", len(example.Steps))
+	}
+
+	step := example.Steps[0]
+
+	if used, _, _ := strings.Cut(step.Uses, "@"); used != "monumental-archive/stele/"+verifyActionDir {
+		t.Errorf("the guide uses %s, want this repository's %s", used, verifyActionDir)
+	}
+
+	inputs := readVerifyAction(t).Inputs
+
+	for name := range step.With {
+		if _, declared := inputs[name]; !declared {
+			t.Errorf("the guide gives the action %s, which it does not declare", name)
+		}
+	}
+
+	for name, input := range inputs {
+		if _, given := step.With[name]; input.Required && !given {
+			t.Errorf("the guide does not give the action %s, which it requires", name)
 		}
 	}
 }

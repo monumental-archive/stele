@@ -116,7 +116,7 @@ To verify a release you depend on, yours or anyone's, one step does it.
 The action builds stele from the commit you pin it at, runs one
 `stele verify`, and fails the job when stele does:
 
-```yaml
+```yaml verify-action
 permissions:
   contents: read
   attestations: read
