@@ -28,7 +28,7 @@ the same statement as this one and tested against it.
 | `stele help` | the synopsis: every verb, mode, flag and exit code |
 | `stele version` | the build's module version, read back from the binary |
 | `stele verify` | published evidence, judged as a stranger would, fail-closed |
-| `stele verify release` | every attestation of one release against the pinned signer identity, the verifying-artifacts comparisons, subject coverage, the release decision |
+| `stele verify release` | every attestation of one release against the pinned signer identity, the verifying-artifacts comparisons, the refs the policy says releases are built at, the commit the tag points at, coverage of what the release holds (its own evidence, the forge's listing or `--subjects`), the release decision where the policy declares one |
 | `stele verify vsa` | the published verdict, as the spec's consumer procedure |
 | `stele verify source-vsa` | a release tag's source verdict, from the release asset the policy names, against the tag's commit and the chain link it was minted from, as the ledgers stand now |
 | `stele verify chain` | the source chain: coverage tip→genesis, and the ledger |
@@ -116,7 +116,8 @@ humans go to stderr precisely so they are not part of this promise.
   registry class's `<label> <hex>  <image>` — which the canon's
   signing and attach steps read ([docs/subjects.md](docs/subjects.md)).
 - `emit: source revision <sha>`, which the canon's `verify-release.yml`
-  reads to state the folded source revision.
+  reads to state the source revision: the commit the release tag points
+  at, which every provenance names.
 - The report document under `--json`, which is a schema of its own
   (below) rather than a line.
 

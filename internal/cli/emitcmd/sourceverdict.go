@@ -10,10 +10,10 @@
 //
 // `emit vsa` no longer writes one. Where the policy owes a source
 // verdict it reads the PUBLISHED envelope back (`--source-verdict`)
-// through the one read `verify source-vsa` runs, and refuses unless the
-// commit it binds is the one the release's own provenance names — the
-// comparison only the release-verdict leg can make, because only it
-// knows that commit. Where none is owed it is byte-for-byte what it was.
+// through the one read `verify source-vsa` runs, which holds it to the
+// tag's commit in the clone. The release's provenance is held to that
+// same commit (verify.Release), so a verdict and a build of two commits
+// cannot both pass. Where none is owed it is byte-for-byte what it was.
 
 package emitcmd
 
@@ -36,11 +36,11 @@ import (
 // inputs to `emit vsa`.
 func registerSourceVerdictFlags(fs *flag.FlagSet, ea *emitArgs) {
 	fs.StringVar(&ea.gitDir, "git-dir", "",
-		"local clone with the protected branches, their notes refs and the tag fetched (required when a source "+
-			"verdict is owed)")
+		"local clone with the release tag fetched, whose commit the release's provenance must name (required); "+
+			"where a source verdict is owed, with the protected branches and their notes refs too")
 	fs.StringVar(&ea.sourceVerdictIn, "source-verdict", "",
 		"the source verdict envelope the release published, from `emit source-vsa`, read and held against the "+
-			"release's own commit (required when the policy owes one for the tag)")
+			"tag's commit (required when the policy owes one for the tag)")
 }
 
 // registerEmitSourceVSAFlags is `emit source-vsa`'s surface: the tag, the
@@ -53,10 +53,9 @@ func registerEmitSourceVSAFlags(fs *flag.FlagSet, ea *emitArgs) {
 }
 
 // loadSourceVerdict decides, for `emit vsa`, whether the policy owes a
-// source verdict for this run; when it does, the published
-// envelope and the clone it is read against are required. Not owed,
-// nothing is read and the flag is refused: an envelope nobody owes is
-// a caller that misread its policy.
+// source verdict for this run; when it does, the published envelope is
+// required. Not owed, nothing is read and the flag is refused: an
+// envelope nobody owes is a caller that misread its policy.
 func (ea *emitArgs) loadSourceVerdict() error {
 	duty := ea.sourceVerdictOwed()
 	if !duty.Owed {
@@ -70,11 +69,9 @@ func (ea *emitArgs) loadSourceVerdict() error {
 	switch {
 	case ea.p.Source == nil:
 		return errors.New("a source verdict is owed but the policy declares no source section")
-	case ea.gitDir == "":
-		return errors.New("--git-dir is required: the policy owes a source verdict for the tag")
 	case ea.sourceVerdictIn == "":
 		return errors.New("--source-verdict is required: the policy owes a source verdict for the tag, " +
-			"and this verdict holds the published one against the release's commit")
+			"and this verdict holds the published one against the tag's commit")
 	}
 
 	env, err := os.ReadFile(ea.sourceVerdictIn)
@@ -175,9 +172,8 @@ func (ea *emitArgs) sourceVerdict(
 		return nil, err
 	}
 
-	// No release exists yet, so the only commit is the tag's own: the
-	// comparison with the release's commit is `emit vsa`'s, made on the
-	// published envelope (checkPublishedSourceVerdict).
+	// No release exists yet, so the only commit is the tag's own, which
+	// `emit vsa` holds the release's provenance to.
 	chains := verify.NewProtectedChains(ea.p, ea.coords.Repository(), g, ea.bv, out.Logf)
 
 	link, err := chains.Link(ctx, target)
@@ -233,7 +229,7 @@ func (ea *emitArgs) releaseTag(ctx context.Context, e *emitEnv, g sourcechain.Ta
 
 	target, obj, err := sourcechain.FindTag(ctx, g, tag)
 	if err != nil {
-		return "", nil, fmt.Errorf("emit: %w", err)
+		return "", nil, fmt.Errorf("emit: source verdict: %w", err)
 	}
 
 	switch {
@@ -263,18 +259,11 @@ func (ea *emitArgs) releaseTag(ctx context.Context, e *emitEnv, g sourcechain.Ta
 }
 
 // checkPublishedSourceVerdict reads the source verdict the release
-// published through the one read `verify source-vsa` runs, and refuses
-// unless the commit it binds is the one the release was built from.
-func (ea *emitArgs) checkPublishedSourceVerdict(
-	ctx context.Context, e *emitEnv, release string, out *command.Latch,
-) error {
+// published through the one read `verify source-vsa` runs, over the
+// clone the release's own commit was read from.
+func (ea *emitArgs) checkPublishedSourceVerdict(ctx context.Context, g sourcechain.Git, out *command.Latch) error {
 	if ea.tags == nil {
 		return nil
-	}
-
-	g, err := e.openSourceGit(ctx, ea.gitDir)
-	if err != nil {
-		return fmt.Errorf("emit: published source verdict: %w", err)
 	}
 
 	pins := verify.Pins{Signer: ea.signerPin, Machinery: ea.machineryPin}
@@ -286,12 +275,7 @@ func (ea *emitArgs) checkPublishedSourceVerdict(
 		return fmt.Errorf("emit: the published source verdict does not verify: %w", err)
 	}
 
-	if sv.Commit() != release {
-		return fmt.Errorf("emit: the published source verdict binds %s to commit %s, but the release was built "+
-			"from %s", ea.coords.Tag, sv.Commit(), release)
-	}
-
-	out.Logf("emit: published source verdict for %s@%s holds: commit %s", ea.coords.Slug(), ea.coords.Tag, release)
+	out.Logf("emit: published source verdict for %s@%s holds: commit %s", ea.coords.Slug(), ea.coords.Tag, sv.Commit())
 
 	return nil
 }

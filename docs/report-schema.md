@@ -152,8 +152,8 @@ stele that wrote it ([docs/versioning.md](versioning.md)).
 
 | mode | population | facts |
 | --- | --- | --- |
-| `release` | release subjects (manifest size) | `sourceRevision` |
-| `vsa` | release subjects (manifest size) | `verifiedLevels`, `sourceRevision` |
+| `release` | release subjects (manifest size) | `sourceRevision`, `coverage`, `subjects` |
+| `vsa` | release subjects (manifest size) | `verifiedLevels`, `coverage`, `subjects`, `sourceRevision` |
 | `chain` | the one branch ref under walk | `links`, `identityChangedAt` (only when the chain changed its source-signing identity) |
 
 ## What `verify repro` puts in it
@@ -277,6 +277,14 @@ material has not said what it proved, and a verb that resolves a root
 over the network on an absent flag must say so out loud. `assert`'s
 reports carry the same two whenever the walk had a cryptographic
 half.
+
+`coverage` is how far the subjects reach, set by the policy alone:
+`exact` where it declares an `evidence` section, so a statement names
+what the release claims and nothing else; `listed` where it does not, so
+every subject is proven by its digest and what else a statement names is
+not judged. `subjects` is whose list they are: `manifest`, the release's
+own evidence; `listing`, every artifact the forge lists; `declared`, the
+ones `build.artifacts` names; `given`, the caller's `--subjects`.
 
 `vsa`'s `sourceRevision` is present only where the policy declares
 `build.enrichment`: the commit the release was built from is a claim

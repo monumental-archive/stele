@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -57,6 +58,7 @@ const policyJSON = `{
   },
   "build": {
     "buildTypes": {"` + buildType + `": {"externalParameterKeys": ["workflow", "inputs"]}},
+    "refs": ["refs/tags/{tag}"],
     "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
     "sourceRepository": "https://github.com/{owner}/{repo}",
     "targetLevel": "SLSA_BUILD_LEVEL_3",
@@ -246,10 +248,10 @@ type fakeStore struct {
 	bundles map[string][]verify.StoredBundle
 }
 
-func (s fakeStore) Bundles(_ context.Context, _, sha256Hex string) ([]verify.StoredBundle, error) {
+func (s fakeStore) Bundles(_ context.Context, _, sha256Hex string, _ verify.Absence) ([]verify.StoredBundle, error) {
 	got, ok := s.bundles[sha256Hex]
 	if !ok {
-		return nil, fakeError("no attestations for " + sha256Hex)
+		return nil, fmt.Errorf("no attestations for %s: %w", sha256Hex, verify.ErrNothingStored)
 	}
 
 	return got, nil

@@ -75,6 +75,19 @@ func WithoutSection(tb testing.TB, path, section string) string {
 	return WritePolicy(tb, string(MustMarshal(tb, m)))
 }
 
+// UndecidedPolicy is Policy with no release decision declared, written
+// where a run reads it.
+func UndecidedPolicy(tb testing.TB) string {
+	tb.Helper()
+
+	m := PolicyObject(tb, Policy)
+	trust := PolicyObject(tb, string(MustMarshal(tb, m["trust"])))
+	delete(trust, "decision")
+	m["trust"] = trust
+
+	return WritePolicy(tb, string(MustMarshal(tb, m)))
+}
+
 // WritePolicy puts a rendered policy where a run reads it.
 func WritePolicy(tb testing.TB, doc string) string {
 	tb.Helper()

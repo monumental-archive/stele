@@ -1,9 +1,10 @@
 // Release verification: every attestation against the pinned signer
-// identity, all four of verifying-artifacts' comparisons, subject
-// coverage equality, the source-revision fold, and the release
-// decision — the checks whose outputs are the only legal inputs to a
-// build-track verdict. Re-derived from SLSA v1.2 verifying-artifacts
-// with the canon's verify-release.yml as oracle, never transliterated.
+// identity, all four of verifying-artifacts' comparisons, the coverage
+// the policy's declaration asks for, the tag's commit as the one source
+// revision, and the release decision — the checks whose outputs are the
+// only legal inputs to a build-track verdict. Re-derived from SLSA v1.2
+// verifying-artifacts with the canon's verify-release.yml as oracle,
+// never transliterated.
 
 package verify
 
@@ -12,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/monumental-archive/stele/internal/intoto"
@@ -40,8 +40,8 @@ type ReleaseVerdict struct {
 	subjects       int
 }
 
-// SourceRevision is the one revision every verified provenance
-// attested — the fold's single survivor-free answer.
+// SourceRevision is the commit the release's tag points at, which every
+// verified provenance attested.
 func (v *ReleaseVerdict) SourceRevision() string { return v.sourceRevision }
 
 // InputAttestations lists every bundle the verification opened, by
@@ -147,14 +147,99 @@ type SBOMs struct {
 	Planned []Subject
 }
 
-// Release verifies one published release like a stranger: subjects
-// are the manifest the release claims, sboms carries the release's
-// SBOM assets and its inventory plan, and everything else is fetched
-// through the view of the store and proven through bv, each digest
-// read once however many passes need it. It fails closed at the first
-// refusal; the returned verdict exists only on a fully clean pass.
+// Coverage is how far a release's own account of itself binds its
+// provenance. The policy sets it and nothing else does: one that says
+// how a release states its contents has claimed exactness.
+type Coverage string
+
+// The two stances. A stance is judged as exact unless it is listed, so
+// one nobody set is the stricter.
+const (
+	// CoverageExact holds a release that states its contents to them:
+	// its provenance names what the release claims, by digest and name,
+	// and nothing else.
+	CoverageExact Coverage = "exact"
+	// CoverageListed holds a release that does not to what the forge
+	// lists: each subject is a subject of verified provenance, by digest
+	// alone. What else a statement names is not judged, since the
+	// specification binds an attestation to an artifact and not to a
+	// release.
+	CoverageListed Coverage = "listed"
+)
+
+// Origin is where the list of a release's subjects came from.
+type Origin string
+
+// The four places one comes from.
+const (
+	// OriginManifest is the release's own statement of its contents.
+	OriginManifest Origin = "manifest"
+	// OriginListing is every artifact the forge lists.
+	OriginListing Origin = "listing"
+	// OriginDeclared is the listed artifacts the policy's build.artifacts
+	// names.
+	OriginDeclared Origin = "declared"
+	// OriginGiven is the caller's own list.
+	OriginGiven Origin = "given"
+)
+
+// Contents is what a release is held to have shipped, who says so, and
+// how strictly.
+type Contents struct {
+	Subjects []Subject
+	Coverage Coverage
+	Origin   Origin
+	// Unjudged counts the listed artifacts build.artifacts does not name.
+	Unjudged int
+}
+
+// said is what the closing line ends in: whose list the count before it
+// is of.
+func (c Contents) said() string {
+	switch c.Origin {
+	case OriginManifest:
+		return "the release's manifest exactly"
+	case OriginListing:
+		return "every artifact the forge lists"
+	case OriginDeclared:
+		return fmt.Sprintf("the artifacts build.artifacts names; %d other artifact(s) not judged", c.Unjudged)
+	case OriginGiven:
+	}
+
+	// A list with no origin is one its caller stated too.
+	return "the subjects --subjects names"
+}
+
+// Published is one release as its caller read it.
+type Published struct {
+	// Commit is the commit the release's tag points at, as git says it:
+	// peeled, so an annotated tag gives its commit.
+	Commit   string
+	Contents Contents
+	// SBOMs is read only where the policy declares trust.decision.
+	SBOMs SBOMs
+	// Carried is the provenance the release publishes as its own assets.
+	Carried Carried
+}
+
+// Carried is what a release carries of its own attestations, where its
+// assets were read to learn it. The specification names the release itself
+// first among the places provenance is published.
+type Carried struct {
+	// Bundles are the Sigstore bundles, each at its asset's address.
+	Bundles []StoredBundle
+	// Envelopes counts the attestations in no bundle, which the trust
+	// layer has no way to verify.
+	Envelopes int
+}
+
+// Release verifies one published release like a stranger: rel is what
+// the caller read of it, and everything else is fetched through the
+// view of the store and proven through bv, each digest read once
+// however many passes need it. It fails closed at the first refusal;
+// the returned verdict exists only on a fully clean pass.
 func Release(
-	ctx context.Context, p *policy.Policy, c Coords, subjects []Subject, sboms SBOMs, pins Pins,
+	ctx context.Context, p *policy.Policy, c Coords, rel *Published, pins Pins,
 	store *StoreView, bv BundleVerifier, log Logf,
 ) (*ReleaseVerdict, error) {
 	if p.Build == nil {
@@ -165,19 +250,19 @@ func Release(
 	// policy asks of it — the provenance half whole, nothing invented
 	// beyond it. Deterministic on the policy, never a try-each.
 	if p.Trust.Decision == nil {
-		return provenanceOnly(ctx, p, c, subjects, pins, store, bv, log)
+		return provenanceOnly(ctx, p, c, rel, pins, store, bv, log)
 	}
 
-	if err := validateSBOMs(sboms); err != nil {
+	if err := validateSBOMs(rel.SBOMs); err != nil {
 		return nil, err
 	}
 
-	verdict, prov, err := releaseProvenance(ctx, p, c, subjects, pins, store, bv, log)
+	verdict, prov, err := releaseProvenance(ctx, p, c, rel, pins, store, bv, log)
 	if err != nil {
 		return nil, err
 	}
 
-	decisionRefs, err := verifyDecision(ctx, p, c, sboms, pins, store, bv, log)
+	decisionRefs, err := verifyDecision(ctx, p, c, rel.SBOMs, pins, store, bv, log)
 	if err != nil {
 		return nil, err
 	}
@@ -185,8 +270,8 @@ func Release(
 	prov.opened = append(prov.opened, decisionRefs...)
 	verdict.opened = prov.opened
 
-	log("verify: release %s@%s: %d attestation(s) opened over %d subject(s), source revision %s",
-		c.Slug(), c.Tag, len(verdict.opened), verdict.subjects, verdict.sourceRevision)
+	log("verify: release %s@%s: source revision %s, %d attestation(s) opened over %d subject(s), %s",
+		c.Slug(), c.Tag, verdict.sourceRevision, len(verdict.opened), verdict.subjects, rel.Contents.said())
 
 	return verdict, nil
 }
@@ -195,18 +280,18 @@ func Release(
 // decision: every subject covered by verified provenance under the
 // pinned identities.
 func provenanceOnly(
-	ctx context.Context, p *policy.Policy, c Coords, subjects []Subject, pins Pins,
+	ctx context.Context, p *policy.Policy, c Coords, rel *Published, pins Pins,
 	store *StoreView, bv BundleVerifier, log Logf,
 ) (*ReleaseVerdict, error) {
-	verdict, prov, err := releaseProvenance(ctx, p, c, subjects, pins, store, bv, log)
+	verdict, prov, err := releaseProvenance(ctx, p, c, rel, pins, store, bv, log)
 	if err != nil {
 		return nil, err
 	}
 
 	verdict.opened = prov.opened
 
-	log("verify: release %s@%s: %d provenance attestation(s) opened over %d subject(s), source revision %s",
-		c.Slug(), c.Tag, len(verdict.opened), verdict.subjects, verdict.sourceRevision)
+	log("verify: release %s@%s: source revision %s, %d provenance attestation(s) opened over %d subject(s), %s",
+		c.Slug(), c.Tag, verdict.sourceRevision, len(verdict.opened), verdict.subjects, rel.Contents.said())
 
 	return verdict, nil
 }
@@ -216,26 +301,29 @@ func provenanceOnly(
 // coverage close. Both entry points build on exactly this — one
 // implementation, two obligations.
 func releaseProvenance(
-	ctx context.Context, p *policy.Policy, c Coords, subjects []Subject, pins Pins,
+	ctx context.Context, p *policy.Policy, c Coords, rel *Published, pins Pins,
 	store *StoreView, bv BundleVerifier, log Logf,
 ) (*ReleaseVerdict, *provenancePass, error) {
+	subjects := rel.Contents.Subjects
+
 	if err := validateInputs(c, subjects, pins); err != nil {
 		return nil, nil, err
 	}
 
-	prov := newProvenancePass(p, c, pins)
+	if !hex40RE.MatchString(rel.Commit) {
+		return nil, nil, fmt.Errorf("verify: %q is not the full commit %s points at", rel.Commit, c.Tag)
+	}
 
-	// The whole manifest is known before any bundle is opened — a
-	// statement may cover subjects the loop has not reached yet, and
-	// judging it against a partial manifest would refuse the truth.
-	for _, s := range subjects {
-		prov.manifest[s.SHA256+"  "+s.Name] = true
+	prov := newProvenancePass(p, c, rel, pins)
+
+	if err := prov.carry(rel.Carried.Bundles, bv); err != nil {
+		return nil, nil, err
 	}
 
 	for _, s := range subjects {
-		bundles, err := store.Bundles(ctx, c.Slug(), s.SHA256)
+		bundles, err := prov.published(ctx, s, store)
 		if err != nil {
-			return nil, nil, fmt.Errorf("verify: %s: no attestation retrievable: %w", s.Name, err)
+			return nil, nil, err
 		}
 
 		if err := prov.subject(s, bundles, bv, log); err != nil {
@@ -248,7 +336,7 @@ func releaseProvenance(
 	}
 
 	return &ReleaseVerdict{
-		sourceRevision: prov.oneRevision(),
+		sourceRevision: rel.Commit,
 		subjects:       len(subjects),
 	}, prov, nil
 }
@@ -269,79 +357,194 @@ func validateInputs(c Coords, subjects []Subject, pins Pins) error {
 	return nil
 }
 
-// provenancePass accumulates the provenance loop's facts as sets, so
-// the cross-bundle claims are folds by construction, never loop
-// survivors (#349 finding 7).
+// provenancePass holds what every provenance bundle of the release is
+// judged against, and accumulates what the loop proved as sets, so the
+// cross-bundle claims are folds by construction, never loop survivors
+// (#349 finding 7).
 type provenancePass struct {
-	p         *policy.Policy
-	c         Coords
-	pins      Pins
-	signerID  trust.Identity
-	srcRepo   string
-	manifest  map[string]bool
-	covered   map[string]bool
-	seen      map[string]bool
-	revisions map[string]bool
+	p        *policy.Policy
+	c        Coords
+	pins     Pins
+	commit   string
+	coverage Coverage
+	signer   string
+	srcRepo  string
+	// refs are the declared build refs, filled for the release.
+	refs     []string
+	manifest map[string]bool
+	covered  map[string]bool
+	// seen is each bundle opened, by its content.
+	seen map[string]bool
+	// carried are the release's own provenance bundles, by the digests
+	// their statements name, and envelopes the attestations it carries
+	// that no pass can verify.
+	carried   map[string][]StoredBundle
+	envelopes int
 	opened    []Ref
 }
 
-func newProvenancePass(p *policy.Policy, c Coords, pins Pins) *provenancePass {
-	signer := p.Trust.Provenance.SignerWorkflow.For(c.Owner, c.Repo)
+func newProvenancePass(p *policy.Policy, c Coords, rel *Published, pins Pins) *provenancePass {
+	pp := &provenancePass{
+		p:        p,
+		c:        c,
+		pins:     pins,
+		commit:   rel.Commit,
+		coverage: rel.Contents.Coverage,
+		signer:   p.Trust.Provenance.SignerWorkflow.For(c.Owner, c.Repo),
+		srcRepo:  p.Build.SourceRepository.For(c.Owner, c.Repo, c.Tag, c.Version()),
+		manifest: map[string]bool{},
+		covered:  map[string]bool{},
+		seen:     map[string]bool{},
 
-	return &provenancePass{
-		p:    p,
-		c:    c,
-		pins: pins,
-		signerID: trust.Identity{
-			SAN:    workflowSAN(signer, identityRef(signer, c, pins.Signer)),
-			Issuer: *p.Issuer,
-		},
-		srcRepo:   p.Build.SourceRepository.For(c.Owner, c.Repo, c.Tag, c.Version()),
-		manifest:  map[string]bool{},
-		covered:   map[string]bool{},
-		seen:      map[string]bool{},
-		revisions: map[string]bool{},
+		carried:   map[string][]StoredBundle{},
+		envelopes: rel.Carried.Envelopes,
 	}
+
+	for _, r := range p.Build.Refs {
+		pp.refs = append(pp.refs, r.For(c.Owner, c.Repo, c.Tag, c.Version()))
+	}
+
+	// The whole manifest is known before any bundle is opened — a
+	// statement may cover subjects the loop has not reached yet, and
+	// judging it against a partial manifest would refuse the truth.
+	for _, s := range rel.Contents.Subjects {
+		pp.manifest[subjectKey(s)] = true
+	}
+
+	return pp
 }
 
-// subject verifies every provenance bundle the store holds for one
-// subject. Bundles already verified under another subject are
-// skipped by content digest, exactly once each.
-func (pp *provenancePass) subject(s Subject, bundles []StoredBundle, bv BundleVerifier, log Logf) error {
+// signerAt is who a build at one ref is signed by: a signer in the
+// repository under verification runs at that ref, and one in another
+// repository is pinned at a commit, whatever the ref.
+func (pp *provenancePass) signerAt(ref string) trust.Identity {
+	if !pp.c.holds(pp.signer) {
+		ref = pp.pins.Signer
+	}
+
+	return trust.Identity{SAN: workflowSAN(pp.signer, ref), Issuer: *pp.p.Issuer}
+}
+
+// identity is who one provenance statement must be signed by. Which ref
+// the build ran at only the statement says: read here from the bytes as
+// peeked, it chooses the identity the certificate is then proven to carry,
+// and checkWorkflowParam holds the verified bytes to it.
+func (pp *provenancePass) identity(claimed *intoto.Statement) (trust.Identity, error) {
+	pred, err := provenance.Parse(claimed.Predicate)
+	if err != nil {
+		return trust.Identity{}, fmt.Errorf("provenance predicate: %w", err)
+	}
+
+	if verr := pred.Validate(); verr != nil {
+		return trust.Identity{}, verr
+	}
+
+	wf, err := entryWorkflow(pred)
+	if err != nil {
+		return trust.Identity{}, err
+	}
+
+	return pp.signerAt(*wf.Ref), nil
+}
+
+// carry files the release's own provenance bundles under each digest
+// their statements name.
+func (pp *provenancePass) carry(bundles []StoredBundle, bv BundleVerifier) error {
 	for _, sb := range bundles {
-		stmtPeek, err := bv.Peek(sb.Bundle)
+		p, err := PeekBundle(sb, bv)
 		if err != nil {
-			return fmt.Errorf("verify: %s: unreadable bundle in the store: %w", s.Name, err)
+			return fmt.Errorf("verify: what the release carries: %w", err)
 		}
 
-		peek, err := intoto.Parse(stmtPeek)
-		if err != nil {
-			return fmt.Errorf("verify: %s: bundle payload is not a statement: %w", s.Name, err)
-		}
-
-		// Selection only: other predicate types over the same subject
-		// (the VSA itself, VEX) are claims, not the evidence this
-		// verification opens. Nothing peeked informs a verdict — the
-		// judged bytes below come from the verified payload.
-		if peek.PredicateType == nil || *peek.PredicateType != provenance.PredicateType {
+		if !p.IsProvenance() {
 			continue
 		}
 
-		bsha := sha256Hex(sb.Bundle)
-		if pp.seen[bsha] {
-			continue
-		}
-
-		if err := pp.verifyBundle(s, sb, bsha, bv, log); err != nil {
-			return err
+		for _, digest := range p.Digests() {
+			pp.carried[digest] = append(pp.carried[digest], sb)
 		}
 	}
 
 	return nil
 }
 
-func (pp *provenancePass) verifyBundle(s Subject, sb StoredBundle, bsha string, bv BundleVerifier, log Logf) error {
-	verified, err := bv.Attestation(sb.Bundle, pp.signerID, s.SHA256)
+// published is every bundle over one subject, wherever it is published:
+// the store's, then the release's own. A store that holds nothing leaves
+// the release's to prove it; one that could not be read does not, since a
+// bundle nobody saw may be the one to refuse.
+func (pp *provenancePass) published(ctx context.Context, s Subject, store *StoreView) ([]StoredBundle, error) {
+	carried := pp.carried[s.SHA256]
+
+	// The store waits for an attestation just published. With the
+	// release's own in hand there is nothing to wait for.
+	read := store.Bundles
+	if len(carried) > 0 {
+		read = store.BundlesNow
+	}
+
+	stored, err := read(ctx, pp.c.Slug(), s.SHA256)
+
+	switch {
+	case err == nil, errors.Is(err, ErrNothingStored) && len(carried) > 0:
+		return slices.Concat(stored, carried), nil
+	case errors.Is(err, ErrNothingStored):
+		return nil, fmt.Errorf("verify: %s: no attestation retrievable: %w%s", s.Name, err, pp.unverifiable())
+	}
+
+	return nil, fmt.Errorf("verify: %s: no attestation retrievable: %w", s.Name, err)
+}
+
+// unverifiable ends a refusal for want of provenance where the release
+// carries attestations this build cannot read as such, so that nobody is
+// told to look for evidence that is there.
+func (pp *provenancePass) unverifiable() string {
+	//mutants:equivalent conditional_binary 5 > != a count is never negative
+	if pp.envelopes > 0 {
+		return fmt.Sprintf(
+			", and the release carries %d attestation(s) in a form this build does not verify", pp.envelopes,
+		)
+	}
+
+	return ""
+}
+
+// subject verifies every provenance bundle published for one subject.
+// Bundles already verified, under another subject or from another place,
+// are skipped by content, exactly once each.
+func (pp *provenancePass) subject(s Subject, bundles []StoredBundle, bv BundleVerifier, log Logf) error {
+	for _, sb := range bundles {
+		p, err := PeekBundle(sb, bv)
+		if err != nil {
+			return fmt.Errorf("verify: %s: %w", s.Name, err)
+		}
+
+		if !p.IsProvenance() {
+			continue // another claim about the same subject
+		}
+
+		if pp.seen[p.content] {
+			continue
+		}
+
+		if err := pp.verifyBundle(s, sb, p.stmt, bv, log); err != nil {
+			return err
+		}
+
+		pp.seen[p.content] = true
+	}
+
+	return nil
+}
+
+func (pp *provenancePass) verifyBundle(
+	s Subject, sb StoredBundle, claimed *intoto.Statement, bv BundleVerifier, log Logf,
+) error {
+	signer, err := pp.identity(claimed)
+	if err != nil {
+		return fmt.Errorf("verify: %s: %w", s.Name, err)
+	}
+
+	verified, err := bv.Attestation(sb.Bundle, signer, s.SHA256)
 	if err != nil {
 		return fmt.Errorf("verify: %s: provenance bundle refused: %w", s.Name, err)
 	}
@@ -369,15 +572,44 @@ func (pp *provenancePass) verifyBundle(s Subject, sb StoredBundle, bsha string, 
 		return fmt.Errorf("verify: %s: provenance predicate: %w", s.Name, perr)
 	}
 
-	if cerr := pp.checkPredicate(s, pred, verified); cerr != nil {
+	if cerr := pp.checkPredicate(s, pred, signer, verified); cerr != nil {
 		return cerr
 	}
 
-	// The statement may cover no subject this release did not claim…
+	if cerr := pp.cover(s, stmt); cerr != nil {
+		return cerr
+	}
+
+	rev, rerr := pred.SourceRevision(pp.srcRepo)
+	if rerr != nil {
+		return fmt.Errorf("verify: %s: %w", s.Name, rerr)
+	}
+
+	if rev != pp.commit {
+		return fmt.Errorf("verify: %s: provenance attests source revision %s, and %s is commit %s",
+			s.Name, rev, pp.c.Tag, pp.commit)
+	}
+
+	bsha := sha256Hex(sb.Bundle)
+	pp.opened = append(pp.opened, Ref{URI: sb.URI, SHA256: bsha})
+	log("verify: provenance %s verified (via %s)", bsha[:12], s.Name)
+
+	return nil
+}
+
+// cover records what one verified statement covers. Under exact
+// coverage it may cover no subject this release did not claim.
+func (pp *provenancePass) cover(s Subject, stmt *intoto.Statement) error {
 	for _, sub := range stmt.Subject {
-		line, lerr := subjectLine(sub)
-		if lerr != nil {
-			return fmt.Errorf("verify: %s: %w", s.Name, lerr)
+		if pp.coverage == CoverageListed {
+			pp.covered[sub.Digest[intoto.AlgSHA256]] = true
+
+			continue
+		}
+
+		line, err := subjectLine(sub)
+		if err != nil {
+			return fmt.Errorf("verify: %s: %w", s.Name, err)
 		}
 
 		if !pp.manifest[line] {
@@ -386,17 +618,6 @@ func (pp *provenancePass) verifyBundle(s Subject, sb StoredBundle, bsha string, 
 
 		pp.covered[line] = true
 	}
-
-	rev, rerr := pred.SourceRevision(pp.srcRepo)
-	if rerr != nil {
-		return fmt.Errorf("verify: %s: %w", s.Name, rerr)
-	}
-
-	pp.revisions[rev] = true
-
-	pp.seen[bsha] = true
-	pp.opened = append(pp.opened, Ref{URI: sb.URI, SHA256: bsha})
-	log("verify: provenance %s verified (via %s)", bsha[:12], s.Name)
 
 	return nil
 }
@@ -426,15 +647,17 @@ func (pp *provenancePass) checkCertificate(s Subject, verified *trust.Verified) 
 
 // checkPredicate holds the provenance content against the policy:
 // builder identity, buildType, and externalParameters — with every
-// expectation derived from the release coordinates and the
-// certificate the same verification returned, because a stranger has
-// no run identity to inherit (docs/policy-schema.md, disagreement 2).
-func (pp *provenancePass) checkPredicate(s Subject, pred *provenance.Predicate, verified *trust.Verified) error {
+// expectation the policy's, filled for the release, or the certificate's
+// that the same verification returned, because a stranger has no run
+// identity to inherit (docs/policy-schema.md, disagreement 2).
+func (pp *provenancePass) checkPredicate(
+	s Subject, pred *provenance.Predicate, signer trust.Identity, verified *trust.Verified,
+) error {
 	if err := pred.Validate(); err != nil {
 		return fmt.Errorf("verify: %s: %w", s.Name, err)
 	}
 
-	builderPrefix := serverURL + "/" + pp.p.Trust.Provenance.SignerWorkflow.For(pp.c.Owner, pp.c.Repo) + "@"
+	builderPrefix := serverURL + "/" + pp.signer + "@"
 	if !strings.HasPrefix(*pred.RunDetails.Builder.ID, builderPrefix) {
 		return fmt.Errorf("verify: %s: builder.id does not name the trusted signer", s.Name)
 	}
@@ -463,26 +686,56 @@ func (pp *provenancePass) checkPredicate(s Subject, pred *provenance.Predicate, 
 		}
 	}
 
-	return pp.checkWorkflowParam(s, *params, verified)
+	return pp.checkWorkflowParam(s, pred, signer, verified)
 }
 
-// checkWorkflowParam asserts the workflow identity inside
-// externalParameters: repository and ref from the release
-// coordinates, path against the certificate's own build config —
-// binding the provenance content to the certificate that vouched
-// for it.
-func (pp *provenancePass) checkWorkflowParam(s Subject, params map[string]jsonx.Raw, verified *trust.Verified) error {
-	raw, ok := params["workflow"]
+// entryWorkflow reads the workflow a build was started from out of its
+// externalParameters. One that names no ref says nothing about where the
+// build ran, and is refused.
+func entryWorkflow(pred *provenance.Predicate) (*externalWorkflow, error) {
+	params, err := jsonx.DecodeBytes[map[string]jsonx.Raw](pred.BuildDefinition.ExternalParameters)
+	if err != nil {
+		return nil, fmt.Errorf("externalParameters: %w", err)
+	}
+
+	raw, ok := (*params)["workflow"]
 	if !ok {
-		return fmt.Errorf("verify: %s: externalParameters carries no workflow object", s.Name)
+		return nil, errors.New("externalParameters carries no workflow object")
 	}
 
 	wf, err := jsonx.DecodeBytes[externalWorkflow](raw)
 	if err != nil {
-		return fmt.Errorf("verify: %s: externalParameters.workflow: %w", s.Name, err)
+		return nil, fmt.Errorf("externalParameters.workflow: %w", err)
 	}
 
-	wantRef := "refs/tags/" + pp.c.Tag
+	if wf.Ref == nil {
+		return nil, errors.New("externalParameters.workflow names no ref")
+	}
+
+	return wf, nil
+}
+
+// checkWorkflowParam asserts the workflow identity inside
+// externalParameters: the ref is the one the signer was chosen by and one
+// the policy declares releases are built at, the repository is the
+// release's, and ref and path are the certificate's own build config —
+// binding the provenance content to the certificate that vouched for it.
+func (pp *provenancePass) checkWorkflowParam(
+	s Subject, pred *provenance.Predicate, signer trust.Identity, verified *trust.Verified,
+) error {
+	wf, err := entryWorkflow(pred)
+	if err != nil {
+		return fmt.Errorf("verify: %s: %w", s.Name, err)
+	}
+
+	if signer != pp.signerAt(*wf.Ref) {
+		return fmt.Errorf("verify: %s: the verified provenance was built at another ref than it was signed at", s.Name)
+	}
+
+	if !slices.Contains(pp.refs, *wf.Ref) {
+		return fmt.Errorf("verify: %s: the build ran at %s, and the policy admits %s",
+			s.Name, *wf.Ref, strings.Join(pp.refs, ", "))
+	}
 
 	cfg, err := splitConfigURI(verified.Extensions.BuildConfigURI, pp.c.Slug())
 	if err != nil {
@@ -495,15 +748,11 @@ func (pp *provenancePass) checkWorkflowParam(s Subject, params map[string]jsonx.
 		fail = append(fail, "repository")
 	}
 
-	if wf.Ref == nil || *wf.Ref != wantRef {
-		fail = append(fail, "ref")
-	}
-
 	if wf.Path == nil || *wf.Path != cfg.path {
 		fail = append(fail, "path")
 	}
 
-	if cfg.ref != wantRef {
+	if cfg.ref != *wf.Ref {
 		fail = append(fail, "configRef")
 	}
 
@@ -516,48 +765,20 @@ func (pp *provenancePass) checkWorkflowParam(s Subject, params map[string]jsonx.
 	return nil
 }
 
-// close runs the after-the-loop assertions: coverage equality and
-// the source-revision fold.
+// close runs the after-the-loop assertion: every subject is covered.
 func (pp *provenancePass) close(subjects []Subject) error {
 	for _, s := range subjects {
-		if !pp.covered[s.SHA256+"  "+s.Name] {
-			return fmt.Errorf("verify: %s: no verified provenance covers this subject", s.Name)
-		}
-	}
-
-	if len(pp.opened) == 0 {
-		return errors.New("verify: no provenance opened — a verdict over nothing is not a verdict")
-	}
-
-	if len(pp.revisions) != 1 {
-		revs := make([]string, 0, len(pp.revisions))
-		for r := range pp.revisions {
-			revs = append(revs, r)
+		key := subjectKey(s)
+		if pp.coverage == CoverageListed {
+			key = s.SHA256
 		}
 
-		sort.Strings(revs)
-
-		return fmt.Errorf(
-			"verify: verified provenance disagrees on the source revision: %s — one release, one revision, or no claim",
-			strings.Join(revs, " "),
-		)
-	}
-
-	if rev := pp.oneRevision(); !hex40RE.MatchString(rev) {
-		return fmt.Errorf("verify: attested source revision %q is not a full commit digest", rev)
+		if !pp.covered[key] {
+			return fmt.Errorf("verify: %s: no verified provenance covers this subject%s", s.Name, pp.unverifiable())
+		}
 	}
 
 	return nil
-}
-
-// oneRevision reads the fold's single member. Only meaningful after
-// close proved the set a singleton.
-func (pp *provenancePass) oneRevision() string {
-	for r := range pp.revisions {
-		return r
-	}
-
-	return ""
 }
 
 // subjectLine renders a statement subject in manifest form. A

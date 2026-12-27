@@ -23,6 +23,7 @@ import (
 	"github.com/monumental-archive/stele/internal/gh/ghtest"
 	"github.com/monumental-archive/stele/internal/gitfetch"
 	"github.com/monumental-archive/stele/internal/gittest"
+	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/policyfile"
 	"github.com/monumental-archive/stele/internal/population"
 	"github.com/monumental-archive/stele/internal/report"
@@ -184,23 +185,22 @@ func TestVerifyDerivesItsPins(t *testing.T) {
 type recordingDeep struct {
 	assert.DeepVerifier
 
-	subjects []verify.Subject
-	sboms    verify.SBOMs
+	released verify.Published
 	pins     verify.Pins
 	calls    int
 }
 
 func (r *recordingDeep) Release(
-	_ context.Context, _ verify.Coords, s []verify.Subject, sb verify.SBOMs, p verify.Pins, _ *verify.StoreView,
+	_ context.Context, _ verify.Coords, rel *verify.Published, p verify.Pins, _ *verify.StoreView,
 ) error {
-	r.subjects, r.sboms, r.pins = s, sb, p
+	r.released, r.pins = *rel, p
 	r.calls++
 
 	return nil
 }
 
 func (*recordingDeep) VSA(
-	context.Context, verify.Coords, []verify.Subject, verify.Pins, *verify.StoreView, verify.EnrichmentDemand,
+	context.Context, verify.Coords, verify.Contents, verify.Pins, *verify.StoreView, verify.EnrichmentDemand,
 ) error {
 	return nil
 }
@@ -239,10 +239,10 @@ func (w *derivedWorld) walked(t *testing.T) *recordingDeep {
 
 // TestVerifyAndTheDeepWalkDeriveTheSame reads one recorded release
 // through both callers: the corpus walk at full depth, and the command's
-// derivation. The pins, the subjects, the SBOM candidates and the plan
-// are equal: one derivation, two callers.
+// derivation. The pins, the commit, the subjects, the SBOM candidates
+// and the plan are equal: one derivation, two callers.
 func TestVerifyAndTheDeepWalkDeriveTheSame(t *testing.T) {
-	w := stageDerived(t, clitest.NoPins{}, nil)
+	w := stageDerived(t, fixedTags{sha: tagC}, nil)
 
 	// An SBOM beside the artifact, so the candidates are not trivially
 	// empty on both sides.
@@ -267,12 +267,20 @@ func TestVerifyAndTheDeepWalkDeriveTheSame(t *testing.T) {
 		t.Errorf("command pins %+v, walk pins %+v", got, deep.pins)
 	}
 
-	if !slices.Equal(va.subjectList, deep.subjects) {
-		t.Errorf("command subjects %v, walk subjects %v", va.subjectList, deep.subjects)
+	if va.commit != tagC || va.commit != deep.released.Commit {
+		t.Errorf("command commit %s, walk commit %s, want both %s", va.commit, deep.released.Commit, tagC)
 	}
 
-	if !slices.Equal(va.sbomList, deep.sboms.Assets) || !slices.Equal(va.inventoryList, deep.sboms.Planned) {
-		t.Errorf("command sboms %v / plan %v, walk %+v", va.sbomList, va.inventoryList, deep.sboms)
+	got, walked := va.contents, deep.released.Contents
+	if !slices.Equal(got.Subjects, walked.Subjects) || got.Coverage != verify.CoverageExact ||
+		walked.Coverage != verify.CoverageExact || got.Origin != verify.OriginManifest ||
+		walked.Origin != verify.OriginManifest {
+		t.Errorf("command contents %+v, walk contents %+v", got, walked)
+	}
+
+	sboms := deep.released.SBOMs
+	if !slices.Equal(va.sbomList, sboms.Assets) || !slices.Equal(va.inventoryList, sboms.Planned) {
+		t.Errorf("command sboms %v / plan %v, walk %+v", va.sbomList, va.inventoryList, sboms)
 	}
 
 	if len(va.sbomList) != 1 {
@@ -308,25 +316,6 @@ func TestVerifyDerivationUsageRefusals(t *testing.T) {
 		args func(w *derivedWorld) []string
 		want string
 	}{
-		{
-			name: "no --subjects, and no evidence section to derive them from",
-			args: func(w *derivedWorld) []string { return w.vsa("--policy", clitest.WritePolicy(t, clitest.Policy)) },
-			want: "--subjects is required: the policy declares no evidence section, which is what says where a release" +
-				" states its subjects\n",
-		},
-		{
-			name: "release mode: no --sboms, and no evidence section to derive them from",
-			args: func(w *derivedWorld) []string {
-				subjects := tempFile(t, "subjects", clitest.RecordedSHA+"  app.tar.gz\n")
-
-				return []string{
-					"verify", "release", "--policy", clitest.WritePolicy(t, clitest.Policy), "--trusted-root", w.root,
-					"--repo", "acme/widget", "--tag", "v1.0.0", "--subjects", subjects,
-				}
-			},
-			want: "--sboms is required: the policy declares no evidence section, which is what says where a release" +
-				" states its SBOM assets\n",
-		},
 		{
 			name: "an unreadable policy",
 			args: func(w *derivedWorld) []string { return w.vsa("--policy", "/no/such/policy.json") },
@@ -435,6 +424,19 @@ func TestVerifyDerivationRefusals(t *testing.T) {
 			},
 		},
 		{
+			name: "release mode: a commit the resolver cannot read",
+			tags: fixedTags{err: errors.New("no such tag v1.0.0")},
+			shape: func(t *testing.T, w *derivedWorld) []string {
+				t.Helper()
+
+				return []string{
+					"verify", "release", "--policy", w.policy, "--trusted-root", w.root,
+					"--repo", "acme/widget", "--tag", "v1.0.0",
+				}
+			},
+			want: []string{"verify: the commit acme/widget@v1.0.0 points at: no such tag v1.0.0"},
+		},
+		{
 			name: "no resolver to read a tag through",
 			shape: func(t *testing.T, w *derivedWorld) []string {
 				t.Helper()
@@ -519,7 +521,7 @@ func TestVerifyDerivationCloseFailure(t *testing.T) {
 // TestVerifyDerivationKeepsExplicitPlan: with the SBOMs derived, a
 // plan given on the command line is used as given.
 func TestVerifyDerivationKeepsExplicitPlan(t *testing.T) {
-	w := stageDerived(t, clitest.NoPins{}, nil)
+	w := stageDerived(t, fixedTags{sha: tagC}, nil)
 	plan := tempFile(t, "plan", strings.Repeat("7", 64)+"  planned.spdx.json\n")
 
 	e := w.env(t, clitest.ScriptedBV{})
@@ -598,7 +600,7 @@ func stageShipped(t *testing.T) *derivedWorld {
 	place(t, snapPath(deep.Dir, "releases", "v1.0.0", "assets", "checksums.txt"),
 		clitest.RecordedSHA+"  app.tar.gz\n"+sbomSHA+"  app.spdx.json\n")
 
-	return derivedOver(deep, clitest.NoPins{}, nil)
+	return derivedOver(deep, fixedTags{sha: tagC}, nil)
 }
 
 // TestVerifyDerivesWhatIsAbsent: each input left out is read from the
@@ -620,6 +622,7 @@ func TestVerifyDerivesWhatIsAbsent(t *testing.T) {
 		sbom  = verify.Subject{Name: "app.spdx.json", SHA256: sbomSHA}
 		given = verify.Subject{Name: "given", SHA256: strings.Repeat("7", 64)}
 
+		commitLine    = "verify: v1.0.0 is commit " + tagC + "\n"
 		signerLine    = signer + clitest.RecordedSigner + "\n"
 		machineryLine = machinery + clitest.RecordedMachinery + "\n"
 		subjectLine   = subject + clitest.RecordedSHA + "  app.tar.gz\n"
@@ -641,7 +644,7 @@ func TestVerifyDerivesWhatIsAbsent(t *testing.T) {
 	}{
 		{
 			name: "release, nothing given", mode: modeRelease,
-			said:     signerLine + machineryLine + absent + subjectLine + sbomLine + planLine,
+			said:     signerLine + machineryLine + commitLine + absent + subjectLine + sbomLine + planLine,
 			pins:     verify.Pins{Signer: clitest.RecordedSigner, Machinery: clitest.RecordedMachinery},
 			subjects: []verify.Subject{app}, sboms: []verify.Subject{sbom}, plan: []verify.Subject{sbom},
 		},
@@ -666,27 +669,28 @@ func TestVerifyDerivesWhatIsAbsent(t *testing.T) {
 		{
 			name: "both digests and the subjects given", mode: modeRelease,
 			given:    []string{"--signer-digest", "--machinery-digest", "--subjects"},
-			said:     absent + sbomLine + planLine,
+			said:     commitLine + absent + sbomLine + planLine,
 			pins:     verify.Pins{Signer: tagC, Machinery: tagC},
 			subjects: []verify.Subject{given}, sboms: []verify.Subject{sbom}, plan: []verify.Subject{sbom},
 		},
 		{
 			name: "both digests and the SBOMs given", mode: modeRelease,
 			given:    []string{"--signer-digest", "--machinery-digest", "--sboms"},
-			said:     absent + subjectLine,
+			said:     commitLine + absent + subjectLine,
 			pins:     verify.Pins{Signer: tagC, Machinery: tagC},
 			subjects: []verify.Subject{app}, sboms: []verify.Subject{given},
 		},
 		{
 			name: "both digests and the plan given", mode: modeRelease,
 			given:    []string{"--signer-digest", "--machinery-digest", "--inventories"},
-			said:     absent + subjectLine + sbomLine,
+			said:     commitLine + absent + subjectLine + sbomLine,
 			pins:     verify.Pins{Signer: tagC, Machinery: tagC},
 			subjects: []verify.Subject{app}, sboms: []verify.Subject{sbom}, plan: []verify.Subject{given},
 		},
 		{
 			name: "everything given", mode: modeRelease,
 			given:    []string{"--signer-digest", "--machinery-digest", "--subjects", "--sboms"},
+			said:     commitLine,
 			pins:     verify.Pins{Signer: tagC, Machinery: tagC},
 			subjects: []verify.Subject{given}, sboms: []verify.Subject{given},
 		},
@@ -727,23 +731,31 @@ func TestVerifyDerivesWhatIsAbsent(t *testing.T) {
 				t.Errorf("pins = %+v, want %+v", got, tc.pins)
 			}
 
-			if !slices.Equal(va.subjectList, tc.subjects) || !slices.Equal(va.sbomList, tc.sboms) ||
+			if !slices.Equal(va.contents.Subjects, tc.subjects) || !slices.Equal(va.sbomList, tc.sboms) ||
 				!slices.Equal(va.inventoryList, tc.plan) {
 				t.Errorf("subjects %v, SBOMs %v, plan %v, want %v, %v, %v",
-					va.subjectList, va.sbomList, va.inventoryList, tc.subjects, tc.sboms, tc.plan)
+					va.contents.Subjects, va.sbomList, va.inventoryList, tc.subjects, tc.sboms, tc.plan)
 			}
 		})
 	}
 }
 
-// TestSBOMsAreDerivedForAReleaseAlone: no other mode reads them.
-func TestSBOMsAreDerivedForAReleaseAlone(t *testing.T) {
+// TestSBOMsAreDerivedForADecidedReleaseAlone: no other mode reads them,
+// and neither does a release whose policy declares no decision.
+func TestSBOMsAreDerivedForADecidedReleaseAlone(t *testing.T) {
+	decided := &policy.Policy{Trust: &policy.Trust{Decision: &policy.DecisionTrust{}}}
+	undecided := &policy.Policy{Trust: &policy.Trust{}}
+
 	for _, mode := range []string{modeRelease, modeVSA, modeSourceVSA, modeChain, modeRepro} {
-		if got := (&verifyArgs{mode: mode}).sbomsDerived(); got != (mode == modeRelease) {
+		if got := (&verifyArgs{mode: mode, p: decided}).sbomsDerived(); got != (mode == modeRelease) {
 			t.Errorf("%s: SBOMs derived = %v", mode, got)
 		}
 
-		if (&verifyArgs{mode: mode, sboms: "given"}).sbomsDerived() {
+		if (&verifyArgs{mode: mode, p: undecided}).sbomsDerived() {
+			t.Errorf("%s: SBOMs derived for a decision nobody declared", mode)
+		}
+
+		if (&verifyArgs{mode: mode, p: decided, sboms: "given"}).sbomsDerived() {
 			t.Errorf("%s: SBOMs derived over the ones given", mode)
 		}
 	}
@@ -753,12 +765,12 @@ func TestSBOMsAreDerivedForAReleaseAlone(t *testing.T) {
 // verdict identity names no machinery repository, and the pins are
 // still the ones the release's own trees state.
 func TestVerifyDerivesPinsWithNoVerdictTrust(t *testing.T) {
-	w := stageDerived(t, clitest.NoPins{}, nil)
+	w := stageDerived(t, fixedTags{sha: tagC}, nil)
 	e := w.env(t, clitest.ScriptedBV{})
 
-	policy := clitest.PolicyObject(t, clitest.MustRead(t, w.policy))
+	doc := clitest.PolicyObject(t, clitest.MustRead(t, w.policy))
 
-	identities, ok := policy["trust"].(map[string]any)
+	identities, ok := doc["trust"].(map[string]any)
 	if !ok || identities["verdict"] == nil {
 		t.Fatal("the fixture policy declares no verdict trust to take out")
 	}
@@ -766,7 +778,7 @@ func TestVerifyDerivesPinsWithNoVerdictTrust(t *testing.T) {
 	delete(identities, "verdict")
 
 	va, err := parseVerifyArgs(t.Context(), e, modeRelease, []string{
-		"--policy", clitest.WritePolicy(t, string(clitest.MustMarshal(t, policy))), "--trusted-root", w.root,
+		"--policy", clitest.WritePolicy(t, string(clitest.MustMarshal(t, doc))), "--trusted-root", w.root,
 		"--repo", "acme/widget", "--tag", "v1.0.0",
 	})
 	if err != nil {

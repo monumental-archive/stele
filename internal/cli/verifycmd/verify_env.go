@@ -21,8 +21,9 @@ type verifyEnv struct {
 	openHistory func(ctx context.Context, dir string, b *policy.ProtectedBranch) (*chain.History, error)
 	// openSourceGit opens the clone a source verdict is held against.
 	openSourceGit func(ctx context.Context, dir string) (sourcechain.Git, error)
-	// newPinTags builds the tag resolver the signing pins resolve
-	// through; the func it returns removes what the resolver fetched.
+	// newPinTags builds the tag resolver the release's commit and the
+	// signing pins are read through; the func it returns removes what the
+	// resolver fetched.
 	newPinTags func(log func(string, ...any)) (assert.TagResolver, func() error)
 	// newStatementReader builds the registry read of an index's
 	// per-platform provenance.

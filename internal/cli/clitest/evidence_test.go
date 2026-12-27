@@ -81,7 +81,7 @@ func TestDeepSnapshotIsDerivable(t *testing.T) {
 
 	in, err := doc.Evidence.DeriveRelease(t.Context(), rel, t.Logf)
 	if want := []verify.Subject{{Name: "app.tar.gz", SHA256: clitest.RecordedSHA}}; err != nil ||
-		!slices.Equal(in.Subjects, want) {
+		!slices.Equal(in.Contents.Subjects, want) {
 		t.Errorf("the release shipped %+v, %v, want %v", in, err, want)
 	}
 

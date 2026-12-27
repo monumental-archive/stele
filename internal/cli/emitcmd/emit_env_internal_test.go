@@ -10,11 +10,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/gitrepo"
+	"github.com/monumental-archive/stele/internal/policy"
 	"github.com/monumental-archive/stele/internal/standin"
 	"github.com/monumental-archive/stele/internal/verify"
 )
@@ -59,6 +62,28 @@ func scriptedEmit(t *testing.T, bv verify.BundleVerifier, store verify.Store) *e
 	e.NewStore = func(bool) verify.Store { return store }
 
 	return e
+}
+
+// releaseClone is a clone holding the release world's tag at the commit
+// its provenance names, and no history.
+type releaseClone struct{}
+
+func (releaseClone) TagRefs(context.Context) ([]gitrepo.TagRef, error) {
+	return []gitrepo.TagRef{{Name: clitest.ReleaseTag}}, nil
+}
+
+func (releaseClone) ResolveTag(context.Context, gitrepo.TagRef) (string, *gitrepo.TagObject, error) {
+	return clitest.ReleaseRev, nil, nil
+}
+
+func (releaseClone) HistoryAt(context.Context, *policy.ProtectedBranch, string) (*chain.History, error) {
+	return nil, errors.New("this clone holds the tag alone")
+}
+
+// tagsRelease hands the environment that clone, whatever directory names
+// it.
+func (e *emitEnv) tagsRelease() {
+	e.openSourceGit = func(context.Context, string) (sourcechain.Git, error) { return releaseClone{}, nil }
 }
 
 // noSigner is the signer of a test that scripted none: cosign itself

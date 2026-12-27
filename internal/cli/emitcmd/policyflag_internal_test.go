@@ -7,6 +7,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/gittest"
 )
 
 // TestEmitRefusesAnUndeclaredSection: loading is by declared obligation,
@@ -29,6 +30,9 @@ func TestEmitRefusesAnUndeclaredSection(t *testing.T) {
 	release := append([]string{"--tag", "v1.0.0", "--machinery-digest", pin}, trusted...)
 	emitted := append([]string{"--policy-uri", "https://policy.example"}, release...)
 
+	tagged := gittest.New(t)
+	tagged.Lightweight("v1.0.0", tagged.Commit("feat: the release"))
+
 	for _, tt := range []struct {
 		mode string
 		args []string
@@ -46,7 +50,7 @@ func TestEmitRefusesAnUndeclaredSection(t *testing.T) {
 		},
 		{
 			emitVSA,
-			append([]string{"--subjects", lines, "--sboms", lines, "--signer-digest", pin}, emitted...),
+			append([]string{"--subjects", lines, "--signer-digest", pin, "--git-dir", tagged.Dir}, emitted...),
 			"the policy declares no build section",
 		},
 		{

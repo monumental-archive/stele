@@ -91,7 +91,7 @@ func TestFindTag(t *testing.T) {
 		t.Errorf("an annotated tag = %s, %+v, %v, want %s and its object", commit, obj, err, second)
 	}
 
-	const want = "source verdict: tag v1.0 is not in the clone — fetch it"
+	const want = "tag v1.0 is not in the clone — fetch it"
 	if commit, obj, err := sourcechain.FindTag(t.Context(), c, "v1.0"); commit != "" || obj != nil || err == nil ||
 		err.Error() != want {
 		t.Errorf("an absent tag = %q, %+v, %v, want %q", commit, obj, err, want)
@@ -119,7 +119,7 @@ func TestFindTagSaysWhatItCouldNotRead(t *testing.T) {
 
 	for name, g := range map[string]tornTags{"the listing": {listing: torn}, "the tag": {resolving: torn}} {
 		commit, obj, err := sourcechain.FindTag(t.Context(), g, "v1.0.0")
-		if commit != "" || obj != nil || !errors.Is(err, torn) || err.Error() != "source verdict: torn" {
+		if commit != "" || obj != nil || !errors.Is(err, torn) || err.Error() != "torn" {
 			t.Errorf("%s: FindTag = %q, %+v, %v, want the refusal alone", name, commit, obj, err)
 		}
 	}

@@ -19,7 +19,7 @@ import (
 type ScriptedStore struct{ Err error }
 
 // Bundles implements verify.Store.
-func (s ScriptedStore) Bundles(context.Context, string, string) ([]verify.StoredBundle, error) {
+func (s ScriptedStore) Bundles(context.Context, string, string, verify.Absence) ([]verify.StoredBundle, error) {
 	if s.Err != nil {
 		return nil, s.Err
 	}

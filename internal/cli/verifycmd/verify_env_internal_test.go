@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/chain"
 	"github.com/monumental-archive/stele/internal/cli/clitest"
 	"github.com/monumental-archive/stele/internal/cli/command"
@@ -47,7 +48,8 @@ func (e *verifyEnv) sweep(t *testing.T, args []string) {
 }
 
 // scriptedVerify is a verify environment with the cryptographic verifier
-// and the store scripted, and no history to walk.
+// and the store scripted, every tag at the release world's commit, and no
+// history to walk.
 func scriptedVerify(t *testing.T, bv verify.BundleVerifier, store verify.Store) *verifyEnv {
 	t.Helper()
 
@@ -56,6 +58,9 @@ func scriptedVerify(t *testing.T, bv verify.BundleVerifier, store verify.Store) 
 	e.NewStore = func(bool) verify.Store { return store }
 	e.openHistory = func(context.Context, string, *policy.ProtectedBranch) (*chain.History, error) {
 		return nil, errors.New("no history in this test")
+	}
+	e.newPinTags = func(func(string, ...any)) (assert.TagResolver, func() error) {
+		return fixedTags{sha: clitest.ReleaseRev}, func() error { return nil }
 	}
 
 	return e

@@ -42,12 +42,24 @@ func TestVerifyInputRefusals(t *testing.T) {
 		"--signer-digest", strings.Repeat("a", 40), "--machinery-digest", strings.Repeat("b", 40),
 	}
 
+	undecided := append(slices.Clone(base), "--policy", clitest.UndecidedPolicy(t))
+
 	cases := []struct {
 		name    string
 		args    []string
 		want    string
 		theReal bool // run without the scripted verifier
 	}{
+		{
+			name: "SBOMs for a decision the policy does not declare",
+			args: append([]string{"verify", "release", "--subjects", px.Subjects, "--sboms", px.Subjects}, undecided...),
+			want: "stele verify release: --sboms names the decision's candidates, and the policy declares no trust.decision\n",
+		},
+		{
+			name: "a plan for a decision the policy does not declare",
+			args: append([]string{"verify", "release", "--subjects", px.Subjects, "--inventories", px.Subjects}, undecided...),
+			want: "stele verify release: --inventories names the decision's plan, and the policy declares no trust.decision\n",
+		},
 		{
 			name: "a trusted root that is not one",
 			args: append([]string{"verify", "vsa", "--subjects", px.Subjects}, base...),
@@ -62,11 +74,6 @@ func TestVerifyInputRefusals(t *testing.T) {
 			name: "a subject manifest that is not one",
 			args: append([]string{"verify", "vsa", "--subjects", notAManifest}, base...),
 			want: "not a sha256sum record",
-		},
-		{
-			name: "release mode without an sbom manifest",
-			args: append([]string{"verify", "release", "--subjects", px.Subjects}, base...),
-			want: "--sboms is required",
 		},
 		{
 			name: "an unreadable sbom manifest",
@@ -274,7 +281,7 @@ func TestVerifyRefusesAnUndeclaredSection(t *testing.T) {
 		want string
 	}{
 		modeRelease: {
-			append([]string{"--subjects", px.Subjects, "--sboms", px.Subjects, "--signer-digest", pin}, release...),
+			append([]string{"--subjects", px.Subjects, "--signer-digest", pin}, release...),
 			"the policy declares no build section",
 		},
 		modeVSA: {

@@ -43,7 +43,10 @@ func TestReleaseWorldVerifies(t *testing.T) {
 	}
 
 	got, err := verify.Release(t.Context(), doc.Verify(),
-		verify.Coords{Owner: "acme", Repo: "widget", Tag: clitest.ReleaseTag}, subjects, verify.SBOMs{Assets: sboms},
+		verify.Coords{Owner: "acme", Repo: "widget", Tag: clitest.ReleaseTag}, &verify.Published{
+			Commit: clitest.ReleaseRev, Contents: verify.Contents{Subjects: subjects, Coverage: verify.CoverageExact},
+			SBOMs: verify.SBOMs{Assets: sboms},
+		},
 		verify.Pins{Signer: clitest.SignerPin, Machinery: clitest.MachineryPin}, verify.NewStoreView(w.Store), w.BV, t.Logf)
 	if err != nil || got.SourceRevision() != clitest.ReleaseRev {
 		t.Fatalf("verify.Release = %+v, %v, want the release proved at %s", got, err, clitest.ReleaseRev)
@@ -63,7 +66,7 @@ func TestReleaseWorldIsServed(t *testing.T) {
 	w := clitest.NewReleaseWorld()
 
 	for digest, want := range map[string][]string{w.AppSHA: {prov}, w.SBOMSHA: {prov, dec}, "unknown": nil} {
-		held, err := w.Store.Bundles(t.Context(), "acme/widget", digest)
+		held, err := w.Store.Bundles(t.Context(), "acme/widget", digest, verify.AbsenceMayPass)
 
 		var got []string
 		for _, b := range held {

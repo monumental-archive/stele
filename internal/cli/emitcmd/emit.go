@@ -23,6 +23,7 @@ import (
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/claims"
 	"github.com/monumental-archive/stele/internal/cli/command"
+	"github.com/monumental-archive/stele/internal/cli/releaseinputs"
 	"github.com/monumental-archive/stele/internal/cli/sourcechain"
 	"github.com/monumental-archive/stele/internal/emit"
 	"github.com/monumental-archive/stele/internal/gitrepo"
@@ -370,7 +371,8 @@ func parseEmitArgs(ctx context.Context, e *emitEnv, mode string, args []string) 
 	case emitVSA:
 		fs.StringVar(&ea.tag, "tag", "", "release tag (required)")
 		fs.StringVar(&ea.subjects, "subjects", "", "sha256sum manifest of release subjects (required)")
-		fs.StringVar(&ea.sboms, "sboms", "", "sha256sum manifest of the release's SBOM assets (required)")
+		fs.StringVar(&ea.sboms, "sboms", "", "sha256sum manifest of the release's SBOM assets (required where"+
+			" the policy declares trust.decision, unless --sbom-assets is given; refused where it declares none)")
 		fs.StringVar(&ea.inventories, "inventories", "", command.InventoriesUsage)
 		fs.StringVar(&ea.signerPin, "signer-digest", "", "commit digest the signer identity is pinned at (required)")
 		fs.StringVar(&ea.out, "out", "", "write the predicate here instead of stdout")
@@ -541,35 +543,64 @@ func (ea *emitArgs) loadVSA() error {
 		return err
 	}
 
-	switch {
-	case ea.sboms != "" && ea.vsaIn.sbomSuffix != "":
-		return errors.New("--sboms and --sbom-assets are exclusive — the SBOM manifest is stated once")
-	case ea.sboms != "":
-		ea.sbomList, err = command.DigestManifest("the SBOM manifest (--sboms)", ea.sboms)
-		if err != nil {
-			return err
-		}
-	case ea.vsaIn.sbomSuffix == "":
-		return errors.New("--sboms is required unless --sbom-assets names the release's own SBOM assets")
-	}
-
-	if ea.inventories != "" {
-		plan, rerr := os.ReadFile(ea.inventories)
-		if rerr != nil {
-			return fmt.Errorf("reading the inventory plan (--inventories): %w", rerr)
-		}
-
-		ea.inventoryList, err = published.ParsePlan(string(plan))
-		if err != nil {
-			return err
-		}
+	if err := ea.loadDecision(); err != nil {
+		return err
 	}
 
 	if err := ea.vsaIn.load(ea); err != nil {
 		return err
 	}
 
+	if ea.gitDir == "" {
+		return errors.New("--git-dir is required: the release's provenance must name the commit its tag points at")
+	}
+
 	return ea.loadSourceVerdict()
+}
+
+// loadDecision reads what the release decision is judged over: its
+// candidates, or how the release's assets name them, and its plan. A
+// policy that declares no decision has none, and each input is refused.
+func (ea *emitArgs) loadDecision() error {
+	if ea.p.Trust.Decision == nil {
+		return releaseinputs.RefuseUndecided(
+			releaseinputs.DecisionInput{Flag: "--sboms", Value: ea.sboms, States: releaseinputs.DecisionCandidates},
+			releaseinputs.DecisionInput{
+				Flag: "--sbom-assets", Value: ea.vsaIn.sbomSuffix, States: releaseinputs.DecisionCandidates,
+			},
+			releaseinputs.DecisionInput{Flag: "--inventories", Value: ea.inventories, States: releaseinputs.DecisionPlan},
+			releaseinputs.DecisionInput{
+				Flag: "--inventory-plan", Value: ea.vsaIn.inventoryPlan, States: releaseinputs.DecisionPlan,
+			},
+		)
+	}
+
+	switch {
+	case ea.sboms != "" && ea.vsaIn.sbomSuffix != "":
+		return errors.New("--sboms and --sbom-assets are exclusive — the SBOM manifest is stated once")
+	case ea.sboms != "":
+		sboms, err := command.DigestManifest("the SBOM manifest (--sboms)", ea.sboms)
+		if err != nil {
+			return err
+		}
+
+		ea.sbomList = sboms
+	case ea.vsaIn.sbomSuffix == "":
+		return errors.New("--sboms is required unless --sbom-assets names the release's own SBOM assets")
+	}
+
+	if ea.inventories == "" {
+		return nil
+	}
+
+	plan, err := os.ReadFile(ea.inventories)
+	if err != nil {
+		return fmt.Errorf("reading the inventory plan (--inventories): %w", err)
+	}
+
+	ea.inventoryList, err = published.ParsePlan(string(plan))
+
+	return err
 }
 
 // runEmit runs the selected mode against real dependencies.
@@ -701,21 +732,32 @@ func runEmitChainAppend(ctx context.Context, e *emitEnv, ea *emitArgs, workDir s
 // runEmitVSA verifies the release in full and renders the verdict
 // predicate — written whole or not at all.
 func runEmitVSA(ctx context.Context, e *emitEnv, ea *emitArgs, out *command.Latch) error {
+	g, err := e.openSourceGit(ctx, ea.gitDir)
+	if err != nil {
+		return fmt.Errorf("emit: %w", err)
+	}
+
+	commit, _, err := sourcechain.FindTag(ctx, g, ea.coords.Tag)
+	if err != nil {
+		return fmt.Errorf("emit: %w", err)
+	}
+
 	pins := verify.Pins{Signer: ea.signerPin, Machinery: ea.machineryPin}
 
-	sboms := verify.SBOMs{Assets: ea.sbomList, Planned: ea.inventoryList}
-
-	verdict, err := verify.Release(
-		ctx, ea.p, ea.coords, ea.subjectList, sboms, pins, verify.NewStoreView(e.NewStore(false)), ea.bv, out.Logf,
-	)
+	verdict, err := verify.Release(ctx, ea.p, ea.coords, &verify.Published{
+		Commit: commit,
+		Contents: verify.Contents{
+			Subjects: ea.subjectList, Coverage: ea.declared.Evidence.Coverage(), Origin: verify.OriginGiven,
+		},
+		SBOMs: verify.SBOMs{Assets: ea.sbomList, Planned: ea.inventoryList},
+	}, pins, verify.NewStoreView(e.NewStore(false)), ea.bv, out.Logf)
 	if err != nil {
 		return err
 	}
 
-	// The fold's single answer, stated for the orchestration layer:
-	// enrichment fetches lockfiles at exactly this revision, and after
-	// a passing verdict there is exactly one (the fold refused any
-	// disagreement), so printing it here is the safe hand-off.
+	// Stated for the orchestration layer: enrichment fetches lockfiles at
+	// exactly this revision, and after a passing verdict every provenance
+	// names it, so printing it here is the safe hand-off.
 	out.Logf("emit: source revision %s", verdict.SourceRevision())
 
 	when := e.Clock().UTC().Truncate(time.Second).Format(time.RFC3339)
@@ -728,7 +770,7 @@ func runEmitVSA(ctx context.Context, e *emitEnv, ea *emitArgs, out *command.Latc
 	// The published source verdict, where one is owed, must bind the
 	// commit this release was built from — checked before the predicate
 	// is written, so a mismatch leaves nothing behind.
-	if err := ea.checkPublishedSourceVerdict(ctx, e, verdict.SourceRevision(), out); err != nil {
+	if err := ea.checkPublishedSourceVerdict(ctx, g, out); err != nil {
 		return err
 	}
 

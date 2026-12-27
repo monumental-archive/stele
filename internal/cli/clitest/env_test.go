@@ -17,6 +17,7 @@ import (
 	"github.com/monumental-archive/stele/internal/gittest"
 	"github.com/monumental-archive/stele/internal/tbtest"
 	"github.com/monumental-archive/stele/internal/trust"
+	"github.com/monumental-archive/stele/internal/verify"
 )
 
 // TestNewEnvReachesNothing: each way out an unscripted command could
@@ -44,7 +45,7 @@ func TestNewEnvReachesNothing(t *testing.T) {
 			return err
 		},
 		"the store": func(ctx context.Context) error {
-			_, err := e.NewStore(false).Bundles(ctx, "acme/widget", "")
+			_, err := e.NewStore(false).Bundles(ctx, "acme/widget", "", verify.AbsenceMayPass)
 
 			return err
 		},

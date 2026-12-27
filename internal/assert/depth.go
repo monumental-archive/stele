@@ -46,14 +46,13 @@ type DeepVerifier interface {
 	// declares one, its release decision. It reads the store through
 	// the walk's one view of the release (stele#574).
 	Release(
-		ctx context.Context, c verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
-		store *verify.StoreView,
+		ctx context.Context, c verify.Coords, rel *verify.Published, pins verify.Pins, store *verify.StoreView,
 	) error
 	// VSA proves the store-resident verdict over every subject; demand
 	// carries the class-keyed names this release owes on top of the
 	// universal set.
 	VSA(
-		ctx context.Context, c verify.Coords, subjects []verify.Subject, pins verify.Pins,
+		ctx context.Context, c verify.Coords, contents verify.Contents, pins verify.Pins,
 		store *verify.StoreView, demand verify.EnrichmentDemand,
 	) error
 	// SourceVSA proves one release tag's source verdict (stele#391)
@@ -125,15 +124,27 @@ func (w *evidenceWalk) fullDepth(ctx context.Context, rel *ReleaseView, contract
 		return nil
 	}
 
+	commit, err := w.roots.Tags.TagCommit(ctx, rel.at.Owner, rel.at.Repo, rel.at.Tag)
+	if err != nil {
+		if unseen(err) {
+			return blind(deepRelease, subject, "tag commit", err)
+		}
+
+		deep.Diverged("the tag's commit is unreadable: " + err.Error())
+
+		return nil
+	}
+
 	// The plan as the decision's denominator (stele#158): what this
 	// release planned to inventory, recovered from the obligations its
 	// classes owe — derived once, beside the vocabulary it reads, never
 	// re-spelled here.
 	planned := w.pol.PlannedInventories(contract, split.sboms)
+	contents := verify.Contents{Subjects: subjects, Coverage: w.pol.Coverage(), Origin: verify.OriginManifest}
 
-	if rerr := w.full.Verifier.Release(
-		ctx, rel.at, subjects, verify.SBOMs{Assets: split.sboms, Planned: planned}, pins, rel.store,
-	); rerr != nil {
+	if rerr := w.full.Verifier.Release(ctx, rel.at, &verify.Published{
+		Commit: commit, Contents: contents, SBOMs: verify.SBOMs{Assets: split.sboms, Planned: planned},
+	}, pins, rel.store); rerr != nil {
 		if unseen(rerr) {
 			return blind(deepRelease, subject, "release attestations", rerr)
 		}
@@ -165,7 +176,7 @@ func (w *evidenceWalk) fullDepth(ctx context.Context, rel *ReleaseView, contract
 	demand := w.enrichmentDemand(subject, contract, subjects)
 
 	vc := w.check(subject, "vsa:deep")
-	if verr := w.full.Verifier.VSA(ctx, rel.at, subjects, pins, rel.store, demand); verr != nil {
+	if verr := w.full.Verifier.VSA(ctx, rel.at, contents, pins, rel.store, demand); verr != nil {
 		if unseen(verr) {
 			return blind(deepVerdict, subject, "verification summaries", verr)
 		}
@@ -780,12 +791,28 @@ func (p *Policy) SBOMSuffix() string {
 	return *p.Evidence.SBOMSuffix
 }
 
+// Coverage is how the policy holds a release's provenance to what the
+// release shipped: exactly, where it declares how a release states its
+// contents, and by what the forge lists, where it declares no evidence
+// section (a nil receiver). The one rule every caller of the engine
+// passes the stance by.
+func (e *EvidencePolicy) Coverage() verify.Coverage {
+	if e == nil {
+		return verify.CoverageListed
+	}
+
+	return verify.CoverageExact
+}
+
 // ReleaseInputs is what one published release states about itself, as
-// the verify engine takes it: the artifact subjects, and the SBOM
-// assets with the inventory plan they are the denominator of.
+// the verify engine takes it: what it shipped, and the SBOM assets with
+// the inventory plan they are the denominator of.
 type ReleaseInputs struct {
-	Subjects []verify.Subject
+	Contents verify.Contents
 	SBOMs    verify.SBOMs
+	// Carried is the release's own provenance, found where its assets
+	// were read to learn what it holds.
+	Carried verify.Carried
 }
 
 // DeriveRelease reads the subjects, SBOM assets and inventory plan one
@@ -858,7 +885,7 @@ func (e *EvidencePolicy) DeriveRelease(
 	}
 
 	return &ReleaseInputs{
-		Subjects: subjects,
+		Contents: verify.Contents{Subjects: subjects, Coverage: e.Coverage(), Origin: verify.OriginManifest},
 		SBOMs:    verify.SBOMs{Assets: split.sboms, Planned: e.PlannedInventories(contract, split.sboms)},
 	}, nil
 }

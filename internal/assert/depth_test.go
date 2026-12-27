@@ -16,6 +16,7 @@ import (
 
 	"github.com/monumental-archive/stele/internal/assert"
 	"github.com/monumental-archive/stele/internal/evidence"
+	"github.com/monumental-archive/stele/internal/gh"
 	"github.com/monumental-archive/stele/internal/placeholder"
 	"github.com/monumental-archive/stele/internal/placeholder/placeholdertest"
 	"github.com/monumental-archive/stele/internal/report"
@@ -41,19 +42,21 @@ type fakeDeep struct {
 	subjects           int
 	names              []string
 	sboms              []verify.SBOMs
+	released           []verify.Published
+	judged             []verify.Contents
 }
 
 func (d *fakeDeep) Release(
-	_ context.Context, _ verify.Coords, subjects []verify.Subject, sboms verify.SBOMs, pins verify.Pins,
-	_ *verify.StoreView,
+	_ context.Context, _ verify.Coords, rel *verify.Published, pins verify.Pins, _ *verify.StoreView,
 ) error {
 	d.releasePins = append(d.releasePins, pins)
-	d.subjects = len(subjects)
+	d.released = append(d.released, *rel)
+	d.subjects = len(rel.Contents.Subjects)
 
-	for _, s := range subjects {
+	for _, s := range rel.Contents.Subjects {
 		d.names = append(d.names, s.Name)
 	}
-	d.sboms = append(d.sboms, sboms)
+	d.sboms = append(d.sboms, rel.SBOMs)
 
 	return d.releaseErr
 }
@@ -67,8 +70,9 @@ func (d *fakeDeep) SourceVSA(_ context.Context, _ verify.Coords, envelope []byte
 
 func (d *fakeDeep) VSA(
 	_ context.Context,
-	_ verify.Coords, _ []verify.Subject, pins verify.Pins, _ *verify.StoreView, demand verify.EnrichmentDemand,
+	_ verify.Coords, contents verify.Contents, pins verify.Pins, _ *verify.StoreView, demand verify.EnrichmentDemand,
 ) error {
+	d.judged = append(d.judged, contents)
 	d.vsaPins = append(d.vsaPins, pins)
 	d.demands = append(d.demands, demand)
 
@@ -93,6 +97,7 @@ func deepForge() *fakeForge {
 		strings.Repeat("e", 64) + "  attestations-extimg-pg17.tar.gz\n" +
 		strings.Repeat("e", 64) + "  RUSTSEC-2021-0127.openvex.json\n" +
 		strings.Repeat("e", 64) + "  evidence-manifest.json\n"
+	f.tagCommits = map[string]string{"v1.0.0": tagSHA40}
 	f.files = map[string]string{
 		"widget:v1.0.0:.github/workflows/publish.yml": "jobs:\n  publish:\n" +
 			"    uses: acme/canon/.github/workflows/publish.yml@" + machineryPin40 + " # v1.2.3\n",
@@ -288,6 +293,82 @@ func TestDepthFullRefusals(t *testing.T) {
 			t.Fatalf("verdict = %s — an underivable signer must not pass", rep.Verdict())
 		}
 	})
+}
+
+// TestDepthHoldsAReleaseToItsTag: the engine is handed the commit the
+// tag points at and the stance a declared evidence section claims. A
+// commit nobody could read is no commit to judge by: the read's own
+// finding, or, where the run could not see, no finding at all.
+func TestDepthHoldsAReleaseToItsTag(t *testing.T) {
+	t.Parallel()
+
+	t.Run("handed over", func(t *testing.T) {
+		t.Parallel()
+
+		deep := &fakeDeep{}
+		runDeepWalk(t, deepForge(), deep)
+
+		if len(deep.released) != 1 || deep.released[0].Commit != tagSHA40 ||
+			deep.released[0].Contents.Coverage != verify.CoverageExact {
+			t.Errorf("the engine was handed %+v, want the tag's commit and exact coverage", deep.released)
+		}
+
+		if len(deep.judged) != 1 || deep.judged[0].Coverage != verify.CoverageExact {
+			t.Errorf("the verdict was judged over %+v, want exact coverage", deep.judged)
+		}
+	})
+
+	t.Run("a tag that is not there", func(t *testing.T) {
+		t.Parallel()
+
+		f, deep := deepForge(), &fakeDeep{}
+		f.tagCommits = nil
+
+		found := runDeepWalk(t, f, deep).Findings()
+		if len(found) != 1 || found[0].Assertion != "deep" ||
+			found[0].Detail != "the tag's commit is unreadable: no tag commit scripted for v1.0.0" {
+			t.Errorf("findings = %+v, want the unreadable commit alone", found)
+		}
+
+		if len(deep.released) != 0 {
+			t.Error("the engine judged a release at no commit")
+		}
+	})
+
+	t.Run("a tag this run could not read", func(t *testing.T) {
+		t.Parallel()
+
+		f, deep := deepForge(), &fakeDeep{}
+		f.torn = map[string]error{"TagCommit": gh.ErrForbidden}
+
+		full, err := assert.NewFullDepth(deep, f,
+			placeholdertest.Repository(t, "acme/canon/.github/workflows/verify-release.yml"),
+			placeholdertest.Repository(t, "acme/signer/.github/workflows/sign.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = assert.Evidence(t.Context(), loadTestPolicy(t), orgPop(t, f, nil), f, &fakeAttestor{},
+			report.NewJournal(), nil, full, func(string, ...any) {})
+		if !errors.Is(err, gh.ErrForbidden) || !strings.Contains(err.Error(), "cannot read widget@v1.0.0's tag commit") {
+			t.Errorf("Evidence = %v, want the read this run could not make", err)
+		}
+	})
+}
+
+// TestCoverageFollowsTheDeclaration: the evidence section is the one
+// thing that sets the stance.
+func TestCoverageFollowsTheDeclaration(t *testing.T) {
+	t.Parallel()
+
+	var undeclared *assert.EvidencePolicy
+	if got := undeclared.Coverage(); got != verify.CoverageListed {
+		t.Errorf("no evidence section: %q, want listed", got)
+	}
+
+	if got := loadTestPolicy(t).Evidence.Coverage(); got != verify.CoverageExact {
+		t.Errorf("an evidence section: %q, want exact", got)
+	}
 }
 
 func TestDepthFullBounds(t *testing.T) {

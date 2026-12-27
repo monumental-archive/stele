@@ -5,12 +5,16 @@
 
 package verify
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // StoreView answers what a Store answers, asking it once: the first
-// answer for a repository and digest, bundles or refusal, is every
-// later one. One view serves one release and is dropped with it, so
-// what it remembers never outlives the question.
+// answer for a repository and digest, bundles or refusal, is every later
+// one, but for an absence nobody waited out (BundlesNow), which is asked
+// about again. One view serves one release and is dropped with it, so what
+// it remembers never outlives the question.
 //
 // The engine's entry points take this type and not a Store, so no
 // caller can hand them a store that forgets. A view takes no lock, and
@@ -36,15 +40,34 @@ func NewStoreView(store Store) *StoreView {
 	return &StoreView{store: store, answers: map[storeQuestion]storeAnswer{}}
 }
 
-// Bundles is the store's answer for one digest, read on first asking.
+// Bundles is the store's answer for one digest, read on first asking. A
+// store that holds nothing yet is waited for.
 func (v *StoreView) Bundles(ctx context.Context, slug, sha256Hex string) ([]StoredBundle, error) {
+	return v.ask(ctx, slug, sha256Hex, AbsenceMayPass)
+}
+
+// BundlesNow is Bundles for a caller that already holds evidence for the
+// digest: nothing stored is taken as the answer, and not waited out.
+func (v *StoreView) BundlesNow(ctx context.Context, slug, sha256Hex string) ([]StoredBundle, error) {
+	return v.ask(ctx, slug, sha256Hex, AbsenceIsAnswer)
+}
+
+func (v *StoreView) ask(ctx context.Context, slug, sha256Hex string, absence Absence) ([]StoredBundle, error) {
 	q := storeQuestion{slug: slug, sha256Hex: sha256Hex}
 
-	a, asked := v.answers[q]
-	if !asked {
-		a.bundles, a.err = v.store.Bundles(ctx, slug, sha256Hex)
-		v.answers[q] = a
+	if a, asked := v.answers[q]; asked {
+		return a.bundles, a.err
 	}
 
-	return a.bundles, a.err
+	bundles, err := v.store.Bundles(ctx, slug, sha256Hex, absence)
+
+	// Nothing stored, taken at once, is no answer to a reader that waits,
+	// so it is not remembered as one.
+	if bool(absence) && errors.Is(err, ErrNothingStored) {
+		return nil, err
+	}
+
+	v.answers[q] = storeAnswer{bundles: bundles, err: err}
+
+	return bundles, err
 }

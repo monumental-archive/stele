@@ -43,6 +43,7 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 
 	w := clitest.NewReleaseWorld()
 	e := scriptedEmit(t, w.BV, w.Store)
+	e.tagsRelease()
 
 	px := clitest.NewInputs(t)
 	subjects := w.Manifests(t).Subjects
@@ -90,7 +91,7 @@ func newVSAInputsWorld(t *testing.T) *vsaInputsWorld {
 func (v *vsaInputsWorld) args(extra ...string) []string {
 	return append([]string{
 		"emit", "vsa", "--policy", v.policy, "--trusted-root", v.root,
-		"--repo", "acme/widget", "--tag", clitest.ReleaseTag, "--subjects", v.subjects,
+		"--repo", "acme/widget", "--tag", clitest.ReleaseTag, "--git-dir", "the-seam-names-it", "--subjects", v.subjects,
 		"--policy-ref", policyCommit, "--policy-repo", "acme/canon", "--policy-tree", v.tree,
 		"--signer-workflows", v.workflows,
 		"--sbom-assets", ".spdx.json",
