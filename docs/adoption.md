@@ -110,6 +110,31 @@ says the same in two facts:
 what else a statement names. `exact` also refuses a statement that names a
 file the release does not claim.
 
+### Checking a release in a workflow
+
+To verify a release you depend on, yours or anyone's, one step does it.
+The action builds stele from the commit you pin it at, runs one
+`stele verify`, and fails the job when stele does:
+
+```yaml
+permissions:
+  contents: read
+  attestations: read
+steps:
+  - uses: monumental-archive/stele/actions/verify@<commit>
+    with:
+      repository: them/theirs
+      tag: v1.2.3
+      mode: release
+      policy-repository: you/yours
+      policy-ref: <commit>
+      policy-path: policy.json
+```
+
+Those two permissions are all it needs. `mode` is `release` or `vsa`.
+`policy-ref` is a full commit; leave it and `policy-repository` out to
+read the policy from a workspace you have already checked out.
+
 ## What you can add
 
 Each of these is a section of the same policy. A section you do not

@@ -72,6 +72,9 @@ emitter used, because verifier and emitter are one binary sharing one
 set of types. [docs/adoption.md](docs/adoption.md) takes one repository
 from there, and the test suite runs its policies and its commands.
 
+To check a release you depend on from a workflow, use the
+[verify action](docs/adoption.md#checking-a-release-in-a-workflow).
+
 ## Status
 
 stele began as the port of ~8,000 lines of release and audit bash in
