@@ -58,9 +58,9 @@ const (
 // CallerSet is one tree of workflow files read as callers: a
 // repository's own workflows, or one declared directory of the
 // checkout. Sets are separate rather than merged because a local
-// (`./`) call names a workflow in the CALLER's repository, so which
-// files a local call may resolve against is a property of the set,
-// not of the run.
+// (`./` or `$/`) call names a workflow in the CALLER's repository, so
+// which files a local call may resolve against is a property of the
+// set, not of the run.
 type CallerSet struct {
 	// Origin names the set in findings — an owner/name for a walked
 	// repository, a directory for a local checkout.

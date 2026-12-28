@@ -270,28 +270,36 @@ func TestPermissionsNamesEveryMissingScope(t *testing.T) {
 }
 
 // TestPermissionsLocalCallResolvesInTheCallersOwnTree is the defect
-// the Python carried: a `./` call in a consumer was looked up in the
+// the Python carried: a local call in a consumer was looked up in the
 // SHARED tree, so a repository calling its own reusable workflow was
 // reported as calling a workflow that does not exist. The call is
-// judged here, against the caller's own file.
+// judged here, against the caller's own file, in both spellings the
+// platform gives it.
 func TestPermissionsLocalCallResolvesInTheCallersOwnTree(t *testing.T) {
 	t.Parallel()
 
 	own := file("secret-scan.yml",
 		"on:\n  workflow_call:\npermissions:\n  contents: read\njobs:\n  scan:\n    runs-on: x\n")
 
-	short := file("ci.yml", "permissions: {}\njobs:\n  scan:\n    uses: ./.github/workflows/secret-scan.yml\n")
-	ok := file("ci.yml", "permissions:\n  contents: read\njobs:\n  scan:\n    uses: ./.github/workflows/secret-scan.yml\n")
+	for _, uses := range []string{"./.github/workflows/secret-scan.yml", "$/.github/workflows/secret-scan.yml"} {
+		t.Run(uses, func(t *testing.T) {
+			t.Parallel()
 
-	pol := loadPermissionsPolicy(t, permissionsPolicyJSON)
+			jobs := "jobs:\n  scan:\n    uses: " + uses + "\n"
+			short := file("ci.yml", "permissions: {}\n"+jobs)
+			ok := file("ci.yml", "permissions:\n  contents: read\n"+jobs)
 
-	if rep := runPermissions(t, pol, sharedTree(), callers(ok, own)); rep.Verdict() != report.VerdictPass {
-		t.Fatalf("verdict = %s, want PASS — the callee is the caller's own file: %+v", rep.Verdict(), rep.Findings())
-	}
+			pol := loadPermissionsPolicy(t, permissionsPolicyJSON)
 
-	rep := runPermissions(t, pol, sharedTree(), callers(short, own))
-	if f := only(t, rep); f.Assertion != "caller-grant" || f.Expected != "contents: read" {
-		t.Fatalf("finding = %+v, want the under-grant against the caller's own callee", f)
+			if rep := runPermissions(t, pol, sharedTree(), callers(ok, own)); rep.Verdict() != report.VerdictPass {
+				t.Fatalf("verdict = %s, want PASS — the callee is the caller's own file: %+v", rep.Verdict(), rep.Findings())
+			}
+
+			rep := runPermissions(t, pol, sharedTree(), callers(short, own))
+			if f := only(t, rep); f.Assertion != "caller-grant" || f.Expected != "contents: read" {
+				t.Fatalf("finding = %+v, want the under-grant against the caller's own callee", f)
+			}
+		})
 	}
 }
 
