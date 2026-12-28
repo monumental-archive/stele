@@ -133,7 +133,8 @@ const (
 	ScopeTagRulesets Scope = "tagRulesets"
 	// ScopeGatedTask matches a control the org enforces inside its
 	// own gate: claimable exactly when the named property is claimed
-	// and the declared table exists in the declared file.
+	// and the reviewed tree holds the control's declaration, which is
+	// a file or a table of a TOML file.
 	ScopeGatedTask Scope = "gatedTask"
 )
 
@@ -147,16 +148,27 @@ type Table struct {
 // Property is one declared control. The fields divide by scope, which
 // is why they are individually optional and jointly validated: a
 // rules-scoped property carries Match, a gated one carries
-// RequiresProperty, File and TablePath, and neither may carry the
-// other's.
+// RequiresProperty and exactly one declaration, and neither may carry
+// the other's.
+//
+// A declaration is how the reviewed tree declares the control, and the
+// policy states which kind it is: File, where the control is a file, or
+// TOMLTable, where it is a table of one.
 type Property struct {
 	Name  *string   `json:"name"`
 	Scope *Scope    `json:"scope"`
 	Match matchTree `json:"match,omitempty"`
 
-	RequiresProperty *string  `json:"requiresProperty,omitempty"`
-	File             *string  `json:"file,omitempty"`
-	TablePath        []string `json:"tablePath,omitempty"`
+	RequiresProperty *string    `json:"requiresProperty,omitempty"`
+	File             *string    `json:"file,omitempty"`
+	TOMLTable        *TOMLTable `json:"tomlTable,omitempty"`
+}
+
+// TOMLTable names a table of a TOML file: the file, and the path of
+// keys that leads to the table.
+type TOMLTable struct {
+	File *string  `json:"file"`
+	Path []string `json:"path"`
 }
 
 // Validate refuses a table that could not derive honest claims. It is
@@ -247,7 +259,7 @@ func (p *Property) validateRules() error {
 	switch {
 	case len(p.Match) == 0:
 		return fmt.Errorf("claims.properties[%s] is rules-scoped but declares no match", *p.Name)
-	case p.RequiresProperty != nil, p.File != nil, len(p.TablePath) > 0:
+	case p.RequiresProperty != nil, p.File != nil, p.TOMLTable != nil:
 		return fmt.Errorf("claims.properties[%s] is rules-scoped but carries gatedTask fields", *p.Name)
 	}
 
@@ -276,17 +288,43 @@ func (p *Property) validateGated() error {
 	case p.RequiresProperty == nil || *p.RequiresProperty == "":
 		return fmt.Errorf("claims.properties[%s] is a gatedTask with no requiresProperty — a gated claim with no"+
 			" gate is an unconditional claim wearing a condition", *p.Name)
-	case p.File == nil || *p.File == "":
-		return fmt.Errorf("claims.properties[%s] declares no file", *p.Name)
-	case len(p.TablePath) == 0:
-		return fmt.Errorf("claims.properties[%s] declares no tablePath", *p.Name)
-	}
-
-	if slices.Contains(p.TablePath, "") {
-		return fmt.Errorf("claims.properties[%s]: tablePath has an empty segment", *p.Name)
+	case p.File == nil && p.TOMLTable == nil:
+		return fmt.Errorf("claims.properties[%s] is a gatedTask with no declaration — it states a file or a"+
+			" tomlTable, which is what the reviewed tree is read for", *p.Name)
+	case p.File != nil && p.TOMLTable != nil:
+		return fmt.Errorf("claims.properties[%s] declares both a file and a tomlTable — one control, one"+
+			" declaration", *p.Name)
+	case p.TOMLTable != nil:
+		return p.TOMLTable.validate(*p.Name)
+	case *p.File == "":
+		return fmt.Errorf("claims.properties[%s]: file is empty", *p.Name)
 	}
 
 	return nil
+}
+
+// validate holds the tomlTable shape of the property called name.
+func (t *TOMLTable) validate(name string) error {
+	switch {
+	case t.File == nil || *t.File == "":
+		return fmt.Errorf("claims.properties[%s]: tomlTable names no file", name)
+	case len(t.Path) == 0:
+		return fmt.Errorf("claims.properties[%s]: tomlTable names no path", name)
+	case slices.Contains(t.Path, ""):
+		return fmt.Errorf("claims.properties[%s]: tomlTable.path has an empty segment", name)
+	}
+
+	return nil
+}
+
+// declaredIn names the file of the reviewed tree that holds a gated
+// property's declaration, whichever kind it is.
+func (p *Property) declaredIn() string {
+	if p.TOMLTable != nil {
+		return *p.TOMLTable.File
+	}
+
+	return *p.File
 }
 
 // NeedsTree reports whether deriving this table requires a reviewed

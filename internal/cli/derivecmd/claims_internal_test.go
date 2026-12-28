@@ -12,6 +12,7 @@ package derivecmd
 
 import (
 	"bytes"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,8 +28,19 @@ import (
 	"github.com/monumental-archive/stele/internal/jsonx"
 )
 
-// claimsPolicy is a minimal valid policy carrying a two-property
-// table: one matched against branch rules, one carried by the gate.
+// gatedProperty is claimsPolicy's control carried by the gate.
+const gatedProperty = `,
+      {"name": "ACME_SOURCE_DCO", "scope": "gatedTask", "requiresProperty": "ACME_SOURCE_GATED",
+       "tomlTable": {"file": "mise/config.toml", "path": ["tasks", "lint:dco"]}}`
+
+// claimsTableMember is claimsPolicy's control table, a two-property one:
+// one matched against branch rules, one carried by the gate.
+const claimsTableMember = `"claims": {"properties": [
+      {"name": "ACME_SOURCE_GATED", "scope": "branchRules",
+       "match": {"$contains": [{"type": "required_status_checks"}]}}` + gatedProperty + `
+    ]},`
+
+// claimsPolicy is a minimal valid policy carrying that table.
 const claimsPolicy = `{
   "issuer": "https://token.example.com",
   "trust": {"provenance": {"signerWorkflow": "acme/signer/.github/workflows/sign.yml"}},
@@ -37,12 +49,7 @@ const claimsPolicy = `{
     "provenancePredicateType": "https://acme.example/attestations/source-provenance/v1",
     "propertyPrefix": "ACME_SOURCE_",
     "resourceUri": "git+https://github.com/{owner}/{repo}",
-    "claims": {"properties": [
-      {"name": "ACME_SOURCE_GATED", "scope": "branchRules",
-       "match": {"$contains": [{"type": "required_status_checks"}]}},
-      {"name": "ACME_SOURCE_DCO", "scope": "gatedTask", "requiresProperty": "ACME_SOURCE_GATED",
-       "file": "mise/config.toml", "tablePath": ["tasks", "lint:dco"]}
-    ]},
+    ` + claimsTableMember + `
     "protectedBranches": [
       {"name": "main", "notesRef": "refs/notes/commits", "targetLevel": "SLSA_SOURCE_LEVEL_3",
        "levels": [{"level": "SLSA_SOURCE_LEVEL_3", "requiredProperties": [
@@ -107,10 +114,23 @@ func (f claimsFixture) args(extra ...string) []string {
 	}, extra...)
 }
 
-// End to end: the payload lands on stdout in the shape the emitter
-// decodes, and its own decoder accepts it.
+// fileControlPolicy writes claimsPolicy with a second gated control,
+// ACME_SOURCE_BOUNDARY, declared as the file at path.
+func fileControlPolicy(t *testing.T, path string) string {
+	t.Helper()
+
+	return clitest.WritePolicy(t, strings.Replace(claimsPolicy, gatedProperty, gatedProperty+`,
+      {"name": "ACME_SOURCE_BOUNDARY", "scope": "gatedTask", "requiresProperty": "ACME_SOURCE_GATED",
+       "file": "`+path+`"}`, 1))
+}
+
+// End to end: a control of each kind is read from the tree on disk, the
+// payload lands on stdout in the shape the emitter decodes, and its own
+// decoder accepts it.
 func TestDeriveClaimsEndToEnd(t *testing.T) {
 	f := newClaimsFixture(t)
+	f.policy = fileControlPolicy(t, "tasks/boundary")
+	write(t, filepath.Join(f.canon, "tasks", "boundary"), "#!/bin/sh\n")
 
 	var stdout, stderr bytes.Buffer
 
@@ -128,8 +148,10 @@ func TestDeriveClaimsEndToEnd(t *testing.T) {
 	}
 
 	got := payload.Properties()
-	if !got["ACME_SOURCE_GATED"] || !got["ACME_SOURCE_DCO"] {
-		t.Fatalf("claimed %v, want both properties", got)
+	if want := map[string]bool{
+		"ACME_SOURCE_GATED": true, "ACME_SOURCE_DCO": true, "ACME_SOURCE_BOUNDARY": true,
+	}; !maps.Equal(got, want) {
+		t.Fatalf("claimed %v, want %v", got, want)
 	}
 }
 
@@ -248,6 +270,19 @@ func TestTreeDirConfinesReads(t *testing.T) {
 	if _, ok, err := tree.File("absent.toml"); err != nil || ok {
 		t.Fatalf("File(absent) = %v, %v — absence is an answer, not an error", ok, err)
 	}
+
+	t.Run("a declared path that is a directory refuses the run", func(t *testing.T) {
+		f := newClaimsFixture(t)
+		f.policy = fileControlPolicy(t, "mise")
+
+		got := newDeriveTestEnv(t).ran(t, append([]string{"derive"}, f.args()...))
+
+		want := "claims: ACME_SOURCE_BOUNDARY: reading mise: claims: reading mise from the reviewed tree" +
+			" (--canon-root): read " + filepath.Join(f.canon, "mise") + ": is a directory"
+		if got.Code != command.ExitRefused || !strings.Contains(got.Stderr, want) {
+			t.Fatalf("%+v, want exit %d and %q", got, command.ExitRefused, want)
+		}
+	})
 }
 
 // TestDeriveClaimsRecordsTheLiveForge: a live run derives what a replay
@@ -304,7 +339,5 @@ func TestDeriveClaimsWithATreeNothingRestsOn(t *testing.T) {
 func ungatedPolicy(t *testing.T) string {
 	t.Helper()
 
-	return clitest.WritePolicy(t, strings.Replace(claimsPolicy, `,
-      {"name": "ACME_SOURCE_DCO", "scope": "gatedTask", "requiresProperty": "ACME_SOURCE_GATED",
-       "file": "mise/config.toml", "tablePath": ["tasks", "lint:dco"]}`, "", 1))
+	return clitest.WritePolicy(t, strings.Replace(claimsPolicy, gatedProperty, "", 1))
 }

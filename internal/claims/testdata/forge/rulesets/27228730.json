@@ -1,0 +1,41 @@
+{
+  "id": 27228730,
+  "name": "merge-queue",
+  "target": "branch",
+  "source_type": "Repository",
+  "source": "monumental-archive/stele",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": ["~DEFAULT_BRANCH"]
+    }
+  },
+  "rules": [
+    {
+      "type": "merge_queue",
+      "parameters": {
+        "merge_method": "SQUASH",
+        "max_entries_to_build": 5,
+        "min_entries_to_merge": 1,
+        "max_entries_to_merge": 5,
+        "min_entries_to_merge_wait_minutes": 5,
+        "grouping_strategy": "ALLGREEN",
+        "check_response_timeout_minutes": 30
+      }
+    }
+  ],
+  "node_id": "RRS_lACqUmVwb3NpdG9yec5PlbgZzgGfejo",
+  "created_at": "2026-11-13T22:04:38.586+02:00",
+  "updated_at": "2026-12-24T19:16:42.733+02:00",
+  "bypass_actors": [],
+  "current_user_can_bypass": "never",
+  "_links": {
+    "self": {
+      "href": "https://api.github.com/repos/monumental-archive/stele/rulesets/27228730"
+    },
+    "html": {
+      "href": "https://github.com/monumental-archive/stele/rules/27228730"
+    }
+  }
+}
