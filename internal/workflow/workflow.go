@@ -421,7 +421,8 @@ func parseJob(key, body *yaml.Node) (Job, error) {
 // owner/repo is "ours" is the reader's declaration, never this
 // package's.
 type Ref struct {
-	// Local reports the `./path` form: a workflow in the CALLER's own
+	// Local reports a call written `./path` or `$/path`, the platform's
+	// two spellings of one thing: a workflow in the CALLER's own
 	// repository. Owner and Repo are empty for it, and so is Version:
 	// a local call runs the caller's own commit by definition.
 	Local bool
@@ -464,7 +465,7 @@ func ParseRef(uses string) (Ref, error) {
 		return Ref{}, errors.New("the reference is empty")
 	case strings.HasPrefix(s, "docker://"):
 		return Ref{}, errors.New("a container reference names an action, and a job calls a workflow")
-	case strings.HasPrefix(s, "./"):
+	case strings.HasPrefix(s, "./"), strings.HasPrefix(s, "$/"):
 		return localRef(s)
 	}
 
@@ -494,13 +495,14 @@ func ParseRef(uses string) (Ref, error) {
 	}, nil
 }
 
-// localRef reads the `./path` form.
+// localRef reads both local spellings, `./path` and `$/path`: what
+// follows the first slash is the path.
 func localRef(s string) (Ref, error) {
 	if strings.Contains(s, "@") {
 		return Ref{}, errors.New("a local workflow call takes no `@ref` — it runs the caller's own commit")
 	}
 
-	path := strings.TrimPrefix(s, "./")
+	_, path, _ := strings.Cut(s, "/")
 	if path == "" {
 		return Ref{}, errors.New("the local reference names no path")
 	}

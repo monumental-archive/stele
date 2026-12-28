@@ -43,6 +43,7 @@ func FuzzParseRef(f *testing.F) {
 	f.Add("docker://alpine:3")
 	f.Add("actions/checkout@v5")
 	f.Add("acme//ci.yml@main")
+	f.Add("$/.github/workflows/ci.yml")
 
 	f.Fuzz(func(_ *testing.T, uses string) {
 		if _, err := workflow.ParseRef(uses); err != nil {

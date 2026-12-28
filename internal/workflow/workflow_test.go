@@ -325,6 +325,18 @@ func TestParseRef(t *testing.T) {
 			"ci.yml",
 		},
 		{
+			"a local call in the platform's other spelling",
+			"$/.github/workflows/publish.yml",
+			workflow.Ref{Local: true, Path: ".github/workflows/publish.yml"},
+			"publish.yml",
+		},
+		{
+			"a bare file in the platform's other spelling",
+			"$/ci.yml",
+			workflow.Ref{Local: true, Path: "ci.yml"},
+			"ci.yml",
+		},
+		{
 			"a remote call into a nested path",
 			"acme/shared/deep/.github/workflows/ci.yml@main",
 			workflow.Ref{
@@ -369,6 +381,8 @@ func TestParseRefRefusals(t *testing.T) {
 		{"a remote call with an empty ref", "acme/shared/.github/workflows/ci.yml@", "the ref after `@` is empty"},
 		{"a local call carrying a ref", "./.github/workflows/ci.yml@main", "takes no `@ref`"},
 		{"a local call naming nothing", "./", "names no path"},
+		{"a `$/` call carrying a ref", "$/.github/workflows/ci.yml@main", "takes no `@ref`"},
+		{"a `$/` call naming nothing", "$/", "names no path"},
 		{"an empty path segment", "acme//ci.yml@main", "empty path segment"},
 	}
 

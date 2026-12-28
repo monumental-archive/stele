@@ -2680,8 +2680,8 @@ Everything here is a convention, and every convention is declared:
   neither implies the other: the reference is how callers NAME the
   tree, the directory is where a run can READ it. The whole object is
   optional — an adopter whose reusable workflows all live beside their
-  callers declares none, and the join then covers local (`./…`) calls
-  alone.
+  callers declares none, and the join then covers local (`./…` or
+  `$/…`) calls alone.
 - `callerDirs` — the checkout-relative directories whose workflow
   files are read as callers, at least one. More than one because a
   tree may hold callers it does not run: an org's workflow templates
