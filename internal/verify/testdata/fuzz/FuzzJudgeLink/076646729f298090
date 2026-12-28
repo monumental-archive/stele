@@ -1,0 +1,10 @@
+go test fuzz v1
+[]byte("{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[{\"digest\":{\"gitCommit\":\"1edb12ca55f28e0fd242b016758dfb70c1f2afb9\"}}],\"predicateType\":\"https://monumental-archive.github.io/attestations/source-provenance/v3\"}")
+[]byte("{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[{\"digest\":{\"\":\"0\"}}],\"predicateType\":\"https://slsa.dev/verification_summary/v1\",\"predicate\":{\"verifier\":{\"id\":\"0\"},\"resourceUri\":\"0\",\"policy\":{\"uri\":\"0\"},\"verificationResult\":\"PASSED\",\"verifiedLevels\":[\"SLSA_AAA_LEVEL_0\"]}}")
+string("1edb12ca55f28e0fd242b016758dfb70c1f2afb9")
+string("0")
+string("\xff")
+string("0")
+string("https://monumental-archive.github.io/attestations/source-provenance/v3")
+string("")
+string("0")

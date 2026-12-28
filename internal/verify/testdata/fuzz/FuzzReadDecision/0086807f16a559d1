@@ -1,0 +1,5 @@
+go test fuzz v1
+[]byte("4[[[\x13\x13\x13\x13\x13[[[[[[A")
+string("\x06")
+string("4")
+string("0#\x05\x93\xa7")
