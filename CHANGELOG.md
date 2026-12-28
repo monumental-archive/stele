@@ -14,6 +14,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [0.35.1](https://github.com/monumental-archive/stele/compare/v0.35.0...v0.35.1) - 2026-12-28
+
+### Fixed
+
+- **assert:** a workflow call written `$/path`, the form GitHub recommends for a workflow of the same repository, is read as `./path` is. `$/.github/workflows/ci.yml` was refused with "a remote workflow call names a ref after `@`" and is now a call into the caller's own repository. `$/.github/workflows/ci.yml@main`, which GitHub refuses, was accepted as a remote call and is now refused. ([#830](https://github.com/monumental-archive/stele/pull/830))
+
 ## [0.35.0](https://github.com/monumental-archive/stele/compare/v0.34.0...v0.35.0) - 2026-12-28
 
 ### Breaking
