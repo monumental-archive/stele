@@ -288,14 +288,14 @@ func (p *Property) validateGated() error {
 	case p.RequiresProperty == nil || *p.RequiresProperty == "":
 		return fmt.Errorf("claims.properties[%s] is a gatedTask with no requiresProperty — a gated claim with no"+
 			" gate is an unconditional claim wearing a condition", *p.Name)
-	case p.File == nil && p.TOMLTable == nil:
-		return fmt.Errorf("claims.properties[%s] is a gatedTask with no declaration — it states a file or a"+
-			" tomlTable, which is what the reviewed tree is read for", *p.Name)
 	case p.File != nil && p.TOMLTable != nil:
 		return fmt.Errorf("claims.properties[%s] declares both a file and a tomlTable — one control, one"+
 			" declaration", *p.Name)
 	case p.TOMLTable != nil:
 		return p.TOMLTable.validate(*p.Name)
+	case p.File == nil:
+		return fmt.Errorf("claims.properties[%s] is a gatedTask with no declaration — it states a file or a"+
+			" tomlTable, which is what the reviewed tree is read for", *p.Name)
 	case *p.File == "":
 		return fmt.Errorf("claims.properties[%s]: file is empty", *p.Name)
 	}

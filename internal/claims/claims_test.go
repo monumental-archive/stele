@@ -759,6 +759,12 @@ func TestTableValidation(t *testing.T) {
 			"declares no match",
 		},
 		{
+			"a rules-scoped property carrying a requiresProperty",
+			`{"properties": [{"name": "P", "scope": "branchRules", "match": {"$contains": [{"a": 1}]},
+			  "requiresProperty": "Q"}]}`,
+			"claims.properties[P] is rules-scoped but carries gatedTask fields",
+		},
+		{
 			"a rules-scoped property carrying a file",
 			`{"properties": [{"name": "P", "scope": "branchRules", "match": {"$contains": [{"a": 1}]},
 			  "file": "x.sh"}]}`,
@@ -794,13 +800,14 @@ func TestTableValidation(t *testing.T) {
 		{
 			"a gatedTask with neither declaration",
 			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q"}]}`,
-			"claims.properties[P] is a gatedTask with no declaration",
+			"claims.properties[P] is a gatedTask with no declaration — it states a file or a tomlTable, which is what" +
+				" the reviewed tree is read for",
 		},
 		{
 			"a gatedTask with both declarations",
 			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q",
 			  "file": "x.toml", "tomlTable": {"file": "x.toml", "path": ["a"]}}]}`,
-			"claims.properties[P] declares both a file and a tomlTable",
+			"claims.properties[P] declares both a file and a tomlTable — one control, one declaration",
 		},
 		{
 			"an empty file",
