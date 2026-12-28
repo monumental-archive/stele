@@ -14,6 +14,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [0.35.0](https://github.com/monumental-archive/stele/compare/v0.34.0...v0.35.0) - 2026-12-28
+
+### Breaking
+
+- **derive:** a policy that spells a gated property as `file` and `tablePath` is refused. Write `"tomlTable": {"file": "<path>", "path": ["<segment>"]}` instead. ([#825](https://github.com/monumental-archive/stele/pull/825))
+
+### Added
+
+- **derive:** a policy can claim a control its gate carries when the control is declared as a file. A `gatedTask` property states `file` alone, `"file": "tasks/lint/dco"`, and the claim holds when that file is in the reviewed tree. A control declared as a table of a TOML file moves from `"file": "mise.toml", "tablePath": ["tasks", "dco"]` to `"tomlTable": {"file": "mise.toml", "path": ["tasks", "dco"]}`. The evidence of a claim spells the declaration the same way. ([#825](https://github.com/monumental-archive/stele/pull/825))
+
 ## [0.34.0](https://github.com/monumental-archive/stele/compare/v0.33.0...v0.34.0) - 2026-12-27
 
 ### Breaking
