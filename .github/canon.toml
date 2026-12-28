@@ -1,0 +1,49 @@
+# What this repository tells the canon's files. `mise run fix` writes
+# them from here; nobody edits them by hand.
+#
+# Each table is a workflow the repository runs, named for its file in
+# workflow-templates/ of monumental-archive/.github. Its keys are the
+# inputs the workflow passes, with the repository's reasons as comments
+# beside them; an empty table passes none. verify-action.yml calls no
+# workflow of the canon's, so it has no table and is edited by hand.
+default-branch = "main"
+
+[workflows."ci.yml"]
+
+[workflows."deep-tests.yml"]
+
+[workflows."dependencies.yml"]
+
+[workflows."dependency-review.yml"]
+
+[workflows."level.yml"]
+tracks = "build source dependency"
+
+[workflows."mutants.yml"]
+
+[workflows."own-audits.yml"]
+
+[workflows."public-api.yml"]
+
+[workflows."publish.yml"]
+# The whole point of this repository's release: a verifier a stranger
+# can run without a Go toolchain, pinned, attested, and verified
+# fail-closed before invocation (stele#7).
+classes = "go-binary"
+go-smoke-test = "scripts/go-binary-smoke.sh"
+# A verifier strangers are asked to trust should be citable by the
+# people who audit it. Licence and creators come from the derived
+# CITATION.cff; the pipeline stamps version and date-released. The mint
+# job runs LAST, after proof and after publish, so a DOI only ever cites
+# a release that actually published.
+mint-doi = true
+
+[workflows."records.yml"]
+
+[workflows."release.yml"]
+
+[workflows."scorecard.yml"]
+
+[workflows."security-release.yml"]
+
+[workflows."source-attest.yml"]

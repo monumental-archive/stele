@@ -1,3 +1,4 @@
+---
 # The verify action, run from this tree against a release of a project
 # outside this organisation (stele#386).
 #
@@ -9,13 +10,16 @@
 # The policy is read from this tree by the stele built from this tree,
 # so a change to the policy's shape and the document that meets it are
 # always one commit.
----
 name: verify-action
 
 "on":
   workflow_dispatch: {}
 
 permissions: {}
+
+defaults:
+  run:
+    shell: bash
 
 concurrency:
   group: ${{ github.workflow }}
@@ -25,6 +29,7 @@ jobs:
   release:
     name: Verify an outside release
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read # the checkout, and the release under verification
       attestations: read # the release's attestations
@@ -51,6 +56,7 @@ jobs:
   unpinned-policy:
     name: Refuse a policy at a branch
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read # the checkout
       attestations: read # what the action asks of every caller
@@ -86,6 +92,7 @@ jobs:
   other-ref:
     name: Refuse a release built at another ref
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read # the checkout, and the release under verification
       attestations: read # the release's attestations

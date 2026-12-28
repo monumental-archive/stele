@@ -1,12 +1,11 @@
 ---
 # OpenSSF Security Insights (schema v2.2.0) — the machine-readable
-# statement of this repository's security posture. Copy per repository and
-# fill the <angle-bracket> fields; everything else is org canon.
+# statement of this repository's security posture.
 # Reference: https://github.com/ossf/security-insights-spec
 header:
   schema-version: 2.2.0
-  last-updated: "2026-08-15"
-  last-reviewed: "2026-08-15"
+  last-updated: 2026-12-28
+  last-reviewed: 2026-12-28
   url: https://github.com/monumental-archive/stele/blob/main/SECURITY-INSIGHTS.yml
   comment: >
     Org-wide posture is defined in monumental-archive/.github; this file
@@ -21,11 +20,11 @@ project:
   repositories:
     - name: stele
       url: https://github.com/monumental-archive/stele
-      comment: Universal SLSA evidence engine and verifier — derive, assert, emit, verify
+      comment: stele
   vulnerability-reporting:
     reports-accepted: true
     bug-bounty-available: false
-    security-policy: https://github.com/monumental-archive/.github/blob/main/SECURITY.md
+    policy: https://github.com/monumental-archive/.github/blob/main/SECURITY.md
     contact:
       name: Carl Allen
       email: carl.allen313@gmail.com
@@ -41,16 +40,17 @@ repository:
       affiliation: Monumental Archive
       primary: true
   license:
-    url: https://github.com/monumental-archive/stele/blob/main/LICENSE
+    url: https://github.com/monumental-archive/stele/tree/main/LICENSES
     expression: Apache-2.0
   security:
     assessments:
       self:
         comment: >
-          Gated by the org toolbelt (zizmor pedantic, trivy misconfig+secret,
-          actionlint/shellcheck at maximum) on every pull request; OpenSSF
-          Scorecard runs weekly and publishes; CodeQL default setup analyzes
-          every push.
+          Gated by the org toolbelt (arbitre pedantic, trivy misconfig+secret,
+          shellcheck at maximum) on every pull request; OpenSSF Scorecard
+          runs weekly and on every push to main, and publishes; CodeQL
+          default setup analyzes every pull request and every push to main,
+          and runs weekly.
     tools:
       - name: OpenSSF Scorecard
         type: SCA
@@ -58,27 +58,30 @@ repository:
         rulesets:
           - default
         integration:
-          adhoc: false
+          adhoc: true
           ci: true
-          before-release: true
+          release: false
+        results: {}
       - name: CodeQL
         type: SAST
         version: default-setup
         rulesets:
           - default
         integration:
-          adhoc: false
+          adhoc: true
           ci: true
-          before-release: true
-      - name: zizmor
+          release: false
+        results: {}
+      - name: arbitre
         type: SAST
         version: pinned-by-toolbelt
         rulesets:
           - pedantic
         integration:
-          adhoc: false
+          adhoc: true
           ci: true
-          before-release: true
+          release: false
+        results: {}
       - name: trivy
         type: SCA
         version: pinned-by-toolbelt
@@ -88,40 +91,36 @@ repository:
         integration:
           adhoc: false
           ci: true
-          before-release: true
+          release: false
+        results: {}
       - name: Renovate
         type: SCA
         version: hosted
         rulesets:
           - org default.json preset
         integration:
-          adhoc: false
-          ci: true
-          before-release: false
+          adhoc: true
+          ci: false
+          release: false
+        results: {}
     champions:
       - name: Carl Allen
         primary: true
-
-# Versioned repositories only — delete this block in a continuous one.
-release:
-  automated-pipeline: true
-  distribution-points:
-    - uri: https://github.com/monumental-archive/stele/releases
-      comment: GitHub releases with the canonical evidence bundle
-  attestations:
-    - name: SLSA build provenance
-      predicate-uri: https://slsa.dev/provenance/v1
-      location: attestations.intoto.jsonl release asset, and the GitHub
-        attestations API (gh attestation verify --signer-workflow
-        monumental-archive/signer/.github/workflows/sign.yml)
-      comment: >
-        Signed by the org's single Sigstore identity; the build runs in
-        shared reusable workflows and the signing job runs no repository
-        code (SLSA Build L3 topology).
-    - name: SPDX SBOM
-      predicate-uri: https://spdx.dev/Document
-      location: stele-<version>.spdx.json release asset
-  license:
-    url: https://github.com/monumental-archive/stele/blob/main/LICENSE
-    expression: Apache-2.0
+  release:
+    automated-pipeline: true
+    distribution-points:
+      - uri: https://github.com/monumental-archive/stele/releases
+        comment: >
+          GitHub releases with the canonical evidence bundle and the SPDX
+          SBOMs, each a release asset
+    attestations:
+      - name: SLSA build provenance
+        predicate-uri: https://slsa.dev/provenance/v1
+        location: https://github.com/monumental-archive/stele/attestations
+        comment: >
+          Signed by the org's single Sigstore identity; the build runs in
+          shared reusable workflows and the signing job runs no repository
+          code (SLSA Build L3 topology). Verify with gh attestation verify
+          --signer-workflow
+          monumental-archive/signer/.github/workflows/sign.yml
 ...

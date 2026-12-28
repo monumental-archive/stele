@@ -1,5 +1,15 @@
 #!/usr/bin/env bash
+#MISE description="go test, race detector on"
+#MISE mise_env="go"
+#MISE env={ GOFLAGS = "-trimpath", CGO_ENABLED = "1" }
+#
+# CGO_ENABLED=1 here and only here, measured: -race requires cgo on
+# linux (the gate runner), and the race runtime is a TEST instrument —
+# the shipped binary keeps the global CGO_ENABLED=0. Caught by the
+# gate's first cloud run; darwin tolerates race without cgo, which is
+# why the local run stayed green (stele#1).
+#
+# The suite runs through the belt's `measured` (.github#1667), so
+# coverage is measured in this one run and coverage:check reads it.
 set -euo pipefail
-# The suite runs through the belt's `measured` (#1667), so coverage is
-# measured in this one run and coverage:check reads it.
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured go test -race ./...
+mise run belt -- measured go test -race ./...
