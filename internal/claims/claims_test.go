@@ -92,23 +92,24 @@ const orgTableJSON = `{
        "rules": {"$contains": [{"type": "creation"}]},
        "bypass_actors": [{"actor_id": 4534781, "actor_type": "Integration", "bypass_mode": "always"}]}]}},
     {"name": "ORG_SOURCE_DCO", "scope": "gatedTask", "requiresProperty": "ORG_SOURCE_GATED",
-     "file": "mise/config.toml", "tablePath": ["tasks", "lint:dco"]},
+     "file": "mise/tasks/lint/dco"},
     {"name": "ORG_SOURCE_CAPABILITY_BOUNDARY", "scope": "gatedTask", "requiresProperty": "ORG_SOURCE_GATED",
-     "file": "mise/config.toml", "tablePath": ["tasks", "lint:capability-boundary"]}
+     "tomlTable": {"file": "mise/config.toml", "path": ["tasks", "lint:capability-boundary"]}}
   ]
 }`
 
-// beltConfig is the reviewed tree's task declaration, in a spelling
-// the bash's `grep -q '^\[tasks."lint:dco"\]'` would MISS — a dotted
-// key and an inline table are both legal TOML for the same table.
-// The parser reads them; a pattern reads one.
-const beltConfig = `
-[tasks]
-"lint:dco" = { run = "belt dco" }
+// The reviewed tree's two declarations: a file, and a table of a TOML
+// file, in a spelling a pattern for its `[tasks."…"]` header would
+// MISS — an inline table is legal TOML for the same table. The parser
+// reads both; a pattern reads one.
+const (
+	taskFile = "#!/usr/bin/env bash\nbelt dco\n"
 
-[tasks."lint:capability-boundary"]
-run = "belt capability-boundary"
+	beltConfig = `
+[tasks]
+"lint:capability-boundary" = { run = "belt capability-boundary" }
 `
+)
 
 func orgTable(t *testing.T) *claims.Table {
 	t.Helper()
@@ -195,7 +196,7 @@ func liveRules() *fakeRules {
 }
 
 func liveTree() fakeTree {
-	return fakeTree{files: map[string]string{"mise/config.toml": beltConfig}}
+	return fakeTree{files: map[string]string{"mise/tasks/lint/dco": taskFile, "mise/config.toml": beltConfig}}
 }
 
 // deriver wires the seams with a frozen clock.
@@ -317,8 +318,12 @@ func TestEvidenceIsTheWitness(t *testing.T) {
 		},
 		{
 			"ORG_SOURCE_DCO",
-			`{"via":"ORG_SOURCE_GATED","tree":"canonref","file":"mise/config.toml",` +
-				`"tablePath":["tasks","lint:dco"]}`,
+			`{"via":"ORG_SOURCE_GATED","tree":"canonref","file":"mise/tasks/lint/dco"}`,
+		},
+		{
+			"ORG_SOURCE_CAPABILITY_BOUNDARY",
+			`{"via":"ORG_SOURCE_GATED","tree":"canonref",` +
+				`"tomlTable":{"file":"mise/config.toml","path":["tasks","lint:capability-boundary"]}}`,
 		},
 	}
 
@@ -489,49 +494,88 @@ func TestLapseDropsExactlyItsOwnProperty(t *testing.T) {
 	}
 }
 
-// The gated leg: claimable only while its gate is live and its table
-// is in the reviewed tree, and every way of not being so is an
-// absence rather than a failure.
+// The gated leg: claimable only while its gate is live and its
+// declaration is in the reviewed tree, and every way of not being so is
+// an absence rather than a failure.
 func TestGatedClaims(t *testing.T) {
 	t.Parallel()
 
+	const (
+		byFile  = "ORG_SOURCE_DCO"
+		byTable = "ORG_SOURCE_CAPABILITY_BOUNDARY"
+	)
+
+	ungated := func(f *fakeRules) { f.branch = strings.Replace(branchRulesJSON, `"ci / ci"`, `"other"`, 1) }
+
 	tests := []struct {
-		name    string
-		rules   func(*fakeRules)
-		tree    fakeTree
-		want    bool
-		wantErr string
+		name     string
+		property string
+		rules    func(*fakeRules)
+		tree     fakeTree
+		want     bool
+		wantErr  string
 	}{
 		{
-			name: "a live gate and a declared task claim",
-			tree: liveTree(),
-			want: true,
+			name:     "a file in the tree is a live control",
+			property: byFile,
+			tree:     liveTree(),
+			want:     true,
 		},
 		{
-			name:  "no live gate carries nothing, even with the task declared",
-			rules: func(f *fakeRules) { f.branch = strings.Replace(branchRulesJSON, `"ci / ci"`, `"other"`, 1) },
-			tree:  liveTree(),
-			want:  false,
+			name:     "a file not in the tree is an absent control",
+			property: byFile,
+			tree:     fakeTree{files: map[string]string{"mise/config.toml": beltConfig}},
+			want:     false,
 		},
 		{
-			name: "a file absent from the reviewed tree is an absent control",
-			tree: fakeTree{files: map[string]string{}},
-			want: false,
+			name:     "an empty file is a declared control",
+			property: byFile,
+			tree:     fakeTree{files: map[string]string{"mise/tasks/lint/dco": ""}},
+			want:     true,
 		},
 		{
-			name: "a file that declares no such table is an absent control",
-			tree: fakeTree{files: map[string]string{"mise/config.toml": "[tasks]\n\"lint:other\" = {}\n"}},
-			want: false,
+			name:     "no live gate carries nothing, even with the file in the tree",
+			property: byFile,
+			rules:    ungated,
+			tree:     liveTree(),
+			want:     false,
 		},
 		{
-			name:    "a file that is not TOML is a failure, not an absence",
-			tree:    fakeTree{files: map[string]string{"mise/config.toml": "this is not = = toml"}},
-			wantErr: "not readable as TOML",
+			name:     "a tree read that errored is a failure",
+			property: byFile,
+			tree:     fakeTree{err: errors.New("io")},
+			wantErr:  "claims: ORG_SOURCE_DCO: reading mise/tasks/lint/dco: io",
 		},
 		{
-			name:    "a tree read that errored is a failure",
-			tree:    fakeTree{err: errors.New("io")},
-			wantErr: "reading mise/config.toml",
+			name:     "tomlTable: a live gate and a declared task claim",
+			property: byTable,
+			tree:     liveTree(),
+			want:     true,
+		},
+		{
+			name:     "tomlTable: no live gate carries nothing, even with the task declared",
+			property: byTable,
+			rules:    ungated,
+			tree:     liveTree(),
+			want:     false,
+		},
+		{
+			name:     "tomlTable: a file absent from the reviewed tree is an absent control",
+			property: byTable,
+			tree:     fakeTree{files: map[string]string{"mise/tasks/lint/dco": taskFile}},
+			want:     false,
+		},
+		{
+			name:     "tomlTable: a file that declares no such table is an absent control",
+			property: byTable,
+			tree:     fakeTree{files: map[string]string{"mise/config.toml": "[tasks]\n\"lint:other\" = {}\n"}},
+			want:     false,
+		},
+		{
+			name:     "tomlTable: a file that is not TOML is a failure, not an absence",
+			property: byTable,
+			tree:     fakeTree{files: map[string]string{"mise/config.toml": "this is not = = toml"}},
+			wantErr:  "claims: ORG_SOURCE_CAPABILITY_BOUNDARY: mise/config.toml: not readable as TOML",
 		},
 	}
 
@@ -558,8 +602,8 @@ func TestGatedClaims(t *testing.T) {
 				t.Fatalf("Derive = %v", err)
 			}
 
-			if got := payload.Properties()["ORG_SOURCE_DCO"]; got != tt.want {
-				t.Fatalf("ORG_SOURCE_DCO claimed = %v, want %v", got, tt.want)
+			if got := payload.Properties()[tt.property]; got != tt.want {
+				t.Fatalf("%s claimed = %v, want %v", tt.property, got, tt.want)
 			}
 		})
 	}
@@ -715,10 +759,22 @@ func TestTableValidation(t *testing.T) {
 			"declares no match",
 		},
 		{
-			"a rules-scoped property carrying gatedTask fields",
+			"a rules-scoped property carrying a requiresProperty",
 			`{"properties": [{"name": "P", "scope": "branchRules", "match": {"$contains": [{"a": 1}]},
-			  "file": "x.toml"}]}`,
-			"carries gatedTask fields",
+			  "requiresProperty": "Q"}]}`,
+			"claims.properties[P] is rules-scoped but carries gatedTask fields",
+		},
+		{
+			"a rules-scoped property carrying a file",
+			`{"properties": [{"name": "P", "scope": "branchRules", "match": {"$contains": [{"a": 1}]},
+			  "file": "x.sh"}]}`,
+			"claims.properties[P] is rules-scoped but carries gatedTask fields",
+		},
+		{
+			"a rules-scoped property carrying a tomlTable",
+			`{"properties": [{"name": "P", "scope": "branchRules", "match": {"$contains": [{"a": 1}]},
+			  "tomlTable": {"file": "x.toml", "path": ["a"]}}]}`,
+			"claims.properties[P] is rules-scoped but carries gatedTask fields",
 		},
 		{
 			"a matcher the language does not contain",
@@ -733,44 +789,72 @@ func TestTableValidation(t *testing.T) {
 		{
 			"a gatedTask carrying a matcher",
 			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q",
-			  "file": "x.toml", "tablePath": ["a"], "match": {"$contains": [{"a": 1}]}}]}`,
+			  "file": "x.sh", "match": {"$contains": [{"a": 1}]}}]}`,
 			"carries a match",
 		},
 		{
 			"a gated claim with no gate",
-			`{"properties": [{"name": "P", "scope": "gatedTask", "file": "x.toml", "tablePath": ["a"]}]}`,
+			`{"properties": [{"name": "P", "scope": "gatedTask", "file": "x.sh"}]}`,
 			"no requiresProperty",
 		},
 		{
-			"a gatedTask with no file",
-			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q", "tablePath": ["a"]}]}`,
-			"declares no file",
+			"a gatedTask with neither declaration",
+			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q"}]}`,
+			"claims.properties[P] is a gatedTask with no declaration — it states a file or a tomlTable, which is what" +
+				" the reviewed tree is read for",
 		},
 		{
-			"a gatedTask with no tablePath",
-			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q", "file": "x.toml"}]}`,
-			"declares no tablePath",
-		},
-		{
-			"a tablePath with an empty segment",
+			"a gatedTask with both declarations",
 			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q",
-			  "file": "x.toml", "tablePath": ["a", ""]}]}`,
-			"empty segment",
+			  "file": "x.toml", "tomlTable": {"file": "x.toml", "path": ["a"]}}]}`,
+			"claims.properties[P] declares both a file and a tomlTable — one control, one declaration",
+		},
+		{
+			"an empty file",
+			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q", "file": ""}]}`,
+			"claims.properties[P]: file is empty",
+		},
+		{
+			"a tomlTable with no file",
+			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q",
+			  "tomlTable": {"path": ["a"]}}]}`,
+			"claims.properties[P]: tomlTable names no file",
+		},
+		{
+			"a tomlTable whose file is empty",
+			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q",
+			  "tomlTable": {"file": "", "path": ["a"]}}]}`,
+			"claims.properties[P]: tomlTable names no file",
+		},
+		{
+			"a tomlTable with no path",
+			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q",
+			  "tomlTable": {"file": "x.toml"}}]}`,
+			"claims.properties[P]: tomlTable names no path",
+		},
+		{
+			"a tomlTable whose path has an empty segment",
+			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q",
+			  "tomlTable": {"file": "x.toml", "path": ["a", ""]}}]}`,
+			"claims.properties[P]: tomlTable.path has an empty segment",
+		},
+		{
+			"a property still spelled tablePath is refused as an unknown member",
+			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q",
+			  "file": "x.toml", "tablePath": ["a"]}]}`,
+			`unknown object member name "tablePath"`,
 		},
 		{
 			"a gate that is not declared at all",
-			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q",
-			  "file": "x.toml", "tablePath": ["a"]}]}`,
+			`{"properties": [{"name": "P", "scope": "gatedTask", "requiresProperty": "Q", "file": "x.sh"}]}`,
 			"which is not declared",
 		},
 		{
 			"a gated claim resting on another gated claim",
 			`{"properties": [
-			  {"name": "Q", "scope": "gatedTask", "requiresProperty": "R",
-			   "file": "x.toml", "tablePath": ["a"]},
+			  {"name": "Q", "scope": "gatedTask", "requiresProperty": "R", "file": "x.sh"},
 			  {"name": "R", "scope": "branchRules", "match": {"$contains": [{"a": 1}]}},
-			  {"name": "P", "scope": "gatedTask", "requiresProperty": "Q",
-			   "file": "x.toml", "tablePath": ["b"]}]}`,
+			  {"name": "P", "scope": "gatedTask", "requiresProperty": "Q", "file": "y.sh"}]}`,
 			"never on another gated claim",
 		},
 	}
@@ -779,18 +863,14 @@ func TestTableValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
+			// The two steps of a load: the strict decode, then the rules.
 			table, err := jsonx.DecodeBytes[claims.Table]([]byte(tt.table))
-			if err != nil {
-				t.Fatalf("decode: %v", err)
-			}
-
-			err = table.Validate()
 			if err == nil {
-				t.Fatalf("Validate = nil error, want %q", tt.want)
+				err = table.Validate()
 			}
 
-			if !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("Validate = %v, want it to mention %q", err, tt.want)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("load = %v, want it to mention %q", err, tt.want)
 			}
 		})
 	}

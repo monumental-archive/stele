@@ -1,0 +1,78 @@
+[
+  {
+    "_links": {
+      "html": {
+        "href": "https://github.com/monumental-archive/stele/rules/20607611"
+      },
+      "self": {
+        "href": "https://api.github.com/repos/monumental-archive/stele/rulesets/20607611"
+      }
+    },
+    "created_at": "2026-08-09T18:29:06.744+03:00",
+    "enforcement": "active",
+    "id": 20607611,
+    "name": "org-default-branch",
+    "node_id": "RRS_lACkVXNlcs4Sw_LPzgE6cns",
+    "source": "monumental-archive",
+    "source_type": "Organization",
+    "target": "branch",
+    "updated_at": "2026-11-14T03:05:43.387+02:00"
+  },
+  {
+    "_links": {
+      "html": {
+        "href": "https://github.com/monumental-archive/stele/rules/20607613"
+      },
+      "self": {
+        "href": "https://api.github.com/repos/monumental-archive/stele/rulesets/20607613"
+      }
+    },
+    "created_at": "2026-08-09T18:29:07.190+03:00",
+    "enforcement": "active",
+    "id": 20607613,
+    "name": "org-default-tag",
+    "node_id": "RRS_lACkVXNlcs4Sw_LPzgE6cn0",
+    "source": "monumental-archive",
+    "source_type": "Organization",
+    "target": "tag",
+    "updated_at": "2026-08-09T18:29:07.211+03:00"
+  },
+  {
+    "_links": {
+      "html": {
+        "href": "https://github.com/monumental-archive/stele/rules/20607614"
+      },
+      "self": {
+        "href": "https://api.github.com/repos/monumental-archive/stele/rulesets/20607614"
+      }
+    },
+    "created_at": "2026-08-09T18:29:07.597+03:00",
+    "enforcement": "active",
+    "id": 20607614,
+    "name": "org-release-tag",
+    "node_id": "RRS_lACkVXNlcs4Sw_LPzgE6cn4",
+    "source": "monumental-archive",
+    "source_type": "Organization",
+    "target": "tag",
+    "updated_at": "2026-08-09T18:29:07.661+03:00"
+  },
+  {
+    "_links": {
+      "html": {
+        "href": "https://github.com/monumental-archive/stele/rules/27228730"
+      },
+      "self": {
+        "href": "https://api.github.com/repos/monumental-archive/stele/rulesets/27228730"
+      }
+    },
+    "created_at": "2026-11-13T22:04:38.586+02:00",
+    "enforcement": "active",
+    "id": 27228730,
+    "name": "merge-queue",
+    "node_id": "RRS_lACqUmVwb3NpdG9yec5PlbgZzgGfejo",
+    "source": "monumental-archive/stele",
+    "source_type": "Repository",
+    "target": "branch",
+    "updated_at": "2026-12-24T19:16:42.733+02:00"
+  }
+]

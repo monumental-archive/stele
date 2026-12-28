@@ -361,21 +361,24 @@ func (d *Deriver) claimRules(p *Property, st *state) (chain.Control, bool) {
 }
 
 // gatedEvidence is what a belt-carried claim rests on: the property
-// whose liveness admitted it, and the reviewed tree and table that
-// define it. The bash records `via: "ci / ci"` — a restatement of the
+// whose liveness admitted it, the reviewed tree, and the declaration
+// found there, in the policy's own shape and under the key of its kind
+// alone. The bash records `via: "ci / ci"` — a restatement of the
 // gate matcher, which can drift from the matcher it restates. Naming
 // the property cannot.
 type gatedEvidence struct {
-	Via       string   `json:"via"`
-	Tree      string   `json:"tree"`
-	File      string   `json:"file"`
-	TablePath []string `json:"tablePath"`
+	Via       string     `json:"via"`
+	Tree      string     `json:"tree"`
+	File      *string    `json:"file,omitempty"`
+	TOMLTable *TOMLTable `json:"tomlTable,omitempty"`
 }
 
 // claimGated derives one belt-carried property. It is reachable only
 // with the rules-derived claim set in hand, so a gated claim without
 // its gate is unrepresentable. found is false when the control is
-// absent, which is an answer and never a failure.
+// absent, which is an answer and never a failure. A declared file is
+// the control whatever it holds: its content is the reviewed tree's to
+// answer for.
 func (d *Deriver) claimGated(p *Property, claimed map[string]bool) (*chain.Control, bool, error) {
 	if !claimed[*p.RequiresProperty] {
 		d.logf("claims: %s absent: %s is not live, so the gate carries nothing", *p.Name, *p.RequiresProperty)
@@ -383,30 +386,34 @@ func (d *Deriver) claimGated(p *Property, claimed map[string]bool) (*chain.Contr
 		return nil, false, nil
 	}
 
-	content, ok, err := d.Tree.File(*p.File)
+	file := p.declaredIn()
+
+	content, ok, err := d.Tree.File(file)
 	if err != nil {
-		return nil, false, fmt.Errorf("claims: %s: reading %s: %w", *p.Name, *p.File, err)
+		return nil, false, fmt.Errorf("claims: %s: reading %s: %w", *p.Name, file, err)
 	}
 
 	if !ok {
-		d.logf("claims: %s absent: %s is not in the reviewed tree", *p.Name, *p.File)
+		d.logf("claims: %s absent: %s is not in the reviewed tree", *p.Name, file)
 
 		return nil, false, nil
 	}
 
-	present, err := tomlTableExists(content, p.TablePath)
-	if err != nil {
-		return nil, false, fmt.Errorf("claims: %s: %s: %w", *p.Name, *p.File, err)
-	}
+	if p.TOMLTable != nil {
+		present, terr := tomlTableExists(content, p.TOMLTable.Path)
+		if terr != nil {
+			return nil, false, fmt.Errorf("claims: %s: %s: %w", *p.Name, file, terr)
+		}
 
-	if !present {
-		d.logf("claims: %s absent: %s declares no %v", *p.Name, *p.File, p.TablePath)
+		if !present {
+			d.logf("claims: %s absent: %s declares no %v", *p.Name, file, p.TOMLTable.Path)
 
-		return nil, false, nil
+			return nil, false, nil
+		}
 	}
 
 	evidence, err := jsonx.Marshal(gatedEvidence{
-		Via: *p.RequiresProperty, Tree: d.Tree.Ref(), File: *p.File, TablePath: p.TablePath,
+		Via: *p.RequiresProperty, Tree: d.Tree.Ref(), File: p.File, TOMLTable: p.TOMLTable,
 	})
 	if err != nil {
 		return nil, false, fmt.Errorf("claims: %s evidence: %w", *p.Name, err)

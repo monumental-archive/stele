@@ -1,0 +1,73 @@
+[
+  {
+    "ruleset_id": 20607611,
+    "ruleset_source": "monumental-archive",
+    "ruleset_source_type": "Organization",
+    "type": "deletion"
+  },
+  {
+    "ruleset_id": 20607611,
+    "ruleset_source": "monumental-archive",
+    "ruleset_source_type": "Organization",
+    "type": "non_fast_forward"
+  },
+  {
+    "ruleset_id": 20607611,
+    "ruleset_source": "monumental-archive",
+    "ruleset_source_type": "Organization",
+    "type": "required_linear_history"
+  },
+  {
+    "ruleset_id": 20607611,
+    "ruleset_source": "monumental-archive",
+    "ruleset_source_type": "Organization",
+    "type": "required_signatures"
+  },
+  {
+    "parameters": {
+      "allowed_merge_methods": ["squash"],
+      "dismiss_stale_reviews_on_push": true,
+      "require_code_owner_review": false,
+      "require_extra_approval_for_unattributed_changes": true,
+      "require_last_push_approval": false,
+      "required_approving_review_count": 0,
+      "required_review_thread_resolution": true,
+      "required_reviewers": []
+    },
+    "ruleset_id": 20607611,
+    "ruleset_source": "monumental-archive",
+    "ruleset_source_type": "Organization",
+    "type": "pull_request"
+  },
+  {
+    "parameters": {
+      "do_not_enforce_on_create": false,
+      "required_status_checks": [
+        {
+          "context": "ci / ci",
+          "integration_id": 15368
+        }
+      ],
+      "strict_required_status_checks_policy": true
+    },
+    "ruleset_id": 20607611,
+    "ruleset_source": "monumental-archive",
+    "ruleset_source_type": "Organization",
+    "type": "required_status_checks"
+  },
+  {
+    "parameters": {
+      "check_response_timeout_minutes": 30,
+      "grouping_strategy": "ALLGREEN",
+      "max_entries_to_build": 5,
+      "max_entries_to_merge": 5,
+      "merge_method": "SQUASH",
+      "min_entries_to_merge": 1,
+      "min_entries_to_merge_wait_minutes": 5
+    },
+    "ruleset_id": 27228730,
+    "ruleset_source": "monumental-archive/stele",
+    "ruleset_source_type": "Repository",
+    "type": "merge_queue"
+  }
+]

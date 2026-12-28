@@ -194,12 +194,7 @@ func TestModesSayWhyTheyRefuse(t *testing.T) {
 
 	claimed, decided := newClaimsFixture(t), vexSubjectsSnapshot(t)
 	gone := filepath.Join(t.TempDir(), "gone")
-	untabled := clitest.WritePolicy(t, strings.Replace(claimsPolicy, `"claims": {"properties": [
-      {"name": "ACME_SOURCE_GATED", "scope": "branchRules",
-       "match": {"$contains": [{"type": "required_status_checks"}]}},
-      {"name": "ACME_SOURCE_DCO", "scope": "gatedTask", "requiresProperty": "ACME_SOURCE_GATED",
-       "file": "mise/config.toml", "tablePath": ["tasks", "lint:dco"]}
-    ]},`, "", 1))
+	untabled := clitest.WritePolicy(t, strings.Replace(claimsPolicy, claimsTableMember, "", 1))
 	ungated := []string{"claims", "--policy", claimed.policy, "--repo", "acme/widget", "--branch", "main"}
 	planned := []string{
 		"vex-subjects", "--policy", decided.policy, "--decision", decided.decision, "--org", "acme",

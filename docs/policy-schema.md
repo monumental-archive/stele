@@ -783,15 +783,16 @@ carries a scope and a matcher, validated strictly.
       "name": "ORG_SOURCE_DCO",
       "scope": "gatedTask",
       "requiresProperty": "ORG_SOURCE_GATED",
-      "file": "mise/config.toml",
-      "tablePath": ["tasks", "lint:dco"]
+      "file": "mise/tasks/lint/dco"
     },
     {
       "name": "ORG_SOURCE_CAPABILITY_BOUNDARY",
       "scope": "gatedTask",
       "requiresProperty": "ORG_SOURCE_GATED",
-      "file": "mise/config.toml",
-      "tablePath": ["tasks", "lint:capability-boundary"]
+      "tomlTable": {
+        "file": "mise/config.toml",
+        "path": ["tasks", "lint:capability-boundary"]
+      }
     }
   ]
 }
@@ -840,20 +841,31 @@ nonsense.
 - **`branchRules`** — the effective rules for the branch being
   claimed, as the forge computes them (all contributing rulesets
   already merged). The matcher runs against that whole array.
+
 - **`tagRulesets`** — each active tag ruleset, fetched in full.
   Effective per-ref rules exist only for branches, so tag properties
   are matched against ruleset *content*: conditions, rules and
   bypass actors together.
+
 - **`gatedTask`** — a control the org enforces inside its own gate
   rather than through a forge rule. Claimable exactly when the named
   property is claimed (`requiresProperty`, which must name a
   rules-scoped property in this same table — one level, no chains,
-  validated at load) and the declared TOML table path exists in the
-  declared file of the machinery tree this run resolved. `tablePath`
-  is
-  a path, not a pattern: the file is parsed, never grepped, so a
-  legitimately different spelling of the same table cannot
-  under-claim.
+  validated at load) and the reviewed tree this run is given holds the
+  control's declaration. How a control is declared there is the
+  policy's to state, and a property states exactly one declaration;
+  none, or both, is refused at load:
+
+  - **`file`** — the control is a file. The claim holds when that path
+    is a file in the tree, whatever the file holds.
+  - **`tomlTable`** — the control is a table of a TOML file. The claim
+    holds when the table at `path` exists in `file`. `path` is a list
+    of keys, not a pattern: the file is parsed, never grepped, so a
+    legitimately different spelling of the same table cannot
+    under-claim.
+
+  With either, a file that is not in the tree is an absent control. A
+  path that is a directory, or that leaves the tree, refuses the run.
 
 #### Evidence is the matcher's witness
 
@@ -864,6 +876,11 @@ and nothing that did not is carried. A policy-declared projection
 would be a second place to be wrong about what the claim rests on —
 and one that omitted a deciding field would turn the evidence into
 decoration. Evidence is therefore not in the schema at all.
+
+A `gatedTask` claim has no matcher, and its evidence is what it rests
+on: the gate property (`via`), the reviewed tree's ref (`tree`), and
+the declaration that was found there, spelled as the policy spells it
+(`file`, or `tomlTable`).
 
 #### Absence, blindness and failure are three outcomes
 
