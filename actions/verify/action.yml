@@ -1,3 +1,4 @@
+---
 # Verify a release that already exists, from a workflow that depends on
 # it (stele#386): one `stele verify <mode>`, run by the stele this
 # action is pinned at.
@@ -10,7 +11,6 @@
 #
 # The job needs `contents: read` and `attestations: read`. Nothing is
 # signed, uploaded or written back.
----
 name: verify
 description: >-
   Verify a published release's evidence with stele, built from the

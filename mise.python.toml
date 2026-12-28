@@ -1,0 +1,7 @@
+# The belt's Python tools, at the canon commit this repository's gate stub
+# pins, as mise.toml's include is (.github#3460). There is no Python here:
+# lint:python starts ruff on the pyproject.toml files `mise lock` writes
+# under .mise/locks/ (.github#3605).
+include = [
+  "git::https://github.com/monumental-archive/.github.git//mise/include/python.toml?ref=cbad5e9dc61656dc15045657e386de0910bb64b4", # v6.0.0
+]

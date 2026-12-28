@@ -107,14 +107,17 @@ flag reference.
 
 ## Building
 
-Once per clone, install the hooks and the pinned toolchain:
+Once per clone, install the pinned tools and the hooks:
 
 ```bash
 mise trust
-mise x lefthook -- lefthook install
-mise x lefthook -- lefthook run post-checkout
 mise install
+mise x lefthook -- lefthook install
 ```
+
+`mise install` fetches the org's toolbelt, which `mise.toml` includes at
+the commit the gate pins. The tools of one kind of work, Go's among
+them, are installed the first time a task that names them runs.
 
 Then run exactly what CI runs:
 

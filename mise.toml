@@ -1,62 +1,35 @@
-# Repo-specific tools and tasks only.
-# ci is assembled by the toolbelt: define test/build/lint:* tasks here
-# and they are collected automatically.
+# The belt's tools and tasks, then this repository's own. `ci` is the
+# belt's: it collects the test, build and lint:* tasks defined here.
 #
-# Tasks are files (canon #2189): each task's shell is an executable in
-# mise-tasks/, mise's own task directory, named for the task, starting
-# `#!/usr/bin/env bash` then `set -euo pipefail`. No mise config carries
-# a `run` string; lint:task-shell reds one. The stanzas below hold only
-# each task's description and env.
+# The belt is taken at the canon commit this repository's gate stub pins
+# (.github/workflows/ci.yml): lint:canon-pins holds the three to one
+# commit, and each to the version beside it, which Renovate reads. Its
+# tools are locked in this repository's mise.lock, so a change of commit
+# is followed by `mise lock`. Go is pinned in mise.go.toml, the file of
+# the work that starts it.
+include = [
+  "git::https://github.com/monumental-archive/.github.git//mise/include/base.toml?ref=cbad5e9dc61656dc15045657e386de0910bb64b4", # v6.0.0
+]
 
-[settings]
-lockfile = true
-
-[tools]
-# The toolchain, exact-pinned; GOTOOLCHAIN=local below makes go.mod's
-# `go` directive and this pin agree loudly instead of auto-downloading.
-go = "1.27.5"
-# govulncheck is a build input (audit:go-vulns asserts it with this
-# remedy): no upstream binaries and no aqua package, so the go: backend
-# builds it from a pinned source version with the toolchain above —
-# the cargo-fuzz pattern, the belt's third documented backend
-# exception (tooling-verdicts.md, #392).
-"go:golang.org/x/vuln/cmd/govulncheck" = "v1.11.0"
+# The belt's tasks, then this repository's: where two define one name,
+# the later wins. A task is a file in mise-tasks/, its description,
+# environment and variables in the `#MISE` lines of its header.
+[task_config]
+includes = [
+  "git::https://github.com/monumental-archive/.github.git//mise/tasks?ref=cbad5e9dc61656dc15045657e386de0910bb64b4", # v6.0.0
+  "mise-tasks",
+]
 
 # Hermetic by construction (#392): the build is a pure function of the
 # tree — no cgo (one compiler, static output), no toolchain
-# auto-download (the pin above is the only toolchain). These two are
-# global; GOPROXY deliberately is not set anywhere: module fetches go
-# through the checksummed public proxy and go.sum refuses any byte
+# auto-download (mise.go.toml's pin is the only toolchain). These two
+# are global; GOPROXY deliberately is not set anywhere: module fetches
+# go through the checksummed public proxy and go.sum refuses any byte
 # drift — the one accepted network dependency in the gate (the
-# un-vendoring decision, recorded below and in CLAUDE.md).
+# un-vendoring decision, recorded in CLAUDE.md).
 [env]
 CGO_ENABLED = "0"
 GOTOOLCHAIN = "local"
 # The parts of this repository a commit subject may name, each with an
 # `area:` label (canon #3214).
 ORG_COMMIT_SCOPES = "derive,assert,emit,verify,level,policy,cli"
-
-# -trimpath keeps machine paths out of the binary (the reproducibility
-# half). The first dependency (sigstore-go, the trust layer) was
-# vendored for one afternoon and deliberately un-vendored: a committed
-# vendor/ made REUSE.toml's aggregate annotation a false licensing
-# claim over upstream code, and the honest alternative was per-module
-# licence bookkeeping on every Renovate bump. go.sum keeps the
-# integrity guarantee (byte-identical modules or a failed build); the
-# build now fetches through the checksummed proxy, which is the one
-# deliberate network dependency in the gate — CLAUDE.md records the
-# decision.
-[tasks.test]
-description = "go test, race detector on"
-# CGO_ENABLED=1 here and only here, measured: -race requires cgo on
-# linux (the gate runner), and the race runtime is a TEST instrument —
-# the shipped binary keeps the global CGO_ENABLED=0. Caught by the
-# gate's first cloud run; darwin tolerates race without cgo, which is
-# why the local run stayed green (stele#1).
-env = { GOFLAGS = "-trimpath", CGO_ENABLED = "1" }
-file = "mise-tasks/test"
-
-[tasks.build]
-description = "Build every command"
-env = { GOFLAGS = "-trimpath" }
-file = "mise-tasks/build"

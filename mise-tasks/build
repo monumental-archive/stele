@@ -1,3 +1,9 @@
 #!/usr/bin/env bash
+#MISE description="Build every command"
+#MISE mise_env="go"
+#MISE env={ GOFLAGS = "-trimpath" }
+#
+# -trimpath keeps machine paths out of the binary, the reproducibility
+# half of the hermetic build.
 set -euo pipefail
 go build ./...
