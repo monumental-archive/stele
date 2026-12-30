@@ -5,6 +5,8 @@ include = [
   "git::https://github.com/monumental-archive/.github.git//mise/include/go.toml?ref=a69d64e3727b6ad4909113c2b5c2be195df19833", # v7.0.0
 ]
 
+# The canon writes what is above this line; what is below is this repository's.
+
 [tools]
 # The toolchain, exact-pinned. GOTOOLCHAIN=local, in mise.toml, makes
 # go.mod's `go` directive and this pin agree loudly instead of
