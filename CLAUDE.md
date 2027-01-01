@@ -211,8 +211,8 @@ copied into this repository.
   about reach, the layout is wrong.** "Wrong for this domain" is
   legitimate and permanent; "the tool cannot see this code" is a defect
   report against the layout — move the code, never write the extractor.
-  `.golangci.yml` is the worked example; `nolintlint` enforces it at
-  line granularity.
+  The canon's `mise/golangci-org.yml` is the worked example;
+  `nolintlint` enforces it at line granularity.
 
 - **Every guard branch gets a table test** (carried from .github#364's
   closure). Guards that fire only in degraded states are the least
