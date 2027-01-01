@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   publish:
-    uses: monumental-archive/.github/.github/workflows/publish.yml@9e86b7294f1d098e2cda57315eafb0eaa214a7a3 # v9.0.3
+    uses: monumental-archive/.github/.github/workflows/publish.yml@293d36d4ecb16a45e668fcadf66d353e82975df9 # v12.0.0
     with:
       classes: go-binary
       go-smoke-test: scripts/go-binary-smoke.sh
