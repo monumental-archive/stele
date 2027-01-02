@@ -1,0 +1,6 @@
+go test fuzz v1
+int(200)
+string("")
+string("")
+string("\x86p+\xa0")
+string("{\n  \"tree_size\": 5154475E5,\n  \"timestamp\": 1798324116041,\n  \"sha256_root_hash\": \"7xM8sv8PlshZo0uoQvX2m7oC3RFkzv06/qdkQdkX7IM=\",\n  \"tree_head_signature\": \"BAMASDBGAiEAhKgDF1yMdBqOn48dT5D0sJ1mtgzdvG1LMOoqRtNCrvsCIQDlJtGU5hVo0oktZvEHrq8xfujo4w8sDkIFdnKhL8Mc+g==\"\n}\n")

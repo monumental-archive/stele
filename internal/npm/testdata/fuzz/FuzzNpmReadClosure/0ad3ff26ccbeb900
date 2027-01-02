@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"\":\"\",\"e\":\"\",\"dependencies\":{\"\":{\"\":\"\",\"d\":\"//registry.npmjs.org/@actions/core/-/core-3.0.1.tgz\",\n      \"overridden\": false,\n      \"dependencies\": {\n        \"Gs/exec\": {\n          \"version\":{\"\": \"3.0.0\"\n        }")

@@ -1,0 +1,10 @@
+go test fuzz v1
+[]byte("{\"buildDefinition\":{\"resolvedDependencies\":{")
+string("0")
+string("0")
+string("0")
+string("0")
+string("0")
+string("0")
+string("0")
+string("0")

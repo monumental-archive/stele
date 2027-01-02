@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"_type\": \"https://in-toto.io/Statement/v1\",\"subject\": [{\n\"digest\": {\"sha256\": \"8fd73f31851b7f982946c5df603c799775fa96ab88edfe4018c26ff596664378\"}}]}\n")

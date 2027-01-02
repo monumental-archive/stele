@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[{\"digest\":{\"\":\"0\"}}],\"predicateType\":\"https://monumental-archive.github.io/attestations/build-enrichment/v2\",\"predicate\":{\"resourceUri\":\"0\",\"sourceRevision\":{\"uri\":\"0\",\"digest\":{\"gitCommit\":\"0A00000000000000000000000000000000000000\"}}}}")
+string("https://monumental-archive.github.io/attestations/build-enrichment/v2")
+string("0")
+string("0")
+string("0")

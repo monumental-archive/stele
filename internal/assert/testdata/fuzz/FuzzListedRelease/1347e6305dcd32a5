@@ -1,0 +1,6 @@
+go test fuzz v1
+string("0")
+[]byte("{\"verificationMaterial\":{},\"dsseEnvelope\":{}}\nt")
+string("1")
+[]byte("\n{}\n")
+string("1")

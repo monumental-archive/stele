@@ -1,0 +1,10 @@
+go test fuzz v1
+[]byte("{\"buildDefinition\":{\"buildType\":\"https://actions.github.io/buildtypes/workflow/v1\",\"externalParameters\":{\"workflow\":{\"ref\":\"refs/tags/v0.28.4\",\"repository\":\"https://github.com/monumental-archive/release-lab\",\"path\":\".github/workflows/publish.yml\"}},\"internalParameters\":{\"github\":{\"event_name\":\"push\",\"repository_id\":\"1327949748\",\"repository_owner_id\":\"314831567\",\"runner_environment\":\"github-hosted\"}},\"resolvedDependencies\":[{\"uri\":\"git+https://github.com/monumental-archive/release-lab@refs/tags/v0.28.4\",\"digest\":{\"gitCommit\":\"24aa5909373a968f207d843f693803654012fc38\"}}]},\"runDetails\":{\"builder\":{\"id\":\"https://github.com/monumental-archive/signer/.github/workflows/sign.yml@0d6c6e297684c8ba401fb9c212532628fe552148\"},\"metadata\":{\"invocationId\":\"https://github.com/monumental-archive/release-lab/actions/runs/43806579916/attempts/1\"}}}")
+string("monumental-archive")
+string("release-lab")
+string("v0.28.v0.28.4")
+string("https://github.com/monumental-archive/release-lab")
+string("monumental-archive/signer/.github/workflows/sign.yml")
+string("https://actions.github.io/buildtypes/workflow/v1")
+string("workflow")
+string("https://github.com/monumental-archive/release-lab/.github/woows/publish.yml@refs/tags/v0.28.4")

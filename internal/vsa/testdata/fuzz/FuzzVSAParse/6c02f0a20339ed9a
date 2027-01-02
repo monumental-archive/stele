@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"verifier\":{\"id\":\"0\"},\"resourceUri\":\"0\",\"policy\":{\"uri\":\"0\"},\"verificationResult\":\"PASSED\",\"verifiedLevels\":[\"\"],\"slsaVersion\":\"=.DDD0\"}")

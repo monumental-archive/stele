@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"verifier\":{\"id\":\"0\"},\"aa0aaaaaa\":\"\"}")

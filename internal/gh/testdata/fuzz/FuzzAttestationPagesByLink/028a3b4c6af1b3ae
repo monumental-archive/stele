@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n0")
+int(115)
+string("0")
+[]byte("0")
+bool(false)

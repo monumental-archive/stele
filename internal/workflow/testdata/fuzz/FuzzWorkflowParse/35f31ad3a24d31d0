@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("permissions: {}\njobs:\n : permissions: 00000000")

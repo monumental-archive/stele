@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"fields\":{\"code\":\"Z\",\"graphs\":[{\"Krate\":{\"name\":\"711X0\",\"version\":\"81c2\"},\"s.8\":\"1\"}],\"$0\":[\"11\"],\"severity\":\"error\"},\"type\":\"diagnostic\"}\n{\"fields\":{\"c9\":{\"2AA\":null},\"code\":\"0\",\"graphs\":[{\"Krate\":{\"name\":\"00\",\"version\":\"0\"},\"00\":\"\"}],\"0\":[\"000\"],\"severity\":\"error\"},\"type\":\"diagnostic\"}{\"fields\":{\"advisories\":{\"errors\":2,\"0\":0}},\"type\":\"summary\"}")
