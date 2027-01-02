@@ -1,0 +1,10 @@
+go test fuzz v1
+[]byte("{\"buildDefinition\":{\"buildType\":\"https://actions.github.io/buildtypes/workflow/v1\",\"externalParameters\":{\"workflow\":{}}},\"runDetails\":{\"builder\":{\"id\":\"https://github.com/monumental-archive/signer/.github/workflows/sign.yml@\"}}}")
+string("0")
+string("0")
+string("0")
+string("0")
+string("monumental-archive/signer/.github/workflows/sign.yml")
+string("https://actions.github.io/buildtypes/workflow/v1")
+string("workflow")
+string("\xee\xb3\xee\xb30")

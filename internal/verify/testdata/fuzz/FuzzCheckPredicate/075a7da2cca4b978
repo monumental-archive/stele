@@ -1,0 +1,10 @@
+go test fuzz v1
+[]byte("{\"buildDefinition\":{\"buildType\":\"https://00000000000000000000000000\",\"000000000000000000\":{\"\":{\"\":\"00000\",\"0000000000000000000\":\"000000000\",\"000000000000000000\":\"0000000000000\"}},\"resolvedDependencies\":[{\"digest\":{}}]}}")
+string("0")
+string("0")
+string("0")
+string("0")
+string("0")
+string("0")
+string("0")
+string("0")

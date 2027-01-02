@@ -1,0 +1,2 @@
+go test fuzz v1
+string("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  00112233445566778d99aabbccddeeff *my \r\r")

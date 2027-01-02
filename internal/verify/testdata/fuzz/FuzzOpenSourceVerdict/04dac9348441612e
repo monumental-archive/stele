@@ -1,0 +1,4 @@
+go test fuzz v1
+[]byte("{\"payloadType\":\"application/vnd.in-toto+json\",\"statement\":\"0 000000\",\"bundle\":{}}")
+string("0")
+string("0")

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"buildDefinition\":{\"aaaaa0aaa\":\"\",\"resolvedDependencies\":[{\"digest\":{\"\":\"\"}}]},\"runDetails\":{\"builder\":{\"id\":\"\"}}}")

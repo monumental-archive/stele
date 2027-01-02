@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[{\"\":{\"\":\"99775fa96ab88edfe4018c26ff596664378\"}}]}")

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"fields\":{\"advisory\":{\"\":\"\"},\"\":\"\",\"s\":[{\"\":{\"\":\"\",\"n\":\"0\"}}],\"severity\":\"error\"},\"type\":\"diagnostic\"}{\"fields\":{},\"type\":\"\"}{\"fields\":{\"advisories\":{\"ers\":0}},\"type\":\"summary\"}")

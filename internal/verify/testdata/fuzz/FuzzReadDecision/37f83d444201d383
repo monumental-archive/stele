@@ -1,0 +1,5 @@
+go test fuzz v1
+[]byte("{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[{\"digest\":{\"\":\"0\"}}],\"predicateType\":\"https://monumental-archive.github.io/attestations/release-decision/v1\",\"predicate\":{\"conclusion\":\"OPEN\"}}")
+string("")
+string("https://monumental-archive.github.io/attestations/release-decision/v1")
+string("OPEN")

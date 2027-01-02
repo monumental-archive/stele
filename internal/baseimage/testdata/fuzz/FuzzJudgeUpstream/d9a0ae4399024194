@@ -1,0 +1,5 @@
+go test fuzz v1
+[]byte("{\"predicateType\":\"https://slsa.dev/provenance/v0.2\",\"predicate\":{\"invocation\":{\"configSource\":{\"uri\":\"\"}}}}")
+[]byte("0")
+string("0")
+string("0")

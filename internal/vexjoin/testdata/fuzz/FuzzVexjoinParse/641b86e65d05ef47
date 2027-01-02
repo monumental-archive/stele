@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"aaaaaaaaaaaaaaa\":0,\"statements\":[{\"vulnerability\":{\"name\":\"0\"},\"status\":\"0\",\"aaaaaaaaa\":\"\"}],\"aaaaaaaa\":\"\"}")

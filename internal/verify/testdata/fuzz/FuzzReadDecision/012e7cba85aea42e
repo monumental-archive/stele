@@ -1,0 +1,5 @@
+go test fuzz v1
+[]byte("{\n  \"_type\": \"https://in-toto.io/Statement/v1\",\n  \"subject\": [\n    {\n      \"name\": \"sbom-image-lab-cli-0.29.3.spdx.json\",\n      \"digest\": {\n        \"sha256\": \"54e583bcac70ee649851d2f502e668658e2d0793e1996e6303bdd%fe7e8d7ae3\"\n      }\n    }\n  ],\n  \"predicateType\": \"https://monumental-archive.github.io/attestations/release-decision/v1\",\n  \"predicate\": {\n    \"tag\": \"v0.29.3\",\n    \"classes\": \"rust-binary,oci-image,wasm-npm,pgrx-extension\",\n    \"conclusion\": \"OPEN\",\n    \"decidedAt\": \"2026-12-18T11:03:12Z\",\n    \"proofs\": [\n      {\n        \"name\": \"sbom and advisory triage\",\n        \"result\": \"success\"\n      },\n      {\n        \"name\": \"repro gate\",\n        \"result\": \"success\"\n      }\n    ]\n  }\n}\n")
+string("v0.29.3")
+string("https://monumental-archive.github.io/attestations/release-decision/v1")
+string("OPEN")

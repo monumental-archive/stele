@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("[{ \"class\": \"9-000eas10b\",  \"doc\": \"y-acc7-7y1.z2-019z1ay.00-y\", \"params\":{ \"z82aoXa7aag2\":\",B2a90\",   \"2YxXzaxa$\":[2 ], \"210\":true }}]")
